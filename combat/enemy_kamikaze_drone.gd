@@ -15,18 +15,25 @@ const MODEL_PATHS := [
 
 enum Phase { SPAWN, APPROACH, LOCK, DIVE, OVERSHOOT, FALLING, DEAD, REATTACK }
 
-const PROXIMITY_FUSE := 2.2
+const PROXIMITY_FUSE := 1.75
 const DIVE_SPEED_MIN := 24.0
-const DIVE_SPEED_MAX := 36.0
-const DIVE_BASE_SPEED := 30.0
+const DIVE_SPEED_MAX := 29.0
+const DIVE_BASE_SPEED := 25.0
 const LEAD_TIME_MAX := 1.35
+const TERMINAL_TURN_SPEED := 1.25
+## Human-like reaction lag: tracked velocity/position are low-pass filtered so a
+## sharp jink throws off the intercept instead of being followed instantly.
+const REACTION_VEL_TAU := 0.35
+const REACTION_POS_TAU := 0.25
+const AIM_ERROR_MIN := 1.5
+const AIM_ERROR_MAX := 3.5
 
 @export var variant: int = 0
 @export var max_health: float = 140.0
 @export var points: int = 260
 @export var move_speed: float = 23.0
-@export var dive_speed: float = 30.0
-@export var turn_speed: float = 2.6
+@export var dive_speed: float = 25.0
+@export var turn_speed: float = 1.65
 @export var prop_spin_speed: float = 14.0
 @export var detect_range: float = 230.0
 @export var dive_range: float = 78.0
@@ -51,6 +58,11 @@ var _reattack_side: float = 1.0
 var _dive_speed_smooth := 0.0
 var _target_velocity := Vector3.ZERO
 var _last_target_position := Vector3.ZERO
+var _lagged_target_pos := Vector3.ZERO
+var _aim_error := Vector3.ZERO
+var _aim_seed: float = 0.0
+var _aim_clock: float = 0.0
+var _move_velocity := Vector3.ZERO
 var _has_target_sample: bool = false
 var _fall_velocity := Vector3.ZERO
 var _fall_timer: float = 0.0
@@ -63,6 +75,7 @@ var _cached_floor_y: float = 0.0
 
 func _ready() -> void:
 	health = max_health
+	_aim_seed = randf() * TAU
 	add_to_group("combat_target")
 	add_to_group("air_target")
 	if is_primary_target:
@@ -365,9 +378,34 @@ func _update_target_velocity(delta: float) -> void:
 			tracked = (pos - _last_target_position) / delta
 		else:
 			tracked = _target_velocity
-	_target_velocity = tracked.limit_length(80.0)
+	var tracked_limited := tracked.limit_length(80.0)
+	if _has_target_sample:
+		_target_velocity = _target_velocity.lerp(tracked_limited,
+				1.0 - exp(-delta / REACTION_VEL_TAU))
+		_lagged_target_pos = _lagged_target_pos.lerp(pos,
+				1.0 - exp(-delta / REACTION_POS_TAU))
+	else:
+		_target_velocity = tracked_limited
+		_lagged_target_pos = pos
 	_last_target_position = pos
 	_has_target_sample = true
+	_update_aim_error(delta)
+
+
+## Smooth drifting miss offset (1.5..3.5 m) that grows with target speed, is
+## larger on easier difficulties, and vanishes for a hovering target so
+## deliberate dodging is rewarded and stationary targets are hit cleanly.
+func _update_aim_error(delta: float) -> void:
+	_aim_clock += delta
+	var spd := _target_velocity.length()
+	var presence := smoothstep(0.6, 3.0, spd)
+	var mag := lerpf(AIM_ERROR_MIN, AIM_ERROR_MAX, clampf(spd / 20.0, 0.0, 1.0))
+	mag = mag * presence / _difficulty_factor()
+	var drift := Vector3(
+			sin(_aim_clock * 1.3 + _aim_seed),
+			sin(_aim_clock * 0.9 + _aim_seed * 1.7) * 0.6,
+			cos(_aim_clock * 1.1 + _aim_seed * 2.3))
+	_aim_error = _aim_error.lerp(drift * mag, clampf(delta * 3.0, 0.0, 1.0))
 
 
 func _lead_point(spd: float) -> Vector3:
@@ -375,8 +413,8 @@ func _lead_point(spd: float) -> Vector3:
 		return global_position
 	var dist := global_position.distance_to(_target.global_position)
 	var lead_t := clampf(dist / maxf(spd, 18.0), 0.0, LEAD_TIME_MAX)
-	var aim_pos := _target.global_position + _target_velocity * (lead_t * 0.85)
-	return aim_pos
+	var base_pos := _lagged_target_pos if _has_target_sample else _target.global_position
+	return base_pos + _target_velocity * (lead_t * 0.85) + _aim_error
 
 
 func _terminal_dive_speed(delta: float = -1.0) -> float:
@@ -397,6 +435,16 @@ func _difficulty_factor() -> float:
 			return 0.82
 		Global.Difficulty.ACE:
 			return 1.22
+		_:
+			return 1.0
+
+
+func _turn_difficulty_factor() -> float:
+	match Global.difficulty:
+		Global.Difficulty.RECRUIT:
+			return 0.80
+		Global.Difficulty.ACE:
+			return 1.18
 		_:
 			return 1.0
 
@@ -475,12 +523,18 @@ func _fly_toward(delta: float, desired: Vector3, speed: float,
 	var forward := -global_transform.basis.z.normalized()
 	var cross := forward.cross(desired)
 	var angle := acos(clampf(forward.dot(desired), -1.0, 1.0))
-	var rate := turn_speed * (1.65 if terminal else 1.0)
+	var rate := (TERMINAL_TURN_SPEED if terminal else turn_speed) * _turn_difficulty_factor()
 	if cross.length_squared() > 0.000001 and angle > 0.0001:
 		var turn := minf(angle, rate * delta)
 		var rot := Quaternion(cross.normalized(), turn)
 		global_transform.basis = (Basis(rot) * global_transform.basis).orthonormalized()
-	global_position += desired * speed * delta
+	# Advance along the airframe's actual heading, softly blended with the
+	# previous velocity, so turn_speed genuinely limits the turn radius.
+	var heading := -global_transform.basis.z.normalized()
+	if _move_velocity.length_squared() < 0.01:
+		_move_velocity = forward * speed
+	_move_velocity = _move_velocity.lerp(heading * speed, clampf(delta * 5.0, 0.0, 1.0))
+	global_position += _move_velocity * delta
 	var min_y := floor_y + (1.5 if terminal else cruise_height * 0.45)
 	if global_position.y < min_y:
 		global_position.y = lerpf(global_position.y, min_y,

@@ -18,6 +18,7 @@ const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 var btn_switch_drone: Button
 var btn_controls: Button
 var btn_touch_sticks: Button
+var btn_hud_layout: Button
 var btn_quit: Button
 
 var quad_settings: Control = preload("res://GUI/QuadSettingsMenu.tscn").instantiate()
@@ -43,6 +44,7 @@ func _ready() -> void:
 	_bind_button(btn_switch_drone, Callable(self, "_on_switch_drone_pressed"))
 	_bind_button(btn_controls, Callable(self, "_on_controls_pressed"))
 	_bind_button(btn_touch_sticks, Callable(self, "_on_touch_sticks_toggled"))
+	_bind_button(btn_hud_layout, Callable(self, "_on_hud_layout_pressed"))
 	_bind_button(btn_quad, Callable(self, "_on_quad_pressed"))
 	if btn_help != null:
 		btn_help.visible = false
@@ -142,12 +144,16 @@ func _apply_military_styling() -> void:
 	btn_touch_sticks.name = "ButtonTouchSticks"
 	vbox.add_child(btn_touch_sticks)
 
+	btn_hud_layout = Button.new()
+	btn_hud_layout.name = "ButtonHudLayout"
+	vbox.add_child(btn_hud_layout)
+
 	btn_quit = Button.new()
 	btn_quit.name = "ButtonQuit"
 	vbox.add_child(btn_quit)
 
-	# Ensure clean order: header -> title -> resume -> switch_drone -> controls -> touch_sticks -> quad -> options -> main_menu -> quit
-	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_quad, btn_options, btn_main_menu, btn_quit]
+	# Ensure clean order: header -> title -> resume -> switch_drone -> controls -> touch_sticks -> hud_layout -> quad -> options -> main_menu -> quit
+	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu, btn_quit]
 	var order_idx := 0
 	for el in desired_order:
 		if el != null and el.get_parent() == vbox:
@@ -155,7 +161,7 @@ func _apply_military_styling() -> void:
 			order_idx += 1
 
 	var pause_btn_height := 84.0 if mobile_ui else 46.0
-	var btn_list := [btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_quad, btn_options, btn_main_menu, btn_quit]
+	var btn_list := [btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu, btn_quit]
 
 	for b in btn_list:
 		if b != null:
@@ -179,6 +185,10 @@ func _apply_military_styling() -> void:
 	btn_controls.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	_sync_touch_sticks_button()
+
+	btn_hud_layout.text = "  CUSTOMIZE HUD (POS / SIZE)" if MenuUI.is_english() else "  НАЛАШТУВАТИ HUD (ПОЗИЦІЯ / РОЗМІР)"
+	btn_hud_layout.icon = MenuIcons.icon_sliders(sec_icon_col, 22 if mobile_ui else 18)
+	btn_hud_layout.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	btn_quad.text = "  РЕЙТИ ТА ЕКСПО БОРТУ"
 	btn_quad.icon = MenuIcons.icon_rates(sec_icon_col, 22 if mobile_ui else 18)
@@ -210,7 +220,7 @@ func _apply_military_styling() -> void:
 	if mobile_ui:
 		VoltThemeScript.apply_button_variant(btn_resume, "primary", 14)
 		btn_resume.add_theme_font_override("font", VoltThemeScript.font_display())
-		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu]:
 			VoltThemeScript.apply_button_variant(b, "secondary", 12)
 		VoltThemeScript.apply_button_variant(btn_quit, "danger", 12)
 	else:
@@ -231,7 +241,7 @@ func _apply_military_styling() -> void:
 				Color(0.32, 0.48, 0.38, 0.6), 1, 12, 16, 8)
 		var def_hover := MenuUI.feel_style(Color(0.08, 0.15, 0.11, 0.96),
 				Color(0.45, 0.65, 0.50, 0.85), 1, 12, 16, 8)
-		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu]:
 			b.add_theme_stylebox_override("normal", def_style)
 			b.add_theme_stylebox_override("hover", def_hover)
 			b.add_theme_stylebox_override("focus", def_hover)
@@ -399,6 +409,20 @@ func _on_touch_sticks_toggled() -> void:
 		var currently_on := bool(tc.get("touch_mode")) and not locked
 		tc.call("set_controller_only", currently_on)
 	_sync_touch_sticks_button()
+
+
+func _on_hud_layout_pressed() -> void:
+	show_menu(false)
+	_set_flight_hud_suppressed(false)
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc != null and tc.has_method("open_layout_editor"):
+		tc.call("open_layout_editor", false, Callable(self, "_on_hud_layout_editor_closed"))
+	else:
+		show_menu(true)
+
+
+func _on_hud_layout_editor_closed() -> void:
+	show_menu(true)
 
 
 func _on_resume_pressed() -> void:

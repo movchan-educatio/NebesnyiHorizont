@@ -8,12 +8,21 @@ class_name ObjectiveMarkers
 extends Control
 
 const MAX_MARKERS := 4
+const MAX_BOXES := 6
 const UPDATE_INTERVAL := 0.12
+const BOX_GROUPS := ["primary_combat_target", "combat_target", "aa_gun",
+		"enemy_infantry", "enemy_kamikaze"]
+const BOX_CLEAR := Color(1.0, 0.22, 0.16, 0.95)
+const BOX_COVER := Color(1.0, 0.35, 0.25, 0.45)
 
 var _level: Node = null
 var _labels: Array[Label] = []
+var _box_labels: Array[Label] = []
 var _objective_label: Label = null
 var _tick := 0.0
+var _box_enemies: Array[Dictionary] = []
+var _draw_targets: Array[Dictionary] = []
+var _boxed_ids := {}
 
 
 func setup(level: Node) -> void:
@@ -33,6 +42,19 @@ func setup(level: Node) -> void:
 		label.visible = false
 		add_child(label)
 		_labels.append(label)
+	for i in range(MAX_BOXES):
+		var box_label := Label.new()
+		box_label.add_theme_font_size_override("font_size", 18)
+		box_label.add_theme_color_override("font_color", Color(1.0, 0.36, 0.26))
+		box_label.add_theme_color_override("font_outline_color", Color(0.01, 0.02, 0.02, 0.98))
+		box_label.add_theme_constant_override("outline_size", 6)
+		box_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box_label.custom_minimum_size = Vector2(240, 26)
+		box_label.size = Vector2(240, 26)
+		box_label.visible = false
+		add_child(box_label)
+		_box_labels.append(box_label)
 	_objective_label = Label.new()
 	_objective_label.add_theme_font_size_override("font_size", 25)
 	_objective_label.add_theme_color_override("font_color", Color(0.35, 0.95, 0.75))
@@ -48,20 +70,28 @@ func setup(level: Node) -> void:
 
 func _process(delta: float) -> void:
 	_tick -= delta
-	if _tick > 0.0:
-		return
-	_tick = UPDATE_INTERVAL
+	var due := _tick <= 0.0
+	if due:
+		_tick = UPDATE_INTERVAL
 	if _level == null or not is_instance_valid(_level):
 		return
 	var cam := get_viewport().get_camera_3d()
-	if cam == null or cam.name != "FPVCamera":
+	if cam == null or (cam.name != "FPVCamera" and cam.name != "BombDropCamera"):
 		_hide_all()
 		return
 	var drone := _level.get_node_or_null("Drone") as Node3D
 	if drone == null:
 		_hide_all()
 		return
+	if due:
+		_collect_box_enemies(cam, drone)
+	_update_boxes(cam, drone)
+	if not due:
+		return
+	_update_markers(cam, drone)
 
+
+func _update_markers(cam: Camera3D, drone: Node3D) -> void:
 	var special_info: Dictionary = {}
 	if _level.has_method("get_special_objective_info"):
 		var sraw = _level.call("get_special_objective_info")
@@ -92,7 +122,7 @@ func _process(delta: float) -> void:
 	if int(phase_info.get("phase", 1)) == 1:
 		_show_strike_markers(cam, drone)
 		return
-	_hide_all()
+	_hide_markers()
 	return
 
 
@@ -161,6 +191,12 @@ func _target_type_name(n3: Node3D, is_en: bool) -> String:
 			return "APC" if is_en else "БРОНЕТРАНСПОРТЕР"
 		elif v == "cruise_missile":
 			return "CRUISE MISSILE" if is_en else "КРИЛАТА РАКЕТА"
+		elif v == "mlrs":
+			return "BM-21 MLRS" if is_en else "РСЗВ БМ-21"
+		elif v == "spaag":
+			return "SPAAG AA" if is_en else "ЗСУ ППО"
+		elif v == "recon_uav":
+			return "RECON UAV" if is_en else "БПЛА-РОЗВІДНИК"
 		match k:
 			0: return "HEAVY TANK" if is_en else "ВАЖКИЙ ТАНК"
 			1: return "IFV" if is_en else "БМП"
@@ -214,6 +250,8 @@ func _show_strike_markers(cam: Camera3D, drone: Node3D) -> void:
 		if slot >= _labels.size():
 			break
 		var n3: Node3D = entry["node"]
+		if _boxed_ids.has(n3.get_instance_id()):
+			continue
 		var world := n3.global_position + Vector3.UP * 2.1
 		var proj := _project_with_edge_hint(cam, drone, world, min_x, max_x, min_y, max_y, screen)
 		var clamped: Vector2 = proj["pos"]
@@ -335,8 +373,192 @@ func _show_primary(cam: Camera3D, drone: Node3D, info: Dictionary) -> void:
 	_objective_label.visible = true
 
 
-func _hide_all() -> void:
+func _hide_markers() -> void:
 	for label in _labels:
 		label.visible = false
 	if _objective_label != null:
 		_objective_label.visible = false
+
+
+func _hide_all() -> void:
+	_hide_markers()
+	_clear_boxes()
+
+
+func _clear_boxes() -> void:
+	_box_enemies.clear()
+	_boxed_ids.clear()
+	for label in _box_labels:
+		label.visible = false
+	if not _draw_targets.is_empty():
+		_draw_targets.clear()
+		queue_redraw()
+
+
+func _is_live_enemy(n3: Node3D) -> bool:
+	if n3 == null or not is_instance_valid(n3) or n3.is_queued_for_deletion() \
+			or not n3.is_inside_tree() or not n3.visible:
+		return false
+	if n3.get("is_destroyed") == true or n3.get("dead") == true:
+		return false
+	if n3.has_method("is_dead") and bool(n3.call("is_dead")):
+		return false
+	if n3.has_method("is_alive") and not bool(n3.call("is_alive")):
+		return false
+	var hp: Variant = n3.get("health")
+	if (hp is int or hp is float) and float(hp) <= 0.0:
+		return false
+	var hostile: Variant = n3.get("hostile")
+	if hostile is bool and not bool(hostile):
+		return false
+	return true
+
+
+func _enemy_class_name(n3: Node3D, is_en: bool) -> String:
+	if n3.is_in_group("aa_gun"):
+		return "SPAAG" if is_en else "ЗСУ"
+	if n3.is_in_group("enemy_kamikaze"):
+		return "FPV" if is_en else "ФПВ"
+	if n3.is_in_group("enemy_infantry"):
+		return "INFANTRY" if is_en else "ПІХОТА"
+	var variant := String(n3.get("variant")) if n3.get("variant") != null else ""
+	match variant:
+		"oreshnik":
+			return "MLRS" if is_en else "РСЗВ"
+		"ural":
+			return "TRUCK" if is_en else "ВАНТАЖІВКА"
+		"mtsm":
+			return "TRACTOR" if is_en else "ТЯГАЧ"
+		"btr8":
+			return "APC" if is_en else "БТР"
+		"cruise_missile":
+			return "MISSILE" if is_en else "РАКЕТА"
+		"mlrs":
+			return "BM-21 MLRS" if is_en else "РСЗВ БМ-21"
+		"spaag":
+			return "SPAAG AA" if is_en else "ЗСУ ППО"
+		"recon_uav":
+			return "RECON UAV" if is_en else "БПЛА-РОЗВІДНИК"
+	if n3.get("kind") != null:
+		match int(n3.get("kind")):
+			0: return "T-72" if is_en else "Т-72"
+			1: return "APC" if is_en else "БТР"
+			2: return "TRUCK" if is_en else "ВАНТАЖІВКА"
+			3: return "IFV" if is_en else "БМП"
+			4: return "SPAAG" if is_en else "ЗСУ"
+			5: return "HELI" if is_en else "ГЕЛІКОПТЕР"
+			6: return "SHAHED" if is_en else "ШАХЕД"
+	return "TARGET" if is_en else "ЦІЛЬ"
+
+
+## Throttled: picks the closest live enemies and tests line of sight to them.
+func _collect_box_enemies(cam: Camera3D, drone: Node3D) -> void:
+	var mode := int(Global.play_mode)
+	if mode != Global.PlayMode.COMBAT and mode != Global.PlayMode.TRAINING:
+		_clear_boxes()
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var seen := {}
+	var found: Array[Dictionary] = []
+	for group_name in BOX_GROUPS:
+		for node in tree.get_nodes_in_group(group_name):
+			if not (node is Node3D) or seen.has(node):
+				continue
+			seen[node] = true
+			var n3 := node as Node3D
+			if not _is_live_enemy(n3):
+				continue
+			found.append({"node": n3,
+					"dist": drone.global_position.distance_to(n3.global_position)})
+	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["dist"]) < float(b["dist"])
+	)
+	_box_enemies.clear()
+	if found.is_empty():
+		_clear_boxes()
+		return
+	var space := cam.get_world_3d().direct_space_state
+	for i in range(mini(found.size(), MAX_BOXES)):
+		var n3: Node3D = found[i]["node"]
+		var world := n3.global_position + Vector3.UP * 1.2
+		var clear_los := true
+		if not cam.is_position_behind(world):
+			var exclude: Array[RID] = [drone.get_rid()]
+			if n3 is CollisionObject3D:
+				exclude.append((n3 as CollisionObject3D).get_rid())
+			var query := PhysicsRayQueryParameters3D.create(cam.global_position, world)
+			query.collision_mask = 1
+			query.exclude = exclude
+			var hit := space.intersect_ray(query)
+			if not hit.is_empty():
+				var collider := hit.get("collider") as Node
+				clear_los = collider != null and (collider == n3 \
+						or n3.is_ancestor_of(collider) or collider.is_ancestor_of(n3))
+		_box_enemies.append({"node": n3, "los": clear_los})
+
+
+## Per-frame: re-projects the cached enemies so the squares stick to targets.
+func _update_boxes(cam: Camera3D, drone: Node3D) -> void:
+	_draw_targets.clear()
+	_boxed_ids.clear()
+	var screen := get_viewport().get_visible_rect().size
+	var is_en := MenuUI.is_english()
+	var placed_box_labels: Array[Vector2] = []
+	var slot := 0
+	for entry in _box_enemies:
+		var n3 := entry["node"] as Node3D
+		if n3 == null or not is_instance_valid(n3) or not _is_live_enemy(n3):
+			continue
+		var world := n3.global_position + Vector3.UP * 1.2
+		if cam.is_position_behind(world):
+			continue
+		var screen_pos := cam.unproject_position(world)
+		if screen_pos.x < -40.0 or screen_pos.y < -40.0 \
+				or screen_pos.x > screen.x + 40.0 or screen_pos.y > screen.y + 40.0:
+			continue
+		var cam_dist := cam.global_position.distance_to(world)
+		var half := clampf(2600.0 / maxf(cam_dist, 1.0), 11.0, 36.0)
+		var clear_los: bool = entry["los"]
+		_draw_targets.append({"pos": screen_pos, "half": half,
+				"color": BOX_CLEAR if clear_los else BOX_COVER})
+		_boxed_ids[n3.get_instance_id()] = true
+		if slot < _box_labels.size():
+			var label := _box_labels[slot]
+			var dist_m := int(round(drone.global_position.distance_to(n3.global_position)))
+			label.text = ("%s · %d m" if is_en else "%s · %d м") % [
+					_enemy_class_name(n3, is_en), dist_m]
+			label.add_theme_color_override("font_color",
+					Color(1.0, 0.36, 0.26, 0.98 if clear_los else 0.55))
+			var bpos := Vector2(screen_pos.x - 120.0, screen_pos.y + half + 4.0)
+			for _st in range(6):
+				var hit := false
+				for prev in placed_box_labels:
+					if absf(bpos.x - prev.x) < 130.0 and absf(bpos.y - prev.y) < 22.0:
+						hit = true
+						break
+				if not hit:
+					break
+				bpos.y += 22.0
+			placed_box_labels.append(bpos)
+			label.position = bpos
+			label.visible = true
+			slot += 1
+	while slot < _box_labels.size():
+		_box_labels[slot].visible = false
+		slot += 1
+	queue_redraw()
+
+
+func _draw() -> void:
+	for target in _draw_targets:
+		var pos: Vector2 = target["pos"]
+		var half: float = target["half"]
+		var col: Color = target["color"]
+		var arm := half * 2.0 * 0.28
+		for sx in [-1.0, 1.0]:
+			for sy in [-1.0, 1.0]:
+				var corner := pos + Vector2(sx * half, sy * half)
+				draw_line(corner, corner + Vector2(-sx * arm, 0.0), col, 2.2)
+				draw_line(corner, corner + Vector2(0.0, -sy * arm), col, 2.2)

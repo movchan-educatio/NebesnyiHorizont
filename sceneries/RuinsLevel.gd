@@ -131,7 +131,7 @@ func _setup_fpv_camera_for_preset() -> void:
 	if cam != null:
 		# Tight near/far ratio boosts 24-bit depth buffer precision across ruins & roads
 		# without clipping horizon ridges, eliminating distant coplanar flicker.
-		cam.near = maxf(cam.near, 0.05)
+		cam.near = maxf(cam.near, 0.06)
 		cam.far = 2600.0
 
 
@@ -141,11 +141,22 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 		var body := sb as StaticBody3D
 		body.collision_layer = 1
 		body.collision_mask = 1
+		# Ground/terrain stays single-sided; walls, roofs and structures are two-sided
+		# so thin shells cannot be tunnelled. Openings stay open (trimesh, no fill).
+		var body_lname := String(body.name).to_lower()
+		var is_ground := body_lname.contains("ground") or body_lname.contains("terrain") \
+				or body_lname.contains("floor") or body_lname.contains("road") \
+				or body_lname.contains("asphalt")
 		for ch in body.get_children():
 			if ch is CollisionShape3D:
 				var cs := ch as CollisionShape3D
 				if cs.shape is ConcavePolygonShape3D:
-					(cs.shape as ConcavePolygonShape3D).backface_collision = false
+					var is_ground_shape := is_ground
+					var shape_lname := String(cs.name).to_lower()
+					if shape_lname.contains("ground") or shape_lname.contains("terrain") \
+							or shape_lname.contains("floor") or shape_lname.contains("road"):
+						is_ground_shape = true
+					(cs.shape as ConcavePolygonShape3D).backface_collision = not is_ground_shape
 
 	# 2. Build exact hollow-preserving ConcavePolygonShape3D for hero structures
 	# that had collide=False in Blender (cooling tower, pipe tunnel, billboard, hall roofs)
@@ -901,9 +912,9 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			var dry_bc := _find_dry_spot(base_center.x, base_center.z)
 			base_center = Vector3(dry_bc.x, 0.0, dry_bc.y)
 			var sp_xz := _player_spawn_xz()
-			if Vector2(base_center.x, base_center.z).distance_to(sp_xz) < 95.0:
+			if Vector2(base_center.x, base_center.z).distance_to(sp_xz) < 125.0:
 				var safe_bc := _ensure_enemy_xz_clearance(
-					Vector2(base_center.x, base_center.z), 98.0, MAP_GROUND_SAFE - 18.0, false)
+					Vector2(base_center.x, base_center.z), 125.0, MAP_GROUND_SAFE - 18.0, false)
 				base_center = Vector3(safe_bc.x, 0.0, safe_bc.y)
 			var inf_count := 6
 			if Global.difficulty == Global.Difficulty.RECRUIT:

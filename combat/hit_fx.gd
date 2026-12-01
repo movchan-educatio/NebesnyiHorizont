@@ -17,7 +17,11 @@ const SHAHED_SCENE := preload("res://Assets/combat/hit_shahed.glb")
 const VEHICLE_SCENE := preload("res://Assets/combat/hit_vehicle.glb")
 
 const MAX_ACTIVE := 16
-static var _active := 0
+const MAX_ACTIVE_LOW := 12
+const POOL_PER_KIND := 6
+static var _pool: Dictionary = {}
+static var _active_list: Array = []
+static var _process_cache: Dictionary = {}
 static var _spark_texture: Texture2D = null
 static var _smoke_texture: Texture2D = null
 static var _dust_texture: Texture2D = null
@@ -66,11 +70,104 @@ static func _cached_burst_quad(tex: Texture2D, additive: bool) -> QuadMesh:
 	return quad
 
 
-static func prewarm() -> void:
+static func prewarm(parent: Node = null) -> void:
 	_ensure_textures()
 	_cached_burst_quad(_spark_texture, true)
 	_cached_burst_quad(_smoke_texture, false)
 	_cached_burst_quad(_dust_texture, false)
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	if DisplayServer.get_name() == "headless":
+		return
+	var root := Explosion.vfx_pool_root(parent)
+	if root == null:
+		return
+	for kind in ["infantry", "tank", "truck", "vehicle"]:
+		var list: Array = _pool.get(kind, [])
+		list = list.filter(func(n) -> bool: return is_instance_valid(n))
+		_pool[kind] = list
+		if not list.is_empty():
+			continue
+		var fx := _make_fx(kind)
+		if fx == null:
+			continue
+		root.add_child(fx)
+		fx.visible = false
+		_spawn_particles(fx, kind, 1.0)
+		_set_particles_emitting(fx, false)
+		fx.set_meta("hitfx_pooled", true)
+		list.append(fx)
+
+
+static func _max_active() -> int:
+	if QualityManager.get_active_level() == QualityManager.Level.LOW:
+		return MAX_ACTIVE_LOW
+	return MAX_ACTIVE
+
+
+static func _live_active_count() -> int:
+	_active_list = _active_list.filter(func(n) -> bool:
+		return is_instance_valid(n) and not bool((n as Node).get_meta("hitfx_pooled", false)))
+	return _active_list.size()
+
+
+static func _make_fx(kind: String) -> Node3D:
+	var packed := scene_for(kind)
+	if packed == null:
+		return null
+	var fx := packed.instantiate() as Node3D
+	if fx == null:
+		return null
+	fx.set_meta("hitfx_kind", kind)
+	var ap := _find_player(fx)
+	if ap != null:
+		ap.animation_finished.connect(func(_name: String) -> void:
+			if is_instance_valid(fx):
+				_release(fx))
+	return fx
+
+
+static func _find_player(fx: Node) -> AnimationPlayer:
+	var players := fx.find_children("*", "AnimationPlayer", true, false)
+	if players.is_empty():
+		return null
+	return players[0] as AnimationPlayer
+
+
+static func _set_particles_emitting(fx: Node, on: bool) -> void:
+	for node in fx.find_children("*", "GPUParticles3D", true, false):
+		var gp := node as GPUParticles3D
+		if on:
+			gp.restart()
+		gp.emitting = on
+
+
+static func _release(fx: Node3D) -> void:
+	if bool(fx.get_meta("hitfx_pooled", false)):
+		return
+	var tw = fx.get_meta("hitfx_tween", null)
+	if tw is Tween and (tw as Tween).is_valid():
+		(tw as Tween).kill()
+	var ap := _find_player(fx)
+	if ap != null:
+		ap.stop()
+	_set_particles_emitting(fx, false)
+	var light := fx.get_meta("hitfx_light", null) as OmniLight3D
+	if light != null and is_instance_valid(light):
+		light.visible = false
+	fx.visible = false
+	var kind := String(fx.get_meta("hitfx_kind", "vehicle"))
+	var root: Node3D = Explosion.vfx_pool_root(fx) if fx.is_inside_tree() else null
+	var list: Array = _pool.get(kind, [])
+	list = list.filter(func(n) -> bool: return is_instance_valid(n))
+	_pool[kind] = list
+	if root == null or list.size() >= POOL_PER_KIND:
+		fx.queue_free()
+		return
+	fx.set_meta("hitfx_pooled", true)
+	if fx.get_parent() != root:
+		fx.reparent(root, false)
+	list.append(fx)
 
 
 static func scene_for(kind: String) -> PackedScene:
@@ -101,16 +198,27 @@ static func spawn(parent: Node, world_position: Vector3, kind: String = "vehicle
 		return
 	if DisplayServer.get_name() == "headless":
 		return
-	if _active >= MAX_ACTIVE:
+	if _live_active_count() >= _max_active():
 		return
-	var packed := scene_for(kind)
-	if packed == null:
-		return
-	var fx := packed.instantiate() as Node3D
-	if fx == null:
-		return
-	_active += 1
-	parent.add_child(fx)
+	var pw := clampf(power, 0.25, 1.0)
+	var fx: Node3D = null
+	var list: Array = _pool.get(kind, [])
+	while not list.is_empty() and fx == null:
+		var cand = list.pop_back()
+		if is_instance_valid(cand) and not (cand as Node).is_queued_for_deletion() \
+				and (cand as Node).is_inside_tree():
+			fx = cand as Node3D
+	_pool[kind] = list
+	if fx != null:
+		fx.set_meta("hitfx_pooled", false)
+		fx.reparent(parent, false)
+		fx.visible = true
+	else:
+		fx = _make_fx(kind)
+		if fx == null:
+			return
+		parent.add_child(fx)
+	_active_list.append(fx)
 	fx.global_position = world_position
 	var base_scale := 1.0
 	match kind:
@@ -130,35 +238,36 @@ static func spawn(parent: Node, world_position: Vector3, kind: String = "vehicle
 			base_scale = 1.5
 		"infantry":
 			base_scale = 1.3
-	fx.scale = Vector3.ONE * scale_mult * base_scale * clampf(power, 0.25, 1.0)
-	_spawn_particles(fx, kind, clampf(power, 0.25, 1.0))
-	fx.tree_exited.connect(func() -> void:
-		_active = maxi(_active - 1, 0))
-	var players := fx.find_children("*", "AnimationPlayer", true, false)
-	var ap: AnimationPlayer = null
-	if not players.is_empty():
-		ap = players[0] as AnimationPlayer
+	fx.scale = Vector3.ONE * scale_mult * base_scale * pw
+	_spawn_particles(fx, kind, pw)
+	_set_particles_emitting(fx, true)
+	_arm_light(fx, pw)
+	var gen := int(fx.get_meta("hitfx_gen", 0)) + 1
+	fx.set_meta("hitfx_gen", gen)
+	var ap := _find_player(fx)
+	var duration := 1.2
 	if ap != null:
 		var names := ap.get_animation_list()
+		ap.stop()
 		if names.has("Hit"):
 			ap.play("Hit")
 		elif not names.is_empty():
 			ap.play(names[0])
-		ap.animation_finished.connect(func(_name: String) -> void:
-			if is_instance_valid(fx):
-				fx.queue_free())
-	else:
-		var t := parent.get_tree().create_timer(1.2)
-		t.timeout.connect(func() -> void:
-			if is_instance_valid(fx):
-				fx.queue_free())
+		duration = 6.0
+	var t := parent.get_tree().create_timer(duration)
+	t.timeout.connect(func() -> void:
+		if is_instance_valid(fx) and int(fx.get_meta("hitfx_gen", 0)) == gen:
+			_release(fx))
 
 
 ## Engine-side particle layer around the authored GLB: soft smoke, dust and
 ## additive sparks.  The Blender scene supplies the big readable fragments and
 ## flash; these particles give the hit the fine, high-frame-rate detail that a
-## small GLB cannot carry efficiently.
+## small GLB cannot carry efficiently.  Built once per pooled effect.
 static func _spawn_particles(fx: Node3D, kind: String, power: float = 1.0) -> void:
+	if bool(fx.get_meta("hitfx_particles", false)):
+		return
+	fx.set_meta("hitfx_particles", true)
 	_ensure_textures()
 	var is_inf := kind == "infantry"
 	var low_q := QualityManager.get_active_level() == QualityManager.Level.LOW
@@ -178,13 +287,28 @@ static func _spawn_particles(fx: Node3D, kind: String, power: float = 1.0) -> vo
 	if not low_q:
 		var light := OmniLight3D.new()
 		light.light_color = Color(1.0, 0.42, 0.08)
-		light.light_energy = 2.4 * power
-		light.omni_range = (9.0 if not is_inf else 4.0) * (0.6 + 0.4 * power)
 		light.shadow_enabled = false
+		light.light_energy = 0.0
+		light.omni_range = (9.0 if not is_inf else 4.0)
 		fx.add_child(light)
-		var tw := fx.create_tween()
-		tw.tween_property(light, "light_energy", 0.0, 0.30)
-		tw.tween_callback(light.queue_free)
+		fx.set_meta("hitfx_light", light)
+
+
+static func _arm_light(fx: Node3D, power: float) -> void:
+	var light := fx.get_meta("hitfx_light", null) as OmniLight3D
+	if light == null or not is_instance_valid(light):
+		return
+	var is_inf := String(fx.get_meta("hitfx_kind", "")) == "infantry"
+	var old = fx.get_meta("hitfx_tween", null)
+	if old is Tween and (old as Tween).is_valid():
+		(old as Tween).kill()
+	light.visible = true
+	light.light_energy = 2.4 * power
+	light.omni_range = (9.0 if not is_inf else 4.0) * (0.6 + 0.4 * power)
+	var tw := fx.create_tween()
+	fx.set_meta("hitfx_tween", tw)
+	tw.tween_property(light, "light_energy", 0.0, 0.30)
+	tw.tween_callback(light.hide)
 
 
 static func _radial_texture(colors: Array) -> GradientTexture2D:
@@ -216,23 +340,28 @@ static func _particle_burst(parent: Node3D, amount: int, lifetime: float,
 	particles.randomness = 0.45
 	particles.fixed_fps = 30
 	particles.local_coords = false
-	var process := ParticleProcessMaterial.new()
-	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	process.emission_sphere_radius = 0.30
-	process.direction = Vector3(0.0, 1.0, 0.0)
-	process.spread = 180.0
-	process.initial_velocity_min = speed_min
-	process.initial_velocity_max = speed_max
-	process.gravity = gravity
-	process.scale_min = size_min
-	process.scale_max = size_max
-	process.color = color
-	process.damping_min = 1.0
-	process.damping_max = 3.5
-	process.angle_min = 0.0
-	process.angle_max = TAU
-	process.angular_velocity_min = -180.0
-	process.angular_velocity_max = 180.0
+	var process_key := "%s_%s_%s_%s_%s_%s_%s_%s" % [str(color), str(speed_min), str(speed_max),
+			str(gravity), str(size_min), str(size_max), str(lifetime), str(additive)]
+	var process: ParticleProcessMaterial = _process_cache.get(process_key)
+	if process == null:
+		process = ParticleProcessMaterial.new()
+		process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		process.emission_sphere_radius = 0.30
+		process.direction = Vector3(0.0, 1.0, 0.0)
+		process.spread = 180.0
+		process.initial_velocity_min = speed_min
+		process.initial_velocity_max = speed_max
+		process.gravity = gravity
+		process.scale_min = size_min
+		process.scale_max = size_max
+		process.color = color
+		process.damping_min = 1.0
+		process.damping_max = 3.5
+		process.angle_min = 0.0
+		process.angle_max = TAU
+		process.angular_velocity_min = -180.0
+		process.angular_velocity_max = 180.0
+		_process_cache[process_key] = process
 	particles.process_material = process
 	particles.draw_pass_1 = _cached_burst_quad(tex, additive)
 	particles.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))

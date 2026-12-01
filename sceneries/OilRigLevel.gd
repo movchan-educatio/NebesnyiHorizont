@@ -6,6 +6,9 @@ extends "res://sceneries/BigLevel.gd"
 const MAP_SCENE := "res://maps/oil_rig/oil_rig_map.tscn"
 const MapRuntimeScript = preload("res://maps/oil_rig/scripts/map_runtime.gd")
 const RIG_SCALE: float = 0.35
+const GATE_SHAPE_CLEAR: float = 4.5
+const GATE_MESH_CLEAR: float = 3.0
+const WATER_SAFETY_Y: float = 0.2
 const DEFAULT_SPAWN := Vector3(0.0, 144.0, 0.0) * RIG_SCALE
 const ORDERED_GATE_INDICES: Array[int] = [
 	44, 13, 14, 18, 15, 16, 11, 20, 45,
@@ -36,6 +39,7 @@ var _rig_next_torus: MeshInstance3D = null
 var _rig_pulse: float = 0.0
 var _rig_route_refresh_seq: int = 0
 var _rig_static_mat_synced: bool = false
+var _rig_water_cooldown: float = 0.0
 
 
 func _map_path() -> String:
@@ -83,6 +87,7 @@ func _load_map() -> void:
 	_attach_atlas_materials()
 	_nudge_clear_hangar_gates()
 	_build_steel_colliders()
+	_setup_oilrig_lods_and_occluders()
 	_connect_water_kill()
 	_setup_oilrig_gate_triggers()
 
@@ -222,6 +227,19 @@ func _connect_water_kill() -> void:
 	_water_zone = _map_instance.find_child("WaterKillZone", true, false) as Area3D
 	if _water_zone != null and not _water_zone.body_entered.is_connected(_on_oilrig_water_body):
 		_water_zone.body_entered.connect(_on_oilrig_water_body)
+
+
+func _physics_process(delta: float) -> void:
+	super._physics_process(delta)
+	# Safety net independent of the scaled WaterKillZone Area3D.
+	_rig_water_cooldown = maxf(_rig_water_cooldown - delta, 0.0)
+	if _rig_water_cooldown > 0.0:
+		return
+	var d := get_node_or_null("Drone") as Drone
+	if d != null and is_instance_valid(d) and not d.freeze \
+			and d.global_position.y <= WATER_SAFETY_Y:
+		_rig_water_cooldown = 2.0
+		request_respawn()
 
 
 func _on_oilrig_water_body(body: Node3D) -> void:
@@ -438,26 +456,33 @@ func _build_steel_colliders() -> void:
 	if _map_instance == null:
 		return
 	var mc := _map_instance.get_node_or_null("MapColliders")
-	if mc != null:
-		for cs_node in mc.find_children("*", "CollisionShape3D", true, false):
-			var cs := cs_node as CollisionShape3D
-			if cs.shape is ConcavePolygonShape3D:
-				(cs.shape as ConcavePolygonShape3D).backface_collision = true
-	var existing := _map_instance.get_node_or_null("SteelMeshColliders") as Node3D
-	if existing != null:
-		existing.queue_free()
+	_harden_rig_colliders(_map_instance)
+	var old_steel := _map_instance.get_node_or_null("SteelMeshColliders")
+	if old_steel != null:
+		_map_instance.remove_child(old_steel)
+		old_steel.queue_free()
+	var old_world := get_node_or_null("OilRigWorldColliders")
+	if old_world != null:
+		remove_child(old_world)
+		old_world.queue_free()
+	# The map root is scaled by RIG_SCALE; scaled colliders tunnel and misbehave
+	# in GodotPhysics3D, so all collision is rebuilt at unit scale in level space.
 	var container := Node3D.new()
-	container.name = "SteelMeshColliders"
-	_map_instance.add_child(container)
+	container.name = "OilRigWorldColliders"
+	container.transform = Transform3D.IDENTITY
+	add_child(container)
+	var to_level := global_transform.affine_inverse()
+	var gates := _rig_gate_level_positions(to_level)
 	var added := 0
-	var root_inv := _map_instance.global_transform.affine_inverse()
-	# Cover the whole authored rig, not just Modules: decks, legs, girders,
-	# pipes, helipads, hangars and tanker sub-meshes all need solid collision.
+	# Cover the whole authored rig: decks, legs, girders, pipes, helipads,
+	# hangars and tanker sub-meshes all need solid collision.
 	for mi_node in _map_instance.find_children("*", "MeshInstance3D", true, false):
 		var mi := mi_node as MeshInstance3D
 		if mi == null or mi.mesh == null or not mi.is_visible_in_tree():
 			continue
 		if mc != null and mc.is_ancestor_of(mi):
+			continue
+		if _rig_mesh_is_gate_visual(mi):
 			continue
 		var lnm := String(mi.name).to_lower()
 		if lnm.contains("flare") or lnm.contains("glow") or lnm.contains("light") \
@@ -465,25 +490,314 @@ func _build_steel_colliders() -> void:
 				or lnm.contains("flame") or lnm.contains("smoke"):
 			continue
 		var faces := mi.mesh.get_faces()
-		if faces.is_empty():
+		if faces.size() < 3:
+			continue
+		var world_xform := to_level * mi.global_transform
+		var world_faces := _rig_world_faces(faces, world_xform, gates, GATE_MESH_CLEAR)
+		if world_faces.size() < 3:
 			continue
 		var tri := ConcavePolygonShape3D.new()
-		tri.set_faces(faces)
+		tri.set_faces(world_faces)
 		tri.backface_collision = true
 		var sb := StaticBody3D.new()
-		sb.name = "Steel_%s_col" % mi.name
+		sb.name = "WorldSteel_%s" % mi.name
 		sb.collision_layer = 1
 		sb.collision_mask = 1
-		sb.transform = root_inv * mi.global_transform
 		var cs := CollisionShape3D.new()
 		cs.shape = tri
 		sb.add_child(cs)
 		container.add_child(sb)
 		added += 1
-	_harden_rig_colliders(_map_instance)
-	print("[OilRigLevel] SteelMeshColliders ready: %d steel trimeshes (MapColliders=%d)" % [
-		added, mc.get_child_count() if mc != null else -1
+	var shapes_added := 0
+	if mc != null:
+		shapes_added = _build_world_map_colliders(mc, container, to_level, gates)
+		_disable_scaled_map_colliders(mc)
+	print("[OilRigLevel] OilRigWorldColliders ready: %d steel trimeshes, %d map shapes (unit scale)" % [
+		added, shapes_added
 	])
+
+
+const LOD_SKIP_NAMES: Array[StringName] = [&"FPVGates", &"VisibleGateRings", &"RigGateMarkers",
+		&"SpawnPoints", &"Drone"]
+const OCCLUDER_SKIP_WORDS: Array[String] = ["lattice", "rail", "grate", "ladder", "stair",
+		"glass", "window", "hangar", "cage", "pipe", "net", "fence", "truss", "derrick",
+		"crane", "flare", "flame", "light", "glow", "ocean", "water"]
+
+
+func _rig_node_is_lod_excluded(n: Node) -> bool:
+	var cur: Node = n
+	while cur != null and cur != _map_instance:
+		if cur.name in LOD_SKIP_NAMES:
+			return true
+		cur = cur.get_parent()
+	return false
+
+
+func _rig_module_root_name(n: Node) -> String:
+	var cur: Node = n
+	while cur != null and cur != _map_instance:
+		var nm := String(cur.name)
+		if nm.begins_with("Tanker_") or nm.begins_with("Platform_core_"):
+			return nm
+		cur = cur.get_parent()
+	return ""
+
+
+func _rig_mesh_is_opaque(mi: MeshInstance3D) -> bool:
+	if mi.mesh == null or mi.mesh.get_surface_count() == 0:
+		return false
+	for s in range(mi.mesh.get_surface_count()):
+		var mat: Material = mi.get_surface_override_material(s)
+		if mat == null:
+			mat = mi.mesh.surface_get_material(s)
+		if mi.material_override != null:
+			mat = mi.material_override
+		if not (mat is BaseMaterial3D):
+			return false
+		var bm := mat as BaseMaterial3D
+		if bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			return false
+	return true
+
+
+## Distance culling for minor props and conservative occluders buried inside
+## the solid cores of the tanker hulls and platform decks.  Gates, gate
+## rings, markers, spawn points and the drone are never touched.
+func _setup_oilrig_lods_and_occluders() -> void:
+	if _map_instance == null:
+		return
+	var lod_count := 0
+	var occluder_count := 0
+	var posts := _map_instance.find_child("RailPosts", true, false) as MultiMeshInstance3D
+	if posts != null and not _rig_node_is_lod_excluded(posts):
+		posts.visibility_range_end = 420.0
+		posts.visibility_range_end_margin = 50.0
+		posts.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		lod_count += 1
+	var to_level := global_transform.affine_inverse()
+	var gates := _rig_gate_level_positions(to_level)
+	for node in _map_instance.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null or _rig_node_is_lod_excluded(mi):
+			continue
+		var lname := String(mi.name).to_lower()
+		if lname.contains("ocean") or lname.contains("water") or lname.contains("flare") \
+				or lname.contains("flame") or lname.contains("glow") or lname.contains("sky"):
+			continue
+		var local_box := mi.get_aabb()
+		var scl := mi.global_transform.basis.get_scale().abs()
+		var world_size := Vector3(local_box.size.x * scl.x, local_box.size.y * scl.y,
+				local_box.size.z * scl.z)
+		var longest := maxf(world_size.x, maxf(world_size.y, world_size.z))
+		if longest < 8.0:
+			mi.visibility_range_end = 420.0
+			mi.visibility_range_end_margin = 50.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			if longest < 4.0:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			lod_count += 1
+			continue
+		var module_name := _rig_module_root_name(mi)
+		if module_name.is_empty():
+			continue
+		var shortest := minf(world_size.x, minf(world_size.y, world_size.z))
+		if shortest < 8.0 or not _rig_mesh_is_opaque(mi):
+			continue
+		var skip := false
+		for word in OCCLUDER_SKIP_WORDS:
+			if lname.contains(word):
+				skip = true
+				break
+		if skip:
+			continue
+		# Never bury an occluder in a bay that a gate flies through.
+		var level_box: AABB = to_level * mi.global_transform * local_box
+		for g in gates:
+			if level_box.grow(30.0).has_point(g):
+				skip = true
+				break
+		if skip:
+			continue
+		var occ_size := local_box.size * 0.30
+		var occ_center := local_box.get_center()
+		var box := BoxOccluder3D.new()
+		box.size = occ_size
+		var occ := OccluderInstance3D.new()
+		occ.name = "SafeOccluder"
+		occ.occluder = box
+		occ.position = occ_center
+		mi.add_child(occ)
+		occluder_count += 1
+	print("[OilRigLevel] LOD props: %d, safe occluders: %d" % [lod_count, occluder_count])
+
+
+func _rig_gate_level_positions(to_level: Transform3D) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var gates_node := _map_instance.get_node_or_null("FPVGates")
+	if gates_node == null:
+		return out
+	for idx: int in ORDERED_GATE_INDICES:
+		var m := gates_node.get_node_or_null("Gate_%02d" % idx) as Node3D
+		if m != null:
+			out.append(to_level * m.global_position)
+	return out
+
+
+func _rig_mesh_is_gate_visual(mi: Node) -> bool:
+	var n: Node = mi
+	while n != null and n != _map_instance:
+		if n.name == &"FPVGates" or n.name == &"VisibleGateRings":
+			return true
+		n = n.get_parent()
+	return false
+
+
+## Transforms mesh faces into level space, dropping triangles whose centroid
+## lies within `clear` metres of a gate so gate openings never get blocked.
+func _rig_world_faces(faces: PackedVector3Array, xf: Transform3D,
+		gates: Array[Vector3], clear: float) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var near_gate := false
+	if not gates.is_empty() and faces.size() >= 3:
+		var bounds := AABB(xf * faces[0], Vector3.ZERO)
+		for v: Vector3 in faces:
+			bounds = bounds.expand(xf * v)
+		bounds = bounds.grow(clear)
+		for g in gates:
+			if bounds.has_point(g):
+				near_gate = true
+				break
+	if not near_gate:
+		out.resize(faces.size())
+		for i in range(faces.size()):
+			out[i] = xf * faces[i]
+		return out
+	var clear_sq := clear * clear
+	for t in range(faces.size() / 3):
+		var a: Vector3 = xf * faces[t * 3]
+		var b: Vector3 = xf * faces[t * 3 + 1]
+		var c: Vector3 = xf * faces[t * 3 + 2]
+		var ctr := (a + b + c) / 3.0
+		var blocked := false
+		for g in gates:
+			if ctr.distance_squared_to(g) < clear_sq:
+				blocked = true
+				break
+		if not blocked:
+			out.push_back(a)
+			out.push_back(b)
+			out.push_back(c)
+	return out
+
+
+## Distance (metres, level space) from a gate to the oriented shape bounds.
+func _rig_shape_gate_distance(shape: Shape3D, local_gate: Vector3, scl: Vector3) -> float:
+	var closest := local_gate
+	if shape is BoxShape3D:
+		var half := (shape as BoxShape3D).size * 0.5
+		closest = Vector3(clampf(local_gate.x, -half.x, half.x),
+				clampf(local_gate.y, -half.y, half.y), clampf(local_gate.z, -half.z, half.z))
+	elif shape is CylinderShape3D or shape is CapsuleShape3D:
+		var r: float
+		var h: float
+		if shape is CylinderShape3D:
+			r = (shape as CylinderShape3D).radius
+			h = (shape as CylinderShape3D).height
+		else:
+			r = (shape as CapsuleShape3D).radius
+			h = (shape as CapsuleShape3D).height
+		var rad := Vector2(local_gate.x, local_gate.z)
+		if rad.length() > r:
+			rad = rad.normalized() * r
+		closest = Vector3(rad.x, clampf(local_gate.y, -h * 0.5, h * 0.5), rad.y)
+	elif shape is SphereShape3D:
+		var sr := (shape as SphereShape3D).radius
+		closest = local_gate.limit_length(sr)
+	return ((local_gate - closest) * scl).length()
+
+
+func _build_world_map_colliders(mc: Node, container: Node3D, to_level: Transform3D,
+		gates: Array[Vector3]) -> int:
+	var body := StaticBody3D.new()
+	body.name = "WorldMapColliders"
+	body.collision_layer = 1
+	body.collision_mask = 1
+	container.add_child(body)
+	var added := 0
+	var skipped := 0
+	for cs_node in mc.find_children("*", "CollisionShape3D", true, false):
+		var cs := cs_node as CollisionShape3D
+		if cs == null or cs.shape == null or cs.disabled:
+			continue
+		var gxf := to_level * cs.global_transform
+		var scl := gxf.basis.get_scale().abs()
+		var rot := gxf.basis.orthonormalized()
+		var inv := gxf.affine_inverse()
+		var too_close := false
+		for g in gates:
+			if _rig_shape_gate_distance(cs.shape, inv * g, scl) < GATE_SHAPE_CLEAR:
+				too_close = true
+				break
+		if too_close:
+			skipped += 1
+			continue
+		var shape: Shape3D = null
+		if cs.shape is BoxShape3D:
+			var nb := BoxShape3D.new()
+			nb.size = (cs.shape as BoxShape3D).size * scl
+			shape = nb
+		elif cs.shape is CylinderShape3D:
+			var src_cyl := cs.shape as CylinderShape3D
+			var ncyl := CylinderShape3D.new()
+			ncyl.radius = src_cyl.radius * maxf(scl.x, scl.z)
+			ncyl.height = src_cyl.height * scl.y
+			shape = ncyl
+		elif cs.shape is SphereShape3D:
+			var nsph := SphereShape3D.new()
+			nsph.radius = (cs.shape as SphereShape3D).radius * maxf(scl.x, maxf(scl.y, scl.z))
+			shape = nsph
+		elif cs.shape is CapsuleShape3D:
+			var src_cap := cs.shape as CapsuleShape3D
+			var ncap := CapsuleShape3D.new()
+			ncap.radius = src_cap.radius * maxf(scl.x, scl.z)
+			ncap.height = src_cap.height * scl.y
+			shape = ncap
+		elif cs.shape is ConcavePolygonShape3D:
+			var wf := _rig_world_faces((cs.shape as ConcavePolygonShape3D).get_faces(),
+					gxf, gates, GATE_SHAPE_CLEAR)
+			if wf.size() < 3:
+				continue
+			var ncon := ConcavePolygonShape3D.new()
+			ncon.set_faces(wf)
+			ncon.backface_collision = true
+			var ncs_con := CollisionShape3D.new()
+			ncs_con.name = "W_%s" % cs.name
+			ncs_con.shape = ncon
+			body.add_child(ncs_con)
+			added += 1
+			continue
+		if shape == null:
+			continue
+		var ncs := CollisionShape3D.new()
+		ncs.name = "W_%s" % cs.name
+		ncs.shape = shape
+		ncs.transform = Transform3D(rot, gxf.origin)
+		body.add_child(ncs)
+		added += 1
+	if skipped > 0:
+		print("[OilRigLevel] WorldMapColliders skipped %d shapes within %.1f m of gates" % [skipped, GATE_SHAPE_CLEAR])
+	return added
+
+
+func _disable_scaled_map_colliders(mc: Node) -> void:
+	# map_runtime re-hardens StaticBodies deferred; this meta makes it skip them.
+	mc.set_meta("scaled_colliders_replaced", true)
+	if mc is CollisionObject3D:
+		(mc as CollisionObject3D).collision_layer = 0
+		(mc as CollisionObject3D).collision_mask = 0
+	for n in mc.find_children("*", "CollisionObject3D", true, false):
+		(n as CollisionObject3D).collision_layer = 0
+		(n as CollisionObject3D).collision_mask = 0
 
 
 ## Every rig deck/leg/girder/pipe/helipad collider answers on layer 1, and

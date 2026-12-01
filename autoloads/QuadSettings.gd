@@ -22,6 +22,13 @@ var rate_roll := 667
 var rate_yaw := 667
 ## 0 = Actual Rates, 1 = Betaflight, 2 = Quick (matches ControlProfile.RateType).
 var rate_type: int = 0
+## Per-axis Betaflight RC rate (0.1..2.5) and Super rate (0..0.95).
+var rc_rate_roll := 1.0
+var rc_rate_pitch := 1.0
+var rc_rate_yaw := 1.0
+var super_rate_roll := 0.70
+var super_rate_pitch := 0.70
+var super_rate_yaw := 0.70
 var expo_pitch := 0.2
 var expo_roll := 0.2
 var expo_yaw := 0.2
@@ -116,6 +123,11 @@ func load_quad_settings() -> void:
 			rate_yaw = int(clamp(config.get_value("rates", "yaw"), 90, 1800))
 		if config.has_section_key("rates", "rate_type"):
 			rate_type = clampi(int(config.get_value("rates", "rate_type")), 0, 2)
+		for ax in ["roll", "pitch", "yaw"]:
+			if config.has_section_key("rates", "rc_rate_" + ax):
+				set("rc_rate_" + ax, clampf(float(config.get_value("rates", "rc_rate_" + ax)), 0.1, 2.5))
+			if config.has_section_key("rates", "super_rate_" + ax):
+				set("super_rate_" + ax, clampf(float(config.get_value("rates", "super_rate_" + ax)), 0.0, 0.95))
 		if config.has_section_key("expos", "pitch"):
 			expo_pitch = clamp(config.get_value("expos", "pitch"), 0.0, 1.0)
 		if config.has_section_key("expos", "roll"):
@@ -163,6 +175,9 @@ func save_quad_settings() -> void:
 		config.set_value("rates", "roll", rate_roll)
 		config.set_value("rates", "yaw", rate_yaw)
 		config.set_value("rates", "rate_type", clampi(rate_type, 0, 2))
+		for ax in ["roll", "pitch", "yaw"]:
+			config.set_value("rates", "rc_rate_" + ax, get("rc_rate_" + ax))
+			config.set_value("rates", "super_rate_" + ax, get("super_rate_" + ax))
 		config.set_value("expos", "pitch", expo_pitch)
 		config.set_value("expos", "roll", expo_roll)
 		config.set_value("expos", "yaw", expo_yaw)

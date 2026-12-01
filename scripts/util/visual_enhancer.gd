@@ -60,7 +60,20 @@ static func setup_world_environment(env: Environment) -> void:
 	# The Mobile renderer does not implement the screen-space stack; setting
 	# these properties there only spams errors, and QualityManager disables
 	# them on LOW/MEDIUM anyway.
-	var mobile := RenderingServer.get_current_rendering_method() == "mobile"
+	# Mobile renderer, forced phone UI and iOS must never enable SSAO/SSIL or
+	# volumetric fog: those passes do not exist there and only spam errors.
+	var mobile := RenderingServer.get_current_rendering_method() == "mobile" \
+			or MenuUI.is_mobile_ui() or OS.has_feature("mobile") \
+			or OS.get_name() == "iOS"
+	if mobile:
+		# Force the whole unsupported stack off, not just "don't turn it on":
+		# an authored scene must not keep stale flags that the Mobile renderer
+		# would warn about every frame.  QualityManager re-asserts the same.
+		env.ssao_enabled = false
+		env.ssil_enabled = false
+		env.sdfgi_enabled = false
+		env.ssr_enabled = false
+		env.volumetric_fog_enabled = false
 	if not mobile:
 		env.ssao_enabled = true
 		env.ssao_radius = 1.2 # Calibrated in 1.0 - 1.5 range
@@ -99,11 +112,20 @@ static func setup_world_environment(env: Environment) -> void:
 	
 	# 6. Glow & post-process: gentle bloom only on the hottest highlights
 	# (sunlit metal, windows, muzzle flashes), then filmic colour grading.
-	env.glow_enabled = true
+	# Phones get the subtle pass on MEDIUM/HIGH only; LOW skips it to protect
+	# fill rate.  The tight threshold keeps it on glints, not the whole frame.
+	var low_mobile := mobile \
+			and QUALITY_MANAGER.get_active_level() == QUALITY_MANAGER.Level.LOW
+	env.glow_enabled = not low_mobile
 	env.glow_normalized = true
-	env.glow_intensity = 0.30
-	env.glow_bloom = 0.09
-	env.glow_hdr_threshold = 1.05
+	if mobile:
+		env.glow_intensity = 0.24
+		env.glow_bloom = 0.05
+		env.glow_hdr_threshold = 1.20
+	else:
+		env.glow_intensity = 0.30
+		env.glow_bloom = 0.09
+		env.glow_hdr_threshold = 1.05
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	
 	env.adjustment_enabled = true

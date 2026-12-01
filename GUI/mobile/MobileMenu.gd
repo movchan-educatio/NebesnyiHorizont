@@ -16,6 +16,9 @@ const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
 const MenuIcons = preload("res://GUI/ui/MenuIcons.gd")
 const CinematicOverlay = preload("res://scripts/util/cinematic_overlay.gd")
 const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
+const DroneWeaponsScript = preload("res://combat/drone_weapons.gd")
+const HudLayoutManagerScript = preload("res://scripts/util/hud_layout_manager.gd")
+const FpsTouchHudScript = preload("res://combat/fps_bodycam/fps_touch_hud.gd")
 ## OptionButton id for the disabled action row.  Godot's -1 means "auto id",
 ## so a dedicated sentinel is required to represent "no channel".
 const ACTION_DISABLED_ID := 99
@@ -174,6 +177,7 @@ var _rate_status: Label
 var _hangar_container: SubViewportContainer = null
 var _hangar_viewport: SubViewport = null
 var _hangar_holder: Node3D = null
+var _weapon_buttons: Array[Dictionary] = []
 var _hangar_camera: Camera3D = null
 var _hangar_diorama: Node3D = null
 var _hangar_pad_rotator: Node3D = null
@@ -195,6 +199,9 @@ var _hero_load_token := 0
 var _hangar_load_token := 0
 var _rebuilding_screens := false
 var _handing_off_loading := false
+var _async_load_active := false
+var _async_load_path := ""
+var _async_loading_bar: ProgressBar = null
 
 # --- Settings Tabs & PC Parity ---
 var _settings_panels: Dictionary = {}
@@ -206,6 +213,11 @@ var _hud_toggles: Dictionary = {}
 var _quality_buttons: Dictionary = {}
 var _fps_slider_hud: HSlider = null
 var _fps_label_hud: Label = null
+var _hud_global_scale_slider: HSlider = null
+var _hud_global_scale_lbl: Label = null
+var _hud_global_opacity_slider: HSlider = null
+var _hud_global_opacity_lbl: Label = null
+var _infantry_hud_preview: Node = null
 
 
 # ---------------------------------------------------------------- UI Controls
@@ -321,13 +333,22 @@ class StickPreview extends Control:
 ## Visual Rate Curve representation
 class RateCurve extends Control:
 	var profile: Dictionary = {}
+	# >= 0 means a touch curve: TouchControls applies this expo to the stick
+	# first and the flight profile then runs without expo (no double expo).
+	var touch_expo: float = -1.0
+	var _cp: ControlProfile = ControlProfile.new()
 
 	func _init() -> void:
 		custom_minimum_size = Vector2(0, 150)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	func set_profile(value: Dictionary) -> void:
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PREDELETE and _cp != null and is_instance_valid(_cp):
+			_cp.free()
+
+	func set_profile(value: Dictionary, p_touch_expo: float = -1.0) -> void:
 		profile = value
+		touch_expo = p_touch_expo
 		queue_redraw()
 
 	func _draw() -> void:
@@ -350,7 +371,6 @@ class RateCurve extends Control:
 			var y := top + (bottom - top) * i / 4.0
 			draw_line(Vector2(left, y), Vector2(right, y), grid, 1.0)
 		var font := VoltThemeScript.font_mono()
-		draw_string(font, Vector2(2, top + 7), "100%", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, VoltThemeScript.STONE_DIM)
 		draw_string(font, Vector2(8, bottom + 12), "0", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, VoltThemeScript.STONE_DIM)
 		var stick_axis_lbl := "STICK" if MenuUI.is_english() else "СТІК"
 		draw_string(font, Vector2(right - 40, bottom + 12), stick_axis_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, VoltThemeScript.STONE_DIM)
@@ -365,16 +385,31 @@ class RateCurve extends Control:
 			draw_rect(Rect2(lx, top + 5.0, 8.0, 8.0), item["col"] as Color, true)
 			draw_string(font, Vector2(lx + 12.0, top + 12.0), str(item["name"]),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 10, VoltThemeScript.TEXT)
+		# Evaluate the real flight curve (ControlProfile) for each axis.
+		_cp.apply_rate_profile(profile, touch_expo >= 0.0)
+		var curves: Array = []
+		var peak := 200.0
+		for n in range(legend.size()):
+			var rates := PackedFloat32Array()
+			for i in range(33):
+				var x := i / 32.0
+				var stick := x
+				if touch_expo >= 0.0:
+					stick = x * (1.0 - touch_expo) + touch_expo * x * x * x
+				var deg := absf(_cp.get_axis_rate(n, stick))
+				rates.append(deg)
+				peak = maxf(peak, deg)
+			curves.append(rates)
+		draw_string(font, Vector2(2, top + 7), "%d" % int(peak),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 10, VoltThemeScript.STONE_DIM)
 		for n in range(legend.size()):
 			var axis: Dictionary = legend[n]
-			var rate := float(profile.get("rate_" + str(axis["key"]), 667))
-			var expo := float(profile.get("expo_" + str(axis["key"]), 0.2))
+			var rates: PackedFloat32Array = curves[n]
 			var shift := (float(n) - 1.0) * 2.2
 			var points := PackedVector2Array()
 			for i in range(33):
 				var x := i / 32.0
-				var shaped := x * (1.0 - expo) + pow(x, 3.0) * expo
-				var norm := clampf(shaped * (rate / 900.0), 0.0, 1.0)
+				var norm := clampf(rates[i] / peak, 0.0, 1.0)
 				points.append(Vector2(left + (right - left) * x,
 						bottom - (bottom - top) * norm + shift))
 			draw_polyline(points, axis["col"] as Color, 2.5 - n * 0.25, true)
@@ -471,6 +506,9 @@ func _ready() -> void:
 	_apply_masthead_layout()
 	_update_status()
 	MenuUI.localize_tree(self)
+	if is_instance_valid(Global) and Global.has_signal("hud_layout_changed") \
+			and not Global.is_connected("hud_layout_changed", Callable(self, "_sync_hud_sliders")):
+		Global.connect("hud_layout_changed", Callable(self, "_sync_hud_sliders"))
 	set_process(true)
 	if not embedded:
 		call_deferred("_prefetch_roster")
@@ -509,6 +547,10 @@ func _on_prefetch_timer_timeout() -> void:
 
 
 func _process(delta: float) -> void:
+	if _async_load_active:
+		_poll_async_load()
+		if _async_load_active:
+			return
 	if not is_visible_in_tree():
 		return
 	_update_status()
@@ -1540,7 +1582,7 @@ func _build_3d_hero() -> Control:
 	_hero_viewport = SubViewport.new()
 	_hero_viewport.own_world_3d = true
 	_hero_viewport.transparent_bg = true
-	_hero_viewport.msaa_3d = Viewport.MSAA_4X
+	_hero_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	_hero_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	_hero_viewport.scaling_3d_scale = 1.0
 	_hero_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
@@ -2151,6 +2193,9 @@ func _update_hero_drone_info(preset_idx: int) -> void:
 		var mass := int(round((float(p.get("dry", 0.4)) + float(p.get("batt", 0.2))) * 1000.0))
 		var twr := float(p.get("twr", 5.0))
 		var kv := int(p.get("kv", 2000))
+		var loaded := _weapon_loadout(preset_idx, mass, twr)
+		mass = int(loaded["mass"])
+		twr = float(loaded["twr"])
 		if MenuUI.is_english():
 			_hero_drone_specs.text = "MASS %dG  //  TWR %.1f:1  //  %d KV" % [mass, twr, kv]
 		else:
@@ -2289,7 +2334,7 @@ func _build_controls() -> void:
 	var radio_vp := SubViewport.new()
 	radio_vp.own_world_3d = true
 	radio_vp.transparent_bg = true
-	radio_vp.msaa_3d = Viewport.MSAA_4X
+	radio_vp.msaa_3d = Viewport.MSAA_DISABLED
 	radio_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	radio_vp.scaling_3d_scale = 1.0
 	radio_vp.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
@@ -2727,10 +2772,17 @@ func _load_profiles() -> void:
 		if not (stored is Dictionary):
 			stored = {}
 	_rate_profiles = stored.duplicate(true)
-	if not _rate_profiles.has("radio"):
-		_rate_profiles["radio"] = {"rate_roll": 667, "rate_pitch": 667, "rate_yaw": 667, "expo_roll": 0.2, "expo_pitch": 0.2, "expo_yaw": 0.2}
-	if not _rate_profiles.has("touch"):
-		_rate_profiles["touch"] = {"rate_roll": 500, "rate_pitch": 500, "rate_yaw": 500, "expo_roll": 0.3, "expo_pitch": 0.3, "expo_yaw": 0.3}
+	for default_tab in ["radio", "touch"]:
+		var base: Dictionary = gs.default_mobile_rate_profile(default_tab) if gs != null \
+				else {"rate_type": 0, "rate_roll": 667, "rate_pitch": 667, "rate_yaw": 667,
+				"rc_rate_roll": 1.0, "rc_rate_pitch": 1.0, "rc_rate_yaw": 1.0,
+				"super_rate_roll": 0.7, "super_rate_pitch": 0.7, "super_rate_yaw": 0.7,
+				"expo_roll": 0.2, "expo_pitch": 0.2, "expo_yaw": 0.2}
+		var saved_tab: Variant = _rate_profiles.get(default_tab, {})
+		if saved_tab is Dictionary:
+			for key in saved_tab:
+				base[key] = saved_tab[key]
+		_rate_profiles[default_tab] = base
 	if QuadSettings.custom_rates:
 		# Mirror QuadSettings back into the profile that owns the mirror only.
 		# Mirroring into "radio" unconditionally let a touch flight rewrite the
@@ -2746,6 +2798,10 @@ func _load_profiles() -> void:
 			_rate_profiles[mirror_tab]["expo_roll"] = QuadSettings.expo_roll
 			_rate_profiles[mirror_tab]["expo_pitch"] = QuadSettings.expo_pitch
 			_rate_profiles[mirror_tab]["expo_yaw"] = QuadSettings.expo_yaw
+			_rate_profiles[mirror_tab]["rate_type"] = QuadSettings.rate_type
+			for ax in ["roll", "pitch", "yaw"]:
+				_rate_profiles[mirror_tab]["rc_rate_" + ax] = float(QuadSettings.get("rc_rate_" + ax))
+				_rate_profiles[mirror_tab]["super_rate_" + ax] = float(QuadSettings.get("super_rate_" + ax))
 
 
 ## Mirror one mobile rate profile into the shared QuadSettings for flight and
@@ -2764,6 +2820,12 @@ func _sync_profile_to_quad(tab: String) -> void:
 	QuadSettings.expo_roll = float(prof.get("expo_roll", QuadSettings.expo_roll))
 	QuadSettings.expo_pitch = float(prof.get("expo_pitch", QuadSettings.expo_pitch))
 	QuadSettings.expo_yaw = float(prof.get("expo_yaw", QuadSettings.expo_yaw))
+	QuadSettings.rate_type = clampi(int(prof.get("rate_type", QuadSettings.rate_type)), 0, 2)
+	for ax in ["roll", "pitch", "yaw"]:
+		QuadSettings.set("rc_rate_" + ax, clampf(float(prof.get("rc_rate_" + ax,
+				QuadSettings.get("rc_rate_" + ax))), 0.1, 2.5))
+		QuadSettings.set("super_rate_" + ax, clampf(float(prof.get("super_rate_" + ax,
+				QuadSettings.get("super_rate_" + ax))), 0.0, 0.95))
 	QuadSettings.save_quad_settings()
 
 
@@ -2774,13 +2836,6 @@ func _build_rates() -> void:
 	v.add_theme_constant_override("separation", _gap(12))
 	screen.add_child(v)
 
-	# Name the curve mode actually used in flight (QuadSettings.rate_type), not
-	# a hard-coded "BETAFLIGHT" while the simulator defaults to ACTUAL rates.
-	var rate_mode_name := "ACTUAL RATES"
-	match int(QuadSettings.rate_type):
-		1: rate_mode_name = "CLASSIC"
-		2: rate_mode_name = "QUICK"
-
 	var is_en := MenuUI.is_english()
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", _gap(12))
@@ -2790,8 +2845,8 @@ func _build_rates() -> void:
 	title_box.add_theme_constant_override("separation", _gap(2))
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title_box)
-	title_box.add_child(_label("РЕЙТИ ТА ЕКСПОНЕНТА (%s)" % rate_mode_name,
-			22, VoltThemeScript.TEXT, VoltThemeScript.font_display()))
+	var title_lbl := _label("", 22, VoltThemeScript.TEXT, VoltThemeScript.font_display())
+	title_box.add_child(title_lbl)
 	title_box.add_child(_label("Крива чутливості для радіопульта та сенсорних стіків",
 			12, VoltThemeScript.STONE_DIM))
 
@@ -2824,16 +2879,51 @@ func _build_rates() -> void:
 
 	_rate_curve = RateCurve.new()
 	_rate_curve.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_rate_curve.set_profile(_rate_profiles.get(_rate_tab, {}))
 	left_v.add_child(_rate_curve)
+
+	left_v.add_child(_label("ТИП РЕЙТІВ" if not is_en else "RATE TYPE", 12,
+			VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
+	var type_row := HBoxContainer.new()
+	type_row.add_theme_constant_override("separation", _gap(6))
+	left_v.add_child(type_row)
+	# [label, QuadSettings/ControlProfile rate_type id]
+	var type_defs := [["BETAFLIGHT", 1], ["ACTUAL", 0], ["QUICK", 2]]
+	var type_btns: Array = []
+	for td in type_defs:
+		var tb := _button(str(td[0]), 34, false)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		type_row.add_child(tb)
+		type_btns.append(tb)
 
 	var right_card := _panel(VoltThemeScript.SURFACE, VoltThemeScript.BORDER, 1, 16)
 	right_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(right_card)
 
+	var right_scroll := ScrollContainer.new()
+	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_card.add_child(right_scroll)
+
 	var right_v := VBoxContainer.new()
+	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_v.add_theme_constant_override("separation", _gap(10))
-	right_card.add_child(right_v)
+	right_scroll.add_child(right_v)
+
+	# Touch Acro expo is a single stick-shaping value owned by TouchControls
+	# (Global touch_expo); the per-axis expo sliders only drive the radio profile.
+	var touch_expo_box := VBoxContainer.new()
+	touch_expo_box.add_theme_constant_override("separation", _gap(2))
+	right_v.add_child(touch_expo_box)
+	var cur_touch_expo := clampf(float(Global.menu_settings.get("touch_expo", 0.40)), 0.0, 0.85)
+	var touch_expo_lbl := _label(("TOUCH EXPO: %.2f" if is_en else "EXPO СЕНСОРА: %.2f") % cur_touch_expo,
+			12, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	touch_expo_box.add_child(touch_expo_lbl)
+	var touch_expo_slider := _slider(cur_touch_expo, 0.0, 0.85, 0.01, func(val: float):
+		_set_touch_expo_setting(val)
+		touch_expo_lbl.text = ("TOUCH EXPO: %.2f" if is_en else "EXPO СЕНСОРА: %.2f") % val
+		_rate_curve.set_profile(_rate_profiles[_rate_tab], val)
+	)
+	touch_expo_box.add_child(touch_expo_slider)
 
 	var axis_controls := {}
 	for axis in RATE_AXES:
@@ -2843,53 +2933,111 @@ func _build_rates() -> void:
 
 		var a_key: String = str(axis["key"])
 		var a_name: String = str(axis["name"])
-		var cur_rate: float = float(_rate_profiles[_rate_tab].get("rate_" + a_key, 667))
-		var rate_lbl := _label("%s RATE: %d deg/s" % [a_name, int(cur_rate)],
-				13, axis["col"] as Color, VoltThemeScript.font_mono())
-		ax_box.add_child(rate_lbl)
-		var rate_slider := _slider(cur_rate, 200, 1000, 10, func(val: float):
-			rate_lbl.text = "%s RATE: %d deg/s" % [a_name, int(val)]
-			_rate_profiles[_rate_tab]["rate_" + a_key] = val
-			_rate_curve.set_profile(_rate_profiles[_rate_tab])
-		)
-		ax_box.add_child(rate_slider)
+		var a_col: Color = axis["col"] as Color
 
-		var cur_expo: float = float(_rate_profiles[_rate_tab].get("expo_" + a_key, 0.2))
-		var expo_lbl := _label("%s EXPO: %.2f" % [a_name, cur_expo],
-				12, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
-		ax_box.add_child(expo_lbl)
-		var expo_slider := _slider(cur_expo, 0.0, 0.8, 0.05, func(val: float):
-			expo_lbl.text = "%s EXPO: %.2f" % [a_name, val]
-			_rate_profiles[_rate_tab]["expo_" + a_key] = val
-			_rate_curve.set_profile(_rate_profiles[_rate_tab])
+		var rate_box := VBoxContainer.new()
+		ax_box.add_child(rate_box)
+		var rate_lbl := _label("", 13, a_col, VoltThemeScript.font_mono())
+		rate_box.add_child(rate_lbl)
+		var rate_slider := _slider(667, 200, 1000, 10, func(val: float):
+			_rate_profiles[_rate_tab]["rate_" + a_key] = val
+			rate_lbl.text = "%s MAX RATE: %d deg/s" % [a_name, int(val)]
+			_rate_curve.set_profile(_rate_profiles[_rate_tab], _curve_touch_expo())
 		)
-		ax_box.add_child(expo_slider)
+		rate_box.add_child(rate_slider)
+
+		var bf_box := VBoxContainer.new()
+		ax_box.add_child(bf_box)
+		var rc_lbl := _label("", 13, a_col, VoltThemeScript.font_mono())
+		bf_box.add_child(rc_lbl)
+		var rc_slider := _slider(1.0, 0.10, 2.50, 0.01, func(val: float):
+			_rate_profiles[_rate_tab]["rc_rate_" + a_key] = val
+			rc_lbl.text = "%s RC RATE: %.2f" % [a_name, val]
+			_rate_curve.set_profile(_rate_profiles[_rate_tab], _curve_touch_expo())
+		)
+		bf_box.add_child(rc_slider)
+		var sup_lbl := _label("", 12, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+		bf_box.add_child(sup_lbl)
+		var sup_slider := _slider(0.70, 0.0, 0.95, 0.01, func(val: float):
+			_rate_profiles[_rate_tab]["super_rate_" + a_key] = val
+			sup_lbl.text = "%s SUPER RATE: %.2f" % [a_name, val]
+			_rate_curve.set_profile(_rate_profiles[_rate_tab], _curve_touch_expo())
+		)
+		bf_box.add_child(sup_slider)
+
+		var expo_box := VBoxContainer.new()
+		ax_box.add_child(expo_box)
+		var expo_lbl := _label("", 12, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+		expo_box.add_child(expo_lbl)
+		var expo_slider := _slider(0.2, 0.0, 0.85, 0.01, func(val: float):
+			_rate_profiles[_rate_tab]["expo_" + a_key] = val
+			expo_lbl.text = "%s EXPO: %.2f" % [a_name, val]
+			_rate_curve.set_profile(_rate_profiles[_rate_tab], _curve_touch_expo())
+		)
+		expo_box.add_child(expo_slider)
 		axis_controls[a_key] = {
-			"rate_lbl": rate_lbl, "rate_slider": rate_slider,
-			"expo_lbl": expo_lbl, "expo_slider": expo_slider,
+			"rate_box": rate_box, "rate_lbl": rate_lbl, "rate_slider": rate_slider,
+			"bf_box": bf_box, "rc_lbl": rc_lbl, "rc_slider": rc_slider,
+			"sup_lbl": sup_lbl, "sup_slider": sup_slider,
+			"expo_box": expo_box, "expo_lbl": expo_lbl, "expo_slider": expo_slider,
 			"name": a_name
 		}
 
-	var switch_rate_tab := func(target_tab: String):
-		_rate_tab = target_tab
+	# Pull every control, the title and the curve in line with the active tab.
+	var refresh_controls := func():
+		var prof: Dictionary = _rate_profiles[_rate_tab]
+		var rtype := clampi(int(prof.get("rate_type", 0)), 0, 2)
+		var is_touch_tab := _rate_tab == "touch"
 		VoltThemeScript.apply_button_variant(radio_tab_btn, "primary" if _rate_tab == "radio" else "secondary", 10)
-		VoltThemeScript.apply_button_variant(touch_tab_btn, "primary" if _rate_tab == "touch" else "secondary", 10)
+		VoltThemeScript.apply_button_variant(touch_tab_btn, "primary" if is_touch_tab else "secondary", 10)
+		for i in range(type_btns.size()):
+			VoltThemeScript.apply_button_variant(type_btns[i],
+					"primary" if int(type_defs[i][1]) == rtype else "secondary", 10)
+		var mode_name := "ACTUAL RATES"
+		if rtype == 1:
+			mode_name = "BETAFLIGHT"
+		elif rtype == 2:
+			mode_name = "QUICK"
+		title_lbl.text = "РЕЙТИ ТА ЕКСПОНЕНТА (%s)" % mode_name
+		var te := clampf(float(Global.menu_settings.get("touch_expo", 0.40)), 0.0, 0.85)
+		touch_expo_box.visible = is_touch_tab
+		touch_expo_slider.set_value_no_signal(te)
+		touch_expo_lbl.text = ("TOUCH EXPO: %.2f" if is_en else "EXPO СЕНСОРА: %.2f") % te
 		for a_key in axis_controls:
 			var ctrl: Dictionary = axis_controls[a_key]
-			var r_v: float = float(_rate_profiles[_rate_tab].get("rate_" + a_key, 667.0))
-			var e_v: float = float(_rate_profiles[_rate_tab].get("expo_" + a_key, 0.20))
-			var r_lbl: Label = ctrl["rate_lbl"]
-			var r_s: Slider = ctrl["rate_slider"]
-			var e_lbl: Label = ctrl["expo_lbl"]
-			var e_s: Slider = ctrl["expo_slider"]
-			r_lbl.text = "%s RATE: %d deg/s" % [ctrl["name"], int(r_v)]
-			r_s.set_value_no_signal(r_v)
-			e_lbl.text = "%s EXPO: %.2f" % [ctrl["name"], e_v]
-			e_s.set_value_no_signal(e_v)
-		_rate_curve.set_profile(_rate_profiles[_rate_tab])
+			var nm: String = ctrl["name"]
+			var r_v: float = float(prof.get("rate_" + a_key, 667.0))
+			var rc_v: float = float(prof.get("rc_rate_" + a_key, 1.0))
+			var sp_v: float = float(prof.get("super_rate_" + a_key, 0.70))
+			var e_v: float = float(prof.get("expo_" + a_key, 0.20))
+			(ctrl["rate_box"] as Control).visible = rtype != 1
+			(ctrl["bf_box"] as Control).visible = rtype == 1
+			(ctrl["expo_box"] as Control).visible = not is_touch_tab
+			(ctrl["rate_lbl"] as Label).text = "%s MAX RATE: %d deg/s" % [nm, int(r_v)]
+			(ctrl["rate_slider"] as Slider).set_value_no_signal(r_v)
+			(ctrl["rc_lbl"] as Label).text = "%s RC RATE: %.2f" % [nm, rc_v]
+			(ctrl["rc_slider"] as Slider).set_value_no_signal(rc_v)
+			(ctrl["sup_lbl"] as Label).text = "%s SUPER RATE: %.2f" % [nm, sp_v]
+			(ctrl["sup_slider"] as Slider).set_value_no_signal(sp_v)
+			(ctrl["expo_lbl"] as Label).text = "%s EXPO: %.2f" % [nm, e_v]
+			(ctrl["expo_slider"] as Slider).set_value_no_signal(e_v)
+		_rate_curve.set_profile(prof, te if is_touch_tab else -1.0)
+	refresh_controls.call()
 
-	radio_tab_btn.pressed.connect(func(): switch_rate_tab.call("radio"))
-	touch_tab_btn.pressed.connect(func(): switch_rate_tab.call("touch"))
+	for i in range(type_btns.size()):
+		var type_id: int = int(type_defs[i][1])
+		(type_btns[i] as Button).pressed.connect(func():
+			_rate_profiles[_rate_tab]["rate_type"] = type_id
+			refresh_controls.call()
+		)
+	radio_tab_btn.pressed.connect(func():
+		_rate_tab = "radio"
+		refresh_controls.call()
+	)
+	touch_tab_btn.pressed.connect(func():
+		_rate_tab = "touch"
+		refresh_controls.call()
+	)
 
 	right_v.add_child(_spacer(_gap(6)))
 	right_v.add_child(_label("ГОТОВІ ПРЕСЕТИ РЕЙТІВ", 12, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
@@ -2898,11 +3046,12 @@ func _build_rates() -> void:
 	preset_row.add_theme_constant_override("separation", _gap(6))
 	right_v.add_child(preset_row)
 
+	# rate = max deg/s for Actual/Quick; rc/sup = Betaflight RC and Super rate.
 	var presets: Array[Dictionary] = [
-		{"name": "ТРЕНУВАННЯ", "icon": "school", "rate": 450.0, "expo": 0.30},
-		{"name": "ФРІСТАЙЛ", "icon": "bolt", "rate": 667.0, "expo": 0.20},
-		{"name": "ГОНКИ", "icon": "flag", "rate": 850.0, "expo": 0.15},
-		{"name": "КІНОДРОН", "icon": "camera", "rate": 350.0, "expo": 0.40},
+		{"name": "ТРЕНУВАННЯ", "icon": "school", "rate": 450.0, "expo": 0.30, "rc": 1.00, "sup": 0.55},
+		{"name": "ФРІСТАЙЛ", "icon": "bolt", "rate": 667.0, "expo": 0.20, "rc": 1.00, "sup": 0.70},
+		{"name": "ГОНКИ", "icon": "flag", "rate": 850.0, "expo": 0.15, "rc": 1.20, "sup": 0.72},
+		{"name": "КІНОДРОН", "icon": "camera", "rate": 350.0, "expo": 0.40, "rc": 0.80, "sup": 0.40},
 	]
 	for p_info in presets:
 		var p_btn := _button(str(p_info["name"]), 38)
@@ -2919,20 +3068,17 @@ func _build_rates() -> void:
 		p_btn.add_theme_constant_override("h_separation", _gap(6))
 		var r_val: float = float(p_info["rate"])
 		var e_val: float = float(p_info["expo"])
+		var rc_val: float = float(p_info["rc"])
+		var sup_val: float = float(p_info["sup"])
 		p_btn.pressed.connect(func():
 			for a_key in axis_controls:
 				_rate_profiles[_rate_tab]["rate_" + a_key] = r_val
 				_rate_profiles[_rate_tab]["expo_" + a_key] = e_val
-				var ctrl: Dictionary = axis_controls[a_key]
-				var r_lbl: Label = ctrl["rate_lbl"]
-				var r_s: Slider = ctrl["rate_slider"]
-				var e_lbl: Label = ctrl["expo_lbl"]
-				var e_s: Slider = ctrl["expo_slider"]
-				r_lbl.text = "%s RATE: %d deg/s" % [ctrl["name"], int(r_val)]
-				r_s.value = r_val
-				e_lbl.text = "%s EXPO: %.2f" % [ctrl["name"], e_val]
-				e_s.value = e_val
-			_rate_curve.set_profile(_rate_profiles[_rate_tab])
+				_rate_profiles[_rate_tab]["rc_rate_" + a_key] = rc_val
+				_rate_profiles[_rate_tab]["super_rate_" + a_key] = sup_val
+			if _rate_tab == "touch":
+				_set_touch_expo_setting(e_val)
+			refresh_controls.call()
 		)
 		preset_row.add_child(p_btn)
 
@@ -2951,6 +3097,21 @@ func _build_rates() -> void:
 		save_rates_btn.text = MenuUI.translate_text("ЗБЕРЕЖЕНО!")
 	)
 	right_v.add_child(save_rates_btn)
+
+
+## Touch curves are previewed with the touch expo; radio curves with none.
+func _curve_touch_expo() -> float:
+	if _rate_tab != "touch":
+		return -1.0
+	return clampf(float(Global.menu_settings.get("touch_expo", 0.40)), 0.0, 0.85)
+
+
+func _set_touch_expo_setting(val: float) -> void:
+	Global.menu_settings["touch_expo"] = clampf(val, 0.0, 0.85)
+	Global.save_menu_settings()
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc != null and tc.has_method("refresh_touch_settings"):
+		tc.call("refresh_touch_settings")
 
 
 # ---------------------------------------------------------------- SORTIE SETUP (PLAY)
@@ -3031,6 +3192,12 @@ func _build_play() -> void:
 	_play_daily_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	daily_row.add_child(_play_daily_lbl)
 
+	var infantry_btn := _button("INFANTRY / AA" if is_en else "ПІХОТА / ППО", 36, false, "ghost")
+	infantry_btn.custom_minimum_size = Vector2(_ui_sz(168), _fs(36))
+	infantry_btn.add_theme_font_size_override("font_size", _fs(13))
+	infantry_btn.pressed.connect(_launch_infantry_defense)
+	daily_row.add_child(infantry_btn)
+
 	_build_mobile_mission_strip(v, is_en)
 
 	# Map cards
@@ -3044,6 +3211,10 @@ func _build_play() -> void:
 		map_idx += 1
 		var card := _panel(VoltThemeScript.SURFACE, VoltThemeScript.BORDER, 1, 14)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.size_flags_stretch_ratio = 1.0
+		card.custom_minimum_size = Vector2(0, 0)
+		card.clip_contents = true
 		card.set_meta("map_id", str(mp["id"]))
 		card.mouse_filter = Control.MOUSE_FILTER_PASS
 		var card_id := str(mp["id"])
@@ -3054,12 +3225,17 @@ func _build_play() -> void:
 		_maps_row.add_child(card)
 
 		var card_v := VBoxContainer.new()
+		card_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		card_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card_v.add_theme_constant_override("separation", _gap(5))
 		card.add_child(card_v)
 
 		var sec_lbl := _label(("SECTOR 0%d" if is_en else "СЕКТОР 0%d") % map_idx,
 				11, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+		sec_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sec_lbl.clip_text = true
+		sec_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		sec_lbl.set_meta("map_text_ua", "СЕКТОР 0%d" % map_idx)
 		sec_lbl.set_meta("map_text_en", "SECTOR 0%d" % map_idx)
 		sec_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3073,6 +3249,7 @@ func _build_play() -> void:
 		if map_tex != null:
 			var img_frame := PanelContainer.new()
 			img_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			img_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			img_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			var f_sb := StyleBoxFlat.new()
 			f_sb.bg_color = Color(0.025, 0.025, 0.03, 0.95)
@@ -3088,20 +3265,27 @@ func _build_play() -> void:
 			img_rect.texture = map_tex
 			img_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			img_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-			img_rect.custom_minimum_size.y = _fs(112)
+			img_rect.custom_minimum_size = Vector2(0, _fs(118))
+			img_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			img_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			img_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			img_frame.add_child(img_rect)
 			card_v.add_child(img_frame)
 
 		var name_lbl := _label(str(mp.get("name_en" if is_en else "name", mp["name"])),
-				16, VoltThemeScript.TEXT, VoltThemeScript.font_display())
+				13, VoltThemeScript.TEXT, VoltThemeScript.font_display())
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_lbl.clip_text = true
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		name_lbl.set_meta("map_text_ua", str(mp["name"]))
 		name_lbl.set_meta("map_text_en", str(mp.get("name_en", mp["name"])))
 		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card_v.add_child(name_lbl)
 		var tag_lbl := _label(str(mp.get("tag_en" if is_en else "tag", mp["tag"])),
-				12, VoltThemeScript.STONE_DIM)
+				11, VoltThemeScript.STONE_DIM)
+		tag_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tag_lbl.clip_text = true
+		tag_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tag_lbl.set_meta("map_text_ua", str(mp["tag"]))
 		tag_lbl.set_meta("map_text_en", str(mp.get("tag_en", mp["tag"])))
 		tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3111,6 +3295,9 @@ func _build_play() -> void:
 		var diff_lbl := _label(("DIFFICULTY: " if is_en else "СКЛАДНІСТЬ: ")
 				+ str(mp.get("diff_en" if is_en else "diff",
 				"MEDIUM" if is_en else "СЕРЕДНЯ")), 11, diff_col, VoltThemeScript.font_mono())
+		diff_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		diff_lbl.clip_text = true
+		diff_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		diff_lbl.set_meta("map_text_ua", "СКЛАДНІСТЬ: " + str(mp.get("diff", "СЕРЕДНЯ")))
 		diff_lbl.set_meta("map_text_en", "DIFFICULTY: " + str(mp.get("diff_en", "MEDIUM")))
 		diff_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3118,7 +3305,10 @@ func _build_play() -> void:
 
 		var is_sel := (str(mp["id"]) == _selected_map)
 		var sel_btn := _button(("SELECTED" if is_sel else "SELECT") if is_en \
-				else ("ОБРАНО" if is_sel else "ОБРАТИ"), 48, is_sel)
+				else ("ОБРАНО" if is_sel else "ОБРАТИ"), 44, is_sel)
+		sel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sel_btn.clip_text = true
+		sel_btn.custom_minimum_size = Vector2(0, _fs(44))
 		sel_btn.pressed.connect(func():
 			_select_map(card_id)
 		)
@@ -3138,6 +3328,7 @@ func _build_play() -> void:
 	_play_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bottom_center.add_child(_play_caption)
 	_update_play_caption()
+	bottom_center.add_child(_build_weapon_row())
 
 	var start_mission_btn := _button("ПОЧАТИ ВИЛІТ", 56, true)
 	start_mission_btn.icon = MenuIcons.icon_play(VoltThemeScript.TEXT_DARK, 20)
@@ -3716,6 +3907,8 @@ func _update_map_cards(row: HBoxContainer) -> void:
 
 
 func _launch(combat_training: bool = false) -> void:
+	if _async_load_active or _handing_off_loading:
+		return
 	Global.combat_training = combat_training
 	if combat_training:
 		# Unified proving ground + GRIM-7M (a combat airframe with a real
@@ -3775,17 +3968,83 @@ func _launch(combat_training: bool = false) -> void:
 	var overlay: Dictionary = LoadingScreen.build(_selected_mode, _selected_mission,
 			launch_map, Global.get_difficulty_name(), true)
 	_loading_layer = overlay.get("layer") as CanvasLayer
-	var loading_bar: ProgressBar = overlay.get("bar") as ProgressBar
+	_async_loading_bar = overlay.get("bar") as ProgressBar
 	if _loading_layer != null:
 		get_tree().root.add_child(_loading_layer)
-	if loading_bar != null:
-		loading_bar.value = 12.0
-		var tween := create_tween()
-		tween.tween_property(loading_bar, "value", 92.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		await tween.finished
-	await get_tree().process_frame
-	_handing_off_loading = true
-	get_tree().change_scene_to_file(path)
+	if _async_loading_bar != null:
+		_async_loading_bar.value = 15.0
+	_async_load_path = path
+	var err := ResourceLoader.load_threaded_request(path, "PackedScene", true)
+	if err != OK:
+		_async_load_active = false
+		_async_load_path = ""
+		await get_tree().process_frame
+		_handing_off_loading = true
+		get_tree().change_scene_to_file(path)
+		return
+	_async_load_active = true
+
+
+## On-foot infantry / AA defense mode; streams in through the same async loader.
+func _launch_infantry_defense() -> void:
+	if _async_load_active or _handing_off_loading:
+		return
+	var target_map := _selected_map if not _selected_map.is_empty() else "promzona_plavni"
+	Global.menu_settings["selected_map"] = target_map
+	Global.menu_settings["infantry_map"] = target_map
+	Global.save_menu_settings()
+	var path := "res://sceneries/InfantryDefenseLevel.tscn"
+	Audio.stop_menu_music(0.5)
+	var overlay: Dictionary = LoadingScreen.build(Global.PlayMode.TRAINING, _selected_mission,
+			target_map, Global.get_difficulty_name(), true)
+	_loading_layer = overlay.get("layer") as CanvasLayer
+	_async_loading_bar = overlay.get("bar") as ProgressBar
+	if _loading_layer != null:
+		get_tree().root.add_child(_loading_layer)
+	if _async_loading_bar != null:
+		_async_loading_bar.value = 15.0
+	_async_load_path = path
+	var err := ResourceLoader.load_threaded_request(path, "PackedScene", true)
+	if err != OK:
+		_async_load_active = false
+		_async_load_path = ""
+		await get_tree().process_frame
+		_handing_off_loading = true
+		get_tree().change_scene_to_file(path)
+		return
+	_async_load_active = true
+
+
+## Polled from _process while the mission scene streams in on a worker thread.
+func _poll_async_load() -> void:
+	var progress: Array = []
+	var status := ResourceLoader.load_threaded_get_status(_async_load_path, progress)
+	match status:
+		ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			if _async_loading_bar != null and is_instance_valid(_async_loading_bar):
+				var ratio := float(progress[0]) if not progress.is_empty() else 0.0
+				var target := 15.0 + clampf(ratio, 0.0, 1.0) * 77.0
+				_async_loading_bar.value = maxf(_async_loading_bar.value,
+						lerpf(_async_loading_bar.value, target, 0.25))
+		ResourceLoader.THREAD_LOAD_LOADED:
+			var path := _async_load_path
+			var packed := ResourceLoader.load_threaded_get(path) as PackedScene
+			_async_load_active = false
+			_async_load_path = ""
+			if _async_loading_bar != null and is_instance_valid(_async_loading_bar):
+				_async_loading_bar.value = 92.0
+			_handing_off_loading = true
+			if packed != null:
+				get_tree().change_scene_to_packed(packed)
+			else:
+				get_tree().change_scene_to_file(path)
+		_:
+			var failed_path := _async_load_path
+			push_warning("MobileMenu: async scene load failed for %s" % failed_path)
+			_async_load_active = false
+			_async_load_path = ""
+			_handing_off_loading = true
+			get_tree().change_scene_to_file(failed_path)
 
 
 # ---------------------------------------------------------------- HANGAR / DRONE SHOWROOM
@@ -3993,7 +4252,7 @@ func _build_drone() -> void:
 	_hangar_viewport = SubViewport.new()
 	_hangar_viewport.own_world_3d = true
 	_hangar_viewport.transparent_bg = true
-	_hangar_viewport.msaa_3d = Viewport.MSAA_4X
+	_hangar_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	_hangar_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	_hangar_viewport.scaling_3d_scale = 1.0
 	_hangar_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
@@ -4066,6 +4325,7 @@ func _build_drone() -> void:
 	_hangar_specs_lbl = _label("МАСА: 1400 г • TWR: 3.5:1 • МОТОРИ: 1350 KV",
 			11, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
 	info_v.add_child(_hangar_specs_lbl)
+	info_v.add_child(_build_weapon_row())
 	info_v.add_child(_build_perf_bars_row(_hangar_perf_bars))
 
 	ov_box.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
@@ -4311,6 +4571,82 @@ func _fit_hangar_camera() -> void:
 	_hangar_camera.look_at_from_position(cam_pos, focus, Vector3.UP)
 
 
+## Mass (g) and TWR including the selected weapon pod; freestyle Uman craft carry none.
+func _weapon_loadout(preset_idx: int, base_mass_g: int, base_twr: float) -> Dictionary:
+	if DroneCatalog.is_uman(preset_idx):
+		return {"mass": base_mass_g, "twr": base_twr}
+	var spec: Dictionary = DroneWeaponsScript.get_spec(Global.get_drone_weapon())
+	var extra_g := int(round(float(spec.get("mass", 0.0)) * 1000.0))
+	if extra_g <= 0 or base_mass_g <= 0:
+		return {"mass": base_mass_g, "twr": base_twr}
+	return {"mass": base_mass_g + extra_g,
+			"twr": base_twr * float(base_mass_g) / float(base_mass_g + extra_g)}
+
+
+func _build_weapon_row() -> HBoxContainer:
+	var is_en := MenuUI.is_english()
+	var row := HBoxContainer.new()
+	row.name = "WeaponSelectorRow"
+	row.add_theme_constant_override("separation", _gap(6))
+	var title := _label("WEAPON:" if is_en else "ЗБРОЯ:", 11, VoltThemeScript.STONE_DIM,
+			VoltThemeScript.font_mono())
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(title)
+	var captions := {
+		"none": "NONE" if is_en else "БЕЗ",
+		"shotgun": "SHOTGUN" if is_en else "ДРОБОВИК",
+		"mg": "MG" if is_en else "КУЛЕМЕТ",
+		"launcher": "LAUNCHER" if is_en else "ГРАНАТОМЕТ",
+	}
+	for weapon_id in DroneWeaponsScript.ids():
+		var btn := _button(str(captions[weapon_id]), 36, false)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.add_theme_font_size_override("font_size", _fs(12))
+		btn.pressed.connect(_on_weapon_selected.bind(weapon_id))
+		row.add_child(btn)
+		_weapon_buttons.append({"id": weapon_id, "btn": btn})
+	_sync_weapon_selector_ui()
+	return row
+
+
+func _sync_weapon_selector_ui() -> void:
+	var active := Global.get_drone_weapon()
+	for i in range(_weapon_buttons.size() - 1, -1, -1):
+		var btn := _weapon_buttons[i]["btn"] as Button
+		if btn == null or not is_instance_valid(btn):
+			_weapon_buttons.remove_at(i)
+			continue
+		var variant := "primary" if str(_weapon_buttons[i]["id"]) == active else "secondary"
+		VoltThemeScript.apply_button_variant(btn, variant, 10, _gap(8), _gap(4))
+
+
+func _on_weapon_selected(weapon_id: String) -> void:
+	Global.menu_settings["drone_weapon"] = DroneWeaponsScript.normalize_id(weapon_id)
+	Global.save_menu_settings()
+	_sync_weapon_selector_ui()
+	var holders := [[_hangar_holder, _hangar_preview_idx], [_hero_holder, Global.drone_preset]]
+	for entry in holders:
+		var holder := entry[0] as Node3D
+		if holder == null or not is_instance_valid(holder):
+			continue
+		var model := holder.get_node_or_null("DroneModel") as Node3D
+		if model != null:
+			var wanted := weapon_id if DroneCatalog.weapon_allowed(int(entry[1])) else "none"
+			DroneCatalog.attach_mounted_weapon(model, wanted, 1.0)
+	# The airframe keeps the scale it was fitted with; only the cameras re-frame
+	# so a pod swap never rescales the drone or zooms on the weapon alone.
+	_fit_hangar_camera()
+	_fit_hero_camera()
+	_update_hangar_info(_hangar_preview_idx)
+	_update_hero_drone_info(Global.drone_preset)
+	_update_play_caption()
+	var tree := get_tree()
+	if tree != null and is_inside_tree():
+		await tree.process_frame
+		_fit_hangar_camera()
+		_fit_hero_camera()
+
+
 func _update_hangar_info(preset_idx: int) -> void:
 	var p := DroneCatalog.preset(preset_idx)
 	var is_en := MenuUI.is_english()
@@ -4326,6 +4662,9 @@ func _update_hangar_info(preset_idx: int) -> void:
 		var twr: float = float(p.get("twr", 5.0))
 		var kv: int = int(p.get("kv", 2000))
 		var tilt: int = int(p.get("cam_tilt", 25))
+		var loaded := _weapon_loadout(preset_idx, mass, twr)
+		mass = int(loaded["mass"])
+		twr = float(loaded["twr"])
 		if is_en:
 			_hangar_specs_lbl.text = "MASS %dG // TWR %.1f:1 // %d KV // TILT %d°" % [mass, twr, kv, tilt]
 		else:
@@ -4763,16 +5102,16 @@ func _build_settings_tab_sim() -> void:
 
 	var expo_row := HBoxContainer.new()
 	expo_row.add_theme_constant_override("separation", _gap(12))
-	var expo_lbl := _label("Експо:" if compact else "Експо сенсора:",
+	var expo_lbl := _label("Експо Touch:" if compact else "Експо сенсора (Touch Acro):",
 			16 if compact else 17, VoltThemeScript.TEXT)
 	expo_lbl.custom_minimum_size.x = _fs(128 if compact else 210)
 	expo_row.add_child(expo_lbl)
-	var cur_expo := clampf(float(Global.menu_settings.get("touch_expo", 0.2)), 0.0, 0.7)
+	var cur_expo := clampf(float(Global.menu_settings.get("touch_expo", 0.40)), 0.0, 0.85)
 	var expo_val_lbl := _label("%.2f" % cur_expo,
 			16 if compact else 17, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
 	expo_val_lbl.custom_minimum_size.x = _fs(48 if compact else 64)
-	var expo_sl := _slider(cur_expo, 0.0, 0.7, 0.05, func(val: float):
-		var v := clampf(val, 0.0, 0.7)
+	var expo_sl := _slider(cur_expo, 0.0, 0.85, 0.05, func(val: float):
+		var v := clampf(val, 0.0, 0.85)
 		expo_val_lbl.text = "%.2f" % v
 		Global.menu_settings["touch_expo"] = v
 		Global.save_menu_settings()
@@ -4784,11 +5123,73 @@ func _build_settings_tab_sim() -> void:
 	expo_row.add_child(expo_val_lbl)
 	sv.add_child(expo_row)
 
+	# Extra Touch Acro shaping; Radio/ELRS sensitivity stays in the Rates screen.
+	var touch_extra := [
+		{"key": "touch_deadzone", "max": 0.15, "def": 0.04,
+				"label": "Мертва зона:" if compact else "Мертва зона (Touch Acro):",
+				"label_en": "Deadzone:" if compact else "Touch Acro Deadzone:"},
+		{"key": "touch_smoothing", "max": 0.35, "def": 0.10,
+				"label": "Згладжування:" if compact else "М'яке згладжування (Touch Acro):",
+				"label_en": "Smoothing:" if compact else "Touch Acro Gentle Smoothing:"},
+	]
+	for item in touch_extra:
+		var t_key: String = str(item["key"])
+		var t_max: float = float(item["max"])
+		var t_row := HBoxContainer.new()
+		t_row.add_theme_constant_override("separation", _gap(12))
+		var t_lbl := _label(str(item["label_en"]) if is_en else str(item["label"]),
+				16 if compact else 17, VoltThemeScript.TEXT)
+		t_lbl.custom_minimum_size.x = _fs(128 if compact else 210)
+		t_row.add_child(t_lbl)
+		var t_cur := clampf(float(Global.menu_settings.get(t_key, float(item["def"]))), 0.0, t_max)
+		var t_val_lbl := _label("%.2f" % t_cur,
+				16 if compact else 17, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+		t_val_lbl.custom_minimum_size.x = _fs(48 if compact else 64)
+		var t_sl := _slider(t_cur, 0.0, t_max, 0.01, func(val: float):
+			var tv := clampf(val, 0.0, t_max)
+			t_val_lbl.text = "%.2f" % tv
+			Global.menu_settings[t_key] = tv
+			Global.save_menu_settings()
+			var tc2 := get_node_or_null("/root/TouchControls")
+			if tc2 != null and tc2.has_method("refresh_touch_settings"):
+				tc2.call("refresh_touch_settings")
+		)
+		t_row.add_child(t_sl)
+		t_row.add_child(t_val_lbl)
+		sv.add_child(t_row)
+
 
 func _open_touch_layout_settings() -> void:
 	var touch := get_node_or_null("/root/TouchControls")
 	if touch != null and touch.has_method("open_layout_editor"):
-		touch.call("open_layout_editor", true)
+		touch.call("open_layout_editor", true, Callable(self, "_sync_hud_sliders"))
+
+
+func _open_infantry_hud_editor() -> void:
+	if _infantry_hud_preview != null and is_instance_valid(_infantry_hud_preview):
+		return
+	var hud_node := FpsTouchHudScript.new()
+	_infantry_hud_preview = hud_node
+	add_child(hud_node)
+	hud_node.call("open_preview_editor", Callable(self, "_on_infantry_hud_preview_closed"))
+
+
+func _on_infantry_hud_preview_closed() -> void:
+	_infantry_hud_preview = null
+	_sync_hud_sliders()
+
+
+func _sync_hud_sliders() -> void:
+	var sc := HudLayoutManagerScript.get_global_scale()
+	var op := HudLayoutManagerScript.get_global_opacity()
+	if _hud_global_scale_slider != null:
+		_hud_global_scale_slider.set_value_no_signal(sc)
+	if _hud_global_scale_lbl != null:
+		_hud_global_scale_lbl.text = "%d%%" % int(roundf(sc * 100.0))
+	if _hud_global_opacity_slider != null:
+		_hud_global_opacity_slider.set_value_no_signal(op)
+	if _hud_global_opacity_lbl != null:
+		_hud_global_opacity_lbl.text = "%d%%" % int(roundf(op * 100.0))
 
 
 func _refresh_sim_toggles() -> void:
@@ -4818,6 +5219,80 @@ func _build_settings_tab_hud() -> void:
 			if compact else ("COMBAT / FLIGHT HUD ELEMENTS" if MenuUI.is_english() \
 			else "ЕЛЕМЕНТИ БОЙОВОГО ТА ПОЛЬОТНОГО ІНТЕРФЕЙСУ (HUD / OSD)")
 	sv.add_child(_label(hud_heading, 17 if compact else 20, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
+
+	var is_en := MenuUI.is_english()
+	# Global HUD size & opacity + interactive layout editors (FPV + Infantry)
+	var cur_g_scale := HudLayoutManagerScript.get_global_scale()
+	var gscale_row := HBoxContainer.new()
+	gscale_row.add_theme_constant_override("separation", _gap(12))
+	var gscale_lbl := _label(
+		("HUD Size:" if is_en else "Розмір HUD:") if compact else ("Global HUD size:" if is_en else "Загальний розмір HUD:"),
+		16 if compact else 17, VoltThemeScript.TEXT)
+	gscale_lbl.custom_minimum_size.x = _fs(124 if compact else 220)
+	gscale_row.add_child(gscale_lbl)
+	_hud_global_scale_lbl = _label("%d%%" % int(roundf(cur_g_scale * 100.0)),
+		17, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	_hud_global_scale_lbl.custom_minimum_size.x = _fs(56)
+	_hud_global_scale_slider = _slider(cur_g_scale,
+		HudLayoutManagerScript.MIN_GLOBAL_SCALE, HudLayoutManagerScript.MAX_GLOBAL_SCALE, 0.05,
+		func(val: float):
+			var clamped := clampf(val, HudLayoutManagerScript.MIN_GLOBAL_SCALE, HudLayoutManagerScript.MAX_GLOBAL_SCALE)
+			if _hud_global_scale_lbl != null:
+				_hud_global_scale_lbl.text = "%d%%" % int(roundf(clamped * 100.0))
+			HudLayoutManagerScript.set_global_scale(clamped, true)
+	)
+	gscale_row.add_child(_hud_global_scale_slider)
+	gscale_row.add_child(_hud_global_scale_lbl)
+	sv.add_child(gscale_row)
+
+	var cur_g_opacity := HudLayoutManagerScript.get_global_opacity()
+	var gop_row := HBoxContainer.new()
+	gop_row.add_theme_constant_override("separation", _gap(12))
+	var gop_lbl := _label(
+		("HUD Alpha:" if is_en else "Прозорість:") if compact else ("Global HUD opacity:" if is_en else "Загальна прозорість HUD:"),
+		16 if compact else 17, VoltThemeScript.TEXT)
+	gop_lbl.custom_minimum_size.x = _fs(124 if compact else 220)
+	gop_row.add_child(gop_lbl)
+	_hud_global_opacity_lbl = _label("%d%%" % int(roundf(cur_g_opacity * 100.0)),
+		17, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	_hud_global_opacity_lbl.custom_minimum_size.x = _fs(56)
+	_hud_global_opacity_slider = _slider(cur_g_opacity,
+		HudLayoutManagerScript.MIN_OPACITY, HudLayoutManagerScript.MAX_OPACITY, 0.05,
+		func(val: float):
+			var clamped := clampf(val, HudLayoutManagerScript.MIN_OPACITY, HudLayoutManagerScript.MAX_OPACITY)
+			if _hud_global_opacity_lbl != null:
+				_hud_global_opacity_lbl.text = "%d%%" % int(roundf(clamped * 100.0))
+			HudLayoutManagerScript.set_global_opacity(clamped, true)
+	)
+	gop_row.add_child(_hud_global_opacity_slider)
+	gop_row.add_child(_hud_global_opacity_lbl)
+	sv.add_child(gop_row)
+
+	var editors_box: BoxContainer
+	if compact:
+		var evb := VBoxContainer.new()
+		evb.add_theme_constant_override("separation", _gap(8))
+		editors_box = evb
+	else:
+		var ehb := HBoxContainer.new()
+		ehb.add_theme_constant_override("separation", _gap(10))
+		editors_box = ehb
+	var fpv_edit_lbl := ("CUSTOMIZE FPV HUD" if is_en else "НАЛАШТУВАТИ HUD ПОЛЬОТУ (FPV)")
+	var fpv_edit_btn := _button(fpv_edit_lbl, 46, true)
+	fpv_edit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fpv_edit_btn.icon = MenuIcons.icon_sliders(VoltThemeScript.TEXT_DARK, 18)
+	fpv_edit_btn.add_theme_constant_override("h_separation", _gap(8))
+	fpv_edit_btn.pressed.connect(_open_touch_layout_settings)
+	editors_box.add_child(fpv_edit_btn)
+
+	var fps_edit_lbl := ("CUSTOMIZE INFANTRY HUD" if is_en else "НАЛАШТУВАТИ HUD ПІХОТИ / ТЕХНІКИ")
+	var fps_edit_btn := _button(fps_edit_lbl, 46, false)
+	fps_edit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fps_edit_btn.icon = MenuIcons.icon_sliders(VoltThemeScript.YELLOW, 18)
+	fps_edit_btn.add_theme_constant_override("h_separation", _gap(8))
+	fps_edit_btn.pressed.connect(_open_infantry_hud_editor)
+	editors_box.add_child(fps_edit_btn)
+	sv.add_child(editors_box)
 
 	# FPS Counter row (Toggle + Slider 5..60 + Number)
 	var fps_row := HBoxContainer.new()
@@ -4906,6 +5381,7 @@ func _build_settings_tab_hud() -> void:
 			var sw: ToggleSwitch = _hud_toggles[k]
 			sw.set_pressed_no_signal(bool(GameSettings.hud_config.get(k, true)))
 			sw.queue_redraw()
+		_sync_hud_sliders()
 	)
 	sv.add_child(reset_hud_btn)
 
@@ -5113,6 +5589,44 @@ func _build_settings_tab_gfx() -> void:
 	)
 	vsync_row.add_child(vsync_sw)
 	grid.add_child(vsync_row)
+
+	# Weather preset (Clear / Rain / Storm / Night / Dust)
+	var weather_row := HBoxContainer.new()
+	weather_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	weather_row.add_child(_label(("WEATHER:" if is_en else "ПОГОДА:") if compact \
+			else ("Weather:" if is_en else "Погода:"),
+			16 if compact else 17, VoltThemeScript.TEXT))
+	var weather_opt := OptionButton.new()
+	weather_opt.custom_minimum_size = Vector2(_fs(110 if compact else 190), _fs(40))
+	_style_option_button(weather_opt)
+	var weather_items := ["Clear", "Rain", "Storm", "Night", "Dust"] if is_en \
+			else ["Ясно", "Дощ", "Шторм", "Ніч", "Пил"]
+	for item in weather_items:
+		weather_opt.add_item(item)
+	weather_opt.selected = clampi(int(GameSettings.hud_config.get("weather", 0)), 0, 4)
+	weather_opt.item_selected.connect(func(idx: int):
+		GameSettings.hud_config["weather"] = idx
+		# save_hud_config() persists and emits hud_config_updated, so an active
+		# level re-applies the weather palette and the rain-lens layer live.
+		GameSettings.save_hud_config()
+	)
+	weather_row.add_child(weather_opt)
+	grid.add_child(weather_row)
+
+	# Rain-on-lens FX: hidden and GPU-free outside Rain/Storm or when off.
+	var lens_row := HBoxContainer.new()
+	lens_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lens_row.add_child(_label(("Raindrops on FPV lens:" if is_en \
+			else "Краплі дощу на лінзі:"),
+			16 if compact else 17, VoltThemeScript.TEXT))
+	var lens_sw := ToggleSwitch.new(bool(GameSettings.hud_config.get("rain_lens_fx", true)))
+	lens_sw.toggled.connect(func(on: bool):
+		GameSettings.hud_config["rain_lens_fx"] = on
+		GameSettings.save_hud_config()
+		GameSettings.hud_config_updated.emit()
+	)
+	lens_row.add_child(lens_sw)
+	grid.add_child(lens_row)
 
 	sv.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
@@ -5718,11 +6232,20 @@ func _spacer(height: float, flags: int = Control.SIZE_SHRINK_CENTER) -> Control:
 
 
 func _exit_tree() -> void:
+	if _async_load_active and _async_load_path != "":
+		# Drain the pending request so the worker thread never outlives the menu.
+		ResourceLoader.load_threaded_get(_async_load_path)
+	_async_load_active = false
+	_async_load_path = ""
+	_async_loading_bar = null
 	_hero_load_token += 1
 	_hangar_load_token += 1
 	var vp := get_viewport()
 	if vp != null and vp.size_changed.is_connected(_on_mobile_viewport_resized):
 		vp.size_changed.disconnect(_on_mobile_viewport_resized)
+	if is_instance_valid(Global) and Global.has_signal("hud_layout_changed") \
+			and Global.is_connected("hud_layout_changed", Callable(self, "_sync_hud_sliders")):
+		Global.disconnect("hud_layout_changed", Callable(self, "_sync_hud_sliders"))
 	if _prefetch_timer != null and is_instance_valid(_prefetch_timer):
 		_prefetch_timer.stop()
 		_prefetch_timer.queue_free()

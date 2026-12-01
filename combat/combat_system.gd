@@ -25,6 +25,14 @@ const KAMIKAZE_RADIUS_HELI := 8.4
 const KAMIKAZE_RADIUS_SHAHED := 6.0
 const KAMIKAZE_RADIUS_VEHICLE := 4.2
 
+const SPAWN_FIRE_GRACE := 4.0
+const SPAWN_GRACE_QA_ENVS: Array[String] = [
+	"DRONE_AUTOTEST", "DRONE_AUTOTEST_COMBAT", "DRONE_AUTOTEST_INFANTRY",
+	"DRONE_AA_DEMO", "DRONE_INFANTRY_DEMO", "DRONE_COMBAT_DEMO", "DRONE_WALK_DEMO",
+	"DRONE_SCREENSHOT", "DRONE_SHOWCASE", "DRONE_FULLTEST", "DRONE_FLYTEST",
+	"DRONE_KAMIKAZE_TEST", "DRONE_RETRY_TEST", "DRONE_CLEAR_RANGE",
+]
+
 var score := 0
 var ammo := 0
 var drops_count := 0
@@ -53,6 +61,8 @@ var _results_shown := false
 var _critical_warned := false
 var _near_miss_tracers: Dictionary = {}
 var _near_miss_cooldown := 0.0
+var _grace_timer := SPAWN_FIRE_GRACE
+var _grace_was_armed := false
 
 
 func _ready() -> void:
@@ -453,9 +463,15 @@ func _ground_targets() -> Array[Node3D]:
 
 
 func _physics_process(delta: float) -> void:
+	_grace_timer = maxf(_grace_timer - delta, 0.0)
 	if _near_miss_cooldown > 0.0:
 		_near_miss_cooldown = maxf(_near_miss_cooldown - delta, 0.0)
 	if _drone != null and is_instance_valid(_drone):
+		var fc := _drone.get_node_or_null("FlightController") as FlightController
+		var armed_now := fc != null and fc.state_armed
+		if armed_now and not _grace_was_armed:
+			_grace_timer = SPAWN_FIRE_GRACE
+		_grace_was_armed = armed_now
 		_last_speed = _drone.linear_velocity.length()
 		_update_impact_marker()
 		_check_aerial_and_moving_kamikaze()
@@ -818,7 +834,32 @@ func _on_target_destroyed(points: int) -> void:
 
 
 func can_take_damage() -> bool:
+	if is_spawn_protected():
+		return false
 	return not _lost and not _range_cleared and _drone != null and is_instance_valid(_drone)
+
+
+## True during the first seconds after spawn / arming / respawn so distant
+## enemies cannot fire at a pilot who has just entered the arena.  Disabled
+## whenever a QA or DEMO environment flag is active.
+func is_spawn_protected() -> bool:
+	if _spawn_grace_qa_disabled():
+		return false
+	if _grace_timer > 0.0:
+		return true
+	var lvl := get_parent()
+	if lvl != null and bool(lvl.get("_mission_started")) and not bool(lvl.get("_mission_finished")):
+		var mt = lvl.get("_mission_time")
+		if mt != null and float(mt) < SPAWN_FIRE_GRACE:
+			return true
+	return false
+
+
+func _spawn_grace_qa_disabled() -> bool:
+	for env_name in SPAWN_GRACE_QA_ENVS:
+		if OS.has_environment(env_name):
+			return true
+	return false
 
 
 func is_range_cleared() -> bool:

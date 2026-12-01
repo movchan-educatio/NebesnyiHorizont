@@ -20,7 +20,7 @@ const Ballistics = preload("res://combat/ballistics.gd")
 const SOLVE_INTERVAL := 1.0 / 30.0
 const LOCK_GREEN := Color(0.22, 1.0, 0.36)
 const AMBER := Color(1.0, 0.85, 0.15)
-const ENEMY_GROUPS := ["vehicles", "enemy_infantry", "targets", "mission_targets"]
+const ENEMY_GROUPS := ["vehicles", "vehicle", "combat_target", "primary_combat_target", "aa_gun", "enemy_infantry", "enemy_kamikaze", "targets", "mission_targets"]
 
 var level: Node = null
 var drone: Node3D = null
@@ -414,6 +414,11 @@ func _is_live_enemy(target: Node3D) -> bool:
 		return false
 	var hp: Variant = target.get("health")
 	if hp != null and (hp is int or hp is float) and float(hp) <= 0.0:
+		return false
+	if target.get("is_destroyed") == true:
+		return false
+	var hostile: Variant = target.get("hostile")
+	if hostile is bool and not bool(hostile):
 		return false
 	return true
 

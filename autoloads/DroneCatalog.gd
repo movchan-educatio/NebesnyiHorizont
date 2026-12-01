@@ -10,6 +10,7 @@ extends Node
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const DroneAssemblyBuilderScript = preload("res://scripts/util/DroneAssemblyBuilder.gd")
 const GlbMaterialUtilsScript = preload("res://scripts/util/glb_material_utils.gd")
+const DroneWeaponsScript = preload("res://combat/drone_weapons.gd")
 
 signal preset_changed(index: int)
 
@@ -1075,6 +1076,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 			DronePropellerSystem.setup_propellers(custom_model, index,
 					float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 			print("[DroneCatalog] attached custom modular model preset=", index)
+			_mount_active_weapon(custom_model, index)
 			return custom_model
 
 	var path := str(p.get("model", ""))
@@ -1143,7 +1145,151 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	_apply_composite_detail(model, index)
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
+	_mount_active_weapon(model, index)
 	return model
+
+
+## Freestyle-only Uman airframes never carry weapon pods.
+func weapon_allowed(index: int) -> bool:
+	return not is_uman(index)
+
+
+func _mount_active_weapon(model: Node3D, index: int) -> void:
+	if model == null:
+		return
+	var weapon_id := str(Global.menu_settings.get("drone_weapon", "none"))
+	if weapon_allowed(index):
+		attach_mounted_weapon(model, weapon_id, 1.0)
+	else:
+		attach_mounted_weapon(model, "none", 1.0)
+
+
+static func is_warhead_mesh_name(lower_name: String, source_glb: String = "") -> bool:
+	if lower_name.contains("morkva") or lower_name.contains("provoloka") \
+			or lower_name.contains("styazka") or lower_name.contains("detonator") \
+			or lower_name.contains("warhead") or lower_name.contains("pg7") \
+			or lower_name.contains("bomb_") or lower_name == "bombbay" \
+			or lower_name == "bomb_bay" or lower_name == "bomb bay" \
+			or lower_name.begins_with("bombbay_"):
+		return true
+	return lower_name == "object_4" and source_glb.to_lower().ends_with("grim7m.glb")
+
+
+static func _is_under_mounted_weapon(n: Node, root: Node) -> bool:
+	var cur: Node = n
+	while cur != null and cur != root:
+		if cur.name == "MountedWeaponVisual":
+			return true
+		cur = cur.get_parent()
+	return false
+
+
+static func set_warhead_meshes_visible(model: Node3D, show_wh: bool) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	var src_glb := str(model.get_meta("source_glb")) if model.has_meta("source_glb") else ""
+	for child in model.find_children("*", "Node3D", true, false):
+		var n := child as Node3D
+		if n == null or _is_under_mounted_weapon(n, model):
+			continue
+		var lname := String(n.name).to_lower()
+		if n is MeshInstance3D and is_warhead_mesh_name(lname, src_glb):
+			n.visible = show_wh
+		elif lname == "bombbay" or lname == "bomb_bay" or lname == "bomb bay" or lname.begins_with("bombbay_"):
+			n.visible = show_wh
+
+
+## Mount transform (in target_node-local space) for the weapon pod.  Measured in
+## the parent (airframe) space by walking local transforms, so it works the same
+## inside or outside the SceneTree and cancels the model's own yaw/fit scale.
+static func _compute_weapon_mount(target_node: Node3D, scale_mult: float) -> Transform3D:
+	var src_glb := str(target_node.get_meta("source_glb")) if target_node.has_meta("source_glb") else ""
+	var wh_box := AABB()
+	var frame_box := AABB()
+	var has_wh := false
+	var has_frame := false
+	for child in target_node.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null or _is_under_mounted_weapon(mi, target_node):
+			continue
+		var rel := Transform3D.IDENTITY
+		var cur: Node = mi
+		while cur != null and cur != target_node:
+			if cur is Node3D:
+				rel = (cur as Node3D).transform * rel
+			cur = cur.get_parent()
+		var box: AABB = (target_node.transform * rel) * mi.get_aabb()
+		var lname := String(mi.name).to_lower()
+		if is_warhead_mesh_name(lname, src_glb):
+			wh_box = box if not has_wh else wh_box.merge(box)
+			has_wh = true
+		elif lname.contains("prop") or lname.contains("blade") or lname.contains("rotor"):
+			continue
+		else:
+			frame_box = box if not has_frame else frame_box.merge(box)
+			has_frame = true
+	var span := 0.36
+	if has_frame and frame_box.size.length() > 0.01:
+		span = maxf(frame_box.size.x, frame_box.size.z)
+	var airframe_scale := clampf(span / 0.36, 0.72, 2.2) * scale_mult
+	var mount_pos := Vector3(0.0, -0.048 * airframe_scale, 0.0)
+	if has_wh:
+		mount_pos = Vector3(wh_box.get_center().x, minf(wh_box.end.y, -0.008),
+				wh_box.get_center().z - 0.018 * airframe_scale)
+	elif has_frame:
+		mount_pos = Vector3(frame_box.get_center().x,
+				frame_box.position.y + 0.008 * airframe_scale,
+				frame_box.get_center().z - 0.020 * airframe_scale)
+	var desired_parent_xf := Transform3D(Basis.from_scale(Vector3.ONE * airframe_scale), mount_pos)
+	var parent_xf := target_node.transform
+	if absf(parent_xf.basis.determinant()) > 0.000001:
+		return parent_xf.affine_inverse() * desired_parent_xf
+	return desired_parent_xf
+
+
+## Mounts the weapon pod GLB under the belly of an attached drone model, where
+## the warhead used to hang (warhead meshes are hidden while a pod is mounted).
+## The local transform cancels the model's own fit scale/yaw so the pod keeps its
+## real-world size in the airframe frame.  Returns null for "none".
+static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
+		scale_mult: float = 1.0) -> Node3D:
+	if target_node == null or not is_instance_valid(target_node):
+		return null
+	weapon_id = DroneWeaponsScript.normalize_id(weapon_id)
+	var old := target_node.get_node_or_null("MountedWeaponVisual")
+	if old != null:
+		target_node.remove_child(old)
+		old.queue_free()
+	# The mount transform is cached on the first call (before warheads are hidden
+	# or a menu preview rescales the model) so later weapon swaps stay aligned.
+	var local_xf := Transform3D.IDENTITY
+	var cached: Variant = target_node.get_meta("weapon_mount") if target_node.has_meta("weapon_mount") else null
+	if cached is Dictionary and is_equal_approx(float(cached["mult"]), scale_mult):
+		local_xf = cached["xf"]
+	else:
+		local_xf = _compute_weapon_mount(target_node, scale_mult)
+		target_node.set_meta("weapon_mount", {"mult": scale_mult, "xf": local_xf})
+	if weapon_id == "none":
+		set_warhead_meshes_visible(target_node, true)
+		return null
+	set_warhead_meshes_visible(target_node, false)
+	var spec: Dictionary = DroneWeaponsScript.get_spec(weapon_id)
+	var model_path := str(spec.get("model", ""))
+	if model_path.is_empty() or not ResourceLoader.exists(model_path):
+		return null
+	var packed := load(model_path)
+	if not (packed is PackedScene):
+		return null
+	var weapon := (packed as PackedScene).instantiate() as Node3D
+	if weapon == null:
+		return null
+	weapon.name = "MountedWeaponVisual"
+	weapon.set_meta("weapon_id", DroneWeaponsScript.normalize_id(weapon_id))
+	target_node.add_child(weapon)
+	weapon.transform = local_xf
+	for node in weapon.find_children("*", "GeometryInstance3D", true, false):
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return weapon
 
 
 ## The kamikaze-pack GLBs export "Carbon_Weave" with no base colour/texture,

@@ -2,6 +2,7 @@ extends Control
 class_name HUD
 
 const CinematicOverlay := preload("res://scripts/util/cinematic_overlay.gd")
+const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.gd")
 
 
 enum Component {CROSSHAIR, STATUS, HEADING, SPEED, ALTITUDE, LADDER, STICKS, RPM}
@@ -32,6 +33,7 @@ var _cinematic_mat: ShaderMaterial = null
 var _no_sharpen := false
 var _last_s3d := -1.0
 var _last_res := Vector2(-1.0, -1.0)
+var _comp_visible := {}
 
 
 func _ready() -> void:
@@ -56,12 +58,40 @@ func _ready() -> void:
 	if gfx != null and gfx.has_signal("quality_changed") and not gfx.is_connected("quality_changed", Callable(self, "_sync_cinematic_for_quality")):
 		gfx.connect("quality_changed", Callable(self, "_sync_cinematic_for_quality"))
 	_sync_cinematic_for_quality(QualityManager.get_active_level())
+	if is_instance_valid(Global) and not Global.hud_layout_changed.is_connected(apply_hud_customization):
+		Global.hud_layout_changed.connect(apply_hud_customization)
+	call_deferred("apply_hud_customization")
 
 
 func _exit_tree() -> void:
 	var gfx := get_node_or_null("/root/Graphics")
 	if gfx != null and gfx.has_signal("quality_changed") and gfx.is_connected("quality_changed", Callable(self, "_sync_cinematic_for_quality")):
 		gfx.disconnect("quality_changed", Callable(self, "_sync_cinematic_for_quality"))
+	if is_instance_valid(Global) and Global.hud_layout_changed.is_connected(apply_hud_customization):
+		Global.hud_layout_changed.disconnect(apply_hud_customization)
+
+
+func apply_hud_customization() -> void:
+	if not is_inside_tree():
+		return
+	var g_op := HudLayoutManagerScript.get_global_opacity()
+	var g_sc := HudLayoutManagerScript.get_global_scale()
+	var vbox := get_node_or_null("VBoxContainer") as Control
+	if vbox != null:
+		vbox.modulate.a = g_op
+	if status != null:
+		status.modulate.a = g_op if bool(_comp_visible.get(Component.STATUS, true)) else 0.0
+		status.pivot_offset = status.size * 0.5
+		status.scale = Vector2.ONE * g_sc
+	if rpm_table != null:
+		rpm_table.modulate.a = g_op if bool(_comp_visible.get(Component.RPM, false)) else 0.0
+		rpm_table.pivot_offset = rpm_table.size * 0.5
+		rpm_table.scale = Vector2.ONE * g_sc
+	var mc := get_node_or_null("MarginContainer") as Control
+	if mc != null:
+		mc.modulate.a = g_op if bool(_comp_visible.get(Component.STATUS, true)) else 0.0
+		mc.pivot_offset = Vector2(mc.size.x, 0.0)
+		mc.scale = Vector2.ONE * g_sc
 
 
 func _sync_cinematic_for_quality(lvl: int) -> void:
@@ -103,8 +133,10 @@ func _process(_delta: float) -> void:
 
 
 func show_component(component: int, show: bool = true) -> void:
+	_comp_visible[component] = show
 	var self_only := false
-	var mod := Color(1, 1, 1, 1)
+	var g_op := HudLayoutManagerScript.get_global_opacity()
+	var mod := Color(1, 1, 1, g_op) if component in [Component.STATUS, Component.RPM] else Color(1, 1, 1, 1)
 	if not show:
 		mod = Color(1, 1, 1, 0)
 	var hud_component := []

@@ -25,6 +25,16 @@ func _ready() -> void:
 	if radio != null and radio.has_method("refresh_bindings"):
 		radio.call("refresh_bindings")
 
+	if Global.has_meta("infantry_host_world") and bool(Global.get_meta("infantry_host_world")):
+		if drone != null:
+			drone.queue_free()
+		if radio_controller != null:
+			radio_controller.queue_free()
+		set_process(false)
+		set_physics_process(false)
+		set_process_unhandled_input(false)
+		return
+
 	if drone != null:
 		DroneCatalog.apply_to_drone(drone, Global.drone_preset)
 
@@ -183,7 +193,8 @@ func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var fpv := drone.get_node_or_null("FPVCamera") as Camera3D
 	if fpv != null:
-		fpv.near = float(p.get("fpv_cam_near", 0.05))
+		fpv.near = maxf(float(p.get("fpv_cam_near", 0.06)), 0.06)
+		fpv.far = minf(fpv.far, 2800.0)
 		var cam_pos = p.get("fpv_cam_pos", null)
 		if cam_pos is Vector3:
 			fpv.position = cam_pos

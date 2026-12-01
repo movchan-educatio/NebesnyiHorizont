@@ -4,6 +4,7 @@ const LocScript = preload("res://scripts/util/localization_manager.gd")
 
 signal game_mode_changed
 signal leaderboard_requested
+signal hud_layout_changed
 
 
 enum GameMode {FREE, RACE}
@@ -93,12 +94,14 @@ const COMBAT_TIME_LIMIT := 1200.0
 ## Small set of menu-only preferences (haptics, defaults, ...).
 var menu_settings := {"haptics_enabled": true, "drone_preset": 0,
 		"selected_mode": PlayMode.TUTORIAL, "selected_mission": 1, "selected_special": 0,
-		"selected_map": "promzona_plavni", "difficulty": 1,
+		"selected_map": "promzona_plavni", "difficulty": 1, "drone_weapon": "none",
 		"radio_chatter_mode": 2,
 		"touch_floating_sticks": false, "touch_left_spring": false,
 		"touch_input_mode": "auto",
-		"touch_sensitivity": 1.0, "touch_expo": 0.2,
+		"touch_sensitivity": 1.0, "touch_expo": 0.40,
+		"touch_deadzone": 0.04, "touch_smoothing": 0.10,
 		"touch_layout_positions": {}, "touch_layout_scale": 1.0,
+		"hud_custom_layout": {},
 		"career_xp": 0, "career_kills_armor": 0, "career_kills_aa": 0,
 		"career_kills_infantry": 0, "career_kills_air": 0,
 		"career_sorties": 0, "career_hits": 0, "career_drops": 0}
@@ -285,6 +288,11 @@ func _exit_tree() -> void:
 	active_track = null
 
 
+func get_drone_weapon() -> String:
+	var raw := str(menu_settings.get("drone_weapon", "none")).strip_edges().to_lower()
+	return raw if raw in ["none", "shotgun", "mg", "launcher"] else "none"
+
+
 func menu_settings_path() -> String:
 	return "%s/Menu.cfg" % config_dir
 
@@ -309,18 +317,28 @@ func load_menu_settings() -> void:
 		drone_preset = clampi(int(menu_settings["drone_preset"]), 0,
 				maxi(DroneCatalog.count() - 1, 0))
 	difficulty = clampi(int(menu_settings.get("difficulty", difficulty)), 0, 2)
+	var raw_w := str(menu_settings.get("drone_weapon", "none")).strip_edges().to_lower()
+	if not (raw_w in ["none", "shotgun", "mg", "launcher"]):
+		raw_w = "none"
+	menu_settings["drone_weapon"] = raw_w
 	menu_settings["touch_floating_sticks"] = bool(menu_settings.get("touch_floating_sticks", false))
 	menu_settings["touch_left_spring"] = bool(menu_settings.get("touch_left_spring", false))
 	var raw_tim := str(menu_settings.get("touch_input_mode", "auto")).to_lower()
 	menu_settings["touch_input_mode"] = raw_tim if raw_tim in ["auto", "controller", "touch"] else "auto"
 	menu_settings["touch_sensitivity"] = clampf(float(menu_settings.get("touch_sensitivity", 1.0)), 0.4, 1.6)
-	menu_settings["touch_expo"] = clampf(float(menu_settings.get("touch_expo", 0.2)), 0.0, 0.7)
+	menu_settings["touch_expo"] = clampf(float(menu_settings.get("touch_expo", 0.40)), 0.0, 0.85)
+	menu_settings["touch_deadzone"] = clampf(float(menu_settings.get("touch_deadzone", 0.04)), 0.0, 0.15)
+	menu_settings["touch_smoothing"] = clampf(float(menu_settings.get("touch_smoothing", 0.10)), 0.0, 0.35)
 	var touch_positions: Variant = menu_settings.get("touch_layout_positions", {})
 	if not (touch_positions is Dictionary):
 		touch_positions = {}
 	menu_settings["touch_layout_positions"] = touch_positions
 	menu_settings["touch_layout_scale"] = clampf(
 			float(menu_settings.get("touch_layout_scale", 1.0)), 0.7, 1.4)
+	var custom_hud: Variant = menu_settings.get("hud_custom_layout", {})
+	if not (custom_hud is Dictionary):
+		custom_hud = {}
+	menu_settings["hud_custom_layout"] = custom_hud
 	menu_settings["career_xp"] = maxi(0, int(menu_settings.get("career_xp", 0)))
 	menu_settings["career_kills_armor"] = maxi(0, int(menu_settings.get("career_kills_armor", 0)))
 	menu_settings["career_kills_aa"] = maxi(0, int(menu_settings.get("career_kills_aa", 0)))

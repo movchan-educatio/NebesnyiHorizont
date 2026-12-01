@@ -51,6 +51,9 @@ var has_payload: bool = false
 var speed_limit_ms: float = 0.0
 var base_cog_offset: Vector3 = Vector3.ZERO
 var payload_cog_offset: Vector3 = Vector3.ZERO
+## Optional weapon module: extra mass, its body-space CoG and parasitic drag.
+var weapon_mass: float = 0.0
+var weapon_cog_offset: Vector3 = Vector3(0.0, -0.05, -0.04)
 var frame_dimensions: Vector3 = Vector3(0.22, 0.06, 0.22)
 var current_preset_index: int = 0
 var payload_count: int = 0
@@ -178,7 +181,12 @@ var _floor_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZER
 ## Scratch axes for the FPV lens sweep, plus the last settled camera pose so a
 ## stationary view can skip the extra wall/floor rays without losing clearance.
 var _anticlip_axes := [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO,
-		Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+		Vector3.ZERO, Vector3.ZERO, Vector3.ZERO,
+		Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+var _anticlip_rest_sphere := SphereShape3D.new()
+var _anticlip_rest_query := PhysicsShapeQueryParameters3D.new()
+var _anticlip_near_wall := false
+var _sweep_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 var _anticlip_prev_world := Vector3.ZERO
 var _anticlip_prev_desired := Vector3.ZERO
 var _anticlip_prev_basis := Basis.IDENTITY
@@ -206,7 +214,11 @@ func _ready() -> void:
 	_anticlip_query.collision_mask = 1
 	_anticlip_query.collide_with_areas = false
 	_anticlip_query.exclude = [get_rid()]
-	for q in [_centre_ray_q, _corner_ray_q, _ground_ray_q, _wall_ray_q, _floor_ray_q]:
+	_anticlip_rest_query.shape = _anticlip_rest_sphere
+	_anticlip_rest_query.collision_mask = 1
+	_anticlip_rest_query.collide_with_areas = false
+	_anticlip_rest_query.exclude = [get_rid()]
+	for q in [_centre_ray_q, _corner_ray_q, _ground_ray_q, _wall_ray_q, _floor_ray_q, _sweep_ray_q]:
 		q.exclude = [get_rid()]
 		q.collide_with_areas = false
 	# Landing-assist rays keep the default "all layers" mask; the ground, wall
@@ -214,6 +226,7 @@ func _ready() -> void:
 	_ground_ray_q.collision_mask = 1
 	_wall_ray_q.collision_mask = 1
 	_floor_ray_q.collision_mask = 1
+	_sweep_ray_q.collision_mask = 1
 	# Never let the body fall asleep: a sleeping rigid body stops receiving
 	# _integrate_forces, so the motors would compute no thrust and the drone
 	# would ignore the sticks.
@@ -278,6 +291,10 @@ func _ready() -> void:
 	QuadSettings.load_quad_settings()
 	if not QuadSettings.settings_updated.is_connected(_on_quad_settings_updated):
 		QuadSettings.connect("settings_updated", Callable(self, "_on_quad_settings_updated"))
+	var tc_node := get_node_or_null("/root/TouchControls")
+	if tc_node != null and tc_node.has_signal("mode_changed") \
+			and not tc_node.is_connected("mode_changed", _on_touch_mode_changed):
+		tc_node.connect("mode_changed", _on_touch_mode_changed)
 	_on_quad_settings_updated()
 	if Global.should_use_gentle_angle_assist() and flight_controller != null:
 		flight_controller.select_flight_mode(FlightController.FlightMode.LEVEL)
@@ -405,6 +422,7 @@ func _physics_process(delta: float) -> void:
 				max_rpm = maxf(max_rpm, float(m.MAX_RPM))
 		avg_rpm /= float(motors.size())
 	Haptics.update_motor_feedback(motors_armed, throttle_input, avg_rpm, max_rpm, delta)
+	_update_fpv_camera_anticlip()
 
 
 func _setup_motor_audio() -> void:
@@ -832,6 +850,19 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				sin(_propwash_phase * 61.0 + 0.4))
 			_step_torque += basis * osc * propwash * propwash_gain * mass * 0.12
 			_step_force += basis.y * sin(_propwash_phase * 43.0) * propwash * propwash_gain * weight * 0.04
+		# Rapid descent: crisp, damped micro-oscillation scaled by sink rate,
+		# mass and propwash gain; angular damping keeps it from tumbling the quad.
+		if -local_vel_pw.y > 2.2:
+			var sink := clampf((-local_vel_pw.y - 2.2) / 6.0, 0.0, 1.0)
+			var wash_env := sink * (1.0 - 0.45 * sink) * clampf(throttle_cmd / 0.2, 0.0, 1.0)
+			var wash_scale := clampf(mass / 0.65, 0.5, 2.5) * propwash_gain
+			var micro := Vector3(
+				sin(_propwash_phase * 71.0),
+				0.35 * sin(_propwash_phase * 47.0 + 0.9),
+				sin(_propwash_phase * 83.0 + 2.1))
+			var ang_local: Vector3 = basis.inverse() * ang_vel
+			_step_torque += basis * (micro * wash_env * wash_scale * 0.035 \
+					- ang_local * wash_env * 0.004) * mass
 		
 		# Integrate forces and velocities
 		var a := _step_force * state.inverse_mass + Vector3(0, -9.81, 0)
@@ -869,8 +900,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		# cannot tunnel a skid through a thin wall or straight into the ground.
 		var motion := pos - start_pos
 		if motion.length_squared() > 1e-8 and body_space != null:
-			var max_rad := clampf(half_y - 0.02, 0.05, 0.16)
-			_sweep_sphere.radius = clampf(minf(frame_dimensions.x, frame_dimensions.y) * 0.32, 0.05, max_rad)
+			_sweep_sphere.radius = clampf(minf(frame_dimensions.x, frame_dimensions.y) * 0.44,
+					0.08, maxf(half_y - 0.01, 0.16))
 			_sweep_query.transform = Transform3D(Basis.IDENTITY, start_pos)
 			_sweep_query.motion = motion
 			var hit_frac := body_space.cast_motion(_sweep_query)
@@ -897,6 +928,31 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 								call_deferred("_trigger_crash", "HARD_IMPACT")
 						if not (on_ground and motion.y >= 0.0 and normal.y < 0.0):
 							pos += normal * 0.015
+		# Thin decks/walls can slip between sphere-sweep samples at dive speed:
+		# a ray along the final motion (+0.10 m margin) is a second line of defence.
+		var travel := pos - start_pos
+		var travel_len := travel.length()
+		if travel_len > 0.14 and body_space != null:
+			var tdir := travel / travel_len
+			_sweep_ray_q.from = start_pos
+			_sweep_ray_q.to = start_pos + tdir * (travel_len + 0.10)
+			var ray_hit := body_space.intersect_ray(_sweep_ray_q)
+			if not ray_hit.is_empty():
+				var rn: Vector3 = ray_hit.get("normal", Vector3.ZERO)
+				var rpos: Vector3 = ray_hit.get("position", start_pos)
+				var rdist := start_pos.distance_to(rpos)
+				var skip_ray := tdir.dot(rn) >= 0.0 \
+						or (motion.y > 0.0 and on_ground and rn.y < -0.35)
+				if not skip_ray:
+					var safe_len := maxf(rdist - _sweep_sphere.radius - 0.02, 0.0)
+					if safe_len < travel_len:
+						pos = start_pos + tdir * safe_len
+					var rvn := lin_vel.dot(rn)
+					if rvn < 0.0:
+						lin_vel -= rn * rvn * 1.15
+						if flight_controller != null and flight_controller.state_armed \
+								and _was_airborne and absf(rvn) > 5.0:
+							hard_impact.emit(absf(rvn))
 	else:
 		basis = state.transform.basis.orthonormalized()
 		pos = state.transform.origin
@@ -983,8 +1039,9 @@ func _update_fpv_camera_anticlip() -> void:
 	if swept_hit:
 		cam_world = anchor + offset * maxf(float(hit[0]) - 0.05, 0.0)
 
-	# A settled camera keeps reusing its last fully-clamped position: the six
-	# wall rays are skipped only when pose and velocity are effectively zero.
+	# A settled camera keeps reusing its last fully-clamped position: the wall
+	# rays are skipped only when pose and velocity are effectively zero AND no
+	# geometry was found near the lens last time.
 	var cam_basis := cam.global_transform.basis
 	var move_delta := cam_world.distance_to(_anticlip_prev_world)
 	var rot_delta := maxf(maxf(cam_basis.x.angle_to(_anticlip_prev_basis.x),
@@ -993,28 +1050,47 @@ func _update_fpv_camera_anticlip() -> void:
 	var slow := linear_velocity.length_squared() < 0.0625 \
 			and angular_velocity.length_squared() < 0.0625
 	var desired_delta := desired_local.distance_to(_anticlip_prev_desired)
-	var walls_needed := not (_anticlip_has_prev and not swept_hit \
+	var walls_needed := not (_anticlip_has_prev and not swept_hit and not _anticlip_near_wall \
 			and move_delta < 0.015 and desired_delta < 0.002 \
 			and rot_delta < 0.008 and slow)
 	if walls_needed:
-		# Six short rays in camera space push the lens off nearby walls/ceilings/sides
-		# with enough margin for wide FPV FOV frustum corners.
-		var clearance := maxf(cam.near * 2.5 + 0.14, 0.28)
+		# Six cardinal rays plus four near-frustum corner diagonals push the lens
+		# off nearby walls/ceilings/sides with margin for wide FPV FOV corners.
+		var clearance := maxf(cam.near * 3.0 + 0.14, 0.30)
+		var near_wall := false
 		_anticlip_axes[0] = cam_basis.x
 		_anticlip_axes[1] = -cam_basis.x
 		_anticlip_axes[2] = cam_basis.y
 		_anticlip_axes[3] = -cam_basis.y
 		_anticlip_axes[4] = cam_basis.z
 		_anticlip_axes[5] = -cam_basis.z
-		for axis in _anticlip_axes:
+		var half_h := tan(deg_to_rad(cam.fov) * 0.5)
+		var vp_size := get_viewport().get_visible_rect().size
+		var aspect := vp_size.x / maxf(vp_size.y, 1.0)
+		var half_w := half_h * aspect
+		if cam.keep_aspect == Camera3D.KEEP_WIDTH:
+			half_w = tan(deg_to_rad(cam.fov) * 0.5)
+			half_h = half_w / maxf(aspect, 0.01)
+		var idx := 6
+		for sx in [-1.0, 1.0]:
+			for sy in [-1.0, 1.0]:
+				_anticlip_axes[idx] = (cam_basis * Vector3(sx * half_w, sy * half_h, -1.0)).normalized()
+				idx += 1
+		for k in range(_anticlip_axes.size()):
+			var axis: Vector3 = _anticlip_axes[k]
+			var ray_len := 0.42 if k >= 6 else 0.34
 			_wall_ray_q.from = cam_world
-			_wall_ray_q.to = cam_world + axis * 0.34
+			_wall_ray_q.to = cam_world + axis * ray_len
 			var wall := space.intersect_ray(_wall_ray_q)
 			if not wall.is_empty():
 				var n: Vector3 = wall.get("normal", Vector3.ZERO)
 				var hit_pos: Vector3 = wall.get("position", cam_world)
 				var dist := cam_world.distance_to(hit_pos)
-				cam_world += n * maxf(clearance - dist, 0.0)
+				var push := maxf(clearance - dist, 0.0)
+				if push > 0.0:
+					near_wall = true
+					cam_world += n * push
+		_anticlip_near_wall = near_wall
 	else:
 		cam_world = _anticlip_prev_world
 
@@ -1026,6 +1102,18 @@ func _update_fpv_camera_anticlip() -> void:
 	if not floor_hit.is_empty():
 		var hy: float = (floor_hit.get("position", Vector3.ZERO) as Vector3).y
 		cam_world.y = maxf(cam_world.y, hy + cam.near + 0.10)
+
+	# Final embedded check: if the lens sits inside any collider, push it out.
+	_anticlip_rest_sphere.radius = cam.near + 0.12
+	_anticlip_rest_query.transform = Transform3D(Basis.IDENTITY, cam_world)
+	var rest := space.get_rest_info(_anticlip_rest_query)
+	if not rest.is_empty():
+		var rn: Vector3 = rest.get("normal", Vector3.ZERO)
+		var rp: Vector3 = rest.get("point", cam_world)
+		if rn.length_squared() > 0.0001:
+			var depth := _anticlip_rest_sphere.radius - (cam_world - rp).dot(rn)
+			cam_world += rn * clampf(depth, 0.0, 0.5)
+			_anticlip_near_wall = true
 
 	cam.global_position = cam_world
 	_anticlip_prev_world = cam_world
@@ -1136,6 +1224,14 @@ func _compute_drag(lin_vel: Vector3, ang_vel: Vector3, orientation: Basis) -> vo
 		drag_force_local.y += -0.5 * rho * 1.10 * pay_y * local_vel.y * absf(local_vel.y)
 		drag_force_local.z += -0.5 * rho * 1.25 * pay_z * local_vel.z * absf(local_vel.z)
 	
+	if weapon_mass > 0.001:
+		var wpn_x: float = 0.004 + weapon_mass * 0.002
+		var wpn_y: float = 0.005 + weapon_mass * 0.003
+		var wpn_z: float = 0.010 + weapon_mass * 0.005
+		drag_force_local.x += -0.5 * rho * 1.05 * wpn_x * local_vel.x * absf(local_vel.x)
+		drag_force_local.y += -0.5 * rho * 1.10 * wpn_y * local_vel.y * absf(local_vel.y)
+		drag_force_local.z += -0.5 * rho * 1.20 * wpn_z * local_vel.z * absf(local_vel.z)
+
 	# Body aerodynamic lift from forward flight with pitch tilt
 	# When tilted nose down (-Z is forward), forward motion creates positive Y lift on bottom plate
 	if local_vel.z < -1.0: # Moving forward (negative Z is forward in Godot)
@@ -1213,7 +1309,20 @@ func _mass_parts() -> Array:
 	parts.append([battery_mass, Vector3(0.0, 0.032, 0.0)])
 	if has_payload and payload_mass > 0.001:
 		parts.append([payload_mass, payload_cog_offset])
+	if weapon_mass > 0.001:
+		parts.append([weapon_mass, weapon_cog_offset])
 	return parts
+
+
+## Mounts (or removes, with p_mass <= 0) a weapon module and refreshes mass,
+## inertia and the thrust-dependent values.
+func set_weapon_loadout(p_mass: float, p_cog: Vector3) -> void:
+	weapon_mass = maxf(p_mass, 0.0)
+	weapon_cog_offset = p_cog
+	recalculate_mass_and_inertia()
+	thrust_scale = clampf(mass / THRUST_REFERENCE_MASS, 0.35, 4.5)
+	if flight_controller != null:
+		flight_controller.set_hover_thrust(mass / 4.0 * 9.81)
 
 
 func recalculate_mass_and_inertia() -> void:
@@ -1506,9 +1615,38 @@ func _on_quad_settings_updated() -> void:
 	control_profile.set_rates(QuadSettings.rate_pitch, QuadSettings.rate_roll, QuadSettings.rate_yaw)
 	control_profile.set_expo(QuadSettings.expo_pitch, QuadSettings.expo_roll, QuadSettings.expo_yaw)
 	control_profile.set_rate_type(QuadSettings.rate_type)
+	control_profile.set_betaflight_axis_rates(QuadSettings.rc_rate_roll,
+			QuadSettings.rc_rate_pitch, QuadSettings.rc_rate_yaw,
+			QuadSettings.super_rate_roll, QuadSettings.super_rate_pitch,
+			QuadSettings.super_rate_yaw)
 	control_profile.set_level_control(QuadSettings.level_bank,
 			QuadSettings.level_angle_gain, QuadSettings.level_rate_gain,
 			QuadSettings.level_rate_limit)
+	_sync_active_input_rate_profile()
+
+
+## On mobile, picks the saved touch or radio rate profile. Touch skips expo
+## because TouchControls already applies its own deep stick expo.
+func _sync_active_input_rate_profile() -> void:
+	if control_profile == null or not is_inside_tree():
+		return
+	var tc := get_node_or_null("/root/TouchControls")
+	var touching: bool = tc != null and bool(tc.get("touch_mode"))
+	if not (MenuUI.is_mobile_ui() or touching):
+		return
+	var profiles: Variant = GameSettings.hud_config.get("mobile_rate_profiles", {})
+	var prof: Dictionary = {}
+	if profiles is Dictionary:
+		var entry: Variant = (profiles as Dictionary).get("touch" if touching else "radio", {})
+		if entry is Dictionary:
+			prof = entry
+	if prof.is_empty():
+		return
+	control_profile.apply_rate_profile(prof, touching)
+
+
+func _on_touch_mode_changed(_using_touch: bool) -> void:
+	_on_quad_settings_updated()
 
 
 func _on_armed_signal(_mode: int = 0) -> void:

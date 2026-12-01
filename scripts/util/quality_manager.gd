@@ -117,6 +117,16 @@ static func get_active_level() -> int:
 	return level()
 
 
+## True whenever the current run cannot execute the screen-space stack or
+## volumetric fog: the Mobile renderer, the forced phone UI skin, Android/iOS
+## or an explicit iOS build.  Every effect gate in this file uses it so a HIGH
+## preset on a phone still never re-enables SSAO/SSIL/SSR/SDFGI.
+static func is_mobile_renderer() -> bool:
+	return RenderingServer.get_current_rendering_method() == "mobile" \
+			or MenuUI.is_mobile_ui() or OS.has_feature("mobile") \
+			or OS.get_name() == "iOS"
+
+
 static func level_name_ua(lvl: int) -> String:
 	return NAMES[clampi(lvl, 0, NAMES.size() - 1)]
 
@@ -130,8 +140,7 @@ static func params() -> Dictionary:
 	# Phone profile preserves high-quality materials and near-field shadows,
 	# while limiting fill-rate/foliage and keeping costly post effects off.
 	# The governor changes only 3D scale; the HUD remains at native resolution.
-	var mobile := OS.get_name() == "iOS" or OS.has_feature("mobile") \
-			or OS.has_environment("MOBILE_UI")
+	var mobile := is_mobile_renderer()
 	if mobile:
 		p["mobile_profile"] = true
 		# Smooth 60 Hz pacing on phones as well; only the internal 3D scale
@@ -155,7 +164,7 @@ static func params() -> Dictionary:
 					"shadow_distance": 100.0, "shadow_atlas": 1024,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
-					"glow": false, "fxaa": false}, true)
+					"glow": true, "fxaa": false}, true)
 			Level.HIGH:
 				p.merge({"scale_3d": 0.78, "min_scale": 0.56, "max_scale": 0.84,
 					"adaptive": true, "target_fps": mobile_target,
@@ -164,7 +173,7 @@ static func params() -> Dictionary:
 					"shadow_distance": 115.0, "shadow_atlas": 1024,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
-					"glow": false, "fxaa": false}, true)
+					"glow": true, "fxaa": false}, true)
 	# QA switches used by the FPS benchmark to isolate expensive passes.
 	if OS.has_environment("QA_NO_FOG"):
 		p = p.duplicate(true)
@@ -360,7 +369,9 @@ static func apply_environment(env: Environment) -> void:
 	if env == null:
 		return
 	var p := params()
-	var mobile := RenderingServer.get_current_rendering_method() == "mobile"
+	# Cover the real Mobile renderer, the forced mobile UI skin and iOS itself:
+	# none of them implements the screen-space stack or volumetric fog.
+	var mobile := is_mobile_renderer()
 	if mobile:
 		# The Mobile renderer has no screen-space stack/volumetric fog; force
 		# them off even if a HIGH preset is selected.
@@ -370,6 +381,8 @@ static func apply_environment(env: Environment) -> void:
 		env.ssao_enabled = false
 		env.ssil_enabled = false
 		env.volumetric_fog_enabled = false
+		env.sdfgi_enabled = false
+		env.ssr_enabled = false
 	# Every preset now uses the same baked mountain panorama: the look is part
 	# of the art direction and the per-frame cost is a single cubemap sample.
 	var use_static_sky := true
@@ -391,7 +404,16 @@ static func apply_environment(env: Environment) -> void:
 	env.adjustment_contrast = 1.07
 	env.adjustment_saturation = 1.10
 	env.adjustment_brightness = 1.05
-	env.glow_enabled = p["glow"]
+	if mobile:
+		# Subtle mobile bloom only on MEDIUM/HIGH: never LOW.  Opt-in from the
+		# preset, and the tight threshold keeps the fill-rate cost on the few
+		# hot highlights (sun glints, flares) instead of the whole frame.
+		env.glow_enabled = bool(p["glow"]) and get_active_level() != Level.LOW
+		env.glow_bloom = 0.06
+		env.glow_intensity = 0.38
+		env.glow_hdr_threshold = 1.15
+	else:
+		env.glow_enabled = p["glow"]
 	if p["volumetric_fog"]:
 		# Height fog over the steppe: dense near the ground, thin at altitude,
 		# 800 m of aerial perspective and faint god rays through tree lines.
@@ -453,8 +475,7 @@ static func apply_sun(sun: DirectionalLight3D) -> void:
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	# FPV cascade profile: 0-28 m near flight/obstacles/trees, mid range trenches
 	# and structures, outer falloff covered by contact shadows and height fog.
-	var is_mobile_sun := OS.get_name() == "iOS" or OS.has_feature("mobile") \
-			or OS.has_environment("MOBILE_UI")
+	var is_mobile_sun := is_mobile_renderer()
 	if cur_lvl == Level.HIGH:
 		if int(p["shadow_splits"]) >= 4:
 			sun.directional_shadow_split_1 = clampf(16.0 / maxf(d, 1.0), 0.08, 0.25)

@@ -19,6 +19,99 @@ var _ray_query := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 ## One whiz per listener per short window, even with dozens of tracers in flight.
 static var _last_whiz_ms: int = 0
 static var _shared_visuals: Dictionary = {}
+static var _pool: Array = []
+const POOL_CAP := 64
+## When true the tracer belongs to the player: it ignores the Drone and
+## damages anything with take_damage() instead.
+var player_friendly := false
+var _pooled := false
+var _extra_groups: Array = []
+
+
+static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: float,
+		hit_damage: float, from_shooter: CollisionObject3D,
+		color: Color = Color(1.0, 0.94, 0.55), width: float = 1.0,
+		friendly: bool = false, extra_groups: Array = []) -> AATracer:
+	var tracer: AATracer = null
+	while not _pool.is_empty() and tracer == null:
+		var cand = _pool.pop_back()
+		if is_instance_valid(cand) and not (cand as Node).is_queued_for_deletion() \
+				and (cand as Node).is_inside_tree():
+			tracer = cand as AATracer
+	var vis_width := maxf(width, 0.2)
+	if tracer == null:
+		tracer = AATracer.new()
+		tracer.tracer_color = color
+		tracer.tracer_width = width
+		parent.add_child(tracer)
+	else:
+		tracer._pooled = false
+		tracer.tracer_color = color
+		tracer.tracer_width = width
+		if tracer.get_parent() != parent:
+			tracer.reparent(parent, false)
+		if tracer._core != null and tracer._glow != null:
+			var vis := _get_shared_visuals(color, vis_width)
+			tracer._core.mesh = vis["core_mesh"]
+			tracer._core.material_override = vis["core_mat"]
+			tracer._glow.mesh = vis["glow_mesh"]
+			tracer._glow.material_override = vis["glow_mat"]
+	tracer.life = 3.0
+	tracer._whiz_played = friendly
+	tracer.player_friendly = friendly
+	tracer._extra_groups = []
+	for g in extra_groups:
+		var g_str := str(g)
+		tracer._extra_groups.append(g_str)
+		tracer.add_to_group(g_str)
+	tracer.visible = true
+	tracer.set_physics_process(true)
+	tracer.setup(origin, direction, speed, hit_damage, from_shooter)
+	return tracer
+
+
+static func prewarm(parent: Node, count: int = 16) -> void:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	if DisplayServer.get_name() == "headless":
+		return
+	var root := ExplosionScript.vfx_pool_root(parent)
+	if root == null:
+		return
+	_get_shared_visuals(Color(1.0, 0.94, 0.55), 1.0)
+	while _pool.size() < mini(count, POOL_CAP):
+		var tracer := AATracer.new()
+		root.add_child(tracer)
+		tracer.visible = false
+		tracer.set_physics_process(false)
+		tracer._pooled = true
+		_pool.append(tracer)
+
+
+func release_to_pool() -> void:
+	if _pooled:
+		return
+	for g in _extra_groups:
+		if is_in_group(g):
+			remove_from_group(g)
+	if is_in_group("aa_tracer"):
+		remove_from_group("aa_tracer")
+	_extra_groups = []
+	player_friendly = false
+	set_physics_process(false)
+	visible = false
+	var root: Node = null
+	if is_inside_tree():
+		root = ExplosionScript.vfx_pool_root(self)
+	if root == null or _pool.size() >= POOL_CAP:
+		_pool = _pool.filter(func(n) -> bool: return is_instance_valid(n))
+	if root == null or _pool.size() >= POOL_CAP:
+		queue_free()
+		return
+	_pooled = true
+	if get_parent() != root:
+		reparent(root, false)
+	_pool.append(self)
 
 
 static func _get_shared_visuals(color: Color, width: float) -> Dictionary:
@@ -94,7 +187,7 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	life -= delta
 	if life <= 0.0:
-		queue_free()
+		release_to_pool()
 		return
 	if not _whiz_played:
 		var cam := get_viewport().get_camera_3d()
@@ -109,11 +202,23 @@ func _physics_process(delta: float) -> void:
 	_ray_query.from = from
 	_ray_query.to = to
 	var hit := get_world_3d().direct_space_state.intersect_ray(_ray_query)
+	if player_friendly and not hit.is_empty() and hit.get("collider") is Drone:
+		var skip: Array[RID] = []
+		skip.assign(_ray_query.exclude)
+		skip.append((hit.get("collider") as Drone).get_rid())
+		_ray_query.exclude = skip
+		hit = get_world_3d().direct_space_state.intersect_ray(_ray_query)
 	if not hit.is_empty():
 		var collider = hit.get("collider")
 		var point: Vector3 = hit.get("position", to)
 		var scene := get_tree().current_scene
-		if collider is Drone:
+		if player_friendly:
+			if collider != shooter and collider != null and is_instance_valid(collider) \
+					and collider.has_method("take_damage"):
+				collider.take_damage(damage, point)
+			if scene != null:
+				ExplosionScript.spark_burst(scene, point)
+		elif collider is Drone:
 			if scene != null:
 				var combat := scene.get_node_or_null("CombatSystem")
 				if combat != null and combat.has_method("damage_drone"):
@@ -123,6 +228,6 @@ func _physics_process(delta: float) -> void:
 					combat.call("damage_drone", damage, point, source_pos)
 		elif scene != null:
 			ExplosionScript.spark_burst(scene, point)
-		queue_free()
+		release_to_pool()
 		return
 	global_position = to

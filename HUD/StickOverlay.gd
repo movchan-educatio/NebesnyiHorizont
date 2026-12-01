@@ -8,6 +8,7 @@ extends Control
 
 const STICK_SCENE := preload("res://HUD/HUDStickInput.tscn")
 const MenuUI := preload("res://GUI/ui/MenuUI.gd")
+const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.gd")
 ## The widget is authored at 128x128 with a 50 px dot travel from the centre.
 const WIDGET_SIZE := 128.0
 ## Distance from the bottom of the screen to the centre of the boxes.
@@ -48,9 +49,28 @@ func _ready() -> void:
 	resized.connect(_layout)
 	if not get_viewport().size_changed.is_connected(_layout):
 		get_viewport().size_changed.connect(_layout)
+	if is_instance_valid(Global) and not Global.hud_layout_changed.is_connected(apply_hud_customization):
+		Global.hud_layout_changed.connect(apply_hud_customization)
 	_apply_sticks()
+	apply_hud_customization()
 	if MenuUI.is_mobile_ui() or TouchControls.touch_mode:
 		visible = false
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(Global) and Global.hud_layout_changed.is_connected(apply_hud_customization):
+		Global.hud_layout_changed.disconnect(apply_hud_customization)
+
+
+func apply_hud_customization() -> void:
+	modulate.a = HudLayoutManagerScript.get_global_opacity()
+	var eff_sc := clampf(0.68 * HudLayoutManagerScript.get_global_scale(), 0.40, 1.25)
+	widget_scale = eff_sc
+	if _left_widget != null:
+		_left_widget.scale = Vector2.ONE * eff_sc
+	if _right_widget != null:
+		_right_widget.scale = Vector2.ONE * eff_sc
+	_layout()
 
 
 func _make_caption(text: String) -> Label:

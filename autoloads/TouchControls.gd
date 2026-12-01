@@ -11,9 +11,12 @@ extends CanvasLayer
 ## the mouse behave like one finger so the layout can be tested on Windows.
 
 signal mode_changed(using_touch: bool)
+signal layout_editor_closed
 
 const MenuUI = preload("res://GUI/ui/MenuUI.gd")
 const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
+const HudLayoutManagerScript = preload("res://scripts/util/hud_layout_manager.gd")
+const HudEditorToolbarScript = preload("res://scripts/util/hud_editor_toolbar.gd")
 const NO_TOUCH := -2
 const MOUSE_TOUCH := -1
 const MARGIN := 40.0
@@ -35,6 +38,9 @@ var _flight_button: Button = null
 var _setup_button: Button = null
 var _drop_button: Button = null
 var _drop_button_right: Button = null
+## Mounted drone weapon trigger (shotgun / MG / launcher); hold to fire.
+var _fire_button: Button = null
+var _fire_pressed := false
 ## Tactical bomber aids shown beside the DROP button while a drop-capable
 ## airframe is selected: bomb-camera toggle and 1x/2x camera zoom.
 var _drop_cam_button: Button = null
@@ -66,6 +72,8 @@ var _throttle_grab_value := 0.0
 var _left_center := Vector2.ZERO
 var _right_center := Vector2.ZERO
 var _radius := 100.0
+var _left_radius := 100.0
+var _right_radius := 100.0
 var _left_knob := Vector2.ZERO
 var _right_knob := Vector2.ZERO
 var _left_index := NO_TOUCH
@@ -88,12 +96,19 @@ var _tilt_down_button: Button = null
 var _tilt_up_button: Button = null
 var _panel_menu_button: Button = null
 var _layout_button: Button = null
+var _rain_lens_button: Button = null
 var _left_anchor := Vector2.ZERO
 var _right_anchor := Vector2.ZERO
 var _touch_floating_sticks := false
 var _touch_left_spring := false
 var _touch_sensitivity := 1.0
-var _touch_expo := 0.2
+var _touch_expo := 0.40
+var _touch_deadzone := 0.04
+var _touch_smoothing := 0.10
+var _target_yaw := 0.0
+var _target_roll := 0.0
+var _target_pitch := 0.0
+var _floating_glow := 0.0
 var _touch_ui_scale := 1.0
 var _touch_layout_positions: Dictionary = {}
 var _layout_editor_root: Control = null
@@ -109,6 +124,15 @@ var _layout_close_preview_after := false
 var _layout_drag_id := ""
 var _layout_drag_pointer := NO_TOUCH
 var _layout_drag_offset := Vector2.ZERO
+var _layout_selected_id := ""
+var _layout_on_closed: Callable = Callable()
+var _layout_was_enabled := false
+var _layout_was_preview := false
+var _layout_was_touch_mode := false
+var _layout_paused_tree := false
+var _layout_preview_osd_root: Control = null
+var _layout_preview_osd_nodes: Dictionary = {}
+var _layout_preview_forced_buttons: Array = []
 
 
 func _tx(ua: String, en: String) -> String:
@@ -184,6 +208,21 @@ func _ready() -> void:
 	_drop_button_right.visible = false
 	_root.add_child(_drop_button_right)
 
+	_fire_button = Button.new()
+	_fire_button.name = "TouchFireButton"
+	_fire_button.text = _tx("ВОГОНЬ", "FIRE")
+	_fire_button.focus_mode = Control.FOCUS_NONE
+	_fire_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	_fire_button.add_theme_font_override("font", VoltThemeScript.font_display())
+	_fire_button.add_theme_font_size_override("font_size", 18)
+	_fire_button.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+	_fire_button.add_theme_constant_override("outline_size", 0)
+	_fire_button.button_down.connect(_on_fire_button_down)
+	_fire_button.button_up.connect(_on_fire_button_up)
+	_fire_button.mouse_exited.connect(_on_fire_button_up)
+	_fire_button.visible = false
+	_root.add_child(_fire_button)
+
 	_drop_cam_button = Button.new()
 	_drop_cam_button.name = "TouchDropCamButton"
 	_drop_cam_button.text = _tx("ПРИЦІЛ", "CAM")
@@ -227,9 +266,21 @@ func _ready() -> void:
 	visible = false
 	set_process_input(false)
 	refresh_touch_settings()
+	var g_node := get_node_or_null("/root/Global")
+	if g_node != null and g_node.has_signal("hud_layout_changed") and not g_node.is_connected("hud_layout_changed", Callable(self, "_on_global_hud_layout_changed")):
+		g_node.connect("hud_layout_changed", Callable(self, "_on_global_hud_layout_changed"))
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	_refresh_language_labels()
+
+
+func _on_global_hud_layout_changed() -> void:
+	refresh_touch_settings()
+	_layout()
+	if _layout_editing:
+		_layout_preview_osd()
+	if _drawer != null:
+		_drawer.queue_redraw()
 
 
 func _refresh_language_labels() -> void:
@@ -247,18 +298,12 @@ func _refresh_language_labels() -> void:
 		_drop_button.text = _tx("СКИД", "DROP")
 	if _drop_button_right != null:
 		_drop_button_right.text = _tx("СКИД", "DROP")
+	if _fire_button != null:
+		_fire_button.text = _tx("ВОГОНЬ", "FIRE")
 	if _layout_button != null:
 		_layout_button.text = _tx("НАЛАШТУВАТИ ЕКРАН", "CUSTOMIZE TOUCH LAYOUT")
-	if _layout_editor_title != null:
-		_layout_editor_title.text = _tx("РОЗТАШУВАННЯ СЕНСОРНОГО HUD", "TOUCH HUD LAYOUT")
-	if _layout_editor_hint != null:
-		_layout_editor_hint.text = _tx(
-				"Перетягніть стіки й кнопки · масштаб змінює весь HUD",
-				"Drag sticks/buttons · scale adjusts the whole HUD")
-	if _layout_reset_button != null:
-		_layout_reset_button.text = _tx("СКИНУТИ", "RESET")
-	if _layout_done_button != null:
-		_layout_done_button.text = _tx("ГОТОВО", "DONE")
+	if _layout_toolbar != null and _layout_toolbar.has_method("refresh_labels"):
+		_layout_toolbar.call("refresh_labels")
 	if _setup_root != null:
 		MenuUI.localize_tree(_setup_root)
 	_refresh_more_panel_labels()
@@ -285,6 +330,7 @@ func end(owner_id: int = 0) -> void:
 	if owner_id != 0 and owner_id != _owner_id:
 		return
 	_owner_id = 0
+	_fire_pressed = false
 	set_enabled(false)
 
 
@@ -306,7 +352,7 @@ func set_menu_preview(on: bool) -> void:
 		touch_mode = true
 		_layout()
 		_reset_sticks()
-		for b in [_pause_button, _drone_button, _flight_button, _setup_button, _drop_button, _drop_button_right,
+		for b in [_pause_button, _drone_button, _flight_button, _setup_button, _drop_button, _drop_button_right, _fire_button,
 				_drop_cam_button, _drop_zoom_button,
 				_reset_button, _video_button, _mode_button, _arm_button, _more_button]:
 			if b != null:
@@ -330,28 +376,36 @@ func set_menu_preview(on: bool) -> void:
 		_drop_button.visible = false
 	if _drop_button_right != null:
 		_drop_button_right.visible = false
+	if _fire_button != null:
+		_fire_button.visible = false
 	if _drop_cam_button != null:
 		_drop_cam_button.visible = false
 	if _drop_zoom_button != null:
 		_drop_zoom_button.visible = false
 
 
-## Open the full layout editor from the Controls screen's touch preview or
-## from the in-flight quick-options drawer.
-func open_layout_editor(close_preview_after: bool = false) -> void:
+## Open the full layout editor from the Controls/HUD settings screen or
+## from the in-flight pause/quick-options drawer.
+func open_layout_editor(close_preview_after: bool = false, on_closed: Callable = Callable()) -> void:
 	_layout_close_preview_after = close_preview_after
+	_layout_on_closed = on_closed
+	_layout_was_enabled = enabled
+	_layout_was_preview = _preview
+	_layout_was_touch_mode = touch_mode
 	if not enabled and not _preview:
-		# Explicit menu access works with mouse input too, so players can arrange
-		# their phone layout before launching a sortie.
-		_preview = true
+		# Explicit access works with mouse input too, both in menu preview
+		# and when launched from PauseMenu on desktop.
+		var cur_scene := get_tree().current_scene if get_tree() != null else null
+		var in_level := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
+		_preview = not in_level
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		enabled = true
 		visible = true
 		set_process_input(true)
-		touch_mode = true
+		touch_mode = true if _preview else _layout_was_touch_mode
 		_layout()
 		_reset_sticks()
-		for button in [_pause_button, _drone_button, _flight_button, _setup_button, _drop_button, _drop_button_right,
+		for button in [_pause_button, _drone_button, _flight_button, _setup_button, _drop_button, _drop_button_right, _fire_button,
 				_drop_cam_button, _drop_zoom_button,
 				_reset_button, _video_button, _mode_button, _more_button]:
 			if button != null:
@@ -501,6 +555,8 @@ func set_enabled(value: bool) -> void:
 			_drop_button.visible = false
 		if _drop_button_right != null:
 			_drop_button_right.visible = false
+		if _fire_button != null:
+			_fire_button.visible = false
 		if _drop_cam_button != null:
 			_drop_cam_button.visible = false
 		if _drop_zoom_button != null:
@@ -530,8 +586,11 @@ func refresh_touch_settings() -> void:
 		_touch_floating_sticks = bool(ms.get("touch_floating_sticks", false))
 		_touch_left_spring = bool(ms.get("touch_left_spring", false))
 		_touch_sensitivity = clampf(float(ms.get("touch_sensitivity", 1.0)), 0.4, 1.6)
-		_touch_expo = clampf(float(ms.get("touch_expo", 0.2)), 0.0, 0.7)
-		_touch_ui_scale = clampf(float(ms.get("touch_layout_scale", 1.0)), 0.7, 1.4)
+		_touch_expo = clampf(float(ms.get("touch_expo", 0.40)), 0.0, 0.85)
+		_touch_deadzone = clampf(float(ms.get("touch_deadzone", 0.04)), 0.0, 0.15)
+		_touch_smoothing = clampf(float(ms.get("touch_smoothing", 0.10)), 0.0, 0.35)
+		_touch_ui_scale = HudLayoutManagerScript.get_global_scale()
+		HudLayoutManagerScript.ensure_store()
 		var saved_positions: Variant = ms.get("touch_layout_positions", {})
 		_touch_layout_positions.clear()
 		if saved_positions is Dictionary:
@@ -632,6 +691,16 @@ func _build_more_panel() -> void:
 	_reset_button.name = "TouchResetButton"
 	grid.add_child(_reset_button)
 
+	# Full-width row: keeps the 2-column quick grid at an even 4x2 so the
+	# panel stays short enough for the iPhone safe area in landscape.
+	var rain_lens_on := bool(GameSettings.hud_config.get("rain_lens_fx", true))
+	_rain_lens_button = _make_quick_btn(
+			_tx("ЛІНЗА ДОЩ: %s" % ("ВКЛ" if rain_lens_on else "ВИКЛ"),
+					"RAIN LENS: %s" % ("ON" if rain_lens_on else "OFF")),
+			_on_toggle_rain_lens)
+	_rain_lens_button.name = "TouchRainLensButton"
+	vb.add_child(_rain_lens_button)
+
 	_panel_menu_button = _make_quick_btn(_tx("МЕНЮ / ПАУЗА", "MENU / PAUSE"), _on_pause_pressed)
 	_panel_menu_button.name = "TouchPanelMenuButton"
 	vb.add_child(_panel_menu_button)
@@ -652,13 +721,18 @@ func _refresh_more_panel_labels() -> void:
 		_spring_button.text = _tx(
 				"ГАЗ: ПРУЖИНА" if _touch_left_spring else "ГАЗ: КЛАСИК",
 				"THROTTLE: SPRING" if _touch_left_spring else "THROTTLE: CLASSIC")
+	if _rain_lens_button != null:
+		var lens_on := bool(GameSettings.hud_config.get("rain_lens_fx", true))
+		_rain_lens_button.text = _tx(
+				"ЛІНЗА ДОЩ: %s" % ("ВКЛ" if lens_on else "ВИКЛ"),
+				"RAIN LENS: %s" % ("ON" if lens_on else "OFF"))
 	_style_more_panel_buttons()
 
 
 func _style_more_panel_buttons() -> void:
 	for b in [_float_button, _spring_button, _tilt_down_button, _tilt_up_button,
 			_flight_button, _mode_button, _video_button, _reset_button,
-			_panel_menu_button, _layout_button]:
+			_rain_lens_button, _panel_menu_button, _layout_button]:
 		if b == null:
 			continue
 		var variant := "secondary"
@@ -667,7 +741,9 @@ func _style_more_panel_buttons() -> void:
 		elif (b == _float_button and _touch_floating_sticks) \
 				or (b == _spring_button and _touch_left_spring) \
 				or (b == _mode_button and touch_mode) \
-				or (b == _layout_button and _layout_editing):
+				or (b == _layout_button and _layout_editing) \
+				or (b == _rain_lens_button \
+						and bool(GameSettings.hud_config.get("rain_lens_fx", true))):
 			variant = "active_soft"
 		VoltThemeScript.apply_button_variant(b, variant, 8)
 
@@ -680,78 +756,104 @@ func _build_layout_editor() -> void:
 	_layout_editor_root.visible = false
 	_root.add_child(_layout_editor_root)
 
-	_layout_toolbar = PanelContainer.new()
-	_layout_toolbar.name = "TouchLayoutToolbar"
-	_layout_toolbar.mouse_filter = Control.MOUSE_FILTER_STOP
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.039, 0.039, 0.045, 0.97)
-	panel_style.border_color = VoltThemeScript.YELLOW_BORDER
-	panel_style.set_border_width_all(2)
-	panel_style.set_corner_radius_all(12)
-	panel_style.content_margin_left = 14
-	panel_style.content_margin_right = 14
-	panel_style.content_margin_top = 10
-	panel_style.content_margin_bottom = 10
-	_layout_toolbar.add_theme_stylebox_override("panel", panel_style)
+	_layout_preview_osd_root = Control.new()
+	_layout_preview_osd_root.name = "PreviewOsdRoot"
+	_layout_preview_osd_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layout_preview_osd_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_layout_editor_root.add_child(_layout_preview_osd_root)
+	_build_preview_osd_mocks()
+
+	var tb := HudEditorToolbarScript.new()
+	_layout_toolbar = tb
 	_layout_editor_root.add_child(_layout_toolbar)
+	_layout_editor_title = tb.title_label
+	_layout_editor_hint = tb.hint_label
+	_layout_scale_label = tb.scale_label
+	_layout_scale_slider = tb.scale_slider
+	_layout_reset_button = tb.reset_button
+	_layout_done_button = tb.done_button
 
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 5)
-	_layout_toolbar.add_child(vb)
-	_layout_editor_title = Label.new()
-	_layout_editor_title.text = _tx("РОЗТАШУВАННЯ СЕНСОРНОГО HUD",
-			"TOUCH HUD LAYOUT")
-	_layout_editor_title.add_theme_font_override("font", VoltThemeScript.font_display())
-	_layout_editor_title.add_theme_font_size_override("font_size", 15)
-	_layout_editor_title.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
-	vb.add_child(_layout_editor_title)
-	_layout_editor_hint = Label.new()
-	_layout_editor_hint.text = _tx("Перетягніть стіки й кнопки · масштаб змінює весь HUD",
-			"Drag sticks/buttons · scale adjusts the whole HUD")
-	_layout_editor_hint.add_theme_font_override("font", VoltThemeScript.font_ui())
-	_layout_editor_hint.add_theme_font_size_override("font_size", 11)
-	_layout_editor_hint.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
-	vb.add_child(_layout_editor_hint)
-
-	var scale_row := HBoxContainer.new()
-	scale_row.add_theme_constant_override("separation", 10)
-	vb.add_child(scale_row)
-	_layout_scale_label = Label.new()
-	_layout_scale_label.custom_minimum_size.x = 78.0
-	_layout_scale_label.add_theme_font_override("font", VoltThemeScript.font_mono())
-	_layout_scale_label.add_theme_font_size_override("font_size", 13)
-	_layout_scale_label.add_theme_color_override("font_color", VoltThemeScript.STONE)
-	scale_row.add_child(_layout_scale_label)
-	_layout_scale_slider = HSlider.new()
-	_layout_scale_slider.min_value = 0.7
-	_layout_scale_slider.max_value = 1.4
-	_layout_scale_slider.step = 0.05
-	_layout_scale_slider.value = _touch_ui_scale
-	_layout_scale_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_layout_scale_slider.custom_minimum_size = Vector2(160.0, 28.0)
-	_layout_scale_slider.value_changed.connect(_on_layout_scale_changed)
-	_layout_scale_slider.drag_ended.connect(_on_layout_scale_drag_ended)
-	scale_row.add_child(_layout_scale_slider)
-
-	var action_row := HBoxContainer.new()
-	action_row.add_theme_constant_override("separation", 8)
-	vb.add_child(action_row)
-	_layout_reset_button = Button.new()
-	_layout_reset_button.name = "TouchLayoutReset"
-	_layout_reset_button.text = _tx("СКИНУТИ", "RESET")
-	_layout_reset_button.custom_minimum_size = Vector2(110.0, 40.0)
-	VoltThemeScript.apply_button_variant(_layout_reset_button, "secondary", 8)
-	_layout_reset_button.pressed.connect(_on_layout_reset_pressed)
-	action_row.add_child(_layout_reset_button)
-	_layout_done_button = Button.new()
-	_layout_done_button.name = "TouchLayoutDone"
-	_layout_done_button.text = _tx("ГОТОВО", "DONE")
-	_layout_done_button.custom_minimum_size = Vector2(110.0, 40.0)
-	_layout_done_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	VoltThemeScript.apply_button_variant(_layout_done_button, "primary", 8)
-	_layout_done_button.pressed.connect(_on_layout_done_pressed)
-	action_row.add_child(_layout_done_button)
+	tb.target_mode_changed.connect(_on_toolbar_target_mode_changed)
+	tb.scale_changed.connect(_on_toolbar_scale_changed)
+	tb.scale_committed.connect(func(): _on_layout_scale_drag_ended(true))
+	tb.opacity_changed.connect(_on_toolbar_opacity_changed)
+	tb.opacity_committed.connect(_save_touch_layout)
+	tb.reset_element_pressed.connect(_on_layout_reset_element_pressed)
+	tb.reset_all_pressed.connect(_on_layout_reset_pressed)
+	tb.done_pressed.connect(_on_layout_done_pressed)
 	_update_layout_scale_label()
+
+
+func _build_preview_osd_mocks() -> void:
+	if _layout_preview_osd_root == null:
+		return
+	_layout_preview_osd_nodes.clear()
+	var specs := [
+		["fpv_telem_left", "120 FPS · ACRO\nГРІМ-7 · FPV", Vector2(240.0, 52.0)],
+		["fpv_mission", "СЕКТОР · 0/4 ЦІЛІ", Vector2(220.0, 32.0)],
+		["fpv_telem_right", "24.6V · 4.10V\nLQ 100% · 420 м", Vector2(236.0, 52.0)],
+		["fpv_top_banner", "СТАТУС / ПІДКАЗКА ПОЛЬОТУ", Vector2(360.0, 44.0)],
+		["fpv_wind", "ВІТЕР: 4 м/с · ПН-ЗХ", Vector2(220.0, 28.0)],
+		["fpv_radio", "РАДІОЕФІР // КОМАНДА", Vector2(340.0, 36.0)],
+		["fpv_combat_stats", "TGT 4/6 · DROP 2/2\nSCR 0350 · HP 100", Vector2(210.0, 62.0)],
+	]
+	for spec in specs:
+		var id: String = spec[0]
+		var txt: String = spec[1]
+		var min_sz: Vector2 = spec[2]
+		var p := PanelContainer.new()
+		p.name = "Mock_" + id
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		p.custom_minimum_size = min_sz
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.06, 0.07, 0.72)
+		sb.border_color = Color(0.45, 0.85, 0.95, 0.50)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(6)
+		sb.content_margin_left = 10
+		sb.content_margin_right = 10
+		sb.content_margin_top = 5
+		sb.content_margin_bottom = 5
+		p.add_theme_stylebox_override("panel", sb)
+		var lbl := Label.new()
+		lbl.text = txt
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
+		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_color_override("font_color", VoltThemeScript.STONE)
+		p.add_child(lbl)
+		_layout_preview_osd_root.add_child(p)
+		_layout_preview_osd_nodes[id] = p
+
+
+func _layout_preview_osd() -> void:
+	if _layout_preview_osd_root == null:
+		return
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	var has_live := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
+	_layout_preview_osd_root.visible = _layout_editing and not has_live
+	if not _layout_preview_osd_root.visible:
+		return
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1920.0, 1080.0)
+	if vp.x < 10.0 or vp.y < 10.0:
+		return
+	var safe := _hud_safe_vector(vp)
+	var banner_w := clampf(vp.x - safe.x - safe.z - 360.0, 260.0, 420.0)
+	var radio_w := minf(420.0, vp.x - safe.x - safe.z - 40.0)
+	var defs := {
+		"fpv_telem_left": [Rect2(22.0 + safe.x, 22.0 + safe.y, 240.0, 52.0), Vector2(0.0, 0.0)],
+		"fpv_mission": [Rect2(22.0 + safe.x, 96.0 + safe.y, 220.0, 32.0), Vector2(0.0, 0.0)],
+		"fpv_telem_right": [Rect2(vp.x - 258.0 - safe.z, 22.0 + safe.y, 236.0, 52.0), Vector2(1.0, 0.0)],
+		"fpv_top_banner": [Rect2((vp.x - banner_w) * 0.5, 10.0 + safe.y, banner_w, 44.0), Vector2(0.5, 0.0)],
+		"fpv_wind": [Rect2(22.0 + safe.x, vp.y - 46.0 - safe.w, 220.0, 28.0), Vector2(0.0, 1.0)],
+		"fpv_radio": [Rect2((vp.x - radio_w) * 0.5, safe.y + 114.0, radio_w, 36.0), Vector2(0.5, 0.0)],
+		"fpv_combat_stats": [Rect2(vp.x - 232.0 - safe.z, 86.0 + safe.y, 210.0, 62.0), Vector2(1.0, 0.0)],
+	}
+	for id in _layout_preview_osd_nodes.keys():
+		var ctrl := _layout_preview_osd_nodes[id] as Control
+		var d: Array = defs.get(id, [Rect2(100, 100, 200, 40), Vector2(0.0, 0.0)])
+		HudLayoutManagerScript.apply_to_control(ctrl, id, d[0] as Rect2, vp, safe, d[1] as Vector2)
 
 
 func _on_layout_edit_pressed() -> void:
@@ -761,61 +863,163 @@ func _on_layout_edit_pressed() -> void:
 	_bar_open = false
 	_layout_editing = true
 	_layout_drag_id = ""
-	if _preview and _arm_button != null:
-		_arm_button.visible = true
+	_layout_selected_id = ""
+	var tree := get_tree()
+	if tree != null and not _preview and not tree.paused:
+		tree.paused = true
+		_layout_paused_tree = true
+	else:
+		_layout_paused_tree = false
+	_layout_preview_forced_buttons.clear()
+	if _preview:
+		for btn in [_pause_button, _more_button, _arm_button, _drop_button, _fire_button, _drop_cam_button, _drop_zoom_button]:
+			if btn != null and not btn.visible:
+				_layout_preview_forced_buttons.append(btn)
+				btn.visible = true
+	var cur_scene := tree.current_scene if tree != null else null
+	if cur_scene != null and cur_scene.has_method("set_hud_edit_preview"):
+		cur_scene.call("set_hud_edit_preview", true)
 	_apply_top_bar_visibility()
 	if _layout_editor_root != null:
 		_layout_editor_root.visible = true
-	if _layout_scale_slider != null:
-		_layout_scale_slider.set_value_no_signal(_touch_ui_scale)
+	if _layout_toolbar != null:
+		_layout_toolbar.call("reset_toolbar_placement")
+		_layout_toolbar.call("refresh_labels")
+		_layout_toolbar.call("sync_state", "", true)
 	_update_layout_scale_label()
 	_layout()
+	_layout_preview_osd()
 	if _drawer != null:
 		_drawer.queue_redraw()
-	_show_toast(_tx("ПЕРЕТЯГНІТЬ СТІКИ Й КНОПКИ", "DRAG STICKS AND BUTTONS"))
+	_show_toast(_tx("ПЕРЕТЯГНІТЬ СТІКИ, КНОПКИ АБО OSD", "DRAG STICKS, BUTTONS OR OSD"))
 
 
 func _on_layout_done_pressed() -> void:
 	if not _layout_editing:
 		return
 	var close_preview := _layout_close_preview_after
+	var on_closed := _layout_on_closed
 	_layout_close_preview_after = false
+	_layout_on_closed = Callable()
 	_layout_editing = false
 	_layout_drag_id = ""
 	_layout_drag_pointer = NO_TOUCH
+	_layout_selected_id = ""
 	if _layout_editor_root != null:
 		_layout_editor_root.visible = false
+	for btn in _layout_preview_forced_buttons:
+		if btn != null and is_instance_valid(btn):
+			(btn as Control).visible = false
+	_layout_preview_forced_buttons.clear()
 	if _preview and _arm_button != null:
 		_arm_button.visible = false
+	var tree := get_tree()
+	var cur_scene := tree.current_scene if tree != null else null
+	if cur_scene != null and cur_scene.has_method("set_hud_edit_preview"):
+		cur_scene.call("set_hud_edit_preview", false)
 	_save_touch_layout()
 	_reset_sticks()
 	_apply_top_bar_visibility()
 	_layout()
 	if _drawer != null:
 		_drawer.queue_redraw()
-	_show_toast(_tx("РОЗКЛАДКУ ЗБЕРЕЖЕНО", "LAYOUT SAVED"))
+	_show_toast(_tx("РОЗКЛАДКУ HUD ЗБЕРЕЖЕНО", "HUD LAYOUT SAVED"))
+	if _layout_paused_tree and tree != null:
+		tree.paused = false
+		_layout_paused_tree = false
 	if close_preview and _preview:
 		set_menu_preview(false)
+	elif not close_preview and not _layout_was_enabled and not _layout_was_preview:
+		_preview = false
+		touch_mode = _layout_was_touch_mode
+		process_mode = Node.PROCESS_MODE_INHERIT
+		set_enabled(false)
+	layout_editor_closed.emit()
+	if on_closed.is_valid():
+		on_closed.call()
+
+
+func _on_layout_reset_element_pressed() -> void:
+	if _layout_selected_id.is_empty():
+		return
+	HudLayoutManagerScript.reset_element(_layout_selected_id, false)
+	_touch_layout_positions.erase(_layout_selected_id)
+	_save_touch_layout()
+	_layout()
+	_layout_preview_osd()
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+		cur_scene.call("apply_hud_customization")
+	if _layout_toolbar != null:
+		_layout_toolbar.call("sync_state", _layout_selected_id, false)
+	if _drawer != null:
+		_drawer.queue_redraw()
+	_show_toast(_tx("ЕЛЕМЕНТ СКИНУТО", "ITEM RESET"))
 
 
 func _on_layout_reset_pressed() -> void:
 	_touch_layout_positions.clear()
 	_touch_ui_scale = 1.0
-	if _layout_scale_slider != null:
+	HudLayoutManagerScript.reset_all(false)
+	if _layout_toolbar != null:
+		_layout_toolbar.call("sync_state", _layout_selected_id, _layout_selected_id.is_empty() or bool(_layout_toolbar.call("is_global_mode")))
+	elif _layout_scale_slider != null:
 		_layout_scale_slider.set_value_no_signal(_touch_ui_scale)
 	_update_layout_scale_label()
 	_layout()
+	_layout_preview_osd()
 	_save_touch_layout()
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+		cur_scene.call("apply_hud_customization")
 	if _drawer != null:
 		_drawer.queue_redraw()
 	_show_toast(_tx("СТАНДАРТНУ РОЗКЛАДКУ ВІДНОВЛЕНО",
 				"DEFAULT LAYOUT RESTORED"))
 
 
+func _on_toolbar_target_mode_changed(_is_global: bool) -> void:
+	if _drawer != null:
+		_drawer.queue_redraw()
+
+
+func _on_toolbar_scale_changed(value: float, is_global: bool) -> void:
+	if is_global or _layout_selected_id.is_empty():
+		_on_layout_scale_changed(value)
+	else:
+		HudLayoutManagerScript.set_element_scale(_layout_selected_id, value, false)
+		_layout()
+		_layout_preview_osd()
+		var cur_scene := get_tree().current_scene if get_tree() != null else null
+		if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+			cur_scene.call("apply_hud_customization")
+		if _drawer != null:
+			_drawer.queue_redraw()
+
+
+func _on_toolbar_opacity_changed(value: float, is_global: bool) -> void:
+	if is_global or _layout_selected_id.is_empty():
+		HudLayoutManagerScript.set_global_opacity(value, false)
+	else:
+		HudLayoutManagerScript.set_element_opacity(_layout_selected_id, value, false)
+	_layout()
+	_layout_preview_osd()
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+		cur_scene.call("apply_hud_customization")
+	if _drawer != null:
+		_drawer.queue_redraw()
+
+
 func _on_layout_scale_changed(value: float) -> void:
-	_touch_ui_scale = clampf(value, 0.7, 1.4)
+	_touch_ui_scale = clampf(value, HudLayoutManagerScript.MIN_GLOBAL_SCALE, HudLayoutManagerScript.MAX_GLOBAL_SCALE)
+	HudLayoutManagerScript.set_global_scale(_touch_ui_scale, false)
 	_update_layout_scale_label()
 	_layout()
+	_layout_preview_osd()
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+		cur_scene.call("apply_hud_customization")
 	if _drawer != null:
 		_drawer.queue_redraw()
 
@@ -827,8 +1031,9 @@ func _on_layout_scale_drag_ended(value_changed: bool) -> void:
 
 func _update_layout_scale_label() -> void:
 	if _layout_scale_label != null:
+		var val := _layout_scale_slider.value if _layout_scale_slider != null else _touch_ui_scale
 		_layout_scale_label.text = _tx("РОЗМІР %d%%", "SIZE %d%%") \
-				% int(roundf(_touch_ui_scale * 100.0))
+				% int(roundf(val * 100.0))
 
 
 func _on_toggle_floating_sticks() -> void:
@@ -863,13 +1068,25 @@ func _on_toggle_left_spring() -> void:
 			throttle = 0.45
 			_left_knob = Vector2.ZERO
 		else:
-			_left_knob = Vector2(0.0, (0.5 - throttle) * 2.0 * _radius)
+			_left_knob = Vector2(0.0, (0.5 - throttle) * 2.0 * _left_radius)
 		if _drawer != null:
 			_drawer.queue_redraw()
 	_refresh_more_panel_labels()
 	_show_toast(_tx(
 			"ЛІВИЙ СТІК: %s" % ("ПРУЖИНА (ANGLE)" if _touch_left_spring else "КЛАСИК 0-100%"),
 			"LEFT STICK: %s" % ("SPRING (ANGLE)" if _touch_left_spring else "CLASSIC 0-100%")))
+
+
+func _on_toggle_rain_lens() -> void:
+	Haptics.trigger_ui_tap()
+	var lens_on := not bool(GameSettings.hud_config.get("rain_lens_fx", true))
+	GameSettings.hud_config["rain_lens_fx"] = lens_on
+	GameSettings.save_hud_config()
+	GameSettings.hud_config_updated.emit()
+	_refresh_more_panel_labels()
+	_show_toast(_tx(
+			"ЛІНЗА ДОЩ: %s" % ("ВКЛ" if lens_on else "ВИКЛ"),
+			"RAIN LENS: %s" % ("ON" if lens_on else "OFF")))
 
 
 func _adjust_camera_tilt(delta_deg: float) -> void:
@@ -940,6 +1157,21 @@ func _apply_top_bar_visibility() -> void:
 			b.visible = open
 
 
+func _hud_safe_vector(vs: Vector2) -> Vector4:
+	var safe_dict := MenuUI.get_safe_margins(vs)
+	var notch := MenuUI.mobile_notch_insets(vs)
+	return Vector4(
+		maxf(float(safe_dict.get("left", 0.0)), notch.x),
+		maxf(float(safe_dict.get("top", 0.0)), notch.y),
+		maxf(float(safe_dict.get("right", 0.0)), notch.z),
+		maxf(float(safe_dict.get("bottom", 0.0)), notch.w)
+	)
+
+
+func _stick_radius(left: bool) -> float:
+	return _left_radius if left else _right_radius
+
+
 func _layout() -> void:
 	if _root == null or _drawer == null:
 		return
@@ -950,38 +1182,29 @@ func _layout() -> void:
 	_root.size = vs
 	_drawer.position = Vector2.ZERO
 	_drawer.size = vs
-	# Notch / Dynamic Island / rounded-corner / home-indicator safe area.
-	var safe_dict := MenuUI.get_safe_margins(vs)
-	var notch := Vector4(
-		maxf(float(safe_dict.get("left", 0.0)), MenuUI.mobile_notch_insets(vs).x),
-		maxf(float(safe_dict.get("top", 0.0)), MenuUI.mobile_notch_insets(vs).y),
-		maxf(float(safe_dict.get("right", 0.0)), MenuUI.mobile_notch_insets(vs).z),
-		maxf(float(safe_dict.get("bottom", 0.0)), MenuUI.mobile_notch_insets(vs).w)
-	)
-	var scale := _touch_ui_scale
+	var notch := _hud_safe_vector(vs)
+	var scale := HudLayoutManagerScript.get_global_scale()
+	_touch_ui_scale = scale
 	if _preview:
-		# Menu calibration: compact sticks in the bottom corners keep the
-		# instruction card and action buttons clear in the middle.  The UI
-		# canvas is 1080 units high on a phone (canvas_items stretch), hence
-		# the larger radius than the raw physical window might suggest.
-		_radius = clampf(minf(vs.x, vs.y) * 0.115 * scale, 64.0, 156.0)
+		_radius = clampf(minf(vs.x, vs.y) * 0.115 * scale, 54.0, 180.0)
+		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 48.0, 240.0)
+		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 48.0, 240.0)
 		var preview_bottom := vs.y - 16.0 - notch.w
-		var left_default := Vector2(_radius + 34.0 + notch.x, preview_bottom - _radius)
-		var right_default := Vector2(vs.x - _radius - 34.0 - notch.z, preview_bottom - _radius)
+		var left_default := Vector2(_left_radius + 34.0 + notch.x, preview_bottom - _left_radius)
+		var right_default := Vector2(vs.x - _right_radius - 34.0 - notch.z, preview_bottom - _right_radius)
 		_left_anchor = _clamp_stick_center(true,
 				_saved_layout_center("left", left_default, vs), vs, notch)
 		_right_anchor = _clamp_stick_center(false,
 				_saved_layout_center("right", right_default, vs), vs, notch)
 	else:
-		# Larger sticks pulled in from the edges and lifted clear of the
-		# home-indicator strip.  The pilot's thumbs naturally rest at
-		# 28 % / 72 % of the width.
-		_radius = clampf(minf(vs.x, vs.y) * 0.16 * scale, 64.0, 220.0)
+		_radius = clampf(minf(vs.x, vs.y) * 0.16 * scale, 54.0, 220.0)
+		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 48.0, 260.0)
+		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 48.0, 260.0)
 		var bottom := vs.y - maxf(64.0, notch.w + 16.0)
-		var left_default := Vector2(maxf(vs.x * 0.28, _radius + notch.x + 12.0),
-				bottom - _radius)
+		var left_default := Vector2(maxf(vs.x * 0.28, _left_radius + notch.x + 12.0),
+				bottom - _left_radius)
 		var right_default := Vector2(minf(vs.x * 0.72,
-				vs.x - _radius - notch.z - 12.0), bottom - _radius)
+				vs.x - _right_radius - notch.z - 12.0), bottom - _right_radius)
 		_left_anchor = _clamp_stick_center(true,
 				_saved_layout_center("left", left_default, vs), vs, notch)
 		_right_anchor = _clamp_stick_center(false,
@@ -990,21 +1213,23 @@ func _layout() -> void:
 		_left_center = _left_anchor
 	if _right_index == NO_TOUCH:
 		_right_center = _right_anchor
-	# In-flight compact menu/options anchor at top-left, placed cleanly below
-	# telemetry & 3-line mission badge HUD rows (bottom ~158) while leaving
-	# the left thumb stick clear.
+
 	var side_x := 18.0 + notch.x
-	var menu_w := 132.0 * scale
-	var menu_h := 54.0 * scale
-	var more_h := 48.0 * scale
+	var menu_scale := HudLayoutManagerScript.get_effective_scale("menu")
+	var opt_scale := HudLayoutManagerScript.get_effective_scale("options")
+	var drone_scale := HudLayoutManagerScript.get_effective_scale("drone")
+	var menu_w := 132.0 * menu_scale
+	var menu_h := 54.0 * menu_scale
+	var more_w := 132.0 * opt_scale
+	var more_h := 48.0 * opt_scale
 	var min_side_y := notch.y + 192.0 * scale
-	var max_side_y := maxf(min_side_y, _left_anchor.y - _radius - menu_h - more_h - 14.0)
+	var max_side_y := maxf(min_side_y, _left_anchor.y - _left_radius - menu_h - more_h - 14.0)
 	var side_y := clampf(min_side_y, min_side_y, max_side_y)
 	if _pause_button != null and _more_button != null:
 		_pause_button.size = Vector2(menu_w, menu_h)
-		_more_button.size = Vector2(menu_w, more_h)
+		_more_button.size = Vector2(more_w, more_h)
 		var menu_center_default := Vector2(side_x + menu_w * 0.5, side_y + menu_h * 0.5)
-		var more_center_default := Vector2(side_x + menu_w * 0.5,
+		var more_center_default := Vector2(side_x + more_w * 0.5,
 				side_y + menu_h + 8.0 * scale + more_h * 0.5)
 		var menu_center := _clamp_layout_button_center(
 				_saved_layout_center("menu", menu_center_default, vs), _pause_button.size, vs, notch)
@@ -1012,16 +1237,19 @@ func _layout() -> void:
 				_saved_layout_center("options", more_center_default, vs), _more_button.size, vs, notch)
 		_pause_button.position = menu_center - _pause_button.size * 0.5
 		_more_button.position = more_center - _more_button.size * 0.5
-		_pause_button.add_theme_font_size_override("font_size", int(roundf(22.0 * scale)))
-		_more_button.add_theme_font_size_override("font_size", int(roundf(22.0 * scale)))
+		_pause_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(22.0 * menu_scale))))
+		_more_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(22.0 * opt_scale))))
+		_pause_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("menu")
+		_more_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("options")
 	if _drone_button != null:
-		_drone_button.size = Vector2(menu_w, menu_h)
-		var drone_center_default := Vector2(side_x + menu_w + 10.0 * scale + menu_w * 0.5,
-				side_y + menu_h * 0.5)
+		_drone_button.size = Vector2(132.0 * drone_scale, 54.0 * drone_scale)
+		var drone_center_default := Vector2(side_x + menu_w + 10.0 * scale + _drone_button.size.x * 0.5,
+				side_y + _drone_button.size.y * 0.5)
 		var drone_center := _clamp_layout_button_center(
 				_saved_layout_center("drone", drone_center_default, vs), _drone_button.size, vs, notch)
 		_drone_button.position = drone_center - _drone_button.size * 0.5
-		_drone_button.add_theme_font_size_override("font_size", int(roundf(20.0 * scale)))
+		_drone_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(20.0 * drone_scale))))
+		_drone_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("drone")
 	if _more_panel != null:
 		var panel_w := clampf(352.0 * scale, 250.0, maxf(250.0, vs.x - notch.x - notch.z - 24.0))
 		var min_panel_h := _more_panel.get_combined_minimum_size().y
@@ -1034,23 +1262,29 @@ func _layout() -> void:
 		_more_panel.position = Vector2(panel_x, panel_y)
 		_more_panel.size = Vector2(panel_w, panel_h)
 	_apply_top_bar_visibility()
-	var arm_size := Vector2(220.0, 78.0) * scale
-	var arm_default := Vector2(vs.x * 0.5,
-			vs.y - 131.0 * scale - notch.w)
+
+	var arm_scale := HudLayoutManagerScript.get_effective_scale("arm")
+	var arm_size := Vector2(220.0, 78.0) * arm_scale
+	var arm_default := Vector2(vs.x * 0.5, vs.y - 131.0 * scale - notch.w)
 	var arm_center := _clamp_layout_button_center(
 			_saved_layout_center("arm", arm_default, vs), arm_size, vs, notch)
 	_arm_button.position = arm_center - arm_size * 0.5
 	_arm_button.size = arm_size
-	_arm_button.add_theme_font_size_override("font_size", int(roundf(28.0 * scale)))
-	var drop_size := clampf(_radius * 0.60, 64.0, 126.0)
+	_arm_button.add_theme_font_size_override("font_size", maxi(12, int(roundf(28.0 * arm_scale))))
+	_arm_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("arm")
+
+	var base_drop_sz := clampf(_radius * 0.60, 56.0, 126.0)
+	var drop_size := clampf(base_drop_sz * HudLayoutManagerScript.get_element_scale("drop"), 44.0, 180.0)
 	var drop_control_size := Vector2.ONE * drop_size
-	var drop_default := Vector2(_left_anchor.x + _radius + 24.0 * scale + drop_size * 0.5,
+	var drop_default := Vector2(_left_anchor.x + _left_radius + 24.0 * scale + drop_size * 0.5,
 			_left_anchor.y)
 	var drop_center := _clamp_layout_button_center(
 			_saved_layout_center("drop", drop_default, vs), drop_control_size, vs, notch)
 	_drop_button.position = drop_center - drop_control_size * 0.5
 	_drop_button.size = drop_control_size
-	_drop_button.add_theme_font_size_override("font_size", int(clampf(drop_size * 0.24, 16.0, 24.0)))
+	_drop_button.add_theme_font_size_override("font_size", int(clampf(drop_size * 0.24, 12.0, 30.0)))
+	_drop_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("drop")
+
 	var drop_style := StyleBoxFlat.new()
 	drop_style.bg_color = Color(0.055, 0.055, 0.065, 0.90)
 	drop_style.border_color = VoltThemeScript.YELLOW
@@ -1075,20 +1309,65 @@ func _layout() -> void:
 	_drop_button.add_theme_stylebox_override("hover", drop_left_style)
 	_drop_button.add_theme_stylebox_override("pressed", drop_left_pressed)
 	_drop_button.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+
 	if _drop_button_right != null:
-		var drop_r_default := Vector2(_right_anchor.x - _radius - 24.0 * scale - drop_size * 0.5,
-				_right_anchor.y - drop_size * 0.65)
+		var dr_size := clampf(base_drop_sz * HudLayoutManagerScript.get_element_scale("drop_right"), 44.0, 180.0)
+		var dr_ctrl_size := Vector2.ONE * dr_size
+		var drop_r_default := Vector2(_right_anchor.x - _right_radius - 24.0 * scale - dr_size * 0.5,
+				_right_anchor.y - dr_size * 0.65)
 		var drop_r_center := _clamp_layout_button_center(
-				_saved_layout_center("drop_right", drop_r_default, vs), drop_control_size, vs, notch)
-		_drop_button_right.position = drop_r_center - drop_control_size * 0.5
-		_drop_button_right.size = drop_control_size
-		_drop_button_right.add_theme_font_size_override("font_size", int(clampf(drop_size * 0.24, 15.0, 22.0)))
-		_drop_button_right.add_theme_stylebox_override("normal", drop_right_style)
-		_drop_button_right.add_theme_stylebox_override("hover", drop_right_style)
-		_drop_button_right.add_theme_stylebox_override("pressed", drop_right_pressed)
+				_saved_layout_center("drop_right", drop_r_default, vs), dr_ctrl_size, vs, notch)
+		_drop_button_right.position = drop_r_center - dr_ctrl_size * 0.5
+		_drop_button_right.size = dr_ctrl_size
+		_drop_button_right.add_theme_font_size_override("font_size", int(clampf(dr_size * 0.24, 12.0, 28.0)))
+		var dr_style := drop_right_style.duplicate() as StyleBoxFlat
+		dr_style.set_corner_radius_all(int(dr_size * 0.5))
+		var dr_pressed := drop_right_pressed.duplicate() as StyleBoxFlat
+		dr_pressed.set_corner_radius_all(int(dr_size * 0.5))
+		_drop_button_right.add_theme_stylebox_override("normal", dr_style)
+		_drop_button_right.add_theme_stylebox_override("hover", dr_style)
+		_drop_button_right.add_theme_stylebox_override("pressed", dr_pressed)
 		_drop_button_right.add_theme_color_override("font_color",
 				VoltThemeScript.DANGER if _is_dual_payload() else VoltThemeScript.STONE)
-	_layout_drop_camera_buttons(drop_size, scale, vs, notch)
+		_drop_button_right.modulate.a = HudLayoutManagerScript.get_effective_opacity("drop_right")
+
+	if _fire_button != null:
+		var f_dim := clampf(base_drop_sz * 1.08 * HudLayoutManagerScript.get_element_scale("fire"), 48.0, 185.0)
+		var fire_size := Vector2.ONE * f_dim
+		var fire_default := Vector2(_right_anchor.x - _right_radius - 24.0 * scale - fire_size.x * 0.5,
+				_right_anchor.y - fire_size.y * 0.65)
+		var fire_center := _clamp_layout_button_center(
+				_saved_layout_center("fire", fire_default, vs), fire_size, vs, notch)
+		_fire_button.position = fire_center - fire_size * 0.5
+		_fire_button.size = fire_size
+		_fire_button.text = _tx("ВОГОНЬ", "FIRE")
+		_fire_button.clip_text = false
+		_fire_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_fire_button.add_theme_font_override("font", VoltThemeScript.font_display())
+		_fire_button.add_theme_font_size_override("font_size",
+				int(clampf(fire_size.x * 0.16, 10.0, 22.0)))
+		_fire_button.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+		_fire_button.add_theme_color_override("font_hover_color", VoltThemeScript.YELLOW)
+		_fire_button.add_theme_color_override("font_pressed_color", VoltThemeScript.DANGER)
+		var fire_style := StyleBoxFlat.new()
+		fire_style.bg_color = Color(0.05, 0.06, 0.08, 0.90)
+		fire_style.border_color = VoltThemeScript.YELLOW
+		fire_style.set_border_width_all(2)
+		fire_style.set_corner_radius_all(int(fire_size.x * 0.5))
+		var fire_pad := fire_size.x * 0.12
+		fire_style.content_margin_left = fire_pad
+		fire_style.content_margin_right = fire_pad
+		fire_style.content_margin_top = 0.0
+		fire_style.content_margin_bottom = 0.0
+		var fire_pressed_style := fire_style.duplicate() as StyleBoxFlat
+		fire_pressed_style.bg_color = Color(0.28, 0.08, 0.06, 0.96)
+		fire_pressed_style.border_color = VoltThemeScript.DANGER
+		_fire_button.add_theme_stylebox_override("normal", fire_style)
+		_fire_button.add_theme_stylebox_override("hover", fire_style)
+		_fire_button.add_theme_stylebox_override("pressed", fire_pressed_style)
+		_fire_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("fire")
+
+	_layout_drop_camera_buttons(base_drop_sz, scale, vs, notch)
 	_sync_payload_buttons()
 	if _toast != null:
 		_toast.position = Vector2(vs.x * 0.5 - 330.0, 238.0 + notch.y)
@@ -1104,10 +1383,8 @@ func _layout() -> void:
 	if _layout_editor_root != null:
 		_layout_editor_root.position = Vector2.ZERO
 		_layout_editor_root.size = vs
-	if _layout_toolbar != null:
-		var toolbar_w := minf(540.0, vs.x - notch.x - notch.z - 24.0)
-		_layout_toolbar.size = Vector2(toolbar_w, 172.0)
-		_layout_toolbar.position = Vector2((vs.x - toolbar_w) * 0.5, notch.y + 14.0)
+	if _layout_toolbar != null and _layout_toolbar.has_method("fit_to_viewport"):
+		_layout_toolbar.call("fit_to_viewport", vs, notch)
 	_apply_button_style()
 	_drawer.queue_redraw()
 
@@ -1116,29 +1393,35 @@ func _layout_drop_camera_buttons(drop_size: float, scale: float, vs: Vector2,
 		notch: Vector4) -> void:
 	if _drop_button == null or _drop_cam_button == null or _drop_zoom_button == null:
 		return
-	var btn_w := clampf(drop_size * 1.05, 62.0, 124.0)
-	var btn_h := clampf(drop_size * 0.44, 28.0, 52.0)
-	var btn_size := Vector2(btn_w, btn_h)
+	var cam_scale := HudLayoutManagerScript.get_element_scale("drop_cam")
+	var zoom_scale := HudLayoutManagerScript.get_element_scale("drop_zoom")
+	var base_w := clampf(drop_size * 1.05, 58.0, 124.0)
+	var base_h := clampf(drop_size * 0.44, 26.0, 52.0)
+	var cam_size := Vector2(base_w, base_h) * cam_scale
+	var zoom_size := Vector2(base_w, base_h) * zoom_scale
 	var gap := 6.0 * scale
 	var drop_pos := _drop_button.position
 	var drop_extent := _drop_button.size
 	var stack_x := drop_pos.x + drop_extent.x * 0.5
-	var zoom_center := Vector2(stack_x, drop_pos.y - gap - btn_h * 0.5)
-	var cam_center := Vector2(stack_x, zoom_center.y - gap - btn_h)
-	# Fall back below DROP only if top clearance is cramped.
-	if cam_center.y - btn_h * 0.5 < notch.y + 8.0:
-		cam_center = Vector2(stack_x, drop_pos.y + drop_extent.y + gap + btn_h * 0.5)
-		zoom_center = Vector2(stack_x, cam_center.y + gap + btn_h)
-	cam_center = _clamp_layout_button_center(cam_center, btn_size, vs, notch)
-	zoom_center = _clamp_layout_button_center(zoom_center, btn_size, vs, notch)
-	_drop_cam_button.size = btn_size
-	_drop_cam_button.position = cam_center - btn_size * 0.5
-	_drop_zoom_button.size = btn_size
-	_drop_zoom_button.position = zoom_center - btn_size * 0.5
+	var zoom_default := Vector2(stack_x, drop_pos.y - gap - zoom_size.y * 0.5)
+	var cam_default := Vector2(stack_x, zoom_default.y - gap - zoom_size.y * 0.5 - cam_size.y * 0.5)
+	if cam_default.y - cam_size.y * 0.5 < notch.y + 8.0:
+		cam_default = Vector2(stack_x, drop_pos.y + drop_extent.y + gap + cam_size.y * 0.5)
+		zoom_default = Vector2(stack_x, cam_default.y + gap + cam_size.y * 0.5 + zoom_size.y * 0.5)
+	var cam_center := _clamp_layout_button_center(
+			_saved_layout_center("drop_cam", cam_default, vs), cam_size, vs, notch)
+	var zoom_center := _clamp_layout_button_center(
+			_saved_layout_center("drop_zoom", zoom_default, vs), zoom_size, vs, notch)
+	_drop_cam_button.size = cam_size
+	_drop_cam_button.position = cam_center - cam_size * 0.5
+	_drop_zoom_button.size = zoom_size
+	_drop_zoom_button.position = zoom_center - zoom_size * 0.5
 	_drop_cam_button.add_theme_font_size_override("font_size",
-			int(clampf(btn_h * 0.42, 12.0, 22.0)))
+			int(clampf(cam_size.y * 0.42, 10.0, 26.0)))
 	_drop_zoom_button.add_theme_font_size_override("font_size",
-			int(clampf(btn_h * 0.48, 13.0, 24.0)))
+			int(clampf(zoom_size.y * 0.48, 11.0, 28.0)))
+	_drop_cam_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("drop_cam")
+	_drop_zoom_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("drop_zoom")
 	_style_drop_camera_button(_drop_cam_button, _drop_cam_active_state)
 	_style_drop_camera_button(_drop_zoom_button, _drop_zoom_2x_state)
 
@@ -1195,6 +1478,8 @@ func _bomb_cam_zoom_level() -> int:
 
 func _saved_layout_center(element: String, default_center: Vector2, viewport_size: Vector2) -> Vector2:
 	var saved: Variant = _touch_layout_positions.get(element, null)
+	if not (saved is Vector2):
+		saved = HudLayoutManagerScript.get_pos_norm(element)
 	if saved is Vector2:
 		var normalized := saved as Vector2
 		if is_finite(normalized.x) and is_finite(normalized.y):
@@ -1204,14 +1489,15 @@ func _saved_layout_center(element: String, default_center: Vector2, viewport_siz
 
 func _clamp_stick_center(left: bool, center: Vector2, viewport_size: Vector2,
 		notch: Vector4) -> Vector2:
-	var min_x := _radius + notch.x + 8.0
-	var max_x := viewport_size.x - _radius - notch.z - 8.0
+	var sr := _stick_radius(left)
+	var min_x := sr + notch.x + 8.0
+	var max_x := viewport_size.x - sr - notch.z - 8.0
 	if left:
 		max_x = minf(max_x, viewport_size.x * 0.48)
 	else:
 		min_x = maxf(min_x, viewport_size.x * 0.52)
-	var min_y := notch.y + _radius + 8.0
-	var max_y := viewport_size.y - notch.w - _radius - 8.0
+	var min_y := notch.y + sr + 8.0
+	var max_y := viewport_size.y - notch.w - sr - 8.0
 	if max_x < min_x:
 		var mid_x := viewport_size.x * (0.25 if left else 0.75)
 		min_x = mid_x
@@ -1358,6 +1644,35 @@ func _on_payload_button_pressed(is_right: bool) -> void:
 	_dispatch_action(actual_action)
 
 
+func _weapon_equipped() -> bool:
+	return Global.get_drone_weapon() != "none" \
+			and Global.play_mode != Global.PlayMode.TUTORIAL \
+			and not DroneCatalog.is_uman(Global.drone_preset)
+
+
+func _sync_fire_button() -> void:
+	if _fire_button == null:
+		return
+	var show_fire := enabled and (touch_mode or _layout_editing) \
+			and (not _preview or _layout_editing) and _weapon_equipped()
+	_fire_button.visible = show_fire
+	if not show_fire:
+		_fire_pressed = false
+
+
+func is_fire_pressed() -> bool:
+	return _fire_pressed and visible and enabled
+
+
+func _on_fire_button_down() -> void:
+	_fire_pressed = true
+	Haptics.trigger_ui_tap()
+
+
+func _on_fire_button_up() -> void:
+	_fire_pressed = false
+
+
 func _on_drop_cam_pressed() -> void:
 	Haptics.trigger_ui_tap()
 	var scene := get_tree().current_scene if get_tree() != null else null
@@ -1403,11 +1718,12 @@ func _touch_payload_action() -> String:
 func _sync_payload_buttons() -> void:
 	if _drop_button == null:
 		return
+	_sync_fire_button()
 	var base_show := enabled and (touch_mode or _layout_editing) \
 			and (not _preview or _layout_editing)
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
 	var bomb_show := enabled and touch_mode and has_drop \
-			and (not _preview or _layout_editing)
+			and (not _preview or _layout_editing) and not _has_mounted_weapon()
 	if _drop_cam_button != null:
 		_drop_cam_button.visible = bomb_show
 	if _drop_zoom_button != null:
@@ -1430,7 +1746,17 @@ func _sync_payload_buttons() -> void:
 		_drop_button_right.text = lbl_txt
 
 
+func _has_mounted_weapon() -> bool:
+	return Global != null \
+			and not (Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training) \
+			and Global.play_mode != Global.PlayMode.TUTORIAL \
+			and not DroneCatalog.is_uman(Global.drone_preset) \
+			and Global.get_drone_weapon() != "none"
+
+
 func _payload_available(action: String = "") -> bool:
+	if _has_mounted_weapon():
+		return false
 	if action.is_empty():
 		action = _touch_payload_action()
 	# У мирному режимі фрістайлу та на дронах Умані кнопка «БЧ / СКИД» не потрібна.
@@ -1470,7 +1796,34 @@ func _show_toast(text: String) -> void:
 	_toast_time = 1.4
 
 
+## Exponential low-pass of the touch targets (touch mode only; ELRS and
+## gamepad never pass through here). Zero lag when smoothing is off.
+func _step_touch_smoothing(delta: float) -> void:
+	if _floating_glow > 0.0:
+		_floating_glow = maxf(0.0, _floating_glow - delta * 2.5)
+		if _drawer != null and _floating_glow > 0.0:
+			_drawer.queue_redraw()
+	if _target_yaw == yaw and _target_roll == roll and _target_pitch == pitch:
+		return
+	if _touch_smoothing_active():
+		var alpha := 1.0 - exp(-delta / (_touch_smoothing * 0.4))
+		yaw = lerpf(yaw, _target_yaw, alpha)
+		roll = lerpf(roll, _target_roll, alpha)
+		pitch = lerpf(pitch, _target_pitch, alpha)
+		if absf(yaw - _target_yaw) < 0.001:
+			yaw = _target_yaw
+		if absf(roll - _target_roll) < 0.001:
+			roll = _target_roll
+		if absf(pitch - _target_pitch) < 0.001:
+			pitch = _target_pitch
+	else:
+		_commit_touch_axes(true)
+	_push_sticks_to_mobile()
+
+
 func _process(delta: float) -> void:
+	if touch_mode:
+		_step_touch_smoothing(delta)
 	if _toast_time > 0.0:
 		_toast_time -= delta
 		if _toast_time <= 0.0 and _toast != null:
@@ -1507,7 +1860,7 @@ func _process(delta: float) -> void:
 
 
 func _sync_flight_mode_label() -> void:
-	if _flight_button == null:
+	if _flight_button == null or not enabled:
 		return
 	var scene := get_tree().current_scene
 	if scene == null:
@@ -1517,7 +1870,11 @@ func _sync_flight_mode_label() -> void:
 	if fc == null:
 		_flight_button.text = _tx("РЕЖИМ", "MODE")
 		return
-	var mode := int(fc.get("flight_mode"))
+	var raw_mode: Variant = fc.get("flight_mode")
+	if raw_mode == null:
+		_flight_button.text = _tx("РЕЖИМ", "MODE")
+		return
+	var mode := int(raw_mode)
 	var names := ["ACRO", "ANGLE", "SPEED", "TRACK", "LAUNCH", "TURTLE", "AUTO", "HORIZON"]
 	var label: String = names[mode] if mode >= 0 and mode < names.size() else str(mode)
 	_flight_button.text = _tx("РЕЖИМ: %s" % label, "MODE: %s" % label)
@@ -1848,7 +2205,9 @@ func _handle_layout_input(event: InputEvent) -> bool:
 			if _layout_drag_id.is_empty() and _layout_toolbar != null \
 					and _layout_toolbar.get_global_rect().has_point(touch.position):
 				return false
-			return _begin_layout_drag(touch.index, touch.position)
+			if not _begin_layout_drag(touch.index, touch.position):
+				_select_layout_item("")
+			return true
 		if touch.index == _layout_drag_pointer:
 			_end_layout_drag()
 			return true
@@ -1867,7 +2226,9 @@ func _handle_layout_input(event: InputEvent) -> bool:
 			if _layout_drag_id.is_empty() and _layout_toolbar != null \
 					and _layout_toolbar.get_global_rect().has_point(mouse_button.position):
 				return false
-			return _begin_layout_drag(MOUSE_TOUCH, mouse_button.position)
+			if not _begin_layout_drag(MOUSE_TOUCH, mouse_button.position):
+				_select_layout_item("")
+			return true
 		if _layout_drag_pointer == MOUSE_TOUCH:
 			_end_layout_drag()
 			return true
@@ -1879,6 +2240,14 @@ func _handle_layout_input(event: InputEvent) -> bool:
 	return false
 
 
+func _select_layout_item(item: String) -> void:
+	_layout_selected_id = item
+	if _layout_toolbar != null:
+		_layout_toolbar.call("sync_state", item, item.is_empty())
+	if _drawer != null:
+		_drawer.queue_redraw()
+
+
 func _begin_layout_drag(pointer: int, pointer_position: Vector2) -> bool:
 	if not _layout_drag_id.is_empty():
 		return false
@@ -1887,24 +2256,60 @@ func _begin_layout_drag(pointer: int, pointer_position: Vector2) -> bool:
 		return false
 	_layout_drag_id = item
 	_layout_drag_pointer = pointer
+	_select_layout_item(item)
 	_layout_drag_offset = _layout_item_center(item) - pointer_position
 	_move_layout_drag(pointer_position)
 	return true
 
 
+func _collect_osd_edit_items() -> Array[Dictionary]:
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("get_customizable_hud_elements"):
+		var raw: Variant = cur_scene.call("get_customizable_hud_elements")
+		if raw is Array:
+			var out: Array[Dictionary] = []
+			for e in (raw as Array):
+				if e is Dictionary:
+					out.append(e as Dictionary)
+			return out
+	var preview_out: Array[Dictionary] = []
+	if _layout_preview_osd_root != null and _layout_preview_osd_root.visible:
+		for id in _layout_preview_osd_nodes.keys():
+			var ctrl := _layout_preview_osd_nodes[id] as Control
+			if ctrl != null and is_instance_valid(ctrl) and ctrl.visible:
+				var eff_s := HudLayoutManagerScript.get_effective_scale(id)
+				preview_out.append({
+					"id": id,
+					"control": ctrl,
+					"rect": Rect2(ctrl.position, ctrl.size * eff_s),
+				})
+	return preview_out
+
+
+func _find_osd_edit_entry(item: String) -> Dictionary:
+	for entry in _collect_osd_edit_items():
+		if str(entry.get("id", "")) == item:
+			return entry
+	return {}
+
+
 func _layout_hit_test(pos: Vector2) -> String:
-	# Buttons are tested first so the ARM / DROP hit areas remain easy to grab.
 	for entry in [
 		["menu", _pause_button], ["drone", _drone_button], ["options", _more_button],
 		["arm", _arm_button], ["drop", _drop_button],
-		["drop_right", _drop_button_right],
+		["drop_right", _drop_button_right], ["fire", _fire_button],
+		["drop_cam", _drop_cam_button], ["drop_zoom", _drop_zoom_button],
 	]:
 		var control := entry[1] as Control
 		if control != null and control.visible and control.get_global_rect().has_point(pos):
 			return str(entry[0])
-	if pos.distance_to(_left_center) <= _radius * 1.35:
+	for osd_entry in _collect_osd_edit_items():
+		var r := osd_entry.get("rect", Rect2()) as Rect2
+		if r.grow(6.0).has_point(pos):
+			return str(osd_entry.get("id", ""))
+	if pos.distance_to(_left_center) <= _left_radius * 1.35:
 		return "left"
-	if pos.distance_to(_right_center) <= _radius * 1.35:
+	if pos.distance_to(_right_center) <= _right_radius * 1.35:
 		return "right"
 	return ""
 
@@ -1919,6 +2324,13 @@ func _layout_item_center(item: String) -> Vector2:
 		"arm": return _arm_button.position + _arm_button.size * 0.5
 		"drop": return _drop_button.position + _drop_button.size * 0.5
 		"drop_right": return _drop_button_right.position + _drop_button_right.size * 0.5
+		"fire": return _fire_button.position + _fire_button.size * 0.5
+		"drop_cam": return _drop_cam_button.position + _drop_cam_button.size * 0.5 if _drop_cam_button != null else Vector2.ZERO
+		"drop_zoom": return _drop_zoom_button.position + _drop_zoom_button.size * 0.5 if _drop_zoom_button != null else Vector2.ZERO
+	var osd := _find_osd_edit_entry(item)
+	if not osd.is_empty():
+		var r := osd.get("rect", Rect2()) as Rect2
+		return r.get_center()
 	return Vector2.ZERO
 
 
@@ -1930,6 +2342,9 @@ func _layout_item_control(item: String) -> Control:
 		"arm": return _arm_button
 		"drop": return _drop_button
 		"drop_right": return _drop_button_right
+		"fire": return _fire_button
+		"drop_cam": return _drop_cam_button
+		"drop_zoom": return _drop_zoom_button
 	return null
 
 
@@ -1937,13 +2352,7 @@ func _move_layout_drag(pointer_position: Vector2) -> void:
 	if _layout_drag_id.is_empty():
 		return
 	var vs := get_viewport().get_visible_rect().size
-	var safe := MenuUI.get_safe_margins(vs)
-	var notch := MenuUI.mobile_notch_insets(vs)
-	var safe_area := Vector4(
-			maxf(float(safe.get("left", 0.0)), notch.x),
-			maxf(float(safe.get("top", 0.0)), notch.y),
-			maxf(float(safe.get("right", 0.0)), notch.z),
-			maxf(float(safe.get("bottom", 0.0)), notch.w))
+	var safe_area := _hud_safe_vector(vs)
 	var center := pointer_position + _layout_drag_offset
 	if _layout_drag_id == "left" or _layout_drag_id == "right":
 		var left := _layout_drag_id == "left"
@@ -1954,17 +2363,31 @@ func _move_layout_drag(pointer_position: Vector2) -> void:
 		else:
 			_right_anchor = center
 			_right_center = center
+	elif _layout_drag_id.begins_with("fpv_"):
+		var osd := _find_osd_edit_entry(_layout_drag_id)
+		var r := osd.get("rect", Rect2(0, 0, 160, 40)) as Rect2
+		center = HudLayoutManagerScript.clamp_center_in_safe_area(center, r.size, vs, safe_area)
+		var norm := Vector2(center.x / maxf(vs.x, 1.0), center.y / maxf(vs.y, 1.0))
+		HudLayoutManagerScript.set_pos_norm(_layout_drag_id, norm, false)
+		var cur_scene := get_tree().current_scene if get_tree() != null else null
+		if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+			cur_scene.call("apply_hud_customization")
+		_layout_preview_osd()
+		if _drawer != null:
+			_drawer.queue_redraw()
+		return
 	else:
 		var control := _layout_item_control(_layout_drag_id)
 		if control == null:
 			return
 		center = _clamp_layout_button_center(center, control.size, vs, safe_area)
 		control.position = center - control.size * 0.5
-	_touch_layout_positions[_layout_drag_id] = Vector2(
-			center.x / maxf(vs.x, 1.0), center.y / maxf(vs.y, 1.0))
+	var norm_btn := Vector2(center.x / maxf(vs.x, 1.0), center.y / maxf(vs.y, 1.0))
+	_touch_layout_positions[_layout_drag_id] = norm_btn
+	HudLayoutManagerScript.set_pos_norm(_layout_drag_id, norm_btn, false)
 	if _layout_drag_id == "left" and not _touch_layout_positions.has("drop"):
 		var drop_size := _drop_button.size.x
-		_drop_button.position = Vector2(_left_anchor.x + _radius + 24.0 * _touch_ui_scale,
+		_drop_button.position = Vector2(_left_anchor.x + _left_radius + 24.0 * _touch_ui_scale,
 				_left_anchor.y) - Vector2.ONE * drop_size * 0.5
 	if _drawer != null:
 		_drawer.queue_redraw()
@@ -1975,6 +2398,7 @@ func _end_layout_drag() -> void:
 	_layout_drag_pointer = NO_TOUCH
 	_layout_drag_offset = Vector2.ZERO
 	_layout()
+	_layout_preview_osd()
 	_save_touch_layout()
 	if _drawer != null:
 		_drawer.queue_redraw()
@@ -1986,16 +2410,15 @@ func _save_touch_layout() -> void:
 		return
 	var positions := _touch_layout_positions.duplicate(true)
 	g.menu_settings["touch_layout_positions"] = positions
-	g.menu_settings["touch_layout_scale"] = _touch_ui_scale
-	if g.has_method("save_menu_settings"):
-		g.save_menu_settings()
+	g.menu_settings["touch_layout_scale"] = clampf(_touch_ui_scale, 0.7, 1.4)
+	HudLayoutManagerScript.save_and_notify()
 
 
 func _point_hits_ui(pos: Vector2) -> bool:
 	if _setup_root != null and _setup_root.visible:
 		return true
 	for c in [_pause_button, _drone_button, _more_button, _arm_button, _drop_button, _drop_button_right,
-			_drop_cam_button, _drop_zoom_button, _more_panel]:
+			_fire_button, _drop_cam_button, _drop_zoom_button, _more_panel]:
 		if c != null and c.visible and c.get_global_rect().has_point(pos):
 			return true
 	var scene := get_tree().current_scene if get_tree() != null else null
@@ -2040,34 +2463,35 @@ func _handle_touch(index: int, pos: Vector2, pressed: bool) -> bool:
 	var vp := get_viewport()
 	var vs := vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	if _touch_floating_sticks:
-		var safe_min_y := 100.0
-		var safe_max_y := maxf(safe_min_y + 20.0, vs.y - BOTTOM_MARGIN - _radius * 0.7)
+		var safe := MenuUI.get_safe_margins(vs)
+		var notch := MenuUI.mobile_notch_insets(vs)
+		var safe_area := Vector4(
+				maxf(float(safe.get("left", 0.0)), notch.x),
+				maxf(float(safe.get("top", 0.0)), notch.y),
+				maxf(float(safe.get("right", 0.0)), notch.z),
+				maxf(float(safe.get("bottom", 0.0)), notch.w))
 		if _left_index == NO_TOUCH and pos.x < vs.x * 0.5:
-			var min_lx := maxf(MARGIN, _radius * 0.7)
-			var max_lx := maxf(min_lx + 10.0, vs.x * 0.5 - _radius * 0.45)
-			_left_center = Vector2(clampf(pos.x, min_lx, max_lx),
-					clampf(pos.y, safe_min_y, safe_max_y))
+			_left_center = _clamp_stick_center(true, pos, vs, safe_area)
 			_left_index = index
 			_throttle_grab_y = pos.y
 			_throttle_grab_value = throttle
+			_floating_glow = 1.0
 			_update_stick(true, pos)
 			return true
 		if _right_index == NO_TOUCH and pos.x >= vs.x * 0.5:
-			var min_rx := vs.x * 0.5 + _radius * 0.45
-			var max_rx := maxf(min_rx + 10.0, vs.x - maxf(MARGIN, _radius * 0.7))
-			_right_center = Vector2(clampf(pos.x, min_rx, max_rx),
-					clampf(pos.y, safe_min_y, safe_max_y))
+			_right_center = _clamp_stick_center(false, pos, vs, safe_area)
 			_right_index = index
+			_floating_glow = 1.0
 			_update_stick(false, pos)
 			return true
 		return false
-	if _left_index == NO_TOUCH and pos.distance_to(_left_center) <= _radius * 1.35:
+	if _left_index == NO_TOUCH and pos.distance_to(_left_center) <= _left_radius * 1.35:
 		_left_index = index
 		_throttle_grab_y = pos.y
 		_throttle_grab_value = throttle
 		_update_stick(true, pos)
 		return true
-	if _right_index == NO_TOUCH and pos.distance_to(_right_center) <= _radius * 1.35:
+	if _right_index == NO_TOUCH and pos.distance_to(_right_center) <= _right_radius * 1.35:
 		_right_index = index
 		_update_stick(false, pos)
 		return true
@@ -2085,23 +2509,24 @@ func _drag_touch(index: int, pos: Vector2) -> bool:
 
 
 func _update_stick(left: bool, pos: Vector2) -> void:
-	var deadzone := Controls.stick_deadzone if Controls != null else 0.02
+	var deadzone := _touch_deadzone
 	var center := _left_center if left else _right_center
+	var sr := _stick_radius(left)
 	var raw_offset := pos - center
 	# Clamp pitch/roll/yaw/throttle axes independently inside [-radius, radius]
 	# (square gimbal travel matching real RC gimbals) instead of circular
 	# limit_length(), so full Yaw + full Throttle or diagonal roll+pitch
 	# corners don't cap each other at ~70%.
 	var offset := Vector2(
-			clampf(raw_offset.x, -_radius, _radius),
-			clampf(raw_offset.y, -_radius, _radius))
+			clampf(raw_offset.x, -sr, sr),
+			clampf(raw_offset.y, -sr, sr))
 	if left:
 		# Keep the normal deadband while the throttle is dragged.  The old
 		# enlarged 9 % yaw deadband acted like a sticky detent and swallowed
 		# small yaw corrections whenever the thumb was also moving vertically.
 		var yaw_deadband := deadzone
 		if _touch_left_spring:
-			var y_norm := clampf((_left_center.y - pos.y) / _radius, -1.0, 1.0)
+			var y_norm := clampf((_left_center.y - pos.y) / sr, -1.0, 1.0)
 			# Only the normal deadband: a larger centre band made tiny hover
 			# throttle corrections disappear around mid-stick.
 			var y_curved := _apply_axis_curve(y_norm, deadzone, false)
@@ -2113,8 +2538,8 @@ func _update_stick(left: bool, pos: Vector2) -> void:
 		else:
 			# Directional relative throttle: no synthetic snap zone.
 			var dy := _throttle_grab_y - pos.y
-			var up_span := maxf(_radius * 0.70, _throttle_grab_y - (_left_center.y - _radius))
-			var down_span := maxf(_radius * 0.70, (_left_center.y + _radius) - _throttle_grab_y)
+			var up_span := maxf(sr * 0.70, _throttle_grab_y - (_left_center.y - sr))
+			var down_span := maxf(sr * 0.70, (_left_center.y + sr) - _throttle_grab_y)
 			var span := up_span if dy >= 0.0 else down_span
 			var next_thr := clampf(_throttle_grab_value + dy / span, 0.0, 1.0)
 			# Direct relative throttle: every micro-correction reaches the
@@ -2122,22 +2547,38 @@ func _update_stick(left: bool, pos: Vector2) -> void:
 			# small movements toward the detent and made altitude trimming
 			# feel sticky.
 			throttle = next_thr
-		_left_knob = Vector2(offset.x, (0.5 - throttle) * 2.0 * _radius)
-		var x := offset.x / _radius
-		yaw = _apply_axis_curve(x, yaw_deadband, true)
+		_left_knob = Vector2(offset.x, (0.5 - throttle) * 2.0 * sr)
+		var x := offset.x / sr
+		_target_yaw = _apply_axis_curve(x, yaw_deadband, true)
+		_commit_touch_axes(false)
 	else:
 		_right_knob = offset
-		var x := offset.x / _radius
-		var y := offset.y / _radius
+		var x := offset.x / sr
+		var y := offset.y / sr
 		var r := _apply_axis_curve(x, deadzone, true)
 		if invert_roll:
 			r = -r
-		roll = r
-		pitch = _apply_axis_curve(y, deadzone, true)
+		_target_roll = r
+		var p := _apply_axis_curve(y, deadzone, true)
 		if invert_pitch:
-			pitch = -pitch
+			p = -p
+		_target_pitch = p
+		_commit_touch_axes(false)
 	_drawer.queue_redraw()
 	_push_sticks_to_mobile()
+
+
+## Copies raw touch targets into the published axes. With smoothing active
+## (touch mode only) _process() eases toward the targets instead.
+func _commit_touch_axes(force: bool) -> void:
+	if force or not _touch_smoothing_active():
+		yaw = _target_yaw
+		roll = _target_roll
+		pitch = _target_pitch
+
+
+func _touch_smoothing_active() -> bool:
+	return touch_mode and _touch_smoothing > 0.005
 
 
 ## Publish the freshly computed axes to the mobile bridge on the same tick as
@@ -2154,6 +2595,7 @@ func _release_stick(left: bool) -> void:
 		# In center-spring mode (ANGLE hover) throttle returns cleanly to 0.5;
 		# otherwise throttle holds while yaw self-centres.
 		_left_knob.x = 0.0
+		_target_yaw = 0.0
 		yaw = 0.0
 		if _touch_left_spring:
 			throttle = 0.45
@@ -2163,6 +2605,8 @@ func _release_stick(left: bool) -> void:
 	else:
 		_right_index = NO_TOUCH
 		_right_knob = Vector2.ZERO
+		_target_roll = 0.0
+		_target_pitch = 0.0
 		roll = 0.0
 		pitch = 0.0
 		if not _touch_floating_sticks and _right_anchor != Vector2.ZERO:
@@ -2172,6 +2616,7 @@ func _release_stick(left: bool) -> void:
 
 
 func _reset_sticks() -> void:
+	_fire_pressed = false
 	_left_index = NO_TOUCH
 	_right_index = NO_TOUCH
 	_mouse_down = false
@@ -2185,8 +2630,11 @@ func _reset_sticks() -> void:
 	else:
 		# Throttle 0 is the bottom of the left stick, not its centre.
 		throttle = 0.0
-		_left_knob = Vector2(0.0, _radius)
+		_left_knob = Vector2(0.0, _left_radius)
 	_right_knob = Vector2.ZERO
+	_target_yaw = 0.0
+	_target_roll = 0.0
+	_target_pitch = 0.0
 	yaw = 0.0
 	roll = 0.0
 	pitch = 0.0
@@ -2196,57 +2644,128 @@ func _reset_sticks() -> void:
 
 
 func _on_drawer_draw() -> void:
-	# In radio mode the existing HUD stick visualiser is shown instead; the
-	# touch overlay only keeps its MODE button visible.
 	if not enabled or _drawer == null or (not touch_mode and not _layout_editing):
 		return
-	_draw_stick(_drawer, _left_center, _left_knob, 1.0)
-	_draw_stick(_drawer, _right_center, _right_knob, 1.0)
+	if touch_mode or _preview or _layout_editing:
+		var left_op := HudLayoutManagerScript.get_effective_opacity("left")
+		var right_op := HudLayoutManagerScript.get_effective_opacity("right")
+		_draw_stick(_drawer, _left_center, _left_knob, left_op, true, _left_radius)
+		_draw_stick(_drawer, _right_center, _right_knob, right_op, false, _right_radius)
 	if _layout_editing:
-		var font := ThemeDB.fallback_font
+		var font := VoltThemeScript.font_mono()
 		var label_color := Color(0.91, 1.0, 0.90, 1.0)
-		var label_shadow := Color(0.02, 0.05, 0.04, 0.85)
-		var left_pos := _left_center + Vector2(0.0, -_radius - 12.0)
-		var right_pos := _right_center + Vector2(0.0, -_radius - 12.0)
+		var label_shadow := Color(0.02, 0.05, 0.04, 0.90)
+		var left_pos := _left_center + Vector2(0.0, -_left_radius - 12.0)
+		var right_pos := _right_center + Vector2(0.0, -_right_radius - 12.0)
 		var left_text := _tx("ЛІВИЙ СТІК", "LEFT STICK")
 		var right_text := _tx("ПРАВИЙ СТІК", "RIGHT STICK")
 		_drawer.draw_string_outline(font, left_pos, left_text,
-				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 14, 4, label_shadow)
+				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 13, 4, label_shadow)
 		_drawer.draw_string(font, left_pos, left_text,
-				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 14, label_color)
+				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 13,
+				VoltThemeScript.YELLOW if _layout_selected_id == "left" else label_color)
 		_drawer.draw_string_outline(font, right_pos, right_text,
-				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 14, 4, label_shadow)
+				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 13, 4, label_shadow)
 		_drawer.draw_string(font, right_pos, right_text,
-				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 14, label_color)
-		for control in [_pause_button, _drone_button, _more_button, _arm_button, _drop_button, _drop_button_right,
-				_drop_cam_button, _drop_zoom_button]:
+				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 13,
+				VoltThemeScript.YELLOW if _layout_selected_id == "right" else label_color)
+		if _layout_selected_id == "left":
+			_drawer.draw_arc(_left_center, _left_radius + 4.0, 0.0, TAU, 64, VoltThemeScript.YELLOW, 3.0, true)
+		elif _layout_selected_id == "right":
+			_drawer.draw_arc(_right_center, _right_radius + 4.0, 0.0, TAU, 64, VoltThemeScript.YELLOW, 3.0, true)
+
+		for entry in [
+			["menu", _pause_button], ["drone", _drone_button], ["options", _more_button],
+			["arm", _arm_button], ["drop", _drop_button], ["drop_right", _drop_button_right],
+			["fire", _fire_button], ["drop_cam", _drop_cam_button], ["drop_zoom", _drop_zoom_button],
+		]:
+			var cid: String = entry[0]
+			var control := entry[1] as Control
 			if control != null and control.visible:
+				var sel := _layout_selected_id == cid
 				_drawer.draw_rect(control.get_global_rect(),
-						Color(0.76, 0.96, 0.65, 0.88), false, 2.0, true)
+						VoltThemeScript.YELLOW if sel else Color(0.76, 0.96, 0.65, 0.68),
+						false, 3.0 if sel else 1.5, true)
+
+		for osd_entry in _collect_osd_edit_items():
+			var oid: String = str(osd_entry.get("id", ""))
+			var orect := osd_entry.get("rect", Rect2()) as Rect2
+			var osel := _layout_selected_id == oid
+			_drawer.draw_rect(orect,
+					VoltThemeScript.YELLOW if osel else Color(0.32, 0.88, 1.0, 0.62),
+					false, 3.0 if osel else 1.5, true)
+			if osel:
+				var tag := "%s · %d%% · A%d%%" % [
+					HudLayoutManagerScript.get_element_display_name(oid),
+					int(roundf(HudLayoutManagerScript.get_element_scale(oid) * 100.0)),
+					int(roundf(HudLayoutManagerScript.get_element_opacity(oid) * 100.0)),
+				]
+				var tpos := Vector2(orect.position.x, maxf(18.0, orect.position.y - 6.0))
+				_drawer.draw_string_outline(font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, 4, label_shadow)
+				_drawer.draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, VoltThemeScript.YELLOW)
 
 
-func _draw_stick(c: Control, center: Vector2, knob: Vector2, alpha: float) -> void:
+func _draw_stick(c: Control, center: Vector2, knob: Vector2, alpha: float,
+		is_left_override: Variant = null, sr_override: float = -1.0) -> void:
+	var sr := sr_override if sr_override > 0.0 else _radius
+	var is_left := bool(is_left_override) if is_left_override != null else (center.distance_squared_to(_left_center) < 1.0)
 	var base := Color(0.03, 0.06, 0.09, 0.38 * alpha)
 	var rim := Color(0.70, 0.86, 1.0, 0.45 * alpha)
 	var cross := Color(0.70, 0.86, 1.0, 0.20 * alpha)
 	var knob_col := Color(0.80, 0.93, 1.0, 0.42 * alpha)
-	c.draw_circle(center, _radius, base)
-	c.draw_arc(center, _radius, 0.0, TAU, 64, rim, 2.0, true)
-	c.draw_line(center - Vector2(_radius * 0.78, 0.0),
-			center + Vector2(_radius * 0.78, 0.0), cross, 1.0, true)
-	c.draw_line(center - Vector2(0.0, _radius * 0.78),
-			center + Vector2(0.0, _radius * 0.78), cross, 1.0, true)
-	if center.distance_squared_to(_left_center) < 1.0:
-		# Hover detent tick marks at 45% throttle
-		var hover_y := center.y + (0.5 - 0.45) * 2.0 * _radius
+	if _touch_floating_sticks and _floating_glow > 0.01:
+		var glow := Color(0.55, 0.92, 1.0, 0.35 * _floating_glow * alpha)
+		c.draw_arc(center, sr + 6.0, 0.0, TAU, 64, glow, 6.0, true)
+		c.draw_arc(center, sr + 11.0, 0.0, TAU, 64,
+				Color(glow.r, glow.g, glow.b, glow.a * 0.4), 4.0, true)
+	c.draw_circle(center, sr, base)
+	c.draw_arc(center, sr, 0.0, TAU, 64, rim, 2.0, true)
+	c.draw_line(center - Vector2(sr * 0.78, 0.0),
+			center + Vector2(sr * 0.78, 0.0), cross, 1.0, true)
+	c.draw_line(center - Vector2(0.0, sr * 0.78),
+			center + Vector2(0.0, sr * 0.78), cross, 1.0, true)
+	c.draw_circle(center, 2.0, Color(0.70, 0.86, 1.0, 0.45 * alpha))
+	if is_left:
+		var gauge_r := sr + 5.0
+		var a0 := PI * 0.5
+		var track := Color(0.70, 0.86, 1.0, 0.16 * alpha)
+		c.draw_arc(center, gauge_r, a0, a0 + PI, 48, track, 3.0, true)
+		var thr := clampf(throttle, 0.0, 1.0)
+		var hover_frac := 0.45
+		var yellow := Color(1.0, 0.84, 0.20, 0.90 * alpha)
+		var cyan := Color(0.30, 0.92, 1.0, 0.92 * alpha)
+		c.draw_arc(center, gauge_r, a0, a0 + PI * minf(thr, hover_frac),
+				32, yellow, 4.0, true)
+		if thr > hover_frac:
+			c.draw_arc(center, gauge_r, a0 + PI * hover_frac, a0 + PI * thr,
+					32, cyan, 4.0, true)
+		var hv := Vector2.from_angle(a0 + PI * hover_frac)
+		c.draw_line(center + hv * (gauge_r - 5.0), center + hv * (gauge_r + 5.0),
+				Color(0.38, 0.96, 0.62, 0.85 * alpha), 2.0, true)
+		var thr_text := _tx("GAS %d%%", "THR %d%%") % int(round(thr * 100.0))
+		var font := ThemeDB.fallback_font
+		c.draw_string_outline(font, center + Vector2(-sr, sr * 0.62), thr_text,
+				HORIZONTAL_ALIGNMENT_CENTER, sr * 2.0, 13, 3,
+				Color(0.02, 0.05, 0.08, 0.8 * alpha))
+		c.draw_string(font, center + Vector2(-sr, sr * 0.62), thr_text,
+				HORIZONTAL_ALIGNMENT_CENTER, sr * 2.0, 13,
+				(cyan if thr > hover_frac else yellow))
+		var hover_y := center.y + (0.5 - 0.45) * 2.0 * sr
 		var tick_col := Color(0.38, 0.96, 0.62, 0.78 * alpha) if absf(throttle - 0.45) < 0.038 \
 				else Color(0.95, 0.78, 0.36, 0.42 * alpha)
-		c.draw_line(Vector2(center.x - _radius * 0.92, hover_y),
-				Vector2(center.x - _radius * 0.64, hover_y), tick_col, 2.5, true)
-		c.draw_line(Vector2(center.x + _radius * 0.64, hover_y),
-				Vector2(center.x + _radius * 0.92, hover_y), tick_col, 2.5, true)
+		c.draw_line(Vector2(center.x - sr * 0.92, hover_y),
+				Vector2(center.x - sr * 0.64, hover_y), tick_col, 2.5, true)
+		c.draw_line(Vector2(center.x + sr * 0.64, hover_y),
+				Vector2(center.x + sr * 0.92, hover_y), tick_col, 2.5, true)
+	var tick_axis := Color(1.0, 0.95, 0.55, 0.75 * alpha)
+	var kx := clampf(knob.x, -sr, sr)
+	var ky := clampf(knob.y, -sr, sr)
+	c.draw_line(center + Vector2(kx, sr - 6.0), center + Vector2(kx, sr + 1.0),
+			tick_axis, 2.0, true)
+	c.draw_line(center + Vector2(sr - 6.0, ky), center + Vector2(sr + 1.0, ky),
+			tick_axis, 2.0, true)
 	var knob_pos := center + knob
-	var knob_r := _radius * 0.29
+	var knob_r := sr * 0.29
 	c.draw_circle(knob_pos, knob_r, knob_col)
 	c.draw_arc(knob_pos, knob_r, 0.0, TAU, 32, rim, 1.5, true)
 

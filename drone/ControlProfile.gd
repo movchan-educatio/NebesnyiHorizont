@@ -21,6 +21,14 @@ var center_sensitivity_yaw := 160.0
 var betaflight_rc_rate := 1.0
 var betaflight_super_rate := 0.70
 
+## Per-axis Betaflight 4.x parameters.
+var rc_rate_roll := 1.0
+var rc_rate_pitch := 1.0
+var rc_rate_yaw := 1.0
+var super_rate_roll := 0.70
+var super_rate_pitch := 0.70
+var super_rate_yaw := 0.70
+
 ## LEVEL mode: maximum lean, how strongly a lean error asks for a turn rate,
 ## and the rate feedback gain that cancels the old attitude-hold oscillation.
 var level_bank_deg := 35.0
@@ -42,34 +50,43 @@ func get_axis_rate(axis: int, stick: float) -> float:
 	var max_rate: float
 	var center: float
 	var expo: float
+	var rc_rate: float
+	var super_rate: float
 	match axis:
 		1:
 			max_rate = rate_pitch
 			center = center_sensitivity_pitch
 			expo = expo_pitch
+			rc_rate = rc_rate_pitch
+			super_rate = super_rate_pitch
 		2:
 			max_rate = rate_yaw
 			center = center_sensitivity_yaw
 			expo = expo_yaw
+			rc_rate = rc_rate_yaw
+			super_rate = super_rate_yaw
 		_:
 			max_rate = rate_roll
 			center = center_sensitivity_roll
 			expo = expo_roll
+			rc_rate = rc_rate_roll
+			super_rate = super_rate_roll
 	# Expo flattens the centre and leaves the end points untouched: |shaped|
 	# is exactly 1 at full stick regardless of expo, so every mode can be
 	# normalised to hit the pilot's max_rate at the stick ends.
 	var shaped := s * (1.0 - expo) + s * a * a * expo
-	var expo_curve := (1.0 - expo) + a * a * expo
 	var eff_center := minf(center, max_rate * 0.45)
 	match rate_type:
 		RateType.BETAFLIGHT:
-			# Divide by the value at full stick so the peak is max_rate even
-			# when super rate/expo would otherwise push it higher.
-			var super_den := clampf(1.0 - a * betaflight_super_rate, 0.05, 1.0)
-			var peak_den := clampf(1.0 - betaflight_super_rate, 0.05, 1.0)
-			var rc := 200.0 * s / super_den
-			var peak := 200.0 / peak_den
-			return rc * (max_rate / peak) * expo_curve
+			# True Betaflight 4.x rates (RC rate + Super rate + Expo).
+			var rc_r := clampf(rc_rate, 0.1, 2.5)
+			var sup := clampf(super_rate, 0.0, 0.95)
+			var ex := clampf(expo, 0.0, 0.95)
+			var rc_cmd := s * (1.0 - ex) + s * a * a * a * ex
+			var rc_rate_eff := rc_r + (14.54 * (rc_r - 2.0) if rc_r > 2.0 else 0.0)
+			var angle_rate := 200.0 * rc_rate_eff * rc_cmd
+			var super_factor := 1.0 / clampf(1.0 - a * sup, 0.05, 1.0)
+			return angle_rate * super_factor
 		RateType.QUICK:
 			# Faster rise than Actual, but the expo term still softens the
 			# middle of the travel and the end point stays at max_rate.
@@ -94,6 +111,40 @@ func set_actual_rates(center_roll: float, center_pitch: float, center_yaw: float
 func set_betaflight_rates(rc_rate: float, super_rate: float) -> void:
 	betaflight_rc_rate = clampf(rc_rate, 0.1, 2.5)
 	betaflight_super_rate = clampf(super_rate, 0.0, 0.95)
+
+
+func set_betaflight_axis_rates(rc_r: float, rc_p: float, rc_y: float,
+		sup_r: float, sup_p: float, sup_y: float) -> void:
+	rc_rate_roll = clampf(rc_r, 0.1, 2.5)
+	rc_rate_pitch = clampf(rc_p, 0.1, 2.5)
+	rc_rate_yaw = clampf(rc_y, 0.1, 2.5)
+	super_rate_roll = clampf(sup_r, 0.0, 0.95)
+	super_rate_pitch = clampf(sup_p, 0.0, 0.95)
+	super_rate_yaw = clampf(sup_y, 0.0, 0.95)
+
+
+## Applies a saved rate profile dictionary. skip_expo zeroes expo so touch
+## input (which applies its own deep expo) never stacks double expo.
+func apply_rate_profile(prof: Dictionary, skip_expo: bool = false) -> void:
+	if prof.is_empty():
+		return
+	set_rate_type(int(prof.get("rate_type", rate_type)))
+	set_rates(float(prof.get("rate_pitch", rate_pitch)),
+			float(prof.get("rate_roll", rate_roll)),
+			float(prof.get("rate_yaw", rate_yaw)))
+	set_betaflight_axis_rates(
+			float(prof.get("rc_rate_roll", rc_rate_roll)),
+			float(prof.get("rc_rate_pitch", rc_rate_pitch)),
+			float(prof.get("rc_rate_yaw", rc_rate_yaw)),
+			float(prof.get("super_rate_roll", super_rate_roll)),
+			float(prof.get("super_rate_pitch", super_rate_pitch)),
+			float(prof.get("super_rate_yaw", super_rate_yaw)))
+	if skip_expo:
+		set_expo(0.0, 0.0, 0.0)
+	else:
+		set_expo(float(prof.get("expo_pitch", expo_pitch)),
+				float(prof.get("expo_roll", expo_roll)),
+				float(prof.get("expo_yaw", expo_yaw)))
 
 
 func set_level_control(bank_deg: float, angle_gain: float, rate_gain: float,

@@ -101,7 +101,7 @@ func _harden_solid_colliders() -> void:
 
 
 func _harden_collider_tree(node: Node) -> void:
-	if node == null:
+	if node == null or node.has_meta("scaled_colliders_replaced"):
 		return
 	if node is StaticBody3D:
 		var body := node as StaticBody3D

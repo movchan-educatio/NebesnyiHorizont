@@ -230,12 +230,8 @@ func _fire_at_target(t: Node3D) -> void:
 	var spread := 0.022 + global_position.distance_to(t.global_position) * 0.0009
 	dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
 			randf_range(-1.0, 1.0)) * spread).normalized()
-	var tracer = TracerScript.new()
-	tracer.tracer_color = Color(0.55, 0.82, 1.0) if team == 0 \
-			else Color(1.0, 0.58, 0.34)
-	tracer.tracer_width = 0.65
-	get_parent().add_child(tracer)
-	tracer.setup(muzzle_pos, dir, tracer_speed, 0.0, self)
+	TracerScript.acquire(get_parent(), muzzle_pos, dir, tracer_speed, 0.0, self,
+			Color(0.55, 0.82, 1.0) if team == 0 else Color(1.0, 0.58, 0.34), 0.65)
 	# Direct damage: the stock AATracer only routes damage to the player drone.
 	_chaos_fire_query.from = muzzle_pos
 	_chaos_fire_query.to = muzzle_pos + dir * 90.0

@@ -4,6 +4,7 @@ class_name CombatHUD
 extends CanvasLayer
 
 const MenuUI = preload("res://GUI/ui/MenuUI.gd")
+const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.gd")
 
 signal restart_requested
 
@@ -47,6 +48,33 @@ func _ready() -> void:
 	again_button.pressed.connect(_on_again_pressed)
 	_build_menu_button()
 	MenuUI.localize_tree(self)
+	if not Global.hud_layout_changed.is_connected(apply_hud_customization):
+		Global.hud_layout_changed.connect(apply_hud_customization)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(apply_hud_customization):
+		vp.size_changed.connect(apply_hud_customization)
+	call_deferred("apply_hud_customization")
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(Global) and Global.hud_layout_changed.is_connected(apply_hud_customization):
+		Global.hud_layout_changed.disconnect(apply_hud_customization)
+
+
+func apply_hud_customization() -> void:
+	if not is_inside_tree():
+		return
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1920.0, 1080.0)
+	if vp.x < 10.0 or vp.y < 10.0:
+		return
+	var safe := MenuUI.mobile_notch_insets(vp)
+	var top_right := get_node_or_null("Root/TopRight") as Control
+	if top_right != null:
+		var def_rect := Rect2(vp.x - 250.0 - safe.z, 34.0 + safe.y, 232.0, 116.0)
+		HudLayoutManagerScript.apply_to_control(top_right, "fpv_combat_stats", def_rect, vp, safe, Vector2(1.0, 0.0))
+	if message != null and (_message_tween == null or not _message_tween.is_valid()):
+		if message.modulate.a > 0.01:
+			message.modulate.a = HudLayoutManagerScript.get_global_opacity()
 
 
 func _build_menu_button() -> void:
@@ -210,7 +238,8 @@ func show_message(text: String, color: Color = Color(0.85, 1.0, 0.65),
 	if _message_tween != null and _message_tween.is_valid():
 		_message_tween.kill()
 	message.text = MenuUI.translate_text(text)
-	message.modulate = Color(color.r, color.g, color.b, 1.0)
+	var op := HudLayoutManagerScript.get_global_opacity()
+	message.modulate = Color(color.r, color.g, color.b, op)
 	_message_tween = create_tween()
 	_message_tween.tween_interval(maxf(duration, 0.2))
 	_message_tween.tween_property(message, "modulate:a", 0.0, 0.55)

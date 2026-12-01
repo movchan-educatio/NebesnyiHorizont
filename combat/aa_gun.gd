@@ -218,14 +218,10 @@ func _fire() -> void:
 	var spread := (0.007 + _distance * 0.00028) / acc_scale
 	dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
 			randf_range(-1.0, 1.0)) * spread).normalized()
-	var tracer = TracerScript.new()
-	tracer.tracer_color = Color(1.0, 0.58, 0.16)
-	tracer.tracer_width = 1.85
-	tracer.add_to_group("aa_tracer")
 	var tracer_parent := get_parent()
 	if tracer_parent != null:
-		tracer_parent.add_child(tracer)
-		tracer.setup(muzzle_pos, dir, tracer_speed, tracer_damage, self)
+		TracerScript.acquire(tracer_parent, muzzle_pos, dir, tracer_speed, tracer_damage, self,
+				Color(1.0, 0.58, 0.16), 1.85, false, ["aa_tracer"])
 	CombatSfxScript.play_autocannon(get_parent(), muzzle_pos, -5.0)
 	_muzzle_flash(muzzle_pos)
 

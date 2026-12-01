@@ -310,12 +310,11 @@ func read_input() -> void:
 	var roll := kb_roll if kb_used_roll else (0.0 if is_nan(pad_roll) else pad_roll)
 	var pitch := kb_pitch if kb_used_pitch else (0.0 if is_nan(pad_pitch) else pad_pitch)
 
-	# Touch sticks apply deadband/expo but no smoothing; ELRS and gamepad sticks
-	# are already smoothed inside Controls (tau = sm * 0.30).  Filtering those
-	# again here would double the slider's lag, so smooth only raw sources.
-	var filter_yaw := kb_used_yaw or touch_active
-	var filter_roll := kb_used_roll or touch_active
-	var filter_pitch := kb_used_pitch or touch_active
+	# Touch smoothing is owned by TouchControls (touch_mode only), so touch input
+	# must not be filtered again here; ELRS and gamepad are smoothed in Controls.
+	var filter_yaw := kb_used_yaw
+	var filter_roll := kb_used_roll
+	var filter_pitch := kb_used_pitch
 
 	if test_yaw <= 1.0:
 		yaw = test_yaw

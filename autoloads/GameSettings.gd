@@ -1,5 +1,6 @@
 extends Node
 
+const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.gd")
 
 signal hud_config_updated
 
@@ -24,7 +25,8 @@ func _ready() -> void:
 
 var hud_config := {"fps": 20, "crosshair": false, "ladder": false,
 		"speed": true, "altitude": true, "heading": true, "sticks": true, "rpm": false,
-		"osd": true, "fpv_rig": true, "weather": 0, "sim_thrust": true,
+		"osd": true, "fpv_rig": true, "weather": 0, "rain_lens_fx": true,
+		"sim_thrust": true,
 		"infinite_battery": true,
 		# Simulator aids.  Kept in the same persisted dictionary so older
 		# GameSettings.cfg files keep working (missing keys use these defaults).
@@ -88,7 +90,8 @@ func load_hud_config() -> void:
 					if key == "fps" and (value is int or value is float):
 						hud_config[key] = clamp(int(value), 5, 60)
 					elif key == "weather" and (value is int or value is float):
-						hud_config[key] = clampi(int(value), 0, 2)
+						# 0 Clear, 1 Rain, 2 Storm, 3 Night, 4 Dust.
+						hud_config[key] = clampi(int(value), 0, 4)
 					elif key == "realism_profile" and value is String:
 						var profile_text := String(value).to_lower()
 						if profile_text in [REALISM_ARCADE, REALISM_COMBAT, REALISM_CUSTOM]:
@@ -170,6 +173,23 @@ func save_hud_config() -> void:
 		Global.log_error(err, "Error while saving HUD config.")
 
 
+func reset_hud_to_defaults() -> void:
+	hud_config["fps"] = 20
+	hud_config["crosshair"] = false
+	hud_config["ladder"] = false
+	hud_config["speed"] = true
+	hud_config["altitude"] = true
+	hud_config["heading"] = true
+	hud_config["sticks"] = true
+	hud_config["rpm"] = false
+	hud_config["osd"] = true
+	hud_config["fpv_rig"] = true
+	hud_config["rain_lens_fx"] = true
+	hud_config["status"] = true
+	save_hud_config()
+	HudLayoutManagerScript.reset_all(true)
+
+
 # ------------------------------------------- mobile rate-profile ownership --
 # The mobile menu mirrors its active rate profile into the shared Quad.cfg so
 # flight uses the phone profiles.  Track which tab owns that mirror, plus a
@@ -178,6 +198,31 @@ func save_hud_config() -> void:
 
 func mobile_rate_source() -> String:
 	return str(hud_config.get("mobile_rate_source", ""))
+
+
+## Default mobile rate profile for the "radio" or "touch" tab. Every key a
+## flight profile needs is present so old saves can be merged on top.
+func default_mobile_rate_profile(tab: String) -> Dictionary:
+	var touch := tab == "touch"
+	var rate := 500.0 if touch else 667.0
+	var expo := 0.30 if touch else 0.20
+	return {
+		"rate_type": 0,
+		"rate_roll": rate, "rate_pitch": rate, "rate_yaw": rate,
+		"rc_rate_roll": 1.0, "rc_rate_pitch": 1.0, "rc_rate_yaw": 1.0,
+		"super_rate_roll": 0.70, "super_rate_pitch": 0.70, "super_rate_yaw": 0.70,
+		"expo_roll": expo, "expo_pitch": expo, "expo_yaw": expo,
+	}
+
+
+## Saved profile for a tab merged over the defaults (empty tabs -> defaults).
+func mobile_rate_profile(tab: String) -> Dictionary:
+	var merged := default_mobile_rate_profile(tab)
+	var stored: Variant = hud_config.get("mobile_rate_profiles", {})
+	if stored is Dictionary and (stored as Dictionary).get(tab, null) is Dictionary:
+		for key in (stored as Dictionary)[tab]:
+			merged[key] = (stored as Dictionary)[tab][key]
+	return merged
 
 
 ## Called by MobileMenu BEFORE it overwrites QuadSettings with a phone profile.

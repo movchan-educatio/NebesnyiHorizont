@@ -1,14 +1,11 @@
 ## Flight School & Interactive Pilot Training Course («ШКОЛА ПІЛОТА»).
 ##
-## A six-module beginner course on a dedicated 190 m training strip:
-##   1. START    — arm, lift off and hold 2–4 m for 3 seconds;
-##   2. CONTROL  — pitch/roll excursions, centring, then a 70° yaw turn;
-##   3. GATES    — gate 1 followed by the left/right slalom pair;
-##   4. ACCURACY — low gate, high gate and the 3.6 × 3.2 m window;
-##   5. BRAKE    — stop inside the marked zone;
-##   6. LANDING  — soft touchdown and disarm.
+## A direct six-gate beginner course on a dedicated 190 m training strip.  All
+## six gates (wide, slalom A/B, low, high, window) are live from the first
+## frame: fly through them in any order and the course completes the instant
+## the sixth gate is passed.  The legacy Step enum keys are kept for the other
+## scripts, but only Step.GATES and Step.COMPLETED are used.
 ##
-## Each module teaches one idea and can be repeated in under two minutes.
 ## The course is built relative to the tutorial spawn on the north field of
 ## the village map.  Trees and props are excluded from the strip by
 ## frontline_terrain.gd, so the runway is always readable.
@@ -18,6 +15,7 @@ extends Node
 const MenuUI := preload("res://GUI/ui/MenuUI.gd")
 const VoltThemeScript := preload("res://GUI/mobile/VoltTheme.gd")
 const FreestyleCourseScript := preload("res://scripts/util/freestyle_course.gd")
+const CombatSfxScript := preload("res://combat/sfx.gd")
 
 signal lesson_advanced(step: int, title: String)
 signal course_completed
@@ -33,6 +31,8 @@ enum Step {
 }
 
 const TOTAL_MODULES := 6
+const GATE_COUNT := 6
+const GATE_DONE_COLOR := Color(0.25, 1.0, 0.45)
 ## Beginner-friendly tolerances.  The course must be finishable on a phone
 ## with touch sticks; the old 3 s hover in a narrow 2–4.2 m band and the 70°
 ## yaw return made most players abandon it.
@@ -55,10 +55,10 @@ const STEP_DATA := {
 		"focus": "both"
 	},
 	Step.GATES: {
-		"title": "ВОРОТА · ПОЛІТ УПЕРЕД І СЛАЛОМ",
-		"inst": "Нахиліть ніс уперед (правий стік ↑) і пролетіть крізь широкі ворота 1. Далі пройдіть два зміщені ворота: спочатку ліві, потім праві.",
-		"tip": "Дивіться на просвіт, а не на стійки. У віражі додавайте трохи газу.",
-		"focus": "right"
+		"title": "ШКОЛА ПІЛОТА · 6 ВОРІТ",
+		"inst": "ВОРОТА 0/6 — ПРОЛЕТІТЬ ЧЕРЕЗ УСІ 6 ВОРІТ У ДОВІЛЬНОМУ ПОРЯДКУ",
+		"tip": "Дивіться на просвіт, а не на стійки. Висота — це газ, а не нахил.",
+		"focus": "both"
 	},
 	Step.ACCURACY: {
 		"title": "ТОЧНІСТЬ · ВИСОТА І ВІКНО",
@@ -80,7 +80,7 @@ const STEP_DATA := {
 	},
 	Step.COMPLETED: {
 		"title": "КУРС ЗАВЕРШЕНО",
-		"inst": "Ви пройшли всі 6 модулів: від першого ARM до точної посадки.",
+		"inst": "Ви пролетіли всі 6 воріт.",
 		"tip": "Сертифікат оператора FPV здобуто. Далі — бойова підготовка: 3 кроки до першого ураження цілі.",
 		"focus": "none"
 	}
@@ -100,10 +100,10 @@ const STEP_DATA_EN := {
 		"focus": "both"
 	},
 	Step.GATES: {
-		"title": "GATES · FORWARD FLIGHT & SLALOM",
-		"inst": "Pitch the nose forward (right stick ↑) and fly through wide gate 1. Then pass two offset gates: left first, then right.",
-		"tip": "Aim through the opening, not at the posts. Add a little throttle in a turn.",
-		"focus": "right"
+		"title": "PILOT SCHOOL · 6 GATES",
+		"inst": "GATES 0/6 — FLY THROUGH ALL 6 GATES IN ANY ORDER",
+		"tip": "Aim through the opening, not at the posts. Altitude is throttle, not tilt.",
+		"focus": "both"
 	},
 	Step.ACCURACY: {
 		"title": "ACCURACY · ALTITUDE & WINDOW",
@@ -125,7 +125,7 @@ const STEP_DATA_EN := {
 	},
 	Step.COMPLETED: {
 		"title": "COURSE COMPLETE",
-		"inst": "You completed all 6 modules, from the first ARM to a precision landing.",
+		"inst": "You flew through all 6 gates.",
 		"tip": "FPV pilot certificate earned. Next: combat training — three steps to your first target.",
 		"focus": "none"
 	}
@@ -141,7 +141,9 @@ func _step_data(step: int = -1) -> Dictionary:
 	var key := current_step if step < 0 else step
 	return data.get(key, {})
 
-var current_step: int = Step.START
+var current_step: int = Step.GATES
+var passed_count: int = 0
+var _gates: Array[Dictionary] = []
 var is_active: bool = false
 var ground_y: float = 0.0
 
@@ -220,7 +222,9 @@ func initialize(p_level: Node3D, p_drone: Drone, p_ground_y: float) -> void:
 	ground_y = p_ground_y
 	is_active = true
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	current_step = Step.START
+	current_step = Step.GATES
+	passed_count = 0
+	_gates.clear()
 	hover_timer = 0.0
 	flare_timer = 0.0
 	settle_timer = 0.0
@@ -256,12 +260,6 @@ func _build_world_track() -> void:
 	var source := drone.global_position if drone != null else Vector3.ZERO
 	start_pos = Vector3(source.x, ground_y, source.z)
 
-	# Hover beacon 8 m ahead, 2.8 m above the grass.
-	hover_pos = Vector3(start_pos.x, _ground_at(start_pos.x, start_pos.z - 8.0) + 2.8,
-			start_pos.z - 8.0)
-	hover_beacon = _create_hover_beacon(hover_pos)
-	school_root.add_child(hover_beacon)
-
 	# Gate sequence.  Offsets are relative to the spawn and run south (-Z).
 	gate_forward = _create_arch(Vector2(start_pos.x, start_pos.z - 35.0),
 			7.0, 4.2, 2.6, _tx("ВОРОТА 1 · ШИРОКІ", "GATE 1 · WIDE"), Color(0.20, 0.85, 0.95))
@@ -274,19 +272,12 @@ func _build_world_track() -> void:
 	gate_high = _create_arch(Vector2(start_pos.x, start_pos.z - 123.0),
 			6.0, 3.2, 5.0, _tx("ВИСОКО · 5 м", "HIGH · 5 m"), Color(0.75, 0.55, 0.95))
 	gate_window = _create_window_wall(Vector2(start_pos.x, start_pos.z - 150.0))
-	brake_pos = Vector3(start_pos.x, _surface_ground_at(start_pos.x, start_pos.z - 166.0, 2.8) + 0.08,
-			start_pos.z - 166.0)
-	brake_node = _create_brake_zone(brake_pos)
-	landing_pos = Vector3(start_pos.x, _surface_ground_at(start_pos.x, start_pos.z - 180.0, 3.25) + 0.14,
-			start_pos.z - 180.0)
-	landing_node = _create_landing_pad(landing_pos)
-
-	for node in [gate_forward, gate_slalom_a, gate_slalom_b, gate_low, gate_high,
-			gate_window]:
-		if node.has("node") and node["node"] != null:
-			school_root.add_child(node["node"])
-	school_root.add_child(brake_node)
-	school_root.add_child(landing_node)
+	_gates.assign([gate_forward, gate_slalom_a, gate_slalom_b, gate_low, gate_high, gate_window])
+	for gate in _gates:
+		gate["passed"] = false
+		var gate_node: Variant = gate.get("node", null)
+		if gate_node is Node:
+			school_root.add_child(gate_node as Node)
 	_build_guide_path()
 	_update_progress_dots()
 
@@ -550,6 +541,7 @@ func _create_window_wall(at: Vector2) -> Dictionary:
 
 	return {
 		"node": root,
+		"frame_mat": frame_mat,
 		"pos": Vector3(at.x, gy + hole_cy, at.y),
 		"z": at.y,
 		"half_w": hw - 0.15,
@@ -709,8 +701,6 @@ func _build_guide_path() -> void:
 	for gate in [gate_forward, gate_slalom_a, gate_slalom_b, gate_low, gate_high,
 			gate_window]:
 		points.append(Vector3(gate["pos"].x, 0.0, gate["z"]))
-	points.append(Vector3(brake_pos.x, 0.0, brake_pos.z))
-	points.append(Vector3(landing_pos.x, 0.0, landing_pos.z))
 
 	var transforms: Array = []
 	for i in range(points.size() - 1):
@@ -1114,9 +1104,9 @@ func _apply_stick_focus() -> void:
 func _update_progress_dots() -> void:
 	for i in range(_dots.size()):
 		var col := Color(0.30, 0.35, 0.31)
-		if i < current_step:
+		if i < passed_count:
 			col = Color(0.40, 0.95, 0.50)
-		elif i == current_step:
+		elif i == passed_count and current_step != Step.COMPLETED:
 			col = MenuUI.WARN_AMBER
 		_dots[i].add_theme_color_override("font_color", col)
 
@@ -1125,14 +1115,18 @@ func _update_hud_content() -> void:
 	if title_lbl == null:
 		return
 	var d: Dictionary = _step_data()
-	var shown_step: int = mini(current_step, TOTAL_MODULES - 1)
-	title_lbl.text = _tx("МОДУЛЬ %d/%d · %s", "MODULE %d/%d · %s") % [
-			shown_step + 1, TOTAL_MODULES, str(d.get("title", ""))]
-	var pct := int(round(float(shown_step) / float(TOTAL_MODULES) * 100.0))
+	title_lbl.text = str(d.get("title", ""))
+	var pct := int(round(float(passed_count) / float(GATE_COUNT) * 100.0))
 	if current_step == Step.COMPLETED:
 		pct = 100
 	progress_lbl.text = "%d%%" % pct
-	inst_lbl.text = str(d.get("inst", ""))
+	if current_step == Step.GATES:
+		inst_lbl.text = _tx(
+				"ВОРОТА %d/%d — ПРОЛЕТІТЬ ЧЕРЕЗ УСІ 6 ВОРІТ У ДОВІЛЬНОМУ ПОРЯДКУ",
+				"GATES %d/%d — FLY THROUGH ALL 6 GATES IN ANY ORDER") % [
+				passed_count, GATE_COUNT]
+	else:
+		inst_lbl.text = str(d.get("inst", ""))
 	var tip := str(d.get("tip", ""))
 	if current_step == Step.COMPLETED:
 		metric_lbl.text = _tx("КУРС ЗАВЕРШЕНО · СЕРТИФІКАТ ОПЕРАТОРА FPV",
@@ -1217,224 +1211,104 @@ func update_flight_school(delta: float) -> void:
 		return
 	course_time += delta
 	_school_gate_pulse += delta * 7.2
+	var nearest := _nearest_unpassed_gate()
 	var active_gate_node: Node = null
-	if current_step == Step.GATES:
-		var gt: Variant = _gate_target().get("node", null)
-		if gt is Node:
-			active_gate_node = gt as Node
-	elif current_step == Step.ACCURACY:
-		var at: Variant = _accuracy_target().get("node", null)
-		if at is Node:
-			active_gate_node = at as Node
+	var nearest_node: Variant = nearest.get("node", null)
+	if nearest_node is Node:
+		active_gate_node = nearest_node as Node
 	for gm_idx in range(_school_gate_mats.size()):
 		var gm: Dictionary = _school_gate_mats[gm_idx]
 		var gm_node: Variant = gm.get("node", null)
+		if _is_node_passed(gm_node):
+			continue
 		var is_cur: bool = active_gate_node != null and gm_node is Node and (gm_node as Node) == active_gate_node
 		FreestyleCourseScript.apply_gate_blink(
 				gm.get("frame") as StandardMaterial3D, gm.get("glow") as StandardMaterial3D,
-				_school_gate_pulse, 0 if is_cur else 2, gm_idx)
+				_school_gate_pulse, 0 if is_cur else 1, gm_idx)
 	_update_toast(delta)
 	_check_pilot_errors(delta)
 
 	var pos := drone.global_position
-	var surface_y := _ground_at(pos.x, pos.z)
-	if current_step == Step.LANDING:
-		var pad_dist := Vector2(pos.x - landing_pos.x, pos.z - landing_pos.z).length()
-		if pad_dist < 5.0:
-			surface_y = landing_pos.y
-	_step_alt = pos.y - surface_y
+	_step_alt = pos.y - _ground_at(pos.x, pos.z)
 	_step_speed = drone.linear_velocity.length()
 	_step_heading = drone.global_transform.basis.get_euler().y
 	if _miss_cooldown > 0.0:
 		_miss_cooldown -= delta
 
-	match current_step:
-		Step.START:
-			_process_start(delta)
-		Step.CONTROL:
-			_process_control(delta)
-		Step.GATES:
-			var gate := _gate_target()
-			if _crossed_opening(gate):
-				_pass_gate(gate)
-				if _gate_stage == 0:
-					_gate_stage = 1
-					show_toast("✓ ВОРОТА 1 ПРОЙДЕНО. Тепер ліві ворота слалому.")
-				elif _gate_stage == 1:
-					_gate_stage = 2
-					show_toast("✓ СЛАЛОМ A. Тепер праві ворота — крен праворуч.")
-				else:
-					show_toast("✓ СЛАЛОМ ПРОЙДЕНО. Далі — точність: низько, високо, вікно.")
-					advance_to_step(Step.ACCURACY)
-			else:
-				_show_gate_metric(gate, _gate_label())
-				_report_gate_miss(gate)
-		Step.ACCURACY:
-			var target := _accuracy_target()
-			if _crossed_opening(target):
-				_pass_gate(target)
-				if _accuracy_stage == 0:
-					_accuracy_stage = 1
-					show_toast("✓ НИЗЬКІ ВОРОТА. Тепер підніміться до 5 м — високі ворота.")
-				elif _accuracy_stage == 1:
-					_accuracy_stage = 2
-					show_toast("✓ ВИСОТА ПРОЙДЕНА. Попереду стіна з вікном.")
-				else:
-					show_toast("✓ ВІКНО ПРОЙДЕНО! Тепер загальмуйте в жовтій зоні.")
-					advance_to_step(Step.BRAKE)
-			else:
-				_show_gate_metric(target, _accuracy_label())
-				_report_gate_miss(target)
-		Step.BRAKE:
-			_process_brake(delta)
-		Step.LANDING:
-			_process_landing()
+	if current_step == Step.GATES:
+		for gate in _gates:
+			if not bool(gate.get("passed", false)) and _crossed_opening(gate):
+				_mark_gate_passed(gate)
+				if current_step == Step.COMPLETED:
+					break
+		if current_step == Step.GATES:
+			var target := _nearest_unpassed_gate()
+			if not target.is_empty():
+				_show_gate_metric(target, str(target.get("name", "")))
+				_report_gate_miss()
 
 	_has_prev = true
 	_prev_pos = pos
 
 
-func _process_start(delta: float) -> void:
-	var fc = drone.flight_controller
-	if fc == null:
+func _is_node_passed(node: Variant) -> bool:
+	for gate in _gates:
+		if gate.get("node", null) == node:
+			return bool(gate.get("passed", false))
+	return false
+
+
+func _nearest_unpassed_gate() -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := INF
+	var from := drone.global_position if drone != null else start_pos
+	for gate in _gates:
+		if bool(gate.get("passed", false)):
+			continue
+		var p: Vector3 = gate.get("pos", start_pos)
+		var d := Vector2(from.x - p.x, from.z - p.z).length()
+		if d < best_d:
+			best_d = d
+			best = gate
+	return best
+
+
+func _mark_gate_passed(gate: Dictionary) -> void:
+	if bool(gate.get("passed", false)):
 		return
-	if not fc.state_armed:
-		_start_phase = 0
-		hover_timer = 0.0
-		metric_lbl.text = _tx("ДВИГУНИ ВИМКНЕНО · натисніть ARM (ПРОБІЛ), щоб увімкнути",
-				"MOTORS DISARMED · PRESS ARM (SPACE) TO START")
-		metric_lbl.add_theme_color_override("font_color", MenuUI.WARN_AMBER)
+	gate["passed"] = true
+	passed_count += 1
+	_tint_gate_passed(gate)
+	CombatSfxScript.play_hitmarker(self, true)
+	if passed_count >= GATE_COUNT:
+		show_toast(_tx("✓ ВСІ 6 ВОРІТ ПРОЙДЕНО! КУРС ЗАВЕРШЕНО.",
+				"✓ ALL 6 GATES CLEARED! COURSE COMPLETE."))
+		complete_course()
 		return
-	if _start_phase == 0:
-		_start_phase = 1
-		show_toast(_tx("✓ Двигуни увімкнено. Плавно додайте газ і підніміться на 2–4 м.",
-				"✓ Motors armed. Raise the throttle gently to 2–4 m."))
-	var dx := drone.global_position.x - hover_pos.x
-	var dz := drone.global_position.z - hover_pos.z
-	var in_zone := Vector2(dx, dz).length() < HOVER_RADIUS
-	var in_band := _step_alt >= HOVER_MIN and _step_alt <= HOVER_MAX
-	if in_zone and in_band:
-		hover_timer += delta
-		metric_lbl.text = _tx(
-				"ВИСОТА %.1f м · УТРИМАННЯ %.1f / %.0f с · ГАЗ %d%%",
-				"ALTITUDE %.1f m · HOLD %.1f / %.0f s · THROTTLE %d%%") % [
-				_step_alt, hover_timer, HOVER_HOLD, _throttle_percent()]
-		metric_lbl.add_theme_color_override("font_color", MenuUI.ACCENT)
-		if hover_timer >= HOVER_HOLD:
-			if hover_beacon != null:
-				hover_beacon.visible = false
-			show_toast(_tx("✓ ЗЛІТ І ВИСІННЯ ЗАСВОЄНО. Тепер обидва стіки — тангаж, крен і рискання.",
-					"✓ LIFT-OFF AND HOVER MASTERED. Now both sticks — pitch, roll and yaw."))
-			advance_to_step(Step.CONTROL)
-	else:
-		hover_timer = maxf(0.0, hover_timer - delta * 0.5)
-		var hint := _tx("ЗАНИЗЬКО — додайте газ", "TOO LOW — ADD THROTTLE") \
-				if _step_alt < HOVER_MIN else _tx("ЗАВИСОКО — скиньте газ", "TOO HIGH — REDUCE THROTTLE")
-		if not in_zone:
-			hint = _tx("Поверніться до зеленого маяка", "RETURN TO THE GREEN BEACON")
-		metric_lbl.text = _tx("ВИСОТА %.1f м · %s · УТРИМАННЯ %.1f / %.0f с",
-				"ALTITUDE %.1f m · %s · HOLD %.1f / %.0f s") % [
-				_step_alt, hint, hover_timer, HOVER_HOLD]
-		metric_lbl.add_theme_color_override("font_color", MenuUI.WARN_AMBER)
+	show_toast(_tx("✓ ВОРОТА %d/%d ПРОЙДЕНО", "✓ GATE %d/%d CLEARED") % [
+			passed_count, GATE_COUNT])
+	_update_hud_content()
 
 
-func _process_control(delta: float) -> void:
-	var e := drone.global_transform.basis.get_euler()
-	var pitch := e.x
-	var roll := e.z
-	if _step_alt < 0.7 or _step_alt > 9.0:
-		metric_lbl.text = _tx("ВИСОТА %.1f м · тримайте 1–6 м газом",
-				"ALTITUDE %.1f m · HOLD 1–6 m WITH THROTTLE") % _step_alt
-		metric_lbl.add_theme_color_override("font_color", MenuUI.WARN_AMBER)
-		return
-	match _basic_phase:
-		0:
-			metric_lbl.text = _tx("ТАНГАЖ · нахиліть ніс (↑ або ↓) · зараз %.0f°",
-					"PITCH · TILT THE NOSE (↑ OR ↓) · NOW %.0f°") % rad_to_deg(pitch)
-			if absf(pitch) > 0.08:
-				_basic_phase = 1
-				_basic_hold = 0.0
-		1:
-			metric_lbl.text = _tx("ПОВЕРНІТЬ ПРАВИЙ СТІК У ЦЕНТР · тангаж %.0f°",
-					"CENTRE THE RIGHT STICK · PITCH %.0f°") % rad_to_deg(pitch)
-			if absf(pitch) < 0.12:
-				_basic_hold += delta
-				if _basic_hold >= 0.25:
-					_basic_phase = 2
-					_basic_hold = 0.0
-					show_toast("✓ Тангаж і центрування засвоєно. Тепер крен.")
-			else:
-				_basic_hold = 0.0
-		2:
-			metric_lbl.text = _tx("КРЕН · нахиліть дрон ліворуч/праворуч (← або →) · %.0f°",
-					"ROLL · BANK LEFT/RIGHT (← OR →) · %.0f°") % rad_to_deg(roll)
-			if absf(roll) > 0.08:
-				_basic_phase = 3
-				_basic_hold = 0.0
-		3:
-			metric_lbl.text = _tx("ПОВЕРНІТЬ СТІК У ЦЕНТР · крен %.0f°",
-					"CENTRE THE STICK · ROLL %.0f°") % rad_to_deg(roll)
-			if absf(roll) < 0.12:
-				_basic_hold += delta
-				if _basic_hold >= 0.25:
-					_basic_phase = 4
-					_basic_hold = 0.0
-					_step_yaw_start = _step_heading
-					_yaw_turned = false
-					settle_timer = 0.0
-					show_toast("✓ Правий стік засвоєно. Тепер рискання лівим стіком.")
-			else:
-				_basic_hold = 0.0
-		4:
-			var rel_out := wrapf(_step_heading - _step_yaw_start, -PI, PI)
-			metric_lbl.text = _tx("ПОВОРОТ · лівий стік ←/→ · %.0f° / 35°",
-					"YAW TURN · LEFT STICK ←/→ · %.0f° / 35°") % absf(rad_to_deg(rel_out))
-			if absf(rel_out) > deg_to_rad(35.0):
-				_basic_phase = 5
-				_yaw_turned = true
-				settle_timer = 0.0
-				show_toast("✓ Поворот виконано. Тепер поверніться на початковий курс.")
-		5:
-			var rel_back := wrapf(_step_heading - _step_yaw_start, -PI, PI)
-			metric_lbl.text = _tx("ПОВЕРНЕННЯ · залишилось %.0f° · висота %.1f м",
-					"RETURN TO HEADING · %.0f° LEFT · ALTITUDE %.1f m") % [
-					absf(rad_to_deg(rel_back)), _step_alt]
-			if absf(rel_back) < deg_to_rad(30.0):
-				settle_timer += delta
-				if settle_timer >= 0.3:
-					show_toast("✓ КЕРУВАННЯ ЗАСВОЄНО. Тепер перший політ уперед — ворота.")
-					advance_to_step(Step.GATES)
-			else:
-				settle_timer = 0.0
-	metric_lbl.add_theme_color_override("font_color", MenuUI.ACCENT)
-
-
-func _gate_target() -> Dictionary:
-	match _gate_stage:
-		0: return gate_forward
-		1: return gate_slalom_a
-		_: return gate_slalom_b
-
-
-func _gate_label() -> String:
-	match _gate_stage:
-		0: return "ВОРОТА 1"
-		1: return "СЛАЛОМ A"
-		_: return "СЛАЛОМ B"
-
-
-func _accuracy_target() -> Dictionary:
-	match _accuracy_stage:
-		0: return gate_low
-		1: return gate_high
-		_: return gate_window
-
-
-func _accuracy_label() -> String:
-	match _accuracy_stage:
-		0: return "НИЗЬКІ ВОРОТА"
-		1: return "ВИСОКІ ВОРОТА"
-		_: return "ВІКНО 3.6x3.2"
+func _tint_gate_passed(gate: Dictionary) -> void:
+	var node: Variant = gate.get("node", null)
+	for gm in _school_gate_mats:
+		if gm.get("node", null) != node:
+			continue
+		var frame := gm.get("frame") as StandardMaterial3D
+		var glow := gm.get("glow") as StandardMaterial3D
+		if frame != null:
+			frame.albedo_color = GATE_DONE_COLOR
+			frame.emission = GATE_DONE_COLOR
+			frame.emission_energy_multiplier = 0.9
+		if glow != null:
+			glow.albedo_color = Color(GATE_DONE_COLOR.r, GATE_DONE_COLOR.g, GATE_DONE_COLOR.b, 0.22)
+			glow.emission = GATE_DONE_COLOR
+			glow.emission_energy_multiplier = 0.6
+	var window_mat := gate.get("frame_mat") as StandardMaterial3D
+	if window_mat != null:
+		window_mat.albedo_color = GATE_DONE_COLOR
+		window_mat.emission = GATE_DONE_COLOR
 
 
 func _show_gate_metric(gate: Dictionary, label: String) -> void:
@@ -1447,61 +1321,17 @@ func _show_gate_metric(gate: Dictionary, label: String) -> void:
 	metric_lbl.add_theme_color_override("font_color", MenuUI.WARN_AMBER)
 
 
-func _process_brake(delta: float) -> void:
-	var d := Vector2(drone.global_position.x - brake_pos.x,
-			drone.global_position.z - brake_pos.z).length()
-	if d < 12.0:
-		if _step_speed < 3.5:
-			flare_timer += delta
-			metric_lbl.text = _tx("ГАЛЬМУВАННЯ %.1f / 0.7 с · %.1f м/с · утримуйте",
-					"BRAKING %.1f / 0.7 s · %.1f m/s · HOLD") % [
-					flare_timer, _step_speed]
-			metric_lbl.add_theme_color_override("font_color", MenuUI.ACCENT)
-			if flare_timer >= 0.7:
-				show_toast("✓ Інерцію погашено. Тепер посадка на майданчик [H].")
-				advance_to_step(Step.LANDING)
-		else:
-			flare_timer = 0.0
-			metric_lbl.text = _tx("ЗАШВИДКО %.1f м/с · ніс назад (↓) + газ",
-					"TOO FAST %.1f m/s · PITCH BACK (↓) + THROTTLE") % _step_speed
-			metric_lbl.add_theme_color_override("font_color", MenuUI.DANGER)
-	else:
-		metric_lbl.text = _tx("ЗОНА ГАЛЬМУВАННЯ · %.0f м · %.1f м/с",
-				"BRAKING ZONE · %.0f m · %.1f m/s") % [d, _step_speed]
-		metric_lbl.add_theme_color_override("font_color", MenuUI.WARN_AMBER)
-
-
-func _process_landing() -> void:
-	var d := Vector2(drone.global_position.x - landing_pos.x,
-			drone.global_position.z - landing_pos.z).length()
-	var vy := absf(drone.linear_velocity.y)
-	var armed: bool = drone.flight_controller != null and drone.flight_controller.state_armed
-	var pad_alt := (drone.global_position.y - landing_pos.y) if d < 5.0 else _step_alt
-	if d < 6.0 and pad_alt < 1.2 and vy < 3.0 and not armed:
-		complete_course()
-		return
-	if not armed and pad_alt >= 1.2:
-		metric_lbl.text = _tx("ЗАВИСОКО ДЛЯ ВИМКНЕННЯ · висота %.1f м · сідайте нижче",
-				"TOO HIGH TO DISARM · ALTITUDE %.1f m · LAND LOWER") % pad_alt
-		metric_lbl.add_theme_color_override("font_color", MenuUI.DANGER)
-		return
-	metric_lbl.text = _tx("МАЙДАНЧИК %.0f м · висота %.2f м · спуск %.1f м/с · ARM — вимкнути двигуни",
-			"LANDING PAD %.0f m · ALTITUDE %.2f m · DESCENT %.1f m/s · ARM — DISARM") % [
-			d, _step_alt, vy]
-	metric_lbl.add_theme_color_override("font_color",
-			MenuUI.ACCENT if vy < 2.0 else MenuUI.WARN_AMBER)
-
-
 func _crossed_opening(gate: Dictionary) -> bool:
 	if not _has_prev:
 		return false
 	var z := float(gate.get("z", 0.0))
 	var z0 := _prev_pos.z
 	var z1 := drone.global_position.z
-	if not (z0 > z and z1 <= z):
+	# Gates may be flown in either direction.
+	if not ((z0 > z and z1 <= z) or (z0 < z and z1 >= z)):
 		return false
 	var denom := z0 - z1
-	if denom < 0.0001:
+	if absf(denom) < 0.0001:
 		return false
 	var t := (z0 - z) / denom
 	var hit := _prev_pos.lerp(drone.global_position, t)
@@ -1512,50 +1342,25 @@ func _crossed_opening(gate: Dictionary) -> bool:
 			and absf(hit.y - center.y) <= float(gate.get("half_h", 1.5)) + 0.6
 
 
-func _report_gate_miss(gate: Dictionary) -> void:
+func _report_gate_miss() -> void:
 	if _miss_cooldown > 0.0 or not _has_prev:
 		return
-	var z := float(gate.get("z", 0.0))
-	if _prev_pos.z > z and drone.global_position.z <= z:
-		gate_misses += 1
-		_miss_cooldown = 5.0
-		show_toast("⚠ Пролетіли повз отвір. R — повторити модуль або розверніться.", true)
-
-
-func _pass_gate(gate: Dictionary) -> void:
-	var node: Node = gate.get("node", null)
-	if node != null and is_instance_valid(node):
-		node.visible = false
-
-
-func _show_gate(gate: Dictionary) -> void:
-	var node: Node = gate.get("node", null)
-	if node != null and is_instance_valid(node):
-		node.visible = true
-
-
-## Re-show every gate that belongs to the active module so a retry always
-## starts from a clean, fully visible course section.
-func _reset_module_visuals() -> void:
-	match current_step:
-		Step.GATES:
-			for gate in [gate_forward, gate_slalom_a, gate_slalom_b]:
-				_show_gate(gate)
-		Step.ACCURACY:
-			for gate in [gate_low, gate_high, gate_window]:
-				_show_gate(gate)
+	for gate in _gates:
+		if bool(gate.get("passed", false)):
+			continue
+		var z := float(gate.get("z", 0.0))
+		var z0 := _prev_pos.z
+		var z1 := drone.global_position.z
+		if (z0 > z and z1 <= z) or (z0 < z and z1 >= z):
+			gate_misses += 1
+			_miss_cooldown = 5.0
+			show_toast(_tx("⚠ Пролетіли повз отвір. R — повернутись до найближчих воріт.",
+					"⚠ You missed the opening. Press R to return to the nearest gate."), true)
+			return
 
 
 func advance_to_step(next_step: int) -> void:
 	current_step = next_step
-	hover_timer = 0.0
-	flare_timer = 0.0
-	settle_timer = 0.0
-	_basic_phase = 0
-	_basic_hold = 0.0
-	_gate_stage = 0
-	_accuracy_stage = 0
-	_yaw_turned = false
 	if next_step == Step.GATES:
 		_force_fpv_camera()
 	_update_hud_content()
@@ -1588,25 +1393,13 @@ func complete_course() -> void:
 
 
 func get_current_target_info() -> Dictionary:
-	match current_step:
-		Step.START:
-			return {"pos": hover_pos, "label": _tx("ЗЛІТ · 2–4 м", "LIFT-OFF · 2–4 m")}
-		Step.CONTROL:
-			return {"pos": hover_pos, "label": _tx("ЗОНА КЕРУВАННЯ", "CONTROL ZONE")}
-		Step.GATES:
-			var g := _gate_target()
-			return {"pos": g.get("pos", start_pos),
-					"label": MenuUI.translate_text(str(g.get("name", _gate_label())))}
-		Step.ACCURACY:
-			var g := _accuracy_target()
-			return {"pos": g.get("pos", start_pos),
-					"label": MenuUI.translate_text(str(g.get("name", _accuracy_label())))}
-		Step.BRAKE:
-			return {"pos": brake_pos, "label": _tx("ЗОНА ГАЛЬМУВАННЯ", "BRAKING ZONE")}
-		Step.LANDING:
-			return {"pos": landing_pos, "label": _tx("МАЙДАНЧИК", "LANDING PAD")}
-		_:
-			return {}
+	if current_step != Step.GATES:
+		return {}
+	var g := _nearest_unpassed_gate()
+	if g.is_empty():
+		return {}
+	return {"pos": g.get("pos", start_pos),
+			"label": MenuUI.translate_text(str(g.get("name", "")))}
 
 
 func _throttle_percent() -> int:
@@ -1629,55 +1422,28 @@ func reset_step() -> void:
 		return
 	retries += 1
 	close_help()
-	_gate_stage = 0
-	_accuracy_stage = 0
-	_reset_module_visuals()
 	var cp := _checkpoint_for_step()
-	var safe_y := cp.y
-	if current_step != Step.START:
-		safe_y = maxf(cp.y, _ground_at(cp.x, cp.z) + 2.6)
+	var safe_y := maxf(cp.y, _ground_at(cp.x, cp.z) + 2.6)
 	drone.global_position = Vector3(cp.x, safe_y, cp.z)
 	drone.rotation = Vector3(0.0, 0.0, 0.0)
 	drone.linear_velocity = Vector3.ZERO
 	drone.angular_velocity = Vector3.ZERO
 	drone.freeze = false
 	var fc := drone.flight_controller
-	if fc != null:
-		if current_step == Step.START:
-			fc.set_armed(false)
-			_start_phase = 0
-		elif not fc.state_armed:
-			fc.set_armed(true)
-	hover_timer = 0.0
-	flare_timer = 0.0
-	settle_timer = 0.0
-	_basic_phase = 0
-	_basic_hold = 0.0
-	_yaw_turned = false
+	if fc != null and not fc.state_armed:
+		fc.set_armed(true)
 	_has_prev = true
 	_prev_pos = drone.global_position
 	_update_hud_content()
-	show_toast("↻ Модуль перезапущено. Не поспішайте.")
+	show_toast(_tx("↻ Повернення до найближчих воріт. Не поспішайте.",
+			"↻ Back at the nearest gate. Take your time."))
 
 
 func _checkpoint_for_step() -> Vector3:
-	match current_step:
-		Step.START:
-			return Vector3(start_pos.x, _ground_at(start_pos.x, start_pos.z) + 0.3,
-					start_pos.z)
-		Step.CONTROL:
-			return Vector3(start_pos.x, _ground_at(start_pos.x, start_pos.z) + 3.0,
-					start_pos.z - 4.0)
-		Step.GATES:
-			return _gate_target().get("pos", start_pos) + Vector3(0.0, 0.0, 14.0)
-		Step.ACCURACY:
-			return _accuracy_target().get("pos", start_pos) + Vector3(0.0, 0.0, 16.0)
-		Step.BRAKE:
-			return brake_pos + Vector3(0.0, 3.0, 18.0)
-		Step.LANDING:
-			return landing_pos + Vector3(0.0, 3.0, 16.0)
-		_:
-			return start_pos
+	var g := _nearest_unpassed_gate()
+	if g.is_empty():
+		return start_pos
+	return (g.get("pos", start_pos) as Vector3) + Vector3(0.0, 0.0, 14.0)
 
 
 # ---------------------------------------------------------------------------
@@ -1714,9 +1480,8 @@ func _check_pilot_errors(delta: float) -> void:
 # ---------------------------------------------------------------------------
 #  QA hooks: jump to a module (screenshots) / a clean overview camera.
 # ---------------------------------------------------------------------------
-func _qa_jump_to_step(step: int) -> void:
-	step = clampi(step, 0, Step.LANDING)
-	current_step = step
+func _qa_jump_to_step(_step: int) -> void:
+	current_step = Step.GATES
 	if drone == null:
 		return
 	var cp := _checkpoint_for_step()

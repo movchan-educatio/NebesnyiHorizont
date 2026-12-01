@@ -19,11 +19,84 @@ var radius := 8.0
 var damage := 450.0
 var _damage_pending := true
 var _age := 0.0
+var _pooled := false
+var _skip_build := false
+var _fire: GPUParticles3D = null
+var _smoke: GPUParticles3D = null
+var _flash: MeshInstance3D = null
+var _flash_mat: StandardMaterial3D = null
+var _light: OmniLight3D = null
+var _flash_tween: Tween = null
+var _light_tween: Tween = null
+
+const POOL_ROOT_NAME := "_VfxPoolRoot"
+const EXPLOSION_POOL_CAP := 16
+const SPARK_POOL_CAP := 16
+static var _explosion_pool: Array = []
+static var _spark_pool: Array = []
+static var _pool_root_ref: Node3D = null
+static var _particle_quad_cache: Dictionary = {}
+
+
+## Hidden, process-disabled holder for pooled VFX. It lives inside the current
+## scene so a scene change frees every pooled node together with the level.
+static func vfx_pool_root(from: Node = null) -> Node3D:
+	var tree: SceneTree = null
+	if from != null and is_instance_valid(from) and from.is_inside_tree():
+		tree = from.get_tree()
+	if tree == null:
+		tree = Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return null
+	var scene := tree.current_scene
+	if scene == null and from != null and is_instance_valid(from) and from.is_inside_tree():
+		var n: Node = from
+		while n.get_parent() != null and n.get_parent() != tree.root:
+			n = n.get_parent()
+		if n.get_parent() == tree.root:
+			scene = n
+	if scene == null or not scene.is_inside_tree():
+		return null
+	if _pool_root_ref != null and is_instance_valid(_pool_root_ref) \
+			and _pool_root_ref.get_parent() == scene and _pool_root_ref.is_inside_tree():
+		return _pool_root_ref
+	var existing := scene.get_node_or_null(POOL_ROOT_NAME) as Node3D
+	if existing == null:
+		existing = Node3D.new()
+		existing.name = POOL_ROOT_NAME
+		existing.visible = false
+		existing.process_mode = Node.PROCESS_MODE_DISABLED
+		scene.add_child(existing)
+	_pool_root_ref = existing
+	return existing
+
+
+static func _pop_pooled(pool: Array) -> Node:
+	while not pool.is_empty():
+		var cand = pool.pop_back()
+		if cand != null and is_instance_valid(cand) and not (cand as Node).is_queued_for_deletion() \
+				and (cand as Node).is_inside_tree():
+			return cand as Node
+	return null
 
 
 static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8.0,
 		blast_damage: float = 450.0) -> Explosion:
-	var explosion := Explosion.new()
+	var explosion := _pop_pooled(_explosion_pool) as Explosion
+	if explosion != null:
+		explosion._pooled = false
+		explosion._skip_build = false
+		explosion.radius = blast_radius
+		explosion.damage = blast_damage
+		explosion._age = 0.0
+		explosion._damage_pending = true
+		explosion.reparent(parent, false)
+		explosion.visible = true
+		explosion.global_position = world_position
+		explosion.set_physics_process(true)
+		explosion.call_deferred("_build_vfx")
+		return explosion
+	explosion = Explosion.new()
 	explosion.radius = blast_radius
 	explosion.damage = blast_damage
 	parent.add_child(explosion)
@@ -32,6 +105,8 @@ static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8
 
 
 func _ready() -> void:
+	if _skip_build:
+		return
 	call_deferred("_build_vfx")
 
 
@@ -41,7 +116,37 @@ func _physics_process(delta: float) -> void:
 		_damage_pending = false
 		_apply_damage()
 	if _age > 4.0:
+		_release_to_pool()
+
+
+func _release_to_pool() -> void:
+	if _pooled:
+		return
+	_pooled = true
+	set_physics_process(false)
+	for tw in [_flash_tween, _light_tween]:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	for e in [_fire, _smoke]:
+		if e != null and is_instance_valid(e):
+			e.emitting = false
+	if _flash != null and is_instance_valid(_flash):
+		_flash.visible = false
+	if _light != null and is_instance_valid(_light):
+		_light.visible = false
+		_light.light_energy = 0.0
+	visible = false
+	var root := vfx_pool_root(self)
+	if root == null:
 		queue_free()
+		return
+	_explosion_pool = _explosion_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	if _explosion_pool.size() >= EXPLOSION_POOL_CAP:
+		queue_free()
+		return
+	if get_parent() != root:
+		reparent(root, false)
+	_explosion_pool.append(self)
 
 
 func _apply_damage() -> void:
@@ -272,12 +377,40 @@ static func _get_flash_quad() -> QuadMesh:
 	return _flash_quad_cache
 
 
-static func prewarm() -> void:
+static func prewarm(parent: Node = null) -> void:
 	_ensure_crater_texture()
 	_get_crater_clod_mat()
 	_get_flash_quad()
 	_radial_texture()
 	_soft_texture()
+	_particle_quad(0.95, Color(1.0, 0.55, 0.15), true)
+	_particle_quad(1.7, Color(0.5, 0.5, 0.5), false)
+	_particle_quad(0.35, Color(1.0, 0.7, 0.2), true)
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	if DisplayServer.get_name() == "headless":
+		return
+	var root := vfx_pool_root(parent)
+	if root == null:
+		return
+	while _explosion_pool.size() < 2:
+		var e := Explosion.new()
+		e._skip_build = true
+		e._pooled = true
+		root.add_child(e)
+		e.set_physics_process(false)
+		e.visible = false
+		e._spawn_fire()
+		e._spawn_smoke()
+		e._fire.emitting = false
+		e._smoke.emitting = false
+		_explosion_pool.append(e)
+	while _spark_pool.size() < 4:
+		var s := _make_sparks()
+		root.add_child(s)
+		s.emitting = false
+		s.visible = false
+		_spark_pool.append(s)
 
 
 ## Ground bursts leave a scorch decal, a dark crater disc and a ring of dirt
@@ -380,6 +513,11 @@ static func vfx_burst(parent: Node, world_position: Vector3, size: float = 1.0,
 
 
 func _spawn_fire() -> void:
+	if _fire != null and is_instance_valid(_fire):
+		_fire.visible = true
+		_fire.restart()
+		_fire.emitting = true
+		return
 	var fire := GPUParticles3D.new()
 	fire.amount = 72
 	fire.lifetime = 0.9
@@ -406,9 +544,15 @@ func _spawn_fire() -> void:
 	fire.process_material = process
 	fire.draw_pass_1 = _particle_quad(0.95, Color(1.0, 0.55, 0.15), true)
 	add_child(fire)
+	_fire = fire
 
 
 func _spawn_smoke() -> void:
+	if _smoke != null and is_instance_valid(_smoke):
+		_smoke.visible = true
+		_smoke.restart()
+		_smoke.emitting = true
+		return
 	var smoke := GPUParticles3D.new()
 	smoke.amount = 46
 	smoke.lifetime = 3.2
@@ -437,42 +581,57 @@ func _spawn_smoke() -> void:
 	smoke.process_material = process
 	smoke.draw_pass_1 = _particle_quad(1.7, Color(0.5, 0.5, 0.5), false)
 	add_child(smoke)
+	_smoke = smoke
 
 
 func _spawn_flash() -> void:
-	var flash := MeshInstance3D.new()
-	flash.mesh = _get_flash_quad()
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	material.billboard_keep_scale = true
-	material.albedo_texture = _radial_texture()
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	if _flash == null or not is_instance_valid(_flash):
+		_flash = MeshInstance3D.new()
+		_flash.mesh = _get_flash_quad()
+		_flash_mat = StandardMaterial3D.new()
+		_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_flash_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		_flash_mat.billboard_keep_scale = true
+		_flash_mat.albedo_texture = _radial_texture()
+		_flash_mat.emission_enabled = true
+		_flash_mat.emission = Color(1.0, 0.5, 0.12)
+		_flash_mat.emission_energy_multiplier = 3.0
+		_flash.material_override = _flash_mat
+		_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_flash)
+	var flash := _flash
+	var material := _flash_mat
 	material.albedo_color = Color(1.0, 0.95, 0.78, 1.0)
-	material.emission_enabled = true
-	material.emission = Color(1.0, 0.5, 0.12)
-	material.emission_energy_multiplier = 3.0
-	flash.material_override = material
 	flash.scale = Vector3.ONE * 0.7
-	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(flash)
+	flash.visible = true
 	var tween := create_tween().set_parallel(true)
+	_flash_tween = tween
 	tween.tween_property(flash, "scale", Vector3.ONE * radius * 0.8, 0.28) \
 			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tween.tween_property(material, "albedo_color", Color(1.0, 0.35, 0.08, 0.0), 0.38)
-	tween.chain().tween_callback(flash.queue_free)
+	tween.chain().tween_callback(flash.hide)
 
 
 func _spawn_light() -> void:
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.6, 0.25)
+	if _light_tween != null and _light_tween.is_valid():
+		_light_tween.kill()
+	if _light == null or not is_instance_valid(_light):
+		_light = OmniLight3D.new()
+		_light.light_color = Color(1.0, 0.6, 0.25)
+		_light.shadow_enabled = false
+		add_child(_light)
+	var light := _light
+	light.visible = true
 	light.light_energy = 10.0
 	light.omni_range = radius * 2.6
-	light.shadow_enabled = false
-	add_child(light)
 	var tween := create_tween()
+	_light_tween = tween
 	tween.tween_property(light, "light_energy", 0.0, 0.45)
+	tween.tween_callback(light.hide)
 
 
 ## Persistent smoke column for a destroyed target / burning wreck.
@@ -538,15 +697,12 @@ static func fire_column(parent: Node, world_position: Vector3, duration: float =
 
 
 ## Small hit spark burst (used when a target is damaged but survives).
-static func spark_burst(parent: Node, world_position: Vector3) -> void:
-	if DisplayServer.get_name() == "headless" or parent == null:
-		return
+static func _make_sparks() -> GPUParticles3D:
 	var sparks := GPUParticles3D.new()
 	sparks.amount = 12
 	sparks.lifetime = 0.45
 	sparks.one_shot = true
 	sparks.explosiveness = 1.0
-	sparks.emitting = true
 	sparks.visibility_aabb = AABB(Vector3(-6, -6, -6), Vector3(12, 12, 12))
 	var process := ParticleProcessMaterial.new()
 	process.direction = Vector3.UP
@@ -560,9 +716,42 @@ static func spark_burst(parent: Node, world_position: Vector3) -> void:
 			Color(0.4, 0.1, 0.0, 0.0))
 	sparks.process_material = process
 	sparks.draw_pass_1 = _particle_quad(0.35, Color(1.0, 0.7, 0.2), true)
-	parent.add_child(sparks)
-	sparks.global_position = world_position
-	_free_after(sparks, 1.2)
+	return sparks
+
+
+static func spark_burst(parent: Node, world_position: Vector3) -> void:
+	if DisplayServer.get_name() == "headless" or parent == null:
+		return
+	var sparks := _pop_pooled(_spark_pool) as GPUParticles3D
+	if sparks != null:
+		sparks.reparent(parent, false)
+		sparks.visible = true
+		sparks.global_position = world_position
+		sparks.restart()
+		sparks.emitting = true
+	else:
+		sparks = _make_sparks()
+		sparks.emitting = true
+		parent.add_child(sparks)
+		sparks.global_position = world_position
+	var gen := int(sparks.get_meta("spark_gen", 0)) + 1
+	sparks.set_meta("spark_gen", gen)
+	parent.get_tree().create_timer(1.2).timeout.connect(func() -> void:
+		if is_instance_valid(sparks) and int(sparks.get_meta("spark_gen", 0)) == gen:
+			_release_sparks(sparks))
+
+
+static func _release_sparks(sparks: GPUParticles3D) -> void:
+	sparks.emitting = false
+	sparks.visible = false
+	var root := vfx_pool_root(sparks) if sparks.is_inside_tree() else null
+	_spark_pool = _spark_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	if root == null or _spark_pool.size() >= SPARK_POOL_CAP:
+		sparks.queue_free()
+		return
+	if sparks.get_parent() != root:
+		sparks.reparent(root, false)
+	_spark_pool.append(sparks)
 
 
 static func _scene_wind(node: Node) -> Vector3:
@@ -636,6 +825,11 @@ static func _radial_texture() -> GradientTexture2D:
 
 
 static func _particle_quad(size: float, color: Color, additive: bool) -> QuadMesh:
+	var key := "%.3f_%d_%d_%d_%d_%d" % [size, int(round(color.r * 255.0)),
+			int(round(color.g * 255.0)), int(round(color.b * 255.0)),
+			int(round(color.a * 255.0)), 1 if additive else 0]
+	if _particle_quad_cache.has(key):
+		return _particle_quad_cache[key] as QuadMesh
 	var quad := QuadMesh.new()
 	quad.size = Vector2(size, size)
 	var material := StandardMaterial3D.new()
@@ -652,6 +846,7 @@ static func _particle_quad(size: float, color: Color, additive: bool) -> QuadMes
 		material.emission = color
 		material.emission_energy_multiplier = 2.0
 	quad.material = material
+	_particle_quad_cache[key] = quad
 	return quad
 
 

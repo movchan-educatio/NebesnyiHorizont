@@ -196,12 +196,16 @@ func throttle_to_motor_pwm(throttle: float) -> float:
 	if not throttle_curve_enabled:
 		return stick
 
+	# Mid-throttle S-curve: gentle slope around the hover point (about
+	# 0.35..0.55) for fine hover/gap control, easing smoothly into max TWR.
 	var requested_twr: float
 	if stick <= throttle_hover_point:
-		requested_twr = stick / throttle_hover_point
+		var u := stick / throttle_hover_point
+		requested_twr = lerpf(u, u * u * (3.0 - 2.0 * u), 0.30)
 	else:
-		var climb_fraction := (stick - throttle_hover_point) / (1.0 - throttle_hover_point)
-		requested_twr = lerpf(1.0, throttle_max_twr, clampf(climb_fraction, 0.0, 1.0))
+		var c := clampf((stick - throttle_hover_point) / (1.0 - throttle_hover_point), 0.0, 1.0)
+		var shaped := lerpf(c, c * c * (3.0 - 2.0 * c), 0.35)
+		requested_twr = lerpf(1.0, throttle_max_twr, shaped)
 	return sqrt(clampf(requested_twr / throttle_max_twr, 0.0, 1.0))
 
 

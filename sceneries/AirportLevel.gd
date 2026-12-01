@@ -85,6 +85,34 @@ func _ensure_airport_props_built() -> void:
 	# _build_airport_collision(); harden them too so glass, walls, towers,
 	# hangars, helipads and apron slabs are all solid on the flight layer.
 	_harden_solid_colliders(self)
+	_apply_airport_minor_prop_lods()
+
+
+## Small props that carry no visibility range yet fade out beyond 480 m.  The
+## airport GLB merges walls per material (no separable hangar/terminal volumes),
+## so no occluders are added: a box inside a hollow shell could hide aircraft
+## or interiors seen through doors and glass.
+func _apply_airport_minor_prop_lods() -> void:
+	var stack: Array[Node] = [self]
+	var changed := 0
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		var lname := String(n.name).to_lower()
+		if n is Drone or n is CanvasLayer or lname.contains("gate") or lname.contains("ring") \
+				or lname.contains("spawn") or lname.contains("marker"):
+			continue
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if mi.mesh != null and mi.visibility_range_end <= 0.0:
+				var size := mi.mesh.get_aabb().size * mi.global_transform.basis.get_scale().abs()
+				if maxf(size.x, maxf(size.y, size.z)) < 8.0:
+					mi.visibility_range_end = 480.0
+					mi.visibility_range_end_margin = 40.0
+					mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+					changed += 1
+		for c in n.get_children():
+			stack.append(c)
+	print("[Airport] minor prop LODs applied: %d" % changed)
 
 
 func _ready() -> void:
@@ -96,6 +124,16 @@ func _ready() -> void:
 	set_meta("disable_procedural_grass", true)
 	_defer_loading_dismiss = true
 	_defer_training_rings = true
+	if Global.has_meta("infantry_host_world") and bool(Global.get_meta("infantry_host_world")):
+		await super._ready()
+		_ensure_airport_props_built()
+		await get_tree().physics_frame
+		for gate_nm in ["FPVGates", "VisibleGateRings", "CourseRouteGuide", "RingGuide"]:
+			var gn := find_child(gate_nm, true, false)
+			if gn is Node3D:
+				(gn as Node3D).visible = false
+		set_meta("infantry_world_ready", true)
+		return
 	super._ready()
 	_force_touch_mode()
 	var radio := get_node_or_null("RadioController")
@@ -656,9 +694,20 @@ func _tune_map_environment() -> void:
 
 
 func _apply_airport_grade() -> void:
+	var mobile := RenderingServer.get_current_rendering_method() == "mobile" \
+			or MenuUI.is_mobile_ui() or OS.has_feature("mobile") \
+			or OS.get_name() == "iOS"
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if we != null and we.environment != null:
 		var env := we.environment
+		if mobile:
+			# The Mobile renderer has none of these passes; leaving stale flags
+			# on the tarmac material only produces warnings and shadow acne.
+			env.sdfgi_enabled = false
+			env.volumetric_fog_enabled = false
+			env.ssao_enabled = false
+			env.ssil_enabled = false
+			env.ssr_enabled = false
 		env.fog_enabled = true
 		env.fog_light_color = Color(0.74, 0.67, 0.57, 1.0)
 		env.fog_density = 0.00055
@@ -675,6 +724,10 @@ func _apply_airport_grade() -> void:
 		sun.rotation_degrees = Vector3(-38.0, -28.0, 12.0)
 		sun.light_color = Color(1.0, 0.86, 0.72, 1.0)
 		sun.light_energy = 3.05
+		# Keep a bias floor for the large flat tarmac/ruins surfaces: too small
+		# a value stripes the ground on mobile shadow maps at grazing angles.
+		sun.shadow_bias = maxf(sun.shadow_bias, 0.035)
+		sun.shadow_normal_bias = maxf(sun.shadow_normal_bias, 1.5)
 	var fill := get_node_or_null("FillLight") as DirectionalLight3D
 	if fill != null:
 		fill.light_energy = 0.56
@@ -687,7 +740,7 @@ func _build_airport_collision() -> void:
 	var flat_dec := ["DEC__M_Marking", "DEC__M_Oil", "DEC__M_Yellow",
 		"DEC__M_Glass", "DEC__M_Paint", "DEC__M_FarConc"]
 	var flat_floor_names := ["COL__M_Ground", "COL__M_Tarmac", "DEC__M_Tarmac"]
-	var flat_surface_names := ["COL__M_Paint", "COL__M_Glass"]
+	var flat_surface_names := ["COL__M_Paint"]
 	var solid_cells: Dictionary = {}
 	var flat_cells: Dictionary = {}
 	var has_floor := false
@@ -713,7 +766,7 @@ func _build_airport_collision() -> void:
 		if faces.is_empty():
 			continue
 		var xf := mi.global_transform
-		var target_cells := flat_cells if mi.name in flat_surface_names else solid_cells
+		var is_flat_mesh: bool = mi.name in flat_surface_names
 		var tri_count := faces.size() / 3
 		for t in range(tri_count):
 			var idx := t * 3
@@ -722,6 +775,14 @@ func _build_airport_collision() -> void:
 			var v2 := xf * faces[idx + 2]
 			var cx := (v0.x + v1.x + v2.x) / 3.0
 			var cz := (v0.z + v1.z + v2.z) / 3.0
+			var target_cells := solid_cells
+			if is_flat_mesh:
+				# Only low, near-horizontal paint surfaces stay single-sided;
+				# vertical walls and roof cells are two-sided structures.
+				var tri_n := (v1 - v0).cross(v2 - v0).normalized()
+				var cy := (v0.y + v1.y + v2.y) / 3.0
+				if absf(tri_n.y) >= 0.6 and cy < 3.0:
+					target_cells = flat_cells
 			var cell := Vector2i(int(floor(cx / 128.0)), int(floor(cz / 128.0)))
 			if not target_cells.has(cell):
 				target_cells[cell] = PackedVector3Array()

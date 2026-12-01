@@ -538,9 +538,9 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			var dry_bc := _find_dry_spot(base_center.x, base_center.z)
 			base_center = Vector3(dry_bc.x, 0.0, dry_bc.y)
 			var sp_xz := _player_spawn_xz()
-			if Vector2(base_center.x, base_center.z).distance_to(sp_xz) < 95.0:
+			if Vector2(base_center.x, base_center.z).distance_to(sp_xz) < 125.0:
 				var safe_bc := _ensure_enemy_xz_clearance(
-					Vector2(base_center.x, base_center.z), 98.0, MAP_GROUND_SAFE - 18.0, false)
+					Vector2(base_center.x, base_center.z), 125.0, MAP_GROUND_SAFE - 18.0, false)
 				base_center = Vector3(safe_bc.x, 0.0, safe_bc.y)
 			var inf_count := 6
 			if Global.difficulty == Global.Difficulty.RECRUIT:

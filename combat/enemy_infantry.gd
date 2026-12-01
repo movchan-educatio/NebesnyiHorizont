@@ -1305,14 +1305,11 @@ func _fire() -> void:
 		speed = 55.0
 		width = 1.85
 		color = Color(1.0, 0.88, 0.45)
-	var tracer = TracerScript.new()
-	tracer.tracer_color = color
-	tracer.tracer_width = width
-	tracer.add_to_group("aa_tracer")
 	var tracer_parent := get_parent()
 	if tracer_parent != null:
-		tracer_parent.add_child(tracer)
-		tracer.setup(muzzle_pos, dir, speed, 0.0 if shooting_convoy else tracer_damage, self)
+		TracerScript.acquire(tracer_parent, muzzle_pos, dir, speed,
+				0.0 if shooting_convoy else tracer_damage, self, color, width, false,
+				["aa_tracer"])
 	if shooting_convoy:
 		var world := get_world_3d()
 		if world != null:

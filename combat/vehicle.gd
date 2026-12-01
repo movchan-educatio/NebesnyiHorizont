@@ -89,7 +89,20 @@ const VARIANTS := {
 		"size": 7.68, "yaw": 0.0, "box": Vector3(4.08, 1.92, 7.68),
 		"hp": 150.0, "points": 420, "tint": Color(0.92, 0.96, 0.88),
 		"keep_authored_colors": true},
+	"mlrs": {"kind": Kind.TRUCK, "path": "res://Assets/vehicles/enemy_mlrs.glb",
+		"size": 7.4, "yaw": 0.0, "box": Vector3(2.6, 3.1, 7.4),
+		"hp": 220.0, "points": 520, "tint": Color(0.95, 0.96, 0.92)},
+	"spaag": {"kind": Kind.SAM, "path": "res://Assets/vehicles/enemy_spaag.glb",
+		"size": 6.8, "yaw": 0.0, "box": Vector3(3.3, 3.4, 6.8),
+		"hp": 280.0, "points": 580, "tint": Color(0.95, 0.96, 0.92)},
+	"recon_uav": {"kind": Kind.SHAHED, "path": "res://Assets/vehicles/enemy_recon_uav.glb",
+		"size": 3.2, "yaw": 0.0, "box": Vector3(3.2, 0.75, 2.0),
+		"hp": 70.0, "points": 360, "tint": Color(0.96, 0.98, 1.0)},
 }
+const MLRS_SALVO_INTERVAL := 9.0
+const MLRS_ROCKETS := 6
+const RECON_ORBIT_RADIUS := 140.0
+const RECON_ORBIT_SPEED := 26.0
 const TracerScript = preload("res://combat/tracer.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
@@ -159,6 +172,11 @@ var _barrel: Node3D = null
 var _barrel_rest_z := 0.0
 var _barrel_recoil := 0.0
 var _radar: Node3D = null
+var _radar_spin := 1.4
+var _mlrs_cd := 4.0
+var _recon_center := Vector3.ZERO
+var _recon_dir := 1.0
+var _recon_ready := false
 var _rotor: Node3D = null
 var _tail_rotor: Node3D = null
 var _drone: Node3D = null
@@ -407,6 +425,22 @@ func _configure_stats_by_kind() -> void:
 			fire_interval = 1.1
 			tracer_damage = 11.0
 			_turn_rate = 1.0
+		elif variant == "mlrs":
+			fire_range = 0.0
+			points = 520
+		elif variant == "spaag":
+			fire_range = 145.0
+			fire_interval = 0.28
+			tracer_damage = 3.2
+			tracer_speed = 165.0
+			_turn_rate = 1.65
+			points = 580
+			_radar_spin = 2.2
+		elif variant == "recon_uav":
+			fire_range = 0.0
+			points = 360
+			move_speed = RECON_ORBIT_SPEED
+			cruise_height = randf_range(65.0, 95.0)
 
 
 func _variant_has(key: String) -> bool:
@@ -477,7 +511,9 @@ func _cyl(parent: Node3D, radius: float, height: float, pos: Vector3,
 func _build_body() -> void:
 	if _variant_has("path") and ResourceLoader.exists(String(_variant_get("path", ""))):
 		if _build_from_model(String(_variant_get("path", "")), float(_variant_get("size", 7.0))):
-			if kind == Kind.SAM and variant != "oreshnik":
+			if variant == "spaag":
+				_radar = _vehicle_model.find_child("RadarDish", true, false) as Node3D
+			elif kind == Kind.SAM and variant != "oreshnik":
 				_attach_sam_radar_turret()
 			return
 	if MODEL_PATHS.has(kind):
@@ -664,8 +700,11 @@ func _add_lod_box(box_size: Vector3, at: Vector3, material: Material) -> void:
 
 
 func _lod_proxy_color() -> Color:
-	if variant == "cruise_missile":
-		return Color(0.66, 0.69, 0.70)
+	match variant:
+		"cruise_missile": return Color(0.66, 0.69, 0.70)
+		"mlrs": return Color(0.40, 0.46, 0.33)
+		"spaag": return Color(0.36, 0.43, 0.30)
+		"recon_uav": return Color(0.72, 0.75, 0.78)
 	match kind:
 		Kind.TANK: return Color(0.31, 0.39, 0.23)
 		Kind.BMP: return Color(0.27, 0.34, 0.21)
@@ -1448,6 +1487,8 @@ func _physics_process(delta: float) -> void:
 	delta = minf(delta + _ai_accum, 0.25)
 	_ai_accum = 0.0
 	_combat_engage(delta)
+	if variant == "mlrs":
+		_update_mlrs_salvo(delta)
 	if kind == Kind.HELI:
 		_apply_downwash(delta)
 	if is_destroyed:
@@ -1463,7 +1504,7 @@ func _physics_process(delta: float) -> void:
 			if _tail_rotor != null:
 				_tail_rotor.rotation.x += delta * 45.0
 		if _radar != null:
-			_radar.rotation.y += delta * 1.4
+			_radar.rotation.y += delta * _radar_spin
 		_update_engine_audio(delta)
 		return
 	_update_halt(delta)
@@ -1839,9 +1880,118 @@ func escort_emergency_advance() -> void:
 ## attacker: it flies its authored loop at cruise altitude and never dives at,
 ## rams, or damages the player.  Keeping it on rails also makes the interception
 ## mission deterministic and removes the old circling/overshoot behaviour.
+## Recon UAV: loiters on a circle at cruise_height above ground.  The orbit
+## angle is re-derived from the real position each tick, so detours around
+## structures self-correct instead of desynchronising.
+func _move_recon_orbit(delta: float) -> void:
+	var lim := _arena_limit()
+	if not _recon_ready:
+		_recon_ready = true
+		_recon_dir = 1.0 if randf() < 0.5 else -1.0
+		var right := Vector3(cos(rotation.y), 0.0, -sin(rotation.y))
+		_recon_center = global_position + right * RECON_ORBIT_RADIUS * _recon_dir
+		var c_lim := maxf(lim - RECON_ORBIT_RADIUS - 20.0, 0.0)
+		_recon_center.x = clampf(_recon_center.x, -c_lim, c_lim)
+		_recon_center.z = clampf(_recon_center.z, -c_lim, c_lim)
+		_recon_center.y = 0.0
+	var rel := Vector2(global_position.x - _recon_center.x, global_position.z - _recon_center.z)
+	var ang := atan2(rel.y, rel.x)
+	var speed := move_speed * _damage_speed_mult
+	var lead := ang + _recon_dir * clampf(speed * 0.8 / RECON_ORBIT_RADIUS, 0.05, 0.6)
+	var aim := Vector3(_recon_center.x + cos(lead) * RECON_ORBIT_RADIUS, 0.0,
+			_recon_center.z + sin(lead) * RECON_ORBIT_RADIUS)
+	var to_aim := aim - global_position
+	to_aim.y = 0.0
+	if to_aim.length_squared() < 0.01:
+		_step = 0.0
+		return
+	var desired_yaw := atan2(-to_aim.x, -to_aim.z)
+	var yaw_diff := angle_difference(rotation.y, desired_yaw)
+	var prev_yaw := rotation.y
+	rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(delta * _turn_rate, 0.0, 1.0))
+	_yaw_vel = angle_difference(prev_yaw, rotation.y) / maxf(delta, 0.001)
+	rotation.z = lerpf(rotation.z, clampf(-_recon_dir * 0.22 - yaw_diff * 0.1, -0.32, 0.32),
+			clampf(delta * 2.0, 0.0, 1.0))
+	rotation.x = lerpf(rotation.x, 0.0, clampf(delta * 2.8, 0.0, 1.0))
+	_step = speed * delta
+	var forward := Vector3(-sin(rotation.y), 0.0, -cos(rotation.y))
+	global_position = _air_route_step(forward.normalized(), _step)
+	_enforce_map_bounds()
+
+
+## MLRS: never snipes the player; periodically lofts a cosmetic 6-rocket
+## salvo with smoke trails toward the far horizon.
+func _update_mlrs_salvo(delta: float) -> void:
+	if not hostile or is_destroyed or _combat_disabled():
+		return
+	if _player_dist > 700.0:
+		return
+	_mlrs_cd -= delta
+	if _mlrs_cd > 0.0:
+		return
+	_mlrs_cd = MLRS_SALVO_INTERVAL
+	var parent := get_parent()
+	if parent == null:
+		return
+	var fwd := Vector3(-sin(rotation.y), 0.0, -cos(rotation.y))
+	var origin := global_position + Vector3.UP * (_muzzle_height * 1.1)
+	var heat := _mat(Color(1.0, 0.7, 0.3), 0.3, 0.0, Color(1.0, 0.55, 0.15))
+	heat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var smoke := _mat(Color(0.8, 0.8, 0.78, 0.55))
+	smoke.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smoke.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for i in MLRS_ROCKETS:
+		var rocket := Node3D.new()
+		parent.add_child(rocket)
+		rocket.global_position = origin + fwd.cross(Vector3.UP) * (float(i) - 2.5) * 0.35
+		var body := MeshInstance3D.new()
+		var capsule := CapsuleMesh.new()
+		capsule.radius = 0.12
+		capsule.height = 1.1
+		body.mesh = capsule
+		body.material_override = heat
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rocket.add_child(body)
+		var trail := CPUParticles3D.new()
+		trail.amount = 24
+		trail.lifetime = 2.4
+		trail.local_coords = false
+		trail.direction = Vector3.ZERO
+		trail.spread = 180.0
+		trail.initial_velocity_min = 0.2
+		trail.initial_velocity_max = 0.9
+		trail.scale_amount_min = 0.5
+		trail.scale_amount_max = 1.4
+		var puff := SphereMesh.new()
+		puff.radius = 0.35
+		puff.height = 0.7
+		puff.radial_segments = 6
+		puff.rings = 3
+		trail.mesh = puff
+		trail.material_override = smoke
+		trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rocket.add_child(trail)
+		var spread_yaw := randf_range(-0.12, 0.12)
+		var dir := (fwd.rotated(Vector3.UP, spread_yaw) + Vector3.UP * 0.75).normalized()
+		rocket.look_at(rocket.global_position + dir, Vector3.UP)
+		body.rotation.x = PI * 0.5
+		var tw := rocket.create_tween()
+		tw.tween_interval(float(i) * 0.22)
+		tw.tween_property(rocket, "global_position", rocket.global_position + dir * 520.0, 3.2) \
+				.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tw.tween_callback(trail.set.bind("emitting", false))
+		tw.tween_interval(2.6)
+		tw.tween_callback(rocket.queue_free)
+	CombatSfxScript.play_servo(parent, global_position, -12.0)
+	_route_last_sfx_bus(parent, &"Combat")
+
+
 func _move_shahed_along_route(delta: float) -> void:
 	if _waypoints.is_empty():
 		_step = 0.0
+		return
+	if variant == "recon_uav":
+		_move_recon_orbit(delta)
 		return
 	if _wp_index < 0 or _wp_index >= _waypoints.size():
 		_wp_index = 0
@@ -2327,7 +2477,7 @@ func _animate(delta: float) -> void:
 	if _tail_rotor != null:
 		_tail_rotor.rotation.x += delta * 45.0
 	if _radar != null:
-		_radar.rotation.y += delta * 1.4
+		_radar.rotation.y += delta * _radar_spin
 
 
 func _aim_turret(delta: float) -> void:
@@ -2413,6 +2563,8 @@ func _combat_engage(delta: float) -> void:
 		_chaos_engage(delta)
 		return
 	if not hostile or is_destroyed or _combat_disabled():
+		return
+	if _spawn_fire_grace_active():
 		return
 	if kind == Kind.SHAHED or kind == Kind.TRUCK:
 		return
@@ -2624,14 +2776,11 @@ func _fire_at_unit(target: Node3D, dmg_scale: float = 1.0) -> void:
 	dir = (dir + Vector3(randf_range(-0.018, 0.018), randf_range(-0.018, 0.018),
 			randf_range(-0.018, 0.018))).normalized()
 	# Visual tracer (damage handled directly so AI-vs-AI works for every unit).
-	var tracer = TracerScript.new()
-	tracer.tracer_color = Color(1.0, 0.55, 0.25) if kind == Kind.TANK \
-			else Color(1.0, 0.86, 0.4)
-	tracer.tracer_width = 1.15 if kind == Kind.TANK else 0.8
-	var parent := get_parent()
-	if parent != null:
-		parent.add_child(tracer)
-		tracer.setup(muzzle, dir, tracer_speed, 0.0, self)
+	var tracer_parent := get_parent()
+	if tracer_parent != null:
+		TracerScript.acquire(tracer_parent, muzzle, dir, tracer_speed, 0.0, self,
+				Color(1.0, 0.55, 0.25) if kind == Kind.TANK else Color(1.0, 0.86, 0.4),
+				1.15 if kind == Kind.TANK else 0.8)
 	# Damage with the same falloff/aim model, applied directly.
 	var q := PhysicsRayQueryParameters3D.create(muzzle, aim)
 	q.collision_mask = 1
@@ -2707,14 +2856,11 @@ func _fire_at(target: Vector3) -> void:
 	var sp := 0.035 / acc_scale
 	dir = (dir + Vector3(randf_range(-sp, sp), randf_range(-sp, sp),
 			randf_range(-sp, sp))).normalized()
-	var tracer = TracerScript.new()
-	tracer.tracer_color = Color(1.0, 0.55, 0.18) if kind == Kind.TANK else Color(1.0, 0.72, 0.24)
-	tracer.tracer_width = 1.65 if kind == Kind.TANK else 1.35
-	tracer.add_to_group("aa_tracer")
 	var tracer_parent := get_parent()
 	if tracer_parent != null:
-		tracer_parent.add_child(tracer)
-		tracer.setup(muzzle, dir, tracer_speed, tracer_damage, self)
+		TracerScript.acquire(tracer_parent, muzzle, dir, tracer_speed, tracer_damage, self,
+				Color(1.0, 0.55, 0.18) if kind == Kind.TANK else Color(1.0, 0.72, 0.24),
+				1.65 if kind == Kind.TANK else 1.35, false, ["aa_tracer"])
 	_barrel_recoil = 1.0
 	_susp_pitch = clampf(_susp_pitch + (0.045 if kind == Kind.TANK else 0.018), -0.08, 0.08)
 	_spawn_muzzle_flash(muzzle)
@@ -2729,6 +2875,13 @@ func _fire_at(target: Vector3) -> void:
 		_:
 			CombatSfxScript.play_shot(get_parent(), muzzle, -8.0)
 	_route_last_sfx_bus(get_parent(), &"Combat")
+
+
+func _spawn_fire_grace_active() -> bool:
+	var level := _find_level_scene()
+	var combat := level.get_node_or_null("CombatSystem") if level != null else null
+	return combat != null and combat.has_method("is_spawn_protected") \
+			and bool(combat.call("is_spawn_protected"))
 
 
 func _combat_disabled() -> bool:

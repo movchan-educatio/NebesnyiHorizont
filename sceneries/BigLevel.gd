@@ -28,6 +28,7 @@ const QualityManagerScript = preload("res://scripts/util/quality_manager.gd")
 const MaterialUpgraderScript = preload("res://scripts/util/material_upgrader.gd")
 const FlightSchool = preload("res://scripts/util/flight_school.gd")
 const CombatTrainingScript = preload("res://scripts/util/combat_training.gd")
+const HudLayoutManagerScript = preload("res://scripts/util/hud_layout_manager.gd")
 const LocScript = preload("res://scripts/util/localization_manager.gd")
 const FpvIconsScript = preload("res://scripts/util/fpv_icons.gd")
 const ReconKillCamScript = preload("res://scripts/combat/recon_kill_cam.gd")
@@ -36,6 +37,8 @@ const FreestyleCourseScript = preload("res://scripts/util/freestyle_course.gd")
 const CourseRouteGuideScript = preload("res://scripts/util/course_route_guide.gd")
 const MissionDroneSwitcherScript = preload("res://scripts/util/mission_drone_switcher.gd")
 const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
+const RainLensOverlayScript = preload("res://scripts/util/rain_lens_overlay.gd")
+const DroneWeaponControllerScript = preload("res://combat/drone_weapon_controller.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -47,8 +50,8 @@ var skip_material_upgrade := false
 var MAP_FLIGHT_BOUND := 182.0
 var MAP_GROUND_SAFE := 152.0
 var MAP_AIR_SAFE := 172.0
-const MIN_ENEMY_SPAWN_DIST_GROUND := 80.0
-const MIN_ENEMY_SPAWN_DIST_AIR := 95.0
+const MIN_ENEMY_SPAWN_DIST_GROUND := 115.0
+const MIN_ENEMY_SPAWN_DIST_AIR := 130.0
 
 ## Cached per-map sky materials for the authored forest map.  The global
 ## QualityManager forces the warm baked panorama on every level, so the forest
@@ -252,6 +255,8 @@ var _combat_music: AudioStreamPlayer = null
 var _audio_mix_tick := 0.0
 var _rig_visible := true
 var _weather := 0
+## Mobile-safe rain-on-lens layer (8).  Hidden and unprocessed outside Rain/Storm.
+var _rain_lens_overlay: CanvasLayer = null
 enum VisionMode { NORMAL = 0, NVG = 1, FLIR_WHITE_HOT = 2, FLIR_BLACK_HOT = 3 }
 var _vision_mode: VisionMode = VisionMode.NORMAL
 var _vision_overlay: ColorRect = null
@@ -270,6 +275,7 @@ static var _retry_test_round := 0
 var _rain: GPUParticles3D = null
 var _dust: GPUParticles3D = null
 var _kill_cam: ReconKillCamScript = null
+var _weapon_controller: Node = null
 var _kill_cam_triggered := false
 var _kill_cam_last_ms := -10000
 var _pending_combat_complete := false
@@ -294,6 +300,9 @@ var _base_fpv_fov := 110.0
 var _top_banner_stack: VBoxContainer = null
 var _wind_row: HBoxContainer = null
 var _radio_subtitle_panel: PanelContainer = null
+var _hud_edit_preview: bool = false
+var _hud_edit_saved_vis: Dictionary = {}
+var _hud_edit_saved_texts: Dictionary = {}
 var _perimeter_warn_timer := 0.0
 var _radio_beat_01_sent := false
 var _radio_beat_02_sent := false
@@ -391,6 +400,38 @@ func _is_safe_enemy_xz(p: Vector2, min_dist: float, bound: float, is_air: bool) 
 	return true
 
 
+## True when terrain/obstacles block the line of sight between the player spawn
+## and `p`; needs the physics space, so it reports false when unavailable.
+func _enemy_xz_has_cover(p: Vector2) -> bool:
+	var world := get_world_3d()
+	if world == null:
+		return false
+	var space := world.direct_space_state
+	if space == null:
+		return false
+	var d := get_node_or_null("Drone") as Node3D
+	var from := d.global_position if d != null else Vector3(0.0, 2.0, 0.0)
+	var gy := _ground_y
+	if not frontline_map.is_empty():
+		gy = FrontlineTerrainScript.height_at(frontline_map, p.x, p.y)
+	var q := PhysicsRayQueryParameters3D.create(from, Vector3(p.x, gy + 1.5, p.y))
+	q.collision_mask = 1
+	q.collide_with_areas = false
+	if d is CollisionObject3D:
+		q.exclude = [(d as CollisionObject3D).get_rid()]
+	return not space.intersect_ray(q).is_empty()
+
+
+## A safe spawn that is additionally hidden from the player spawn, or far
+## enough away (>= 1.15x the minimum distance) not to be spotted instantly.
+func _is_preferred_enemy_xz(p: Vector2, min_dist: float, bound: float, is_air: bool) -> bool:
+	if not _is_safe_enemy_xz(p, min_dist, bound, is_air):
+		return false
+	if p.distance_to(_player_spawn_xz()) >= min_dist * 1.15:
+		return true
+	return not is_air and _enemy_xz_has_cover(p)
+
+
 func _ensure_enemy_xz_clearance(pos: Vector2, min_dist: float, bound: float,
 		is_air: bool) -> Vector2:
 	var sp := _player_spawn_xz()
@@ -403,17 +444,21 @@ func _ensure_enemy_xz_clearance(pos: Vector2, min_dist: float, bound: float,
 	if away.length_squared() < 0.01:
 		away = Vector2(0.0, -1.0)
 	var base_ang := atan2(away.y, away.x)
-	for extra in [6.0, 22.0, 44.0, 72.0, 104.0, 140.0]:
-		var r: float = min_dist + float(extra)
-		for step_i in range(16):
-			var sign_dir := 1.0 if (step_i % 2 == 0) else -1.0
-			var mag := float((step_i + 1) / 2) * (TAU / 16.0)
-			var ang := base_ang + sign_dir * mag
-			var cand: Vector2 = sp + Vector2(cos(ang), sin(ang)) * r
-			cand.x = clampf(cand.x, -bound, bound)
-			cand.y = clampf(cand.y, -bound, bound)
-			if _is_safe_enemy_xz(cand, min_dist, bound, is_air):
-				return cand
+	# Pass 0 only accepts hidden/far candidates; pass 1 accepts any safe one.
+	for pass_i in range(2):
+		for extra in [6.0, 22.0, 44.0, 72.0, 104.0, 140.0]:
+			var r: float = min_dist + float(extra)
+			for step_i in range(16):
+				var sign_dir := 1.0 if (step_i % 2 == 0) else -1.0
+				var mag := float((step_i + 1) / 2) * (TAU / 16.0)
+				var ang := base_ang + sign_dir * mag
+				var cand: Vector2 = sp + Vector2(cos(ang), sin(ang)) * r
+				cand.x = clampf(cand.x, -bound, bound)
+				cand.y = clampf(cand.y, -bound, bound)
+				var ok := _is_preferred_enemy_xz(cand, min_dist, bound, is_air) if pass_i == 0 \
+						else _is_safe_enemy_xz(cand, min_dist, bound, is_air)
+				if ok:
+					return cand
 	for gx in range(-136, 137, 24):
 		for gz in range(-136, 137, 24):
 			var gcand := Vector2(clampf(float(gx), -bound, bound), clampf(float(gz), -bound, bound))
@@ -441,11 +486,61 @@ func _route_last_sfx_bus(bus_name: StringName) -> void:
 func _exit_tree() -> void:
 	if _kill_cam != null and is_instance_valid(_kill_cam):
 		_kill_cam.cancel()
+	# The weather refresh is a signal from an autoload, so it outlives this
+	# level: drop it explicitly or a reload would keep calling the freed node.
+	if is_instance_valid(GameSettings) \
+			and GameSettings.hud_config_updated.is_connected(_on_weather_hud_config_updated):
+		GameSettings.hud_config_updated.disconnect(_on_weather_hud_config_updated)
+	if is_instance_valid(Global) \
+			and Global.hud_layout_changed.is_connected(apply_hud_customization):
+		Global.hud_layout_changed.disconnect(apply_hud_customization)
 	_ghost_record_samples.clear()
 	super._exit_tree()
 
 
 func _ready() -> void:
+	if Global.has_meta("infantry_host_world") and bool(Global.get_meta("infantry_host_world")):
+		for n_rm in ["Drone", "RadioController", "Respawn"]:
+			var nd := get_node_or_null(n_rm)
+			if nd != null:
+				nd.queue_free()
+		_map_root = get_node_or_null("MapRoot") as Node3D
+		_triggers = get_node_or_null("Triggers") as Node3D
+		Global.play_mode = Global.PlayMode.TRAINING
+		Global.combat_training = false
+		_defer_training_rings = true
+		_load_map()
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		if _is_authored_glb_map():
+			for _probe_frame in range(4):
+				var w3d := get_world_3d()
+				var probe_space := w3d.direct_space_state if w3d != null else null
+				if probe_space != null:
+					var probe := PhysicsRayQueryParameters3D.create(Vector3(0.0, 300.0, 0.0), Vector3(0.0, -300.0, 0.0))
+					probe.collision_mask = 1
+					if not probe_space.intersect_ray(probe).is_empty():
+						break
+				await get_tree().physics_frame
+		if not frontline_map.is_empty():
+			_build_frontline_props()
+		QualityManagerScript.apply_to_scene(self)
+		_tune_map_environment()
+		for gate_nm in ["FPVGates", "VisibleGateRings", "CourseRouteGuide", "RingGuide", "OilRigGateMarkers"]:
+			var gn := find_child(gate_nm, true, false)
+			if gn is CanvasItem:
+				(gn as CanvasItem).visible = false
+			elif gn is Node3D:
+				(gn as Node3D).visible = false
+		for ch in get_children():
+			if ch is CanvasLayer:
+				(ch as CanvasLayer).visible = false
+		set_process(false)
+		set_physics_process(false)
+		set_process_input(false)
+		set_process_unhandled_input(false)
+		set_meta("infantry_world_ready", true)
+		return
 	if Global.startup:
 		Global.initialize()
 	_configure_dvr_profile()
@@ -647,13 +742,15 @@ func _ready() -> void:
 	_kill_cam.name = "ReconKillCamDirector"
 	add_child(_kill_cam)
 	_setup_training_ghost()
-	if Global.play_mode == Global.PlayMode.COMBAT:
+	if Global.play_mode == Global.PlayMode.COMBAT \
+			or (Global.play_mode == Global.PlayMode.TRAINING and Global.combat_training):
 		var markers_script = load("res://scripts/util/objective_markers.gd")
 		if markers_script != null:
 			var markers = markers_script.new()
 			markers.name = "ObjectiveMarkers"
 			_hud.add_child(markers)
 			markers.setup(self)
+	_setup_drone_weapon()
 	if _has_bomb_sight():
 		call_deferred("_setup_bomber_systems")
 	_setup_reb()
@@ -1221,6 +1318,21 @@ func _tune_map_environment() -> void:
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun == null:
 		sun = get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	# Mobile/iOS/MOBILE_UI: the map-specific grade below must not re-enable any
+	# screen-space effect or SDFGI on a renderer that cannot run them.  Bias the
+	# key light enough to keep tarmac and ruins free of shadow-acne striping.
+	var is_mobile_env := RenderingServer.get_current_rendering_method() == "mobile" \
+			or MenuUI.is_mobile_ui() or OS.has_feature("mobile") \
+			or OS.get_name() == "iOS"
+	if is_mobile_env:
+		env.sdfgi_enabled = false
+		env.ssao_enabled = false
+		env.ssil_enabled = false
+		env.ssr_enabled = false
+		env.volumetric_fog_enabled = false
+		if sun != null:
+			sun.shadow_bias = maxf(sun.shadow_bias, 0.03)
+			sun.shadow_normal_bias = maxf(sun.shadow_normal_bias, 1.4)
 	if QualityManager.get_active_level() != QualityManager.Level.LOW:
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
@@ -4951,6 +5063,11 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 	if vehicle != null and is_instance_valid(vehicle) \
 			and String(vehicle.get("variant")) == "cruise_missile":
 		target_label = _txt("КРИЛАТА РАКЕТА", "CRUISE MISSILE")
+	elif vehicle != null and is_instance_valid(vehicle):
+		match String(vehicle.get("variant")):
+			"mlrs": target_label = _txt("РСЗВ БМ-21", "BM-21 MLRS")
+			"spaag": target_label = _txt("ЗСУ ППО", "SPAAG AA")
+			"recon_uav": target_label = _txt("БПЛА-РОЗВІДНИК", "RECON UAV")
 	if Global.play_mode == Global.PlayMode.COMBAT:
 		if is_primary_target:
 			_mission_targets_destroyed += 1
@@ -5023,7 +5140,7 @@ func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: floa
 			pos.x = dry.x
 			pos.z = dry.y
 	var safe_inf := _ensure_enemy_xz_clearance(
-			Vector2(pos.x, pos.z), MIN_ENEMY_SPAWN_DIST_GROUND, MAP_GROUND_SAFE, false)
+			Vector2(pos.x, pos.z), 105.0, MAP_GROUND_SAFE, false)
 	pos.x = safe_inf.x
 	pos.z = safe_inf.y
 	var unit := EnemyRiflemanScript.new()
@@ -5180,8 +5297,18 @@ func _make_weather_particles(color: Color, direction: Vector3, speed: float,
 
 
 func _setup_weather() -> void:
+	_weather = clampi(int(GameSettings.hud_config.get("weather", 0)), 0, 4)
+	# Layer 8 sits under the vision overlay (10), HUD (12) and TouchControls (30).
+	if _rain_lens_overlay == null or not is_instance_valid(_rain_lens_overlay):
+		_rain_lens_overlay = RainLensOverlayScript.new()
+		_rain_lens_overlay.name = "RainLensOverlay"
+		add_child(_rain_lens_overlay)
+		_rain_lens_overlay.setup(get_node_or_null("Drone") as Node3D)
+	if not GameSettings.hud_config_updated.is_connected(_on_weather_hud_config_updated):
+		GameSettings.hud_config_updated.connect(_on_weather_hud_config_updated)
 	var cam := get_node_or_null("Drone/FPVCamera") as Camera3D
 	if cam == null:
+		_sync_rain_lens_overlay()
 		return
 	var q := QualityManagerScript.get_active_level()
 	var rain_amt := 280 if q == QualityManagerScript.Level.LOW else (550 if q == QualityManagerScript.Level.MEDIUM else 900)
@@ -5192,7 +5319,6 @@ func _setup_weather() -> void:
 			Vector3(1.0, 0.06, 0.2), 5.0, 3.0, Vector3(34.0, 12.0, 34.0), dust_amt)
 	cam.add_child(_rain)
 	cam.add_child(_dust)
-	_weather = int(GameSettings.hud_config.get("weather", 0))
 	_lightning_light = get_node_or_null("Sun") as DirectionalLight3D
 	if _lightning_light == null:
 		_lightning_light = get_node_or_null("DirectionalLight3D") as DirectionalLight3D
@@ -5231,9 +5357,12 @@ func _setup_weather() -> void:
 		# Night strike / Hold until dawn: force the night palette at start.
 		_weather = 3
 		_apply_weather()
+	_sync_rain_lens_overlay()
 
 
 func _apply_weather() -> void:
+	# Rain/Storm only; reads the persisted FX toggle through the sync helper.
+	_sync_rain_lens_overlay()
 	if _rain != null:
 		_rain.emitting = (_weather == 1 or _weather == 2)
 		_rain.visible = _rain.emitting
@@ -5302,6 +5431,25 @@ func _apply_weather() -> void:
 			_set_flash(LocScript.t("WEATHER_DUST"))
 		_:
 			_set_flash(LocScript.t("WEATHER_CLEAR"))
+
+
+func _sync_rain_lens_overlay() -> void:
+	if _rain_lens_overlay == null or not is_instance_valid(_rain_lens_overlay):
+		return
+	var fx_enabled := bool(GameSettings.hud_config.get("rain_lens_fx", true))
+	_rain_lens_overlay.set_weather_state(_weather, fx_enabled)
+
+
+## Weather/FX can change mid-flight from the phone settings or the quick drawer.
+## Re-apply the whole weather when the preset changed, otherwise only sync the
+## lens layer (zero work in Clear/Night/Dust).
+func _on_weather_hud_config_updated() -> void:
+	var cfg_weather := clampi(int(GameSettings.hud_config.get("weather", 0)), 0, 4)
+	if cfg_weather != _weather:
+		_weather = cfg_weather
+		_apply_weather()
+	else:
+		_sync_rain_lens_overlay()
 
 
 func trigger_lightning() -> void:
@@ -5828,7 +5976,7 @@ func _add_aa_gun(pos: Vector3, count_as_primary: bool = false) -> Node3D:
 		var dry := _find_dry_spot(pos.x, pos.z)
 		pos.x = dry.x
 		pos.z = dry.y
-	var safe := _ensure_enemy_xz_clearance(Vector2(pos.x, pos.z), 72.0, MAP_GROUND_SAFE - 14.0, false)
+	var safe := _ensure_enemy_xz_clearance(Vector2(pos.x, pos.z), 110.0, MAP_GROUND_SAFE - 14.0, false)
 	pos.x = safe.x
 	pos.z = safe.y
 	pos.y = _find_ground_y(pos.x, pos.z)
@@ -7018,7 +7166,7 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 					var p := base + Vector3(axis.z, 0.0, -axis.x) * lateral
 					var dry := _find_dry_spot(p.x, p.z)
 					var safe := _ensure_enemy_xz_clearance(
-							dry, 98.0, MAP_GROUND_SAFE - 18.0, false)
+							dry, 105.0, MAP_GROUND_SAFE - 18.0, false)
 					var variant := "spetsnaz" if (Global.difficulty == Global.Difficulty.ACE and k == 1) else ""
 					_add_mission_infantry(Vector3(safe.x, 0.0, safe.y), axis,
 							patrol_dist, 1.55, true, variant)
@@ -7041,6 +7189,10 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 					Vector3(104.0, 0.0, 150.0),
 				], 8.6, true, true)
 				_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.TRUCK, [
+				Vector3(-150.0, 0.0, -200.0), Vector3(40.0, 0.0, -200.0),
+			], 6.4, true, false, 0.0, true, "mlrs")
+			_mission_targets_total += 1
 			_add_mission_infantry(Vector3(-110.0, 0.0, 165.0), Vector3(0.0, 0.0, 1.0), 14.0, 1.7, false)
 			_add_mission_infantry(Vector3(110.0, 0.0, -130.0), Vector3(0.0, 0.0, -1.0), 12.0, 1.7, false)
 			_add_aa_gun(Vector3(-155.0, 0.0, -120.0), false)
@@ -7058,6 +7210,10 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 				Vector3(-150.0, 0.0, -230.0), Vector3(150.0, 0.0, -230.0),
 				Vector3(150.0, 0.0, -110.0), Vector3(-150.0, 0.0, -110.0),
 			], 4.2, true, true)
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.SAM, [
+				Vector3(110.0, 0.0, -180.0), Vector3(110.0, 0.0, 60.0),
+			], 4.4, true, true, 0.0, true, "spaag")
 			_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				_add_vehicle(Vehicle.Kind.BMP, [
@@ -7088,6 +7244,10 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 				Vector3(-140.0, 0.0, -230.0), Vector3(-60.0, 0.0, -230.0),
 				Vector3(-60.0, 0.0, -120.0), Vector3(-140.0, 0.0, -120.0),
 			], 4.5, true, true)
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.SHAHED, [
+				Vector3(-160.0, 0.0, -160.0), Vector3(160.0, 0.0, -160.0),
+			], Vehicle.RECON_ORBIT_SPEED, true, false, randf_range(65.0, 95.0), true, "recon_uav")
 			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				_add_vehicle(Vehicle.Kind.BMP, [
@@ -7146,9 +7306,9 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			elif sector_roll == 2:
 				base_center = Vector3(65.0, 0.0, 65.0) + _mission_offset
 			var sp_xz := _player_spawn_xz()
-			if Vector2(base_center.x, base_center.z).distance_to(sp_xz) < 95.0:
+			if Vector2(base_center.x, base_center.z).distance_to(sp_xz) < 125.0:
 				var safe_bc := _ensure_enemy_xz_clearance(
-						Vector2(base_center.x, base_center.z), 98.0, MAP_GROUND_SAFE - 24.0, false)
+						Vector2(base_center.x, base_center.z), 125.0, MAP_GROUND_SAFE - 24.0, false)
 				base_center.x = safe_bc.x
 				base_center.z = safe_bc.y
 
@@ -7217,6 +7377,19 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				_add_vehicle(Vehicle.Kind.BMP, bmp_box, 8.6, true, true)
 				_mission_targets_total += 1
 
+			if Global.difficulty != Global.Difficulty.RECRUIT:
+				var mlrs_box := [
+					Vector3(-70.0, 0.0, 100.0) + _mission_offset,
+					Vector3(70.0, 0.0, 100.0) + _mission_offset,
+				]
+				if frontline_map == "lis_forest_freestyle":
+					mlrs_box = [
+						Vector3(-190.0, 0.0, 130.0) + _mission_offset,
+						Vector3(-130.0, 0.0, 190.0) + _mission_offset,
+					]
+				_add_vehicle(Vehicle.Kind.TRUCK, mlrs_box, 6.4, true, false, 0.0, true, "mlrs")
+				_mission_targets_total += 1
+
 			var p1_pos := Vector3(randf_range(-42.0, -18.0), 0.0, randf_range(48.0, 80.0)) + _mission_offset
 			var p2_pos := Vector3(randf_range(18.0, 42.0), 0.0, randf_range(48.0, 80.0)) + _mission_offset
 			if frontline_map == "lis_forest_freestyle":
@@ -7262,6 +7435,18 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				]
 			_add_vehicle(Vehicle.Kind.SAM, sam_box, 4.2, true, true)
 			_mission_targets_total += 1
+			if Global.difficulty != Global.Difficulty.RECRUIT:
+				var spaag_box := [
+					Vector3(-85.0, 0.0, 105.0) + _mission_offset,
+					Vector3(-20.0, 0.0, 128.0) + _mission_offset,
+				]
+				if frontline_map == "lis_forest_freestyle":
+					spaag_box = [
+						Vector3(-215.0, 0.0, 60.0) + _mission_offset,
+						Vector3(-150.0, 0.0, 150.0) + _mission_offset,
+					]
+				_add_vehicle(Vehicle.Kind.SAM, spaag_box, 4.4, true, true, 0.0, true, "spaag")
+				_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var m3_bmp := [
 					Vector3(-200.0, 0.0, -40.0) + _mission_offset,
@@ -7345,6 +7530,22 @@ func _spawn_combat_mission(mission_id: int) -> void:
 							AIR_MISSION_SHAHED_SPEED.y) * sh_speed_mul,
 					true, false, sh2_alt)
 			_mission_targets_total += 1
+
+			if Global.difficulty != Global.Difficulty.RECRUIT:
+				var recon_pts := [
+					Vector3(-170.0, 0.0, 120.0) + _mission_offset,
+					Vector3(-130.0, 0.0, 150.0) + _mission_offset,
+				]
+				if frontline_map == "lis_forest_freestyle":
+					recon_pts = [Vector3(-220.0, 0.0, 130.0), Vector3(-190.0, 0.0, 160.0)]
+				elif frontline_map == "airport":
+					recon_pts = [
+						Vector3(-170.0 * air_scale, 0.0, 120.0 * air_scale),
+						Vector3(-130.0 * air_scale, 0.0, 150.0 * air_scale),
+					]
+				_add_vehicle(Vehicle.Kind.SHAHED, recon_pts, Vehicle.RECON_ORBIT_SPEED,
+						true, false, randf_range(65.0, 95.0), true, "recon_uav")
+				_mission_targets_total += 1
 
 			var m4_sam := [
 				Vector3(-210.0, 0.0, -80.0) + _mission_offset,
@@ -7831,6 +8032,8 @@ func _setup_hud() -> void:
 		GameSettings.hud_config_updated.connect(_apply_stick_overlay)
 	if not GameSettings.hud_config_updated.is_connected(_on_hud_config_rig_updated):
 		GameSettings.hud_config_updated.connect(_on_hud_config_rig_updated)
+	if is_instance_valid(Global) and not Global.hud_layout_changed.is_connected(apply_hud_customization):
+		Global.hud_layout_changed.connect(apply_hud_customization)
 	var safe := _get_hud_safe_insets()
 	var safe_l := float(safe["left"])
 	var safe_r := float(safe["right"])
@@ -7969,6 +8172,7 @@ func _setup_hud() -> void:
 	if Global.play_mode == Global.PlayMode.TRAINING and _combat_training != null \
 			and is_instance_valid(_combat_training):
 		_combat_training.setup_hud(_hud)
+	apply_hud_customization()
 
 
 func _terrain_y(x: float, z: float) -> float:
@@ -8167,6 +8371,172 @@ func _on_viewport_size_changed() -> void:
 		_wind_row.offset_bottom = -(18.0 + safe_b)
 	if TouchControls != null and TouchControls.has_method("_layout_controls"):
 		TouchControls.call("_layout_controls")
+	apply_hud_customization()
+
+
+func _hud_safe_rect(vp: Vector2) -> Vector4:
+	var safe := _get_hud_safe_insets()
+	var notch := MenuUI.mobile_notch_insets(vp)
+	return Vector4(
+		maxf(float(safe.get("left", 0.0)), notch.x),
+		maxf(float(safe.get("top", 0.0)), notch.y),
+		maxf(float(safe.get("right", 0.0)), notch.z),
+		maxf(float(safe.get("bottom", 0.0)), notch.w)
+	)
+
+
+func _hud_viewport_size() -> Vector2:
+	var vp := get_viewport()
+	if vp != null:
+		var r := vp.get_visible_rect().size
+		if r.x >= 10.0 and r.y >= 10.0:
+			return r
+	return Vector2(1920.0, 1080.0)
+
+
+func apply_hud_customization() -> void:
+	if _hud == null or not is_instance_valid(_hud) or not is_inside_tree():
+		return
+	var vp := _hud_viewport_size()
+	var safe := _hud_safe_rect(vp)
+
+	var left_row := _hud.get_node_or_null("TelemetryLeftRow") as Control
+	if left_row != null:
+		HudLayoutManagerScript.apply_to_control(
+			left_row, "fpv_telem_left",
+			Rect2(22.0 + safe.x, 22.0 + safe.y, 260.0, 56.0),
+			vp, safe, Vector2(0.0, 0.0)
+		)
+
+	var badge_row := _hud.get_node_or_null("MissionBadgeRow") as Control
+	if badge_row != null:
+		HudLayoutManagerScript.apply_to_control(
+			badge_row, "fpv_mission",
+			Rect2(22.0 + safe.x, 96.0 + safe.y, 260.0, 32.0),
+			vp, safe, Vector2(0.0, 0.0)
+		)
+
+	var right_row := _hud.get_node_or_null("TelemetryRightRow") as Control
+	if right_row != null:
+		HudLayoutManagerScript.apply_to_control(
+			right_row, "fpv_telem_right",
+			Rect2(vp.x - 290.0 - safe.z, 22.0 + safe.y, 268.0, 56.0),
+			vp, safe, Vector2(1.0, 0.0)
+		)
+
+	if _top_banner_stack != null and is_instance_valid(_top_banner_stack):
+		var banner_w := clampf(vp.x - safe.x - safe.z - 360.0, 260.0, 760.0)
+		HudLayoutManagerScript.apply_to_control(
+			_top_banner_stack, "fpv_top_banner",
+			Rect2((vp.x - banner_w) * 0.5, 10.0 + safe.y, banner_w, 104.0),
+			vp, safe, Vector2(0.5, 0.0)
+		)
+
+	if _wind_row != null and is_instance_valid(_wind_row):
+		HudLayoutManagerScript.apply_to_control(
+			_wind_row, "fpv_wind",
+			Rect2(22.0 + safe.x, vp.y - 46.0 - safe.w, 260.0, 28.0),
+			vp, safe, Vector2(0.0, 1.0)
+		)
+
+	if _radio_subtitle_panel != null and is_instance_valid(_radio_subtitle_panel):
+		var radio_w := minf(760.0, vp.x - safe.x - safe.z - 40.0)
+		HudLayoutManagerScript.apply_to_control(
+			_radio_subtitle_panel, "fpv_radio",
+			Rect2((vp.x - radio_w) * 0.5, safe.y + 114.0, radio_w, 48.0),
+			vp, safe, Vector2(0.5, 0.0)
+		)
+
+	var combat_hud := get_node_or_null("CombatHUD")
+	if combat_hud != null and combat_hud.has_method("apply_hud_customization"):
+		combat_hud.call("apply_hud_customization")
+
+	var drone := get_node_or_null("Drone")
+	if drone != null:
+		var dhud = drone.get("hud")
+		if dhud != null and dhud.has_method("apply_hud_customization"):
+			dhud.call("apply_hud_customization")
+
+	if _stick_overlay != null and is_instance_valid(_stick_overlay) and _stick_overlay.has_method("apply_hud_customization"):
+		_stick_overlay.call("apply_hud_customization")
+
+
+func set_hud_edit_preview(active: bool) -> void:
+	if _hud_edit_preview == active:
+		return
+	_hud_edit_preview = active
+	if _hud == null or not is_instance_valid(_hud):
+		return
+	if active:
+		_hud_edit_saved_vis.clear()
+		_hud_edit_saved_texts.clear()
+		if _wind_row != null and is_instance_valid(_wind_row):
+			_hud_edit_saved_vis["wind"] = _wind_row.visible
+			_wind_row.visible = true
+			if _wind_indicator != null and is_instance_valid(_wind_indicator):
+				_hud_edit_saved_texts["wind"] = _wind_indicator.text
+				if _wind_indicator.text.is_empty():
+					_wind_indicator.text = "ВІТЕР: 4 м/с · ПН-ЗХ" if not MenuUI.is_english() else "WIND: 4 m/s · NW"
+		if _radio_subtitle_panel != null and is_instance_valid(_radio_subtitle_panel):
+			_hud_edit_saved_vis["radio"] = _radio_subtitle_panel.visible
+			_radio_subtitle_panel.visible = true
+			if _radio_subtitle != null and is_instance_valid(_radio_subtitle):
+				_hud_edit_saved_texts["radio"] = _radio_subtitle.text
+				if _radio_subtitle.text.is_empty():
+					_radio_subtitle.text = "КОМАНДНИЙ КАНАЛ // РАДІОЕФІР" if not MenuUI.is_english() else "COMMAND NET // RADIO"
+		if _hud_message != null and is_instance_valid(_hud_message):
+			_hud_edit_saved_vis["msg"] = _hud_message.visible
+			_hud_edit_saved_texts["msg"] = _hud_message.text
+			if not _hud_message.visible or _hud_message.text.is_empty():
+				_hud_message.text = "ПІДКАЗКА / СТАТУС ПОЛЬОТУ" if not MenuUI.is_english() else "FLIGHT STATUS BANNER"
+				_hud_message.visible = true
+		apply_hud_customization()
+	else:
+		if _wind_row != null and is_instance_valid(_wind_row) and _hud_edit_saved_vis.has("wind"):
+			_wind_row.visible = bool(_hud_edit_saved_vis["wind"])
+			if _wind_indicator != null and is_instance_valid(_wind_indicator) and _hud_edit_saved_texts.has("wind"):
+				_wind_indicator.text = str(_hud_edit_saved_texts["wind"])
+		if _radio_subtitle_panel != null and is_instance_valid(_radio_subtitle_panel) and _hud_edit_saved_vis.has("radio"):
+			_radio_subtitle_panel.visible = bool(_hud_edit_saved_vis["radio"])
+			if _radio_subtitle != null and is_instance_valid(_radio_subtitle) and _hud_edit_saved_texts.has("radio"):
+				_radio_subtitle.text = str(_hud_edit_saved_texts["radio"])
+		if _hud_message != null and is_instance_valid(_hud_message) and _hud_edit_saved_vis.has("msg"):
+			_hud_message.visible = bool(_hud_edit_saved_vis["msg"])
+			if _hud_edit_saved_texts.has("msg"):
+				_hud_message.text = str(_hud_edit_saved_texts["msg"])
+		_hud_edit_saved_vis.clear()
+		_hud_edit_saved_texts.clear()
+		apply_hud_customization()
+
+
+func get_customizable_hud_elements() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if _hud == null or not is_instance_valid(_hud):
+		return out
+	var mapping := [
+		["fpv_telem_left", _hud.get_node_or_null("TelemetryLeftRow") as Control],
+		["fpv_mission", _hud.get_node_or_null("MissionBadgeRow") as Control],
+		["fpv_telem_right", _hud.get_node_or_null("TelemetryRightRow") as Control],
+		["fpv_top_banner", _top_banner_stack],
+		["fpv_wind", _wind_row],
+		["fpv_radio", _radio_subtitle_panel],
+	]
+	var combat_hud := get_node_or_null("CombatHUD")
+	if combat_hud is CanvasLayer and (combat_hud as CanvasLayer).visible:
+		var tr := combat_hud.get_node_or_null("Root/TopRight") as Control
+		if tr != null and tr.visible:
+			mapping.append(["fpv_combat_stats", tr])
+	for item in mapping:
+		var cid: String = item[0]
+		var ctrl := item[1] as Control
+		if ctrl == null or not is_instance_valid(ctrl) or not ctrl.visible:
+			continue
+		var eff_s := HudLayoutManagerScript.get_effective_scale(cid)
+		var r := Rect2(ctrl.position, ctrl.size * eff_s)
+		if r.size.x < 16.0 or r.size.y < 16.0:
+			r.size = Vector2(maxf(r.size.x, 80.0), maxf(r.size.y, 28.0))
+		out.append({"id": cid, "control": ctrl, "rect": r})
+	return out
 
 
 func _update_telemetry(delta: float) -> void:
@@ -8228,6 +8598,8 @@ func _update_telemetry(delta: float) -> void:
 			ammo_line = _txt("БЧ  · КНОПКА НА ЕКРАНІ\n", "WARHEAD · SCREEN BUTTON\n")
 		else:
 			ammo_line = _txt("БЧ 1x  [F]\n", "WARHEAD 1x  [F]\n")
+	if _has_mounted_weapon():
+		ammo_line = ""
 	_scene_uptime += delta
 	if _scene_uptime > 0.6:
 		# Engine FPS is already smoothed over real frames; deriving it from the
@@ -8344,10 +8716,14 @@ func _update_telemetry(delta: float) -> void:
 
 	_update_wind_indicator()
 	_update_threat_indicator()
-	_telem_left.text = "%s\n%s%s   GAS %d%%" % [
+	var weapon_tag := ""
+	if _weapon_controller != null and is_instance_valid(_weapon_controller) \
+			and _weapon_controller.get_weapon_id() != "none":
+		weapon_tag = "  |  " + _weapon_controller.get_ammo_text(MenuUI.is_english())
+	_telem_left.text = "%s\n%s%s   GAS %d%%%s" % [
 			_txt("ДВИГУНИ УВІМКНЕНО" if armed else "ДВИГУНИ ВИМКНЕНО",
 				"MOTORS ARMED" if armed else "MOTORS DISARMED"),
-			ammo_line, mode_str, int(throttle * 100.0)]
+			ammo_line, mode_str, int(throttle * 100.0), weapon_tag]
 	var warning := low_voltage or jamming \
 			or (_reb != null and (_reb.failsafe or _reb.link_quality < 0.32))
 	if warning:
@@ -8462,6 +8838,36 @@ func _update_threats(delta: float) -> void:
 			_kamikaze_warn_timer = 0.85
 			CombatSfxScript.play_alert_3d(self, nearest_shahed.global_position,
 					"kamikaze", -12.0, 18.0, 420.0)
+	_scan_fpv_kamikaze_threat(drone)
+
+
+## Enemy FPV kamikazes (EnemyKamikazeDrone) take warning priority: they close
+## at ~25-29 m/s so the pilot gets a pulsing tone that speeds up as they near.
+func _scan_fpv_kamikaze_threat(drone: Node3D) -> void:
+	var nearest: Node3D = null
+	var best_sq := 170.0 * 170.0
+	for node in get_tree().get_nodes_in_group("enemy_kamikaze"):
+		if not is_instance_valid(node) or not (node is EnemyKamikazeDrone):
+			continue
+		var kz := node as EnemyKamikazeDrone
+		if not kz.hostile or kz.phase == EnemyKamikazeDrone.Phase.FALLING \
+				or kz.phase == EnemyKamikazeDrone.Phase.DEAD \
+				or kz.phase == EnemyKamikazeDrone.Phase.SPAWN:
+			continue
+		var d_sq := drone.global_position.distance_squared_to(kz.global_position)
+		if d_sq < best_sq:
+			best_sq = d_sq
+			nearest = kz
+	if nearest == null:
+		return
+	var fpv_dist := sqrt(best_sq)
+	_threat_position = nearest.global_position
+	_threat_kind = ("FPV %dm" if _is_en() else "FPV %dм") % int(round(fpv_dist))
+	_threat_timer = maxf(_threat_timer, 0.45)
+	if _kamikaze_warn_timer <= 0.0:
+		_kamikaze_warn_timer = lerpf(0.9, 0.22, clampf(1.0 - fpv_dist / 170.0, 0.0, 1.0))
+		CombatSfxScript.play_alert_3d(self, nearest.global_position,
+				"kamikaze", -9.0, 20.0, 420.0)
 
 
 func _update_threat_indicator() -> void:
@@ -8488,6 +8894,26 @@ func report_incoming_fire(source_position: Vector3, kind: String = "ВОГОНЬ
 	_threat_timer = maxf(_threat_timer, 1.8)
 
 
+func _setup_drone_weapon() -> void:
+	var weapon_drone := get_node_or_null("Drone") as Node3D
+	if weapon_drone == null:
+		return
+	if _weapon_controller != null and is_instance_valid(_weapon_controller):
+		_weapon_controller.queue_free()
+	_weapon_controller = DroneWeaponControllerScript.new()
+	_weapon_controller.name = "DroneWeaponController"
+	add_child(_weapon_controller)
+	_weapon_controller.setup(weapon_drone, self)
+	if _has_mounted_weapon():
+		_payload_enabled = false
+		if _fpv_payload != null and is_instance_valid(_fpv_payload):
+			_fpv_payload.visible = false
+		_fpv_payload = null
+		_refresh_model_visibility()
+		if TouchControls != null:
+			TouchControls.call("_sync_payload_buttons")
+
+
 func _ammo_count() -> int:
 	if _heavy_bomber:
 		return _bomb_nodes.size()
@@ -8512,8 +8938,8 @@ func _setup_fpv_camera_for_preset() -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	_base_fpv_fov = 110.0
 	cam.fov = _base_fpv_fov
-	cam.near = float(p.get("fpv_cam_near", 0.05))
-	cam.far = 4000.0
+	cam.near = maxf(float(p.get("fpv_cam_near", 0.06)), 0.06)
+	cam.far = minf(4000.0, 2800.0)
 	cam.position = p.get("fpv_cam_pos", Vector3(0.0, 0.004, -0.053))
 	# Anti-clip reads this as the camera's home offset; keep it authoritative
 	# even when the lens is currently pulled back from nearby geometry.
@@ -8977,9 +9403,10 @@ func _prewarm_scene_rendering() -> void:
 			blast_at.y = _ground_y + 0.4
 		var warm_explosion = fx_script.spawn(self, blast_at, 3.0, 0.0)
 		fx_script.smoke_column(self, blast_at + Vector3.UP * 2.0, 1.0)
-		fx_script.prewarm()
+		fx_script.prewarm(self)
 		DestructionFx.prewarm(self, blast_at)
-		HitFx.prewarm()
+		HitFx.prewarm(self)
+		AATracer.prewarm(self, 16)
 		ReconKillCamScript.prewarm()
 		cam.global_position = eye
 		cam.look_at(blast_at, Vector3.UP)
@@ -9153,6 +9580,8 @@ func _prewarm_scene_rendering() -> void:
 	if not is_inside_tree() or not is_instance_valid(self) \
 			or not is_instance_valid(cam):
 		return
+	if not await _prewarm_map_landmarks(cam, tree):
+		return
 	print("[PREWARM] yaw_sweep worst_frame_ms=%.1f" % worst_ms)
 	if prev != null and is_instance_valid(prev):
 		prev.current = true
@@ -9162,6 +9591,99 @@ func _prewarm_scene_rendering() -> void:
 			fallback.current = true
 	if is_instance_valid(cam):
 		cam.queue_free()
+
+
+## Identifies which of the five mobile maps this level instance is.
+func _prewarm_map_id() -> String:
+	var path := String(scene_file_path)
+	if path.contains("OilRig"):
+		return "oilrig"
+	if path.contains("Airport"):
+		return "airport"
+	if path.contains("Ruins"):
+		return "ruins"
+	if path.contains("LisLevel"):
+		return "lis_forest_freestyle"
+	if path.contains("PromzonaPlavni"):
+		return "promzona_plavni"
+	if not frontline_map.is_empty():
+		return frontline_map
+	return str(Global.menu_settings.get("selected_map", "valley"))
+
+
+## Landmark centres for the shader-warmup sweep: the biggest mid-sized meshes
+## of the loaded map (hangars, terminal, rig decks, tankers, ruined blocks,
+## factory sheds), spread at least 70 m apart, plus the map centre.
+func _prewarm_landmark_points(map_id: String) -> Array[Vector3]:
+	var found: Array = []
+	var stack: Array[Node] = [self]
+	var visited := 0
+	while not stack.is_empty() and visited < 20000:
+		var n: Node = stack.pop_back()
+		visited += 1
+		if n is Drone or n is CanvasLayer or n is Camera3D:
+			continue
+		if n is MeshInstance3D and (n as MeshInstance3D).is_visible_in_tree():
+			var mi := n as MeshInstance3D
+			if mi.mesh != null:
+				var box := mi.global_transform * mi.get_aabb()
+				var longest := maxf(box.size.x, maxf(box.size.y, box.size.z))
+				if longest >= 10.0 and longest <= 450.0:
+					found.append([box.size.x * box.size.y * box.size.z + longest, box])
+		for c in n.get_children():
+			stack.append(c)
+	found.sort_custom(func(a, b) -> bool: return float(a[0]) > float(b[0]))
+	var points: Array[Vector3] = []
+	for entry in found:
+		var box: AABB = entry[1]
+		var center := box.get_center()
+		var top := Vector3(center.x, box.position.y + box.size.y, center.z)
+		var too_close := false
+		for q in points:
+			if Vector2(q.x - top.x, q.z - top.z).length() < 70.0:
+				too_close = true
+				break
+		if too_close:
+			continue
+		points.append(top)
+		if points.size() >= 8:
+			break
+	var span := minf(MAP_GROUND_SAFE, 400.0) * 0.45
+	var base_y := _find_ground_y(0.0, 0.0)
+	points.append(Vector3(0.0, base_y, 0.0))
+	if map_id == "oilrig" or map_id == "airport" or map_id == "ruins" \
+			or map_id == "lis_forest_freestyle" or map_id == "promzona_plavni":
+		for corner in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			var c2 := (corner as Vector2) * span
+			points.append(Vector3(c2.x, _find_ground_y(c2.x, c2.y), c2.y))
+	return points
+
+
+## Draws every landmark of the active map once behind the loading card so the
+## first flight over the rig / airfield / ruins / forest / yard never hitches.
+## Returns false when the level was freed mid-sweep.
+func _prewarm_map_landmarks(cam: Camera3D, tree: SceneTree) -> bool:
+	var map_id := _prewarm_map_id()
+	var points := _prewarm_landmark_points(map_id)
+	var height := 60.0
+	match map_id:
+		"oilrig":
+			height = 75.0
+		"airport":
+			height = 55.0
+		"ruins":
+			height = 62.0
+		"lis_forest_freestyle":
+			height = 70.0
+	for p in points:
+		cam.global_position = p + Vector3(46.0, height, 46.0)
+		cam.look_at(p, Vector3.UP)
+		for _f in range(2):
+			await tree.process_frame
+			if not is_inside_tree() or not is_instance_valid(self) \
+					or not is_instance_valid(cam):
+				return false
+	return true
 
 
 ## Any airframe with a physical drop gets the wind-corrected CCIP sight.
@@ -9455,10 +9977,15 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 		var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
 				and not Global.combat_training
 		var n2 := String(mi.name).to_lower()
-		var is_warhead_part := n2.contains("morkva") or n2.contains("provoloka") \
-				or n2.contains("styazka") or n2.contains("detonator") \
-				or n2.contains("warhead") or n2.contains("pg7") or n2.contains("bomb_")
-		if is_freestyle and (is_warhead_part or (_fpv_payload != null and _is_under(mi, _fpv_payload))):
+		if is_fpv and _is_mounted_weapon_node(mi):
+			mi.visible = true
+			return
+		var is_warhead_part := _is_warhead_mesh_name(n2)
+		var hide_warhead := is_freestyle or _has_mounted_weapon() or not _has_hanging_warhead()
+		if is_warhead_part and hide_warhead:
+			mi.visible = false
+			return
+		if is_freestyle and _fpv_payload != null and _is_under(mi, _fpv_payload):
 			mi.visible = false
 			return
 		if is_fpv and only_payload:
@@ -9605,14 +10132,31 @@ func _drop_fpv_payload() -> void:
 	timer.timeout.connect(_reset_fpv_payload)
 
 
+func _is_mounted_weapon_node(node: Node) -> bool:
+	var cur := node
+	while cur != null and cur != _model_root:
+		if cur.name == "MountedWeaponVisual":
+			return true
+		cur = cur.get_parent()
+	return false
+
+
+func _has_mounted_weapon() -> bool:
+	return _weapon_controller != null and is_instance_valid(_weapon_controller) \
+			and _weapon_controller.has_method("get_weapon_id") \
+			and str(_weapon_controller.call("get_weapon_id")) != "none"
+
+
 func _is_warhead_mesh_name(lower_name: String) -> bool:
-	return lower_name.contains("morkva") or lower_name.contains("provoloka") \
-			or lower_name.contains("styazka") or lower_name.contains("detonator") \
-			or lower_name.contains("warhead") or lower_name.contains("pg7") \
-			or lower_name.contains("bomb_")
+	var src_glb := ""
+	if _model_root != null and is_instance_valid(_model_root) and _model_root.has_meta("source_glb"):
+		src_glb = str(_model_root.get_meta("source_glb"))
+	return DroneCatalog.is_warhead_mesh_name(lower_name, src_glb)
 
 
 func _has_hanging_warhead() -> bool:
+	if _has_mounted_weapon():
+		return false
 	if not _payload_enabled or _payload_dropped:
 		return false
 	var p := DroneCatalog.preset(Global.drone_preset)
@@ -9624,10 +10168,12 @@ func _has_hanging_warhead() -> bool:
 func _set_warhead_meshes_visible(show: bool) -> void:
 	if _heavy_bomber or _model_root == null or not is_instance_valid(_model_root):
 		return
+	var vis := show and not _has_mounted_weapon()
 	for mi_node in _model_root.find_children("*", "MeshInstance3D", true, false):
 		var mi := mi_node as MeshInstance3D
-		if mi != null and _is_warhead_mesh_name(String(mi.name).to_lower()):
-			mi.visible = show
+		if mi != null and not _is_mounted_weapon_node(mi) \
+				and _is_warhead_mesh_name(String(mi.name).to_lower()):
+			mi.visible = vis
 
 
 func _hide_fpv_payload() -> void:
@@ -11840,7 +12386,7 @@ func _refresh_model_visibility() -> void:
 		# The 2.8 m heavy bomber cannot be framed by a 110-degree lens without
 		# its rack/battery covering the crosshair.  Its external ordnance is
 		# still simulated, the CCIP sight and AMMO counter carry the cue.
-		if bool(p.get("heavy_bomber", false)):
+		if bool(p.get("heavy_bomber", false)) and not _has_mounted_weapon():
 			hide_model = true
 		_model_root.visible = ((combat_airframe and _rig_visible) or show_airframe) and not hide_model
 		_apply_combat_fpv_camera(combat_airframe and _rig_visible and not show_airframe and not hide_model, p)
@@ -11937,8 +12483,11 @@ func _configure_fixed_wing_fpv(node: Node) -> void:
 	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
 			and not Global.combat_training
 	var hide_props := bool(DroneCatalog.preset(Global.drone_preset).get("fpv_hide_props", false))
-	var hide_warhead := is_freestyle or not _has_hanging_warhead()
+	var hide_warhead := is_freestyle or _has_mounted_weapon() or not _has_hanging_warhead()
 	if node is MeshInstance3D:
+		if _is_mounted_weapon_node(node):
+			(node as MeshInstance3D).visible = true
+			return
 		var mesh_name := String(node.name).to_lower()
 		var camera_part := mesh_name.contains("camera") or mesh_name.contains("cam") \
 				or mesh_name.contains("gimbal") or mesh_name.contains("lens") \
@@ -11985,6 +12534,8 @@ func _apply_combat_fpv_camera(on: bool, p: Dictionary) -> void:
 			# and the lens sits behind them with a shallow down-angle so they
 			# read at the lower edge without blocking the target.
 			cam.position = base + Vector3(0.0, 0.10, 1.35)
+			if _has_mounted_weapon():
+				cam.position += Vector3(0.0, 0.0, 0.08)
 			if not bool(cam.get_meta("bomb_view_active", false)):
 				cam.set_meta("desired_local_pos", cam.position)
 			cam.rotation_degrees = Vector3(base_rot.x - 10.0, base_rot.y, base_rot.z)
@@ -11992,6 +12543,8 @@ func _apply_combat_fpv_camera(on: bool, p: Dictionary) -> void:
 		var model_size := maxf(float(p.get("model_size", 0.38)), 0.2)
 		var k := clampf(model_size / 0.38, 0.55, 1.6)
 		cam.position = base + Vector3(0.0, 0.075 * k, 0.025 * k)
+		if _has_mounted_weapon():
+			cam.position += Vector3(0.0, 0.014, 0.04) * k
 		if not bool(cam.get_meta("bomb_view_active", false)):
 			cam.set_meta("desired_local_pos", cam.position)
 		cam.rotation_degrees = base_rot
