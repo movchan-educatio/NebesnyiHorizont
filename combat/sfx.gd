@@ -24,6 +24,11 @@ static var _target_kill_stream: AudioStreamWAV = null
 static var _kamikaze_engines: Dictionary = {}
 static var _kamikaze_warning_stream: AudioStreamWAV = null
 static var _kamikaze_fall_stream: AudioStreamWAV = null
+static var _player_shotgun_streams: Dictionary = {}
+static var _player_mg_streams: Dictionary = {}
+static var _player_launcher_stream: AudioStreamWAV = null
+static var _player_rifle_streams: Dictionary = {}
+static var _player_turret_streams: Dictionary = {}
 
 
 static func _load_wav_asset(res_path: String) -> AudioStreamWAV:
@@ -69,15 +74,20 @@ static func _load_wav_asset(res_path: String) -> AudioStreamWAV:
 
 
 static func _can_spawn_3d_voice(priority: bool = false) -> bool:
-	if QualityManager.get_active_level() == QualityManager.Level.LOW:
+	if QualityManager.get_active_level() == QualityManager.Level.LOW \
+			or OS.get_name() == "iOS" or OS.has_feature("mobile"):
 		var cap := MAX_LOW_VOICES + (4 if priority else 0)
 		return _active_3d_voices < cap
 	return true
 
 
+static func _on_3d_voice_exited() -> void:
+	_active_3d_voices = maxi(_active_3d_voices - 1, 0)
+
+
 static func _track_3d_voice(player: AudioStreamPlayer3D) -> void:
 	_active_3d_voices += 1
-	player.tree_exiting.connect(func(): _active_3d_voices = maxi(_active_3d_voices - 1, 0), CONNECT_ONE_SHOT)
+	player.tree_exiting.connect(_on_3d_voice_exited, CONNECT_ONE_SHOT)
 
 
 static func boom_stream() -> AudioStreamWAV:
@@ -105,8 +115,8 @@ static func boom_stream() -> AudioStreamWAV:
 		if t < 0.06:
 			crack = randf_range(-0.7, 0.7) * (1.0 - t / 0.06)
 		var s: float = (lp2 * 2.6 + thump * 0.85 + crack) * env
-		s = clampf(s, -1.0, 1.0)
-		data.encode_s16(i * 2, int(s * 32767.0))
+		s = tanh(s * 1.15)
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 29000.0))
 	_boom_stream = AudioStreamWAV.new()
 	_boom_stream.format = AudioStreamWAV.FORMAT_16_BITS
 	_boom_stream.mix_rate = rate
@@ -147,7 +157,7 @@ static func play_boom_2d(parent: Node, world_position: Vector3, heavy: bool = fa
 	var player := AudioStreamPlayer.new()
 	player.stream = heavy_boom_stream() if heavy else boom_stream()
 	player.pitch_scale = randf_range(0.95, 1.04)
-	player.volume_db = base_db - 2.5 + atten_db
+	player.volume_db = base_db - 6.0 + atten_db
 	player.bus = &"Combat"
 	player.process_mode = Node.PROCESS_MODE_ALWAYS
 	parent.add_child(player)
@@ -1798,6 +1808,214 @@ static func prewarm() -> void:
 	drop_stream()
 	drone_impact_stream()
 	soldier_death_stream()
+	player_shotgun_stream(0)
+	player_mg_stream(0)
+	player_launcher_stream()
+	player_rifle_stream(0)
+	player_turret_stream(0)
+
+
+## High-definition 44.1 kHz studio weapon SFX for player-fired weapons (no harsh sawtooths).
+static func _make_player_weapon_2d(parent: Node, stream: AudioStreamWAV, volume_db: float, pitch: float) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if parent == null or not parent.is_inside_tree():
+		return
+	var player := AudioStreamPlayer.new()
+	player.stream = stream
+	player.pitch_scale = pitch
+	player.volume_db = volume_db
+	player.bus = &"Combat"
+	parent.add_child(player)
+	player.play()
+	player.finished.connect(player.queue_free)
+
+
+static func player_shotgun_stream(variant: int = 0) -> AudioStreamWAV:
+	var slot := clampi(variant, 0, 1)
+	if _player_shotgun_streams.has(slot):
+		return _player_shotgun_streams[slot] as AudioStreamWAV
+	var rate := 44100
+	var dur := 0.62
+	var count := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 21200 + slot * 409
+	var lp_body := 0.0
+	var lp_tail := 0.0
+	var prev_n := 0.0
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp_body = lerpf(lp_body, n, 0.14)
+		lp_tail = lerpf(lp_tail, lp_body, 0.06)
+		var hp_crack := (n - prev_n) * 0.55
+		prev_n = n
+		# Heavy 12G chest thump sweeping from 140 Hz -> 46 Hz.
+		var hz := 46.0 + 96.0 * exp(-t * 36.0)
+		phase += TAU * hz / float(rate)
+		var punch := sin(phase) * exp(-t * 14.5) * 0.95
+		# Sharp cordite transient + dense mid blast + outdoor canyon slapback.
+		var crack := (hp_crack * 0.85 + n * 0.65) * exp(-t * 48.0) * smoothstep(0.0, 0.0018, t)
+		var boom := lp_body * 1.65 * exp(-t * 10.5)
+		var echo := lp_tail * 0.62 * exp(-maxf(t - 0.14, 0.0) * 5.8) if t > 0.11 else 0.0
+		# Subtle mechanical pump/bolt clack around 210 ms.
+		var rack := 0.0
+		if t >= 0.19 and t < 0.29:
+			var dt := t - 0.19
+			rack = (sin(TAU * 920.0 * dt) * 0.22 + rng.randf_range(-0.18, 0.18)) * exp(-dt * 48.0)
+		var s := tanh((punch + crack + boom + echo + rack) * 1.35) * 0.92
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30500.0))
+	var stream := _make_stream(rate, data, false)
+	_player_shotgun_streams[slot] = stream
+	return stream
+
+
+static func player_mg_stream(variant: int = 0) -> AudioStreamWAV:
+	var slot := clampi(variant, 0, 2)
+	if _player_mg_streams.has(slot):
+		return _player_mg_streams[slot] as AudioStreamWAV
+	var rate := 44100
+	var dur := 0.28
+	var count := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 37620 + slot * 577
+	var lp := 0.0
+	var lp2 := 0.0
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.22)
+		lp2 = lerpf(lp2, lp, 0.09)
+		var hz := 68.0 + 145.0 * exp(-t * 52.0)
+		phase += TAU * hz / float(rate)
+		var thump := sin(phase) * exp(-t * 22.0) * 0.78
+		var snap := n * exp(-t * 85.0) * 0.95 * smoothstep(0.0, 0.0012, t)
+		var body := lp * 1.25 * exp(-t * 20.0)
+		var bolt := sin(TAU * 1380.0 * t) * exp(-maxf(t - 0.032, 0.0) * 85.0) * 0.16 if t >= 0.032 else 0.0
+		var tail := lp2 * 0.44 * exp(-maxf(t - 0.07, 0.0) * 9.5) if t > 0.06 else 0.0
+		var s := tanh((thump + snap + body + bolt + tail) * 1.25) * 0.88
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 29500.0))
+	var stream := _make_stream(rate, data, false)
+	_player_mg_streams[slot] = stream
+	return stream
+
+
+static func player_launcher_stream() -> AudioStreamWAV:
+	if _player_launcher_stream != null:
+		return _player_launcher_stream
+	var rate := 44100
+	var dur := 0.72
+	var count := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 40040
+	var lp := 0.0
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.10)
+		# Classic hollow 40mm tube "THOOMP" resonance + propellant whoosh.
+		var hz := 46.0 + 78.0 * exp(-t * 16.0)
+		phase += TAU * hz / float(rate)
+		var thoomp := sin(phase) * exp(-t * 8.2) * 0.95
+		var tube_ring := sin(TAU * 172.0 * t) * exp(-t * 19.0) * 0.35
+		var whoosh := lp * 1.45 * smoothstep(0.0, 0.025, t) * exp(-t * 4.8)
+		var latch := sin(TAU * 620.0 * t) * exp(-t * 55.0) * 0.25 if t < 0.06 else 0.0
+		var s := tanh((thoomp + tube_ring + whoosh + latch) * 1.28) * 0.92
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
+	_player_launcher_stream = _make_stream(rate, data, false)
+	return _player_launcher_stream
+
+
+static func player_rifle_stream(variant: int = 0) -> AudioStreamWAV:
+	var slot := clampi(variant, 0, 2)
+	if _player_rifle_streams.has(slot):
+		return _player_rifle_streams[slot] as AudioStreamWAV
+	var rate := 44100
+	var dur := 0.30
+	var count := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 54574 + slot * 331
+	var lp := 0.0
+	var lp2 := 0.0
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.28)
+		lp2 = lerpf(lp2, lp, 0.10)
+		var hz := 82.0 + 165.0 * exp(-t * 58.0)
+		phase += TAU * hz / float(rate)
+		var thump := sin(phase) * exp(-t * 25.0) * 0.72
+		var crack := n * exp(-t * 72.0) * 0.98 * smoothstep(0.0, 0.001, t)
+		var body := lp * 1.35 * exp(-t * 24.0)
+		var tail := lp2 * 0.42 * exp(-maxf(t - 0.08, 0.0) * 8.5) if t > 0.07 else 0.0
+		var s := tanh((thump + crack + body + tail) * 1.25) * 0.88
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 29500.0))
+	var stream := _make_stream(rate, data, false)
+	_player_rifle_streams[slot] = stream
+	return stream
+
+
+static func player_turret_stream(variant: int = 0) -> AudioStreamWAV:
+	var slot := clampi(variant, 0, 1)
+	if _player_turret_streams.has(slot):
+		return _player_turret_streams[slot] as AudioStreamWAV
+	var rate := 44100
+	var dur := 0.34
+	var count := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 23230 + slot * 419
+	var lp := 0.0
+	var lp2 := 0.0
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.16)
+		lp2 = lerpf(lp2, lp, 0.07)
+		var hz := 52.0 + 125.0 * exp(-t * 42.0)
+		phase += TAU * hz / float(rate)
+		var thump := sin(phase) * exp(-t * 18.0) * 0.92
+		var bark := (n * 0.7 + lp * 1.35) * exp(-t * 22.0)
+		var tail := lp2 * 0.55 * exp(-maxf(t - 0.08, 0.0) * 7.5) if t > 0.07 else 0.0
+		var s := tanh((thump + bark + tail) * 1.30) * 0.90
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
+	var stream := _make_stream(rate, data, false)
+	_player_turret_streams[slot] = stream
+	return stream
+
+
+static func play_player_shotgun(parent: Node, volume_db: float = -3.0) -> void:
+	_make_player_weapon_2d(parent, player_shotgun_stream(randi() % 2), volume_db, randf_range(0.95, 1.05))
+
+
+static func play_player_mg(parent: Node, volume_db: float = -6.5) -> void:
+	_make_player_weapon_2d(parent, player_mg_stream(randi() % 3), volume_db, randf_range(0.96, 1.04))
+
+
+static func play_player_launcher(parent: Node, volume_db: float = -2.5) -> void:
+	_make_player_weapon_2d(parent, player_launcher_stream(), volume_db, randf_range(0.96, 1.04))
+
+
+static func play_player_rifle(parent: Node, volume_db: float = -6.5) -> void:
+	_make_player_weapon_2d(parent, player_rifle_stream(randi() % 3), volume_db, randf_range(0.96, 1.04))
+
+
+static func play_player_turret(parent: Node, volume_db: float = -4.5) -> void:
+	_make_player_weapon_2d(parent, player_turret_stream(randi() % 2), volume_db, randf_range(0.95, 1.05))
 
 
 static func clear_caches() -> void:
@@ -1849,4 +2067,9 @@ static func clear_caches() -> void:
 	_thunder_stream = null
 	_alert_streams.clear()
 	_ew_crackle_stream = null
+	_player_shotgun_streams.clear()
+	_player_mg_streams.clear()
+	_player_launcher_stream = null
+	_player_rifle_streams.clear()
+	_player_turret_streams.clear()
 	_active_3d_voices = 0

@@ -1,6 +1,8 @@
 class_name FpsWeaponRig
 extends Node3D
 
+const WeaponFxScript = preload("res://combat/weapon_fx.gd")
+
 const WEAPON_PATHS: Array[String] = [
 	"res://Assets/weapons/fps/fps_shotgun.glb",
 	"res://Assets/weapons/fps/fps_rifle.glb",
@@ -12,6 +14,7 @@ const FOV_HIP: float = 78.0
 const FOV_ADS: float = 54.0
 
 var _cache: Dictionary = {}
+var _fx_cache: Dictionary = {}
 var _slot: int = -1
 var _weapon: Node3D = null
 var _recoil_pos: float = 0.0
@@ -22,6 +25,8 @@ var _reload_t: float = 0.0
 var _sway: Vector2 = Vector2.ZERO
 var _bob_phase: float = 0.0
 var _bob_amount: float = 0.0
+var _heat_levels: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _flash_timer: float = 0.0
 
 
 func _exit_tree() -> void:
@@ -30,6 +35,7 @@ func _exit_tree() -> void:
 		if node != null and is_instance_valid(node) and node.get_parent() == null:
 			node.free()
 	_cache.clear()
+	_fx_cache.clear()
 
 
 func select_slot(slot: int) -> void:
@@ -40,6 +46,7 @@ func select_slot(slot: int) -> void:
 		remove_child(_weapon)
 	_slot = s
 	_weapon = null
+	_flash_timer = 0.0
 
 	if _cache.has(s) and is_instance_valid(_cache[s]):
 		_weapon = _cache[s] as Node3D
@@ -57,6 +64,7 @@ func select_slot(slot: int) -> void:
 		add_child(_weapon)
 		_weapon.position = Vector3.ZERO
 		_weapon.rotation = Vector3.ZERO
+		_ensure_slot_fx(s, _weapon)
 	_recoil_pos = 0.0
 	_recoil_vel = 0.0
 	_recoil_pitch = 0.0
@@ -64,9 +72,53 @@ func select_slot(slot: int) -> void:
 	_reload_t = 0.0
 
 
+func _ensure_slot_fx(slot: int, weapon_node: Node3D) -> void:
+	if _fx_cache.has(slot):
+		return
+	var muzzle := WeaponFxScript.find_muzzle_node(weapon_node)
+	if muzzle == null:
+		muzzle = Node3D.new()
+		muzzle.name = "MuzzlePoint"
+		weapon_node.add_child(muzzle)
+		muzzle.position = Vector3(0.0, -0.02, -0.75)
+	var heat_mats: Array[ShaderMaterial] = WeaponFxScript.attach_barrel_heat(weapon_node, muzzle)
+	var fscale := 1.25 if slot == 3 else (1.15 if slot == 0 or slot == 2 else 0.85)
+	var rig := WeaponFxScript.build_muzzle_rig(muzzle, fscale)
+	_fx_cache[slot] = {"heat_mats": heat_mats, "rig": rig, "muzzle": muzzle}
+
+
 func add_recoil(kick_back: float, pitch_kick: float) -> void:
-	_recoil_vel += kick_back * 12.0
-	_recoil_pitch_vel += pitch_kick * 12.0
+	_recoil_vel += kick_back * 14.0
+	_recoil_pitch_vel += pitch_kick * 14.0
+
+
+func notify_fired(slot: int, heat_override: float = -1.0) -> void:
+	var s := clampi(slot, 0, 3)
+	if heat_override >= 0.0:
+		_heat_levels[s] = clampf(heat_override, 0.0, 1.0)
+	else:
+		var inc := 0.24 if s == 0 else (0.38 if s == 2 else (0.065 if s == 1 else 0.04))
+		_heat_levels[s] = clampf(_heat_levels[s] + inc, 0.0, 1.0)
+	_flash_timer = 0.052 if (s == 0 or s == 2) else 0.036
+	var fx: Variant = _fx_cache.get(s, null)
+	if fx is Dictionary:
+		var d := fx as Dictionary
+		WeaponFxScript.set_heat(d.get("heat_mats", []), _heat_levels[s])
+		var rig := d.get("rig", {}) as Dictionary
+		var fscale := 1.25 if s == 3 else (1.15 if s == 0 or s == 2 else 0.85)
+		WeaponFxScript.trigger_muzzle_fx(rig, fscale, s != 1)
+		var heat_smoke := rig.get("heat_smoke", null) as GPUParticles3D
+		WeaponFxScript.update_heat_smoke(heat_smoke, _heat_levels[s])
+		if s == 0 or s == 1 or s == 3:
+			var muzzle := d.get("muzzle", null) as Node3D
+			var scene := get_tree().current_scene if is_inside_tree() else null
+			if muzzle != null and scene != null:
+				var breech := muzzle.global_position + muzzle.global_transform.basis.z * 0.42 + muzzle.global_transform.basis.x * 0.05
+				WeaponFxScript.spawn_shell_casing(scene, breech, muzzle.global_transform.basis, s == 0)
+
+
+func get_slot_heat(slot: int) -> float:
+	return _heat_levels[clampi(slot, 0, 3)]
 
 
 func set_reload_progress(t: float) -> void:
@@ -77,8 +129,26 @@ func update_rig(delta: float, look_delta: Vector2, move_speed: float, ads: bool,
 	if _weapon == null:
 		return
 
+	# Cool all barrels gradually and drive active slot heat/smoke.
+	for i in range(4):
+		if _heat_levels[i] > 0.0:
+			var cool := 0.11 if i == 0 else (0.14 if i == 1 else 0.12)
+			_heat_levels[i] = maxf(_heat_levels[i] - cool * delta, 0.0)
+			var fxi: Variant = _fx_cache.get(i, null)
+			if fxi is Dictionary:
+				var di := fxi as Dictionary
+				WeaponFxScript.set_heat(di.get("heat_mats", []), _heat_levels[i])
+				var rigi := di.get("rig", {}) as Dictionary
+				WeaponFxScript.update_heat_smoke(rigi.get("heat_smoke", null) as GPUParticles3D, _heat_levels[i])
+
+	if _flash_timer > 0.0:
+		_flash_timer = maxf(_flash_timer - delta, 0.0)
+		var fx_cur: Variant = _fx_cache.get(_slot, null)
+		if fx_cur is Dictionary:
+			WeaponFxScript.decay_muzzle_fx((fx_cur as Dictionary).get("rig", {}) as Dictionary, _flash_timer)
+
 	# Spring-damped recoil recovery.
-	var k: float = 90.0
+	var k: float = 95.0
 	var c: float = 14.0
 	_recoil_vel += (-k * _recoil_pos - c * _recoil_vel) * delta
 	_recoil_pos += _recoil_vel * delta

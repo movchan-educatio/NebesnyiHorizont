@@ -12,19 +12,19 @@ const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.g
 const HudEditorToolbarScript := preload("res://scripts/util/hud_editor_toolbar.gd")
 
 const MOUSE_ID: int = -100
-const PAD_RADIUS: float = 72.0
-const KNOB_RADIUS: float = 28.0
-const FIRE_RADIUS: float = 50.0
-const ADS_RADIUS: float = 36.0
-const RELOAD_SIZE := Vector2(104.0, 38.0)
-const MENU_SIZE := Vector2(92.0, 36.0)
-const HUD_BTN_SIZE := Vector2(68.0, 36.0)
-const JUMP_SIZE := Vector2(92.0, 32.0)
-const VEHICLE_SIZE := Vector2(156.0, 38.0)
-const STATS_SIZE := Vector2(228.0, 92.0)
-const AMMO_SIZE := Vector2(150.0, 46.0)
-const PILL_H: float = 34.0
-const PILL_GAP: float = 6.0
+const PAD_RADIUS: float = 90.0
+const KNOB_RADIUS: float = 35.0
+const FIRE_RADIUS: float = 52.0
+const ADS_RADIUS: float = 38.0
+const RELOAD_SIZE := Vector2(72.0, 72.0)
+const MENU_SIZE := Vector2(54.0, 42.0)
+const HUD_BTN_SIZE := Vector2(54.0, 42.0)
+const JUMP_SIZE := Vector2(68.0, 68.0)
+const VEHICLE_SIZE := Vector2(168.0, 42.0)
+const STATS_SIZE := Vector2(236.0, 92.0)
+const AMMO_SIZE := Vector2(164.0, 50.0)
+const PILL_H: float = 48.0
+const PILL_GAP: float = 7.0
 const HIT_FLASH_TIME: float = 0.22
 const BASE_MARGIN: float = 16.0
 const TOTAL_WAVES_DEFAULT: int = 5
@@ -35,8 +35,12 @@ const TARGET_GROUPS: Array[String] = [
 const BOX_CLEAR := Color(0.94, 0.36, 0.37, 0.95)
 const BOX_COVER := Color(0.94, 0.36, 0.37, 0.45)
 const BOX_FRIENDLY := Color(0.32, 0.92, 0.46, 0.95)
-const BUTTON_BG := Color(0.067, 0.067, 0.071, 0.78)
-const BUTTON_BG_PRESSED := Color(0.30, 0.10, 0.10, 0.85)
+const BUTTON_BG := Color(0.055, 0.062, 0.072, 0.58)
+const BUTTON_BG_PRESSED := Color(0.75, 0.24, 0.12, 0.72)
+const RING_IDLE := Color(0.92, 0.95, 0.98, 0.34)
+const RING_ACTIVE := Color(1.0, 0.78, 0.24, 0.95)
+const ICON_IDLE := Color(0.95, 0.97, 0.99, 0.92)
+const ICON_ACTIVE := Color(1.0, 0.84, 0.30, 0.98)
 
 var player: Node = null
 var level: Node = null
@@ -416,7 +420,7 @@ func _reload_rect(vp: Vector2) -> Rect2:
 	var fr := _fire_radius()
 	var s := HudLayoutManagerScript.get_effective_scale("fps_reload")
 	var sz := RELOAD_SIZE * s
-	var def_c := Vector2(f.x, f.y - fr - sz.y * 0.5 - 14.0)
+	var def_c := Vector2(f.x - fr * 0.28, f.y - fr - sz.y * 0.5 - 16.0)
 	return _elem_rect("fps_reload", RELOAD_SIZE, def_c, vp)
 
 
@@ -432,7 +436,7 @@ func _hud_btn_rect(vp: Vector2) -> Rect2:
 	var mr := _menu_rect(vp)
 	var s := HudLayoutManagerScript.get_effective_scale("fps_hud_btn")
 	var sz := HUD_BTN_SIZE * s
-	var def_c := Vector2(mr.position.x - 8.0 - sz.x * 0.5, mr.get_center().y)
+	var def_c := Vector2(mr.position.x - 10.0 - sz.x * 0.5, mr.get_center().y)
 	return _elem_rect("fps_hud_btn", HUD_BTN_SIZE, def_c, vp)
 
 
@@ -458,7 +462,7 @@ func _jump_rect(vp: Vector2) -> Rect2:
 	var ar := _ads_radius()
 	var s := HudLayoutManagerScript.get_effective_scale("fps_jump")
 	var sz := JUMP_SIZE * s
-	var def_c := Vector2(a.x, a.y - ar - sz.y * 0.5 - 12.0)
+	var def_c := Vector2(a.x - ar * 0.25, a.y - ar - sz.y * 0.5 - 14.0)
 	return _elem_rect("fps_jump", JUMP_SIZE, def_c, vp)
 
 
@@ -470,8 +474,8 @@ func _weapon_labels() -> Array[String]:
 
 func _pill_base_width(vp: Vector2) -> float:
 	var m := _insets(vp)
-	var avail: float = vp.x - m.x - m.z - 2.0 * (PAD_RADIUS * 2.0 + 60.0)
-	return clampf((avail - PILL_GAP * 3.0) / 4.0, 70.0, 118.0)
+	var avail: float = vp.x - m.x - m.z - 2.0 * (PAD_RADIUS * 2.0 + 54.0)
+	return clampf((avail - PILL_GAP * 3.0) / 4.0, 76.0, 124.0)
 
 
 func _weapon_bar_rect(vp: Vector2) -> Rect2:
@@ -1056,126 +1060,330 @@ func _draw_stats(vp: Vector2) -> void:
 		("SCORE %d" if en else "РАХУНОК %d") % _score,
 		int(roundf(12.0 * st_s)), _col_a(VoltTheme.STONE_DIM, st_op))
 
-	# Top-right MENU button ("fps_menu")
+	# Top-right MENU button ("fps_menu") - crisp pause/menu icon badge
 	var mr := _menu_rect(vp)
 	var m_s := HudLayoutManagerScript.get_effective_scale("fps_menu")
 	var m_op := HudLayoutManagerScript.get_effective_opacity("fps_menu")
 	var mp := _flash_menu > 0.0
 	_round_rect(mr, _col_a(BUTTON_BG_PRESSED if mp else BUTTON_BG, m_op),
-		_col_a(VoltTheme.DANGER if mp else VoltTheme.YELLOW_BORDER, m_op), 18.0 * m_s)
-	_centered_text(VoltTheme.font_display(), mr.get_center(), "MENU" if en else "МЕНЮ",
-		int(roundf(12.0 * m_s)), _col_a(VoltTheme.TEXT, m_op))
+		_col_a(VoltTheme.DANGER if mp else RING_IDLE, m_op), 10.0 * m_s, 1.5)
+	_draw_menu_icon(mr.get_center(), 13.0 * m_s, _col_a(ICON_IDLE, m_op))
 
-	# Top-right HUD quick-edit button ("fps_hud_btn")
+	# Top-right HUD quick-edit button ("fps_hud_btn") - sliders layout icon badge
 	var hr := _hud_btn_rect(vp)
 	var h_s := HudLayoutManagerScript.get_effective_scale("fps_hud_btn")
 	var h_op := HudLayoutManagerScript.get_effective_opacity("fps_hud_btn")
-	_round_rect(hr, _col_a(BUTTON_BG, h_op), _col_a(VoltTheme.YELLOW if _editing else VoltTheme.BORDER_STRONG, h_op), 16.0 * h_s, 1.5)
-	_centered_text(VoltTheme.font_mono(), hr.get_center(), "HUD",
-		int(roundf(12.0 * h_s)), _col_a(VoltTheme.YELLOW if _editing else VoltTheme.STONE, h_op))
+	_round_rect(hr, _col_a(BUTTON_BG, h_op), _col_a(RING_ACTIVE if _editing else RING_IDLE, h_op), 10.0 * h_s, 1.5)
+	_draw_hud_edit_icon(hr.get_center(), 13.0 * h_s, _col_a(ICON_ACTIVE if _editing else ICON_IDLE, h_op))
 
 	# Top-right ammo / heat / vehicle armor panel ("fps_ammo")
 	var ammo_rect := _ammo_rect(vp)
 	var a_s := HudLayoutManagerScript.get_effective_scale("fps_ammo")
 	var a_op := HudLayoutManagerScript.get_effective_opacity("fps_ammo")
-	_round_rect(ammo_rect, _col_a(VoltTheme.SURFACE, a_op), _col_a(VoltTheme.BORDER, a_op), 12.0 * a_s, 1.0)
+	_round_rect(ammo_rect, _col_a(BUTTON_BG, a_op), _col_a(RING_IDLE, a_op), 10.0 * a_s, 1.4)
 	if _in_vehicle():
 		var veh := player.get("active_vehicle") as Node
 		var vhp := int(round(float(veh.get("health")))) if veh != null and is_instance_valid(veh) else 0
-		_text(VoltTheme.font_ui_bold(), ammo_rect.position + Vector2(10.0, 16.0) * a_s,
+		_text(VoltTheme.font_ui_bold(), ammo_rect.position + Vector2(10.0, 17.0) * a_s,
 				"14.5MM RWS" if en else "ТИГР · 14.5ММ", int(roundf(11.0 * a_s)), _col_a(VoltTheme.YELLOW, a_op))
-		_text(VoltTheme.font_mono(), ammo_rect.position + Vector2(10.0, 38.0) * a_s,
+		_text(VoltTheme.font_mono(), ammo_rect.position + Vector2(10.0, 40.0) * a_s,
 				("ARMOR %d" if en else "БРОНЯ %d") % vhp, int(roundf(15.0 * a_s)), _col_a(VoltTheme.GOOD, a_op))
 	else:
 		var slot := _slot if _preview_mode else int(player.get("current_slot"))
 		var names: Array[String] = _weapon_labels()
 		var wname: String = names[clampi(slot, 0, 3)].substr(2)
-		_text(VoltTheme.font_ui_bold(), ammo_rect.position + Vector2(10.0, 16.0) * a_s,
-			wname, int(roundf(11.0 * a_s)), _col_a(VoltTheme.STONE_DIM, a_op))
+		_text(VoltTheme.font_ui_bold(), ammo_rect.position + Vector2(12.0, 17.0) * a_s,
+			wname, int(roundf(11.0 * a_s)), _col_a(VoltTheme.STONE, a_op))
 		if slot == 3:
-			var hb := Rect2(ammo_rect.position + Vector2(10.0, 26.0) * a_s, Vector2(130.0, 8.0) * a_s)
+			var hb := Rect2(ammo_rect.position + Vector2(12.0, 26.0) * a_s, Vector2(140.0, 8.0) * a_s)
 			_round_rect(hb, Color(1, 1, 1, 0.10 * a_op), Color(0, 0, 0, 0), 4.0 * a_s, 0.0)
 			var hc: Color = _col_a(VoltTheme.DANGER if _heat > 0.75 else VoltTheme.YELLOW, a_op)
 			if _heat > 0.0:
 				_round_rect(Rect2(hb.position, Vector2(maxf(8.0 * a_s, hb.size.x * clampf(_heat, 0.0, 1.0)), hb.size.y)), hc, Color(0, 0, 0, 0), 4.0 * a_s, 0.0)
-			_text(VoltTheme.font_mono(), ammo_rect.position + Vector2(10.0, 43.0) * a_s,
-				("HEAT %d%%  %d" if en else "ТЕМП. %d%%  %d") % [int(_heat * 100.0), _mag],
+			_text(VoltTheme.font_mono(), ammo_rect.position + Vector2(12.0, 45.0) * a_s,
+				("HEAT %d%% · %d" if en else "НАГРІВ %d%% · %d") % [int(_heat * 100.0), _mag],
 				int(roundf(11.0 * a_s)), _col_a(VoltTheme.TEXT, a_op))
 		else:
-			_text(VoltTheme.font_mono(), ammo_rect.position + Vector2(10.0, 38.0) * a_s,
-				"%d / %d" % [_mag, _reserve], int(roundf(18.0 * a_s)),
+			_text(VoltTheme.font_mono(), ammo_rect.position + Vector2(12.0, 41.0) * a_s,
+				"%d / %d" % [_mag, _reserve], int(roundf(19.0 * a_s)),
 				_col_a(VoltTheme.DANGER if _mag == 0 else VoltTheme.TEXT, a_op))
+
+
+func _draw_tactical_disc(center: Vector2, radius: float, active: bool, alpha_mult: float, accent: Color = RING_ACTIVE) -> void:
+	_overlay.draw_circle(center, radius + 2.5, Color(0.0, 0.0, 0.0, 0.24 * alpha_mult))
+	var bg := _col_a(BUTTON_BG_PRESSED if active else BUTTON_BG, alpha_mult)
+	var rim := _col_a(accent if active else RING_IDLE, alpha_mult)
+	_overlay.draw_circle(center, radius, bg)
+	_overlay.draw_arc(center, radius - 1.0, 0.0, TAU, 48, rim, 2.4 if active else 1.6, true)
+
+
+func _draw_bullet_icon(center: Vector2, r: float, col: Color) -> void:
+	# Diagonal tactical rifle cartridge (top-left tip -> bottom-right rim).
+	var dir := Vector2(-0.7071, -0.7071)
+	var perp := Vector2(0.7071, -0.7071)
+	var pts := PackedVector2Array([
+		center + dir * (r * 1.08),
+		center + dir * (r * 0.52) + perp * (r * 0.22),
+		center + dir * (r * 0.24) + perp * (r * 0.24),
+		center - dir * (r * 0.72) + perp * (r * 0.30),
+		center - dir * (r * 0.88) + perp * (r * 0.34),
+		center - dir * (r * 0.96) + perp * (r * 0.28),
+		center - dir * (r * 0.96) - perp * (r * 0.28),
+		center - dir * (r * 0.88) - perp * (r * 0.34),
+		center - dir * (r * 0.72) - perp * (r * 0.30),
+		center + dir * (r * 0.24) - perp * (r * 0.24),
+		center + dir * (r * 0.52) - perp * (r * 0.22),
+	])
+	_overlay.draw_colored_polygon(pts, col)
+	# Subtle extractor groove line.
+	_overlay.draw_line(
+		center - dir * (r * 0.64) - perp * (r * 0.29),
+		center - dir * (r * 0.64) + perp * (r * 0.29),
+		Color(0.05, 0.06, 0.07, col.a * 0.85), maxf(1.8, r * 0.10), true)
+
+
+func _draw_scope_icon(center: Vector2, r: float, col: Color) -> void:
+	var outer := r * 0.95
+	var inner := r * 0.52
+	_overlay.draw_arc(center, outer, 0.0, TAU, 36, col, maxf(1.8, r * 0.12), true)
+	_overlay.draw_arc(center, inner, 0.0, TAU, 28, col, maxf(1.4, r * 0.08), true)
+	var gap := r * 0.22
+	var tip := r * 1.16
+	var w := maxf(1.8, r * 0.11)
+	_overlay.draw_line(center + Vector2(-tip, 0), center + Vector2(-gap, 0), col, w, true)
+	_overlay.draw_line(center + Vector2(gap, 0), center + Vector2(tip, 0), col, w, true)
+	_overlay.draw_line(center + Vector2(0, -tip), center + Vector2(0, -gap), col, w, true)
+	_overlay.draw_line(center + Vector2(0, gap), center + Vector2(0, tip), col, w, true)
+	_overlay.draw_circle(center, maxf(2.0, r * 0.10), col)
+
+
+func _draw_reload_icon(center: Vector2, r: float, col: Color) -> void:
+	var arc_r := r * 0.78
+	var w := maxf(2.0, r * 0.14)
+	_overlay.draw_arc(center, arc_r, -2.55, -0.35, 22, col, w, true)
+	_overlay.draw_arc(center, arc_r, 0.58, 2.78, 22, col, w, true)
+	# Upper-right arrowhead
+	var p1 := center + Vector2.from_angle(-0.32) * arc_r
+	_overlay.draw_colored_polygon(PackedVector2Array([
+		p1 + Vector2(r * 0.12, r * 0.18),
+		p1 - Vector2(r * 0.24, r * 0.10),
+		p1 + Vector2(r * 0.18, -r * 0.22),
+	]), col)
+	# Lower-left arrowhead
+	var p2 := center + Vector2.from_angle(2.82) * arc_r
+	_overlay.draw_colored_polygon(PackedVector2Array([
+		p2 - Vector2(r * 0.12, r * 0.18),
+		p2 + Vector2(r * 0.24, r * 0.10),
+		p2 - Vector2(r * 0.18, -r * 0.22),
+	]), col)
+	# Small vertical cartridge inside loop
+	var bh := r * 0.48
+	var bw := r * 0.16
+	_overlay.draw_colored_polygon(PackedVector2Array([
+		center + Vector2(0.0, -bh),
+		center + Vector2(bw, -bh * 0.35),
+		center + Vector2(bw, bh * 0.75),
+		center + Vector2(-bw, bh * 0.75),
+		center + Vector2(-bw, -bh * 0.35),
+	]), col)
+
+
+func _draw_jump_icon(center: Vector2, r: float, col: Color) -> void:
+	var w := maxf(2.0, r * 0.16)
+	# Head
+	_overlay.draw_circle(center + Vector2(r * 0.08, -r * 0.58), r * 0.19, col)
+	# Torso + raised vaulting limbs
+	var hip := center + Vector2(-r * 0.05, r * 0.04)
+	var chest := center + Vector2(r * 0.06, -r * 0.34)
+	_overlay.draw_line(chest, hip, col, w * 1.25, true)
+	# Leading knee up + trailing leg kicking back
+	_overlay.draw_line(hip, center + Vector2(r * 0.44, r * 0.06), col, w, true)
+	_overlay.draw_line(center + Vector2(r * 0.44, r * 0.06), center + Vector2(r * 0.36, r * 0.54), col, w, true)
+	_overlay.draw_line(hip, center + Vector2(-r * 0.38, r * 0.36), col, w, true)
+	_overlay.draw_line(center + Vector2(-r * 0.38, r * 0.36), center + Vector2(-r * 0.62, r * 0.62), col, w, true)
+	# Arms forward/up
+	_overlay.draw_line(chest, center + Vector2(r * 0.52, -r * 0.52), col, w * 0.9, true)
+	_overlay.draw_line(chest, center + Vector2(-r * 0.42, -r * 0.12), col, w * 0.9, true)
+	# Ground vault line cue
+	_overlay.draw_line(center + Vector2(-r * 0.72, r * 0.76), center + Vector2(r * 0.68, r * 0.76), Color(col.r, col.g, col.b, col.a * 0.45), maxf(1.5, w * 0.6), true)
+
+
+func _draw_sprint_icon(center: Vector2, r: float, col: Color) -> void:
+	var w := maxf(1.6, r * 0.18)
+	_overlay.draw_circle(center + Vector2(r * 0.25, -r * 0.60), r * 0.20, col)
+	var chest := center + Vector2(r * 0.14, -r * 0.32)
+	var hip := center + Vector2(-r * 0.08, r * 0.08)
+	_overlay.draw_line(chest, hip, col, w * 1.15, true)
+	_overlay.draw_line(hip, center + Vector2(r * 0.45, r * 0.20), col, w, true)
+	_overlay.draw_line(center + Vector2(r * 0.45, r * 0.20), center + Vector2(r * 0.26, r * 0.65), col, w, true)
+	_overlay.draw_line(hip, center + Vector2(-r * 0.48, r * 0.46), col, w, true)
+	_overlay.draw_line(chest, center + Vector2(r * 0.56, -r * 0.18), col, w * 0.85, true)
+	_overlay.draw_line(chest, center + Vector2(-r * 0.36, -r * 0.28), col, w * 0.85, true)
+
+
+func _draw_steering_wheel_icon(center: Vector2, r: float, col: Color) -> void:
+	_overlay.draw_arc(center, r * 0.88, 0.0, TAU, 28, col, maxf(1.8, r * 0.18), true)
+	_overlay.draw_circle(center, r * 0.20, col)
+	_overlay.draw_line(center + Vector2(-r * 0.78, 0.0), center + Vector2(r * 0.78, 0.0), col, maxf(1.6, r * 0.16), true)
+	_overlay.draw_line(center, center + Vector2(0.0, r * 0.82), col, maxf(1.6, r * 0.16), true)
+
+
+func _draw_menu_icon(center: Vector2, r: float, col: Color) -> void:
+	var hw := r * 0.78
+	var h := r * 0.50
+	var w := maxf(2.0, r * 0.16)
+	_overlay.draw_line(center + Vector2(-hw, -h), center + Vector2(hw, -h), col, w, true)
+	_overlay.draw_line(center + Vector2(-hw, 0.0), center + Vector2(hw, 0.0), col, w, true)
+	_overlay.draw_line(center + Vector2(-hw, h), center + Vector2(hw, h), col, w, true)
+
+
+func _draw_hud_edit_icon(center: Vector2, r: float, col: Color) -> void:
+	var hw := r * 0.78
+	var h := r * 0.52
+	var w := maxf(1.6, r * 0.13)
+	for row_idx in 3:
+		var y := (-1.0 + float(row_idx)) * h
+		var kx := -hw * 0.35 if row_idx == 1 else hw * 0.30
+		_overlay.draw_line(center + Vector2(-hw, y), center + Vector2(hw, y), col, w, true)
+		_overlay.draw_circle(center + Vector2(kx, y), r * 0.19, col)
+
+
+func _draw_weapon_silhouette(rect: Rect2, slot_idx: int, col: Color) -> void:
+	var c := Vector2(rect.position.x + rect.size.x * 0.52, rect.position.y + rect.size.y * 0.44)
+	var hw := minf(rect.size.x * 0.34, 34.0)
+	var hh := minf(rect.size.y * 0.22, 11.0)
+	match slot_idx:
+		0: # 12G Tactical Shotgun
+			_overlay.draw_line(c + Vector2(-hw * 0.95, hh * 0.2), c + Vector2(hw * 0.95, -hh * 0.25), col, maxf(2.2, hh * 0.28), true)
+			_overlay.draw_rect(Rect2(c + Vector2(-hw * 0.35, -hh * 0.25), Vector2(hw * 0.82, hh * 0.48)), col, true)
+			_overlay.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-hw * 0.35, -hh * 0.18),
+				c + Vector2(-hw * 0.95, hh * 0.10),
+				c + Vector2(-hw * 0.95, hh * 0.62),
+				c + Vector2(-hw * 0.32, hh * 0.26),
+			]), col)
+		1: # Assault Rifle
+			_overlay.draw_line(c + Vector2(-hw * 0.95, 0.0), c + Vector2(hw * 0.96, -hh * 0.10), col, maxf(2.0, hh * 0.25), true)
+			_overlay.draw_rect(Rect2(c + Vector2(-hw * 0.40, -hh * 0.28), Vector2(hw * 0.88, hh * 0.44)), col, true)
+			# Curved magazine
+			_overlay.draw_line(c + Vector2(hw * 0.10, hh * 0.15), c + Vector2(hw * 0.24, hh * 0.85), col, maxf(2.4, hh * 0.32), true)
+			# Optic
+			_overlay.draw_rect(Rect2(c + Vector2(-hw * 0.10, -hh * 0.58), Vector2(hw * 0.30, hh * 0.28)), col, true)
+		2: # MANPADS Launcher tube
+			_overlay.draw_rect(Rect2(c + Vector2(-hw * 0.92, -hh * 0.36), Vector2(hw * 1.84, hh * 0.60)), col, true)
+			_overlay.draw_rect(Rect2(c + Vector2(hw * 0.08, hh * 0.20), Vector2(hw * 0.34, hh * 0.56)), col, true)
+		_: # ZU-23 Twin Autocannon
+			_overlay.draw_line(c + Vector2(-hw * 0.50, -hh * 0.32), c + Vector2(hw * 0.95, -hh * 0.32), col, maxf(1.8, hh * 0.22), true)
+			_overlay.draw_line(c + Vector2(-hw * 0.50, hh * 0.12), c + Vector2(hw * 0.95, hh * 0.12), col, maxf(1.8, hh * 0.22), true)
+			_overlay.draw_rect(Rect2(c + Vector2(-hw * 0.85, -hh * 0.42), Vector2(hw * 0.68, hh * 0.78)), col, true)
 
 
 func _draw_controls(vp: Vector2) -> void:
 	var en := MenuUI.is_english()
-	# Movement pad ("fps_move_pad")
+	# Movement pad ("fps_move_pad") with Arena-Breakout style sprint lock track
 	var home := _pad_home(vp)
 	var pc: Vector2 = _pad_center if _pad_id != -1 else home
 	var pr := _pad_radius()
 	var kr := _knob_radius()
 	var pad_op := HudLayoutManagerScript.get_effective_opacity("fps_move_pad")
-	_overlay.draw_circle(pc, pr, Color(BUTTON_BG, 0.55 * pad_op))
-	_overlay.draw_arc(pc, pr, 0.0, TAU, 56, _col_a(VoltTheme.BORDER_STRONG, pad_op), 2.0, true)
-	var knob := pc + _pad_vec * (pr - kr * 0.4)
-	_overlay.draw_circle(knob, kr, Color(0.12, 0.12, 0.13, 0.92 * pad_op))
-	_overlay.draw_arc(knob, kr, 0.0, TAU, 32, _col_a(VoltTheme.YELLOW if _pad_id != -1 else VoltTheme.YELLOW_BORDER, pad_op), 2.5, true)
+	var pad_active := _pad_id != -1
+	var sprinting := pad_active and _pad_vec.y < -0.78
+	_overlay.draw_circle(pc, pr, Color(0.05, 0.055, 0.065, 0.40 * pad_op))
+	_overlay.draw_arc(pc, pr, 0.0, TAU, 56, _col_a(RING_ACTIVE if sprinting else RING_IDLE, pad_op), 1.8, true)
+	# Subtle 4-way crosshair ticks
+	for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+		_overlay.draw_line(pc + dir * (pr - 7.0), pc + dir * pr, _col_a(RING_IDLE, pad_op), 1.6, true)
+	# Sprint lock guide track above joystick
+	var sprint_pt := pc + Vector2(0.0, -pr * 1.18)
+	var sprint_r := clampf(pr * 0.19, 14.0, 24.0)
+	_overlay.draw_line(pc + Vector2(0.0, -pr), sprint_pt + Vector2(0.0, sprint_r),
+			_col_a(RING_ACTIVE if sprinting else RING_IDLE, pad_op * 0.7), 1.5, true)
+	_overlay.draw_circle(sprint_pt, sprint_r, _col_a(BUTTON_BG_PRESSED if sprinting else BUTTON_BG, pad_op))
+	_overlay.draw_arc(sprint_pt, sprint_r, 0.0, TAU, 24, _col_a(RING_ACTIVE if sprinting else RING_IDLE, pad_op), 1.6, true)
+	_draw_sprint_icon(sprint_pt, sprint_r * 0.65, _col_a(ICON_ACTIVE if sprinting else ICON_IDLE, pad_op))
+	var knob := pc + _pad_vec * (pr - kr * 0.42)
+	_overlay.draw_circle(knob, kr, Color(0.75, 0.78, 0.82, 0.36 * pad_op))
+	_overlay.draw_arc(knob, kr, 0.0, TAU, 32, _col_a(RING_ACTIVE if pad_active else ICON_IDLE, pad_op * 0.85), 2.0, true)
 
-	# Fire button ("fps_fire")
-	var f_s := HudLayoutManagerScript.get_effective_scale("fps_fire")
+	# Fire button ("fps_fire") - iconic diagonal bullet silhouette
+	var f_c := _fire_center(vp)
+	var f_r := _fire_radius()
 	var f_op := HudLayoutManagerScript.get_effective_opacity("fps_fire")
-	_circle_button(_fire_center(vp), _fire_radius(), "FIRE" if en else "ВОГОНЬ",
-		int(roundf(13.0 * f_s)), VoltTheme.DANGER if _fire_id != -1 else VoltTheme.YELLOW, _fire_id != -1, f_op)
+	var f_on := _fire_id != -1
+	_draw_tactical_disc(f_c, f_r, f_on, f_op, VoltTheme.DANGER)
+	_draw_bullet_icon(f_c, f_r * 0.56, _col_a(ICON_ACTIVE if f_on else ICON_IDLE, f_op))
 
 	if not _in_vehicle() or _editing:
-		# ADS button ("fps_ads")
-		var ads_s := HudLayoutManagerScript.get_effective_scale("fps_ads")
+		# ADS button ("fps_ads") - optical crosshair scope icon
+		var ads_c := _ads_center(vp)
+		var ads_r := _ads_radius()
 		var ads_op := HudLayoutManagerScript.get_effective_opacity("fps_ads")
-		_circle_button(_ads_center(vp), _ads_radius(), "ADS" if en else "ПРИЦІЛ",
-			int(roundf(10.0 * ads_s)), VoltTheme.DANGER if _ads_id != -1 else VoltTheme.YELLOW, _ads_id != -1, ads_op)
+		var ads_on := _ads_id != -1
+		_draw_tactical_disc(ads_c, ads_r, ads_on, ads_op, RING_ACTIVE)
+		_draw_scope_icon(ads_c, ads_r * 0.54, _col_a(ICON_ACTIVE if ads_on else ICON_IDLE, ads_op))
 
-		# Reload button ("fps_reload")
+		# Reload button ("fps_reload") - circular curved arrows icon + reload progress arc
 		var rr := _reload_rect(vp)
-		var r_s := HudLayoutManagerScript.get_effective_scale("fps_reload")
+		var r_c := rr.get_center()
+		var r_rad := minf(rr.size.x, rr.size.y) * 0.5
 		var r_op := HudLayoutManagerScript.get_effective_opacity("fps_reload")
 		var rp := _flash_reload > 0.0
-		_round_rect(rr, _col_a(BUTTON_BG_PRESSED if rp else BUTTON_BG, r_op),
-			_col_a(VoltTheme.DANGER if rp else VoltTheme.YELLOW_BORDER, r_op), 19.0 * r_s)
-		_centered_text(VoltTheme.font_display(), rr.get_center(), "RELOAD" if en else "ПЕРЕЗАР.",
-			int(roundf(11.0 * r_s)), _col_a(VoltTheme.TEXT, r_op))
+		_draw_tactical_disc(r_c, r_rad, rp, r_op, RING_ACTIVE)
+		var reload_left := float(player.get("_reload_left")) if (player != null and is_instance_valid(player) and "_reload_left" in player) else 0.0
+		var reload_tot := float(player.get("_reload_total")) if (player != null and is_instance_valid(player) and "_reload_total" in player) else 1.0
+		if reload_left > 0.0 and reload_tot > 0.01:
+			var r_prog := clampf(1.0 - reload_left / reload_tot, 0.0, 1.0)
+			_overlay.draw_arc(r_c, r_rad - 2.0, -PI * 0.5, -PI * 0.5 + TAU * r_prog, 36, _col_a(RING_ACTIVE, r_op), 3.5, true)
+		_draw_reload_icon(r_c, r_rad * 0.56, _col_a(ICON_ACTIVE if rp else ICON_IDLE, r_op))
 
-		# Jump button ("fps_jump")
+		# Jump button ("fps_jump") - tactical vaulting/jumping soldier silhouette
 		var jr := _jump_rect(vp)
-		var j_s := HudLayoutManagerScript.get_effective_scale("fps_jump")
+		var j_c := jr.get_center()
+		var j_rad := minf(jr.size.x, jr.size.y) * 0.5
 		var j_op := HudLayoutManagerScript.get_effective_opacity("fps_jump")
-		_round_rect(jr, _col_a(BUTTON_BG, j_op), _col_a(VoltTheme.BORDER_STRONG, j_op), 16.0 * j_s)
-		_centered_text(VoltTheme.font_display(), jr.get_center(), "JUMP" if en else "СТРИБОК",
-			int(roundf(10.0 * j_s)), _col_a(VoltTheme.STONE, j_op))
+		_draw_tactical_disc(j_c, j_rad, false, j_op, RING_ACTIVE)
+		_draw_jump_icon(j_c, j_rad * 0.56, _col_a(ICON_IDLE, j_op))
 
-		# Weapon bar ("fps_weapons")
-		var labels := _weapon_labels()
-		var slot := _slot if _preview_mode else int(player.get("current_slot"))
+		# Weapon bar ("fps_weapons") - sleek translucent weapon silhouette cards
+		var short_names: Array = ["SHOTGUN", "AK-74", "MANPADS", "ZU-23"] if en else ["ДРОБОВИК", "АВТОМАТ", "ПЗРК", "ЗУ-23"]
+		var slot: int = _slot if _preview_mode else int(player.get("current_slot"))
 		var w_s := HudLayoutManagerScript.get_effective_scale("fps_weapons")
 		var w_op := HudLayoutManagerScript.get_effective_opacity("fps_weapons")
 		for i in 4:
 			var r := _pill_rect(vp, i)
-			var active := i == slot
-			var bg: Color = _col_a(VoltTheme.YELLOW if active else BUTTON_BG, w_op)
-			var border: Color = _col_a(VoltTheme.YELLOW if (active or (i == _flash_slot and _flash_slot_t > 0.0)) else VoltTheme.BORDER_STRONG, w_op)
-			_round_rect(r, bg, border, r.size.y * 0.5, 1.5)
-			_centered_text(VoltTheme.font_ui_bold(), r.get_center(), labels[i],
-				int(roundf(12.0 * w_s)), _col_a(VoltTheme.TEXT_DARK if active else VoltTheme.STONE, w_op))
+			var active: bool = i == slot
+			var flash_on: bool = i == _flash_slot and _flash_slot_t > 0.0
+			var bg: Color = _col_a(Color(0.14, 0.13, 0.08, 0.78) if active else BUTTON_BG, w_op)
+			var border: Color = _col_a(RING_ACTIVE if (active or flash_on) else RING_IDLE, w_op)
+			_round_rect(r, bg, border, 9.0 * w_s, 1.8 if active else 1.2)
+			if active:
+				_overlay.draw_line(
+					Vector2(r.position.x + 8.0 * w_s, r.end.y - 2.0),
+					Vector2(r.end.x - 8.0 * w_s, r.end.y - 2.0),
+					_col_a(RING_ACTIVE, w_op), 2.5, true)
+			var ico_col: Color = _col_a(ICON_ACTIVE if active else ICON_IDLE, w_op)
+			_draw_weapon_silhouette(r, i, ico_col)
+			_text(VoltTheme.font_mono(), r.position + Vector2(6.0, 12.0) * w_s, "%d" % [i + 1],
+					int(roundf(10.0 * w_s)), _col_a(RING_ACTIVE if active else VoltTheme.STONE_DIM, w_op))
+			var lbl_sz: int = int(roundf(9.5 * w_s))
+			var wtxt: String = str(short_names[i])
+			var t_w: float = VoltTheme.font_ui_bold().get_string_size(wtxt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, lbl_sz).x
+			_text(VoltTheme.font_ui_bold(), Vector2(r.get_center().x - t_w * 0.5, r.end.y - 5.0 * w_s),
+					wtxt, lbl_sz, ico_col)
 
 	if _in_vehicle() or _nearby_vehicle() != null or _editing:
 		var vr := _vehicle_rect(vp)
 		var v_s := HudLayoutManagerScript.get_effective_scale("fps_vehicle")
 		var v_op := HudLayoutManagerScript.get_effective_opacity("fps_vehicle")
 		var driving := _in_vehicle()
-		_round_rect(vr, _col_a(VoltTheme.YELLOW if not driving else BUTTON_BG, v_op),
-			_col_a(VoltTheme.YELLOW, v_op), 18.0 * v_s, 2.0)
-		var vtxt := ("EXIT [E]" if en else "ВИЙТИ [E]") if driving else ("DRIVE TIGR [E]" if en else "СІСТИ В ТИГР [E]")
-		_centered_text(VoltTheme.font_display(), vr.get_center(), vtxt,
-			int(roundf(12.0 * v_s)), _col_a(VoltTheme.TEXT if driving else VoltTheme.TEXT_DARK, v_op))
+		var bg_v := Color(0.16, 0.14, 0.06, 0.80) if not driving else BUTTON_BG
+		_round_rect(vr, _col_a(bg_v, v_op), _col_a(RING_ACTIVE, v_op), 12.0 * v_s, 1.8)
+		var ico_c := Vector2(vr.position.x + 22.0 * v_s, vr.get_center().y)
+		_draw_steering_wheel_icon(ico_c, 11.5 * v_s, _col_a(ICON_ACTIVE, v_op))
+		var vtxt := ("EXIT" if en else "ВИЙТИ") if driving else ("DRIVE TIGR" if en else "СІСТИ В ТИГР")
+		var fsize := int(roundf(12.0 * v_s))
+		var tpos := Vector2(vr.position.x + 40.0 * v_s, vr.get_center().y + VoltTheme.font_display().get_ascent(fsize) * 0.35)
+		_text(VoltTheme.font_display(), tpos, vtxt, fsize, _col_a(ICON_ACTIVE if not driving else ICON_IDLE, v_op))
 
 
 func _draw_edit_guides(vp: Vector2) -> void:

@@ -3,8 +3,8 @@
 [ext_resource type="Script" path="res://GUI/ControlsMenuRadioTransmitter.gd" id="1"]
 
 [sub_resource type="Environment" id="Environment_1"]
-ambient_light_color = Color(0.9, 0.94, 0.96, 1)
-ambient_light_energy = 1.25
+ambient_light_color = Color(0.86, 0.90, 0.94, 1)
+ambient_light_energy = 0.85
 ambient_light_sky_contribution = 0.0
 tonemap_mode = 3
 
@@ -20,5 +20,5 @@ fov = 32.0
 
 [node name="OmniLight3D" type="OmniLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.75, 0.05)
-light_energy = 1.65
+light_energy = 0.95
 omni_range = 3.5

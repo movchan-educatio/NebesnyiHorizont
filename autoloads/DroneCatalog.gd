@@ -55,6 +55,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.032, 0.035, 0.020),
 		"model": "res://Assets/Drones/ua_norm/grim7.glb",
 		"model_size": 0.391, "model_fit": false,
+		"fpv_cam_near": 0.018,
 		"fpv_cam_pos": Vector3(0.0, 0.008, -0.068), "fpv_cam_pitch": -12.0,
 	},
 	{
@@ -85,6 +86,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.030, 0.032, 0.018),
 		"model": "res://Assets/Drones/ua_norm/grim7m.glb",
 		"model_size": 0.420, "model_fit": false,
+		"fpv_cam_near": 0.018,
 		"fpv_cam_pos": Vector3(0.0, 0.002, -0.120), "fpv_cam_pitch": -14.0,
 	},
 	{
@@ -114,6 +116,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.034, 0.038, 0.022),
 		"model": "res://Assets/Drones/ua_norm/strila8.glb",
 		"model_size": 0.376, "model_fit": false,
+		"fpv_cam_near": 0.018,
 		"fpv_cam_pos": Vector3(0.0, 0.004, -0.053), "fpv_cam_pitch": -10.0,
 	},
 	{
@@ -143,7 +146,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.012, 0.014, 0.006),
 		"model": "res://Assets/Drones/ua_norm/quad5_custom.glb",
 		"model_size": 0.225, "model_fit": false, "model_yaw": PI * 0.5,
-		"fpv_show_airframe": true, "fpv_cam_near": 0.015,
+		"fpv_show_airframe": true, "fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.114, -0.026), "fpv_cam_pitch": -16.0,
 	},
 	{
@@ -174,7 +177,8 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/pisun_vtol.glb",
 		"model_size": 0.450, "model_fit": false,
 		"model_pitch": 0.0,
-		"fpv_show_airframe": true, "fpv_hide_props": true, "fpv_cam_near": 0.015,
+		"is_vtol": true,
+		"fpv_show_airframe": true, "fpv_hide_props": true, "fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.328, 0.125), "fpv_cam_pitch": -9.5,
 	},
 	{
@@ -205,6 +209,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.050, 0.060, 0.035),
 		"model": "res://Assets/Drones/ua_norm/tactical_uav.glb",
 		"model_size": 0.450, "model_fit": false,
+		"fpv_cam_near": 0.018,
 		"fpv_cam_pos": Vector3(0.0, 0.004, -0.090), "fpv_cam_pitch": -14.0,
 	},
 	{
@@ -364,6 +369,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.008, 0.009, 0.005),
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_3.glb",
 		"model_size": 0.147, "model_fit": false,
+		"fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.11, -0.02), "fpv_cam_pitch": -16.0,
 		"fpv_show_airframe": true, "fpv_hide_chassis": true,
 		"keep_native_props": true, "uman_only": true,
@@ -390,6 +396,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.012, 0.014, 0.006),
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_5.glb",
 		"model_size": 0.22, "model_fit": false,
+		"fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.12, -0.03), "fpv_cam_pitch": -16.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
@@ -416,6 +423,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.018, 0.020, 0.009),
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_7.glb",
 		"model_size": 0.31, "model_fit": false,
+		"fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.17, -0.042), "fpv_cam_pitch": -16.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
@@ -445,6 +453,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.020, 0.012, 0.014),
 		"model": "res://Assets/enemy_drones/KT0_Wraith.glb",
 		"model_size": 0.51, "model_fit": false,
+		"fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.16, -0.10), "fpv_cam_pitch": -13.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
@@ -472,6 +481,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.007, 0.008, 0.005),
 		"model": "res://Assets/enemy_drones/KT3_Komar.glb",
 		"model_size": 0.22, "model_fit": false,
+		"fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.09, -0.02), "fpv_cam_pitch": -15.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
@@ -499,6 +509,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.013, 0.014, 0.007),
 		"model": "res://Assets/enemy_drones/KT5_Shmel.glb",
 		"model_size": 0.31, "model_fit": false,
+		"fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.13, -0.035), "fpv_cam_pitch": -14.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
@@ -1149,9 +1160,14 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	return model
 
 
-## Freestyle-only Uman airframes never carry weapon pods.
+func is_vtol(index: int) -> bool:
+	var p := preset(index)
+	return str(p.get("id", "")) == "pisun_vtol" or bool(p.get("is_vtol", false))
+
+
+## Freestyle-only Uman airframes and Sokil VTOL tailsitter never carry weapon pods.
 func weapon_allowed(index: int) -> bool:
-	return not is_uman(index)
+	return not is_uman(index) and not is_vtol(index)
 
 
 func _mount_active_weapon(model: Node3D, index: int) -> void:

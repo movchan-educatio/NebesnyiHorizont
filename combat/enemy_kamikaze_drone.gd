@@ -29,7 +29,7 @@ const AIM_ERROR_MIN := 1.5
 const AIM_ERROR_MAX := 3.5
 
 @export var variant: int = 0
-@export var max_health: float = 140.0
+@export var max_health: float = 45.0
 @export var points: int = 260
 @export var move_speed: float = 23.0
 @export var dive_speed: float = 25.0
@@ -85,8 +85,8 @@ func _ready() -> void:
 	collision_mask = 0
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
-	# Proxy body only; the warhead fuse itself is the 2.2 m check in _try_impact.
-	sphere.radius = 1.2
+	# Generous ballistic/pellet hitbox while the close warhead fuse stays 1.75 m.
+	sphere.radius = 1.65
 	shape.shape = sphere
 	add_child(shape)
 	_build_model()
@@ -628,12 +628,16 @@ func _ground_floor_y() -> float:
 	return _cached_floor_y
 
 
-func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO) -> void:
+func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 	if phase == Phase.FALLING or phase == Phase.DEAD:
 		return
 	health -= amount
 	if OS.has_environment("DRONE_KAMIKAZE_DEBUG"):
 		print("[KAMIKAZE] hit remaining=", health)
+	var fx_pos := hit_position if hit_position != Vector3.ZERO else global_position
+	var p := get_parent()
+	if p != null and is_inside_tree():
+		Explosion.spark_burst(p, fx_pos)
 	if health <= 0.0:
 		_begin_fall(false)
 
@@ -677,8 +681,8 @@ func _begin_fall(impacted: bool) -> void:
 	_fall_timer = 0.0
 	_fall_velocity = Vector3(randf_range(-6.0, 6.0), -8.0 if impacted else -3.0,
 			randf_range(-6.0, 6.0))
-	collision_layer = 0
-	collision_mask = 0
+	set_deferred("collision_layer", 0)
+	set_deferred("collision_mask", 0)
 	if _engine != null and is_instance_valid(_engine):
 		_engine.pitch_scale = 0.6
 	if _buzz != null and is_instance_valid(_buzz):

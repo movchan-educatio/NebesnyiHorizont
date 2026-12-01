@@ -510,12 +510,17 @@ func _fire_shotgun() -> void:
 	_cooldown = SHOTGUN_COOLDOWN
 	var dir: Vector3 = _aim_dir()
 	var origin: Vector3 = _muzzle()
+	var tracer_origin: Vector3 = origin + dir * 0.35
 	for i in 8:
-		_spawn_tracer(origin, _spread(dir, deg_to_rad(3.0)), 165.0, 18.0, Color(1.0, 0.8, 0.4), 0.8)
+		_spawn_tracer(tracer_origin, _spread(dir, deg_to_rad(3.0)), 165.0, 18.0, Color(1.0, 0.8, 0.4), 0.8)
 	_cone_hit(dir, 55.0, 4.5, 42.0, DAMAGE_GROUPS)
+	_pitch = clampf(_pitch + deg_to_rad(2.2), deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
+	head.rotation.x = _pitch
+	_last_head_x = _pitch
 	if weapon_rig != null:
-		weapon_rig.call("add_recoil", 0.09, 0.05)
-	CombatSfxScript.play_shot(self, origin)
+		weapon_rig.call("add_recoil", 0.11, 0.06)
+		weapon_rig.call("notify_fired", 0)
+	CombatSfxScript.play_player_shotgun(self, -2.5)
 	_emit_ammo()
 	if _mag[0] <= 0 and _reserve[0] > 0:
 		request_reload()
@@ -529,11 +534,15 @@ func _fire_rifle() -> void:
 	_cooldown = RIFLE_COOLDOWN
 	var dir: Vector3 = _spread(_aim_dir(), deg_to_rad(0.15 if ads_active else 0.45))
 	var origin: Vector3 = _muzzle()
-	_spawn_tracer(origin, dir, 190.0, 26.0, Color(1.0, 0.94, 0.55), 1.0)
+	_spawn_tracer(origin + dir * 0.35, dir, 190.0, 26.0, Color(1.0, 0.94, 0.55), 1.0)
 	_segment_hit(camera.global_position, dir, 180.0, 28.0)
+	_pitch = clampf(_pitch + deg_to_rad(0.45), deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
+	head.rotation.x = _pitch
+	_last_head_x = _pitch
 	if weapon_rig != null:
-		weapon_rig.call("add_recoil", 0.03, 0.02)
-	CombatSfxScript.play_rifle(self, origin)
+		weapon_rig.call("add_recoil", 0.036, 0.024)
+		weapon_rig.call("notify_fired", 1)
+	CombatSfxScript.play_player_rifle(self, -6.5)
 	_emit_ammo()
 	if _mag[1] <= 0 and _reserve[1] > 0:
 		request_reload()
@@ -551,9 +560,13 @@ func _fire_manpads() -> void:
 	_mag[2] -= 1
 	_cooldown = MANPADS_COOLDOWN
 	_clear_lock()
+	_pitch = clampf(_pitch + deg_to_rad(2.8), deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
+	head.rotation.x = _pitch
+	_last_head_x = _pitch
 	if weapon_rig != null:
-		weapon_rig.call("add_recoil", 0.12, 0.06)
-	CombatSfxScript.play_cannon(self, camera.global_position)
+		weapon_rig.call("add_recoil", 0.14, 0.07)
+		weapon_rig.call("notify_fired", 2)
+	CombatSfxScript.play_player_launcher(self, -2.0)
 	_emit_ammo()
 	if _mag[2] <= 0 and _reserve[2] > 0:
 		request_reload()
@@ -571,11 +584,15 @@ func _fire_turret() -> void:
 	var side: float = -0.18 if _twin_side == 0 else 0.18
 	_twin_side = 1 - _twin_side
 	var origin: Vector3 = _muzzle() + camera.global_transform.basis.x * side
-	_spawn_tracer(origin, _spread(dir, deg_to_rad(0.25)), 215.0, 42.0, Color(1.0, 0.55, 0.25), 1.4)
+	_spawn_tracer(origin + dir * 0.35, _spread(dir, deg_to_rad(0.25)), 215.0, 42.0, Color(1.0, 0.55, 0.25), 1.4)
 	_cone_hit(dir, 240.0, 2.8, 42.0, DAMAGE_GROUPS, 0.65)
+	_pitch = clampf(_pitch + deg_to_rad(0.32), deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
+	head.rotation.x = _pitch
+	_last_head_x = _pitch
 	if weapon_rig != null:
-		weapon_rig.call("add_recoil", 0.025, 0.012)
-	CombatSfxScript.play_autocannon(self, origin)
+		weapon_rig.call("add_recoil", 0.032, 0.016)
+		weapon_rig.call("notify_fired", 3, _heat)
+	CombatSfxScript.play_player_turret(self, -4.5)
 	_emit_ammo()
 
 

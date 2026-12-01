@@ -300,10 +300,20 @@ static func apply_to_control(ctrl: Control, id: String, default_rect: Rect2,
 	var eff_opacity := get_effective_opacity(id)
 	ctrl.modulate.a = eff_opacity
 
+	ctrl.anchor_left = 0.0
+	ctrl.anchor_top = 0.0
+	ctrl.anchor_right = 0.0
+	ctrl.anchor_bottom = 0.0
+	ctrl.pivot_offset = Vector2.ZERO
+	# Reset size before querying minimum size so autowrapping Labels calculate
+	# height against the actual target width instead of a degenerate 0-px box.
+	ctrl.size = default_rect.size
 	var min_sz := ctrl.get_combined_minimum_size()
+	var max_w := maxf(default_rect.size.x, vp.x * 0.72)
+	var max_h := minf(vp.y * 0.22, maxf(default_rect.size.y * 2.0, 120.0))
 	var base_sz := Vector2(
-		maxf(default_rect.size.x, min_sz.x),
-		maxf(default_rect.size.y, min_sz.y)
+		clampf(maxf(default_rect.size.x, min_sz.x), default_rect.size.x, max_w),
+		clampf(maxf(default_rect.size.y, min_sz.y), default_rect.size.y, max_h)
 	)
 	var vis_sz := base_sz * eff_scale
 
@@ -318,11 +328,6 @@ static func apply_to_control(ctrl: Control, id: String, default_rect: Rect2,
 		center = top_left + vis_sz * 0.5
 
 	var clamped_center := clamp_center_in_safe_area(center, vis_sz, vp, safe)
-	ctrl.anchor_left = 0.0
-	ctrl.anchor_top = 0.0
-	ctrl.anchor_right = 0.0
-	ctrl.anchor_bottom = 0.0
-	ctrl.pivot_offset = Vector2.ZERO
 	ctrl.size = base_sz
 	ctrl.scale = Vector2.ONE * eff_scale
 	ctrl.position = clamped_center - vis_sz * 0.5

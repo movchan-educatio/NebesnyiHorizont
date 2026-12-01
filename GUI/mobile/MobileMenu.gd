@@ -1393,6 +1393,8 @@ func _show(name: String) -> void:
 			_hangar_preview_idx = Global.drone_preset
 			_load_hangar_model(_hangar_preview_idx)
 		_update_hangar_list_styles()
+		_sync_weapon_selector_ui()
+		call_deferred("_fit_hangar_camera")
 	_screen_scrim.color = Color(0.031, 0.031, 0.034, 0.68 if name == "main" else 0.80)
 	_update_status()
 	VoltThemeScript.animate_pop_in(_screens[name] as Control, 0.18)
@@ -2044,9 +2046,8 @@ func _set_hero_loading(active: bool) -> void:
 func _load_hero_model(preset_idx: int) -> void:
 	if _hero_holder == null or not is_instance_valid(_hero_holder):
 		return
-	var p := DroneCatalog.preset(preset_idx)
-	var is_vtol: bool = str(p.get("name", "")).contains("VTOL") or str(p.get("tag", "")).contains("VTOL")
-	var target_sz: float = 0.46 if is_vtol else 0.52
+	var is_vtol: bool = DroneCatalog.is_vtol(preset_idx)
+	var target_sz: float = 0.40 if is_vtol else 0.52
 	_update_hero_drone_info(preset_idx)
 	if preset_idx == _hero_loaded_preset and _hero_holder.get_child_count() > 0:
 		_hero_loading_preset = -1
@@ -2060,6 +2061,9 @@ func _load_hero_model(preset_idx: int) -> void:
 	await DroneCatalog.wait_for_model(preset_idx)
 	if token != _hero_load_token or not is_instance_valid(_hero_holder):
 		return
+	for child in _hero_holder.get_children():
+		if child.name == "DroneModel":
+			child.name = "_OldDroneModel"
 	var model: Node3D = DroneCatalog.attach_model(_hero_holder, preset_idx, true)
 	if model == null:
 		for child in _hero_holder.get_children():
@@ -2112,8 +2116,8 @@ func _load_hero_model(preset_idx: int) -> void:
 			child.queue_free()
 	MenuUI.fit_preview_model(model, target_sz, -0.205)
 	_ensure_preview_scale(_hero_holder, model, target_sz, -0.205)
-	_fit_hero_camera()
 	model.visible = true
+	_fit_hero_camera()
 	_hero_loaded_preset = preset_idx
 	_hero_loading_preset = -1
 	_set_hero_loading(false)
@@ -2123,23 +2127,31 @@ func _fit_hero_camera() -> void:
 	if _hero_holder == null or not is_instance_valid(_hero_holder) \
 			or _hero_camera == null or not is_instance_valid(_hero_camera):
 		return
-	var box := _combined_bounds(_hero_holder)
+	var box := _combined_bounds(_hero_holder, false)
 	var center := box.get_center() if box.size.length() > 0.01 else Vector3.ZERO
-	var max_dim := maxf(box.size.x, maxf(box.size.y, box.size.z))
+	center.x = clampf(center.x, -0.14, 0.14)
+	center.y = clampf(center.y, -0.16, 0.24)
+	center.z = clampf(center.z, -0.14, 0.14)
+	var max_dim := clampf(maxf(box.size.x, maxf(box.size.y, box.size.z)), 0.0, 0.85)
 	var focus := Vector3(center.x, center.y + 0.015, center.z)
 	_hero_camera.fov = 30.0
 	var dist := clampf(max_dim * 1.52 + 0.42, 1.55, 2.15)
 	var dir := Vector3(0.48, 0.28, 0.76).normalized()
 	var cam_pos := focus + dir * dist
-	_hero_camera.look_at_from_position(cam_pos, focus, Vector3.UP)
+	if _hero_camera.is_inside_tree():
+		_hero_camera.look_at_from_position(cam_pos, focus, Vector3.UP)
+	else:
+		_hero_camera.transform = Transform3D(Basis.looking_at(focus - cam_pos, Vector3.UP), cam_pos)
 
 
-func _combined_bounds(node: Node3D) -> AABB:
+func _combined_bounds(node: Node3D, include_hidden: bool = false) -> AABB:
 	var result := AABB()
 	var first := true
 	var stack: Array = [node]
 	while not stack.is_empty():
 		var n = stack.pop_back()
+		if not include_hidden and n is Node3D and not (n as Node3D).visible:
+			continue
 		if n is VisualInstance3D:
 			var vi := n as VisualInstance3D
 			var b: AABB = vi.global_transform * vi.get_aabb()
@@ -2158,11 +2170,11 @@ func _combined_bounds(node: Node3D) -> AABB:
 ## only up-scaled tiny models, so one bad AABB measurement could leave an
 ## oversized model clipped by the card and covering the specs text.  Clamp
 ## both ways (±18%) and re-seat the model on the pedestal.
-func _ensure_preview_scale(holder: Node3D, model: Node3D, target: float,
+func _ensure_preview_scale(_holder: Node3D, model: Node3D, target: float,
 		bottom: float) -> void:
-	if holder == null or model == null or target <= 0.0:
+	if model == null or target <= 0.0:
 		return
-	var box := _combined_bounds(holder)
+	var box := _combined_bounds(model, true)
 	var max_dim := maxf(box.size.x, maxf(box.size.y, box.size.z))
 	if max_dim <= 0.0001:
 		return
@@ -2171,7 +2183,7 @@ func _ensure_preview_scale(holder: Node3D, model: Node3D, target: float,
 		return
 	model.scale *= wanted / max_dim
 	model.force_update_transform()
-	var fitted := _combined_bounds(holder)
+	var fitted := _combined_bounds(model, true)
 	model.position.y += bottom - fitted.position.y
 	model.force_update_transform()
 
@@ -2242,6 +2254,7 @@ func _uman_cycle_hero(dir: int) -> void:
 	DroneCatalog.prefetch_model(list[(new_pos + 1) % total])
 	DroneCatalog.prefetch_model(list[(new_pos - 1 + total) % total])
 	_load_hero_model(new_idx)
+	_sync_weapon_selector_ui()
 
 
 func _on_hero_gui_input(event: InputEvent) -> void:
@@ -2352,8 +2365,8 @@ func _build_controls() -> void:
 		var rim_tx := DirectionalLight3D.new()
 		rim_tx.light_energy = 0.55
 		rim_tx.light_color = VoltThemeScript.YELLOW
-		rim_tx.look_at_from_position(Vector3(-1.4, 0.8, -1.6), Vector3.ZERO, Vector3.UP)
 		_radio.add_child(rim_tx)
+		rim_tx.look_at_from_position(Vector3(-1.4, 0.8, -1.6), Vector3.ZERO, Vector3.UP)
 
 	# Clean tactical stick telemetry readout (ZERO 2D circular overlays!)
 	_stick_readout = _label("ГАЗ: 0%  •  РИСКАННЯ: +0%  •  ТАНГАЖ: +0%  •  КРЕН: +0%",
@@ -2432,6 +2445,7 @@ func _build_controls() -> void:
 	right_v.add_child(_build_switch_row("arm", "АРМУВАННЯ ДВИГУНІВ (ARM)", 4, true))
 	right_v.add_child(_build_switch_row("deploy_payload", "СКИД БОЄПРИПАСУ (DROP)", 5, false))
 	right_v.add_child(_build_switch_row("activate_payload", "ПІДРИВ ДРОНА / БЧ (DETONATE)", 6, false))
+	right_v.add_child(_build_switch_row("fire_weapon", "СТРІЛЬБА / ВОГОНЬ (FIRE)", -1, false))
 
 	right_v.add_child(_spacer(_gap(4)))
 	right_v.add_child(_label("РЕЖИМИ ПОЛЬОТУ ТА АСИСТЕНТИ", 13, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
@@ -3328,7 +3342,7 @@ func _build_play() -> void:
 	_play_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bottom_center.add_child(_play_caption)
 	_update_play_caption()
-	bottom_center.add_child(_build_weapon_row())
+	bottom_center.add_child(_build_weapon_row("flight"))
 
 	var start_mission_btn := _button("ПОЧАТИ ВИЛІТ", 56, true)
 	start_mission_btn.icon = MenuIcons.icon_play(VoltThemeScript.TEXT_DARK, 20)
@@ -3961,8 +3975,9 @@ func _launch(combat_training: bool = false) -> void:
 	var active_tab: String = "touch" if (tc != null and bool(tc.get("touch_mode"))) else "radio"
 	_sync_profile_to_quad(active_tab)
 
-	# Stop menu ambient / music
+	# Stop menu ambient / music and release showroom GLBs before loading level
 	Audio.stop_menu_music(0.5)
+	DroneCatalog.clear_model_cache()
 
 	# Tactical Mission Loading Screen (as in PC version)
 	var overlay: Dictionary = LoadingScreen.build(_selected_mode, _selected_mission,
@@ -3995,8 +4010,9 @@ func _launch_infantry_defense() -> void:
 	Global.save_menu_settings()
 	var path := "res://sceneries/InfantryDefenseLevel.tscn"
 	Audio.stop_menu_music(0.5)
-	var overlay: Dictionary = LoadingScreen.build(Global.PlayMode.TRAINING, _selected_mission,
-			target_map, Global.get_difficulty_name(), true)
+	DroneCatalog.clear_model_cache()
+	var overlay: Dictionary = LoadingScreen.build(Global.PlayMode.COMBAT, _selected_mission,
+			target_map, Global.get_difficulty_name(), true, "infantry")
 	_loading_layer = overlay.get("layer") as CanvasLayer
 	_async_loading_bar = overlay.get("bar") as ProgressBar
 	if _loading_layer != null:
@@ -4218,6 +4234,7 @@ func _build_drone() -> void:
 			_load_hangar_model(cur_i)
 			_update_hangar_info(cur_i)
 			_update_hangar_list_styles()
+			_sync_weapon_selector_ui()
 		)
 		_hangar_list_container.add_child(btn)
 
@@ -4325,7 +4342,7 @@ func _build_drone() -> void:
 	_hangar_specs_lbl = _label("МАСА: 1400 г • TWR: 3.5:1 • МОТОРИ: 1350 KV",
 			11, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
 	info_v.add_child(_hangar_specs_lbl)
-	info_v.add_child(_build_weapon_row())
+	info_v.add_child(_build_weapon_row("hangar"))
 	info_v.add_child(_build_perf_bars_row(_hangar_perf_bars))
 
 	ov_box.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
@@ -4379,14 +4396,14 @@ func _setup_hangar_3d_world() -> void:
 	key.shadow_enabled = true
 	key.shadow_bias = 0.02
 	key.directional_shadow_max_distance = 6.0
-	key.look_at_from_position(Vector3(2.5, 3.5, 2.8), Vector3.ZERO, Vector3.UP)
 	_hangar_viewport.add_child(key)
+	key.look_at_from_position(Vector3(2.5, 3.5, 2.8), Vector3.ZERO, Vector3.UP)
 
 	var fill := DirectionalLight3D.new()
 	fill.light_energy = 1.35
 	fill.light_color = Color(0.68, 0.78, 0.92)
-	fill.look_at_from_position(Vector3(-2.8, 1.8, -2.0), Vector3.ZERO, Vector3.UP)
 	_hangar_viewport.add_child(fill)
+	fill.look_at_from_position(Vector3(-2.8, 1.8, -2.0), Vector3.ZERO, Vector3.UP)
 
 	var rim := DirectionalLight3D.new()
 	rim.light_energy = 1.65
@@ -4497,13 +4514,17 @@ func _load_hangar_model(preset_idx: int) -> void:
 		return
 	_hangar_load_token += 1
 	var token := _hangar_load_token
-	var p := DroneCatalog.preset(preset_idx)
-	var is_vtol: bool = str(p.get("name", "")).contains("VTOL") or str(p.get("tag", "")).contains("VTOL")
-	var target_sz: float = 0.46 if is_vtol else 0.52
+	var is_vtol: bool = DroneCatalog.is_vtol(preset_idx)
+	var target_sz: float = 0.38 if is_vtol else 0.52
 	_update_hangar_info(preset_idx)
 	await DroneCatalog.wait_for_model(preset_idx)
 	if token != _hangar_load_token or not is_instance_valid(_hangar_holder):
 		return
+	# Keep any currently displayed model visible on the turntable during the two-frame
+	# settle of the incoming model so switching presets never blanks the pedestal.
+	for child in _hangar_holder.get_children():
+		if child.name == "DroneModel":
+			child.name = "_OldDroneModel"
 	var model: Node3D = DroneCatalog.attach_model(_hangar_holder, preset_idx, true)
 	if model == null:
 		for child in _hangar_holder.get_children():
@@ -4552,28 +4573,35 @@ func _load_hangar_model(preset_idx: int) -> void:
 	MenuUI.fit_preview_model(model, target_sz, -0.1775)
 	_ensure_preview_scale(_hangar_holder, model, target_sz, -0.1775)
 	_enable_preview_shadows(model)
-	_fit_hangar_camera()
 	model.visible = true
+	_fit_hangar_camera()
 
 
 func _fit_hangar_camera() -> void:
 	if _hangar_holder == null or not is_instance_valid(_hangar_holder) \
 			or _hangar_camera == null or not is_instance_valid(_hangar_camera):
 		return
-	var box := _combined_bounds(_hangar_holder)
+	var box := _combined_bounds(_hangar_holder, false)
 	var center := box.get_center() if box.size.length() > 0.01 else Vector3.ZERO
-	var max_dim := maxf(box.size.x, maxf(box.size.y, box.size.z))
-	var focus := Vector3(center.x, center.y + 0.025, center.z)
+	center.x = clampf(center.x, -0.14, 0.14)
+	center.y = clampf(center.y, -0.16, 0.24)
+	center.z = clampf(center.z, -0.14, 0.14)
+	var max_dim := clampf(maxf(box.size.x, maxf(box.size.y, box.size.z)), 0.0, 0.85)
+	var y_bias := 0.055 if DroneCatalog.is_vtol(_hangar_preview_idx) else 0.032
+	var focus := Vector3(center.x, center.y + y_bias, center.z)
 	_hangar_camera.fov = 30.0
-	var dist := clampf(max_dim * 1.55 + 0.35, 1.45, 2.05)
+	var dist := clampf(max_dim * 1.68 + 0.44, 1.56, 2.15)
 	var dir := Vector3(0.48, 0.28, 0.76).normalized()
 	var cam_pos := focus + dir * dist
-	_hangar_camera.look_at_from_position(cam_pos, focus, Vector3.UP)
+	if _hangar_camera.is_inside_tree():
+		_hangar_camera.look_at_from_position(cam_pos, focus, Vector3.UP)
+	else:
+		_hangar_camera.transform = Transform3D(Basis.looking_at(focus - cam_pos, Vector3.UP), cam_pos)
 
 
-## Mass (g) and TWR including the selected weapon pod; freestyle Uman craft carry none.
+## Mass (g) and TWR including the selected weapon pod; Uman & Sokil VTOL craft carry none.
 func _weapon_loadout(preset_idx: int, base_mass_g: int, base_twr: float) -> Dictionary:
-	if DroneCatalog.is_uman(preset_idx):
+	if not DroneCatalog.weapon_allowed(preset_idx):
 		return {"mass": base_mass_g, "twr": base_twr}
 	var spec: Dictionary = DroneWeaponsScript.get_spec(Global.get_drone_weapon())
 	var extra_g := int(round(float(spec.get("mass", 0.0)) * 1000.0))
@@ -4583,7 +4611,7 @@ func _weapon_loadout(preset_idx: int, base_mass_g: int, base_twr: float) -> Dict
 			"twr": base_twr * float(base_mass_g) / float(base_mass_g + extra_g)}
 
 
-func _build_weapon_row() -> HBoxContainer:
+func _build_weapon_row(ctx: String = "flight") -> HBoxContainer:
 	var is_en := MenuUI.is_english()
 	var row := HBoxContainer.new()
 	row.name = "WeaponSelectorRow"
@@ -4602,25 +4630,38 @@ func _build_weapon_row() -> HBoxContainer:
 		var btn := _button(str(captions[weapon_id]), 36, false)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.add_theme_font_size_override("font_size", _fs(12))
-		btn.pressed.connect(_on_weapon_selected.bind(weapon_id))
+		btn.pressed.connect(_on_weapon_selected.bind(weapon_id, ctx))
 		row.add_child(btn)
-		_weapon_buttons.append({"id": weapon_id, "btn": btn})
+		_weapon_buttons.append({"id": weapon_id, "btn": btn, "ctx": ctx})
 	_sync_weapon_selector_ui()
 	return row
 
 
 func _sync_weapon_selector_ui() -> void:
 	var active := Global.get_drone_weapon()
+	var hangar_idx := _hangar_preview_idx if _hangar_preview_idx >= 0 else Global.drone_preset
 	for i in range(_weapon_buttons.size() - 1, -1, -1):
 		var btn := _weapon_buttons[i]["btn"] as Button
 		if btn == null or not is_instance_valid(btn):
 			_weapon_buttons.remove_at(i)
 			continue
-		var variant := "primary" if str(_weapon_buttons[i]["id"]) == active else "secondary"
+		var wid := str(_weapon_buttons[i]["id"])
+		var ctx := str(_weapon_buttons[i].get("ctx", "flight"))
+		var craft_idx := hangar_idx if ctx == "hangar" else Global.drone_preset
+		var allowed := DroneCatalog.weapon_allowed(craft_idx)
+		var locked_pod := not allowed and wid != "none"
+		btn.disabled = locked_pod
+		btn.modulate.a = 0.38 if locked_pod else 1.0
+		var shown_active := active if allowed else "none"
+		var variant := "primary" if wid == shown_active else "secondary"
 		VoltThemeScript.apply_button_variant(btn, variant, 10, _gap(8), _gap(4))
 
 
-func _on_weapon_selected(weapon_id: String) -> void:
+func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
+	var craft_idx := (_hangar_preview_idx if _hangar_preview_idx >= 0 else Global.drone_preset) if ctx == "hangar" else Global.drone_preset
+	if not DroneCatalog.weapon_allowed(craft_idx) and DroneWeaponsScript.normalize_id(weapon_id) != "none":
+		_sync_weapon_selector_ui()
+		return
 	Global.menu_settings["drone_weapon"] = DroneWeaponsScript.normalize_id(weapon_id)
 	Global.save_menu_settings()
 	_sync_weapon_selector_ui()
@@ -4776,6 +4817,7 @@ func _on_hangar_choose_pressed() -> void:
 	_load_hero_model(_hangar_preview_idx)
 	_update_hangar_info(_hangar_preview_idx)
 	_update_hangar_list_styles()
+	_sync_weapon_selector_ui()
 	_update_play_caption()
 
 

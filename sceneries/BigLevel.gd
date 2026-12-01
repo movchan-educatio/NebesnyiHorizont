@@ -19,6 +19,7 @@ const AAGunScript = preload("res://combat/aa_gun.gd")
 const KamikazeDroneScript = preload("res://combat/enemy_kamikaze_drone.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
+const DestructionFxScript = preload("res://combat/destruction_fx.gd")
 const StickOverlayScript = preload("res://HUD/StickOverlay.gd")
 const AmbientBattleScript = preload("res://combat/ambient_battle.gd")
 const FoliageSystemScript = preload("res://scripts/util/foliage_system.gd")
@@ -294,7 +295,11 @@ var _kamikaze_wave_triggered := false
 var _kamikaze_wave_count := 0
 var _airframe_fail_timer: Timer = null
 var _kamikaze_respawn_timer: Timer = null
+var _training_auto_restart_timer: Timer = null
 var _victory_timer: Timer = null
+var _weapon_reticle: Control = null
+var _weapon_hit_timer: float = 0.0
+var _weapon_hit_killed: bool = false
 var _victory_pending_msg := ""
 var _base_fpv_fov := 110.0
 var _top_banner_stack: VBoxContainer = null
@@ -495,6 +500,7 @@ func _exit_tree() -> void:
 			and Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.disconnect(apply_hud_customization)
 	_ghost_record_samples.clear()
+	DestructionFxScript.clear_caches()
 	super._exit_tree()
 
 
@@ -2953,6 +2959,8 @@ func request_respawn() -> void:
 
 
 func _respawn_and_rearm() -> void:
+	if _training_auto_restart_timer != null and is_instance_valid(_training_auto_restart_timer):
+		_training_auto_restart_timer.stop()
 	var d := get_node_or_null("Drone") as Drone
 	if d == null:
 		return
@@ -4962,6 +4970,17 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 	return vehicle
 
 
+func _can_trigger_kill_cam() -> bool:
+	if _kill_cam == null or not is_instance_valid(_kill_cam) or _kill_cam.is_active():
+		return false
+	if (OS.has_environment("DRONE_FULLTEST") or OS.has_environment("DRONE_AUTOTEST") \
+			or OS.has_environment("DRONE_RETRY_TEST")) and not OS.has_environment("DRONE_KILLCAM_TEST"):
+		return false
+	if DisplayServer.get_name() == "headless" and not OS.has_environment("DRONE_KILLCAM_TEST"):
+		return false
+	return true
+
+
 func _maybe_trigger_kill_cam(impact_pos: Vector3, is_key_target: bool) -> bool:
 	if not is_key_target or _kill_cam == null or not is_instance_valid(_kill_cam):
 		return false
@@ -4996,7 +5015,7 @@ func _maybe_trigger_kill_cam(impact_pos: Vector3, is_key_target: bool) -> bool:
 		if live_drone != null and is_instance_valid(live_drone) and live_drone.visible and not live_drone.freeze:
 			live_drone.linear_velocity = Vector3.ZERO
 			live_drone.angular_velocity = Vector3.ZERO
-			live_drone.freeze = true
+			live_drone.set_deferred("freeze", true)
 			_kill_cam_paused_drone = true
 		if _touch_controls != null and _touch_controls.has_method("_reset_sticks"):
 			_touch_controls.call("_reset_sticks")
@@ -5101,8 +5120,10 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 		var is_key: bool = is_primary_target \
 				or kind in [Vehicle.Kind.TANK, Vehicle.Kind.BMP, Vehicle.Kind.APC, Vehicle.Kind.HELI, Vehicle.Kind.SHAHED, Vehicle.Kind.SAM] \
 				or last_ordnance_spent
-		var kc_started := _maybe_trigger_kill_cam(impact_pos, is_key)
-		var kc_active := kc_started or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
+		var will_kc := is_key and (not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total) and _can_trigger_kill_cam()
+		if is_key and (not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total):
+			call_deferred("_maybe_trigger_kill_cam", impact_pos, true)
+		var kc_active := will_kc or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
 		if is_primary_target and not _radio_beat_03_sent:
 			_radio_beat_03_sent = true
 			_play_radio_callout(
@@ -5191,15 +5212,17 @@ func _on_infantry_unit_destroyed(points: int, is_primary: bool, unit: Node3D = n
 	if combat != null and combat.has_method("add_bonus_score"):
 		combat.call("add_bonus_score", points, flash_msg)
 	_set_flash(flash_msg)
-	var kc_started := false
 	var trigger_inf_kc := is_primary or (Global.play_mode == Global.PlayMode.COMBAT \
 			and _ammo_count() <= 0 and _active_dropped_payloads <= 0)
+	if _has_mounted_weapon() and _mission_targets_destroyed < _mission_targets_total:
+		trigger_inf_kc = false
+	var will_kc := trigger_inf_kc and _can_trigger_kill_cam()
 	if trigger_inf_kc:
 		var drone := get_node_or_null("Drone") as Node3D
 		var impact_pos := unit.global_position if (unit != null and is_instance_valid(unit)) \
 				else (drone.global_position if drone != null else Vector3.ZERO)
-		kc_started = _maybe_trigger_kill_cam(impact_pos, true)
-	var kc_active := kc_started or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
+		call_deferred("_maybe_trigger_kill_cam", impact_pos, true)
+	var kc_active := will_kc or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
 	if is_primary:
 		if not _radio_beat_03_sent and _mission_targets_destroyed >= _mission_targets_total:
 			_radio_beat_03_sent = true
@@ -5835,8 +5858,10 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 	_mission_targets_destroyed += 1
 	_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ ЗБИТО", "ENEMY INTERCEPTOR DOWN") + " %d/%d" % [
 			_mission_targets_destroyed, _mission_targets_total])
-	var triggered := _maybe_trigger_kill_cam(strike_pos, true) if valid_unit else false
-	var kc_active := triggered or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
+	var want_kc := valid_unit and (not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total)
+	if want_kc:
+		call_deferred("_maybe_trigger_kill_cam", strike_pos, true)
+	var kc_active := (want_kc and _can_trigger_kill_cam()) or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
 	_advance_phase_after_kill(true, kc_active and _mission_targets_destroyed >= _mission_targets_total)
 
 
@@ -6004,7 +6029,8 @@ func _on_aa_gun_destroyed(points: int, gun: Node3D = null) -> void:
 		var impact_pos := gun.global_position if (gun != null and is_instance_valid(gun)) \
 				else (drone.global_position if drone != null else Vector3.ZERO)
 		_last_strike_pos = impact_pos
-		_maybe_trigger_kill_cam(impact_pos, true)
+		if not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total:
+			call_deferred("_maybe_trigger_kill_cam", impact_pos, true)
 	CombatSfxScript.play_hitmarker(self, true)
 	_set_flash("%s +%d" % [_txt("Зенітка", "AA Gun"), points])
 
@@ -8131,11 +8157,12 @@ func _setup_hud() -> void:
 	_radio_subtitle_panel = PanelContainer.new()
 	_radio_subtitle_panel.name = "RadioSubtitlePanel"
 	_radio_subtitle_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radio_subtitle_panel.custom_minimum_size = Vector2(360.0, 44.0)
 	_radio_subtitle_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_radio_subtitle_panel.offset_left = -380.0
-	_radio_subtitle_panel.offset_right = 380.0
+	_radio_subtitle_panel.offset_left = -280.0
+	_radio_subtitle_panel.offset_right = 280.0
 	_radio_subtitle_panel.offset_top = safe_t + 114.0
-	_radio_subtitle_panel.offset_bottom = safe_t + 162.0
+	_radio_subtitle_panel.offset_bottom = safe_t + 158.0
 	var r_sb := StyleBoxFlat.new()
 	r_sb.bg_color = Color(0.03, 0.07, 0.08, 0.82)
 	r_sb.border_color = Color(0.22, 0.91, 1.0, 0.48)
@@ -8161,10 +8188,15 @@ func _setup_hud() -> void:
 	_radio_subtitle.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
 	_radio_subtitle.add_theme_constant_override("outline_size", 4)
 	_radio_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_radio_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_radio_subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_radio_subtitle.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_radio_subtitle.clip_text = true
+	_radio_subtitle.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_radio_subtitle.custom_minimum_size = Vector2(200.0, 26.0)
 	_radio_subtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	radio_hbox.add_child(_radio_subtitle)
 	_setup_telemetry()
+	_setup_weapon_reticle()
 	_build_results()
 	_build_chain_briefing()
 	if Global.play_mode == Global.PlayMode.TUTORIAL and _flight_school != null:
@@ -8276,6 +8308,60 @@ func _on_reb_failsafe(active: bool) -> void:
 		_set_flash("FAILSAFE — ВТРАЧЕНО ЗВ'ЯЗОК")
 	else:
 		_set_flash("ЗВ'ЯЗОК ВІДНОВЛЕНО")
+
+
+func notify_weapon_hit(killed: bool = false) -> void:
+	_weapon_hit_killed = killed
+	_weapon_hit_timer = 0.24 if killed else 0.16
+	if _weapon_reticle != null and is_instance_valid(_weapon_reticle):
+		_weapon_reticle.queue_redraw()
+
+
+func _setup_weapon_reticle() -> void:
+	if _hud == null or not is_instance_valid(_hud):
+		return
+	if _weapon_reticle != null and is_instance_valid(_weapon_reticle):
+		return
+	_weapon_reticle = Control.new()
+	_weapon_reticle.name = "WeaponReticle"
+	_weapon_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_weapon_reticle.draw.connect(_draw_weapon_reticle)
+	_hud.add_child(_weapon_reticle)
+
+
+func _draw_weapon_reticle() -> void:
+	if _weapon_reticle == null or not is_instance_valid(_weapon_reticle):
+		return
+	if not _has_mounted_weapon() or not _osd_visible:
+		return
+	if camera != null and camera.name != "FPVCamera":
+		return
+	var c := _weapon_reticle.size * 0.5
+	var wid := str(_weapon_controller.call("get_weapon_id")) if (_weapon_controller != null and _weapon_controller.has_method("get_weapon_id")) else "none"
+	var gap := 10.0 if wid == "shotgun" else 6.0
+	var tick := 8.0
+	var col := Color(1.0, 0.90, 0.36, 0.88)
+	var shadow := Color(0.0, 0.0, 0.0, 0.72)
+	if wid == "shotgun":
+		_weapon_reticle.draw_arc(c, 16.0, 0.0, TAU, 36, shadow, 3.8, true)
+		_weapon_reticle.draw_arc(c, 16.0, 0.0, TAU, 36, Color(1.0, 0.90, 0.36, 0.86), 1.9, true)
+	for off in [Vector2(1.0, 1.0), Vector2.ZERO]:
+		var k: Color = shadow if off != Vector2.ZERO else col
+		var w := 3.8 if off != Vector2.ZERO else 2.2
+		_weapon_reticle.draw_line(c + off + Vector2(-gap - tick, 0), c + off + Vector2(-gap, 0), k, w)
+		_weapon_reticle.draw_line(c + off + Vector2(gap, 0), c + off + Vector2(gap + tick, 0), k, w)
+		_weapon_reticle.draw_line(c + off + Vector2(0, -gap - tick), c + off + Vector2(0, -gap), k, w)
+		_weapon_reticle.draw_line(c + off + Vector2(0, gap), c + off + Vector2(0, gap + tick), k, w)
+	_weapon_reticle.draw_circle(c, 3.0, shadow)
+	_weapon_reticle.draw_circle(c, 2.2, col)
+	if _weapon_hit_timer > 0.0:
+		var a := clampf(_weapon_hit_timer / (0.24 if _weapon_hit_killed else 0.16), 0.0, 1.0)
+		var hcol := Color(1.0, 0.25, 0.20, a) if _weapon_hit_killed else Color(1.0, 0.95, 0.70, a)
+		var h_near := 6.0
+		var h_far := 16.0 if _weapon_hit_killed else 12.5
+		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			_weapon_reticle.draw_line(c + d * h_near, c + d * h_far, hcol, 2.8 if _weapon_hit_killed else 2.2, true)
 
 
 func _setup_telemetry() -> void:
@@ -8440,10 +8526,10 @@ func apply_hud_customization() -> void:
 		)
 
 	if _radio_subtitle_panel != null and is_instance_valid(_radio_subtitle_panel):
-		var radio_w := minf(760.0, vp.x - safe.x - safe.z - 40.0)
+		var radio_w := clampf(vp.x - safe.x - safe.z - 80.0, 360.0, 560.0)
 		HudLayoutManagerScript.apply_to_control(
 			_radio_subtitle_panel, "fpv_radio",
-			Rect2((vp.x - radio_w) * 0.5, safe.y + 114.0, radio_w, 48.0),
+			Rect2((vp.x - radio_w) * 0.5, safe.y + 114.0, radio_w, 44.0),
 			vp, safe, Vector2(0.5, 0.0)
 		)
 
@@ -8482,8 +8568,10 @@ func set_hud_edit_preview(active: bool) -> void:
 			_radio_subtitle_panel.visible = true
 			if _radio_subtitle != null and is_instance_valid(_radio_subtitle):
 				_hud_edit_saved_texts["radio"] = _radio_subtitle.text
+				_radio_subtitle.autowrap_mode = TextServer.AUTOWRAP_OFF
 				if _radio_subtitle.text.is_empty():
 					_radio_subtitle.text = "КОМАНДНИЙ КАНАЛ // РАДІОЕФІР" if not MenuUI.is_english() else "COMMAND NET // RADIO"
+			_radio_subtitle_panel.size = Vector2(460.0, 44.0)
 		if _hud_message != null and is_instance_valid(_hud_message):
 			_hud_edit_saved_vis["msg"] = _hud_message.visible
 			_hud_edit_saved_texts["msg"] = _hud_message.text
@@ -8498,8 +8586,10 @@ func set_hud_edit_preview(active: bool) -> void:
 				_wind_indicator.text = str(_hud_edit_saved_texts["wind"])
 		if _radio_subtitle_panel != null and is_instance_valid(_radio_subtitle_panel) and _hud_edit_saved_vis.has("radio"):
 			_radio_subtitle_panel.visible = bool(_hud_edit_saved_vis["radio"])
-			if _radio_subtitle != null and is_instance_valid(_radio_subtitle) and _hud_edit_saved_texts.has("radio"):
-				_radio_subtitle.text = str(_hud_edit_saved_texts["radio"])
+			if _radio_subtitle != null and is_instance_valid(_radio_subtitle):
+				_radio_subtitle.autowrap_mode = TextServer.AUTOWRAP_OFF
+				if _hud_edit_saved_texts.has("radio"):
+					_radio_subtitle.text = str(_hud_edit_saved_texts["radio"])
 		if _hud_message != null and is_instance_valid(_hud_message) and _hud_edit_saved_vis.has("msg"):
 			_hud_message.visible = bool(_hud_edit_saved_vis["msg"])
 			if _hud_edit_saved_texts.has("msg"):
@@ -8526,6 +8616,7 @@ func get_customizable_hud_elements() -> Array[Dictionary]:
 		var tr := combat_hud.get_node_or_null("Root/TopRight") as Control
 		if tr != null and tr.visible:
 			mapping.append(["fpv_combat_stats", tr])
+	var vp := _hud_viewport_size()
 	for item in mapping:
 		var cid: String = item[0]
 		var ctrl := item[1] as Control
@@ -8533,8 +8624,10 @@ func get_customizable_hud_elements() -> Array[Dictionary]:
 			continue
 		var eff_s := HudLayoutManagerScript.get_effective_scale(cid)
 		var r := Rect2(ctrl.position, ctrl.size * eff_s)
-		if r.size.x < 16.0 or r.size.y < 16.0:
-			r.size = Vector2(maxf(r.size.x, 80.0), maxf(r.size.y, 28.0))
+		r.size = Vector2(
+			clampf(r.size.x, 80.0, vp.x * 0.82),
+			clampf(r.size.y, 28.0, vp.y * 0.28)
+		)
 		out.append({"id": cid, "control": ctrl, "rect": r})
 	return out
 
@@ -8938,7 +9031,7 @@ func _setup_fpv_camera_for_preset() -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	_base_fpv_fov = 110.0
 	cam.fov = _base_fpv_fov
-	cam.near = maxf(float(p.get("fpv_cam_near", 0.06)), 0.06)
+	cam.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.012, 0.05)
 	cam.far = minf(4000.0, 2800.0)
 	cam.position = p.get("fpv_cam_pos", Vector3(0.0, 0.004, -0.053))
 	# Anti-clip reads this as the camera's home offset; keep it authoritative
@@ -10187,6 +10280,8 @@ func _hide_fpv_payload() -> void:
 ## combat target in the blast radius and respawns the operator after a short
 ## pause.  Bombers with a physical drop are told to use the drop button.
 func _activate_fpv_payload() -> void:
+	if _has_mounted_weapon():
+		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
 		return
 	if not _payload_enabled or _payload_dropped:
@@ -10232,7 +10327,7 @@ func _activate_fpv_payload() -> void:
 		_pending_combat_complete = true
 	# Take the drone out of the simulation without triggering a crash message.
 	drone.visible = false
-	drone.freeze = true
+	drone.set_deferred("freeze", true)
 	drone.linear_velocity = Vector3.ZERO
 	drone.angular_velocity = Vector3.ZERO
 	_refresh_model_visibility()
@@ -10405,6 +10500,12 @@ func switch_drone_in_mission(new_preset: int) -> bool:
 
 func _reset_fpv_payload() -> void:
 	_payload_dropped = false
+	if _has_mounted_weapon():
+		_payload_enabled = false
+		if _fpv_payload != null and is_instance_valid(_fpv_payload):
+			_fpv_payload.visible = false
+		_set_warhead_meshes_visible(false)
+		return
 	if _fpv_payload == null or not is_instance_valid(_fpv_payload):
 		return
 	if _heavy_bomber:
@@ -11300,6 +11401,10 @@ func _update_nav_marker() -> void:
 
 
 func _process(delta: float) -> void:
+	if _weapon_hit_timer > 0.0:
+		_weapon_hit_timer = maxf(_weapon_hit_timer - delta, 0.0)
+		if _weapon_reticle != null and is_instance_valid(_weapon_reticle):
+			_weapon_reticle.queue_redraw()
 	if _bomb_cooldown > 0.0:
 		_bomb_cooldown = maxf(_bomb_cooldown - delta, 0.0)
 	if _mission_started and not _mission_finished:
@@ -12166,6 +12271,8 @@ func _is_combat_target_body(body: Node) -> bool:
 ## handling so a strike airframe produces one authoritative area explosion
 ## instead of a small "crash" blast plus a second warhead blast.
 func try_strike_warhead_contact(body: Node, speed: float) -> bool:
+	if _has_mounted_weapon():
+		return false
 	if not _payload_enabled or _payload_dropped or _mission_finished:
 		return false
 	var p := DroneCatalog.preset(Global.drone_preset)
@@ -12231,6 +12338,8 @@ func _check_freestyle_gate_sweep(prev_pos: Vector3, drone_body: Drone) -> void:
 
 
 func _try_kamikaze_impact(impact_speed: float, target_hit: bool = false) -> void:
+	if _has_mounted_weapon():
+		return
 	if Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training \
 			and not OS.has_environment("DRONE_KAMIKAZE_TEST"):
 		return
@@ -12298,7 +12407,25 @@ func _on_drone_crashed(reason: String) -> void:
 		msg = _txt("« ОСТАННІЙ БОРТ ВТРАЧЕНО (0/%d) »", "« FINAL AIRFRAME LOST (0/%d) »") % _sortie_airframes_total
 	elif _airframes_limited():
 		msg += " [%s %d/%d]" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]
+	elif Global.play_mode == Global.PlayMode.TRAINING and not _mission_finished:
+		msg = _txt("« КРАШ — АВТОРЕСТАРТ... »", "« CRASH — AUTO-RESTARTING... »")
+		if _training_auto_restart_timer == null or not is_instance_valid(_training_auto_restart_timer):
+			_training_auto_restart_timer = Timer.new()
+			_training_auto_restart_timer.name = "TrainingAutoRestartTimer"
+			_training_auto_restart_timer.one_shot = true
+			_training_auto_restart_timer.timeout.connect(_on_training_auto_restart)
+			add_child(_training_auto_restart_timer)
+		_training_auto_restart_timer.start(1.25)
 	_set_flash(msg)
+
+
+func _on_training_auto_restart() -> void:
+	if _mission_finished or Global.play_mode != Global.PlayMode.TRAINING:
+		return
+	var tree := get_tree()
+	if tree == null or tree.paused or not is_inside_tree():
+		return
+	_respawn_and_rearm()
 
 
 var _wind_accum: float = 0.0

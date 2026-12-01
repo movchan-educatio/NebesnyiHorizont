@@ -99,14 +99,35 @@ func _ready() -> void:
 		Global.connect("hud_layout_changed", Callable(self, "_on_hud_layout_changed"))
 	_on_hud_layout_changed()
 	await _boot_real_map()
+	await _dismiss_global_loading_overlay()
+
+
+func _dismiss_global_loading_overlay() -> void:
+	var tree := get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	var overlay := tree.root.get_node_or_null("GlobalLoadingOverlay")
+	if overlay != null and is_instance_valid(overlay):
+		await tree.process_frame
+		if not is_inside_tree() or not is_instance_valid(self):
+			return
+		await tree.process_frame
+		if is_instance_valid(overlay):
+			overlay.queue_free()
 
 
 func _exit_tree() -> void:
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		var overlay := tree.root.get_node_or_null("GlobalLoadingOverlay")
+		if overlay != null and is_instance_valid(overlay):
+			overlay.queue_free()
 	if is_instance_valid(Global) and Global.has_signal("hud_layout_changed") \
 			and Global.is_connected("hud_layout_changed", Callable(self, "_on_hud_layout_changed")):
 		Global.disconnect("hud_layout_changed", Callable(self, "_on_hud_layout_changed"))
 	if Global.has_meta("infantry_host_world"):
 		Global.remove_meta("infantry_host_world")
+	DestructionFx.clear_caches()
 	if not _tc_touched:
 		return
 	_tc_touched = false

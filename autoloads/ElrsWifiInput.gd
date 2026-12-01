@@ -39,6 +39,7 @@ const MOBILE_FORMAT_CRSF := 2
 const AUX_DEFAULTS_VERSION := 2
 const OLD_DEFAULT_ACTION_CHANNELS := {
 	"arm": 4, "toggle_arm": 4, "deploy_payload": 5, "activate_payload": 6,
+	"fire_weapon": -1,
 	"cycle_flight_modes": 7, "mode_turtle": 8, "mode_angle": 9,
 	"mode_horizon": 10, "cycle_video_mode": 11, "respawn": 12,
 	"toggle_weather": 13, "pause_menu": 14, "altitude_hold": 15,
@@ -46,6 +47,7 @@ const OLD_DEFAULT_ACTION_CHANNELS := {
 }
 const SAFE_DEFAULT_ACTION_CHANNELS := {
 	"arm": 4, "toggle_arm": 4, "deploy_payload": -1, "activate_payload": -1,
+	"fire_weapon": -1,
 	"cycle_flight_modes": -1, "mode_turtle": -1, "mode_angle": -1,
 	"mode_horizon": -1, "cycle_video_mode": -1, "respawn": -1,
 	"toggle_weather": -1, "pause_menu": -1, "altitude_hold": -1,
@@ -558,8 +560,9 @@ func _dispatch_action_event(action: String, on: bool) -> void:
 	Input.parse_input_event(event)
 	if on:
 		Input.action_press(action)
-		# For non-level switch actions, pulse release so next edge triggers cleanly
-		if action != "arm":
+		# For non-level switch actions, pulse release so next edge triggers cleanly.
+		# "arm" and "fire_weapon" remain held while the physical switch is active.
+		if action != "arm" and action != "fire_weapon":
 			call_deferred("_release_action", action)
 	else:
 		Input.action_release(action)

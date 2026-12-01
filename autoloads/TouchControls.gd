@@ -1186,9 +1186,9 @@ func _layout() -> void:
 	var scale := HudLayoutManagerScript.get_global_scale()
 	_touch_ui_scale = scale
 	if _preview:
-		_radius = clampf(minf(vs.x, vs.y) * 0.115 * scale, 54.0, 180.0)
-		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 48.0, 240.0)
-		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 48.0, 240.0)
+		_radius = clampf(minf(vs.x, vs.y) * 0.145 * scale, 64.0, 225.0)
+		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 56.0, 280.0)
+		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 56.0, 280.0)
 		var preview_bottom := vs.y - 16.0 - notch.w
 		var left_default := Vector2(_left_radius + 34.0 + notch.x, preview_bottom - _left_radius)
 		var right_default := Vector2(vs.x - _right_radius - 34.0 - notch.z, preview_bottom - _right_radius)
@@ -1197,14 +1197,14 @@ func _layout() -> void:
 		_right_anchor = _clamp_stick_center(false,
 				_saved_layout_center("right", right_default, vs), vs, notch)
 	else:
-		_radius = clampf(minf(vs.x, vs.y) * 0.16 * scale, 54.0, 220.0)
-		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 48.0, 260.0)
-		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 48.0, 260.0)
-		var bottom := vs.y - maxf(64.0, notch.w + 16.0)
-		var left_default := Vector2(maxf(vs.x * 0.28, _left_radius + notch.x + 12.0),
+		_radius = clampf(minf(vs.x, vs.y) * 0.20 * scale, 68.0, 360.0)
+		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 60.0, 420.0)
+		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 60.0, 420.0)
+		var bottom := vs.y - maxf(36.0, notch.w + 14.0)
+		var left_default := Vector2(maxf(vs.x * 0.22, _left_radius + notch.x + 14.0),
 				bottom - _left_radius)
-		var right_default := Vector2(minf(vs.x * 0.72,
-				vs.x - _right_radius - notch.z - 12.0), bottom - _right_radius)
+		var right_default := Vector2(minf(vs.x * 0.78,
+				vs.x - _right_radius - notch.z - 14.0), bottom - _right_radius)
 		_left_anchor = _clamp_stick_center(true,
 				_saved_layout_center("left", left_default, vs), vs, notch)
 		_right_anchor = _clamp_stick_center(false,
@@ -1647,7 +1647,7 @@ func _on_payload_button_pressed(is_right: bool) -> void:
 func _weapon_equipped() -> bool:
 	return Global.get_drone_weapon() != "none" \
 			and Global.play_mode != Global.PlayMode.TUTORIAL \
-			and not DroneCatalog.is_uman(Global.drone_preset)
+			and DroneCatalog.weapon_allowed(Global.drone_preset)
 
 
 func _sync_fire_button() -> void:
@@ -1750,7 +1750,7 @@ func _has_mounted_weapon() -> bool:
 	return Global != null \
 			and not (Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training) \
 			and Global.play_mode != Global.PlayMode.TUTORIAL \
-			and not DroneCatalog.is_uman(Global.drone_preset) \
+			and DroneCatalog.weapon_allowed(Global.drone_preset) \
 			and Global.get_drone_weapon() != "none"
 
 
@@ -2303,15 +2303,20 @@ func _layout_hit_test(pos: Vector2) -> String:
 		var control := entry[1] as Control
 		if control != null and control.visible and control.get_global_rect().has_point(pos):
 			return str(entry[0])
-	for osd_entry in _collect_osd_edit_items():
-		var r := osd_entry.get("rect", Rect2()) as Rect2
-		if r.grow(6.0).has_point(pos):
-			return str(osd_entry.get("id", ""))
 	if pos.distance_to(_left_center) <= _left_radius * 1.35:
 		return "left"
 	if pos.distance_to(_right_center) <= _right_radius * 1.35:
 		return "right"
-	return ""
+	var best_osd_id := ""
+	var best_osd_area := INF
+	for osd_entry in _collect_osd_edit_items():
+		var r := osd_entry.get("rect", Rect2()) as Rect2
+		if r.grow(6.0).has_point(pos):
+			var area := r.size.x * r.size.y
+			if area < best_osd_area:
+				best_osd_area = area
+				best_osd_id = str(osd_entry.get("id", ""))
+	return best_osd_id
 
 
 func _layout_item_center(item: String) -> Vector2:

@@ -43,15 +43,17 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 		tracer = AATracer.new()
 		tracer.tracer_color = color
 		tracer.tracer_width = width
+		tracer.player_friendly = friendly
 		parent.add_child(tracer)
 	else:
 		tracer._pooled = false
 		tracer.tracer_color = color
 		tracer.tracer_width = width
+		tracer.player_friendly = friendly
 		if tracer.get_parent() != parent:
 			tracer.reparent(parent, false)
 		if tracer._core != null and tracer._glow != null:
-			var vis := _get_shared_visuals(color, vis_width)
+			var vis := _get_shared_visuals(color, vis_width, friendly)
 			tracer._core.mesh = vis["core_mesh"]
 			tracer._core.material_override = vis["core_mat"]
 			tracer._glow.mesh = vis["glow_mesh"]
@@ -114,30 +116,36 @@ func release_to_pool() -> void:
 	_pool.append(self)
 
 
-static func _get_shared_visuals(color: Color, width: float) -> Dictionary:
-	var key := "%d_%d_%d_%.2f" % [int(round(color.r * 255.0)), int(round(color.g * 255.0)),
-			int(round(color.b * 255.0)), width]
+static func _get_shared_visuals(color: Color, width: float, friendly: bool = false) -> Dictionary:
+	var key := "%d_%d_%d_%.2f_%d" % [int(round(color.r * 255.0)), int(round(color.g * 255.0)),
+			int(round(color.b * 255.0)), width, 1 if friendly else 0]
 	if _shared_visuals.has(key):
 		return _shared_visuals[key]
 	var core_mesh := BoxMesh.new()
-	core_mesh.size = Vector3(0.055, 0.055, 1.5) * width
+	if friendly:
+		core_mesh.size = Vector3(0.018, 0.018, 0.90) * width
+	else:
+		core_mesh.size = Vector3(0.055, 0.055, 1.5) * width
 	var core_mat := StandardMaterial3D.new()
 	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	core_mat.albedo_color = color
 	core_mat.emission_enabled = true
 	core_mat.emission = color
-	core_mat.emission_energy_multiplier = 6.0
+	core_mat.emission_energy_multiplier = 4.5 if friendly else 6.0
 
 	var glow_mesh := BoxMesh.new()
-	glow_mesh.size = Vector3(0.10, 0.10, 1.9) * width
+	if friendly:
+		glow_mesh.size = Vector3(0.042, 0.042, 1.25) * width
+	else:
+		glow_mesh.size = Vector3(0.10, 0.10, 1.9) * width
 	var glow_mat := StandardMaterial3D.new()
 	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	glow_mat.albedo_color = Color(color.r, color.g * 0.55, color.b * 0.18, 0.14)
+	glow_mat.albedo_color = Color(color.r, color.g * 0.65, color.b * 0.25, 0.12 if friendly else 0.14)
 	glow_mat.emission_enabled = true
 	glow_mat.emission = color
-	glow_mat.emission_energy_multiplier = 2.0
+	glow_mat.emission_energy_multiplier = 1.6 if friendly else 2.0
 
 	var entry := {
 		"core_mesh": core_mesh,
@@ -170,7 +178,7 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 
 func _ready() -> void:
 	var width := maxf(tracer_width, 0.2)
-	var vis := _get_shared_visuals(tracer_color, width)
+	var vis := _get_shared_visuals(tracer_color, width, player_friendly)
 	_core = MeshInstance3D.new()
 	_core.mesh = vis["core_mesh"]
 	_core.material_override = vis["core_mat"]
@@ -182,6 +190,41 @@ func _ready() -> void:
 	_glow.material_override = vis["glow_mat"]
 	_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_glow)
+
+
+func _find_air_target_segment_hit(from: Vector3, to: Vector3) -> Dictionary:
+	var tree := get_tree()
+	if tree == null:
+		return {}
+	var best_node: Node3D = null
+	var best_dist_sq := INF
+	var best_point := to
+	var seen: Dictionary = {}
+	for group_name in ["enemy_kamikaze", "air_target"]:
+		for raw in tree.get_nodes_in_group(group_name):
+			var n := raw as Node3D
+			if n == null or not is_instance_valid(n) or not n.is_inside_tree():
+				continue
+			if n == shooter or not n.has_method("take_damage"):
+				continue
+			if n.get("is_destroyed") == true or n.get("phase") == 5 or n.get("phase") == 6:
+				continue
+			var nid := n.get_instance_id()
+			if seen.has(nid):
+				continue
+			seen[nid] = true
+			var center := n.global_position
+			var hit_r := 1.95 if n.is_in_group("enemy_kamikaze") else 2.35
+			var closest := Geometry3D.get_closest_point_to_segment(center, from, to)
+			if closest.distance_squared_to(center) <= hit_r * hit_r:
+				var d2 := from.distance_squared_to(closest)
+				if d2 < best_dist_sq:
+					best_dist_sq = d2
+					best_node = n
+					best_point = closest
+	if best_node != null:
+		return {"collider": best_node, "position": best_point}
+	return {}
 
 
 func _physics_process(delta: float) -> void:
@@ -208,6 +251,12 @@ func _physics_process(delta: float) -> void:
 		skip.append((hit.get("collider") as Drone).get_rid())
 		_ray_query.exclude = skip
 		hit = get_world_3d().direct_space_state.intersect_ray(_ray_query)
+	if player_friendly:
+		var air_hit := _find_air_target_segment_hit(from, to)
+		if not air_hit.is_empty():
+			var air_pos: Vector3 = air_hit["position"]
+			if hit.is_empty() or from.distance_squared_to(air_pos) <= from.distance_squared_to(hit.get("position", to)):
+				hit = air_hit
 	if not hit.is_empty():
 		var collider = hit.get("collider")
 		var point: Vector3 = hit.get("position", to)
@@ -215,7 +264,20 @@ func _physics_process(delta: float) -> void:
 		if player_friendly:
 			if collider != shooter and collider != null and is_instance_valid(collider) \
 					and collider.has_method("take_damage"):
+				var hp_before: Variant = collider.get("health") if "health" in collider else null
+				var was_dead: bool = bool(collider.get("is_destroyed")) if "is_destroyed" in collider else false
 				collider.take_damage(damage, point)
+				var killed := false
+				if not is_instance_valid(collider) or collider.is_queued_for_deletion():
+					killed = true
+				elif not was_dead and "is_destroyed" in collider and bool(collider.get("is_destroyed")):
+					killed = true
+				elif hp_before != null and "health" in collider and float(collider.get("health")) <= 0.0 and float(hp_before) > 0.0:
+					killed = true
+				if scene != null:
+					CombatSfxScript.play_hitmarker(scene, killed)
+					if scene.has_method("notify_weapon_hit"):
+						scene.call("notify_weapon_hit", killed)
 			if scene != null:
 				ExplosionScript.spark_burst(scene, point)
 		elif collider is Drone:
