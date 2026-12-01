@@ -17,6 +17,7 @@ const AIR_TARGET_BLAST_BONUS := 2.0
 
 var radius := 8.0
 var damage := 450.0
+var silent := false
 var _damage_pending := true
 var _age := 0.0
 var _pooled := false
@@ -81,13 +82,14 @@ static func _pop_pooled(pool: Array) -> Node:
 
 
 static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8.0,
-		blast_damage: float = 450.0) -> Explosion:
+		blast_damage: float = 450.0, p_silent: bool = false) -> Explosion:
 	var explosion := _pop_pooled(_explosion_pool) as Explosion
 	if explosion != null:
 		explosion._pooled = false
 		explosion._skip_build = false
 		explosion.radius = blast_radius
 		explosion.damage = blast_damage
+		explosion.silent = p_silent
 		explosion._age = 0.0
 		explosion._damage_pending = true
 		explosion.reparent(parent, false)
@@ -99,6 +101,7 @@ static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8
 	explosion = Explosion.new()
 	explosion.radius = blast_radius
 	explosion.damage = blast_damage
+	explosion.silent = p_silent
 	parent.add_child(explosion)
 	explosion.global_position = world_position
 	return explosion
@@ -123,6 +126,7 @@ func _release_to_pool() -> void:
 	if _pooled:
 		return
 	_pooled = true
+	silent = false
 	set_physics_process(false)
 	for tw in [_flash_tween, _light_tween]:
 		if tw != null and tw.is_valid():
@@ -269,28 +273,29 @@ func _build_vfx() -> void:
 	var p := get_parent()
 	var is_real_blast := damage > 0.0
 	var is_heavy_blast := radius >= 9.0 or damage >= 800.0
-	CombatSfxScript.play_boom(p, global_position,
-			5.5 if is_real_blast else 2.0,
-			is_real_blast,
-			is_heavy_blast if is_real_blast else false)
-	_route_last_sfx_bus(p, &"Combat")
-	if damage > 0.0:
-		# A delayed, quieter tail makes the blast read as a real pressure wave
-		# rather than a single dry sample.  Ambient explosions skip it to keep
-		# the horizon mix clean.
-		var tail_parent_ref: WeakRef = weakref(p)
-		var tail_pos := global_position
-		var tail := Timer.new()
-		tail.one_shot = true
-		tail.wait_time = 0.32
-		p.add_child(tail)
-		tail.timeout.connect(func() -> void:
-			var tp := tail_parent_ref.get_ref() as Node
-			if tp != null and is_instance_valid(tp):
-				CombatSfxScript.play_boom(tp, tail_pos, -13.0)
-				_route_last_sfx_bus(tp, &"Combat")
-			tail.queue_free())
-		tail.start()
+	if not silent:
+		CombatSfxScript.play_boom(p, global_position,
+				5.5 if is_real_blast else 2.0,
+				is_real_blast,
+				is_heavy_blast if is_real_blast else false)
+		_route_last_sfx_bus(p, &"Combat")
+		if damage > 0.0:
+			# A delayed, quieter tail makes the blast read as a real pressure wave
+			# rather than a single dry sample.  Ambient explosions skip it to keep
+			# the horizon mix clean.
+			var tail_parent_ref: WeakRef = weakref(p)
+			var tail_pos := global_position
+			var tail := Timer.new()
+			tail.one_shot = true
+			tail.wait_time = 0.32
+			p.add_child(tail)
+			tail.timeout.connect(func() -> void:
+				var tp := tail_parent_ref.get_ref() as Node
+				if tp != null and is_instance_valid(tp):
+					CombatSfxScript.play_boom(tp, tail_pos, -13.0)
+					_route_last_sfx_bus(tp, &"Combat")
+				tail.queue_free())
+			tail.start()
 	var true_ground_y := _resolve_ground_y(global_position)
 	var is_aerial := (global_position.y - true_ground_y) > 6.0
 	var dfx = load("res://combat/destruction_fx.gd")

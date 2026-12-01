@@ -34,7 +34,8 @@ const TARGET_GROUPS: Array[String] = [
 ]
 const BOX_CLEAR := Color(0.94, 0.36, 0.37, 0.95)
 const BOX_COVER := Color(0.94, 0.36, 0.37, 0.45)
-const BOX_FRIENDLY := Color(0.32, 0.92, 0.46, 0.95)
+const BOX_FRIENDLY := Color(0.24, 0.78, 1.0, 0.95)
+const BOX_FRIENDLY_GOLD := Color(1.0, 0.84, 0.22, 0.96)
 const BUTTON_BG := Color(0.055, 0.062, 0.072, 0.58)
 const BUTTON_BG_PRESSED := Color(0.75, 0.24, 0.12, 0.72)
 const RING_IDLE := Color(0.92, 0.95, 0.98, 0.34)
@@ -85,6 +86,7 @@ var _drag_id: String = ""
 var _drag_pointer: int = -999
 var _drag_offset: Vector2 = Vector2.ZERO
 var _toolbar: HudEditorToolbar = null
+var _stylebox_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -308,6 +310,7 @@ func _disconnect_player() -> void:
 func _exit_tree() -> void:
 	_disconnect_player()
 	_release_all()
+	_stylebox_cache.clear()
 	if is_instance_valid(Global) and Global.has_signal("hud_layout_changed") \
 			and Global.is_connected("hud_layout_changed", Callable(self, "_on_hud_layout_changed")):
 		Global.disconnect("hud_layout_changed", Callable(self, "_on_hud_layout_changed"))
@@ -400,23 +403,29 @@ func _pad_home(vp: Vector2) -> Vector2:
 	return _elem_rect("fps_move_pad", Vector2.ONE * (PAD_RADIUS * 2.0), def_c, vp).get_center()
 
 
-func _fire_center(vp: Vector2) -> Vector2:
+func _fire_default_center(vp: Vector2) -> Vector2:
 	var m := _insets(vp)
 	var r := _fire_radius()
-	var def_c := Vector2(vp.x - m.z - r - 18.0, vp.y - m.w - r - 24.0)
-	return _elem_rect("fps_fire", Vector2.ONE * (FIRE_RADIUS * 2.0), def_c, vp).get_center()
+	return Vector2(vp.x - m.z - r - 18.0, vp.y - m.w - r - 24.0)
+
+
+func _fire_center(vp: Vector2) -> Vector2:
+	return _elem_rect("fps_fire", Vector2.ONE * (FIRE_RADIUS * 2.0), _fire_default_center(vp), vp).get_center()
+
+
+func _ads_default_center(vp: Vector2) -> Vector2:
+	var f := _fire_default_center(vp)
+	var fr := _fire_radius()
+	var ar := _ads_radius()
+	return Vector2(f.x - fr - ar - 14.0, f.y + 18.0)
 
 
 func _ads_center(vp: Vector2) -> Vector2:
-	var f := _fire_center(vp)
-	var fr := _fire_radius()
-	var ar := _ads_radius()
-	var def_c := Vector2(f.x - fr - ar - 14.0, f.y + 18.0)
-	return _elem_rect("fps_ads", Vector2.ONE * (ADS_RADIUS * 2.0), def_c, vp).get_center()
+	return _elem_rect("fps_ads", Vector2.ONE * (ADS_RADIUS * 2.0), _ads_default_center(vp), vp).get_center()
 
 
 func _reload_rect(vp: Vector2) -> Rect2:
-	var f := _fire_center(vp)
+	var f := _fire_default_center(vp)
 	var fr := _fire_radius()
 	var s := HudLayoutManagerScript.get_effective_scale("fps_reload")
 	var sz := RELOAD_SIZE * s
@@ -458,7 +467,7 @@ func _ammo_rect(vp: Vector2) -> Rect2:
 
 
 func _jump_rect(vp: Vector2) -> Rect2:
-	var a := _ads_center(vp)
+	var a := _ads_default_center(vp)
 	var ar := _ads_radius()
 	var s := HudLayoutManagerScript.get_effective_scale("fps_jump")
 	var sz := JUMP_SIZE * s
@@ -600,7 +609,7 @@ func _handle_edit_input(event: InputEvent) -> bool:
 			_move_edit_drag(sd.position)
 			return true
 		return false
-	if event is InputEventMouseButton:
+	if event is InputEventMouseButton and not DisplayServer.is_touchscreen_available():
 		var mb := event as InputEventMouseButton
 		if mb.button_index != MOUSE_BUTTON_LEFT:
 			return false
@@ -615,7 +624,7 @@ func _handle_edit_input(event: InputEvent) -> bool:
 			_end_edit_drag()
 			return true
 		return false
-	if event is InputEventMouseMotion and _drag_pointer == MOUSE_ID and not _drag_id.is_empty():
+	if event is InputEventMouseMotion and not DisplayServer.is_touchscreen_available() and _drag_pointer == MOUSE_ID and not _drag_id.is_empty():
 		_move_edit_drag((event as InputEventMouseMotion).position)
 		return true
 	return false
@@ -629,20 +638,23 @@ func _select_edit_item(id: String) -> void:
 		_overlay.queue_redraw()
 
 
+func _edit_hit_single(id: String, pos: Vector2, vp: Vector2) -> bool:
+	if id == "fps_move_pad":
+		return pos.distance_to(_pad_home(vp)) <= _pad_radius() * 1.25
+	if id == "fps_fire":
+		return pos.distance_to(_fire_center(vp)) <= _fire_radius() * 1.15
+	if id == "fps_ads":
+		return pos.distance_to(_ads_center(vp)) <= _ads_radius() * 1.15
+	return _element_rect(id, vp).grow(6.0).has_point(pos)
+
+
 func _edit_hit_test(pos: Vector2) -> String:
 	var vp := _vp_size()
-	for id in ["fps_menu", "fps_hud_btn", "fps_ammo", "fps_stats", "fps_vehicle",
-			"fps_jump", "fps_reload", "fps_weapons", "fps_ads", "fps_fire", "fps_move_pad"]:
-		if id == "fps_move_pad":
-			if pos.distance_to(_pad_home(vp)) <= _pad_radius() * 1.25:
-				return id
-		elif id == "fps_fire":
-			if pos.distance_to(_fire_center(vp)) <= _fire_radius() * 1.15:
-				return id
-		elif id == "fps_ads":
-			if pos.distance_to(_ads_center(vp)) <= _ads_radius() * 1.15:
-				return id
-		elif _element_rect(id, vp).grow(6.0).has_point(pos):
+	if not _selected_id.is_empty() and _edit_hit_single(_selected_id, pos, vp):
+		return _selected_id
+	for id in ["fps_menu", "fps_hud_btn", "fps_fire", "fps_move_pad", "fps_ads",
+			"fps_ammo", "fps_stats", "fps_vehicle", "fps_jump", "fps_reload", "fps_weapons"]:
+		if _edit_hit_single(id, pos, vp):
 			return id
 	return ""
 
@@ -822,12 +834,20 @@ func _centered_text(font: Font, center: Vector2, s: String, size: int, col: Colo
 
 
 func _round_rect(rect: Rect2, bg: Color, border: Color, radius: float, bw: float = 2.0) -> void:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(int(bw))
-	sb.set_corner_radius_all(int(radius))
-	sb.anti_aliasing = true
+	var r_i := int(radius)
+	var bw_i := int(bw)
+	var key := "%d:%d:%d:%d" % [bg.to_rgba32(), border.to_rgba32(), r_i, bw_i]
+	var sb: StyleBoxFlat = _stylebox_cache.get(key, null) as StyleBoxFlat
+	if sb == null:
+		if _stylebox_cache.size() >= 64:
+			_stylebox_cache.clear()
+		sb = StyleBoxFlat.new()
+		sb.bg_color = bg
+		sb.border_color = border
+		sb.set_border_width_all(bw_i)
+		sb.set_corner_radius_all(r_i)
+		sb.anti_aliasing = true
+		_stylebox_cache[key] = sb
 	_overlay.draw_style_box(sb, rect)
 
 
@@ -948,12 +968,12 @@ func _draw_targets(vp: Vector2) -> void:
 			if fsp.x < -40.0 or fsp.y < -40.0 or fsp.x > vp.x + 40.0 or fsp.y > vp.y + 40.0:
 				continue
 			var fd := origin.distance_to(fpos)
-			var fhalf := clampf(1600.0 / maxf(fd, 1.0), 18.0, 60.0)
-			_draw_brackets(fsp, fhalf, BOX_FRIENDLY)
-			var flbl := "%s • %d %s" % ["TIGR 4x4" if en else "ТИГР · ТЕХНІКА", int(round(fd)), "m" if en else "м"]
+			var fhalf := clampf(1500.0 / maxf(fd, 1.0), 16.0, 48.0)
+			_draw_friendly_diamond(fsp, fhalf * 0.78)
+			var flbl := "%s • %d %s" % ["ALLY TIGR · ENTER" if en else "ВАШ ТИГР · СІСТИ", int(round(fd)), "m" if en else "м"]
 			var ftw := font.get_string_size(flbl, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13).x
-			var flp := Vector2(fsp.x - ftw * 0.5, fsp.y - fhalf - 8.0)
-			_text(font, flp + Vector2(1, 1), flbl, 13, Color(0, 0, 0, 0.7))
+			var flp := Vector2(fsp.x - ftw * 0.5, fsp.y - fhalf * 0.82 - 10.0)
+			_text(font, flp + Vector2(1, 1), flbl, 13, Color(0, 0, 0, 0.78))
 			_text(font, flp, flbl, 13, BOX_FRIENDLY)
 
 	for g in TARGET_GROUPS:
@@ -990,6 +1010,21 @@ func _is_covered(origin: Vector3, t: Node3D) -> bool:
 	if player == null or not player.has_method("_has_line_of_sight"):
 		return false
 	return not bool(player.call("_has_line_of_sight", origin, t))
+
+
+func _draw_friendly_diamond(c: Vector2, half: float) -> void:
+	var pts := PackedVector2Array([
+		c + Vector2(0.0, -half),
+		c + Vector2(half, 0.0),
+		c + Vector2(0.0, half),
+		c + Vector2(-half, 0.0),
+	])
+	_overlay.draw_colored_polygon(pts, Color(BOX_FRIENDLY.r, BOX_FRIENDLY.g, BOX_FRIENDLY.b, 0.14))
+	for i in range(4):
+		var a := pts[i]
+		var b := pts[(i + 1) % 4]
+		_overlay.draw_line(a, b, BOX_FRIENDLY if i < 2 else BOX_FRIENDLY_GOLD, 2.2, true)
+	_overlay.draw_circle(c, 3.0, BOX_FRIENDLY_GOLD)
 
 
 func _draw_brackets(c: Vector2, half: float, col: Color) -> void:

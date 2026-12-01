@@ -297,6 +297,7 @@ var _airframe_fail_timer: Timer = null
 var _kamikaze_respawn_timer: Timer = null
 var _training_auto_restart_timer: Timer = null
 var _victory_timer: Timer = null
+var _last_crash_sfx_ms: int = -5000
 var _weapon_reticle: Control = null
 var _weapon_hit_timer: float = 0.0
 var _weapon_hit_killed: bool = false
@@ -609,6 +610,7 @@ func _ready() -> void:
 	var intended_combat_mission := Global.combat_mission
 	var intended_special_mission := Global.special_mission
 	var intended_drone_preset := Global.drone_preset
+	var intended_drone_weapon := Global.get_drone_weapon()
 	var intended_difficulty := Global.difficulty
 
 	_apply_flight_hud_defaults()
@@ -641,6 +643,7 @@ func _ready() -> void:
 	Global.combat_mission = intended_combat_mission
 	Global.special_mission = intended_special_mission
 	Global.drone_preset = intended_drone_preset
+	Global.menu_settings["drone_weapon"] = intended_drone_weapon
 	Global.difficulty = intended_difficulty
 	_apply_flight_hud_defaults()
 
@@ -9002,9 +9005,9 @@ func _setup_drone_weapon() -> void:
 		if _fpv_payload != null and is_instance_valid(_fpv_payload):
 			_fpv_payload.visible = false
 		_fpv_payload = null
-		_refresh_model_visibility()
-		if TouchControls != null:
-			TouchControls.call("_sync_payload_buttons")
+	_refresh_model_visibility()
+	if TouchControls != null:
+		TouchControls.call("_sync_payload_buttons")
 
 
 func _ammo_count() -> int:
@@ -9494,7 +9497,7 @@ func _prewarm_scene_rendering() -> void:
 			blast_at.y = _terrain_height_at(blast_at.x, blast_at.z) + 0.4
 		else:
 			blast_at.y = _ground_y + 0.4
-		var warm_explosion = fx_script.spawn(self, blast_at, 3.0, 0.0)
+		var warm_explosion = fx_script.spawn(self, blast_at, 3.0, 0.0, true)
 		fx_script.smoke_column(self, blast_at + Vector3.UP * 2.0, 1.0)
 		fx_script.prewarm(self)
 		DestructionFx.prewarm(self, blast_at)
@@ -9849,13 +9852,21 @@ func _update_bomb_drop_camera() -> void:
 		return
 	var drone := get_node_or_null("Drone") as Drone
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
-	if drone == null or not is_instance_valid(drone) or not has_drop:
+	if drone == null or not is_instance_valid(drone) or not has_drop or _has_mounted_weapon():
+		_deactivate_bomb_drop_camera()
+		return
+	var pos := drone.global_position + Vector3(0.0, -0.26, 0.0)
+	var terrain_y := _terrain_height_at(pos.x, pos.z)
+	var agl := drone.global_position.y - terrain_y
+	var armed := drone.flight_controller == null or bool(drone.flight_controller.state_armed)
+	if agl < 0.75 or not armed:
 		_deactivate_bomb_drop_camera()
 		return
 	var cam := _ensure_bomb_drop_camera()
-	var pos := drone.global_position + Vector3(0.0, -0.18, 0.0)
-	var terrain_y := _terrain_height_at(pos.x, pos.z)
-	pos.y = maxf(pos.y, terrain_y + 0.35)
+	pos.y = maxf(pos.y, terrain_y + 0.15)
+	_set_warhead_meshes_visible(false)
+	if _fpv_payload != null and is_instance_valid(_fpv_payload):
+		_fpv_payload.visible = false
 	var fwd := -drone.global_transform.basis.z
 	fwd.y = 0.0
 	if fwd.length_squared() < 0.0001:
@@ -9876,6 +9887,7 @@ func _update_bomb_drop_camera() -> void:
 
 
 func _deactivate_bomb_drop_camera() -> void:
+	var was_active := _bomb_cam_active
 	_bomb_cam_active = false
 	if _bomb_drop_cam != null and is_instance_valid(_bomb_drop_cam):
 		_bomb_drop_cam.current = false
@@ -9886,14 +9898,32 @@ func _deactivate_bomb_drop_camera() -> void:
 			fpv_cam.current = true
 	if _bomb_sight != null and is_instance_valid(_bomb_sight):
 		_bomb_sight.set_bomb_view(false)
+	if was_active:
+		_refresh_model_visibility()
 
 
 func toggle_bomb_drop_camera() -> void:
+	if _has_mounted_weapon():
+		_deactivate_bomb_drop_camera()
+		_set_flash(_txt("КАМЕРА СКИДУ НЕДОСТУПНА З НАВІСНОЮ ЗБРОЄЮ",
+				"DROP CAMERA UNAVAILABLE WITH MOUNTED WEAPON"))
+		return
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
 	if not has_drop:
 		_set_flash(_txt("КАМЕРА СКИДУ ДОСТУПНА ЛИШЕ ДЛЯ ДРОНІВ З БОМБАМИ",
 				"DROP CAMERA REQUIRES A BOMB-CARRYING DRONE"))
 		return
+	if not _bomb_cam_active:
+		var drone := get_node_or_null("Drone") as Drone
+		if drone == null or not is_instance_valid(drone):
+			return
+		var terrain_y := _terrain_height_at(drone.global_position.x, drone.global_position.z)
+		var agl := drone.global_position.y - terrain_y
+		var armed := drone.flight_controller == null or bool(drone.flight_controller.state_armed)
+		if agl < 0.75 or not armed:
+			_set_flash(_txt("КАМЕРА СКИДУ ДОСТУПНА В ПОЛЬОТІ",
+					"DROP CAMERA AVAILABLE IN FLIGHT"))
+			return
 	_bomb_cam_active = not _bomb_cam_active
 	var fpv_cam := get_node_or_null("Drone/FPVCamera") as Camera3D
 	if _bomb_cam_active:
@@ -9915,6 +9945,8 @@ func toggle_bomb_drop_camera() -> void:
 
 
 func toggle_bomb_cam_zoom() -> void:
+	if _has_mounted_weapon():
+		return
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
 	if not _bomb_cam_active and not has_drop:
 		return
@@ -10070,6 +10102,8 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 		var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
 				and not Global.combat_training
 		var n2 := String(mi.name).to_lower()
+		if _is_muzzle_fx_node(mi):
+			return
 		if is_fpv and _is_mounted_weapon_node(mi):
 			mi.visible = true
 			return
@@ -12380,6 +12414,7 @@ func _on_drone_crashed(reason: String) -> void:
 	# A strike airframe that just detonated already ran its respawn sequence;
 	# do not overwrite the kill feed with a generic crash card.  Droppers keep
 	# the normal crash card (their airframe is still visible).
+	_deactivate_bomb_drop_camera()
 	var crash_node := get_node_or_null("Drone") as Drone
 	if _payload_dropped and _payload_enabled \
 			and crash_node != null and not crash_node.visible:
@@ -12397,17 +12432,20 @@ func _on_drone_crashed(reason: String) -> void:
 			msg = _txt("« КРАШ: %s » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
 					"« CRASH: %s » [PRESS R TO RESPAWN]") % reason
 	var crash_drone := get_node_or_null("Drone") as Node3D
-	if crash_drone != null:
+	var now_ms := Time.get_ticks_msec()
+	if crash_drone != null and now_ms - _last_crash_sfx_ms >= 1500:
+		_last_crash_sfx_ms = now_ms
 		CombatSfxScript.play_drone_impact(self, crash_drone.global_position, 0.0)
 		_route_last_sfx_bus(&"Combat")
-		CombatSfxScript.play_boom(self, crash_drone.global_position, -7.0)
-		_route_last_sfx_bus(&"Combat")
+		if reason != "INVERTED_ON_GROUND":
+			CombatSfxScript.play_boom(self, crash_drone.global_position, -7.0)
+			_route_last_sfx_bus(&"Combat")
 	var has_next := consume_sortie_airframe(reason)
 	if not has_next:
 		msg = _txt("« ОСТАННІЙ БОРТ ВТРАЧЕНО (0/%d) »", "« FINAL AIRFRAME LOST (0/%d) »") % _sortie_airframes_total
 	elif _airframes_limited():
 		msg += " [%s %d/%d]" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]
-	elif Global.play_mode == Global.PlayMode.TRAINING and not _mission_finished:
+	elif (Global.play_mode == Global.PlayMode.TRAINING or Global.play_mode == Global.PlayMode.TUTORIAL) and not _mission_finished:
 		msg = _txt("« КРАШ — АВТОРЕСТАРТ... »", "« CRASH — AUTO-RESTARTING... »")
 		if _training_auto_restart_timer == null or not is_instance_valid(_training_auto_restart_timer):
 			_training_auto_restart_timer = Timer.new()
@@ -12420,7 +12458,7 @@ func _on_drone_crashed(reason: String) -> void:
 
 
 func _on_training_auto_restart() -> void:
-	if _mission_finished or Global.play_mode != Global.PlayMode.TRAINING:
+	if _mission_finished or (Global.play_mode != Global.PlayMode.TRAINING and Global.play_mode != Global.PlayMode.TUTORIAL):
 		return
 	var tree := get_tree()
 	if tree == null or tree.paused or not is_inside_tree():
@@ -12612,6 +12650,8 @@ func _configure_fixed_wing_fpv(node: Node) -> void:
 	var hide_props := bool(DroneCatalog.preset(Global.drone_preset).get("fpv_hide_props", false))
 	var hide_warhead := is_freestyle or _has_mounted_weapon() or not _has_hanging_warhead()
 	if node is MeshInstance3D:
+		if _is_muzzle_fx_node(node):
+			return
 		if _is_mounted_weapon_node(node):
 			(node as MeshInstance3D).visible = true
 			return
@@ -12631,6 +12671,10 @@ func _configure_fixed_wing_fpv(node: Node) -> void:
 		(node as Node3D).visible = not hide_props
 	for child in node.get_children():
 		_configure_fixed_wing_fpv(child)
+
+
+func _is_muzzle_fx_node(node: Node) -> bool:
+	return node != null and (node.name == "VolumetricMuzzleFlash" or node.name == "MuzzleFlashLight" or node.is_in_group("muzzle_fx"))
 
 
 func _is_under(node: Node, ancestor: Node) -> bool:

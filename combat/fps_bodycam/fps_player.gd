@@ -511,9 +511,9 @@ func _fire_shotgun() -> void:
 	var dir: Vector3 = _aim_dir()
 	var origin: Vector3 = _muzzle()
 	var tracer_origin: Vector3 = origin + dir * 0.35
-	for i in 8:
-		_spawn_tracer(tracer_origin, _spread(dir, deg_to_rad(3.0)), 165.0, 18.0, Color(1.0, 0.8, 0.4), 0.8)
-	_cone_hit(dir, 55.0, 4.5, 42.0, DAMAGE_GROUPS)
+	for i in 10:
+		_spawn_tracer(tracer_origin, _spread(dir, deg_to_rad(4.8)), 180.0, 22.0, Color(1.0, 0.8, 0.4), 0.85)
+	_cone_hit(dir, 72.0, 6.0, 46.0, DAMAGE_GROUPS, 1.0, 9.5, 1.30)
 	_pitch = clampf(_pitch + deg_to_rad(2.2), deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
 	head.rotation.x = _pitch
 	_last_head_x = _pitch
@@ -634,13 +634,16 @@ func _collect_targets(groups: Array) -> Array[Node3D]:
 
 ## Damages the target closest to the aim axis inside a cone; `chance` lets
 ## long-range automatic fire stay probabilistic.
-func _cone_hit(dir: Vector3, max_range: float, half_deg: float, dmg: float, groups: Array, chance: float = 1.0) -> void:
+func _cone_hit(dir: Vector3, max_range: float, half_deg: float, dmg: float, groups: Array,
+		chance: float = 1.0, air_half_deg: float = -1.0, air_dmg_mult: float = 1.0) -> void:
 	if chance < 1.0 and randf() > chance:
 		return
 	var origin: Vector3 = camera.global_position
-	var cos_lim: float = cos(deg_to_rad(half_deg))
+	var ground_cos_lim: float = cos(deg_to_rad(half_deg))
+	var air_cos_lim: float = cos(deg_to_rad(air_half_deg if air_half_deg > 0.0 else half_deg))
 	var best: Node3D = null
-	var best_dot: float = cos_lim
+	var best_dot: float = minf(ground_cos_lim, air_cos_lim)
+	var best_dmg: float = dmg
 	var best_pt := Vector3.ZERO
 	for t in _collect_targets(groups):
 		var aim_pt := _target_aim_point(t)
@@ -648,13 +651,18 @@ func _cone_hit(dir: Vector3, max_range: float, half_deg: float, dmg: float, grou
 		var dist: float = to_t.length()
 		if dist < 0.5 or dist > max_range:
 			continue
+		var is_air := t.is_in_group("air_target") or t.is_in_group("enemy_fpv_drone") \
+				or t.is_in_group("enemy_kamikaze")
+		var cos_lim: float = air_cos_lim if is_air else ground_cos_lim
 		var d: float = dir.dot(to_t / dist)
-		if d >= best_dot and _has_line_of_sight(origin, t, aim_pt):
+		if d >= cos_lim and d >= best_dot and _has_line_of_sight(origin, t, aim_pt):
 			best_dot = d
 			best = t
 			best_pt = aim_pt
+			var falloff := clampf(1.0 - maxf(dist - 48.0, 0.0) / 24.0 * 0.35, 0.65, 1.0) if max_range <= 80.0 else 1.0
+			best_dmg = dmg * (air_dmg_mult if is_air else 1.0) * falloff
 	if best != null:
-		_apply_damage(best, dmg, best_pt)
+		_apply_damage(best, best_dmg, best_pt)
 
 
 func _segment_hit(origin: Vector3, dir: Vector3, max_range: float, dmg: float) -> void:
@@ -680,7 +688,13 @@ func _has_line_of_sight(from: Vector3, t: Node3D, aim_pt: Vector3 = Vector3.INF)
 	var dest := aim_pt if aim_pt.is_finite() else t.global_position
 	var q := PhysicsRayQueryParameters3D.create(from, dest)
 	q.collision_mask = 1
-	q.exclude = [get_rid()]
+	var ex: Array[RID] = [get_rid()]
+	var tree := get_tree()
+	if tree != null:
+		for fv in tree.get_nodes_in_group("friendly_vehicle"):
+			if fv is CollisionObject3D and is_instance_valid(fv):
+				ex.append((fv as CollisionObject3D).get_rid())
+	q.exclude = ex
 	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(q)
 	if hit.is_empty():
 		return true

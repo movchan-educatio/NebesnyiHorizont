@@ -119,10 +119,13 @@ func _load_map() -> void:
 				_map_instance = c as Node3D
 				break
 	if _map_instance != null:
+		var is_infantry := Global.has_meta("infantry_host_world") and bool(Global.get_meta("infantry_host_world"))
 		_setup_ruins_collisions(_map_instance)
-		_setup_ruins_animations(_map_instance)
+		if not is_infantry:
+			_setup_ruins_animations(_map_instance)
 		_apply_ruins_materials(_map_instance)
-		_setup_ruins_atmosphere_fx(_map_instance)
+		if not is_infantry:
+			_setup_ruins_atmosphere_fx(_map_instance)
 
 
 func _setup_fpv_camera_for_preset() -> void:

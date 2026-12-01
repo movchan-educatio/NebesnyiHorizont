@@ -155,6 +155,14 @@ func _step_weapon_fx(delta: float) -> void:
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(_flash_timer - delta, 0.0)
 		WeaponFxScript.decay_muzzle_fx(_muzzle_rig, _flash_timer)
+	elif not _muzzle_rig.is_empty():
+		var flash := _muzzle_rig.get("flash", null) as MeshInstance3D
+		if flash != null and is_instance_valid(flash) and flash.visible:
+			flash.visible = false
+		var light := _muzzle_rig.get("light", null) as OmniLight3D
+		if light != null and is_instance_valid(light) and light.visible:
+			light.visible = false
+			light.light_energy = 0.0
 
 	# Spring-damped weapon pod kickback on the drone belly.
 	var k := 130.0

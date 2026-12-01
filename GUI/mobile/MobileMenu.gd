@@ -3925,13 +3925,19 @@ func _launch(combat_training: bool = false) -> void:
 		return
 	Global.combat_training = combat_training
 	if combat_training:
-		# Unified proving ground + GRIM-7M (a combat airframe with a real
-		# payload release).  The guide replaces the freestyle ring course.
+		# Unified proving ground. Keep any already-selected combat/armed drone
+		# (e.g. QUAD-5, GRIM-7, GRIM-7M) instead of silently clobbering it; fall
+		# back to GRIM-7M only if the current preset has neither payload nor weapon.
 		_selected_mode = Global.PlayMode.TRAINING
 		_selected_map = "promzona_plavni"
 		_selected_special = 0
 		Global.special_mission = 0
-		DroneCatalog.apply(1)
+		var cur_p: Dictionary = DroneCatalog.preset(Global.drone_preset)
+		var has_combat_loadout := bool(cur_p.get("has_drop", false)) \
+				or bool(cur_p.get("kamikaze", false)) \
+				or (DroneCatalog.weapon_allowed(Global.drone_preset) and Global.get_drone_weapon() != "none")
+		if not has_combat_loadout:
+			DroneCatalog.apply(1)
 	# Умань або фрістайл-дрони — тільки режим фрістайлу на обраній карті.
 	elif _is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset):
 		_selected_mode = Global.PlayMode.TRAINING

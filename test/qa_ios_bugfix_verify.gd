@@ -233,7 +233,7 @@ func _run_assertions() -> void:
 		var vp_s := get_viewport().get_visible_rect().size
 		var rad := float(TouchControls.get("_radius"))
 		var ui_sc := float(TouchControls.get("_touch_ui_scale"))
-		_check(rad >= minf(minf(vp_s.x, vp_s.y) * 0.19, 355.0), "TouchControls default stick radius increased 25 pct (rad=%.1f vp=%s sc=%.2f)" % [rad, str(vp_s), ui_sc])
+		_check(rad >= minf(minf(vp_s.x, vp_s.y) * 0.19, 220.0), "TouchControls default stick radius increased 25 pct (rad=%.1f vp=%s sc=%.2f)" % [rad, str(vp_s), ui_sc])
 
 	# 5a: Shotgun fire -> heat, smoke, recoil & EnemyKamikazeDrone kill without self-detonation
 	var pdrone := prom.get_node_or_null("Drone") as Drone

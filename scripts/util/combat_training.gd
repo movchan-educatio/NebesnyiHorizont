@@ -113,9 +113,25 @@ func _tx(ua: String, en: String) -> String:
 	return en if MenuUI.is_english() else ua
 
 
+func _has_mounted_weapon() -> bool:
+	return Global != null and DroneCatalog.weapon_allowed(Global.drone_preset) and Global.get_drone_weapon() != "none"
+
+
 func _step_data(which_step: int = -1) -> Dictionary:
 	var data: Dictionary = STEP_DATA_EN if MenuUI.is_english() else STEP_DATA
 	var key := step if which_step < 0 else which_step
+	if key == Step.DESTROY and _has_mounted_weapon():
+		if MenuUI.is_english():
+			return {
+				"title": "STEP 3 · DESTROY THE TARGET",
+				"inst": "Aim at the tank and fire your mounted weapon (FIRE / LMB) to destroy the target.",
+				"tip": "Close within 35–55 m and keep the sight centered on the tank.",
+			}
+		return {
+			"title": "КРОК 3 · УРАЖЕННЯ ЦІЛІ",
+			"inst": "Наведіть приціл на танк і відкрийте вогонь (ВОГОНЬ / LMB), щоб знищити ціль.",
+			"tip": "Підлетіть на 35–55 м і тримайте мітку прицілу на корпусі танка.",
+		}
 	return data.get(key, {})
 
 
@@ -453,7 +469,7 @@ func setup_hud(hud_root: Node) -> void:
 	_card.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_card.offset_left = -card_width * 0.5
 	_card.offset_right = card_width * 0.5
-	_card.offset_top = safe_top + maxf(72.0, vp_size.y * 0.085)
+	_card.offset_top = safe_top + maxf(118.0, vp_size.y * 0.145)
 	_card.offset_bottom = _card.offset_top + 146.0
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.045, 0.040, 0.028, 0.92)
@@ -708,6 +724,10 @@ func _metric_text() -> String:
 					int(round(_horizontal_distance()))]
 		Step.DESTROY:
 			var tip := _tx("ПОРАДА: %s", "TIP: %s") % str(_step_data().get("tip", ""))
+			if _has_mounted_weapon():
+				return _tx("ДО ЦІЛІ %d м · ВОГОНЬ — УРАЖЕННЯ · %s",
+						"DISTANCE %d m · FIRE WEAPON · %s") % [
+						int(round(_horizontal_distance())), tip]
 			return _tx("ДО ЦІЛІ %d м · G — СКИД · %s",
 					"DISTANCE %d m · G — RELEASE · %s") % [
 					int(round(_horizontal_distance())), tip]

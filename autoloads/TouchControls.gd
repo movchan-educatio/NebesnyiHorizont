@@ -133,6 +133,7 @@ var _layout_paused_tree := false
 var _layout_preview_osd_root: Control = null
 var _layout_preview_osd_nodes: Dictionary = {}
 var _layout_preview_forced_buttons: Array = []
+var _layout_backdrop: ColorRect = null
 
 
 func _tx(ua: String, en: String) -> String:
@@ -544,6 +545,8 @@ func set_enabled(value: bool) -> void:
 		_layout_drag_pointer = NO_TOUCH
 		if _layout_editor_root != null:
 			_layout_editor_root.visible = false
+		if _layout_backdrop != null:
+			_layout_backdrop.visible = false
 		_bar_open = false
 		if _more_panel != null:
 			_more_panel.visible = false
@@ -749,6 +752,15 @@ func _style_more_panel_buttons() -> void:
 
 
 func _build_layout_editor() -> void:
+	_layout_backdrop = ColorRect.new()
+	_layout_backdrop.name = "TouchLayoutPreviewBackdrop"
+	_layout_backdrop.color = Color(0.02, 0.03, 0.04, 0.82)
+	_layout_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layout_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_layout_backdrop.visible = false
+	_root.add_child(_layout_backdrop)
+	_root.move_child(_layout_backdrop, 0)
+
 	_layout_editor_root = Control.new()
 	_layout_editor_root.name = "TouchLayoutEditor"
 	_layout_editor_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -828,6 +840,8 @@ func _build_preview_osd_mocks() -> void:
 
 
 func _layout_preview_osd() -> void:
+	if _layout_backdrop != null:
+		_layout_backdrop.visible = _layout_editing and _preview
 	if _layout_preview_osd_root == null:
 		return
 	var cur_scene := get_tree().current_scene if get_tree() != null else null
@@ -882,6 +896,8 @@ func _on_layout_edit_pressed() -> void:
 	_apply_top_bar_visibility()
 	if _layout_editor_root != null:
 		_layout_editor_root.visible = true
+	if _layout_backdrop != null:
+		_layout_backdrop.visible = _preview
 	if _layout_toolbar != null:
 		_layout_toolbar.call("reset_toolbar_placement")
 		_layout_toolbar.call("refresh_labels")
@@ -907,6 +923,8 @@ func _on_layout_done_pressed() -> void:
 	_layout_selected_id = ""
 	if _layout_editor_root != null:
 		_layout_editor_root.visible = false
+	if _layout_backdrop != null:
+		_layout_backdrop.visible = false
 	for btn in _layout_preview_forced_buttons:
 		if btn != null and is_instance_valid(btn):
 			(btn as Control).visible = false
@@ -1186,9 +1204,10 @@ func _layout() -> void:
 	var scale := HudLayoutManagerScript.get_global_scale()
 	_touch_ui_scale = scale
 	if _preview:
-		_radius = clampf(minf(vs.x, vs.y) * 0.145 * scale, 64.0, 225.0)
-		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 56.0, 280.0)
-		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 56.0, 280.0)
+		var max_r := minf(vs.y * 0.20, 200.0)
+		_radius = clampf(minf(vs.x, vs.y) * 0.145 * scale, 64.0, max_r)
+		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 56.0, max_r)
+		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 56.0, max_r)
 		var preview_bottom := vs.y - 16.0 - notch.w
 		var left_default := Vector2(_left_radius + 34.0 + notch.x, preview_bottom - _left_radius)
 		var right_default := Vector2(vs.x - _right_radius - 34.0 - notch.z, preview_bottom - _right_radius)
@@ -1197,9 +1216,10 @@ func _layout() -> void:
 		_right_anchor = _clamp_stick_center(false,
 				_saved_layout_center("right", right_default, vs), vs, notch)
 	else:
-		_radius = clampf(minf(vs.x, vs.y) * 0.20 * scale, 68.0, 360.0)
-		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 60.0, 420.0)
-		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 60.0, 420.0)
+		var max_r := minf(vs.y * 0.24, 240.0)
+		_radius = clampf(minf(vs.x, vs.y) * 0.20 * scale, 68.0, minf(vs.y * 0.22, 220.0))
+		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 60.0, max_r)
+		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 60.0, max_r)
 		var bottom := vs.y - maxf(36.0, notch.w + 14.0)
 		var left_default := Vector2(maxf(vs.x * 0.22, _left_radius + notch.x + 14.0),
 				bottom - _left_radius)
@@ -1722,8 +1742,11 @@ func _sync_payload_buttons() -> void:
 	var base_show := enabled and (touch_mode or _layout_editing) \
 			and (not _preview or _layout_editing)
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
-	var bomb_show := enabled and touch_mode and has_drop \
-			and (not _preview or _layout_editing) and not _has_mounted_weapon()
+	var freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training
+	var tutorial := Global != null and Global.play_mode == Global.PlayMode.TUTORIAL
+	var bomb_show := enabled and (touch_mode or _layout_editing) and has_drop \
+			and (not _preview or _layout_editing) and not _has_mounted_weapon() \
+			and (not freestyle and not tutorial or (_preview and _layout_editing))
 	if _drop_cam_button != null:
 		_drop_cam_button.visible = bomb_show
 	if _drop_zoom_button != null:
@@ -1748,7 +1771,6 @@ func _sync_payload_buttons() -> void:
 
 func _has_mounted_weapon() -> bool:
 	return Global != null \
-			and not (Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training) \
 			and Global.play_mode != Global.PlayMode.TUTORIAL \
 			and DroneCatalog.weapon_allowed(Global.drone_preset) \
 			and Global.get_drone_weapon() != "none"
@@ -2178,7 +2200,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	# Desktop QA: one mouse pointer behaves like one finger.
-	if event is InputEventMouseButton:
+	if event is InputEventMouseButton and not DisplayServer.is_touchscreen_available():
 		var mb := event as InputEventMouseButton
 		if mb.button_index != MOUSE_BUTTON_LEFT:
 			return
@@ -2186,7 +2208,7 @@ func _input(event: InputEvent) -> void:
 		if _handle_touch(MOUSE_TOUCH, mb.position, mb.pressed):
 			get_viewport().set_input_as_handled()
 		return
-	if event is InputEventMouseMotion and _mouse_down:
+	if event is InputEventMouseMotion and _mouse_down and not DisplayServer.is_touchscreen_available():
 		var mm := event as InputEventMouseMotion
 		if _drag_touch(MOUSE_TOUCH, mm.position):
 			get_viewport().set_input_as_handled()
@@ -2218,7 +2240,7 @@ func _handle_layout_input(event: InputEvent) -> bool:
 			_move_layout_drag(drag.position)
 			return true
 		return false
-	if event is InputEventMouseButton:
+	if event is InputEventMouseButton and not DisplayServer.is_touchscreen_available():
 		var mouse_button := event as InputEventMouseButton
 		if mouse_button.button_index != MOUSE_BUTTON_LEFT:
 			return false
@@ -2233,8 +2255,8 @@ func _handle_layout_input(event: InputEvent) -> bool:
 			_end_layout_drag()
 			return true
 		return false
-	if event is InputEventMouseMotion and _layout_drag_pointer == MOUSE_TOUCH \
-			and not _layout_drag_id.is_empty():
+	if event is InputEventMouseMotion and not DisplayServer.is_touchscreen_available() \
+			and _layout_drag_pointer == MOUSE_TOUCH and not _layout_drag_id.is_empty():
 		_move_layout_drag((event as InputEventMouseMotion).position)
 		return true
 	return false

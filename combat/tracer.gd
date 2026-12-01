@@ -32,6 +32,8 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 		hit_damage: float, from_shooter: CollisionObject3D,
 		color: Color = Color(1.0, 0.94, 0.55), width: float = 1.0,
 		friendly: bool = false, extra_groups: Array = []) -> AATracer:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return null
 	var tracer: AATracer = null
 	while not _pool.is_empty() and tracer == null:
 		var cand = _pool.pop_back()
@@ -157,10 +159,19 @@ static func _get_shared_visuals(color: Color, width: float, friendly: bool = fal
 	return entry
 
 
+static func clear_pool() -> void:
+	for cand in _pool:
+		if is_instance_valid(cand) and not (cand as Node).is_queued_for_deletion():
+			(cand as Node).queue_free()
+	_pool.clear()
+
+
 func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 		from_shooter: CollisionObject3D) -> void:
+	var safe_dir := direction if (direction.is_finite() and direction.length_squared() >= 1e-6) else Vector3.FORWARD
+	var norm_dir := safe_dir.normalized()
 	global_position = origin
-	velocity = direction.normalized() * speed
+	velocity = norm_dir * speed
 	damage = hit_damage
 	shooter = from_shooter
 	_ray_query.collision_mask = 1
@@ -169,11 +180,11 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 		_ray_query.exclude = [shooter.get_rid()]
 	else:
 		_ray_query.exclude = []
-	var flat := direction.normalized()
-	if flat.length_squared() > 0.0001 and absf(flat.dot(Vector3.UP)) < 0.985:
-		look_at(origin + flat, Vector3.UP)
-	elif flat.length_squared() > 0.0001:
-		look_at(origin + flat, Vector3.FORWARD)
+	if is_inside_tree():
+		if absf(norm_dir.dot(Vector3.UP)) < 0.985:
+			look_at(origin + norm_dir, Vector3.UP)
+		else:
+			look_at(origin + norm_dir, Vector3.FORWARD)
 
 
 func _ready() -> void:
@@ -240,6 +251,9 @@ func _physics_process(delta: float) -> void:
 				_last_whiz_ms = now
 				_whiz_played = true
 				CombatSfxScript.play_bullet_whiz(get_parent(), global_position, -9.0)
+	if not is_inside_tree() or get_world_3d() == null:
+		release_to_pool()
+		return
 	var from := global_position
 	var to := from + velocity * delta
 	_ray_query.from = from

@@ -482,7 +482,7 @@ static func spawn_multiphase_explosion(parent: Node, pos: Vector3, scale_factor:
 	flash_mesh.position.y = 0.16
 	fx_root.add_child(flash_mesh)
 
-	# 3. FireballCore (hot white-orange expanding core -> dark-grey mushroom smoke)
+	# 3. FireballCore (brief additive ignition pulse — never an opaque sphere)
 	var core_mesh := MeshInstance3D.new()
 	core_mesh.name = "FireballCore"
 	var core_sphere := SphereMesh.new()
@@ -495,13 +495,16 @@ static func spawn_multiphase_explosion(parent: Node, pos: Vector3, scale_factor:
 	var core_mat := StandardMaterial3D.new()
 	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	core_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	core_mat.albedo_color = Color(1.0, 0.94, 0.78, 0.95)
-	# Soft-edged puff instead of a hard sphere - the fireball now reads as a
-	# luminous cloud and the dark smoke stage blends into it naturally.
+	core_mat.albedo_color = Color(1.0, 0.88, 0.56, 0.85)
 	core_mat.albedo_texture = puff_tex
 	core_mesh.material_override = core_mat
 	fx_root.add_child(core_mesh)
+
+	_burst(fx_root, pos + Vector3.UP * 0.35, 16 if low else 28, 0.58,
+			Color(1.0, 0.78, 0.34, 0.95), _texture("flame"),
+			2.4 * s, 7.6 * s, Vector3(0.0, 3.8, 0.0), 0.30 * s, 0.78 * s, true)
 
 	# Tiny white-hot ignition core; lives only ~0.3 s and sells the detonation.
 	var hot_mesh := MeshInstance3D.new()
@@ -773,39 +776,40 @@ class _MultiphaseDriver extends Node:
 				flash_mesh.scale = Vector3(fr, fr, 1.0)
 				flash_mat.albedo_color.a = 0.20 * pow(1.0 - ft2, 1.8)
 
-		# 3. FireballCore: hot white-orange (0..0.4 s) -> billowing smoke mushroom (0.4..1.5 s)
+		var cam_fade := 1.0
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		if cam != null and is_instance_valid(cam):
+			var fx_parent := get_parent() as Node3D
+			if fx_parent != null:
+				var cam_dist := cam.global_position.distance_to(fx_parent.global_position)
+				if cam_dist < 6.5:
+					cam_fade = clampf((cam_dist - 1.8) / 4.7, 0.0, 1.0)
+
+		# 3. FireballCore: brief additive thermal pulse (0..0.38 s), never an opaque sphere
 		if core_mesh != null and core_mat != null:
-			var ft := clampf(_t / 1.45, 0.0, 1.0)
-			if ft >= 1.0:
+			var ft := clampf(_t / 0.38, 0.0, 1.0)
+			if ft >= 1.0 or cam_fade <= 0.01:
 				core_mesh.visible = false
 			else:
-				var phase_fire := clampf(_t / 0.40, 0.0, 1.0)
-				var cr := lerpf(0.9, 4.0 * scale_factor, 1.0 - pow(1.0 - ft, 2.1))
-				# Keep the detonation a fireball, not a vertical torch: the
-				# rising column is made by the smoke plume and flame billboards.
-				core_mesh.scale = Vector3(cr, cr * (1.0 + ft * 0.10), cr)
-				core_mesh.position.y = lerpf(0.2, 2.6 * scale_factor, ft)
-				if phase_fire < 1.0:
-					var c1 := Color(1.0, 0.96, 0.78).lerp(Color(1.0, 0.46, 0.09), phase_fire)
-					c1.a = lerpf(0.95, 0.78, phase_fire)
-					core_mat.albedo_color = c1
-				else:
-					var st := ( _t - 0.40 ) / 1.05
-					var c2 := Color(1.0, 0.46, 0.09).lerp(Color(0.18, 0.17, 0.17), clampf(st * 1.4, 0.0, 1.0))
-					c2.a = 0.76 * (1.0 - clampf(st, 0.0, 1.0))
-					core_mat.albedo_color = c2
+				var cr := lerpf(0.55, 1.80 * scale_factor, 1.0 - pow(1.0 - ft, 2.0))
+				core_mesh.scale = Vector3(cr, cr * (1.0 + ft * 0.12), cr)
+				core_mesh.position.y = lerpf(0.25, 1.2 * scale_factor, ft)
+				var c1 := Color(1.0, 0.92, 0.65).lerp(Color(1.0, 0.34, 0.06), ft)
+				c1.a = 0.78 * pow(1.0 - ft, 1.6) * cam_fade
+				core_mat.albedo_color = c1
 
 		# 3b. White-hot ignition flash, gone before the smoke takes over.
 		if hot_mesh != null and hot_mat != null:
-			var ht := clampf(_t / 0.30, 0.0, 1.0)
-			if ht >= 1.0:
+			var ht := clampf(_t / 0.28, 0.0, 1.0)
+			if ht >= 1.0 or cam_fade <= 0.01:
 				hot_mesh.visible = false
 			else:
-				var hr := lerpf(0.6, 2.8 * scale_factor, 1.0 - pow(1.0 - ht, 2.0))
+				var hr := lerpf(0.45, 1.65 * scale_factor, 1.0 - pow(1.0 - ht, 2.0))
 				hot_mesh.scale = Vector3.ONE * hr
-				hot_mesh.position.y = 0.4 + ht * 1.1
+				hot_mesh.position.y = 0.35 + ht * 0.85
 				hot_mat.albedo_color = Color(1.0, lerpf(0.97, 0.52, ht),
-						lerpf(0.82, 0.16, ht), 1.0 - ht)
+						lerpf(0.82, 0.16, ht), (1.0 - ht) * cam_fade)
 
 		# 4. Ballistic DebrisChunks (settle on local_ground_y and free cleanly by ~3.2 s)
 		if debris_mmi != null and is_instance_valid(debris_mmi) and debris_mmi.multimesh != null:

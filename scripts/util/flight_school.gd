@@ -780,7 +780,7 @@ func setup_hud(hud_root: Node) -> void:
 	card_anchor.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	card_anchor.offset_left = -card_width * 0.5
 	card_anchor.offset_right = card_width * 0.5
-	card_anchor.offset_top = safe_top + maxf(64.0, vp_size.y * 0.085)
+	card_anchor.offset_top = safe_top + maxf(118.0, vp_size.y * 0.145)
 	card_anchor.offset_bottom = card_anchor.offset_top + 98.0
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.025, 0.045, 0.034, 0.91)

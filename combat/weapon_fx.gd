@@ -39,17 +39,17 @@ void vertex() {
 
 void fragment() {
 	// Glow concentrates along the forward barrel & muzzle crown, zero at breech/hands.
-	float mask = smoothstep(0.28, 0.92, v_tip_t);
-	float h = clamp((heat_level - 0.12) * 1.16, 0.0, 1.0) * mask;
+	float mask = smoothstep(0.38, 0.94, v_tip_t);
+	float h = clamp((heat_level - 0.14) * 1.18, 0.0, 1.0) * mask;
 	float shimmer = 0.92 + 0.08 * sin(TIME * 7.0 + v_tip_t * 14.0);
 	h *= shimmer;
-	vec3 dark_cherry = vec3(0.50, 0.025, 0.004);
-	vec3 bright_red = vec3(1.00, 0.22, 0.025);
-	vec3 orange_hot = vec3(1.00, 0.62, 0.14);
-	vec3 col = mix(dark_cherry, bright_red, smoothstep(0.05, 0.50, h));
-	col = mix(col, orange_hot, smoothstep(0.50, 0.95, h));
-	ALBEDO = col * (h * 2.25);
-	ALPHA = clamp(h * 0.94, 0.0, 0.94);
+	vec3 dark_cherry = vec3(0.42, 0.014, 0.002);
+	vec3 bright_red = vec3(0.95, 0.13, 0.012);
+	vec3 orange_hot = vec3(1.00, 0.36, 0.045);
+	vec3 col = mix(dark_cherry, bright_red, smoothstep(0.05, 0.55, h));
+	col = mix(col, orange_hot, smoothstep(0.55, 0.96, h));
+	ALBEDO = col * (h * 1.45);
+	ALPHA = clamp(h * 0.62, 0.0, 0.62);
 }
 """
 	_heat_shader = sh
@@ -301,6 +301,7 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictio
 	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	flash.scale = Vector3.ONE * flash_scale
 	flash.visible = false
+	flash.add_to_group("muzzle_fx")
 	anchor.add_child(flash)
 
 	var light := OmniLight3D.new()
@@ -310,6 +311,7 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictio
 	light.omni_range = 7.5
 	light.shadow_enabled = false
 	light.visible = false
+	light.add_to_group("muzzle_fx")
 	anchor.add_child(light)
 
 	return {

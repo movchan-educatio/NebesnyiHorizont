@@ -8,6 +8,7 @@ extends Node3D
 const FpsPlayerScript = preload("res://combat/fps_bodycam/fps_player.gd")
 const FpsTouchHudScript = preload("res://combat/fps_bodycam/fps_touch_hud.gd")
 const FriendlyVehicleScript = preload("res://combat/fps_bodycam/friendly_combat_vehicle.gd")
+const TracerScript = preload("res://combat/tracer.gd")
 const FrontlineTerrainScript = preload("res://scripts/util/frontline_terrain.gd")
 const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 const HudLayoutManagerScript = preload("res://scripts/util/hud_layout_manager.gd")
@@ -127,6 +128,7 @@ func _exit_tree() -> void:
 		Global.disconnect("hud_layout_changed", Callable(self, "_on_hud_layout_changed"))
 	if Global.has_meta("infantry_host_world"):
 		Global.remove_meta("infantry_host_world")
+	TracerScript.clear_pool()
 	DestructionFx.clear_caches()
 	if not _tc_touched:
 		return
@@ -335,14 +337,15 @@ func _spawn_friendly_vehicle() -> void:
 		return
 	if friendly_vehicle != null and is_instance_valid(friendly_vehicle):
 		friendly_vehicle.queue_free()
-	var vx := _anchor.x + 6.5
-	var vz := _anchor.z - 3.5
+	var vx := _anchor.x + 8.5
+	var vz := _anchor.z - 1.2
 	var vy := _find_ground_y(vx, vz) + 0.15
 	friendly_vehicle = FriendlyVehicleScript.new()
 	friendly_vehicle.name = "FriendlyTigr"
 	friendly_vehicle.setup(Callable(self, "_find_ground_y"))
 	add_child(friendly_vehicle)
 	friendly_vehicle.global_position = Vector3(vx, vy, vz)
+	friendly_vehicle.rotation.y = deg_to_rad(-18.0)
 	if friendly_vehicle.has_signal("hit_confirmed") and hud != null and hud.has_method("_on_hit_confirmed"):
 		friendly_vehicle.connect("hit_confirmed", Callable(hud, "_on_hit_confirmed"))
 
