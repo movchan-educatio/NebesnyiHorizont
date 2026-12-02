@@ -215,6 +215,8 @@ var _fps_slider_hud: HSlider = null
 var _fps_label_hud: Label = null
 var _hud_global_scale_slider: HSlider = null
 var _hud_global_scale_lbl: Label = null
+var _hud_infantry_scale_slider: HSlider = null
+var _hud_infantry_scale_lbl: Label = null
 var _hud_global_opacity_slider: HSlider = null
 var _hud_global_opacity_lbl: Label = null
 var _infantry_hud_preview: Node = null
@@ -548,7 +550,7 @@ func _on_prefetch_timer_timeout() -> void:
 
 func _process(delta: float) -> void:
 	if _async_load_active:
-		_poll_async_load()
+		_poll_async_load(delta)
 		if _async_load_active:
 			return
 	if not is_visible_in_tree():
@@ -842,6 +844,7 @@ func _slider(value: float, minv: float, maxv: float, step: float, on_change: Cal
 	s.step = step
 	s.value = value
 	s.custom_minimum_size = Vector2(0, _fs(28))
+	s.focus_mode = Control.FOCUS_NONE
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if _knob_tex != null:
 		s.add_theme_icon_override("grabber", _knob_tex)
@@ -980,7 +983,7 @@ func _build_perf_bars_row(store: Dictionary) -> HBoxContainer:
 		col_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		col_box.add_theme_constant_override("separation", _gap(3))
-		var lbl := _label(str(d["en" if MenuUI.is_english() else "ua"]), 10, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+		var lbl := _label(str(d["en" if MenuUI.is_english() else "ua"]), 13, VoltThemeScript.STONE, VoltThemeScript.font_mono())
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col_box.add_child(lbl)
 		var bar := ProgressBar.new()
@@ -989,7 +992,7 @@ func _build_perf_bars_row(store: Dictionary) -> HBoxContainer:
 		bar.max_value = 100.0
 		bar.value = 70.0
 		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(_ui_sz(68), _gap(5))
+		bar.custom_minimum_size = Vector2(_ui_sz(72), _gap(7))
 		var bg_sb := StyleBoxFlat.new()
 		bg_sb.bg_color = Color(1.0, 1.0, 1.0, 0.11)
 		bg_sb.set_corner_radius_all(99)
@@ -1023,7 +1026,7 @@ func _build_perf_bars_grid(store: Dictionary) -> GridContainer:
 		col_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		col_box.add_theme_constant_override("separation", _gap(3))
-		var lbl := _label(str(d["en" if MenuUI.is_english() else "ua"]), 10, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+		var lbl := _label(str(d["en" if MenuUI.is_english() else "ua"]), 13, VoltThemeScript.STONE, VoltThemeScript.font_mono())
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col_box.add_child(lbl)
 		var bar := ProgressBar.new()
@@ -1033,7 +1036,7 @@ func _build_perf_bars_grid(store: Dictionary) -> GridContainer:
 		bar.value = 70.0
 		bar.show_percentage = false
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bar.custom_minimum_size = Vector2(_ui_sz(116), _gap(4))
+		bar.custom_minimum_size = Vector2(_ui_sz(122), _gap(6))
 		var bg_sb := StyleBoxFlat.new()
 		bg_sb.bg_color = Color(1.0, 1.0, 1.0, 0.11)
 		bg_sb.set_corner_radius_all(99)
@@ -1396,6 +1399,7 @@ func _show(name: String) -> void:
 		_sync_weapon_selector_ui()
 		call_deferred("_fit_hangar_camera")
 	_screen_scrim.color = Color(0.031, 0.031, 0.034, 0.68 if name == "main" else 0.80)
+	_on_mobile_coins_changed(Progress.coins)
 	_update_status()
 	VoltThemeScript.animate_pop_in(_screens[name] as Control, 0.18)
 	_sync_3d_viewports()
@@ -1424,7 +1428,12 @@ func _apply_masthead_layout() -> void:
 		if sub_lbl != null:
 			sub_lbl.visible = _vsize().x >= 620.0
 	_update_nav_capsule()
+	if _elrs_label != null:
+		_elrs_label.clip_text = false
+	if _input_label != null:
+		_input_label.clip_text = false
 	if _gc_top_btn != null:
+		_gc_top_btn.clip_text = false
 		var gc_label := ("GC" if Global.is_game_center_available() else "RECORDS") \
 				if MenuUI.is_english() else "РЕКОРДИ"
 		_gc_top_btn.text = "" if compact else gc_label
@@ -1519,7 +1528,10 @@ func _update_status() -> void:
 			_input_label.text = MenuUI.translate_text("ВХІД: ELRS (RC)")
 			_input_label.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 	else:
-		_elrs_label.text = MenuUI.translate_text(status if not status.is_empty() else "ELRS: ВИМК.")
+		var shown_status := status if not status.is_empty() else "ELRS: ВИМК."
+		if shown_status == "ELRS: ОЧІКУВАННЯ":
+			shown_status = "ELRS: ПОШУК"
+		_elrs_label.text = MenuUI.translate_text(shown_status)
 		_elrs_label.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
 		if _elrs_dot != null:
 			_elrs_dot.color = VoltThemeScript.STONE_DIM
@@ -1645,9 +1657,9 @@ func _build_3d_hero() -> Control:
 	var info_card := PanelContainer.new()
 	info_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	info_card.custom_minimum_size.x = _ui_sz(316)
+	info_card.custom_minimum_size.x = _ui_sz(348)
 	info_card.add_theme_stylebox_override("panel", VoltThemeScript.panel_box(
-			Color(0.031, 0.031, 0.036, 0.72), VoltThemeScript.BORDER, 1, 12, _gap(12), _gap(10), 8))
+			Color(0.031, 0.031, 0.036, 0.76), VoltThemeScript.BORDER, 1, 12, _gap(12), _gap(10), 8))
 	top_info.add_child(info_card)
 
 	var info_v := VBoxContainer.new()
@@ -1698,7 +1710,8 @@ func _build_3d_hero() -> Control:
 		var item: Dictionary = _hero_perf_bars[k]
 		var lbl := item.get("label") as Label
 		if lbl != null:
-			lbl.add_theme_font_size_override("font_size", _fs_small(10))
+			lbl.add_theme_font_size_override("font_size", _fs_small(13))
+			lbl.add_theme_color_override("font_color", VoltThemeScript.STONE)
 	info_v.add_child(perf_grid)
 
 	top_info.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
@@ -1729,7 +1742,8 @@ func _build_3d_hero() -> Control:
 	tut_btn.add_theme_font_size_override("font_size", _fs_small(14))
 	tut_btn.pressed.connect(func():
 		_selected_mode = Global.PlayMode.TUTORIAL
-		_selected_map = "promzona_plavni"
+		if _is_freestyle_map(_selected_map) or _selected_map == "lis_forest_freestyle":
+			_selected_map = "promzona_plavni"
 		if DroneCatalog.is_uman(Global.drone_preset):
 			DroneCatalog.apply(0)
 		_launch()
@@ -1783,7 +1797,7 @@ func _build_3d_hero() -> Control:
 	var chg_card := PanelContainer.new()
 	chg_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chg_card.size_flags_horizontal = Control.SIZE_SHRINK_END
-	chg_card.custom_minimum_size.x = _ui_sz(308)
+	chg_card.custom_minimum_size.x = _ui_sz(342)
 	chg_card.add_theme_stylebox_override("panel", VoltThemeScript.panel_box(
 			Color(0.047, 0.047, 0.054, 0.78), VoltThemeScript.BORDER, 1, 10, _gap(10), _gap(6), 6))
 	right_cluster.add_child(chg_card)
@@ -1888,9 +1902,11 @@ func _build_3d_hero() -> Control:
 	hangar_btn.icon = MenuIcons.icon_hangar(VoltThemeScript.STONE, 18)
 	hangar_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	hangar_btn.expand_icon = false
-	hangar_btn.add_theme_constant_override("h_separation", _gap(7))
+	hangar_btn.clip_text = false
+	hangar_btn.add_theme_constant_override("h_separation", _gap(8))
 	hangar_btn.add_theme_font_size_override("font_size", _fs_small(14))
-	hangar_btn.custom_minimum_size = Vector2(_ui_sz(122), _ui_sz(50))
+	VoltThemeScript.apply_button_variant(hangar_btn, "ghost", 10, _gap(16), _gap(4))
+	hangar_btn.custom_minimum_size = Vector2(_ui_sz(150), _ui_sz(50))
 	hangar_btn.pressed.connect(func(): _show("drone"))
 	cycle_row.add_child(hangar_btn)
 
@@ -2208,10 +2224,11 @@ func _update_hero_drone_info(preset_idx: int) -> void:
 		var loaded := _weapon_loadout(preset_idx, mass, twr)
 		mass = int(loaded["mass"])
 		twr = float(loaded["twr"])
+		var w_str := _weapon_status_text(preset_idx, MenuUI.is_english())
 		if MenuUI.is_english():
-			_hero_drone_specs.text = "MASS %dG  //  TWR %.1f:1  //  %d KV" % [mass, twr, kv]
+			_hero_drone_specs.text = "MASS %dG  //  TWR %.1f:1  //  %d KV  //  %s" % [mass, twr, kv, w_str]
 		else:
-			_hero_drone_specs.text = "МАСА %dГ  //  ТЯГА %.1f:1  //  %d KV" % [mass, twr, kv]
+			_hero_drone_specs.text = "МАСА %dГ  //  ТЯГА %.1f:1  //  %d KV  //  %s" % [mass, twr, kv, w_str]
 	if _hero_index_lbl != null and is_instance_valid(_hero_index_lbl):
 		var list := DroneCatalog.allowed_for_map(_selected_map)
 		var tot := maxi(list.size(), 1)
@@ -3373,8 +3390,7 @@ func _try_confirm_unlock(uid: String, status_lbl: Label = null) -> bool:
 		var need_msg := ("NEED %d COINS (HAVE %d)" if is_en else "ПОТРІБНО %d МОНЕТ (Є %d)") % [cost, Progress.coins]
 		if status_lbl != null and is_instance_valid(status_lbl):
 			status_lbl.text = need_msg
-		if _coin_label != null and is_instance_valid(_coin_label):
-			_coin_label.text = "%d / %d" % [Progress.coins, cost]
+		_on_mobile_coins_changed(Progress.coins)
 		return false
 	if _pending_unlock_id != uid:
 		_pending_unlock_id = uid
@@ -3397,6 +3413,7 @@ func _select_map(card_id: String, row: HBoxContainer = null) -> void:
 			_update_map_cards(target_row)
 		return
 	_selected_map = card_id
+	_on_mobile_coins_changed(Progress.coins)
 	Global.menu_settings["selected_map"] = _selected_map
 	# Нафтова платформа або фрістайл-дрони — тільки режим Фрістайл, але на будь-якій обраній карті.
 	if _is_freestyle_map(card_id) or DroneCatalog.is_uman(Global.drone_preset):
@@ -3499,6 +3516,7 @@ func _select_mobile_mission(mission_id: int, special_id: int) -> void:
 	Global.menu_settings["selected_special"] = _selected_special
 	Global.save_menu_settings()
 	_refresh_mobile_mission_strip()
+	_sync_weapon_selector_ui()
 	_update_play_caption()
 
 
@@ -3554,6 +3572,7 @@ func _select_mobile_difficulty(diff: int) -> void:
 	Global.menu_settings["difficulty"] = Global.difficulty
 	Global.save_menu_settings()
 	_refresh_mobile_mission_strip()
+	_sync_weapon_selector_ui()
 	_update_play_caption()
 
 
@@ -3880,6 +3899,7 @@ func _update_play_modes(row: HBoxContainer) -> void:
 				c.visible = true
 			_apply_button_primary_style(c, mid == _selected_mode)
 	_refresh_mobile_mission_strip()
+	_sync_weapon_selector_ui()
 	_update_play_caption()
 
 
@@ -4038,24 +4058,31 @@ func _launch_infantry_defense() -> void:
 
 
 ## Polled from _process while the mission scene streams in on a worker thread.
-func _poll_async_load() -> void:
+func _poll_async_load(delta: float = 0.016) -> void:
 	var progress: Array = []
 	var status := ResourceLoader.load_threaded_get_status(_async_load_path, progress)
 	match status:
 		ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			if _async_loading_bar != null and is_instance_valid(_async_loading_bar):
 				var ratio := float(progress[0]) if not progress.is_empty() else 0.0
-				var target := 15.0 + clampf(ratio, 0.0, 1.0) * 77.0
-				_async_loading_bar.value = maxf(_async_loading_bar.value,
-						lerpf(_async_loading_bar.value, target, 0.25))
+				var target := 15.0 + clampf(ratio, 0.0, 1.0) * 65.0
+				var creep := minf(84.0, _async_loading_bar.value + delta * 2.2)
+				_async_loading_bar.value = maxf(creep, lerpf(_async_loading_bar.value, target, 0.25))
 		ResourceLoader.THREAD_LOAD_LOADED:
 			var path := _async_load_path
 			var packed := ResourceLoader.load_threaded_get(path) as PackedScene
 			_async_load_active = false
 			_async_load_path = ""
-			if _async_loading_bar != null and is_instance_valid(_async_loading_bar):
-				_async_loading_bar.value = 92.0
+			if _loading_layer != null and is_instance_valid(_loading_layer):
+				LoadingScreen.set_progress(_loading_layer, 86.0)
+			elif _async_loading_bar != null and is_instance_valid(_async_loading_bar):
+				_async_loading_bar.value = 86.0
 			_handing_off_loading = true
+			var tree := get_tree()
+			if tree != null:
+				await tree.process_frame
+				if not is_instance_valid(self) or not is_inside_tree():
+					return
 			if packed != null:
 				get_tree().change_scene_to_packed(packed)
 			else:
@@ -4643,6 +4670,19 @@ func _build_weapon_row(ctx: String = "flight") -> HBoxContainer:
 	return row
 
 
+func _weapon_status_text(preset_idx: int, is_en: bool) -> String:
+	if not DroneCatalog.weapon_allowed(preset_idx):
+		return "WEAPON: —" if is_en else "ЗБРОЯ: —"
+	var wid := Global.get_drone_weapon()
+	var names := {
+		"none": "WEAPON: NONE" if is_en else "ЗБРОЯ: БЕЗ",
+		"shotgun": "WEAPON: SHOTGUN 12GA" if is_en else "ЗБРОЯ: ДРОБОВИК 12К",
+		"mg": "WEAPON: MG" if is_en else "ЗБРОЯ: КУЛЕМЕТ",
+		"launcher": "WEAPON: LAUNCHER" if is_en else "ЗБРОЯ: ГРАНАТОМЕТ",
+	}
+	return str(names.get(wid, names["none"]))
+
+
 func _sync_weapon_selector_ui() -> void:
 	var active := Global.get_drone_weapon()
 	var hangar_idx := _hangar_preview_idx if _hangar_preview_idx >= 0 else Global.drone_preset
@@ -4655,16 +4695,20 @@ func _sync_weapon_selector_ui() -> void:
 		var ctx := str(_weapon_buttons[i].get("ctx", "flight"))
 		var craft_idx := hangar_idx if ctx == "hangar" else Global.drone_preset
 		var allowed := DroneCatalog.weapon_allowed(craft_idx)
-		var locked_pod := not allowed and wid != "none"
-		btn.disabled = locked_pod
-		btn.modulate.a = 0.38 if locked_pod else 1.0
-		var shown_active := active if allowed else "none"
+		var mode_blocked := (ctx == "flight" and _selected_mode == Global.PlayMode.TUTORIAL)
+		var locked_pod := (not allowed or mode_blocked) and wid != "none"
+		btn.disabled = locked_pod or (mode_blocked and wid == "none")
+		btn.modulate.a = 0.38 if locked_pod else (0.72 if mode_blocked else 1.0)
+		var shown_active := active if (allowed and not mode_blocked) else "none"
 		var variant := "primary" if wid == shown_active else "secondary"
 		VoltThemeScript.apply_button_variant(btn, variant, 10, _gap(8), _gap(4))
 
 
 func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 	var craft_idx := (_hangar_preview_idx if _hangar_preview_idx >= 0 else Global.drone_preset) if ctx == "hangar" else Global.drone_preset
+	if ctx == "flight" and _selected_mode == Global.PlayMode.TUTORIAL:
+		_sync_weapon_selector_ui()
+		return
 	if not DroneCatalog.weapon_allowed(craft_idx) and DroneWeaponsScript.normalize_id(weapon_id) != "none":
 		_sync_weapon_selector_ui()
 		return
@@ -4712,10 +4756,11 @@ func _update_hangar_info(preset_idx: int) -> void:
 		var loaded := _weapon_loadout(preset_idx, mass, twr)
 		mass = int(loaded["mass"])
 		twr = float(loaded["twr"])
+		var w_str := _weapon_status_text(preset_idx, is_en)
 		if is_en:
-			_hangar_specs_lbl.text = "MASS %dG // TWR %.1f:1 // %d KV // TILT %d°" % [mass, twr, kv, tilt]
+			_hangar_specs_lbl.text = "MASS %dG // TWR %.1f:1 // %d KV // TILT %d° // %s" % [mass, twr, kv, tilt, w_str]
 		else:
-			_hangar_specs_lbl.text = "МАСА %dГ // ТЯГА %.1f:1 // %d KV // КАМЕРА %d°" % [mass, twr, kv, tilt]
+			_hangar_specs_lbl.text = "МАСА %dГ // ТЯГА %.1f:1 // %d KV // КАМЕРА %d° // %s" % [mass, twr, kv, tilt, w_str]
 	_update_perf_bars(_hangar_perf_bars, p)
 	if _hangar_select_btn != null and is_instance_valid(_hangar_select_btn):
 		var duid := Progress.drone_unlock_id(preset_idx)
@@ -4966,13 +5011,18 @@ func _build_settings_tab_sim() -> void:
 	_settings_panels["sim"] = card
 
 	var scroll := ScrollContainer.new()
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = false
+	scroll.scroll_deadzone = 6
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card.add_child(scroll)
 
 	var sv := VBoxContainer.new()
 	sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sv.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	sv.add_theme_constant_override("separation", _gap(14))
 	scroll.add_child(sv)
 
@@ -5055,6 +5105,14 @@ func _build_settings_tab_sim() -> void:
 		var sw := ToggleSwitch.new(cur_val)
 		sw.toggled.connect(func(on: bool):
 			GameSettings.hud_config[key] = on
+			if not on and (key == "angle_mode" or key == "acro_mode"):
+				var other_key := "acro_mode" if key == "angle_mode" else "angle_mode"
+				if not bool(GameSettings.hud_config.get(other_key, false)):
+					GameSettings.hud_config[other_key] = true
+					var peer := _sim_toggles.get(other_key, null) as ToggleSwitch
+					if peer != null and is_instance_valid(peer):
+						peer.set_pressed_no_signal(true)
+						peer.queue_redraw()
 			GameSettings.save_hud_config()
 		)
 		_sim_toggles[key] = sw
@@ -5206,6 +5264,8 @@ func _build_settings_tab_sim() -> void:
 		t_row.add_child(t_val_lbl)
 		sv.add_child(t_row)
 
+	sv.add_child(_spacer(32))
+
 
 func _open_touch_layout_settings() -> void:
 	var touch := get_node_or_null("/root/TouchControls")
@@ -5228,12 +5288,17 @@ func _on_infantry_hud_preview_closed() -> void:
 
 
 func _sync_hud_sliders() -> void:
-	var sc := HudLayoutManagerScript.get_global_scale()
+	var sc := HudLayoutManagerScript.get_global_scale("fpv")
+	var inf_sc := HudLayoutManagerScript.get_global_scale("infantry")
 	var op := HudLayoutManagerScript.get_global_opacity()
 	if _hud_global_scale_slider != null:
 		_hud_global_scale_slider.set_value_no_signal(sc)
 	if _hud_global_scale_lbl != null:
 		_hud_global_scale_lbl.text = "%d%%" % int(roundf(sc * 100.0))
+	if _hud_infantry_scale_slider != null:
+		_hud_infantry_scale_slider.set_value_no_signal(inf_sc)
+	if _hud_infantry_scale_lbl != null:
+		_hud_infantry_scale_lbl.text = "%d%%" % int(roundf(inf_sc * 100.0))
 	if _hud_global_opacity_slider != null:
 		_hud_global_opacity_slider.set_value_no_signal(op)
 	if _hud_global_opacity_lbl != null:
@@ -5257,9 +5322,11 @@ func _build_settings_tab_hud() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = false
 	card.add_child(scroll)
 	var sv := VBoxContainer.new()
 	sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sv.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	sv.add_theme_constant_override("separation", _gap(14))
 	scroll.add_child(sv)
 
@@ -5269,12 +5336,12 @@ func _build_settings_tab_hud() -> void:
 	sv.add_child(_label(hud_heading, 17 if compact else 20, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
 
 	var is_en := MenuUI.is_english()
-	# Global HUD size & opacity + interactive layout editors (FPV + Infantry)
-	var cur_g_scale := HudLayoutManagerScript.get_global_scale()
+	# Separate global HUD size sliders for FPV and Infantry so 150 % infantry never inflates sticks.
+	var cur_g_scale := HudLayoutManagerScript.get_global_scale("fpv")
 	var gscale_row := HBoxContainer.new()
 	gscale_row.add_theme_constant_override("separation", _gap(12))
 	var gscale_lbl := _label(
-		("HUD Size:" if is_en else "Розмір HUD:") if compact else ("Global HUD size:" if is_en else "Загальний розмір HUD:"),
+		("FPV HUD Size:" if is_en else "HUD (FPV):") if compact else ("FPV HUD size:" if is_en else "Розмір HUD (FPV):"),
 		16 if compact else 17, VoltThemeScript.TEXT)
 	gscale_lbl.custom_minimum_size.x = _fs(124 if compact else 220)
 	gscale_row.add_child(gscale_lbl)
@@ -5287,11 +5354,34 @@ func _build_settings_tab_hud() -> void:
 			var clamped := clampf(val, HudLayoutManagerScript.MIN_GLOBAL_SCALE, HudLayoutManagerScript.MAX_GLOBAL_SCALE)
 			if _hud_global_scale_lbl != null:
 				_hud_global_scale_lbl.text = "%d%%" % int(roundf(clamped * 100.0))
-			HudLayoutManagerScript.set_global_scale(clamped, true)
+			HudLayoutManagerScript.set_global_scale(clamped, true, "fpv")
 	)
 	gscale_row.add_child(_hud_global_scale_slider)
 	gscale_row.add_child(_hud_global_scale_lbl)
 	sv.add_child(gscale_row)
+
+	var cur_inf_scale := HudLayoutManagerScript.get_global_scale("infantry")
+	var iscale_row := HBoxContainer.new()
+	iscale_row.add_theme_constant_override("separation", _gap(12))
+	var iscale_lbl := _label(
+		("Infantry HUD:" if is_en else "HUD Піхота:") if compact else ("Infantry / TIGR HUD size:" if is_en else "Розмір HUD (Піхота / Тигр):"),
+		16 if compact else 17, VoltThemeScript.TEXT)
+	iscale_lbl.custom_minimum_size.x = _fs(124 if compact else 220)
+	iscale_row.add_child(iscale_lbl)
+	_hud_infantry_scale_lbl = _label("%d%%" % int(roundf(cur_inf_scale * 100.0)),
+		17, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	_hud_infantry_scale_lbl.custom_minimum_size.x = _fs(56)
+	_hud_infantry_scale_slider = _slider(cur_inf_scale,
+		HudLayoutManagerScript.MIN_GLOBAL_SCALE, HudLayoutManagerScript.MAX_GLOBAL_SCALE, 0.05,
+		func(val: float):
+			var clamped := clampf(val, HudLayoutManagerScript.MIN_GLOBAL_SCALE, HudLayoutManagerScript.MAX_GLOBAL_SCALE)
+			if _hud_infantry_scale_lbl != null:
+				_hud_infantry_scale_lbl.text = "%d%%" % int(roundf(clamped * 100.0))
+			HudLayoutManagerScript.set_global_scale(clamped, true, "infantry")
+	)
+	iscale_row.add_child(_hud_infantry_scale_slider)
+	iscale_row.add_child(_hud_infantry_scale_lbl)
+	sv.add_child(iscale_row)
 
 	var cur_g_opacity := HudLayoutManagerScript.get_global_opacity()
 	var gop_row := HBoxContainer.new()
@@ -5342,41 +5432,25 @@ func _build_settings_tab_hud() -> void:
 	editors_box.add_child(fps_edit_btn)
 	sv.add_child(editors_box)
 
-	# FPS Counter row (Toggle + Slider 5..60 + Number)
+	# FPS Counter toggle (clean ON/OFF switch; no confusing 5..60 slider)
 	var fps_row := HBoxContainer.new()
+	fps_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fps_row.add_theme_constant_override("separation", _gap(12))
-	var fps_lbl := _label("FPS:" if compact else ("FPS:" if MenuUI.is_english() else "Лічильник FPS:"),
+	var fps_lbl := _label("FPS:" if compact else ("FPS Counter" if MenuUI.is_english() else "Лічильник FPS"),
 			16 if compact else 17, VoltThemeScript.TEXT)
+	fps_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fps_row.add_child(fps_lbl)
 
-	var is_fps_on: bool = int(GameSettings.hud_config.get("fps", 0)) > 0
+	var is_fps_on: bool = int(GameSettings.hud_config.get("fps", 20)) > 0
 	var fps_sw := ToggleSwitch.new(is_fps_on)
-	fps_row.add_child(fps_sw)
-
-	var cur_fps_rate: int = maxi(5, int(GameSettings.hud_config.get("fps", 20)))
-	_fps_label_hud = _label("%d" % cur_fps_rate, 18, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
-	_fps_label_hud.custom_minimum_size.x = _fs(40)
-
-	_fps_slider_hud = _slider(cur_fps_rate, 5, 60, 1, func(val: float):
-		if _fps_label_hud != null:
-			_fps_label_hud.text = "%d" % int(val)
-		if int(GameSettings.hud_config.get("fps", 0)) > 0:
-			GameSettings.hud_config["fps"] = int(val)
-			GameSettings.save_hud_config()
-	)
-	_fps_slider_hud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fps_row.add_child(_fps_slider_hud)
-	fps_row.add_child(_fps_label_hud)
-	sv.add_child(fps_row)
-
 	fps_sw.toggled.connect(func(on: bool):
-		if on:
-			var target_val: int = int(_fps_slider_hud.value) if _fps_slider_hud != null else 20
-			GameSettings.hud_config["fps"] = maxi(5, target_val)
-		else:
-			GameSettings.hud_config["fps"] = 0
+		GameSettings.hud_config["fps"] = 20 if on else 0
 		GameSettings.save_hud_config()
 	)
+	_fps_slider_hud = null
+	_fps_label_hud = null
+	fps_row.add_child(fps_sw)
+	sv.add_child(fps_row)
 
 	# HUD toggles use one column on phones so labels never disappear beyond the
 	# portrait safe area.
@@ -5417,7 +5491,7 @@ func _build_settings_tab_hud() -> void:
 		row.add_child(sw)
 		grid.add_child(row)
 
-	sv.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
+	sv.add_child(_spacer(28))
 
 	var reset_hud_text := ("RESET HUD" if MenuUI.is_english() else "СКИНУТИ HUD") if compact \
 			else ("RESET HUD TO DEFAULTS" if MenuUI.is_english() else "СКИНУТИ HUD ДО СТАНДАРТНИХ")
@@ -6211,6 +6285,12 @@ func _reset_screen_refs() -> void:
 	_settings_body_container = null
 	_fps_slider_hud = null
 	_fps_label_hud = null
+	_hud_global_scale_slider = null
+	_hud_global_scale_lbl = null
+	_hud_infantry_scale_slider = null
+	_hud_infantry_scale_lbl = null
+	_hud_global_opacity_slider = null
+	_hud_global_opacity_lbl = null
 	_screens.clear()
 	_hero_perf_bars.clear()
 	_hangar_perf_bars.clear()

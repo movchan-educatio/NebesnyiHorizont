@@ -377,7 +377,7 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 			_try_activate(next_ip)
 			return
 		if not valid:
-			status_text = "ELRS: ОЧІКУВАННЯ"
+			status_text = "ELRS: ПОШУК"
 			emit_signal("status_changed", status_text)
 
 

@@ -33,6 +33,10 @@ var _prev_mouse_mode: int = Input.MOUSE_MODE_VISIBLE
 var _open: bool = false
 var _current_preset: int = 0
 var _level_root: Node = null
+var _paused_drone: RigidBody3D = null
+var _saved_lin_vel: Vector3 = Vector3.ZERO
+var _saved_ang_vel: Vector3 = Vector3.ZERO
+var _switched_drone: bool = false
 
 
 func _init() -> void:
@@ -152,6 +156,14 @@ func open(level_root: Node, current_preset: int) -> void:
 	_level_root = level_root
 	_current_preset = current_preset
 	_open = true
+	_switched_drone = false
+	_paused_drone = level_root.get_node_or_null("Drone") as RigidBody3D if level_root != null else null
+	if _paused_drone != null and is_instance_valid(_paused_drone):
+		_saved_lin_vel = _paused_drone.linear_velocity
+		_saved_ang_vel = _paused_drone.angular_velocity
+		_paused_drone.linear_velocity = Vector3.ZERO
+		_paused_drone.angular_velocity = Vector3.ZERO
+		_paused_drone.freeze = true
 	var tree := get_tree()
 	_prev_paused = tree.paused if tree != null else false
 	_prev_mouse_mode = Input.get_mouse_mode()
@@ -169,6 +181,11 @@ func close() -> void:
 		return
 	_open = false
 	visible = false
+	if _paused_drone != null and is_instance_valid(_paused_drone) and not _switched_drone:
+		_paused_drone.freeze = false
+		_paused_drone.linear_velocity = _saved_lin_vel
+		_paused_drone.angular_velocity = _saved_ang_vel
+	_paused_drone = null
 	var tree := get_tree()
 	if tree != null:
 		tree.paused = _prev_paused
@@ -366,8 +383,12 @@ func _make_drone_card(idx: int, p: Dictionary, is_active: bool, is_rec: bool) ->
 
 
 func _on_card_pressed(idx: int) -> void:
+	_switched_drone = true
 	_open = false
 	visible = false
+	if _paused_drone != null and is_instance_valid(_paused_drone):
+		_paused_drone.freeze = false
+	_paused_drone = null
 	var tree := get_tree()
 	if tree != null:
 		tree.paused = _prev_paused

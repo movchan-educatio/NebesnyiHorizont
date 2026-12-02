@@ -7,7 +7,7 @@ const WEAPON_IDS: Array[String] = ["none", "shotgun", "mg", "launcher"]
 const SPECS := {
 	"none": {"id": "none", "name": "БЕЗ ЗБРОЇ", "name_en": "NONE", "mass": 0.0,
 			"cog": Vector3.ZERO, "model": "", "ammo": 0},
-	"shotgun": {"id": "shotgun", "name": "ДРОБОВИК 12G", "name_en": "12G SHOTGUN",
+	"shotgun": {"id": "shotgun", "name": "ДРОБОВИК 12К", "name_en": "12GA SHOTGUN",
 			"mass": 0.55, "cog": Vector3(0.0, -0.06, -0.04),
 			"model": "res://Assets/weapons/drone_shotgun.glb", "ammo": 16,
 			"cooldown": 0.55, "damage": 34.0, "pellets": 7, "spread": 0.065,

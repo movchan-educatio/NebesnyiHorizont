@@ -54,6 +54,18 @@ static func ensure_store() -> Dictionary:
 		store["global_opacity"] = clampf(float(store["global_opacity"]), MIN_OPACITY, MAX_OPACITY)
 	if not (store.get("elements", null) is Dictionary):
 		store["elements"] = {}
+	# Build 119: FPV and infantry HUDs used ONE global size, so 150 % chosen in
+	# the infantry editor made the drone sticks gigantic.  Split once: infantry
+	# inherits the old value, FPV keeps it only if it was a sane size.
+	if not store.has("infantry_global_scale"):
+		var old_g := clampf(float(store.get("global_scale", 1.0)), MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
+		store["infantry_global_scale"] = old_g
+		if old_g > 1.2:
+			store["global_scale"] = 1.0
+			ms["touch_layout_scale"] = 1.0
+	else:
+		store["infantry_global_scale"] = clampf(float(store["infantry_global_scale"]),
+				MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
 	var elements: Dictionary = store["elements"]
 	# Migrate legacy touch_layout_positions into unified store without overwriting newer edits.
 	var legacy_pos: Variant = ms.get("touch_layout_positions", {})
@@ -103,17 +115,25 @@ static func _cleanup_elem_if_default(id: String) -> void:
 		elements.erase(id)
 
 
-static func get_global_scale() -> float:
+static func context_for_id(id: String) -> String:
+	return "infantry" if id in INFANTRY_ELEMENT_IDS or id.begins_with("fps_") else "fpv"
+
+
+static func _scale_key(ctx: String) -> String:
+	return "infantry_global_scale" if ctx == "infantry" else "global_scale"
+
+
+static func get_global_scale(ctx: String = "fpv") -> float:
 	var store := ensure_store()
-	return clampf(float(store.get("global_scale", 1.0)), MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
+	return clampf(float(store.get(_scale_key(ctx), 1.0)), MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
 
 
-static func set_global_scale(val: float, save: bool = true) -> void:
+static func set_global_scale(val: float, save: bool = true, ctx: String = "fpv") -> void:
 	var store := ensure_store()
 	var clamped := clampf(val, MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
-	store["global_scale"] = clamped
+	store[_scale_key(ctx)] = clamped
 	var g := _global()
-	if g != null and g.get("menu_settings") is Dictionary:
+	if ctx != "infantry" and g != null and g.get("menu_settings") is Dictionary:
 		(g.get("menu_settings") as Dictionary)["touch_layout_scale"] = clampf(clamped, 0.7, 1.4)
 	if save:
 		save_and_notify()
@@ -192,7 +212,7 @@ static func set_element_scale(id: String, val: float, save: bool = false) -> voi
 
 
 static func get_effective_scale(id: String) -> float:
-	return clampf(get_global_scale() * get_element_scale(id), 0.45, 2.20)
+	return clampf(get_global_scale(context_for_id(id)) * get_element_scale(id), 0.45, 2.20)
 
 
 static func get_element_opacity(id: String) -> float:
@@ -231,7 +251,8 @@ static func reset_element(id: String, save: bool = true) -> void:
 		save_and_notify()
 
 
-static func reset_elements(ids: Array, reset_globals: bool = false, save: bool = true) -> void:
+static func reset_elements(ids: Array, reset_globals: bool = false, save: bool = true,
+		ctx: String = "") -> void:
 	var store := ensure_store()
 	var elements: Dictionary = store["elements"]
 	var g := _global()
@@ -242,18 +263,29 @@ static func reset_elements(ids: Array, reset_globals: bool = false, save: bool =
 		if lp is Dictionary:
 			(lp as Dictionary).erase(id)
 	if reset_globals:
-		store["global_scale"] = 1.0
+		var scope := ctx
+		if scope.is_empty() and not ids.is_empty():
+			scope = context_for_id(str(ids[0]))
+		store[_scale_key(scope)] = 1.0
 		store["global_opacity"] = 1.0
-		if g != null and g.get("menu_settings") is Dictionary:
+		if scope != "infantry" and g != null and g.get("menu_settings") is Dictionary:
 			(g.get("menu_settings") as Dictionary)["touch_layout_scale"] = 1.0
 	if save:
 		save_and_notify()
 
 
-static func reset_all(save: bool = true) -> void:
+## ctx "" resets every HUD (FPV + infantry); "fpv" / "infantry" only that HUD.
+static func reset_all(save: bool = true, ctx: String = "") -> void:
+	if ctx == "fpv":
+		reset_elements(FPV_ELEMENT_IDS, true, save, "fpv")
+		return
+	if ctx == "infantry":
+		reset_elements(INFANTRY_ELEMENT_IDS, true, save, "infantry")
+		return
 	var store := ensure_store()
 	(store["elements"] as Dictionary).clear()
 	store["global_scale"] = 1.0
+	store["infantry_global_scale"] = 1.0
 	store["global_opacity"] = 1.0
 	var g := _global()
 	if g != null and g.get("menu_settings") is Dictionary:

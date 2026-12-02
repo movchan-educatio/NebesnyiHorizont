@@ -631,7 +631,9 @@ func drop_payload() -> bool:
 		agl -= float(level.call("_find_ground_y",
 				_drone.global_position.x, _drone.global_position.z))
 	if agl < 1.6:
-		_message("TOO LOW TO RELEASE", Color(1.0, 0.6, 0.3), 1.4)
+		var low_msg: String = ("TOO LOW — CLIMB HIGHER" if MenuUI.is_english()
+				else "ЗАНАДТО НИЗЬКО — НАБЕРІТЬ ВИСОТУ")
+		_message(low_msg, Color(1.0, 0.6, 0.3), 1.4)
 		return false
 	var forward := -_drone.global_transform.basis.z
 	var unit_mass := _payload_unit_mass(p)
@@ -662,8 +664,8 @@ func drop_payload() -> bool:
 	if _drone != null and _drone.has_method("drop_payload_action"):
 		dropped_weight = _drone.drop_payload_action()
 	if dropped_weight > 0.001:
-		var drop_message := ("PAYLOAD DROP: -%.2f kg (THRUST INCREASED)" if MenuUI.is_english()
-				else "СКИД: -%.2f кг (ТЯГА ЗРОСЛА)") % dropped_weight
+		var drop_message := ("PAYLOAD DROP: -%.2f kg · THRUST UP" if MenuUI.is_english()
+				else "СКИД: -%.2f кг · ТЯГА ВИЩА") % dropped_weight
 		_message(drop_message, Color(1.0, 0.9, 0.55), 1.5)
 	else:
 		_message("BOMB AWAY", Color(1.0, 0.9, 0.55), 1.2)

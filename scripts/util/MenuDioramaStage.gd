@@ -244,14 +244,14 @@ func _build_props(fwd_cam: Vector3, back: Vector3, right: Vector3) -> void:
 			Vector3.ONE * 0.86
 		)
 
-		var tube_pos := back * (0.62 * _scale_k) + right * (0.04 * _scale_k)
+		var tube_pos := back * (0.80 * _scale_k) + right * (0.14 * _scale_k)
 		tube_pos.y = base_y
 		_spawn_prop(
 			GLB_ORDNANCE,
 			"OrdnanceTube",
 			tube_pos,
 			face_cam_yaw + deg_to_rad(14.0),
-			Vector3.ONE * 0.80
+			Vector3.ONE * 0.68
 		)
 
 		# 4. Left-Rear Cluster (kept lower profile so top-left text «КВАД-5» stays clear)
@@ -314,9 +314,9 @@ func _build_props(fwd_cam: Vector3, back: Vector3, right: Vector3) -> void:
 		_spawn_prop(
 			GLB_ORDNANCE,
 			"OrdnanceTube",
-			back * (0.62 * _scale_k) - right * (0.04 * _scale_k) + Vector3(0.0, base_y, 0.0),
+			back * (0.80 * _scale_k) + right * (0.12 * _scale_k) + Vector3(0.0, base_y, 0.0),
 			face_cam_yaw + deg_to_rad(14.0),
-			Vector3.ONE * 0.76
+			Vector3.ONE * 0.66
 		)
 		_spawn_prop(
 			GLB_RADIO,

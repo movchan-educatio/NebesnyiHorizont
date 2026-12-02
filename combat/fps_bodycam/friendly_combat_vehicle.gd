@@ -127,7 +127,7 @@ func _build_body() -> void:
 	# Roof RWS Heavy 14.5mm Autocannon Turret (raised cleanly above cupola)
 	turret_yaw_node = Node3D.new()
 	turret_yaw_node.name = "TurretYaw"
-	turret_yaw_node.position = Vector3(0.0, 2.48, -0.15)
+	turret_yaw_node.position = Vector3(0.0, 2.62, -0.10)
 	add_child(turret_yaw_node)
 
 	var base_mat := StandardMaterial3D.new()
@@ -158,8 +158,9 @@ func _build_body() -> void:
 	var pm := CylinderMesh.new()
 	pm.top_radius = 0.40
 	pm.bottom_radius = 0.48
-	pm.height = 0.20
+	pm.height = 0.34
 	ped.mesh = pm
+	ped.position = Vector3(0.0, -0.05, 0.0)
 	ped.material_override = armor_mat
 	turret_yaw_node.add_child(ped)
 
@@ -315,9 +316,14 @@ func exit_driver() -> Vector3:
 	return out_pos
 
 
+func _rear_min_pitch_rad() -> float:
+	var rear_blend := clampf((absf(wrapf(_turret_yaw, -PI, PI)) - deg_to_rad(100.0)) / deg_to_rad(30.0), 0.0, 1.0)
+	return lerpf(deg_to_rad(-16.0), deg_to_rad(-4.0), rear_blend)
+
+
 func add_aim_delta(delta_px: Vector2) -> void:
 	_turret_yaw -= delta_px.x * LOOK_SENS
-	_turret_pitch = clampf(_turret_pitch - delta_px.y * LOOK_SENS, deg_to_rad(-16.0), deg_to_rad(72.0))
+	_turret_pitch = clampf(_turret_pitch - delta_px.y * LOOK_SENS, _rear_min_pitch_rad(), deg_to_rad(72.0))
 
 
 func _step_turret_fx(delta: float) -> void:
@@ -357,17 +363,17 @@ func _is_hull_blocked(move_dir: Vector3) -> bool:
 	var ex: Array[RID] = [get_rid()]
 	if driver is CollisionObject3D and is_instance_valid(driver):
 		ex.append((driver as CollisionObject3D).get_rid())
-	for lat: float in [-0.95, 0.0, 0.95]:
-		for h: float in [0.80, 1.45]:
-			var start: Vector3 = global_position + Vector3(0.0, h, 0.0) + right * lat + d * 0.4
-			var q := PhysicsRayQueryParameters3D.create(start, start + d * 2.55)
-			q.collision_mask = 1
+	for lat: float in [-1.22, -0.62, 0.0, 0.62, 1.22]:
+		for h: float in [0.45, 1.15, 1.85]:
+			var start: Vector3 = global_position + Vector3(0.0, h, 0.0) + right * lat + d * 0.45
+			var q := PhysicsRayQueryParameters3D.create(start, start + d * 3.05)
+			q.collision_mask = 1 | 4
 			q.collide_with_areas = false
 			q.exclude = ex
 			var hit := space.intersect_ray(q)
 			if not hit.is_empty():
 				var normal: Vector3 = hit.get("normal", Vector3.UP)
-				if absf(normal.y) < 0.55:
+				if absf(normal.y) < 0.72:
 					return true
 	return false
 
@@ -414,6 +420,7 @@ func _physics_process(delta: float) -> void:
 
 		if turret_yaw_node != null:
 			turret_yaw_node.rotation.y = _turret_yaw
+		_turret_pitch = clampf(_turret_pitch, _rear_min_pitch_rad(), deg_to_rad(72.0))
 		if turret_pitch_node != null:
 			turret_pitch_node.rotation.x = _turret_pitch
 
@@ -430,7 +437,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _fire_turret() -> void:
-	if gunner_cam == null:
+	var tree := get_tree()
+	if tree == null or not is_inside_tree() or gunner_cam == null or not is_instance_valid(gunner_cam) \
+			or muzzle_point == null or not is_instance_valid(muzzle_point):
 		return
 	_cooldown = FIRE_COOLDOWN
 	var dir := -gunner_cam.global_transform.basis.z.normalized()
@@ -448,7 +457,7 @@ func _fire_turret() -> void:
 
 	var base_origin := muzzle_point.global_position if muzzle_point != null else gunner_cam.global_position + dir * 1.6
 	var origin := base_origin + gunner_cam.global_transform.basis.x * side_x
-	var root_scene := get_tree().current_scene if get_tree().current_scene != null else get_parent()
+	var root_scene := tree.current_scene if tree.current_scene != null else get_parent()
 	if root_scene != null and is_instance_valid(root_scene) and root_scene.is_inside_tree():
 		TracerScript.acquire(root_scene, origin, dir, 235.0, TURRET_DMG, self, Color(1.0, 0.65, 0.22), 1.5, true)
 		if turret_pitch_node != null and turret_pitch_node.is_inside_tree():
@@ -459,10 +468,13 @@ func _fire_turret() -> void:
 
 
 func _hit_along_ray(origin: Vector3, dir: Vector3, max_range: float) -> void:
+	var tree := get_tree()
+	if tree == null or not is_inside_tree():
+		return
 	var best: Node3D = null
 	var best_t: float = max_range
 	for g in DAMAGE_GROUPS:
-		for n in get_tree().get_nodes_in_group(g):
+		for n in tree.get_nodes_in_group(g):
 			var t := n as Node3D
 			if t == null or not is_instance_valid(t) or t.is_queued_for_deletion():
 				continue
@@ -476,10 +488,25 @@ func _hit_along_ray(origin: Vector3, dir: Vector3, max_range: float) -> void:
 			if along < 1.5 or along > best_t:
 				continue
 			var perp := (to_t - dir * along).length()
-			var tol := 2.4 if t.is_in_group("vehicle") else 1.8
+			var tol := 3.2 if t.is_in_group("vehicle") else 2.2
 			if perp <= tol:
 				best = t
 				best_t = along
+	if best == null and get_world_3d() != null:
+		var space := get_world_3d().direct_space_state
+		if space != null:
+			var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_range)
+			q.collision_mask = 1
+			q.collide_with_areas = false
+			q.exclude = [get_rid()]
+			var rhit := space.intersect_ray(q)
+			if not rhit.is_empty():
+				var cur: Node = rhit.get("collider") as Node
+				while cur != null and cur != self:
+					if cur is Node3D and cur.has_method("take_damage") and not cur.is_in_group("friendly_vehicle") and not cur.is_in_group("player"):
+						best = cur as Node3D
+						break
+					cur = cur.get_parent()
 	if best != null and best.has_method("take_damage"):
 		var hp_before: Variant = best.get("health") if "health" in best else null
 		best.call("take_damage", TURRET_DMG, best.global_position)

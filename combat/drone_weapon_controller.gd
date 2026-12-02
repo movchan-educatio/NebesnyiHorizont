@@ -299,7 +299,7 @@ func fire_once() -> bool:
 		_fire_bullets(muzzle_world, aim_basis, forward)
 
 	# Heat, barrel smoke, volumetric flash, light, recoil & ejected brass/hull.
-	var heat_add := 0.28 if weapon_id == "shotgun" else (0.48 if weapon_id == "launcher" else 0.075)
+	var heat_add := 0.32 if weapon_id == "shotgun" else (0.48 if weapon_id == "launcher" else 0.075)
 	_barrel_heat = clampf(_barrel_heat + heat_add, 0.0, 1.0)
 	WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
 	var heat_smoke := _muzzle_rig.get("heat_smoke", null) as GPUParticles3D

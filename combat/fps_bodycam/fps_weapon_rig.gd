@@ -210,25 +210,30 @@ func _disable_shadows(node: Node) -> void:
 func _apply_optic_materials(node: Node) -> void:
 	var mi := node as MeshInstance3D
 	if mi != null and mi.mesh != null:
+		var node_key := String(mi.name).to_lower()
+		var mesh_key := String(mi.mesh.resource_name).to_lower()
 		for surf in range(mi.mesh.get_surface_count()):
 			var mat := mi.get_active_material(surf)
-			if mat is BaseMaterial3D:
-				var mname := mat.resource_name.to_lower()
-				if mname.contains("optic_glass"):
-					var gm := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
-					gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-					gm.albedo_color = Color(0.18, 0.55, 0.48, 0.22)
-					gm.roughness = 0.05
-					gm.metallic = 0.1
-					gm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
-					mi.set_surface_override_material(surf, gm)
-				elif mname.contains("reticle_dot"):
-					var rm := StandardMaterial3D.new()
-					rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-					rm.albedo_color = Color(0.18, 1.0, 0.40, 0.95)
-					rm.emission_enabled = true
-					rm.emission = Color(0.18, 1.0, 0.40)
-					rm.emission_energy_multiplier = 2.2
-					mi.set_surface_override_material(surf, rm)
+			var mname := mat.resource_name.to_lower() if mat != null else ""
+			var sname: String = (mi.mesh as ArrayMesh).surface_get_name(surf).to_lower() if mi.mesh is ArrayMesh else ""
+			var key := "%s %s %s %s" % [node_key, mesh_key, mname, sname]
+			if key.contains("optic_glass"):
+				var gm := StandardMaterial3D.new()
+				gm.resource_name = "optic_glass"
+				gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				gm.albedo_color = Color(0.14, 0.62, 0.52, 0.16)
+				gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+				gm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+				gm.render_priority = 2
+				mi.set_surface_override_material(surf, gm)
+			elif key.contains("reticle_dot"):
+				var rm := StandardMaterial3D.new()
+				rm.resource_name = "reticle_dot"
+				rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				rm.albedo_color = Color(0.14, 1.0, 0.36, 0.96)
+				rm.render_priority = 3
+				mi.set_surface_override_material(surf, rm)
 	for child in node.get_children():
 		_apply_optic_materials(child)

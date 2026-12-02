@@ -358,8 +358,9 @@ func _spawn_player() -> void:
 
 	player = FpsPlayerScript.new()
 	player.name = "FpsPlayer"
+	player.add_to_group("player")
 	player.collision_layer = 2
-	player.collision_mask = 1
+	player.collision_mask = 1 | 4
 	add_child(player)
 	player.global_position = _anchor
 	player.connect("player_died", _on_player_died)
@@ -409,14 +410,21 @@ func _physics_process(_delta: float) -> void:
 func _check_tracer_hits() -> void:
 	if player == null or not bool(player.get("alive")):
 		return
-	var chest := player.global_position + Vector3(0.0, 1.2, 0.0)
+	var in_veh := bool(player.get("in_vehicle")) and friendly_vehicle != null \
+			and is_instance_valid(friendly_vehicle) and not bool(friendly_vehicle.get("is_destroyed"))
+	var target_pt := (friendly_vehicle.global_position + Vector3(0.0, 1.4, 0.0)) if in_veh \
+			else (player.global_position + Vector3(0.0, 1.2, 0.0))
+	var hit_rad := 3.4 if in_veh else TRACER_HIT_RADIUS
 	for t in get_tree().get_nodes_in_group("aa_tracer"):
 		var tracer := t as Node3D
 		if tracer == null or not tracer.visible or bool(tracer.get("player_friendly")):
 			continue
-		if tracer.global_position.distance_to(chest) > TRACER_HIT_RADIUS:
+		if tracer.global_position.distance_to(target_pt) > hit_rad:
 			continue
-		player.call("take_damage", float(tracer.get("damage")), chest)
+		if in_veh:
+			friendly_vehicle.call("take_damage", float(tracer.get("damage")), target_pt)
+		else:
+			player.call("take_damage", float(tracer.get("damage")), target_pt)
 		if tracer.has_method("release_to_pool"):
 			tracer.call("release_to_pool")
 		else:
@@ -573,6 +581,39 @@ func _spawn_air_vehicle(kind: int, variant: String, angle: float, speed: float, 
 	_enemies.append(v)
 
 
+func _clear_ruins_spawn(pos: Vector3, margin: float = 2.6) -> Vector3:
+	if frontline_map != "ruins":
+		return pos
+	var ruins_cls := load("res://sceneries/RuinsLevel.gd")
+	var excl: Variant = ruins_cls.get("BUILDING_EXCLUSIONS") if ruins_cls != null else null
+	if not (excl is Array):
+		return pos
+	var p := pos
+	for _pass in range(3):
+		for rect in excl as Array:
+			if not (rect is Array) or (rect as Array).size() < 4:
+				continue
+			var x0 := float(rect[0]) - margin
+			var z0 := float(rect[1]) - margin
+			var x1 := float(rect[2]) + margin
+			var z1 := float(rect[3]) + margin
+			if p.x >= x0 and p.x <= x1 and p.z >= z0 and p.z <= z1:
+				var dl := absf(p.x - x0)
+				var dr := absf(x1 - p.x)
+				var dt := absf(p.z - z0)
+				var db := absf(z1 - p.z)
+				var m := minf(minf(dl, dr), minf(dt, db))
+				if m == dl:
+					p.x = x0 - 0.5
+				elif m == dr:
+					p.x = x1 + 0.5
+				elif m == dt:
+					p.z = z0 - 0.5
+				else:
+					p.z = z1 + 0.5
+	return p
+
+
 func _spawn_rifleman(idx: int, angle: float) -> void:
 	var s := EnemyRifleman.new()
 	s.max_health = 45.0
@@ -582,6 +623,9 @@ func _spawn_rifleman(idx: int, angle: float) -> void:
 	if frontline_map == "oilrig":
 		sx = _anchor.x + randf_range(-12.0, 12.0)
 		sz = _anchor.z - randf_range(12.0, 22.0)
+	var clean := _clear_ruins_spawn(Vector3(sx, 0.0, sz), 2.8)
+	sx = clean.x
+	sz = clean.z
 	var sy := _find_ground_y(sx, sz)
 	add_child(s)
 	s.global_position = Vector3(sx, sy, sz)
@@ -620,10 +664,10 @@ func _spawn_ground_vehicle(variant: String, idx: int) -> void:
 	var cx := _anchor.x + side_x
 	var cz := _anchor.z + dist_z
 	var wps := [
-		Vector3(cx - 22.0, 0.0, cz),
-		Vector3(cx + 22.0, 0.0, cz - 14.0),
-		Vector3(cx + 18.0, 0.0, cz + 12.0),
-		Vector3(cx - 18.0, 0.0, cz + 10.0),
+		_clear_ruins_spawn(Vector3(cx - 22.0, 0.0, cz), 4.0),
+		_clear_ruins_spawn(Vector3(cx + 22.0, 0.0, cz - 14.0), 4.0),
+		_clear_ruins_spawn(Vector3(cx + 18.0, 0.0, cz + 12.0), 4.0),
+		_clear_ruins_spawn(Vector3(cx - 18.0, 0.0, cz + 10.0), 4.0),
 	]
 	add_child(v)
 	var gy := _find_ground_y(wps[0].x, wps[0].z)

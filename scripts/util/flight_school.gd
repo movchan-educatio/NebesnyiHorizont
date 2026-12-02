@@ -139,7 +139,18 @@ func _tx(ua: String, en: String) -> String:
 func _step_data(step: int = -1) -> Dictionary:
 	var data: Dictionary = STEP_DATA_EN if MenuUI.is_english() else STEP_DATA
 	var key := current_step if step < 0 else step
-	return data.get(key, {})
+	var raw: Dictionary = data.get(key, {})
+	if raw.is_empty():
+		return raw
+	var is_touch := (TouchControls != null and bool(TouchControls.touch_mode)) or MenuUI.is_mobile_ui()
+	if not is_touch:
+		return raw
+	var out: Dictionary = raw.duplicate()
+	var inst := str(out.get("inst", ""))
+	inst = inst.replace(" (ПРОБІЛ)", "").replace(" (SPACE)", "")
+	inst = inst.replace("НАТИСНІТЬ R", "НАТИСНІТЬ RESET")
+	out["inst"] = inst
+	return out
 
 var current_step: int = Step.GATES
 var passed_count: int = 0

@@ -24,7 +24,7 @@ func _ready() -> void:
 	load_hud_config()
 
 var hud_config := {"fps": 20, "crosshair": false, "ladder": false,
-		"speed": true, "altitude": true, "heading": true, "sticks": true, "rpm": false,
+		"speed": false, "altitude": false, "heading": false, "sticks": true, "rpm": false,
 		"osd": true, "fpv_rig": true, "weather": 0, "rain_lens_fx": true,
 		"sim_thrust": true,
 		"infinite_battery": true,
@@ -67,7 +67,8 @@ var hud_config := {"fps": 20, "crosshair": false, "ladder": false,
 		"rc_expo": 0.20,
 		"rc_super_rate": 0.70,
 		"rc_deadzone": 0.02,
-		"fpv_rig_v2_migrated": true}
+		"fpv_rig_v2_migrated": true,
+		"hud_clean_v2_migrated": true}
 
 
 func load_hud_config() -> void:
@@ -79,6 +80,7 @@ func load_hud_config() -> void:
 		var has_reb_zones := false
 		var has_profile := false
 		var has_fpv_rig_v2 := false
+		var has_hud_clean_v2 := false
 		if config.has_section(hud_section):
 			for key in config.get_section_keys(hud_section):
 				var value = config.get_value(hud_section, key)
@@ -86,9 +88,12 @@ func load_hud_config() -> void:
 					has_reb_zones = true
 				elif key == "fpv_rig_v2_migrated":
 					has_fpv_rig_v2 = bool(value)
+				elif key == "hud_clean_v2_migrated":
+					has_hud_clean_v2 = bool(value)
 				if hud_config.has(key):
 					if key == "fps" and (value is int or value is float):
-						hud_config[key] = clamp(int(value), 5, 60)
+						var raw_fps := int(value)
+						hud_config[key] = 0 if raw_fps <= 0 else clampi(raw_fps, 5, 60)
 					elif key == "weather" and (value is int or value is float):
 						# 0 Clear, 1 Rain, 2 Storm, 3 Night, 4 Dust.
 						hud_config[key] = clampi(int(value), 0, 4)
@@ -143,6 +148,20 @@ func load_hud_config() -> void:
 			config.set_value(hud_section, "fpv_rig", true)
 			config.set_value(hud_section, "fpv_rig_v2_migrated", true)
 			var _discard = config.save(game_settings_path)
+		if not has_hud_clean_v2:
+			hud_config["speed"] = false
+			hud_config["altitude"] = false
+			hud_config["heading"] = false
+			hud_config["hud_clean_v2_migrated"] = true
+			config.set_value(hud_section, "speed", false)
+			config.set_value(hud_section, "altitude", false)
+			config.set_value(hud_section, "heading", false)
+			config.set_value(hud_section, "hud_clean_v2_migrated", true)
+			var _discard2 = config.save(game_settings_path)
+		if not bool(hud_config.get("angle_mode", true)) and not bool(hud_config.get("acro_mode", true)):
+			hud_config["angle_mode"] = true
+			config.set_value(hud_section, "angle_mode", true)
+			var _discard3 = config.save(game_settings_path)
 		if not has_reb_zones:
 			hud_config["reb_zones"] = bool(hud_config.get("link_limit", false))
 		if not has_profile:
@@ -177,9 +196,9 @@ func reset_hud_to_defaults() -> void:
 	hud_config["fps"] = 20
 	hud_config["crosshair"] = false
 	hud_config["ladder"] = false
-	hud_config["speed"] = true
-	hud_config["altitude"] = true
-	hud_config["heading"] = true
+	hud_config["speed"] = false
+	hud_config["altitude"] = false
+	hud_config["heading"] = false
 	hud_config["sticks"] = true
 	hud_config["rpm"] = false
 	hud_config["osd"] = true

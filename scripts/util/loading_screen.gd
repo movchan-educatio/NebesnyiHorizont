@@ -117,7 +117,23 @@ static func build(mode: int, mission_id: int, map_name: String,
 	else:
 		tip.add_theme_color_override("font_color", MenuUI.MUTED)
 	box.add_child(tip)
-	return {"layer": layer, "bar": bar}
+	layer.set_meta("loading_bar", bar)
+	layer.set_meta("loading_tip", tip)
+	return {"layer": layer, "bar": bar, "tip": tip}
+
+
+## Smooth monotonic progress helper used across async scene stream + scene build + shader prewarm.
+static func set_progress(overlay: Node, value: float, tip_text: String = "") -> void:
+	if overlay == null or not is_instance_valid(overlay):
+		return
+	var bar_var: Variant = overlay.get_meta("loading_bar", null)
+	if bar_var is ProgressBar and is_instance_valid(bar_var):
+		var bar := bar_var as ProgressBar
+		bar.value = maxf(bar.value, clampf(value, 0.0, 100.0))
+	if not tip_text.is_empty():
+		var tip_var: Variant = overlay.get_meta("loading_tip", null)
+		if tip_var is Label and is_instance_valid(tip_var):
+			(tip_var as Label).text = tip_text
 
 
 static func _title(mode: int, custom_mode: String = "") -> String:

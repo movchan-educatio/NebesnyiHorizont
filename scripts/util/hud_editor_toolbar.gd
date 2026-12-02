@@ -39,6 +39,10 @@ var _dragging := false
 var _drag_pointer := -999
 var _drag_offset := Vector2.ZERO
 var _user_moved := false
+var _syncing := false
+## "fpv" (drone touch HUD) or "infantry" (on-foot / vehicle HUD): the two HUDs
+## keep separate global sizes so 150 % infantry never inflates the FPV sticks.
+var scale_context := "fpv"
 
 
 func _tx(ua: String, en: String) -> String:
@@ -266,6 +270,15 @@ func refresh_labels() -> void:
 
 
 func sync_state(selected_id: String, force_global: bool = false) -> void:
+	# Changing min/max on a Range clamps and EMITS value_changed; while we
+	# re-target the sliders that echo must not write a bogus scale into the
+	# element / global store (it corrupted layouts after «СКИНУТИ ВСЕ»).
+	_syncing = true
+	_sync_state_impl(selected_id, force_global)
+	_syncing = false
+
+
+func _sync_state_impl(selected_id: String, force_global: bool) -> void:
 	_selected_id = selected_id
 	_is_global = force_global or selected_id.is_empty()
 	_refresh_mode_buttons()
@@ -273,7 +286,7 @@ func sync_state(selected_id: String, force_global: bool = false) -> void:
 		if _is_global:
 			scale_slider.min_value = HudLayoutManagerScript.MIN_GLOBAL_SCALE
 			scale_slider.max_value = HudLayoutManagerScript.MAX_GLOBAL_SCALE
-			scale_slider.set_value_no_signal(HudLayoutManagerScript.get_global_scale())
+			scale_slider.set_value_no_signal(HudLayoutManagerScript.get_global_scale(scale_context))
 		else:
 			scale_slider.min_value = HudLayoutManagerScript.MIN_ELEM_SCALE
 			scale_slider.max_value = HudLayoutManagerScript.MAX_ELEM_SCALE
@@ -369,6 +382,8 @@ func _nudge_opacity(delta: float) -> void:
 
 func _on_scale_value_changed(val: float) -> void:
 	_refresh_value_labels()
+	if _syncing:
+		return
 	scale_changed.emit(val, _is_global)
 
 
@@ -379,6 +394,8 @@ func _on_scale_drag_ended(changed: bool) -> void:
 
 func _on_opacity_value_changed(val: float) -> void:
 	_refresh_value_labels()
+	if _syncing:
+		return
 	opacity_changed.emit(val, _is_global)
 
 

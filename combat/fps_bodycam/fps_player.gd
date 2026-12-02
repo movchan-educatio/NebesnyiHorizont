@@ -6,6 +6,7 @@ signal weapon_changed(slot: int)
 signal ammo_changed(mag: int, reserve: int, heat: float)
 signal hit_confirmed(killed: bool)
 signal lock_updated(target: Node3D, progress: float)
+signal friendly_fire_warning()
 signal player_died()
 
 const FpsWeaponRigScript = preload("res://combat/fps_bodycam/fps_weapon_rig.gd")
@@ -448,6 +449,7 @@ func _update_reload(delta: float) -> void:
 		weapon_rig.call("set_reload_progress", 1.0 - clampf(_reload_left / maxf(_reload_total, 0.001), 0.0, 1.0))
 	if _reload_left <= 0.0:
 		_reload_left = 0.0
+		_cooldown = maxf(_cooldown, 0.25)
 		var need: int = _mag_size(current_slot) - _mag[current_slot]
 		var take: int = mini(need, _reserve[current_slot])
 		_mag[current_slot] += take
@@ -513,7 +515,8 @@ func _fire_shotgun() -> void:
 	var tracer_origin: Vector3 = origin + dir * 0.35
 	for i in 10:
 		_spawn_tracer(tracer_origin, _spread(dir, deg_to_rad(4.8)), 180.0, 22.0, Color(1.0, 0.8, 0.4), 0.85)
-	_cone_hit(dir, 72.0, 6.0, 46.0, DAMAGE_GROUPS, 1.0, 9.5, 1.30)
+	if not _check_friendly_vehicle_hit(camera.global_position, dir, 55.0):
+		_cone_hit(dir, 72.0, 6.0, 46.0, DAMAGE_GROUPS, 1.0, 9.5, 1.30)
 	_pitch = clampf(_pitch + deg_to_rad(2.2), deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
 	head.rotation.x = _pitch
 	_last_head_x = _pitch
@@ -535,7 +538,8 @@ func _fire_rifle() -> void:
 	var dir: Vector3 = _spread(_aim_dir(), deg_to_rad(0.15 if ads_active else 0.45))
 	var origin: Vector3 = _muzzle()
 	_spawn_tracer(origin + dir * 0.35, dir, 190.0, 26.0, Color(1.0, 0.94, 0.55), 1.0)
-	_segment_hit(camera.global_position, dir, 180.0, 28.0)
+	if not _check_friendly_vehicle_hit(camera.global_position, dir, 55.0):
+		_segment_hit(camera.global_position, dir, 180.0, 28.0)
 	_pitch = clampf(_pitch + deg_to_rad(0.45), deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
 	head.rotation.x = _pitch
 	_last_head_x = _pitch
@@ -682,6 +686,28 @@ func _segment_hit(origin: Vector3, dir: Vector3, max_range: float, dmg: float) -
 			best_pt = aim_pt
 	if best != null:
 		_apply_damage(best, dmg, best_pt)
+
+
+func _check_friendly_vehicle_hit(origin: Vector3, dir: Vector3, max_dist: float) -> bool:
+	if in_vehicle or get_world_3d() == null:
+		return false
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return false
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_dist)
+	q.collision_mask = 4
+	q.collide_with_areas = false
+	q.hit_back_faces = false
+	q.exclude = [get_rid()]
+	var hit: Dictionary = space.intersect_ray(q)
+	if hit.is_empty():
+		return false
+	var col: Node = hit.get("collider") as Node
+	if col == null or not col.is_in_group("friendly_vehicle"):
+		return false
+	friendly_fire_warning.emit()
+	CombatSfxScript.play_hitmarker(self, false)
+	return true
 
 
 func _has_line_of_sight(from: Vector3, t: Node3D, aim_pt: Vector3 = Vector3.INF) -> bool:

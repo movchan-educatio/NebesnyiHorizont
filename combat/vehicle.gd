@@ -1590,6 +1590,24 @@ func _move_along_route(delta: float) -> void:
 						desired_yaw += lat_sign * clampf((1.0 - d / safe_d) * 0.9, 0.15, 0.75)
 						if d < safe_d * 0.75 and ahead > 0.55:
 							sep_speed_mult = minf(sep_speed_mult, 0.25)
+			var tree := get_tree()
+			if tree != null:
+				for p_node in tree.get_nodes_in_group("player"):
+					if not (p_node is Node3D) or not is_instance_valid(p_node):
+						continue
+					if bool(p_node.get("in_vehicle")):
+						continue
+					var to_pl: Vector3 = (p_node as Node3D).global_position - global_position
+					to_pl.y = 0.0
+					var dp := to_pl.length()
+					if dp > 0.05 and dp < 5.5:
+						var dir_pl := to_pl / dp
+						var ahead_p := cur_fwd.dot(dir_pl)
+						if ahead_p > 0.15:
+							var lat_p := -1.0 if right.dot(dir_pl) >= 0.0 else 1.0
+							desired_yaw += lat_p * 0.85
+							if dp < 4.0:
+								sep_speed_mult = 0.0
 	if _is_air():
 		var lim := _arena_limit()
 		var margin := 14.0

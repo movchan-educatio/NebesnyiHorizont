@@ -614,10 +614,13 @@ func _ready() -> void:
 	var intended_difficulty := Global.difficulty
 
 	_apply_flight_hud_defaults()
+	var _ov_boot := get_tree().root.get_node_or_null("GlobalLoadingOverlay") if get_tree() != null else null
+	LoadingScreen.set_progress(_ov_boot, 88.0)
 
 	_map_root = get_node_or_null("MapRoot") as Node3D
 	_triggers = get_node_or_null("Triggers") as Node3D
 	_load_map()
+	LoadingScreen.set_progress(_ov_boot, 91.0)
 	# Let the freshly instantiated map register its collision before probing it.
 	await get_tree().physics_frame
 	await get_tree().physics_frame
@@ -744,6 +747,7 @@ func _ready() -> void:
 					if target_node != null:
 						valley_upgrader.apply_arch_weathering(target_node, "legacy", null, 400.0, _ground_y, true)
 	QualityManagerScript.apply_to_scene(self)
+	LoadingScreen.set_progress(_ov_boot, 94.0)
 	_tune_map_environment()
 	_init_airframe_reserve()
 	_setup_hud()
@@ -2882,10 +2886,14 @@ func _on_drone_armed(_mode: int) -> void:
 
 
 func _on_arm_failed(reason) -> void:
-	var text := str(reason)
-	if text == "THROTTLE_NOT_LOW" or text == "1":
+	var text := str(reason).strip_edges()
+	var code := int(text) if text.is_valid_int() else (-1 if not (reason is int) else int(reason))
+	if code == int(FlightController.ArmFail.THROTTLE_HIGH) or text == "THROTTLE_HIGH" or text == "THROTTLE_NOT_LOW":
 		_set_flash(_txt("АРМІНГ ЗАБЛОКОВАНО: ЗНИЗЬТЕ ГАЗ ДО НУЛЯ!",
 				"ARMING BLOCKED: LOWER THROTTLE TO ZERO!"))
+	elif code == int(FlightController.ArmFail.CRASH_RECOVERY_MODE) or text == "CRASH_RECOVERY_MODE":
+		_set_flash(_txt("АРМІНГ ЗАБЛОКОВАНО: ПЕРЕВІРТЕ ПОЛОЖЕННЯ ДРОНА!",
+				"ARMING BLOCKED: DRONE INVERTED OR CRASHED!"))
 	else:
 		_set_flash(_txt("АРМІНГ НЕ ВДАВСЯ: %s", "ARMING FAILED: %s")
 				% MenuUI.translate_text(text))
@@ -2964,16 +2972,33 @@ func request_respawn() -> void:
 func _respawn_and_rearm() -> void:
 	if _training_auto_restart_timer != null and is_instance_valid(_training_auto_restart_timer):
 		_training_auto_restart_timer.stop()
+	if _drone_switcher != null and is_instance_valid(_drone_switcher) \
+			and _drone_switcher.has_method("is_open") and bool(_drone_switcher.call("is_open")):
+		_drone_switcher.call("close")
+	if TouchControls != null and TouchControls.has_method("_reset_sticks"):
+		TouchControls.call("_reset_sticks")
 	var d := get_node_or_null("Drone") as Drone
 	if d == null:
 		return
+	var hud_st := d.get_node_or_null("HUD/HUDStatus")
+	if hud_st != null and hud_st.has_method("clear_message"):
+		hud_st.call("clear_message")
+	_set_flash("")
 	await d._on_reset()
 	# Let the teleport settle before arming; arming in the same physics frame
 	# as the transform assignment can fling the body.
 	await get_tree().physics_frame
 	await get_tree().physics_frame
-	if d.flight_controller != null and not d.flight_controller.state_armed:
-		d.flight_controller.request_arm()
+	if is_instance_valid(d):
+		d.freeze = false
+		if TouchControls != null and TouchControls.has_method("_reset_sticks"):
+			TouchControls.call("_reset_sticks")
+		if d.flight_controller != null and not d.flight_controller.state_armed:
+			d.flight_controller.request_arm(true)
+		if hud_st != null and hud_st.has_method("clear_message"):
+			hud_st.call("clear_message")
+		if TouchControls != null and TouchControls.has_method("_sync_arm_button_state"):
+			TouchControls.call("_sync_arm_button_state")
 
 
 func _airframes_limited() -> bool:
@@ -9452,9 +9477,12 @@ func _dismiss_global_loading_overlay() -> void:
 			and not OS.has_environment("SHOT_PATH") \
 			and not OS.has_environment("DRONE_SCREENSHOT") \
 			and not OS.has_environment("DRONE_FPS_BENCH"):
+		LoadingScreen.set_progress(overlay, 96.0,
+				"SHADERS & LIGHTING…" if MenuUI.is_english() else "ПІДГОТОВКА ШЕЙДЕРІВ ТА ОСВІТЛЕННЯ…")
 		await _prewarm_scene_rendering()
 		if not is_inside_tree() or not is_instance_valid(self):
 			return
+	LoadingScreen.set_progress(overlay, 100.0)
 	await tree.process_frame
 	if not is_inside_tree() or not is_instance_valid(self):
 		return
@@ -9935,8 +9963,10 @@ func toggle_bomb_drop_camera() -> void:
 			fpv_cam.set_meta("bomb_view_active", true)
 		if _bomb_sight != null and is_instance_valid(_bomb_sight):
 			_bomb_sight.set_bomb_view(true)
-		_set_flash(_txt("КАМЕРА СКИДУ: УВІМК · N — ВИМК · Z — ZOOM",
-				"DROP CAMERA: ON · N — OFF · Z — ZOOM"))
+		var is_touch_ui := (TouchControls != null and bool(TouchControls.touch_mode)) or _is_mobile_runtime()
+		_set_flash(_txt("КАМЕРА СКИДУ: УВІМК", "DROP CAMERA: ON") if is_touch_ui \
+				else _txt("КАМЕРА СКИДУ: УВІМК · N — ВИМК · Z — ZOOM",
+						"DROP CAMERA: ON · N — OFF · Z — ZOOM"))
 	else:
 		_deactivate_bomb_drop_camera()
 		_set_flash(_txt("КАМЕРА СКИДУ: ВИМК", "DROP CAMERA: OFF"))
@@ -10011,7 +10041,7 @@ func _drop_heavy_bomb() -> void:
 			drone.global_position.x, drone.global_position.z) \
 			if not frontline_map.is_empty() else drone.global_position.y - _ground_y
 	if altitude < 8.0:
-		_set_flash("ЗАНИЗЬКО ДЛЯ СКИДУ" if not MenuUI.is_english() else "TOO LOW TO RELEASE")
+		_set_flash("ЗАНАДТО НИЗЬКО — НАБЕРІТЬ ВИСОТУ" if not MenuUI.is_english() else "TOO LOW — CLIMB HIGHER")
 		return
 	_payload_drops += 1
 	_active_dropped_payloads += 1
@@ -10149,7 +10179,7 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 		var is_prop_mesh := n.contains("propeller") or n.contains("rotor_korpus") \
 				or n.contains("motor_bl") or n.contains("motor_br") \
 				or n.contains("motor_fl") or n.contains("motor_fr") \
-				or n.contains("prop_blur")
+				or n.contains("prop_blur") or n.contains("propblurdisc")
 		if is_cam_mesh or is_prop_mesh:
 			mi.visible = not is_fpv
 	for child in node.get_children():
@@ -10247,8 +10277,8 @@ func _drop_fpv_payload() -> void:
 		if drone.has_method("drop_payload_action"):
 			var dropped_w: float = drone.drop_payload_action()
 			if dropped_w > 0.001:
-				_set_message(_txt("СКИД: -%.2f кг (ТЯГА ЗРОСЛА)",
-						"PAYLOAD DROP: -%.2f kg (THRUST INCREASED)") % dropped_w)
+				_set_message(_txt("СКИД: -%.2f кг · ТЯГА ВИЩА",
+						"PAYLOAD DROP: -%.2f kg · THRUST UP") % dropped_w)
 
 	payload.global_position = drop_pos
 	payload.linear_velocity = drop_vel
@@ -11588,7 +11618,7 @@ func _physics_process(delta: float) -> void:
 		# solver has already zeroed the body velocity, so the instantaneous
 		# value at that moment is not the closing speed.
 		_drone_peak_speed = maxf(_drone_peak_speed - 30.0 * delta, _drone_last_speed)
-		var floor_limit: float = -25.0
+		var floor_limit: float = -25.0 if frontline_map == "lis_forest_freestyle" else maxf(_ground_y - 4.0, -3.5)
 		if drone_body.global_position.y < floor_limit:
 			var safe_y := _find_ground_y(drone_body.global_position.x, drone_body.global_position.z) + 1.2
 			drone_body.global_position.y = maxf(safe_y, 2.0)
@@ -11698,12 +11728,17 @@ func _physics_process(delta: float) -> void:
 ## collision chunks are generated from, so the guard can restore the drone to
 ## the surface without ever guessing.
 func _enforce_ground_clearance(_delta: float) -> void:
-	if frontline_map.is_empty():
-		return
 	var drone_body := get_node_or_null("Drone") as Drone
 	if drone_body == null or not is_instance_valid(drone_body):
 		return
 	var p := drone_body.global_position
+	if frontline_map.is_empty():
+		var local_gy := maxf(_find_ground_y(p.x, p.z), _ground_y)
+		if p.y < local_gy + 0.08:
+			drone_body.global_position = Vector3(p.x, local_gy + 0.28, p.z)
+			if drone_body.linear_velocity.y < 0.0:
+				drone_body.linear_velocity.y = 0.0
+		return
 	if frontline_map == "oilrig":
 		if p.y <= 0.25:
 			request_respawn()
@@ -11731,10 +11766,14 @@ func _enforce_ground_clearance(_delta: float) -> void:
 	# The lake/river bed is below the water mesh: the surface is the real floor,
 	# so a drone can never sink under the water.
 	var wl := FrontlineTerrainScript.water_level(frontline_map)
+	if wl > -100.0 and p.y < wl - 0.65 and not drone_body.freeze:
+		drone_body.global_position = Vector3(p.x, maxf(gy, wl + 0.45), p.z)
+		drone_body.linear_velocity.y = maxf(drone_body.linear_velocity.y, 0.0)
+		return
 	gy = maxf(gy, wl + 0.35)
 	if p.y >= gy + 0.08:
 		return
-	drone_body.global_position = Vector3(p.x, gy + 0.22, p.z)
+	drone_body.global_position = Vector3(p.x, gy + 0.28, p.z)
 	if drone_body.linear_velocity.y < 0.0:
 		drone_body.linear_velocity.y = 0.0
 
@@ -12419,18 +12458,25 @@ func _on_drone_crashed(reason: String) -> void:
 	if _payload_dropped and _payload_enabled \
 			and crash_node != null and not crash_node.visible:
 		return
-	var msg := _txt("« АВАРІЯ! ЗНИЩЕНО: %s » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
-			"« CRASH: %s » [PRESS R TO RESPAWN]") % reason
+	var is_touch_crash := (TouchControls != null and bool(TouchControls.touch_mode)) or _is_mobile_runtime()
+	var msg := _txt("« КРАШ · АВТОРЕСТАРТ »", "« CRASH · AUTO-RESPAWN »") if is_touch_crash \
+			else (_txt("« АВАРІЯ! ЗНИЩЕНО: %s » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
+					"« CRASH: %s » [PRESS R TO RESPAWN]") % reason)
 	match reason:
 		"HARD_IMPACT":
-			msg = _txt("« КРАШ: СИЛЬНИЙ УДАР ОБ ПЕРЕШКОДУ » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
-					"« CRASH: HARD OBSTACLE IMPACT » [PRESS R TO RESPAWN]")
+			msg = _txt("« КРАШ: УДАР ОБ ПЕРЕШКОДУ · АВТОРЕСТАРТ »",
+					"« CRASH: OBSTACLE IMPACT · AUTO-RESPAWN »") if is_touch_crash \
+					else _txt("« КРАШ: СИЛЬНИЙ УДАР ОБ ПЕРЕШКОДУ » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
+							"« CRASH: HARD OBSTACLE IMPACT » [PRESS R TO RESPAWN]")
 		"INVERTED_ON_GROUND":
-			msg = _txt("« КРАШ: ДРОН ПЕРЕВЕРНУТИЙ НА ЗЕМЛІ » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
-					"« CRASH: INVERTED ON GROUND » [PRESS R TO RESPAWN]")
+			msg = _txt("« КРАШ: ПЕРЕВЕРНУТО · АВТОРЕСТАРТ »",
+					"« CRASH: INVERTED · AUTO-RESPAWN »") if is_touch_crash \
+					else _txt("« КРАШ: ДРОН ПЕРЕВЕРНУТИЙ НА ЗЕМЛІ » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
+							"« CRASH: INVERTED ON GROUND » [PRESS R TO RESPAWN]")
 		_:
-			msg = _txt("« КРАШ: %s » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
-					"« CRASH: %s » [PRESS R TO RESPAWN]") % reason
+			msg = (_txt("« КРАШ: %s · АВТОРЕСТАРТ »", "« CRASH: %s · AUTO-RESPAWN »") % reason) if is_touch_crash \
+					else (_txt("« КРАШ: %s » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
+							"« CRASH: %s » [PRESS R TO RESPAWN]") % reason)
 	var crash_drone := get_node_or_null("Drone") as Node3D
 	var now_ms := Time.get_ticks_msec()
 	if crash_drone != null and now_ms - _last_crash_sfx_ms >= 1500:

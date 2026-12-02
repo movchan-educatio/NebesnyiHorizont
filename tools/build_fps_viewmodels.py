@@ -119,16 +119,16 @@ def add_ergonomic_hand(arm_spline, palm_center, hand_rot, grip_kind="pistol", wr
     wrist_pt = arm_spline[-1][0]
     wrist_r = arm_spline[-1][1]
     # Rolled sleeve Velcro cuff + glove wrist collar
-    bw.seg("glove_armor", wrist_r * 1.07, _lerp3(arm_spline[-2][0], wrist_pt, 0.72), wrist_pt, segs=12, r2=wrist_r * 0.98)
+    bw.seg("glove_armor", wrist_r * 1.04, _lerp3(arm_spline[-2][0], wrist_pt, 0.65), wrist_pt, segs=12, r2=wrist_r * 0.96)
     if wrist_watch:
-        bw.box("gunmetal", (0.032, 0.036, 0.012), _v(wrist_pt, (0.0, 0.0, 0.026)), rot=hand_rot, bevel=0.002)
+        bw.box("gunmetal", (0.032, 0.036, 0.012), _v(wrist_pt, (0.0, 0.0, 0.028)), rot=hand_rot, bevel=0.002)
 
     # Tactile glove bridge from wrist to palm metacarpals
     _loft_limb("glove_dark", [
-        (wrist_pt, wrist_r * 0.92, wrist_r * 0.78),
-        (_lerp3(wrist_pt, palm_center, 0.55), 0.029, 0.021),
-        (palm_center, 0.030, 0.020),
-    ], segs=10)
+        (wrist_pt, wrist_r * 0.94, wrist_r * 0.80),
+        (_lerp3(wrist_pt, palm_center, 0.50), 0.034, 0.025),
+        (palm_center, 0.032, 0.023),
+    ], segs=12)
 
     def _pt(lx, ly, lz):
         return tuple(Vector(palm_center) + (hand_rot @ Vector((lx, ly, lz))).xyz)
@@ -314,9 +314,11 @@ def build_shotgun():
     )
     add_ergonomic_hand(
         [
-            ((-0.24, 0.04, -0.36), 0.050, 0.046),
-            ((-0.07, 0.30, -0.28), 0.042, 0.038),
-            ((0.085, 0.48, -0.228), 0.034, 0.030),
+            ((-0.26, -0.02, -0.39), 0.064, 0.058),
+            ((-0.17, 0.14, -0.34), 0.056, 0.050),
+            ((-0.07, 0.29, -0.285), 0.049, 0.044),
+            ((0.025, 0.41, -0.245), 0.043, 0.039),
+            ((0.098, 0.50, -0.214), 0.038, 0.034),
         ],
         palm_center=(X - 0.006, 0.555, -0.184),
         hand_rot=_ry(-0.35) @ _rz(-0.08),
@@ -382,9 +384,11 @@ def build_rifle():
     )
     add_ergonomic_hand(
         [
-            ((-0.24, 0.05, -0.36), 0.050, 0.046),
-            ((-0.07, 0.33, -0.29), 0.042, 0.038),
-            ((0.085, 0.50, -0.236), 0.034, 0.030),
+            ((-0.26, 0.00, -0.39), 0.064, 0.058),
+            ((-0.17, 0.16, -0.34), 0.056, 0.050),
+            ((-0.07, 0.32, -0.29), 0.049, 0.044),
+            ((0.025, 0.44, -0.25), 0.043, 0.039),
+            ((0.098, 0.52, -0.218), 0.038, 0.034),
         ],
         palm_center=(X - 0.006, 0.575, -0.186),
         hand_rot=_ry(-0.35) @ _rz(-0.08),
@@ -438,9 +442,11 @@ def build_manpads():
     )
     add_ergonomic_hand(
         [
-            ((-0.20, 0.08, -0.36), 0.050, 0.046),
-            ((-0.02, 0.38, -0.29), 0.042, 0.038),
-            ((0.125, 0.56, -0.232), 0.034, 0.030),
+            ((-0.22, 0.03, -0.39), 0.064, 0.058),
+            ((-0.13, 0.21, -0.34), 0.056, 0.050),
+            ((-0.02, 0.37, -0.29), 0.049, 0.044),
+            ((0.070, 0.49, -0.248), 0.043, 0.039),
+            ((0.140, 0.57, -0.218), 0.038, 0.034),
         ],
         palm_center=(X - 0.008, 0.625, -0.190),
         hand_rot=_ry(-0.32) @ _rz(-0.08),

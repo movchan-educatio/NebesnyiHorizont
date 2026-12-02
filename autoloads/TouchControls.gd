@@ -134,6 +134,7 @@ var _layout_preview_osd_root: Control = null
 var _layout_preview_osd_nodes: Dictionary = {}
 var _layout_preview_forced_buttons: Array = []
 var _layout_backdrop: ColorRect = null
+var _arm_active_state: int = -1
 
 
 func _tx(ua: String, en: String) -> String:
@@ -393,11 +394,11 @@ func open_layout_editor(close_preview_after: bool = false, on_closed: Callable =
 	_layout_was_enabled = enabled
 	_layout_was_preview = _preview
 	_layout_was_touch_mode = touch_mode
-	if not enabled and not _preview:
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	var in_level := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
+	if not in_level or not enabled:
 		# Explicit access works with mouse input too, both in menu preview
 		# and when launched from PauseMenu on desktop.
-		var cur_scene := get_tree().current_scene if get_tree() != null else null
-		var in_level := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
 		_preview = not in_level
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		enabled = true
@@ -886,7 +887,7 @@ func _on_layout_edit_pressed() -> void:
 		_layout_paused_tree = false
 	_layout_preview_forced_buttons.clear()
 	if _preview:
-		for btn in [_pause_button, _more_button, _arm_button, _drop_button, _fire_button, _drop_cam_button, _drop_zoom_button]:
+		for btn in [_pause_button, _more_button, _arm_button, _drop_button, _drop_button_right, _fire_button, _drop_cam_button, _drop_zoom_button]:
 			if btn != null and not btn.visible:
 				_layout_preview_forced_buttons.append(btn)
 				btn.visible = true
@@ -904,6 +905,7 @@ func _on_layout_edit_pressed() -> void:
 		_layout_toolbar.call("sync_state", "", true)
 	_update_layout_scale_label()
 	_layout()
+	_sync_payload_buttons()
 	_layout_preview_osd()
 	if _drawer != null:
 		_drawer.queue_redraw()
@@ -939,6 +941,7 @@ func _on_layout_done_pressed() -> void:
 	_reset_sticks()
 	_apply_top_bar_visibility()
 	_layout()
+	_sync_payload_buttons()
 	if _drawer != null:
 		_drawer.queue_redraw()
 	_show_toast(_tx("РОЗКЛАДКУ HUD ЗБЕРЕЖЕНО", "HUD LAYOUT SAVED"))
@@ -978,13 +981,17 @@ func _on_layout_reset_element_pressed() -> void:
 func _on_layout_reset_pressed() -> void:
 	_touch_layout_positions.clear()
 	_touch_ui_scale = 1.0
-	HudLayoutManagerScript.reset_all(false)
+	_layout_drag_id = ""
+	_layout_drag_pointer = NO_TOUCH
+	_layout_selected_id = ""
+	HudLayoutManagerScript.reset_all(false, "fpv")
 	if _layout_toolbar != null:
-		_layout_toolbar.call("sync_state", _layout_selected_id, _layout_selected_id.is_empty() or bool(_layout_toolbar.call("is_global_mode")))
+		_layout_toolbar.call("sync_state", "", true)
 	elif _layout_scale_slider != null:
 		_layout_scale_slider.set_value_no_signal(_touch_ui_scale)
 	_update_layout_scale_label()
 	_layout()
+	_reset_sticks()
 	_layout_preview_osd()
 	_save_touch_layout()
 	var cur_scene := get_tree().current_scene if get_tree() != null else null
@@ -1034,6 +1041,7 @@ func _on_layout_scale_changed(value: float) -> void:
 	HudLayoutManagerScript.set_global_scale(_touch_ui_scale, false)
 	_update_layout_scale_label()
 	_layout()
+	_sync_payload_buttons()
 	_layout_preview_osd()
 	var cur_scene := get_tree().current_scene if get_tree() != null else null
 	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
@@ -1216,14 +1224,14 @@ func _layout() -> void:
 		_right_anchor = _clamp_stick_center(false,
 				_saved_layout_center("right", right_default, vs), vs, notch)
 	else:
-		var max_r := minf(vs.y * 0.24, 240.0)
-		_radius = clampf(minf(vs.x, vs.y) * 0.20 * scale, 68.0, minf(vs.y * 0.22, 220.0))
+		var max_r := minf(vs.y * 0.22, 220.0)
+		_radius = clampf(minf(vs.x, vs.y) * 0.195 * scale, 68.0, max_r)
 		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 60.0, max_r)
 		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 60.0, max_r)
-		var bottom := vs.y - maxf(36.0, notch.w + 14.0)
-		var left_default := Vector2(maxf(vs.x * 0.22, _left_radius + notch.x + 14.0),
+		var bottom := vs.y - maxf(30.0, notch.w + 14.0)
+		var left_default := Vector2(maxf(vs.x * 0.19, _left_radius + notch.x + 14.0),
 				bottom - _left_radius)
-		var right_default := Vector2(minf(vs.x * 0.78,
+		var right_default := Vector2(minf(vs.x * 0.81,
 				vs.x - _right_radius - notch.z - 14.0), bottom - _right_radius)
 		_left_anchor = _clamp_stick_center(true,
 				_saved_layout_center("left", left_default, vs), vs, notch)
@@ -1231,8 +1239,19 @@ func _layout() -> void:
 				_saved_layout_center("right", right_default, vs), vs, notch)
 	if _left_index == NO_TOUCH:
 		_left_center = _left_anchor
+		# Re-derive the knob from the throttle for the *current* radius.  A knob
+		# offset kept from an older, larger radius (e.g. after «СКИНУТИ ВСЕ»
+		# from 150 %) was drawn far below a smaller ring, so the left stick
+		# looked huge and clipped at the bottom while the right one was normal.
+		_left_knob = Vector2(0.0, 0.0 if _touch_left_spring and is_equal_approx(throttle, 0.45) \
+				else (0.5 - clampf(throttle, 0.0, 1.0)) * 2.0 * _left_radius)
 	if _right_index == NO_TOUCH:
 		_right_center = _right_anchor
+		_right_knob = Vector2.ZERO
+	_left_knob = Vector2(clampf(_left_knob.x, -_left_radius, _left_radius),
+			clampf(_left_knob.y, -_left_radius, _left_radius))
+	_right_knob = Vector2(clampf(_right_knob.x, -_right_radius, _right_radius),
+			clampf(_right_knob.y, -_right_radius, _right_radius))
 
 	var side_x := 18.0 + notch.x
 	var menu_scale := HudLayoutManagerScript.get_effective_scale("menu")
@@ -1355,7 +1374,7 @@ func _layout() -> void:
 		var f_dim := clampf(base_drop_sz * 1.08 * HudLayoutManagerScript.get_element_scale("fire"), 48.0, 185.0)
 		var fire_size := Vector2.ONE * f_dim
 		var fire_default := Vector2(_right_anchor.x - _right_radius - 24.0 * scale - fire_size.x * 0.5,
-				_right_anchor.y - fire_size.y * 0.65)
+				_right_anchor.y + fire_size.y * 0.45 if (_preview and _layout_editing) else _right_anchor.y - fire_size.y * 0.65)
 		var fire_center := _clamp_layout_button_center(
 				_saved_layout_center("fire", fire_default, vs), fire_size, vs, notch)
 		_fire_button.position = fire_center - fire_size * 0.5
@@ -1510,14 +1529,18 @@ func _saved_layout_center(element: String, default_center: Vector2, viewport_siz
 func _clamp_stick_center(left: bool, center: Vector2, viewport_size: Vector2,
 		notch: Vector4) -> Vector2:
 	var sr := _stick_radius(left)
-	var min_x := sr + notch.x + 8.0
-	var max_x := viewport_size.x - sr - notch.z - 8.0
+	var min_x := sr + notch.x + 10.0
+	var max_x := viewport_size.x - sr - notch.z - 10.0
 	if left:
-		max_x = minf(max_x, viewport_size.x * 0.48)
+		max_x = minf(max_x, viewport_size.x * 0.44 - sr)
+		if max_x < min_x:
+			max_x = minf(viewport_size.x * 0.44, viewport_size.x - sr - notch.z - 10.0)
 	else:
-		min_x = maxf(min_x, viewport_size.x * 0.52)
-	var min_y := notch.y + sr + 8.0
-	var max_y := viewport_size.y - notch.w - sr - 8.0
+		min_x = maxf(min_x, viewport_size.x * 0.56 + sr)
+		if max_x < min_x:
+			min_x = maxf(viewport_size.x * 0.56, sr + notch.x + 10.0)
+	var min_y := notch.y + sr + 28.0
+	var max_y := viewport_size.y - notch.w - sr - 10.0
 	if max_x < min_x:
 		var mid_x := viewport_size.x * (0.25 if left else 0.75)
 		min_x = mid_x
@@ -1574,9 +1597,29 @@ func _apply_button_style() -> void:
 			if _more_button.icon != null:
 				_more_button.icon = MenuIcons.icon_more(VoltThemeScript.STONE, 22)
 	_style_more_panel_buttons()
+	_sync_arm_button_state(true)
+
+
+func _sync_arm_button_state(force: bool = false) -> void:
 	if _arm_button == null:
 		return
-	VoltThemeScript.apply_button_variant(_arm_button, "primary", 12)
+	var armed := false
+	var tree := get_tree()
+	var scene := tree.current_scene if tree != null else null
+	var drone := scene.get_node_or_null("Drone") if scene != null else null
+	var fc: Variant = drone.get("flight_controller") if drone != null else null
+	if fc != null:
+		armed = bool(fc.get("state_armed"))
+	var st := 1 if armed else 0
+	if not force and st == _arm_active_state:
+		return
+	_arm_active_state = st
+	if armed:
+		_arm_button.text = _tx("DISARM", "DISARM")
+		VoltThemeScript.apply_button_variant(_arm_button, "danger", 12)
+	else:
+		_arm_button.text = _tx("ARM", "ARM")
+		VoltThemeScript.apply_button_variant(_arm_button, "primary", 12)
 	_arm_button.add_theme_font_override("font", VoltThemeScript.font_display())
 
 
@@ -1613,6 +1656,7 @@ func _on_arm_pressed() -> void:
 					else _tx("АРМ НЕ ДОЗВОЛЕНО", "ARMING NOT ALLOWED"))
 			if not armed:
 				Haptics.trigger_ui_tap()
+		_sync_arm_button_state(true)
 		return
 	Haptics.trigger_ui_tap()
 	# Menu / calibration preview has no flight controller: keep the synthetic
@@ -1673,8 +1717,9 @@ func _weapon_equipped() -> bool:
 func _sync_fire_button() -> void:
 	if _fire_button == null:
 		return
-	var show_fire := enabled and (touch_mode or _layout_editing) \
-			and (not _preview or _layout_editing) and _weapon_equipped()
+	var preview_edit := _preview and _layout_editing
+	var show_fire := preview_edit or (enabled and (touch_mode or _layout_editing) \
+			and (not _preview or _layout_editing) and _weapon_equipped())
 	_fire_button.visible = show_fire
 	if not show_fire:
 		_fire_pressed = false
@@ -1752,6 +1797,17 @@ func _sync_payload_buttons() -> void:
 	if _drop_zoom_button != null:
 		_drop_zoom_button.visible = bomb_show
 	_sync_drop_camera_button_state()
+	if _preview and _layout_editing:
+		_drop_button.visible = true
+		_drop_button.text = _tx("СКИД", "DROP")
+		if _drop_button_right != null:
+			_drop_button_right.visible = true
+			_drop_button_right.text = _tx("БЧ", "WH")
+		if _drop_cam_button != null:
+			_drop_cam_button.visible = true
+		if _drop_zoom_button != null:
+			_drop_zoom_button.visible = true
+		return
 	if _is_dual_payload():
 		_drop_button.visible = base_show and _payload_available("deploy_payload")
 		_drop_button.text = _tx("СКИД", "DROP")
@@ -1765,8 +1821,7 @@ func _sync_payload_buttons() -> void:
 	_drop_button.visible = show_btn
 	_drop_button.text = lbl_txt
 	if _drop_button_right != null:
-		_drop_button_right.visible = show_btn
-		_drop_button_right.text = lbl_txt
+		_drop_button_right.visible = false
 
 
 func _has_mounted_weapon() -> bool:
@@ -1855,6 +1910,7 @@ func _process(delta: float) -> void:
 		_mode_refresh = 0.35
 		_sync_flight_mode_label()
 		_sync_payload_buttons()
+		_sync_arm_button_state()
 		if enabled and not _preview:
 			var elrs := get_node_or_null("/root/ElrsWifiInput")
 			var live_elrs: bool = elrs != null and bool(elrs.get("valid"))
@@ -2280,7 +2336,6 @@ func _begin_layout_drag(pointer: int, pointer_position: Vector2) -> bool:
 	_layout_drag_pointer = pointer
 	_select_layout_item(item)
 	_layout_drag_offset = _layout_item_center(item) - pointer_position
-	_move_layout_drag(pointer_position)
 	return true
 
 
@@ -2682,19 +2737,19 @@ func _on_drawer_draw() -> void:
 		var font := VoltThemeScript.font_mono()
 		var label_color := Color(0.91, 1.0, 0.90, 1.0)
 		var label_shadow := Color(0.02, 0.05, 0.04, 0.90)
-		var left_pos := _left_center + Vector2(0.0, -_left_radius - 12.0)
-		var right_pos := _right_center + Vector2(0.0, -_right_radius - 12.0)
+		var left_pos := Vector2(_left_center.x - _left_radius, maxf(18.0, _left_center.y - _left_radius - 12.0))
+		var right_pos := Vector2(_right_center.x - _right_radius, maxf(18.0, _right_center.y - _right_radius - 12.0))
 		var left_text := _tx("ЛІВИЙ СТІК", "LEFT STICK")
 		var right_text := _tx("ПРАВИЙ СТІК", "RIGHT STICK")
 		_drawer.draw_string_outline(font, left_pos, left_text,
-				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 13, 4, label_shadow)
+				HORIZONTAL_ALIGNMENT_CENTER, _left_radius * 2.0, 13, 4, label_shadow)
 		_drawer.draw_string(font, left_pos, left_text,
-				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 13,
+				HORIZONTAL_ALIGNMENT_CENTER, _left_radius * 2.0, 13,
 				VoltThemeScript.YELLOW if _layout_selected_id == "left" else label_color)
 		_drawer.draw_string_outline(font, right_pos, right_text,
-				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 13, 4, label_shadow)
+				HORIZONTAL_ALIGNMENT_CENTER, _right_radius * 2.0, 13, 4, label_shadow)
 		_drawer.draw_string(font, right_pos, right_text,
-				HORIZONTAL_ALIGNMENT_CENTER, -1.0, 13,
+				HORIZONTAL_ALIGNMENT_CENTER, _right_radius * 2.0, 13,
 				VoltThemeScript.YELLOW if _layout_selected_id == "right" else label_color)
 		if _layout_selected_id == "left":
 			_drawer.draw_arc(_left_center, _left_radius + 4.0, 0.0, TAU, 64, VoltThemeScript.YELLOW, 3.0, true)
@@ -2791,7 +2846,7 @@ func _draw_stick(c: Control, center: Vector2, knob: Vector2, alpha: float,
 			tick_axis, 2.0, true)
 	c.draw_line(center + Vector2(sr - 6.0, ky), center + Vector2(sr + 1.0, ky),
 			tick_axis, 2.0, true)
-	var knob_pos := center + knob
+	var knob_pos := center + Vector2(kx, ky)
 	var knob_r := sr * 0.29
 	c.draw_circle(knob_pos, knob_r, knob_col)
 	c.draw_arc(knob_pos, knob_r, 0.0, TAU, 32, rim, 1.5, true)

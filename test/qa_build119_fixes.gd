@@ -11,6 +11,9 @@ const FpsTouchHudScript := preload("res://combat/fps_bodycam/fps_touch_hud.gd")
 const CombatTrainingScript := preload("res://scripts/util/combat_training.gd")
 const FlightSchoolScript := preload("res://scripts/util/flight_school.gd")
 const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.gd")
+const DroneWeaponsScript := preload("res://combat/drone_weapons.gd")
+const DronePropellerSystemScript := preload("res://scripts/util/DronePropellerSystem.gd")
+const TracerScript := preload("res://combat/tracer.gd")
 
 var _errors: int = 0
 
@@ -300,8 +303,183 @@ func _run_assertions() -> void:
 	var cache: Variant = ihud.get("_stylebox_cache") if ihud != null else null
 	_check(cache is Dictionary and (cache as Dictionary).size() <= 64, "FpsTouchHud _stylebox_cache stays bounded (size=%d)" % ((cache as Dictionary).size() if cache is Dictionary else -1))
 
+	# ------------------------------------------------------------------
+	# CHECK 9: Build #119 Full QA Pass (Menu, Settings, HUD Editor Symmetry,
+	# Single-Drop Button, ARM/DISARM, PropBlurDisc, ArmFail 0, Reload, TIGR)
+	# ------------------------------------------------------------------
+	# #28: 12K naming
+	var sg_spec: Dictionary = DroneWeaponsScript.get_spec("shotgun")
+	_check(str(sg_spec.get("name", "")) == "ДРОБОВИК 12К", "Shotgun weapon label reads ДРОБОВИК 12К")
+
+	# #9, #11, #27: GameSettings integrity & clean telemetry defaults
+	GameSettings.hud_config["angle_mode"] = false
+	GameSettings.hud_config["acro_mode"] = false
+	GameSettings.hud_config["fps"] = 0
+	GameSettings.save_hud_config()
+	GameSettings.load_hud_config()
+	_check(bool(GameSettings.hud_config.get("angle_mode", false)) or bool(GameSettings.hud_config.get("acro_mode", false)),
+			"GameSettings enforces at least one active flight mode (angle or acro)")
+	_check(int(GameSettings.hud_config.get("fps", -1)) == 0,
+			"GameSettings preserves fps == 0 toggle state (got=%d)" % int(GameSettings.hud_config.get("fps", -1)))
+	_check(not bool(GameSettings.hud_config.get("altitude", true)) and not bool(GameSettings.hud_config.get("speed", true)),
+			"Default clean HUD hides altitude/speed debug blocks")
+
+	# #12: Split FPV vs Infantry HUD scales
+	HudLayoutManagerScript.reset_all(false)
+	HudLayoutManagerScript.set_global_scale(1.5, false, "infantry")
+	_check(absf(HudLayoutManagerScript.get_global_scale("fpv") - 1.0) < 0.05,
+			"Infantry HUD scale 1.5 leaves FPV HUD scale at 1.0 (got=%.2f)" % HudLayoutManagerScript.get_global_scale("fpv"))
+	_check(absf(HudLayoutManagerScript.get_global_scale("infantry") - 1.5) < 0.05,
+			"Infantry HUD scale stores 1.5 independently")
+
+	# #18 & #19: Infantry 150% no-overlap & TIGR editor filter
+	if ihud != null:
+		var vp15 := get_viewport().get_visible_rect().size
+		var veh_r: Rect2 = ihud.call("_vehicle_rect", vp15)
+		var bar_r: Rect2 = ihud.call("_weapon_bar_rect", vp15)
+		_check(not veh_r.intersects(bar_r), "At 150 pct Infantry scale, Enter TIGR button does not intersect weapon bar")
+		_check(pl.call("enter_vehicle", veh), "Re-enter FriendlyTigr for edit-ID & combat checks")
+		await _wait_physics(3)
+		var veh_ids: Array = ihud.call("_edit_ids")
+		_check(not veh_ids.has("fps_weapon_bar") and not veh_ids.has("fps_reload") and veh_ids.has("fps_vehicle"),
+				"Inside TIGR, HUD editor hides on-foot weapon/reload slots (ids=%s)" % str(veh_ids))
+		# #43: Rear turret pitch clamp
+		veh.set("_turret_yaw", PI)
+		veh.set("_turret_pitch", deg_to_rad(-16.0))
+		await _wait_physics(3)
+		_check(float(veh.get("_turret_pitch")) >= deg_to_rad(-5.0),
+				"TIGR rear turret clamps pitch above cupola (pitch_deg=%.1f)" % rad_to_deg(float(veh.get("_turret_pitch"))))
+		# #45: Enemy tracer hits TIGR armor while driving
+		var hp0: float = float(veh.get("health"))
+		var tr: Node3D = TracerScript.acquire(inf, veh.global_position + Vector3(0.0, 1.4, 0.0), Vector3.FORWARD, 0.0, 20.0, null, Color.RED, 1.0, false, ["aa_tracer"])
+		await _wait_physics(3)
+		_check(float(veh.get("health")) < hp0, "Enemy tracer damages FriendlyTigr while player is inside (before=%.1f after=%.1f)" % [hp0, float(veh.get("health"))])
+		if is_instance_valid(tr) and tr.has_method("release_to_pool"):
+			tr.call("release_to_pool")
+		pl.call("exit_vehicle")
+		await _wait_physics(3)
+
+	# #42: Player collision mask includes layer 4 (TIGR hull)
+	if pl != null:
+		_check((int(pl.collision_mask) & 4) != 0, "FpsPlayer collision_mask includes layer 4 (TIGR solid)")
+		# #40: Reload completion preserves full mag & sets post-reload cooldown
+		pl.call("select_weapon", 0)
+		var mag_arr: Array = pl.get("_mag")
+		var res_arr: Array = pl.get("_reserve")
+		mag_arr[0] = 0
+		res_arr[0] = 16
+		pl.set("_reload_left", 0.01)
+		pl.call("_update_reload", 0.05)
+		_check(int(pl.get("_mag")[0]) == 8 and float(pl.get("_cooldown")) >= 0.2,
+				"Shotgun reload finishes cleanly at 8/8 with post-reload cooldown (mag=%d cd=%.2f)" % [int(pl.get("_mag")[0]), float(pl.get("_cooldown"))])
+		# #45: Shooting FriendlyTigr deals 0 damage and triggers friendly_fire_warning
+		var ff_count := [0]
+		pl.connect("friendly_fire_warning", func(): ff_count[0] += 1)
+		var veh_hp_before: float = float(veh.get("health"))
+		var pcam2 := pl.get("camera") as Camera3D
+		if pcam2 != null and veh != null:
+			pl.look_at(veh.global_position + Vector3(0.0, 1.2, 0.0), Vector3.UP)
+			pcam2.look_at(veh.global_position + Vector3(0.0, 1.2, 0.0), Vector3.UP)
+			await _wait_physics(2)
+			pl.set("_cooldown", 0.0)
+			pl.set("_reload_left", 0.0)
+			pl.call("_try_fire")
+			await _wait_physics(2)
+			_check(ff_count[0] >= 1 and float(veh.get("health")) == veh_hp_before,
+					"Friendly fire warns pilot without damaging FriendlyTigr (warns=%d)" % ff_count[0])
+
+	# #38: Optic glass material is transparent & textureless
+	if pl != null and pl.get("weapon_rig") != null:
+		var wr := pl.get("weapon_rig") as Node
+		var found_glass := false
+		var glass_clean := true
+		for mi in wr.find_children("*", "MeshInstance3D", true, false):
+			var mesh_mi := mi as MeshInstance3D
+			if mesh_mi.mesh == null:
+				continue
+			for s_i in range(mesh_mi.mesh.get_surface_count()):
+				var am := mesh_mi.get_active_material(s_i) as StandardMaterial3D
+				if am != null and am.resource_name.to_lower().contains("optic_glass"):
+					found_glass = true
+					if am.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA or am.albedo_color.a > 0.4 or am.albedo_texture != null:
+						glass_clean = false
+		_check(found_glass and glass_clean, "FPS optic_glass uses transparent textureless glass material")
+
 	HudLayoutManagerScript.reset_all(false)
 	await _clear_scene(inf)
+
+	# #6, #7, #8, #14, #16, #17, #22, #24, #29, #34, #36: Menu Tutorial Ruins + FPV runtime checks
+	var m_qa := MobileMenuScene.instantiate()
+	get_tree().root.add_child(m_qa)
+	get_tree().current_scene = m_qa
+	await _wait_frames(6)
+	m_qa.set("_selected_mode", Global.PlayMode.TUTORIAL)
+	m_qa.call("_select_map", "ruins")
+	_check(not str(m_qa.get("_coin_label").text).contains("/"), "Selecting free Ruins map keeps single coin counter without '/ 600' (%s)" % str(m_qa.get("_coin_label").text))
+	Global.drone_preset = quad5_idx
+	Global.menu_settings["drone_preset"] = quad5_idx
+	m_qa.call("_launch", false)
+	_check(Global.drone_preset == quad5_idx and str(m_qa.get("_async_load_path")).ends_with("RuinsLevel.tscn"),
+			"Tutorial + Quad5 + Ruins keeps quad5 & loads RuinsLevel (preset=%d path=%s)" % [Global.drone_preset, str(m_qa.get("_async_load_path"))])
+	var ml_l := m_qa.get("_loading_layer") as CanvasLayer
+	if ml_l != null and is_instance_valid(ml_l):
+		ml_l.queue_free()
+	var g_o := get_tree().root.get_node_or_null("GlobalLoadingOverlay")
+	if g_o != null and is_instance_valid(g_o):
+		g_o.queue_free()
+	m_qa.set("_async_load_active", false)
+	TouchControls.open_layout_editor(true)
+	await _wait_frames(3)
+	var drop_p := TouchControls.get("_drop_button") as Button
+	var warhead_p := TouchControls.get("_drop_button_right") as Button
+	var fire_p := TouchControls.get("_fire_button") as Button
+	_check(drop_p != null and drop_p.visible and warhead_p != null and warhead_p.visible and fire_p != null and fire_p.visible,
+			"Menu HUD preview displays СКИД, БЧ, and ВОГОНЬ buttons for layout editing")
+	TouchControls.call("_on_layout_reset_pressed")
+	await _wait_frames(2)
+	_check(absf(float(TouchControls.get("_left_radius")) - float(TouchControls.get("_right_radius"))) < 1.0,
+			"HUD Reset All produces symmetric left/right stick radii")
+	TouchControls.call("_on_layout_done_pressed")
+	await _clear_scene(m_qa)
+
+	# Single-payload GRIM-7M drop button check + ARM/DISARM + PropBlurDisc + ArmFail(0) + Switcher pause
+	OS.set_environment("DRONE_SKIP_BRIEFING", "1")
+	Global.play_mode = Global.PlayMode.COMBAT
+	Global.combat_training = false
+	Global.drone_preset = grim7m_idx
+	Global.menu_settings["drone_weapon"] = "none"
+	var p2 := PromzonaScene.instantiate()
+	get_tree().root.add_child(p2)
+	get_tree().current_scene = p2
+	await _wait_physics(10)
+	TouchControls.call("_sync_payload_buttons")
+	var drop_l := TouchControls.get("_drop_button") as Control
+	var drop_r := TouchControls.get("_drop_button_right") as Control
+	_check(drop_l != null and drop_l.visible and (drop_r == null or not drop_r.visible),
+			"Single-payload GRIM-7M shows only one СКИД button")
+	p2.call("_on_arm_failed", 0)
+	var flash_lbl := p2.get("_hud_message") as Label
+	_check(flash_lbl != null and flash_lbl.text.contains("ГАЗ") and not flash_lbl.text.ends_with(": 0"),
+			"ArmFail.THROTTLE_HIGH (0) renders human warning instead of raw ': 0' (%s)" % (flash_lbl.text if flash_lbl else ""))
+	var d2 := p2.get_node_or_null("Drone") as Drone
+	d2.flight_controller.request_arm(true)
+	await _wait_physics(2)
+	TouchControls.call("_sync_arm_button_state")
+	var arm_b := TouchControls.get("_arm_button") as Button
+	_check(arm_b != null and arm_b.text == "DISARM", "ARM button flips text to DISARM when motors armed (got=%s)" % (arm_b.text if arm_b else ""))
+	# PropBlurDisc spin check
+	var dm2 := d2.get_node_or_null("DroneModel") as Node3D
+	DronePropellerSystemScript.animate_propellers(dm2, 0.016, [850.0, 850.0, 850.0, 850.0])
+	var pivs: Variant = dm2.get_meta("prop_pivots", []) if dm2 != null else []
+	var has_blur := pivs is Array and not (pivs as Array).is_empty() and bool(((pivs as Array)[0] as Node).get_meta("blur_disc").visible)
+	_check(has_blur, "PropBlurDisc becomes visible at high RPM")
+	# MissionDroneSwitcher freezes Drone & unfreezes cleanly on close
+	p2.call("open_drone_switcher")
+	await _wait_frames(2)
+	_check(d2.freeze and get_tree().paused, "БОРТ switcher freezes Drone and pauses scene tree while open")
+	await p2.call("_respawn_and_rearm")
+	_check(not get_tree().paused and not d2.freeze, "Respawn/auto-restart closes БОРТ switcher and unfreezes Drone")
+	await _clear_scene(p2)
 
 
 func _save_shot(dir_path: String, filename: String, wait_frames: int = 8) -> void:
@@ -339,6 +517,9 @@ func _run_captures(dir_path: String) -> void:
 	if pd != null and wc != null:
 		pd.freeze = true
 		pd.flight_controller.request_arm(true)
+		var pdm := pd.get_node_or_null("DroneModel") as Node3D
+		if pdm != null:
+			DronePropellerSystemScript.animate_propellers(pdm, 0.016, [880.0, 880.0, 880.0, 880.0])
 		await _wait_physics(3)
 		for _f in range(3):
 			wc.set("_cooldown", 0.0)
@@ -382,4 +563,55 @@ func _run_captures(dir_path: String) -> void:
 		veh.set("_turret_pitch", deg_to_rad(6.0))
 		await _wait_physics(4)
 		await _save_shot(dir_path, "b119_06_tigr_turret_180_rear.png", 6)
+		# 7. Infantry HUD editor inside TIGR at 150% scale (must hide on-foot weapon bar & opaque backdrop)
+		var ihud_c = inf.get("hud")
+		HudLayoutManagerScript.set_global_scale(1.5, false, "infantry")
+		if ihud_c != null:
+			ihud_c.call("open_hud_editor")
+			await _save_shot(dir_path, "b119_07_infantry_tigr_editor_150.png", 6)
+			ihud_c.call("close_hud_editor")
+		# 8. Shotgun viewmodel with fixed left forearm & transparent collimator glass
+		pl.call("exit_vehicle")
+		await _wait_physics(4)
+		if ihud_c != null:
+			ihud_c.call("open_hud_editor")
+			await _save_shot(dir_path, "b119_07b_infantry_foot_editor_150.png", 6)
+			ihud_c.call("close_hud_editor")
+		pl.call("select_weapon", 0)
+		await _save_shot(dir_path, "b119_08_shotgun_collimator_arm.png", 6)
+		pl.call("select_weapon", 1)
+		await _save_shot(dir_path, "b119_09_rifle_collimator_arm.png", 6)
+		HudLayoutManagerScript.reset_all(false)
 	await _clear_scene(inf)
+
+	# 10. MobileMenu Hangar QUAD-5 clearance (clear of green tube + readable stat bars + clean ANGAR btn)
+	var m_shot := MobileMenuScene.instantiate()
+	get_tree().root.add_child(m_shot)
+	get_tree().current_scene = m_shot
+	await _wait_frames(10)
+	Global.drone_preset = quad5_idx
+	DroneCatalog.apply(quad5_idx)
+	m_shot.call("_show", "drone")
+	await _save_shot(dir_path, "b119_10_hangar_quad5_clean.png", 14)
+	m_shot.call("_show", "main")
+	await _save_shot(dir_path, "b119_11_main_menu_masthead.png", 12)
+	await _clear_scene(m_shot)
+
+	# 12. GRIM-7M single DROP button + DISARM state
+	OS.set_environment("DRONE_SKIP_BRIEFING", "1")
+	var g_idx := _find_preset_by_id("grim7m")
+	Global.play_mode = Global.PlayMode.COMBAT
+	Global.combat_training = false
+	Global.drone_preset = g_idx
+	Global.menu_settings["drone_weapon"] = "none"
+	var p_shot := PromzonaScene.instantiate()
+	get_tree().root.add_child(p_shot)
+	get_tree().current_scene = p_shot
+	await _wait_physics(10)
+	var d_shot := p_shot.get_node_or_null("Drone") as Drone
+	if d_shot != null:
+		d_shot.flight_controller.request_arm(true)
+	TouchControls.call("_sync_payload_buttons")
+	TouchControls.call("_sync_arm_button_state")
+	await _save_shot(dir_path, "b119_12_grim7m_single_drop_disarm.png", 8)
+	await _clear_scene(p_shot)

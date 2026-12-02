@@ -73,6 +73,7 @@ var _flash_reload: float = 0.0
 var _flash_menu: float = 0.0
 var _flash_slot: int = -1
 var _flash_slot_t: float = 0.0
+var _ff_warn_t: float = 0.0
 
 # HUD customization editor state
 var _editing: bool = false
@@ -126,6 +127,8 @@ func setup(p_player: Node, p_level: Node) -> void:
 		player.hit_confirmed.connect(_on_hit_confirmed)
 	if player.has_signal("lock_updated"):
 		player.lock_updated.connect(_on_lock_updated)
+	if player.has_signal("friendly_fire_warning"):
+		player.friendly_fire_warning.connect(_on_friendly_fire_warning)
 	if player.has_signal("player_died"):
 		player.player_died.connect(_on_player_died)
 	_hp = float(player.get("health"))
@@ -197,6 +200,7 @@ func open_preview_editor(on_closed: Callable = Callable()) -> void:
 func close_hud_editor() -> void:
 	if not _editing:
 		return
+	_release_all()
 	_editing = false
 	_drag_id = ""
 	_drag_pointer = -999
@@ -228,6 +232,7 @@ func _ensure_toolbar() -> void:
 		return
 	_toolbar = HudEditorToolbarScript.new()
 	_toolbar.name = "FpsHudEditorToolbar"
+	_toolbar.scale_context = "infantry"
 	_toolbar.visible = false
 	add_child(_toolbar)
 	_toolbar.target_mode_changed.connect(_on_toolbar_target_mode_changed)
@@ -247,7 +252,7 @@ func _on_toolbar_target_mode_changed(_is_global: bool) -> void:
 
 func _on_toolbar_scale_changed(value: float, is_global: bool) -> void:
 	if is_global or _selected_id.is_empty():
-		HudLayoutManagerScript.set_global_scale(value, false)
+		HudLayoutManagerScript.set_global_scale(value, false, "infantry")
 	else:
 		HudLayoutManagerScript.set_element_scale(_selected_id, value, false)
 	if _overlay != null:
@@ -274,9 +279,10 @@ func _on_toolbar_reset_element() -> void:
 
 
 func _on_toolbar_reset_all() -> void:
-	HudLayoutManagerScript.reset_elements(HudLayoutManagerScript.INFANTRY_ELEMENT_IDS, true, true)
+	HudLayoutManagerScript.reset_elements(HudLayoutManagerScript.INFANTRY_ELEMENT_IDS, true, true, "infantry")
+	_selected_id = ""
 	if _toolbar != null:
-		_toolbar.sync_state(_selected_id, _selected_id.is_empty() or _toolbar.is_global_mode())
+		_toolbar.sync_state("", true)
 	if _overlay != null:
 		_overlay.queue_redraw()
 
@@ -301,7 +307,8 @@ func _disconnect_player() -> void:
 	var pairs: Array = [
 		["health_changed", _on_health_changed], ["weapon_changed", _on_weapon_changed],
 		["ammo_changed", _on_ammo_changed], ["hit_confirmed", _on_hit_confirmed],
-		["lock_updated", _on_lock_updated], ["player_died", _on_player_died]]
+		["lock_updated", _on_lock_updated], ["friendly_fire_warning", _on_friendly_fire_warning],
+		["player_died", _on_player_died]]
 	for p in pairs:
 		if player.has_signal(p[0]) and player.is_connected(p[0], p[1]):
 			player.disconnect(p[0], p[1])
@@ -341,6 +348,10 @@ func _on_lock_updated(target: Node3D, progress: float) -> void:
 	_lock_progress = progress
 
 
+func _on_friendly_fire_warning() -> void:
+	_ff_warn_t = 2.0
+
+
 func _on_player_died() -> void:
 	_release_all()
 
@@ -350,6 +361,7 @@ func _process(delta: float) -> void:
 	_flash_reload = maxf(0.0, _flash_reload - delta)
 	_flash_menu = maxf(0.0, _flash_menu - delta)
 	_flash_slot_t = maxf(0.0, _flash_slot_t - delta)
+	_ff_warn_t = maxf(0.0, _ff_warn_t - delta)
 	if _overlay != null:
 		_overlay.queue_redraw()
 
@@ -510,10 +522,32 @@ func _vehicle_rect(vp: Vector2) -> Rect2:
 	var bar := _weapon_bar_rect(vp)
 	var s := HudLayoutManagerScript.get_effective_scale("fps_vehicle")
 	var sz := VEHICLE_SIZE * s
-	var def_c := Vector2(vp.x * 0.5, bar.position.y - 10.0 - sz.y * 0.5)
-	if def_c.y < m.y + 80.0:
+	# Gap grows with the size so «СІСТИ В ТИГР» never touches the weapon bar
+	# at 150 % (the old fixed 10 px collided once both were scaled).
+	var gap := maxf(14.0, 14.0 * s)
+	var def_c := Vector2(vp.x * 0.5, bar.position.y - gap - sz.y * 0.5)
+	if _in_vehicle():
+		# Seated: the on-foot weapon bar is hidden, so ВИЙТИ sits on its line.
+		def_c.y = vp.y - m.w - sz.y * 0.5 - 6.0
+	elif def_c.y < m.y + 80.0:
 		def_c.y = vp.y - m.w - sz.y * 0.5 - 48.0
-	return _elem_rect("fps_vehicle", VEHICLE_SIZE, def_c, vp)
+	var r := _elem_rect("fps_vehicle", VEHICLE_SIZE, def_c, vp)
+	if not _in_vehicle() and not HudLayoutManagerScript.has_custom_pos("fps_vehicle") \
+			and r.end.y > bar.position.y - 6.0:
+		r.position.y = bar.position.y - 6.0 - r.size.y
+	return r
+
+
+## Elements that exist while seated in the TIGR; on-foot controls (weapon
+## slots, ADS, reload, jump) are neither drawn nor editable there.
+const VEHICLE_EDIT_IDS: Array[String] = [
+	"fps_move_pad", "fps_fire", "fps_vehicle", "fps_stats", "fps_ammo", "fps_menu", "fps_hud_btn"]
+
+
+func _edit_ids() -> Array:
+	if _in_vehicle():
+		return VEHICLE_EDIT_IDS
+	return HudLayoutManagerScript.INFANTRY_ELEMENT_IDS
 
 
 func _element_rect(id: String, vp: Vector2) -> Rect2:
@@ -654,6 +688,8 @@ func _edit_hit_test(pos: Vector2) -> String:
 		return _selected_id
 	for id in ["fps_menu", "fps_hud_btn", "fps_fire", "fps_move_pad", "fps_ads",
 			"fps_ammo", "fps_stats", "fps_vehicle", "fps_jump", "fps_reload", "fps_weapons"]:
+		if not (id in _edit_ids()):
+			continue
 		if _edit_hit_single(id, pos, vp):
 			return id
 	return ""
@@ -865,13 +901,31 @@ func _on_overlay_draw() -> void:
 		return
 	var vp := _vp_size()
 	if _preview_mode:
-		_overlay.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.03, 0.04, 0.05, 0.84), true)
+		_overlay.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.031, 0.035, 0.044, 0.985), true)
+		var gcol := Color(0.918, 0.906, 0.875, 0.055)
+		var gx := 48.0
+		while gx < vp.x:
+			_overlay.draw_line(Vector2(gx, 0.0), Vector2(gx, vp.y), gcol, 1.0)
+			gx += 48.0
+		var gy := 48.0
+		while gy < vp.y:
+			_overlay.draw_line(Vector2(0.0, gy), Vector2(vp.x, gy), gcol, 1.0)
+			gy += 48.0
 	if not _preview_mode and player != null and is_instance_valid(player):
 		_draw_targets(vp)
 		_draw_manpads(vp)
 	_draw_crosshair(vp)
 	_draw_stats(vp)
 	_draw_controls(vp)
+	if _ff_warn_t > 0.0 and not _preview_mode:
+		var en := MenuUI.is_english()
+		var msg := "FRIENDLY FIRE — CEASE FIRE!" if en else "ОБЕРЕЖНО: СОЮЗНА ТЕХНІКА!"
+		var bw := 320.0
+		var bh := 38.0
+		var rect := Rect2(vp.x * 0.5 - bw * 0.5, vp.y * 0.16, bw, bh)
+		_overlay.draw_rect(rect, Color(0.24, 0.04, 0.04, 0.90), true)
+		_overlay.draw_rect(rect, VoltTheme.DANGER, false, 2.0)
+		_centered_text(VoltTheme.font_ui_bold(), rect.get_center(), msg, 15, Color(1.0, 0.88, 0.25, 1.0))
 	if _editing:
 		_draw_edit_guides(vp)
 
@@ -1348,7 +1402,7 @@ func _draw_controls(vp: Vector2) -> void:
 	_draw_tactical_disc(f_c, f_r, f_on, f_op, VoltTheme.DANGER)
 	_draw_bullet_icon(f_c, f_r * 0.56, _col_a(ICON_ACTIVE if f_on else ICON_IDLE, f_op))
 
-	if not _in_vehicle() or _editing:
+	if not _in_vehicle():
 		# ADS button ("fps_ads") - optical crosshair scope icon
 		var ads_c := _ads_center(vp)
 		var ads_r := _ads_radius()
@@ -1423,7 +1477,7 @@ func _draw_controls(vp: Vector2) -> void:
 
 func _draw_edit_guides(vp: Vector2) -> void:
 	var font := VoltTheme.font_mono()
-	for raw_id in HudLayoutManagerScript.INFANTRY_ELEMENT_IDS:
+	for raw_id in _edit_ids():
 		var id: String = str(raw_id)
 		var r := _element_rect(id, vp)
 		var sel: bool = _selected_id == id

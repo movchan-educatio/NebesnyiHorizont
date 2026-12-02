@@ -127,6 +127,9 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 			_ensure_double_sided_prop(hex_prop)
 			pivots.append(hex_prop)
 		if pivots.size() == 6:
+			for hx in pivots:
+				_attach_blur_disc(hx, hx, float(p.get("prop_d", 10.0)),
+						p.get("prop_tint", PROP_TINTS[preset_index % PROP_TINTS.size()]), Vector3.ZERO)
 			model.set_meta("prop_pivots", pivots)
 			model.set_meta("preset_index", preset_index)
 			if OS.has_environment("PROP_DEBUG"):
@@ -175,6 +178,11 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 				_replace_motor(motor_node, prop_node, preset_index, spin_rot)
 			else:
 				_apply_motor_tint(motor_node, prop_node, preset_index)
+		if target_node != null:
+			var p_idx := _profile_index_for(p, preset_index)
+			var tint: Color = p.get("prop_tint", PROP_TINTS[p_idx % PROP_TINTS.size()])
+			var blur_host: Node3D = prop_node if (prop_node != null and prop_node != target_node and target_node.is_ancestor_of(prop_node)) else null
+			_attach_blur_disc(target_node, blur_host, prop_d, tint, spin_rot)
 
 	# Fallback for authored GLBs that export individual blades instead of
 	# motor_FL / propeller_FL empties (the enemy-drone pack uses
@@ -277,7 +285,7 @@ static func _setup_blade_pivots(model: Node3D, pivots: Array[Node3D]) -> void:
 ## on a 60 Hz display.  The visual layer therefore drives the pivots at a
 ## readable rate while the flight model keeps the physical RPM: the blades stay
 ## clearly in motion instead of appearing stopped.
-const MAX_VISUAL_RPM := 780.0
+const MAX_VISUAL_RPM := 1010.0
 
 ## Spins all 4 propellers by delta according to motor RPM.
 ## If rpms is empty, an idle spin is applied (useful for menus & preview).
@@ -311,6 +319,16 @@ static func animate_propellers(model: Node3D, delta: float, rpms: Array = []) ->
 		var rad_step: float = visual_rpm * (TAU / 60.0) * delta * dir
 		var axis: Vector3 = pivot.get_meta("spin_axis", Vector3.UP)
 		pivot.rotate_object_local(axis, rad_step)
+		var disc := pivot.get_meta("blur_disc", null) as MeshInstance3D
+		var disc_mat := pivot.get_meta("blur_mat", null) as StandardMaterial3D
+		if disc != null and is_instance_valid(disc) and disc_mat != null:
+			var spin_frac := clampf((absf(rpm) - 180.0) / 520.0, 0.0, 1.0)
+			if absf(rpm) <= 80.0 or spin_frac <= 0.05:
+				disc.visible = false
+				disc_mat.albedo_color.a = 0.0
+			else:
+				disc.visible = true
+				disc_mat.albedo_color.a = lerpf(0.08, 0.34, spin_frac)
 
 
 ## Normalises the native propeller diameter to the preset's real prop_d
@@ -461,6 +479,49 @@ static func _strip_meshes_except(node: Node, skip: Node) -> void:
 		(node as MeshInstance3D).mesh = null
 	for child in node.get_children():
 		_strip_meshes_except(child, skip)
+
+
+static func _attach_blur_disc(pivot: Node3D, prop_node: Node3D, prop_d: float,
+		tint: Color, spin_rot: Vector3) -> void:
+	if pivot == null:
+		return
+	var existing := pivot.find_child("PropBlurDisc", false, false) as MeshInstance3D
+	if existing != null:
+		pivot.set_meta("blur_disc", existing)
+		if existing.material_override is StandardMaterial3D:
+			pivot.set_meta("blur_mat", existing.material_override)
+		return
+	var lum := tint.get_luminance()
+	var disc_tint := tint.lightened((0.30 - lum) * 1.25) if lum < 0.30 else tint.lightened(0.18)
+	disc_tint.a = 0.0
+	var disc_mat := StandardMaterial3D.new()
+	disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	disc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	disc_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	disc_mat.albedo_color = disc_tint
+
+	var piv_scale := maxf(absf(pivot.scale.x), 0.1)
+	var radius := maxf(prop_d * 0.0254 * 0.72 * 0.48, 0.028) / piv_scale
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = 0.0022
+	cyl.radial_segments = 24
+	cyl.rings = 1
+
+	var disc := MeshInstance3D.new()
+	disc.name = "PropBlurDisc"
+	disc.mesh = cyl
+	disc.material_override = disc_mat
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	disc.visible = false
+	disc.rotation = spin_rot
+	if prop_node != null and prop_node != pivot and prop_node.get_parent() == pivot:
+		disc.position = prop_node.position
+	pivot.add_child(disc)
+	pivot.set_meta("blur_disc", disc)
+	pivot.set_meta("blur_mat", disc_mat)
 
 
 static func _paint(color: Color, roughness: float, metallic: float) -> StandardMaterial3D:
