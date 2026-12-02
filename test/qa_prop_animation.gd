@@ -27,13 +27,14 @@ func _run() -> void:
 		pivots.append(pivot)
 	model.set_meta("prop_pivots", pivots)
 
-	# 18k RPM physical: 13 readable revolutions per second -> 78 deg/frame.
+	# 18k RPM physical is clamped to MAX_VISUAL_RPM; derive the expected step
+	# from the constant so the test cannot drift from the implementation.
 	PropSystem.animate_propellers(model, DT, [18000.0, 18000.0, 18000.0, 18000.0])
 	var cw_step := absf(pivots[0].rotation.y)
 	var ccw_step := absf(pivots[1].rotation.y)
-	var max_step := deg_to_rad(78.5)
-	_check(cw_step > deg_to_rad(70.0) and cw_step <= max_step,
-			"high RPM props turn at a visible ~13 rev/s (%.1f deg/frame)" % \
+	var max_step: float = PropSystem.MAX_VISUAL_RPM * (TAU / 60.0) * DT
+	_check(absf(cw_step - max_step) < 0.0001,
+			"high RPM props clamp to the readable visual rate (%.1f deg/frame)" % \
 			rad_to_deg(cw_step))
 	_check(pivots[0].rotation.y > 0.0 and pivots[1].rotation.y < 0.0,
 			"counter-rotating props keep their opposite directions")

@@ -117,13 +117,23 @@ func _run() -> void:
 				"VTX antenna rod is seated in its base")
 		_check(bb.position.y < 0.06, "VTX antenna base sits on the deck")
 	var disc := model.find_child("PropBlurDisc", true, false) as MeshInstance3D
-	if disc != null and disc.mesh is CylinderMesh:
-		var cyl := disc.mesh as CylinderMesh
-		var prop := DroneCatalog.preset(Global.drone_preset)
-		var blade_r := float(prop.get("prop_d", 5.0)) * 0.0254 * 0.5
-		print("[DRONEQA] blur_radius=", cyl.top_radius, " blade_radius=", blade_r,
-				" disc_pos=", disc.position)
-		_check(cyl.top_radius < blade_r * 0.85, "prop blur disc is smaller than the blades")
+	if disc != null:
+		# The blur is a radial ArrayMesh that must cover the real swept area;
+		# the old CylinderMesh check asserted the opposite (smaller than blades).
+		var pivot := disc.get_parent() as Node3D
+		var prop := pivot.find_child("propeller_*", true, false) as Node3D if pivot != null else null
+		var tip := DronePropellerSystem._blade_tip_radius(pivot, prop)
+		var outer := 0.0
+		if disc.mesh is ArrayMesh:
+			var arrays := disc.mesh.surface_get_arrays(0)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			for v in verts:
+				outer = maxf(outer, sqrt(v.x * v.x + v.z * v.z))
+		print("[DRONEQA] blur_disc=", disc.mesh is ArrayMesh,
+				" radius=", outer, " blade_radius=", tip, " disc_pos=", disc.position)
+		_check(disc.mesh is ArrayMesh, "prop blur disc uses the radial mesh")
+		_check(tip > 0.001 and outer >= tip * 0.99 and outer <= tip * 1.08,
+				"prop blur disc radius matches the blade tips")
 
 	await _shot("01_fpv_shotgun")
 

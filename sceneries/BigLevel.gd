@@ -12795,6 +12795,10 @@ func _is_under(node: Node, ancestor: Node) -> bool:
 func _use_chase_fpv(p: Dictionary) -> bool:
 	if bool(p.get("heavy_bomber", false)):
 		return false
+	if not bool(p.get("fpv_tail_cam", true)):
+		# Ducted cinewhoops use the preset's high/forward lens: a tail camera
+		# fills the frame with four duct rings and clips them on the bottom edge.
+		return false
 	if _has_mounted_weapon():
 		return true
 	if bool(p.get("fixed_wing", false)):

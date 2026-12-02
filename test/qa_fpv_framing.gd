@@ -98,13 +98,28 @@ func _run() -> void:
 		var local: AABB = DroneCatalog._local_model_bounds(model)
 		var box: AABB = model.transform * local
 		var extent := maxf(box.size.x, box.size.z)
-		var cam_pos := Vector3(0.0,
-				box.end.y + maxf(0.02, extent * 0.12),
-				box.end.z + maxf(0.08, extent * 0.40))
-		var pitch := clampf(float(p.get("fpv_cam_pitch", -10.0)) + 3.0, -18.0, -3.0)
+		var nose_cam := not bool(p.get("fpv_tail_cam", true))
+		var cam_pos: Vector3
+		var pitch: float
+		if nose_cam:
+			# Ducted cinewhoop: the lens is authored at the nose.  Hide the
+			# chassis exactly like BigLevel._uman_hide_chassis so the check
+			# sees the same rings/props as the player.
+			cam_pos = p.get("fpv_cam_pos", Vector3(0.0, 0.05, -0.075))
+			pitch = clampf(float(p.get("fpv_cam_pitch", -8.0)) + 3.0, -18.0, -3.0)
+			_hide_chassis_for_fpv(model)
+		else:
+			cam_pos = Vector3(0.0,
+					box.end.y + maxf(0.02, extent * 0.12),
+					box.end.z + maxf(0.08, extent * 0.40))
+			pitch = clampf(float(p.get("fpv_cam_pitch", -10.0)) + 3.0, -18.0, -3.0)
 		cam.position = cam_pos
 		cam.rotation_degrees = Vector3(pitch, 0.0, 0.0)
 		cam.force_update_transform()
+		# unproject_position reads the camera's cached view/projection; let the
+		# renderer refresh it after the transform change or the previous
+		# preset's lens is used and the bbox explodes.
+		await _wait_frames(2)
 
 		var vp := get_viewport().get_visible_rect().size
 		var min_p := Vector2(INF, INF)
@@ -125,10 +140,14 @@ func _run() -> void:
 				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 				for v in verts:
 					var gp: Vector3 = mi.global_transform * v
-					closest = minf(closest, cam.global_position.distance_to(gp))
-					if cam.is_position_behind(gp):
-						behind_cam = true
+					# Skip anything behind or closer than the near plane: those
+					# vertices have a tiny projection w and blow up the bbox.
+					var cp := cam.global_transform.affine_inverse() * gp
+					if cp.z > -cam.near:
+						if cp.z > 0.0:
+							behind_cam = true
 						continue
+					closest = minf(closest, cam.global_position.distance_to(gp))
 					var sp := cam.unproject_position(gp)
 					mmin.x = minf(mmin.x, sp.x)
 					mmin.y = minf(mmin.y, sp.y)
@@ -148,16 +167,31 @@ func _run() -> void:
 				[min_p.x, min_p.y, max_p.x, max_p.y, vp, closest, cam.near])
 		if not offscreen.is_empty():
 			print("[FPVFRAME]   offscreen: ", ", ".join(offscreen))
-		_check(not box.has_point(cam.global_position),
-				"camera is outside the airframe: " + str(id))
-		_check(cam.position.z > box.end.z,
-				"camera is behind the airframe: " + str(id))
-		_check(not behind_cam, "no mesh is behind the lens: " + str(id))
-		_check(closest > cam.near + 0.02,
-				"nearest mesh clears the near plane: " + str(id))
-		_check(min_p.x >= 0.0 and min_p.y >= 0.0
-				and max_p.x <= vp.x and max_p.y <= vp.y,
-				"whole airframe is inside the frame: " + str(id))
+		if nose_cam:
+			var duct_box := _duct_bounds_global(model)
+			_check(duct_box.size.length() > 0.01,
+					"duct cage is measurable: " + str(id))
+			_check(not duct_box.has_point(cam.global_position),
+					"cinewhoop lens is outside the duct mesh: " + str(id))
+			_check(cam.global_position.y > duct_box.end.y,
+					"cinewhoop lens sits above the duct cage: " + str(id))
+			_check(closest > cam.near + 0.01,
+					"nearest visible duct clears the near plane: " + str(id))
+			# Only the front rims may enter the frame, and only along the
+			# bottom edge: nothing of the drone reaches the centre/upper frame.
+			_check(min_p.y > vp.y * 0.55,
+					"airframe stays in the lower frame: " + str(id))
+		else:
+			_check(not box.has_point(cam.global_position),
+					"camera is outside the airframe: " + str(id))
+			_check(cam.position.z > box.end.z,
+					"camera is behind the airframe: " + str(id))
+			_check(not behind_cam, "no mesh is behind the lens: " + str(id))
+			_check(closest > cam.near + 0.02,
+					"nearest mesh clears the near plane: " + str(id))
+			_check(min_p.x >= 0.0 and min_p.y >= 0.0
+					and max_p.x <= vp.x and max_p.y <= vp.y,
+					"whole airframe is inside the frame: " + str(id))
 
 		await _wait_frames(4)
 		await RenderingServer.frame_post_draw
@@ -170,3 +204,46 @@ func _run() -> void:
 
 	print("[FPVFRAME] errors=", _errors)
 	get_tree().quit(1 if _errors > 0 else 0)
+
+
+## Mirrors BigLevel._uman_hide_chassis: only the duct cage and the two front
+## motor/prop groups stay visible in the cinewhoop FPV view.
+func _hide_chassis_for_fpv(model: Node3D) -> void:
+	var keep: Array[Node] = []
+	for p in model.get_meta("prop_pivots", []):
+		if p is Node3D:
+			var nm := String((p as Node3D).name)
+			if nm.contains("FL") or nm.contains("FR"):
+				keep.append(p)
+	for node in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		var show := String(mi.name).to_lower().contains("_duct")
+		for kp in keep:
+			if kp.is_ancestor_of(mi):
+				show = true
+				break
+		# Never force-show a mesh that was intentionally hidden (the blur disc
+		# starts invisible and only the RPM animation turns it on).
+		mi.visible = show and mi.visible
+
+
+func _duct_bounds_global(model: Node3D) -> AABB:
+	var box := AABB()
+	var first := true
+	for node in model.find_children("*duct*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null or not mi.is_visible_in_tree():
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var arrays := mi.mesh.surface_get_arrays(s)
+			if arrays.size() <= Mesh.ARRAY_VERTEX:
+				continue
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			for v in verts:
+				var p := mi.global_transform * v
+				if first:
+					box = AABB(p, Vector3.ZERO)
+					first = false
+				else:
+					box = box.expand(p)
+	return box

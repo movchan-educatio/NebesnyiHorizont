@@ -370,8 +370,14 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_3.glb",
 		"model_size": 0.147, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.11, -0.02), "fpv_cam_pitch": -16.0,
+		# Cinewhoop: mount the lens at the nose, above the front duct plane.
+		# The rear ducts and the whole chassis then fall behind the camera and
+		# only the two front duct rims peek into the bottom corners, like a
+		# DJI Avata / O3 air unit.  A tail lens fills half the frame with four
+		# rings and slices them on the bottom edge.
+		"fpv_cam_pos": Vector3(0.0, 0.05, -0.075), "fpv_cam_pitch": -8.0,
 		"fpv_show_airframe": true, "fpv_hide_chassis": true,
+		"fpv_tail_cam": false,
 		"keep_native_props": true, "uman_only": true,
 	},
 	{
@@ -1391,6 +1397,15 @@ static func apply_uman_drone_materials(model: Node3D, index: int) -> void:
 						dup.albedo_color = sm.albedo_color * Color(0.28, 0.34, 0.28, 1.0)
 						dup.roughness = maxf(sm.roughness, 0.64)
 						dup.metallic_specular = minf(sm.metallic_specular, 0.22)
+						# The duct is an open shell: keep both faces lit and kill
+						# the dark metallic/specular wedge that read as an
+						# inverted normal on the inside of the right duct.
+						dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+						dup.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+						dup.metallic = 0.0
+						dup.metallic_specular = minf(dup.metallic_specular, 0.12)
+						dup.roughness = maxf(dup.roughness, 0.78)
+						mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					elif mat_name.contains("battery") or lower_mi.contains("battery"):
 						dup.albedo_color = sm.albedo_color * Color(0.55, 0.55, 0.55, 1.0)
 						dup.roughness = maxf(sm.roughness, 0.60)

@@ -287,6 +287,13 @@ static func _setup_blade_pivots(model: Node3D, pivots: Array[Node3D]) -> void:
 ## clearly in motion instead of appearing stopped.
 const MAX_VISUAL_RPM := 1010.0
 
+## Blades and the motion disc never read as two props at once.  Below the first
+## threshold the authored blades are the only thing visible; above the second
+## they are fully replaced by the translucent swept disc.  The menu idle spin
+## (240 RPM) stays below the fade, so the hangar always shows real blades.
+const BLADE_FADE_START := 350.0
+const BLADE_FADE_END := 900.0
+
 ## Spins all 4 propellers by delta according to motor RPM.
 ## If rpms is empty, an idle spin is applied (useful for menus & preview).
 static func animate_propellers(model: Node3D, delta: float, rpms: Array = []) -> void:
@@ -319,16 +326,31 @@ static func animate_propellers(model: Node3D, delta: float, rpms: Array = []) ->
 		var rad_step: float = visual_rpm * (TAU / 60.0) * delta * dir
 		var axis: Vector3 = pivot.get_meta("spin_axis", Vector3.UP)
 		pivot.rotate_object_local(axis, rad_step)
-		var disc := pivot.get_meta("blur_disc", null) as MeshInstance3D
-		var disc_mat := pivot.get_meta("blur_mat", null) as StandardMaterial3D
+		var blade_fade := smoothstep(BLADE_FADE_START, BLADE_FADE_END, absf(rpm))
+		var disc: MeshInstance3D = null
+		if pivot.has_meta("blur_disc"):
+			disc = pivot.get_meta("blur_disc") as MeshInstance3D
+		var disc_mat: StandardMaterial3D = null
+		if pivot.has_meta("blur_mat"):
+			disc_mat = pivot.get_meta("blur_mat") as StandardMaterial3D
 		if disc != null and is_instance_valid(disc) and disc_mat != null:
-			var spin_frac := clampf((absf(rpm) - 180.0) / 520.0, 0.0, 1.0)
-			if absf(rpm) <= 80.0 or spin_frac <= 0.05:
+			if blade_fade <= 0.001:
 				disc.visible = false
 				disc_mat.albedo_color.a = 0.0
 			else:
 				disc.visible = true
-				disc_mat.albedo_color.a = lerpf(0.08, 0.34, spin_frac)
+				disc_mat.albedo_color.a = lerpf(0.08, 0.34, blade_fade)
+		# Cross-fade the real blades out as the disc comes in.  The motor bell,
+		# vents and prop nut are not part of the prop node, so they stay fully
+		# visible at every RPM.
+		var blades = pivot.get_meta("blade_meshes", [])
+		if blades is Array:
+			for b in blades:
+				var mi := b as MeshInstance3D
+				if mi == null or not is_instance_valid(mi):
+					continue
+				mi.transparency = blade_fade
+				mi.visible = blade_fade < 0.995
 
 
 ## Normalises the native propeller diameter to the preset's real prop_d
@@ -485,6 +507,12 @@ static func _attach_blur_disc(pivot: Node3D, prop_node: Node3D, prop_d: float,
 		tint: Color, spin_rot: Vector3) -> void:
 	if pivot == null:
 		return
+	# Remember the authored blades so the animation can cross-fade them out.
+	# This is the whole prop subtree, never the motor bell/vents or the disc.
+	var blades: Array[MeshInstance3D] = []
+	if prop_node != null:
+		blades = _prop_meshes(prop_node)
+	pivot.set_meta("blade_meshes", blades)
 	var existing := pivot.find_child("PropBlurDisc", false, false) as MeshInstance3D
 	if existing != null:
 		pivot.set_meta("blur_disc", existing)
@@ -499,24 +527,36 @@ static func _attach_blur_disc(pivot: Node3D, prop_node: Node3D, prop_d: float,
 	disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	disc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	disc_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	# The mesh carries the radial alpha ramp; the material alpha animates the
+	# whole blur in/out.  A hard-edged cylinder rim was what produced the
+	# straight "cut" across the disc when it met the frame or the hub.
+	disc_mat.vertex_color_use_as_albedo = true
 	disc_mat.albedo_color = disc_tint
 
 	var piv_scale := maxf(absf(pivot.scale.x), 0.1)
-	# Keep the motion disc clearly *inside* the swept blade tips: at the old
-	# 0.48 factor it was 96 % of the blade radius, so the translucent disc
-	# covered the whole propeller and read as a second, oversized prop.  80 %
-	# of the old radius leaves the tips visible around the blur.
-	var radius := maxf(prop_d * 0.0254 * 0.72 * 0.48 * 0.80, 0.022) / piv_scale
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = radius
-	cyl.bottom_radius = radius
-	cyl.height = 0.0022
-	cyl.radial_segments = 24
-	cyl.rings = 1
+	# Derive the swept radius from the real blade vertices instead of an
+	# independent prop_d estimate.  The old disc was 76.8 % of the blade
+	# radius, so the tips always stuck out past the blur.
+	var tip_radius := _blade_tip_radius(pivot, prop_node)
+	if tip_radius < 0.001:
+		tip_radius = maxf(prop_d * 0.0254 * 0.36, 0.02)
+	var hub_radius := _hub_radius(pivot, prop_node)
+	# Start the blur just outside the motor bell: the old disc intersected the
+	# bell and its silhouette looked like a clipped inner edge.
+	var inner_radius := clampf(maxf(hub_radius * 1.04, tip_radius * 0.10),
+			0.002, tip_radius * 0.55)
+	# A small halo beyond the tips keeps the soft alpha ramp from eating into
+	# the swept area: the mesh has an explicit ring at the real tip radius, so
+	# the blur stays opaque there and only the halo fades out.
+	var outer_radius := tip_radius * 1.07
+	var disc_mesh := _make_blur_disc_mesh(inner_radius, tip_radius, outer_radius)
+	# Give the surface its own material too: an ArrayMesh surface without one
+	# makes the renderer complain about null materials when the model is freed.
+	disc_mesh.surface_set_material(0, disc_mat)
 
 	var disc := MeshInstance3D.new()
 	disc.name = "PropBlurDisc"
-	disc.mesh = cyl
+	disc.mesh = disc_mesh
 	disc.material_override = disc_mat
 	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	disc.visible = false
@@ -524,13 +564,114 @@ static func _attach_blur_disc(pivot: Node3D, prop_node: Node3D, prop_d: float,
 	var disc_pos := Vector3.ZERO
 	if prop_node != null and prop_node != pivot and prop_node.get_parent() == pivot:
 		disc_pos = prop_node.position
-	# Offset the disc a few millimetres behind the blade plane (opposite the
-	# spin axis) so it no longer z-fights or wraps around the blade roots.
+	# Sit the blur on the blade plane (a hair above it) instead of sinking it
+	# into the motor bell.  It is invisible below the fade threshold anyway.
 	var axis := Basis.from_euler(spin_rot) * Vector3.UP
-	disc.position = disc_pos - axis * (0.006 / piv_scale)
+	disc.position = disc_pos + axis * (0.0015 / piv_scale)
 	pivot.add_child(disc)
 	pivot.set_meta("blur_disc", disc)
 	pivot.set_meta("blur_mat", disc_mat)
+
+
+## Transform of `node` relative to `ancestor`, using local transforms only so it
+## also works for menu previews that are not parented into the scene tree yet.
+static func _xf_relative_to(node: Node3D, ancestor: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
+
+
+## Largest horizontal distance of any blade vertex from the pivot's spin axis.
+static func _blade_tip_radius(pivot: Node3D, prop_node: Node3D) -> float:
+	if pivot == null or prop_node == null:
+		return 0.0
+	return _max_mesh_radius(prop_node, pivot, null)
+
+
+## Largest horizontal radius of the motor bell/vents under the pivot.  Used to
+## start the blur outside the hub instead of slicing through it.
+static func _hub_radius(pivot: Node3D, prop_node: Node3D) -> float:
+	if pivot == null:
+		return 0.0
+	return _max_mesh_radius(pivot, pivot, prop_node)
+
+
+static func _max_mesh_radius(root: Node, pivot: Node3D, skip: Node) -> float:
+	var best := 0.0
+	for mi in _prop_meshes(root):
+		if mi == null or mi.mesh == null:
+			continue
+		if skip != null and (mi == skip or skip.is_ancestor_of(mi)):
+			continue
+		if String(mi.name).contains("PropBlurDisc"):
+			continue
+		var xf := _xf_relative_to(mi, pivot)
+		for s in range(mi.mesh.get_surface_count()):
+			var arrays := mi.mesh.surface_get_arrays(s)
+			if arrays.size() <= Mesh.ARRAY_VERTEX:
+				continue
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			for v in verts:
+				var q: Vector3 = xf * v
+				var r := sqrt(q.x * q.x + q.z * q.z)
+				if r > best:
+					best = r
+	return best
+
+
+## Flat annulus with a radial alpha ramp.  The ring at `tip_radius` is fully
+## opaque, so the blur covers the whole swept area; only the narrow halo past
+## the tips fades to zero.  That removes both the hard circular rim and the
+## straight "cut" that appeared when the old cylinder was clipped.
+static func _make_blur_disc_mesh(inner_radius: float, tip_radius: float,
+		outer_radius: float) -> ArrayMesh:
+	var segments := 56
+	var rings := 5
+	var radii: Array[float] = []
+	var alphas: Array[float] = []
+	for r in range(rings + 1):
+		var t := float(r) / float(rings)
+		radii.append(lerpf(inner_radius, tip_radius, t))
+		alphas.append(smoothstep(0.0, 0.08, t))
+	# Explicit halo ring: alpha 0 at the outer edge, so the rim is soft.
+	radii.append(outer_radius)
+	alphas.append(0.0)
+	var verts := PackedVector3Array()
+	var colors := PackedColorArray()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for r in range(radii.size()):
+		var radius := radii[r]
+		var alpha := alphas[r]
+		for s in range(segments):
+			var ang := TAU * float(s) / float(segments)
+			verts.append(Vector3(cos(ang) * radius, 0.0, sin(ang) * radius))
+			colors.append(Color(1.0, 1.0, 1.0, alpha))
+			normals.append(Vector3.UP)
+	for r in range(radii.size() - 1):
+		var base_a := r * segments
+		var base_b := (r + 1) * segments
+		for s in range(segments):
+			var s2 := (s + 1) % segments
+			indices.append(base_a + s)
+			indices.append(base_b + s)
+			indices.append(base_b + s2)
+			indices.append(base_a + s)
+			indices.append(base_b + s2)
+			indices.append(base_a + s2)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 static func _paint(color: Color, roughness: float, metallic: float) -> StandardMaterial3D:
