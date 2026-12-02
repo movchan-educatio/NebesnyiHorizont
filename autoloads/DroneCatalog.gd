@@ -1154,6 +1154,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	DronePropellerSystem.setup_propellers(model, index,
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 	_apply_composite_detail(model, index)
+	_add_airframe_details(model, index)
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
 	_mount_active_weapon(model, index)
@@ -1437,6 +1438,241 @@ func _strip_ukraine_markings(model: Node3D) -> void:
 
 
 static var _composite_normal: NoiseTexture2D = null
+
+
+## Presets whose GLBs were exported without the visible equipment that the
+## catalogue text advertises (top LiPo pack, FPV camera pod, VTX antenna).
+## Enemy packs and "Baba Yaga" already model these; the older UA quads did not.
+const RUNTIME_DETAIL_PRESETS: Array[String] = [
+	"grim7", "grim7m", "strila8", "quad5", "military_fpv",
+	"pisun_vtol", "freestyle_3", "freestyle_5", "freestyle_7",
+]
+
+
+func _model_has_detail(model: Node3D, needles: Array) -> bool:
+	for child in model.find_children("*", "MeshInstance3D", true, false):
+		var n := String(child.name).to_lower()
+		for needle in needles:
+			if n.contains(String(needle)):
+				return true
+	return false
+
+
+## Local-space bounds of the airframe meshes (props included so the pack sits
+## above the widest silhouette).  Uses global transforms when available so a
+## yawed/fitted model reports a box in its own local frame.
+func _local_model_bounds(root: Node3D) -> AABB:
+	var box := AABB()
+	var first := true
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var lower := String(mi.name).to_lower()
+		if lower.contains("propblurdisc") or lower.contains("prop_blur"):
+			continue
+		var xf: Transform3D
+		if root.is_inside_tree() and mi.is_inside_tree():
+			xf = root.global_transform.affine_inverse() * mi.global_transform
+		else:
+			xf = Transform3D.IDENTITY
+			var cur: Node = mi
+			while cur != null and cur != root:
+				if cur is Node3D:
+					xf = (cur as Node3D).transform * xf
+				cur = cur.get_parent()
+		var b: AABB = xf * mi.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	return box
+
+
+## Bounds of the central chassis only: rotors, motor bells, masts, skids and
+## gear that already sits above the frame are skipped.  The runtime LiPo pack
+## must rest on this deck; using the full model box (which includes the
+## propeller disc) left the pack hovering 6-7 cm above the airframe on thin
+## stilts.
+func _local_deck_bounds(root: Node3D) -> AABB:
+	var box := AABB()
+	var first := true
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var n := String(mi.name).to_lower()
+		if n.contains("prop") or n.contains("rotor") or n.contains("motor") \
+				or n.contains("blade") or n.contains("antenna") or n.contains("vtx") \
+				or n.contains("batt") or n.contains("lipo") or n.contains("strap") \
+				or n.contains("cam") or n.contains("lens") or n.contains("skid") \
+				or n.contains("landing") or n.contains("mast"):
+			continue
+		var xf: Transform3D
+		if root.is_inside_tree() and mi.is_inside_tree():
+			xf = root.global_transform.affine_inverse() * mi.global_transform
+		else:
+			xf = Transform3D.IDENTITY
+			var cur: Node = mi
+			while cur != null and cur != root:
+				if cur is Node3D:
+					xf = (cur as Node3D).transform * xf
+				cur = cur.get_parent()
+		var b: AABB = xf * mi.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	return box
+
+
+func _detail_box(parent: Node3D, name: String, pos: Vector3, size: Vector3,
+		mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = name
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mi.mesh = mesh
+	mi.position = pos
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func _detail_cyl(parent: Node3D, name: String, pos: Vector3, radius: float,
+		height: float, rot: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = name
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 10
+	mesh.rings = 1
+	mi.mesh = mesh
+	mi.position = pos
+	mi.rotation = rot
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+## Adds the missing equipment detail at build time.  Deterministic and cheap
+## (a dozen low-poly primitives per model), so it works on the LOW quality tier
+## and in the hangar preview without touching the authored GLBs.
+func _add_airframe_details(model: Node3D, index: int) -> void:
+	if model == null or model.has_meta("runtime_details_added"):
+		return
+	var p := preset(index)
+	var id := str(p.get("id", ""))
+	if not (id in RUNTIME_DETAIL_PRESETS):
+		return
+	model.set_meta("runtime_details_added", true)
+	var box := _local_model_bounds(model)
+	if box.size.length() < 0.02:
+		return
+	var span := maxf(box.size.x, box.size.z)
+	var center := box.get_center()
+	if span < 0.05:
+		return
+
+	var root := Node3D.new()
+	root.name = "RuntimeDetails"
+	model.add_child(root)
+
+	# --- top-mounted LiPo pack -------------------------------------------
+	if not _model_has_detail(model, ["batt", "lipo", "accu", "power_pack"]):
+		var deck := _local_deck_bounds(model)
+		var deck_ok := deck.size.length() > 0.02
+		var pack_w := span * 0.30
+		var pack_h := span * 0.115
+		var pack_d := span * 0.42
+		var deck_top := deck.end.y if deck_ok else box.end.y - span * 0.06
+		var pack_x := deck.get_center().x if deck_ok else center.x
+		var pack_z := (deck.get_center().z if deck_ok else center.z) + span * 0.02
+		var pack_y := deck_top + pack_h * 0.5 + span * 0.004
+		var pack_mat := StandardMaterial3D.new()
+		pack_mat.albedo_color = Color(0.12, 0.14, 0.18)
+		pack_mat.roughness = 0.58
+		pack_mat.metallic = 0.10
+		var label_mat := StandardMaterial3D.new()
+		label_mat.albedo_color = Color(0.82, 0.72, 0.34)
+		label_mat.roughness = 0.72
+		var strap_mat := StandardMaterial3D.new()
+		strap_mat.albedo_color = Color(0.045, 0.048, 0.055)
+		strap_mat.roughness = 0.86
+		_detail_box(root, "DetailBatteryPack", Vector3(pack_x, pack_y, pack_z),
+				Vector3(pack_w, pack_h, pack_d), pack_mat)
+		# Printed label band on the top face.
+		_detail_box(root, "DetailBatteryLabel", Vector3(pack_x,
+				pack_y + pack_h * 0.5 + 0.0008, pack_z + pack_d * 0.08),
+				Vector3(pack_w * 0.78, 0.0016, pack_d * 0.52), label_mat)
+		# Two hook-and-loop straps over the pack.
+		for sz in [-0.17, 0.17]:
+			_detail_box(root, "DetailBatteryStrap", Vector3(pack_x,
+					pack_y + pack_h * 0.5 + 0.0012, pack_z + pack_d * float(sz)),
+					Vector3(pack_w * 1.06, 0.0020, pack_d * 0.10), strap_mat)
+		# XT60 connector + short leads at the rear of the pack.
+		var conn_mat := StandardMaterial3D.new()
+		conn_mat.albedo_color = Color(0.92, 0.62, 0.06)
+		conn_mat.roughness = 0.55
+		_detail_box(root, "DetailBatteryPlug", Vector3(pack_x,
+				pack_y, pack_z + pack_d * 0.54),
+				Vector3(pack_w * 0.20, pack_h * 0.55, pack_d * 0.10), conn_mat)
+		var wire_red := StandardMaterial3D.new()
+		wire_red.albedo_color = Color(0.62, 0.08, 0.07)
+		wire_red.roughness = 0.62
+		var wire_black := StandardMaterial3D.new()
+		wire_black.albedo_color = Color(0.035, 0.035, 0.040)
+		wire_black.roughness = 0.66
+		for wx in [-0.25, 0.25]:
+			_detail_cyl(root, "DetailBatteryLead", Vector3(pack_x + pack_w * float(wx),
+					pack_y + pack_h * 0.15, pack_z + pack_d * 0.60),
+					span * 0.007, pack_d * 0.16, Vector3(PI * 0.5, 0.0, 0.0),
+					wire_red if float(wx) < 0.0 else wire_black)
+
+	# --- FPV camera pod ---------------------------------------------------
+	var has_lens := _model_has_detail(model, ["lens", "optic_glass", "seeker"])
+	if not has_lens:
+		var cam_s := span * 0.095
+		var cam_y := box.position.y + box.size.y * 0.48
+		var cam_z := box.position.z + box.size.z * 0.055
+		var cam_mat := StandardMaterial3D.new()
+		cam_mat.albedo_color = Color(0.10, 0.11, 0.13)
+		cam_mat.roughness = 0.45
+		cam_mat.metallic = 0.28
+		var glass_mat := StandardMaterial3D.new()
+		glass_mat.albedo_color = Color(0.015, 0.05, 0.07)
+		glass_mat.roughness = 0.08
+		glass_mat.metallic = 0.55
+		glass_mat.emission_enabled = true
+		glass_mat.emission = Color(0.10, 0.42, 0.55)
+		glass_mat.emission_energy_multiplier = 0.22
+		_detail_box(root, "DetailCameraHousing", Vector3(center.x, cam_y, cam_z),
+				Vector3(cam_s * 0.92, cam_s * 0.82, cam_s), cam_mat)
+		# Barrel points down the nose (-Z).
+		_detail_cyl(root, "DetailCameraBarrel", Vector3(center.x, cam_y,
+				cam_z - cam_s * 0.62), cam_s * 0.32, cam_s * 0.42,
+				Vector3(PI * 0.5, 0.0, 0.0), cam_mat)
+		_detail_cyl(root, "DetailCameraLens", Vector3(center.x, cam_y,
+				cam_z - cam_s * 0.83), cam_s * 0.24, cam_s * 0.10,
+				Vector3(PI * 0.5, 0.0, 0.0), glass_mat)
+		# Side brackets tie the pod to the frame.
+		for bx in [-0.58, 0.58]:
+			_detail_box(root, "DetailCameraBracket", Vector3(center.x + cam_s * float(bx),
+					cam_y - cam_s * 0.45, cam_z + cam_s * 0.10),
+					Vector3(cam_s * 0.10, cam_s * 0.55, cam_s * 0.55), cam_mat)
+
+	# --- VTX antenna ------------------------------------------------------
+	if not _model_has_detail(model, ["antenna", "ant_conn", "vtx"]):
+		var ant_mat := StandardMaterial3D.new()
+		ant_mat.albedo_color = Color(0.055, 0.060, 0.070)
+		ant_mat.roughness = 0.50
+		_detail_cyl(root, "DetailVtxAntenna", Vector3(center.x, box.end.y + span * 0.17,
+				box.end.z - span * 0.10), span * 0.009, span * 0.34,
+				Vector3(-0.34, 0.0, 0.0), ant_mat)
+		_detail_box(root, "DetailVtxBase", Vector3(center.x, box.end.y + span * 0.012,
+				box.end.z - span * 0.10), Vector3(span * 0.05, span * 0.03,
+				span * 0.05), ant_mat)
+
 
 
 ## Add a subtle triplanar composite-weave normal and roughness to the new

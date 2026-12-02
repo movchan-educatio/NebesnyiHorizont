@@ -7,6 +7,7 @@ extends Node3D
 
 const FpsPlayerScript = preload("res://combat/fps_bodycam/fps_player.gd")
 const FpsTouchHudScript = preload("res://combat/fps_bodycam/fps_touch_hud.gd")
+const BodycamOverlayScript = preload("res://scripts/util/bodycam_overlay.gd")
 const FriendlyVehicleScript = preload("res://combat/fps_bodycam/friendly_combat_vehicle.gd")
 const TracerScript = preload("res://combat/tracer.gd")
 const FrontlineTerrainScript = preload("res://scripts/util/frontline_terrain.gd")
@@ -61,6 +62,7 @@ var frontline_map: String = "promzona_plavni"
 var player: CharacterBody3D = null
 var friendly_vehicle: CharacterBody3D = null
 var hud: CanvasLayer = null
+var bodycam: CanvasLayer = null
 
 var _world_host: Node3D = null
 var _anchor: Vector3 = Vector3(-8.0, 2.0, 56.0)
@@ -371,7 +373,16 @@ func _spawn_player() -> void:
 	hud.name = "FpsTouchHud"
 	add_child(hud)
 	hud.call("setup", player, self)
-	hud.connect("menu_requested", exit_to_menu)
+	# Real body-camera rendering: wide-angle lens + recorder OSD on its own
+	# CanvasLayer (11), underneath the touch HUD so the controls stay readable.
+	bodycam = BodycamOverlayScript.new()
+	bodycam.name = "BodycamOverlay"
+	add_child(bodycam)
+	bodycam.call("setup", player)
+	# The hamburger button must open the pause menu (FpsTouchHud._request_menu
+	# calls open_pause_menu on this level).  It used to be wired straight to
+	# exit_to_menu(), which freed the whole level in the middle of the HUD's
+	# own input handler and produced the "game crashes" report.
 
 
 func _on_player_died() -> void:

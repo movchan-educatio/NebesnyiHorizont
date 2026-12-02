@@ -8365,24 +8365,26 @@ func _draw_weapon_reticle() -> void:
 		return
 	if camera != null and camera.name != "FPVCamera":
 		return
+	# Respect the same crosshair toggle as the flight HUD.  The old version
+	# always drew an amber ring (mostly for the shotgun) on top of the target,
+	# which players read as a stuck / bugged yellow reticle.
+	if not bool(GameSettings.hud_config.get("crosshair", true)):
+		return
 	var c := _weapon_reticle.size * 0.5
 	var wid := str(_weapon_controller.call("get_weapon_id")) if (_weapon_controller != null and _weapon_controller.has_method("get_weapon_id")) else "none"
-	var gap := 10.0 if wid == "shotgun" else 6.0
-	var tick := 8.0
-	var col := Color(1.0, 0.90, 0.36, 0.88)
+	var gap := 8.0 if wid == "shotgun" else 6.0
+	var tick := 7.0
+	var col := Color(1.0, 0.96, 0.82, 0.90)
 	var shadow := Color(0.0, 0.0, 0.0, 0.72)
-	if wid == "shotgun":
-		_weapon_reticle.draw_arc(c, 16.0, 0.0, TAU, 36, shadow, 3.8, true)
-		_weapon_reticle.draw_arc(c, 16.0, 0.0, TAU, 36, Color(1.0, 0.90, 0.36, 0.86), 1.9, true)
 	for off in [Vector2(1.0, 1.0), Vector2.ZERO]:
 		var k: Color = shadow if off != Vector2.ZERO else col
-		var w := 3.8 if off != Vector2.ZERO else 2.2
+		var w := 3.8 if off != Vector2.ZERO else 2.0
 		_weapon_reticle.draw_line(c + off + Vector2(-gap - tick, 0), c + off + Vector2(-gap, 0), k, w)
 		_weapon_reticle.draw_line(c + off + Vector2(gap, 0), c + off + Vector2(gap + tick, 0), k, w)
 		_weapon_reticle.draw_line(c + off + Vector2(0, -gap - tick), c + off + Vector2(0, -gap), k, w)
 		_weapon_reticle.draw_line(c + off + Vector2(0, gap), c + off + Vector2(0, gap + tick), k, w)
-	_weapon_reticle.draw_circle(c, 3.0, shadow)
-	_weapon_reticle.draw_circle(c, 2.2, col)
+	_weapon_reticle.draw_circle(c, 2.6, shadow)
+	_weapon_reticle.draw_circle(c, 1.8, col)
 	if _weapon_hit_timer > 0.0:
 		var a := clampf(_weapon_hit_timer / (0.24 if _weapon_hit_killed else 0.16), 0.0, 1.0)
 		var hcol := Color(1.0, 0.25, 0.20, a) if _weapon_hit_killed else Color(1.0, 0.95, 0.70, a)
@@ -9855,6 +9857,7 @@ func _setup_bomber_systems() -> void:
 		_bomb_sight.kind = _bomb_kind
 		_hud.add_child(_bomb_sight)
 		_bomb_sight.set_bomb_view(false)
+		_bomb_sight.visible = not _has_mounted_weapon()
 	if _model_root != null:
 		_bomb_release_arm = _model_root.find_child("Bomb_Release_Arm", true, false) as Node3D
 
@@ -10182,6 +10185,11 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 				or n.contains("prop_blur") or n.contains("propblurdisc")
 		if is_cam_mesh or is_prop_mesh:
 			mi.visible = not is_fpv
+		elif not is_fpv:
+			# Leaving FPV must restore parts hidden by an earlier payload-only
+			# crop; the old function only ever hid meshes and never showed them
+			# again, so the airframe stayed half-invisible after a camera switch.
+			mi.visible = true
 	for child in node.get_children():
 		_configure_model_for_camera(child, is_fpv, only_payload)
 
@@ -10302,6 +10310,30 @@ func _has_mounted_weapon() -> bool:
 	return _weapon_controller != null and is_instance_valid(_weapon_controller) \
 			and _weapon_controller.has_method("get_weapon_id") \
 			and str(_weapon_controller.call("get_weapon_id")) != "none"
+
+
+## Refills the mounted gun/launcher pod and the bomb rack in place.  Unlike
+## `_respawn_and_rearm()` this keeps the current flight state.
+func refill_combat_ammo() -> void:
+	if _weapon_controller != null and is_instance_valid(_weapon_controller) \
+			and _weapon_controller.has_method("refill_ammo"):
+		_weapon_controller.call("refill_ammo")
+	if _has_bomb_sight() and not _has_mounted_weapon():
+		var p := DroneCatalog.preset(Global.drone_preset)
+		_payload_ammo_left = int(p.get("payload", 0))
+		_payload_dropped = false
+		var cs := get_node_or_null("CombatSystem")
+		if cs != null:
+			cs.set("ammo", _payload_ammo_left)
+			cs.set("payload_count", _payload_ammo_left)
+		_reset_fpv_payload()
+		if _bomb_sight != null and is_instance_valid(_bomb_sight):
+			_bomb_sight.visible = true
+	_set_flash(_txt("БОЄКОМПЛЕКТ ПОПОВНЕНО", "AMMUNITION REFILLED"))
+	if _hud != null and _hud.has_method("_update_hud"):
+		_hud.call("_update_hud")
+	if TouchControls != null and TouchControls.has_method("_sync_payload_buttons"):
+		TouchControls.call("_sync_payload_buttons")
 
 
 func _is_warhead_mesh_name(lower_name: String) -> bool:
@@ -10548,7 +10580,7 @@ func switch_drone_in_mission(new_preset: int) -> bool:
 		if _bomb_sight != null and is_instance_valid(_bomb_sight):
 			_bomb_kind = "82mm" if _heavy_bomber else BombBallisticsScript.kind_for_mass(_preset_payload_unit_mass())
 			_bomb_sight.kind = _bomb_kind
-			_bomb_sight.visible = true
+			_bomb_sight.visible = not _has_mounted_weapon()
 	elif _bomb_sight != null and is_instance_valid(_bomb_sight):
 		_bomb_sight.visible = false
 	if _bomb_cam_active and not has_drop:
@@ -12019,6 +12051,11 @@ func _input(event: InputEvent) -> void:
 		elif event.keycode == KEY_B:
 			open_drone_switcher()
 			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_F:
+			# Field rearm: refills the mounted pod and/or the bomb rack without
+			# respawning the airframe.
+			refill_combat_ammo()
+			get_viewport().set_input_as_handled()
 	if event.is_action_pressed("toggle_osd"):
 		_osd_visible = not _osd_visible
 		GameSettings.hud_config["osd"] = _osd_visible
@@ -12607,11 +12644,18 @@ func _refresh_model_visibility() -> void:
 			# fills the centre of the FPV image on Leleka/Furia.
 			_configure_fixed_wing_fpv(_model_root)
 		else:
-			_configure_model_for_camera(_model_root, true, combat_airframe)
+			_configure_model_for_camera(_model_root, true,
+					combat_airframe and not _has_mounted_weapon())
 	else:
 		_model_root.visible = true
 		_apply_combat_fpv_camera(false, p)
 		_configure_model_for_camera(_model_root, false, false)
+	# A drop sight belongs to an actual bomb payload.  When a gun/launcher pod
+	# replaces the БЧ warhead the CCIP circle must disappear: the old amber
+	# impact ring hovered over the target with nothing to drop and read as a
+	# broken permanent yellow reticle.
+	if _bomb_sight != null and is_instance_valid(_bomb_sight):
+		_bomb_sight.visible = _has_bomb_sight() and not _has_mounted_weapon()
 	# Propellers that live outside DroneModel (the legacy flight-model blades)
 	# must follow the same rule; otherwise their black tips poke into the lower
 	# corners of the FPV frame.
@@ -12761,7 +12805,11 @@ func _apply_combat_fpv_camera(on: bool, p: Dictionary) -> void:
 		var k := clampf(model_size / 0.38, 0.55, 1.6)
 		cam.position = base + Vector3(0.0, 0.075 * k, 0.025 * k)
 		if _has_mounted_weapon():
-			cam.position += Vector3(0.0, 0.014, 0.04) * k
+			# The pod replaces the warhead, so the whole airframe is drawn in
+			# FPV again.  Lift the lens a little higher and further back than the
+			# warhead-only crop needed, otherwise the battery/deck fills the
+			# centre of the frame and the gun disappears under the nose.
+			cam.position += Vector3(0.0, 0.055, 0.05) * k
 		if not bool(cam.get_meta("bomb_view_active", false)):
 			cam.set_meta("desired_local_pos", cam.position)
 		cam.rotation_degrees = base_rot

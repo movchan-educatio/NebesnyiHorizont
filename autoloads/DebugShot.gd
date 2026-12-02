@@ -15,6 +15,20 @@ func _ready() -> void:
 		var global := get_node_or_null("/root/Global")
 		if global != null:
 			global.set("drone_preset", int(preset_test))
+	# QA-only: force a mounted pod and the play mode used by the combat FPV
+	# framing, so the "shotgun clips the airframe / yellow reticle" case can be
+	# captured without walking through the menus.
+	var weapon_test := OS.get_environment("DRONE_WEAPON_TEST")
+	var mode_test := OS.get_environment("DRONE_PLAY_MODE_TEST")
+	if not weapon_test.is_empty() or not mode_test.is_empty():
+		var global2 := get_node_or_null("/root/Global")
+		if global2 != null:
+			if not weapon_test.is_empty():
+				global2.menu_settings["drone_weapon"] = weapon_test
+			if not mode_test.is_empty():
+				global2.set("play_mode", int(mode_test))
+			if OS.get_environment("DRONE_COMBAT_TRAINING") == "1":
+				global2.set("combat_training", true)
 	# QA-only: render the UI 1:1 with the window so external PrintWindow
 	# captures show the whole menu instead of a DPI-cropped corner.
 	if OS.has_environment("QA_DISABLE_SCALING"):
@@ -101,6 +115,13 @@ func _ready() -> void:
 			var ctrl_node = ctrl_runner.new()
 			ctrl_node.name = "QaControlsFix"
 			get_tree().root.add_child.call_deferred(ctrl_node)
+		return
+	if OS.has_environment("FPS_SHOTS_QA"):
+		var fps_shot_runner = load("res://test/qa_fps_shots.gd")
+		if fps_shot_runner != null:
+			var fps_shot_node = fps_shot_runner.new()
+			fps_shot_node.name = "QaFpsShots"
+			get_tree().root.add_child.call_deferred(fps_shot_node)
 		return
 	var path := OS.get_environment("SHOT_PATH")
 	if path.is_empty():

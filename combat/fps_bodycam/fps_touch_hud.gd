@@ -16,6 +16,7 @@ const PAD_RADIUS: float = 90.0
 const KNOB_RADIUS: float = 35.0
 const FIRE_RADIUS: float = 52.0
 const ADS_RADIUS: float = 38.0
+const LEAN_SIZE := Vector2(54.0, 54.0)
 const RELOAD_SIZE := Vector2(72.0, 72.0)
 const MENU_SIZE := Vector2(54.0, 42.0)
 const HUD_BTN_SIZE := Vector2(54.0, 42.0)
@@ -69,7 +70,10 @@ var _pad_vec: Vector2 = Vector2.ZERO
 var _pad_id: int = -1
 var _fire_id: int = -1
 var _ads_id: int = -1
+var _lean_id: int = -1
+var _lean_side: int = 0
 var _flash_reload: float = 0.0
+var _flash_refill: float = 0.0
 var _flash_menu: float = 0.0
 var _flash_slot: int = -1
 var _flash_slot_t: float = 0.0
@@ -359,6 +363,7 @@ func _on_player_died() -> void:
 func _process(delta: float) -> void:
 	_hit_timer = maxf(0.0, _hit_timer - delta)
 	_flash_reload = maxf(0.0, _flash_reload - delta)
+	_flash_refill = maxf(0.0, _flash_refill - delta)
 	_flash_menu = maxf(0.0, _flash_menu - delta)
 	_flash_slot_t = maxf(0.0, _flash_slot_t - delta)
 	_ff_warn_t = maxf(0.0, _ff_warn_t - delta)
@@ -434,6 +439,38 @@ func _ads_default_center(vp: Vector2) -> Vector2:
 
 func _ads_center(vp: Vector2) -> Vector2:
 	return _elem_rect("fps_ads", Vector2.ONE * (ADS_RADIUS * 2.0), _ads_default_center(vp), vp).get_center()
+
+
+func _lean_rect(vp: Vector2, side: int) -> Rect2:
+	var id := "fps_lean_l" if side < 0 else "fps_lean_r"
+	var a := _ads_default_center(vp)
+	var ar := _ads_radius()
+	var s := HudLayoutManagerScript.get_effective_scale(id)
+	var sz := LEAN_SIZE * s
+	# Side-by-side to the left of the ADS button, both at ADS height: stacking
+	# them vertically pushed the lower button off the bottom edge on 16:9.
+	var def_c := Vector2(a.x - ar - 10.0 * s - sz.x * 0.5, a.y)
+	if side < 0:
+		def_c.x -= sz.x + 8.0 * s
+	return _elem_rect(id, LEAN_SIZE, def_c, vp)
+
+
+func _lean_center(vp: Vector2, side: int) -> Vector2:
+	return _lean_rect(vp, side).get_center()
+
+
+func _lean_radius(vp: Vector2, side: int) -> float:
+	var r := _lean_rect(vp, side)
+	return minf(r.size.x, r.size.y) * 0.5
+
+
+## Small "+" refill control inside the ammo panel, so it moves/scales with the
+## panel and never adds another loose floating button.
+func _refill_rect(vp: Vector2) -> Rect2:
+	var ar := _ammo_rect(vp)
+	var s := HudLayoutManagerScript.get_effective_scale("fps_ammo")
+	return Rect2(Vector2(ar.end.x - 58.0 * s, ar.position.y + 8.0 * s),
+			Vector2(46.0, 34.0) * s)
 
 
 func _reload_rect(vp: Vector2) -> Rect2:
@@ -561,6 +598,8 @@ func _element_rect(id: String, vp: Vector2) -> Rect2:
 		"fps_ads":
 			var r := _ads_radius()
 			return Rect2(_ads_center(vp) - Vector2.ONE * r, Vector2.ONE * (r * 2.0))
+		"fps_lean_l": return _lean_rect(vp, -1)
+		"fps_lean_r": return _lean_rect(vp, 1)
 		"fps_reload": return _reload_rect(vp)
 		"fps_jump": return _jump_rect(vp)
 		"fps_weapons": return _weapon_bar_rect(vp)
@@ -687,6 +726,7 @@ func _edit_hit_test(pos: Vector2) -> String:
 	if not _selected_id.is_empty() and _edit_hit_single(_selected_id, pos, vp):
 		return _selected_id
 	for id in ["fps_menu", "fps_hud_btn", "fps_fire", "fps_move_pad", "fps_ads",
+			"fps_lean_l", "fps_lean_r",
 			"fps_ammo", "fps_stats", "fps_vehicle", "fps_jump", "fps_reload", "fps_weapons"]:
 		if not (id in _edit_ids()):
 			continue
@@ -743,6 +783,11 @@ func _pointer_down(id: int, pos: Vector2) -> void:
 		role = "menu"
 		_flash_menu = 0.15
 		_request_menu()
+	elif not _in_vehicle() and _refill_rect(vp).grow(5.0).has_point(pos):
+		role = "refill"
+		_flash_refill = 0.22
+		if player.has_method("refill_ammo"):
+			player.call("refill_ammo")
 	elif pos.distance_to(_fire_center(vp)) <= _fire_radius() + 12.0 and _fire_id == -1:
 		role = "fire"
 		_fire_id = id
@@ -751,6 +796,18 @@ func _pointer_down(id: int, pos: Vector2) -> void:
 		role = "ads"
 		_ads_id = id
 		player.set("ads_active", true)
+	elif not _in_vehicle() and _lean_id == -1 \
+			and pos.distance_to(_lean_center(vp, -1)) <= _lean_radius(vp, -1) + 9.0:
+		role = "lean"
+		_lean_id = id
+		_lean_side = -1
+		player.set("lean_input", -1.0)
+	elif not _in_vehicle() and _lean_id == -1 \
+			and pos.distance_to(_lean_center(vp, 1)) <= _lean_radius(vp, 1) + 9.0:
+		role = "lean"
+		_lean_id = id
+		_lean_side = 1
+		player.set("lean_input", 1.0)
 	elif _reload_rect(vp).grow(8.0).has_point(pos) and not _in_vehicle():
 		role = "reload"
 		_flash_reload = 0.15
@@ -814,6 +871,10 @@ func _pointer_up(id: int) -> void:
 	elif role == "ads":
 		_ads_id = -1
 		player.set("ads_active", false)
+	elif role == "lean":
+		_lean_id = -1
+		_lean_side = 0
+		player.set("lean_input", 0.0)
 	get_viewport().set_input_as_handled()
 
 
@@ -824,7 +885,11 @@ func _update_pad(pos: Vector2) -> void:
 	if v.length() > 1.0:
 		v = v.normalized()
 	_pad_vec = v
-	player.set("move_input", Vector2(v.x, -v.y))
+	# Screen-space stick: dragging UP gives a negative y, which is "forward" in
+	# FpsPlayer's convention (W = -1).  It used to be negated here, so pushing
+	# the stick forward walked the soldier backwards (and drove the Tigr in
+	# reverse).
+	player.set("move_input", Vector2(v.x, v.y))
 
 
 func _release_all() -> void:
@@ -832,11 +897,14 @@ func _release_all() -> void:
 	_pad_id = -1
 	_fire_id = -1
 	_ads_id = -1
+	_lean_id = -1
+	_lean_side = 0
 	_pad_vec = Vector2.ZERO
 	if player != null and is_instance_valid(player):
 		player.set("move_input", Vector2.ZERO)
 		player.set("firing", false)
 		player.set("ads_active", false)
+		player.set("lean_input", 0.0)
 
 
 func _request_menu() -> void:
@@ -915,6 +983,7 @@ func _on_overlay_draw() -> void:
 		_draw_targets(vp)
 		_draw_manpads(vp)
 	_draw_crosshair(vp)
+	_draw_reload_status(vp)
 	_draw_stats(vp)
 	_draw_controls(vp)
 	if _ff_warn_t > 0.0 and not _preview_mode:
@@ -930,18 +999,50 @@ func _on_overlay_draw() -> void:
 		_draw_edit_guides(vp)
 
 
+func _draw_reload_status(vp: Vector2) -> void:
+	if _in_vehicle() or player == null or not is_instance_valid(player):
+		return
+	var left := float(player.get("_reload_left")) if "_reload_left" in player else 0.0
+	var total := float(player.get("_reload_total")) if "_reload_total" in player else 0.0
+	if left <= 0.0 or total <= 0.01:
+		return
+	var prog := clampf(1.0 - left / total, 0.0, 1.0)
+	var en := MenuUI.is_english()
+	var label := ("RELOADING %d%%" if en else "ПЕРЕЗАРЯДКА %d%%") % int(roundf(prog * 100.0))
+	var c := vp * 0.5 + Vector2(0.0, 58.0)
+	var fs := 12
+	var tw := VoltTheme.font_mono().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT,
+			-1.0, fs).x
+	var p := Vector2(c.x - tw * 0.5, c.y)
+	_text(VoltTheme.font_mono(), p + Vector2(1, 1), label, fs, Color(0, 0, 0, 0.72))
+	_text(VoltTheme.font_mono(), p, label, fs, RING_ACTIVE)
+	var bw := 96.0
+	var bar := Rect2(c.x - bw * 0.5, c.y + 6.0, bw, 3.0)
+	_overlay.draw_rect(bar, Color(1, 1, 1, 0.16), true)
+	_overlay.draw_rect(Rect2(bar.position, Vector2(maxf(2.0, bw * prog), bar.size.y)),
+			RING_ACTIVE, true)
+
+
 func _draw_crosshair(vp: Vector2) -> void:
 	var c := vp * 0.5
 	var g_op := HudLayoutManagerScript.get_global_opacity()
-	var col := Color(VoltTheme.STONE, 0.75 * g_op)
-	var shadow := Color(0, 0, 0, 0.55 * g_op)
-	for off in [Vector2(1, 1), Vector2.ZERO]:
-		var k: Color = shadow if off != Vector2.ZERO else col
-		_overlay.draw_line(c + off + Vector2(-14, 0), c + off + Vector2(-5, 0), k, 2.0)
-		_overlay.draw_line(c + off + Vector2(5, 0), c + off + Vector2(14, 0), k, 2.0)
-		_overlay.draw_line(c + off + Vector2(0, -14), c + off + Vector2(0, -5), k, 2.0)
-		_overlay.draw_line(c + off + Vector2(0, 5), c + off + Vector2(0, 14), k, 2.0)
-	_overlay.draw_circle(c, 1.5, col)
+	var ads_hide := false
+	if not _in_vehicle() and player != null and is_instance_valid(player):
+		ads_hide = bool(player.get("ads_active"))
+	if ads_hide and _hit_timer <= 0.0:
+		# The weapon's own collimator dot is the aiming reference while aiming;
+		# the 2D HUD crosshair would sit on top of it and make ADS feel broken.
+		return
+	if not ads_hide:
+		var col := Color(VoltTheme.STONE, 0.75 * g_op)
+		var shadow := Color(0, 0, 0, 0.55 * g_op)
+		for off in [Vector2(1, 1), Vector2.ZERO]:
+			var k: Color = shadow if off != Vector2.ZERO else col
+			_overlay.draw_line(c + off + Vector2(-14, 0), c + off + Vector2(-5, 0), k, 2.0)
+			_overlay.draw_line(c + off + Vector2(5, 0), c + off + Vector2(14, 0), k, 2.0)
+			_overlay.draw_line(c + off + Vector2(0, -14), c + off + Vector2(0, -5), k, 2.0)
+			_overlay.draw_line(c + off + Vector2(0, 5), c + off + Vector2(0, 14), k, 2.0)
+		_overlay.draw_circle(c, 1.5, col)
 	if _hit_timer > 0.0:
 		var a: float = _hit_timer / HIT_FLASH_TIME
 		var hc := VoltTheme.DANGER if _hit_killed else VoltTheme.STONE
@@ -1197,6 +1298,19 @@ func _draw_stats(vp: Vector2) -> void:
 				"%d / %d" % [_mag, _reserve], int(roundf(19.0 * a_s)),
 				_col_a(VoltTheme.DANGER if _mag == 0 else VoltTheme.TEXT, a_op))
 
+		# Compact field-resupply control that lives inside the ammo panel.
+		var rr := _refill_rect(vp)
+		var r_s := HudLayoutManagerScript.get_effective_scale("fps_ammo")
+		var r_flash := _flash_refill > 0.0
+		var r_col := VoltTheme.GOOD if r_flash else RING_IDLE
+		_round_rect(rr, _col_a(BUTTON_BG_PRESSED if r_flash else BUTTON_BG, a_op),
+			_col_a(r_col, a_op), 8.0 * r_s, 1.2)
+		var rc := rr.get_center()
+		var plus := 7.0 * r_s
+		var pl_col := _col_a(VoltTheme.GOOD if r_flash else ICON_IDLE, a_op)
+		_overlay.draw_line(rc + Vector2(-plus, 0), rc + Vector2(plus, 0), pl_col, 2.4 * r_s, true)
+		_overlay.draw_line(rc + Vector2(0, -plus), rc + Vector2(0, plus), pl_col, 2.4 * r_s, true)
+
 
 func _draw_tactical_disc(center: Vector2, radius: float, active: bool, alpha_mult: float, accent: Color = RING_ACTIVE) -> void:
 	_overlay.draw_circle(center, radius + 2.5, Color(0.0, 0.0, 0.0, 0.24 * alpha_mult))
@@ -1244,6 +1358,24 @@ func _draw_scope_icon(center: Vector2, r: float, col: Color) -> void:
 	_overlay.draw_line(center + Vector2(0, -tip), center + Vector2(0, -gap), col, w, true)
 	_overlay.draw_line(center + Vector2(0, gap), center + Vector2(0, tip), col, w, true)
 	_overlay.draw_circle(center, maxf(2.0, r * 0.10), col)
+
+
+func _draw_lean_icon(center: Vector2, r: float, col: Color, side: int) -> void:
+	# A simple person leaning against a vertical line: torso + head + support arm.
+	var dir := float(signi(side)) if side != 0 else 1.0
+	var head_c := center + Vector2(dir * r * 0.16, -r * 0.66)
+	_overlay.draw_circle(head_c, maxf(1.8, r * 0.20), col)
+	var hip := center + Vector2(-dir * r * 0.30, r * 0.62)
+	var shoulder := center + Vector2(dir * r * 0.20, -r * 0.30)
+	_overlay.draw_line(hip, shoulder, col, maxf(2.0, r * 0.20), true)
+	_overlay.draw_line(hip, hip + Vector2(dir * r * 0.46, r * 0.14),
+		col, maxf(2.0, r * 0.17), true)
+	_overlay.draw_line(shoulder, shoulder + Vector2(dir * r * 0.48, -r * 0.06),
+		col, maxf(1.6, r * 0.13), true)
+	# Contact surface the soldier is leaning on.
+	var wall_x := center.x + dir * r * 0.80
+	_overlay.draw_line(Vector2(wall_x, center.y - r * 0.80),
+		Vector2(wall_x, center.y + r * 0.80), col, maxf(1.6, r * 0.11), true)
 
 
 func _draw_reload_icon(center: Vector2, r: float, col: Color) -> void:
@@ -1410,6 +1542,17 @@ func _draw_controls(vp: Vector2) -> void:
 		var ads_on := _ads_id != -1
 		_draw_tactical_disc(ads_c, ads_r, ads_on, ads_op, RING_ACTIVE)
 		_draw_scope_icon(ads_c, ads_r * 0.54, _col_a(ICON_ACTIVE if ads_on else ICON_IDLE, ads_op))
+
+		# Lean buttons ("fps_lean_l" / "fps_lean_r") - hold to peek around cover.
+		for side: int in [-1, 1]:
+			var lid := "fps_lean_l" if side < 0 else "fps_lean_r"
+			var lc := _lean_center(vp, side)
+			var lr := _lean_radius(vp, side)
+			var l_op := HudLayoutManagerScript.get_effective_opacity(lid)
+			var l_on: bool = _lean_id != -1 and _lean_side == side
+			_draw_tactical_disc(lc, lr, l_on, l_op, RING_ACTIVE)
+			_draw_lean_icon(lc, lr * 0.58,
+					_col_a(ICON_ACTIVE if l_on else ICON_IDLE, l_op), side)
 
 		# Reload button ("fps_reload") - circular curved arrows icon + reload progress arc
 		var rr := _reload_rect(vp)

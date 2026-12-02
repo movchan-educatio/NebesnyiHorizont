@@ -502,7 +502,11 @@ static func _attach_blur_disc(pivot: Node3D, prop_node: Node3D, prop_d: float,
 	disc_mat.albedo_color = disc_tint
 
 	var piv_scale := maxf(absf(pivot.scale.x), 0.1)
-	var radius := maxf(prop_d * 0.0254 * 0.72 * 0.48, 0.028) / piv_scale
+	# Keep the motion disc clearly *inside* the swept blade tips: at the old
+	# 0.48 factor it was 96 % of the blade radius, so the translucent disc
+	# covered the whole propeller and read as a second, oversized prop.  80 %
+	# of the old radius leaves the tips visible around the blur.
+	var radius := maxf(prop_d * 0.0254 * 0.72 * 0.48 * 0.80, 0.022) / piv_scale
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = radius
 	cyl.bottom_radius = radius
@@ -517,8 +521,13 @@ static func _attach_blur_disc(pivot: Node3D, prop_node: Node3D, prop_d: float,
 	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	disc.visible = false
 	disc.rotation = spin_rot
+	var disc_pos := Vector3.ZERO
 	if prop_node != null and prop_node != pivot and prop_node.get_parent() == pivot:
-		disc.position = prop_node.position
+		disc_pos = prop_node.position
+	# Offset the disc a few millimetres behind the blade plane (opposite the
+	# spin axis) so it no longer z-fights or wraps around the blade roots.
+	var axis := Basis.from_euler(spin_rot) * Vector3.UP
+	disc.position = disc_pos - axis * (0.006 / piv_scale)
 	pivot.add_child(disc)
 	pivot.set_meta("blur_disc", disc)
 	pivot.set_meta("blur_mat", disc_mat)

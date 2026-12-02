@@ -25,6 +25,7 @@ const FPV_ELEMENT_IDS: Array[String] = [
 
 const INFANTRY_ELEMENT_IDS: Array[String] = [
 	"fps_move_pad", "fps_fire", "fps_ads", "fps_reload", "fps_jump",
+	"fps_lean_l", "fps_lean_r",
 	"fps_weapons", "fps_vehicle", "fps_stats", "fps_ammo", "fps_menu", "fps_hud_btn"
 ]
 
@@ -392,6 +393,8 @@ static func get_element_display_name(id: String) -> String:
 		"fps_ads": return "AIM (ADS)" if en else "ПРИЦІЛ"
 		"fps_reload": return "RELOAD" if en else "ПЕРЕЗАРЯДКА"
 		"fps_jump": return "JUMP" if en else "СТРИБОК"
+		"fps_lean_l": return "LEAN LEFT" if en else "НАХИЛ ВЛІВО"
+		"fps_lean_r": return "LEAN RIGHT" if en else "НАХИЛ ВПРАВО"
 		"fps_weapons": return "WEAPON BAR" if en else "ПАНЕЛЬ ЗБРОЇ"
 		"fps_vehicle": return "VEHICLE TIGR" if en else "КНОПКА ТИГРА"
 		"fps_stats": return "HP & WAVES" if en else "ЗДОРОВ'Я / ХВИЛІ"

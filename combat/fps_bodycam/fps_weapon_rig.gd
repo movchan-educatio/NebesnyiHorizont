@@ -9,7 +9,7 @@ const WEAPON_PATHS: Array[String] = [
 	"res://Assets/weapons/fps/fps_manpads.glb",
 	"res://Assets/weapons/fps/fps_aa_turret.glb",
 ]
-const ADS_OFFSET: Vector3 = Vector3(-0.04, 0.015, 0.02)
+const ADS_OFFSET: Vector3 = Vector3(-0.145, 0.064, 0.020)
 const FOV_HIP: float = 78.0
 const FOV_ADS: float = 54.0
 
@@ -17,6 +17,8 @@ var _cache: Dictionary = {}
 var _fx_cache: Dictionary = {}
 var _slot: int = -1
 var _weapon: Node3D = null
+var _ads_offset: Vector3 = ADS_OFFSET
+var _reload_parts: Array[Dictionary] = []
 var _recoil_pos: float = 0.0
 var _recoil_vel: float = 0.0
 var _recoil_pitch: float = 0.0
@@ -42,6 +44,7 @@ func select_slot(slot: int) -> void:
 	var s: int = clampi(slot, 0, WEAPON_PATHS.size() - 1)
 	if s == _slot and _weapon != null:
 		return
+	_restore_reload_parts()
 	if _weapon != null and is_instance_valid(_weapon) and _weapon.get_parent() == self:
 		remove_child(_weapon)
 	_slot = s
@@ -65,11 +68,130 @@ func select_slot(slot: int) -> void:
 		_weapon.position = Vector3.ZERO
 		_weapon.rotation = Vector3.ZERO
 		_ensure_slot_fx(s, _weapon)
+		_ads_offset = _compute_ads_offset(_weapon)
+		_add_collimator_reticle(_weapon, s)
+		_cache_reload_parts(_weapon)
 	_recoil_pos = 0.0
 	_recoil_vel = 0.0
 	_recoil_pitch = 0.0
 	_recoil_pitch_vel = 0.0
 	_reload_t = 0.0
+
+
+## The collimator window is the actual aiming reference.  `wp_reticle_dot` in
+## the authored GLBs is the LED emitter at the bottom of the housing, not the
+## reticle itself, so centring it left the glass ~1.5 cm above the camera axis.
+## Centre the glass instead and add a synthetic dot at its centre.
+func _compute_ads_offset(weapon: Node3D) -> Vector3:
+	var aim: Variant = _part_center(weapon, "wp_optic_glass")
+	if aim == null:
+		aim = _part_center(weapon, "wp_reticle_dot")
+	if aim is Vector3:
+		var p := aim as Vector3
+		return Vector3(-p.x, -p.y, 0.020)
+	return ADS_OFFSET
+
+
+## Builds a small emissive dot + ring inside the optic.  Some weapon GLBs have
+## no usable reticle geometry (or an emitter hidden under the housing), which
+## made ADS feel like looking through an empty green window.
+func _add_collimator_reticle(weapon: Node3D, slot: int) -> void:
+	if weapon == null or slot > 1:
+		return
+	if weapon.get_node_or_null("CollimatorReticle") != null:
+		return
+	var glass: Variant = _part_center(weapon, "wp_optic_glass")
+	if not (glass is Vector3):
+		return
+	var root := Node3D.new()
+	root.name = "CollimatorReticle"
+	root.position = (glass as Vector3) + Vector3(0.0, 0.0, 0.004)
+	weapon.add_child(root)
+
+	var dot_mat := StandardMaterial3D.new()
+	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dot_mat.albedo_color = Color(1.0, 0.16, 0.10, 1.0)
+	dot_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dot_mat.render_priority = 4
+	var dot := MeshInstance3D.new()
+	dot.name = "CollimatorDot"
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.00135
+	sphere.height = 0.0027
+	sphere.radial_segments = 12
+	sphere.rings = 6
+	dot.mesh = sphere
+	dot.material_override = dot_mat
+	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(dot)
+
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.albedo_color = Color(1.0, 0.20, 0.12, 0.55)
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ring := MeshInstance3D.new()
+	ring.name = "CollimatorRing"
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.0062
+	torus.outer_radius = 0.0070
+	torus.rings = 24
+	torus.ring_segments = 6
+	ring.mesh = torus
+	ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	ring.material_override = ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(ring)
+
+
+func _part_center(weapon: Node3D, exact_name: String) -> Variant:
+	for node in weapon.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		if String(mi.name).to_lower() != exact_name:
+			continue
+		var xf: Transform3D
+		if weapon.is_inside_tree() and mi.is_inside_tree():
+			xf = weapon.global_transform.affine_inverse() * mi.global_transform
+		else:
+			xf = Transform3D.IDENTITY
+			var cur: Node = mi
+			while cur != null and cur != weapon:
+				if cur is Node3D:
+					xf = (cur as Node3D).transform * xf
+				cur = cur.get_parent()
+		return (xf * mi.get_aabb()).get_center()
+	return null
+
+
+func _cache_reload_parts(weapon: Node3D) -> void:
+	_reload_parts.clear()
+	for node in weapon.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null:
+			continue
+		var n := String(mi.name).to_lower()
+		if n == "wp_steel_bolt" or n == "wp_shell_red" or n == "wp_brass":
+			_reload_parts.append({
+				"node": mi,
+				"pos": mi.position,
+				"rot": mi.rotation,
+				"kind": "bolt" if n == "wp_steel_bolt" else "shell",
+			})
+
+
+func _restore_reload_parts() -> void:
+	for part in _reload_parts:
+		var mi: MeshInstance3D = part.get("node", null) as MeshInstance3D
+		if mi != null and is_instance_valid(mi):
+			mi.position = part.get("pos", Vector3.ZERO)
+			mi.rotation = part.get("rot", Vector3.ZERO)
+	_reload_parts.clear()
+
+
+func get_ads_offset() -> Vector3:
+	return _ads_offset
 
 
 func _ensure_slot_fx(slot: int, weapon_node: Node3D) -> void:
@@ -125,6 +247,28 @@ func set_reload_progress(t: float) -> void:
 	_reload_t = clampf(t, 0.0, 1.0)
 
 
+## Animates the bolt / loose shells that exist in the authored GLBs.  The main
+## pose arc is handled in update_rig; this adds the mechanical detail.
+func _apply_reload_parts(t: float) -> void:
+	if _reload_parts.is_empty():
+		return
+	var bolt_pull := sin(clampf((t - 0.52) / 0.36, 0.0, 1.0) * PI)
+	var shell_out := sin(clampf((t - 0.16) / 0.34, 0.0, 1.0) * PI)
+	for part in _reload_parts:
+		var mi: MeshInstance3D = part.get("node", null) as MeshInstance3D
+		if mi == null or not is_instance_valid(mi):
+			continue
+		var base_pos: Vector3 = part.get("pos", Vector3.ZERO)
+		var base_rot: Vector3 = part.get("rot", Vector3.ZERO)
+		if String(part.get("kind", "")) == "bolt":
+			mi.position = base_pos + Vector3(0.0, 0.0, 0.055 * bolt_pull)
+			mi.rotation = base_rot + Vector3(0.0, 0.0, 0.06 * bolt_pull)
+		else:
+			mi.position = base_pos + Vector3(0.020 * shell_out,
+					-0.014 * shell_out, 0.014 * shell_out)
+			mi.rotation = base_rot
+
+
 func update_rig(delta: float, look_delta: Vector2, move_speed: float, ads: bool, cam: Camera3D) -> void:
 	if _weapon == null:
 		return
@@ -168,20 +312,28 @@ func update_rig(delta: float, look_delta: Vector2, move_speed: float, ads: bool,
 		0.0) * _bob_amount
 
 	var reload_dip: float = sin(_reload_t * PI)
-	var reload_offset: Vector3 = Vector3(0.0, -0.18 * reload_dip, 0.04 * reload_dip)
+	var pose_in := smoothstep(0.0, 0.18, _reload_t)
+	var pose_out := 1.0 - smoothstep(0.74, 1.0, _reload_t)
+	var pose: float = pose_in * pose_out
+	var pump := sin(_reload_t * TAU) * 0.5
+	var reload_offset: Vector3 = Vector3(-0.02 * pose,
+			-0.105 * pose + pump * 0.008 * pose,
+			0.030 * pose + pump * 0.008 * pose)
+	var reload_rot: Vector3 = Vector3(0.26 * pose, 0.08 * pose, 0.30 * pose)
+	_apply_reload_parts(_reload_t)
 
 	var base: Vector3 = Vector3.ZERO
 	if ads and _slot != 3:
-		base = ADS_OFFSET
+		base = _ads_offset
 	var target_pos: Vector3 = base + bob + reload_offset \
 		+ Vector3(_sway.x, _sway.y, _recoil_pos)
 	var w: float = clampf(delta * 14.0, 0.0, 1.0)
 	position = position.lerp(target_pos, w)
 
 	var target_rot: Vector3 = Vector3(
-		_recoil_pitch + _sway.y * 0.8 - 0.35 * reload_dip,
-		_sway.x * 0.8,
-		0.25 * reload_dip)
+		_recoil_pitch + _sway.y * 0.8 + reload_rot.x,
+		_sway.x * 0.8 + reload_rot.y,
+		reload_rot.z + (0.06 * reload_dip if _reload_t > 0.0 else 0.0))
 	rotation = rotation.lerp(target_rot, w)
 
 	if cam != null:

@@ -117,6 +117,16 @@ func get_max_ammo() -> int:
 	return _max_ammo
 
 
+## Rearms the pod without respawning the airframe.
+func refill_ammo() -> void:
+	_ammo = _max_ammo
+	_barrel_heat = 0.0
+	_flash_timer = 0.0
+	for mat in _heat_mats:
+		if mat != null:
+			mat.set_shader_parameter("heat", 0.0)
+
+
 func get_barrel_heat() -> float:
 	return _barrel_heat
 

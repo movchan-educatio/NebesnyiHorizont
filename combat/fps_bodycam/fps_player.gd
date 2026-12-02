@@ -54,6 +54,9 @@ var move_input: Vector2 = Vector2.ZERO
 var look_delta: Vector2 = Vector2.ZERO
 var firing: bool = false
 var ads_active: bool = false
+var ads_blend: float = 0.0
+var lean_input: float = 0.0
+var lean_amount: float = 0.0
 var health: float = 100.0
 var max_health: float = 100.0
 var alive: bool = true
@@ -84,6 +87,7 @@ var _last_lock_emit_target: Node3D = null
 var _last_lock_emit_progress: float = -1.0
 var _jump_queued: bool = false
 var _ground_fn: Callable = Callable()
+var _head_base_pos: Vector3 = Vector3(0.0, 1.56, 0.0)
 var active_vehicle: Node = null
 var in_vehicle: bool = false
 var _spawn_safe_pos: Vector3 = Vector3.ZERO
@@ -97,8 +101,10 @@ func set_ground_sampler(fn: Callable, safe_pos: Vector3) -> void:
 func _ready() -> void:
 	add_to_group("player")
 	floor_max_angle = deg_to_rad(52.0)
-	floor_snap_length = 0.55
+	floor_snap_length = 0.7
 	_build_hierarchy()
+	if head != null:
+		_head_base_pos = head.position
 	_pitch = head.rotation.x
 	weapon_changed.emit(current_slot)
 	_emit_ammo()
@@ -154,6 +160,34 @@ func add_touch_look(delta_px: Vector2) -> void:
 func request_jump() -> void:
 	if not in_vehicle:
 		_jump_queued = true
+
+
+## -1 = lean left, +1 = lean right, 0 = upright.  The touch HUD holds this
+## while a lean button is pressed; keyboard Z/C is polled in _physics_process.
+func set_lean(direction: float) -> void:
+	lean_input = clampf(direction, -1.0, 1.0)
+
+
+func clear_lean() -> void:
+	lean_input = 0.0
+
+
+## Full field resupply: every magazine and reserve is restored, barrel heat and
+## the reload timer are cleared.  The HUD calls this from the ammo panel.
+func refill_ammo() -> bool:
+	if not alive:
+		return false
+	_mag = [SHOTGUN_MAG, RIFLE_MAG, 1, TURRET_BELT]
+	_reserve = [SHOTGUN_MAG * 4, RIFLE_MAG * 4, MANPADS_TOTAL - 1, 0]
+	_heat = 0.0
+	_overheated = false
+	_reload_left = 0.0
+	_reload_total = 0.0
+	if weapon_rig != null:
+		weapon_rig.call("set_reload_progress", 0.0)
+	CombatSfxScript.play_reload(self, global_position)
+	_emit_ammo()
+	return true
 
 
 func nearby_vehicle() -> Node3D:
@@ -248,8 +282,13 @@ func reset_player(spawn_pos: Vector3) -> void:
 	velocity = Vector3.ZERO
 	rotation = Vector3.ZERO
 	_pitch = 0.0
+	lean_input = 0.0
+	lean_amount = 0.0
+	ads_active = false
+	ads_blend = 0.0
 	if head != null:
 		head.rotation = Vector3.ZERO
+		head.position = _head_base_pos
 	health = max_health
 	alive = true
 	_mag = [SHOTGUN_MAG, RIFLE_MAG, 1, TURRET_BELT]
@@ -308,6 +347,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_3: select_weapon(2)
 				KEY_4: select_weapon(3)
 				KEY_R: request_reload()
+				KEY_F: refill_ammo()
 				KEY_E: toggle_vehicle()
 				KEY_SPACE: _jump_queued = true
 				KEY_ESCAPE:
@@ -334,6 +374,9 @@ func _physics_process(delta: float) -> void:
 			active_vehicle.set("move_input", Vector2(move_input.x, -move_input.y))
 			active_vehicle.set("firing", firing or _mouse_fire)
 			global_position = (active_vehicle as Node3D).global_position + Vector3(0.0, 0.5, 0.0)
+			if head != null:
+				head.position = _head_base_pos
+				head.rotation.z = 0.0
 			return
 
 	var move_vec: Vector2 = _gather_move()
@@ -364,12 +407,39 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	if _ground_fn.is_valid():
 		var min_y: float = float(_ground_fn.call(global_position.x, global_position.z))
-		if global_position.y < min_y - 0.1:
+		# When the character controller slips through a thin/streamed mesh the
+		# analytic terrain height can be above the body; probe the real collision
+		# surface too and use the higher of the two.  This keeps the soldier on
+		# the map even on sloped/edge geometry where `is_on_floor()` drops out.
+		if not is_on_floor():
+			var probe := _ground_probe_y()
+			if probe != INF:
+				min_y = maxf(min_y, probe)
+		if global_position.y < min_y - 0.25:
 			global_position.y = min_y + 0.05
 			velocity.y = maxf(velocity.y, 0.0)
-	if global_position.y < -15.0 and _spawn_safe_pos != Vector3.ZERO:
+		var floor_limit := _spawn_safe_pos.y - 22.0 if _spawn_safe_pos != Vector3.ZERO else -20.0
+		if global_position.y < floor_limit:
+			global_position = _spawn_safe_pos if _spawn_safe_pos != Vector3.ZERO else Vector3(0.0, 3.0, 0.0)
+			velocity = Vector3.ZERO
+	elif global_position.y < -30.0 and _spawn_safe_pos != Vector3.ZERO:
 		global_position = _spawn_safe_pos
 		velocity = Vector3.ZERO
+
+	# Tactical lean: shift the head and roll it, leaving the body/capsule in
+	# place.  The camera is a child of Head, so this is real lean rather than a
+	# post-process bodycam trick.
+	var lean_target := lean_input
+	if Input.is_physical_key_pressed(KEY_Z):
+		lean_target = -1.0
+	elif Input.is_physical_key_pressed(KEY_C):
+		lean_target = 1.0
+	lean_amount = move_toward(lean_amount, clampf(lean_target, -1.0, 1.0),
+			delta * 4.2)
+	if head != null:
+		head.position = _head_base_pos + Vector3(lean_amount * 0.34,
+				-absf(lean_amount) * 0.075, 0.0)
+		head.rotation.z = -lean_amount * deg_to_rad(10.0)
 
 	var ads_input: bool = _mouse_ads or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER)
 	if ads_input:
@@ -377,6 +447,7 @@ func _physics_process(delta: float) -> void:
 	elif _ads_input_prev:
 		ads_active = false
 	_ads_input_prev = ads_input
+	ads_blend = move_toward(ads_blend, 1.0 if ads_active else 0.0, delta * 6.5)
 	var wants_fire: bool = firing or _mouse_fire or _key_fire \
 			or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.5
 
@@ -391,6 +462,24 @@ func _physics_process(delta: float) -> void:
 	if weapon_rig != null:
 		var planar_speed: float = Vector2(velocity.x, velocity.z).length()
 		weapon_rig.call("update_rig", delta, look, planar_speed if is_on_floor() else 0.0, ads_active, camera)
+
+
+## Downward collision probe used when `is_on_floor()` is false.  Returns INF
+## when there is no walkable surface under the soldier.
+func _ground_probe_y() -> float:
+	var w3d := get_world_3d()
+	if w3d == null:
+		return INF
+	var space := w3d.direct_space_state
+	if space == null:
+		return INF
+	var from := global_position + Vector3(0.0, 1.25, 0.0)
+	var to := global_position + Vector3(0.0, -4.0, 0.0)
+	var q := PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()])
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		return INF
+	return (hit["position"] as Vector3).y
 
 
 func _gather_move() -> Vector2:
