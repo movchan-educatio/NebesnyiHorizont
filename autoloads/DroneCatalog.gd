@@ -1442,10 +1442,10 @@ static var _composite_normal: NoiseTexture2D = null
 
 ## Presets whose GLBs were exported without the visible equipment that the
 ## catalogue text advertises (top LiPo pack, FPV camera pod, VTX antenna).
-## Enemy packs and "Baba Yaga" already model these; the older UA quads did not.
+## Enemy packs, the Uman freestyle models and "Baba Yaga" already ship these;
+## the older UA quads did not.
 const RUNTIME_DETAIL_PRESETS: Array[String] = [
-	"grim7", "grim7m", "strila8", "quad5", "military_fpv",
-	"pisun_vtol", "freestyle_3", "freestyle_5", "freestyle_7",
+	"grim7", "grim7m", "strila8", "quad5", "military_fpv", "pisun_vtol",
 ]
 
 
@@ -1504,7 +1504,43 @@ func _local_deck_bounds(root: Node3D) -> AABB:
 				or n.contains("blade") or n.contains("antenna") or n.contains("vtx") \
 				or n.contains("batt") or n.contains("lipo") or n.contains("strap") \
 				or n.contains("cam") or n.contains("lens") or n.contains("skid") \
-				or n.contains("landing") or n.contains("mast"):
+				or n.contains("landing") or n.contains("mast") or n.begins_with("wp_"):
+			continue
+		var xf: Transform3D
+		if root.is_inside_tree() and mi.is_inside_tree():
+			xf = root.global_transform.affine_inverse() * mi.global_transform
+		else:
+			xf = Transform3D.IDENTITY
+			var cur: Node = mi
+			while cur != null and cur != root:
+				if cur is Node3D:
+					xf = (cur as Node3D).transform * xf
+				cur = cur.get_parent()
+		var b: AABB = xf * mi.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	return box
+
+
+## Local-space bounds of the meshes whose name contains one of the given
+## needles.  Runtime detail meshes are ignored so a rebuilt model never feeds
+## its own generated parts back into placement decisions.
+func _local_named_bounds(root: Node3D, needles: Array) -> AABB:
+	var box := AABB()
+	var first := true
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var n := String(mi.name).to_lower()
+		if n.begins_with("detail"):
+			continue
+		var hit := false
+		for needle in needles:
+			if n.contains(String(needle)):
+				hit = true
+				break
+		if not hit:
 			continue
 		var xf: Transform3D
 		if root.is_inside_tree() and mi.is_inside_tree():
@@ -1532,7 +1568,7 @@ func _detail_box(parent: Node3D, name: String, pos: Vector3, size: Vector3,
 	mi.position = pos
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
+	parent.add_child(mi, true)
 	return mi
 
 
@@ -1551,7 +1587,7 @@ func _detail_cyl(parent: Node3D, name: String, pos: Vector3, radius: float,
 	mi.rotation = rot
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
+	parent.add_child(mi, true)
 	return mi
 
 
@@ -1582,13 +1618,33 @@ func _add_airframe_details(model: Node3D, index: int) -> void:
 	if not _model_has_detail(model, ["batt", "lipo", "accu", "power_pack"]):
 		var deck := _local_deck_bounds(model)
 		var deck_ok := deck.size.length() > 0.02
-		var pack_w := span * 0.30
-		var pack_h := span * 0.115
-		var pack_d := span * 0.42
-		var deck_top := deck.end.y if deck_ok else box.end.y - span * 0.06
-		var pack_x := deck.get_center().x if deck_ok else center.x
-		var pack_z := (deck.get_center().z if deck_ok else center.z) + span * 0.02
-		var pack_y := deck_top + pack_h * 0.5 + span * 0.004
+		# Authored strap cages (Grim-7M and friends) already mark the real
+		# battery bay.  Seat the pack inside that cage; using the tallest
+		# chassis AABB put it on top of the electronics stack and made it look
+		# like it was hovering on thin stilts.
+		var straps := _local_named_bounds(model, ["strap"])
+		var strap_ok := straps.size.length() > 0.02 and straps.size.y > span * 0.05
+		var pack_w: float
+		var pack_h: float
+		var pack_d: float
+		var pack_x: float
+		var pack_y: float
+		var pack_z: float
+		if strap_ok:
+			pack_w = straps.size.x * 0.92
+			pack_h = straps.size.y * 0.90
+			pack_d = maxf(straps.size.z * 1.45, span * 0.16)
+			pack_x = straps.get_center().x
+			pack_z = straps.get_center().z
+			pack_y = straps.position.y + span * 0.004 + pack_h * 0.5
+		else:
+			pack_w = span * 0.26
+			pack_h = span * 0.10
+			pack_d = span * 0.36
+			var deck_top := deck.end.y if deck_ok else box.end.y - span * 0.06
+			pack_x = deck.get_center().x if deck_ok else center.x
+			pack_z = (deck.get_center().z if deck_ok else center.z) + span * 0.02
+			pack_y = deck_top + pack_h * 0.5 + span * 0.004
 		var pack_mat := StandardMaterial3D.new()
 		pack_mat.albedo_color = Color(0.12, 0.14, 0.18)
 		pack_mat.roughness = 0.58
@@ -1605,11 +1661,15 @@ func _add_airframe_details(model: Node3D, index: int) -> void:
 		_detail_box(root, "DetailBatteryLabel", Vector3(pack_x,
 				pack_y + pack_h * 0.5 + 0.0008, pack_z + pack_d * 0.08),
 				Vector3(pack_w * 0.78, 0.0016, pack_d * 0.52), label_mat)
-		# Two hook-and-loop straps over the pack.
-		for sz in [-0.17, 0.17]:
-			_detail_box(root, "DetailBatteryStrap", Vector3(pack_x,
-					pack_y + pack_h * 0.5 + 0.0012, pack_z + pack_d * float(sz)),
-					Vector3(pack_w * 1.06, 0.0020, pack_d * 0.10), strap_mat)
+		# Two hook-and-loop straps over the pack; skipped when the airframe
+		# already ships an authored strap cage around the bay.
+		if not strap_ok:
+			var strap_i := 0
+			for sz in [-0.17, 0.17]:
+				_detail_box(root, "DetailBatteryStrap%d" % strap_i, Vector3(pack_x,
+						pack_y + pack_h * 0.5 + 0.0012, pack_z + pack_d * float(sz)),
+						Vector3(pack_w * 1.06, 0.0020, pack_d * 0.10), strap_mat)
+				strap_i += 1
 		# XT60 connector + short leads at the rear of the pack.
 		var conn_mat := StandardMaterial3D.new()
 		conn_mat.albedo_color = Color(0.92, 0.62, 0.06)
@@ -1666,12 +1726,36 @@ func _add_airframe_details(model: Node3D, index: int) -> void:
 		var ant_mat := StandardMaterial3D.new()
 		ant_mat.albedo_color = Color(0.055, 0.060, 0.070)
 		ant_mat.roughness = 0.50
-		_detail_cyl(root, "DetailVtxAntenna", Vector3(center.x, box.end.y + span * 0.17,
-				box.end.z - span * 0.10), span * 0.009, span * 0.34,
-				Vector3(-0.34, 0.0, 0.0), ant_mat)
-		_detail_box(root, "DetailVtxBase", Vector3(center.x, box.end.y + span * 0.012,
-				box.end.z - span * 0.10), Vector3(span * 0.05, span * 0.03,
-				span * 0.05), ant_mat)
+		# Anchor the base to the real deck.  Using the merged model top put the
+		# antenna above the propeller disc, so it hung in mid-air behind the
+		# drone.  The authored strap cage marks the battery bay; its bottom is
+		# the true deck height, and the rear frame just behind the cage is a
+		# natural VTX mount.
+		var ant_deck := _local_deck_bounds(model)
+		var ant_straps := _local_named_bounds(model, ["strap"])
+		var base_w := span * 0.045
+		var base_h := span * 0.030
+		var base_d := span * 0.045
+		var ant_x := center.x
+		var ant_z := box.end.z - span * 0.10
+		var ant_floor := box.end.y
+		if ant_straps.size.length() > 0.02 and ant_straps.size.y > span * 0.05:
+			ant_x = ant_straps.get_center().x + ant_straps.size.x * 0.72
+			ant_z = ant_straps.end.z + base_d * 0.55
+			ant_floor = ant_straps.position.y
+		elif ant_deck.size.length() > 0.02:
+			ant_x = ant_deck.get_center().x + ant_deck.size.x * 0.30
+			ant_z = ant_deck.end.z - base_d * 0.55
+			ant_floor = ant_deck.end.y
+		var base_y := ant_floor + base_h * 0.5 + span * 0.002
+		_detail_box(root, "DetailVtxBase", Vector3(ant_x, base_y, ant_z),
+				Vector3(base_w, base_h, base_d), ant_mat)
+		var rod_len := span * 0.34
+		var rod_tilt := 0.34
+		var rod_y := base_y + base_h * 0.35 + cos(rod_tilt) * rod_len * 0.5
+		var rod_z := ant_z + sin(rod_tilt) * rod_len * 0.5
+		_detail_cyl(root, "DetailVtxAntenna", Vector3(ant_x, rod_y, rod_z),
+				span * 0.009, rod_len, Vector3(rod_tilt, 0.0, 0.0), ant_mat)
 
 
 

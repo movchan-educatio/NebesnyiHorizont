@@ -23,6 +23,9 @@
 | 10 | Розмиття пропелерів більше за самі пропелери | Зменшено до 55% радіуса лопатей |
 | 11 | Великий жовтий приціл багований | Вимкнено для підвісної зброї; біла тактична сітка |
 | 12 | Дробовик/інша зброя обрізає корпус і пропелери | Виправлено |
+| 13 | Батарея Grim-7M висіла над рамою | Посаджено в authored strap-cage |
+| 14 | FPV обрізав корпус / камеру / пропелери | Хвостова лінза: весь апарат у кадрі |
+| 15 | VTX-антена висіла в повітрі | База закріплена на задній палубі |
 
 ---
 
@@ -210,26 +213,37 @@ hud.connect("menu_requested", exit_to_menu)
 
 **Було.** UA-квадрокоптери виглядали як голі примітиви: корпус + пропелери, без батареї/камери/VTX.
 
-**Зроблено.** `DroneCatalog._add_airframe_details()` додає до обраних пресетів (`grim7`, `grim7m`, `strila8`, `quad5`, `military_fpv`, `pisun_vtol`, `freestyle_3/5/7`):
-- LiPo-батарею з кришкою-етикеткою, двома стяжками, XT60-роз'ємом і дротами;
-- FPV-камеру: корпус, об'єктив, бленда, кронштейни;
-- VTX-антену з базою.
+**Зроблено.** `DroneCatalog._add_airframe_details()` додає runtime-деталі лише тим пресетам, у чиїх GLB немає обладнання: `grim7`, `grim7m`, `strila8`, `quad5`, `military_fpv`, `pisun_vtol`. У `freestyle_3/5/7` батарея, камера й VTX уже є в моделі, тому дублікати не створюються.
+- LiPo-батарея з кришкою-етикеткою, стяжками, XT60-роз'ємом і дротами;
+- FPV-камера: корпус, об'єктив, бленда, кронштейни;
+- VTX-антена з базою.
 
-Розміри й позиції рахуються з AABB моделі, тому деталі працюють і на LOW-якості, і в ангарі. Батарея ставиться на верхню палубу шасі (окремий `_local_deck_bounds`, щоб не «плавала» над диском пропелерів).
+Позиції рахуються з локальних AABB. Для Grim-7M батарея сідає всередину authored `Upgrade_Grim7M_Strap*` cage: розміри беруться з клітки, а не з найвищої точки шасі. VTX-антена ставиться на задню палубу — база лежить на рамі, стрижень входить у базу. Це прибрало і «плаваючу» батарею, і антену в повітрі.
+
+Заміри для Grim-7M:
+
+```
+strap_box P=(-0.0386,-0.0006,-0.0213) S=(0.0772,0.0752,0.0725)
+pack_box  P=(-0.0355, 0.0010,-0.0376) S=(0.0710,0.0676,0.1051)
+pack bottom=0.0010  strap bottom=-0.0006
+pack top   =0.0687  strap top   =0.0746
+```
 
 **Перевірка.**
 
 ```
-[DRONEQA] PASS runtime battery / camera / VTX detail exists (14 parts)
+[DRONEQA] PASS runtime battery / camera / VTX detail exists (12 parts)
 [DRONEQA] PASS airframe has a battery pack
 [DRONEQA] PASS airframe has an FPV camera lens
+[DRONEQA] PASS VTX antenna rod is seated in its base
+[DRONEQA] PASS VTX antenna base sits on the deck
 ```
 
-Скріншоти: `fixes_report/drone_detail_front.png`, `drone_detail_rear.png`.
+Скріншоти: `fixes_report/drone_battery_seated.png`, `drone_vtx_antenna.png`.
 
-![Дрон: батарея, камера, VTX, підвісний дробовик](fixes_report/drone_detail_front.png)
+![Батарея всередині strap-cage, антена на задній палубі](fixes_report/drone_battery_seated.png)
 
-![Дрон ззаду: повний корпус і пропелери](fixes_report/drone_detail_rear.png)
+![VTX-антена: база на рамі, стрижень у базі](fixes_report/drone_vtx_antenna.png)
 
 ---
 
@@ -284,12 +298,47 @@ hud.connect("menu_requested", exit_to_menu)
 **Перевірка.**
 
 ```
-[DRONEQA] PASS airframe body is not cropped to the warhead (12 meshes)
+[DRONEQA] PASS airframe body is not cropped to the warhead (46 meshes)
 [DRONEQA] PASS mounted weapon visual is visible
-[DRONEQA] visible_meshes=12 body=8
 ```
 
 Скріншоти: `fixes_report/drone_fpv_shotgun.png`, `drone_detail_front.png`, `drone_detail_rear.png`.
+
+---
+
+## 13. FPV-кадр: весь апарат без обрізання
+
+**Було.** Носова лінза стояла всередині камери/батареї, а пропелери перетинали ближню площину. У FPV було видно лише стовбур дробовика; корпус, камера й гвинти різалися краєм кадру.
+
+**Зроблено.**
+- Для малих мультикоптерів і апаратів із підвісною зброєю FPV-лінза винесена за хвіст: `_apply_chase_fpv_camera()` ставить її низько над корпусом і позаду нього (`+0.12·extent` по висоті, `+0.40·extent` по довжині) та дивиться вперед, а не на дрон. Це плоскіший «нормальний» кут без панорамного погляду зверху.
+- Камера не всередині моделі, не попереду неї і не торкається ближньої площини; в кадрі — повний апарат: корпус, батарея, камера, усі пропелери.
+- `_local_airframe_bounds()` виключає підвісну зброю, щоб довгий стовбур не відсував камеру на пів карти.
+- У хвостовому режимі камера/пропелери не ховаються (`_tail_fpv_active`), бо вони вже далеко від near-plane. Важкі бомбардувальники й літаки зберігають власні камери.
+- Перемикання FPV/третя особа та монтаж зброї повторно застосовують камеру, тому режим не «відкочується» до носової лінзи.
+
+**Перевірка.** `qa_fpv_framing` проєктує кожну вершину кожного видимого меша у екранні координати:
+
+```
+[FPVFRAME] quad5        screen=(740,511)-(1168,792)  PASS
+[FPVFRAME] freestyle_3  screen=(808,612)-(1112,802)  PASS
+[FPVFRAME] freestyle_5  screen=(417,476)-(1437,787)  PASS
+[FPVFRAME] freestyle_7  screen=(187,475)-(1668,921)  PASS
+[FPVFRAME] grim7m       screen=(691,426)-(1217,744)  PASS
+[FPVFRAME] errors=0
+```
+
+25/25 перевірок: камера поза корпусом, позаду нього, жоден меш не за лінзою, nearest > near, увесь апарат у кадрі.
+
+Скріншоти: `fixes_report/drone_fpv_shotgun.png`, `fpv_freestyle_3.png`, `fpv_freestyle_5.png`, `fpv_freestyle_7.png`.
+
+![FPV Grim-7M із дробовиком: повний апарат, антена закріплена](fixes_report/drone_fpv_shotgun.png)
+
+![FPV 3-дюймового cinewhoop: кільця й гвинти цілі](fixes_report/fpv_freestyle_3.png)
+
+![FPV 5-дюймового фрістайлу: корпус і пропелери цілі](fixes_report/fpv_freestyle_5.png)
+
+![FPV 7-дюймового фрістайлу: жодного обрізання по краях](fixes_report/fpv_freestyle_7.png)
 
 ---
 
@@ -311,7 +360,25 @@ hud.connect("menu_requested", exit_to_menu)
 & "C:\Users\USER_UA\Desktop\Godot_v4.7.2-stable_win64_console.exe" --path . --resolution 1600x900 res://test/qa_drone_mounted.tscn
 ```
 
-Результат: **14/14 PASS, errors=0** (корпус, підвіс, CCIP, деталі, пропелери, зовнішній вигляд).
+Результат: **16/16 PASS, errors=0** (корпус, підвіс, CCIP, деталі, антена, пропелери, зовнішній вигляд).
+
+### FPV-кадрування (5 пресетів)
+
+```powershell
+$env:FPV_FRAME_DIR = "...\fpv_frames"
+& "...Godot_v4.7.2-stable_win64_console.exe" --path . --resolution 1280x720 res://test/qa_fpv_framing.tscn
+```
+
+Результат: **25/25 PASS, errors=0** — для `quad5`, `freestyle_3/5/7`, `grim7m` камера поза корпусом і позаду нього, жоден меш не за лінзою, весь апарат у кадрі.
+
+### FPV у грі (Uman, 3"/5"/7")
+
+```powershell
+$env:FPV_AIRFRAME_DIR = "...\fpv_airframes"
+& "...Godot_v4.7.2-stable_win64_console.exe" --path . --resolution 1600x900 res://test/qa_fpv_airframes.tscn
+```
+
+Результат: **19/19 PASS, errors=0** — хвостова лінза активна, корпус і пропелери видимі, камера позаду апарата.
 
 ### Скріншоти
 
@@ -330,12 +397,12 @@ $env:FPS_SHOT_DIR = "...\fps_shots"
 | `combat/fps_bodycam/fps_touch_hud.gd` | стік, меню, lean-кнопки, `+`, індикатор перезарядки, хрестик |
 | `combat/fps_bodycam/fps_weapon_rig.gd` | ADS-офсет, коліматор, анімація перезарядки |
 | `sceneries/InfantryDefenseLevel.gd` | bodycam-шар, прибраний прямий `exit_to_menu` |
-| `sceneries/BigLevel.gd` | видимість корпусу/пропелерів, CCIP, FPV-камера, rearm |
-| `autoloads/DroneCatalog.gd` | runtime-деталі (батарея/камера/VTX) |
+| `sceneries/BigLevel.gd` | видимість корпусу/пропелерів, CCIP, хвостова FPV-камера, rearm |
+| `autoloads/DroneCatalog.gd` | runtime-деталі (батарея в strap-cage, камера, VTX-антена на палубі) |
 | `scripts/util/DronePropellerSystem.gd` | менший диск розмиття, зсув за площину |
 | `scripts/util/bodycam_overlay.gd` | новий OSD/лінза |
 | `shaders/bodycam.gdshader` | новий bodycam-шейдер |
 | `combat/drone_weapon_controller.gd` | `refill_ammo()` |
 | `scripts/util/hud_layout_manager.gd` | lean-елементи HUD |
 
-Нові QA-сцени: `test/qa_fps_bugs.tscn`, `test/qa_fps_shots.tscn`, `test/qa_drone_mounted.tscn`.
+Нові QA-сцени: `test/qa_fps_bugs.tscn`, `test/qa_fps_shots.tscn`, `test/qa_drone_mounted.tscn`, `test/qa_fpv_framing.tscn`, `test/qa_fpv_airframes.tscn`.

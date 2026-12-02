@@ -255,6 +255,10 @@ var _intercept_warning_label: Label = null
 var _combat_music: AudioStreamPlayer = null
 var _audio_mix_tick := 0.0
 var _rig_visible := true
+## True while the small-quad tail lens is active: the airframe is drawn whole,
+## so its own camera pod and propellers must not be hidden by the nose-lens
+## visibility rules.
+var _tail_fpv_active := false
 var _weather := 0
 ## Mobile-safe rain-on-lens layer (8).  Hidden and unprocessed outside Rain/Storm.
 var _rain_lens_overlay: CanvasLayer = null
@@ -10184,11 +10188,13 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 				or n.contains("motor_fl") or n.contains("motor_fr") \
 				or n.contains("prop_blur") or n.contains("propblurdisc")
 		if is_cam_mesh or is_prop_mesh:
-			mi.visible = not is_fpv
-		elif not is_fpv:
-			# Leaving FPV must restore parts hidden by an earlier payload-only
-			# crop; the old function only ever hid meshes and never showed them
-			# again, so the airframe stayed half-invisible after a camera switch.
+			# With the tail lens the camera pod and props sit well in front of
+			# the near plane, so they are part of the visible airframe.  Only
+			# the nose-mounted lens needs them hidden.
+			mi.visible = not is_fpv or _tail_fpv_active
+		else:
+			# Also restores body meshes hidden by an earlier payload-only crop
+			# (Grim-7M used to keep only the gun after a weapon was mounted).
 			mi.visible = true
 	for child in node.get_children():
 		_configure_model_for_camera(child, is_fpv, only_payload)
@@ -12637,7 +12643,11 @@ func _refresh_model_visibility() -> void:
 		if bool(p.get("heavy_bomber", false)) and not _has_mounted_weapon():
 			hide_model = true
 		_model_root.visible = ((combat_airframe and _rig_visible) or show_airframe) and not hide_model
+		var tail_fpv := _use_chase_fpv(p)
+		_tail_fpv_active = tail_fpv
 		_apply_combat_fpv_camera(combat_airframe and _rig_visible and not show_airframe and not hide_model, p)
+		if tail_fpv:
+			_apply_chase_fpv_camera(p)
 		if show_airframe:
 			# Recon/loitering fixed-wing aircraft need enough body in frame for
 			# orientation. Hide the close-up camera gimbal itself, which otherwise
@@ -12648,6 +12658,7 @@ func _refresh_model_visibility() -> void:
 					combat_airframe and not _has_mounted_weapon())
 	else:
 		_model_root.visible = true
+		_tail_fpv_active = false
 		_apply_combat_fpv_camera(false, p)
 		_configure_model_for_camera(_model_root, false, false)
 	# A drop sight belongs to an actual bomb payload.  When a gun/launcher pod
@@ -12661,7 +12672,8 @@ func _refresh_model_visibility() -> void:
 	# corners of the FPV frame.
 	var drone_node := get_node_or_null("Drone")
 	var preset_now := DroneCatalog.preset(Global.drone_preset)
-	var show_props := third_person or (bool(preset_now.get("fpv_show_airframe", false)) \
+	var show_props := third_person or _has_mounted_weapon() \
+			or (bool(preset_now.get("fpv_show_airframe", false)) \
 			and not bool(preset_now.get("fpv_hide_props", false)))
 	if drone_node != null:
 		for prop in drone_node.find_children("*", "Propeller", true, false):
@@ -12776,6 +12788,92 @@ func _is_under(node: Node, ancestor: Node) -> bool:
 	return false
 
 
+## Small multirotors (and any airframe carrying a gun pod) read better with the
+## whole drone in frame: a nose-mounted lens sliced the hull and props at the
+## screen edge and could even sit inside a tall airframe.  Fixed wings and the
+## heavy bomber keep their dedicated cameras.
+func _use_chase_fpv(p: Dictionary) -> bool:
+	if bool(p.get("heavy_bomber", false)):
+		return false
+	if _has_mounted_weapon():
+		return true
+	if bool(p.get("fixed_wing", false)):
+		return false
+	return bool(p.get("fpv_show_airframe", false)) \
+			and float(p.get("model_size", 0.3)) <= 0.6
+
+
+## Tail-mounted lens for the small multirotors: sits just above and behind the
+## real model bounds so the complete airframe (battery, camera pod and all four
+## props) stays inside the frame instead of being sliced by the bottom edge.
+## The lens still looks forward along the flight path - unlike a chase camera
+## aimed at the drone - so the horizon above the airframe stays clear.
+func _apply_chase_fpv_camera(p: Dictionary) -> void:
+	var cam := get_node_or_null("Drone/FPVCamera") as Camera3D
+	if cam == null or _model_root == null or not is_instance_valid(_model_root):
+		return
+	var local: AABB = _local_airframe_bounds()
+	if local.size.length() < 0.02:
+		return
+	var box: AABB = _model_root.transform * local
+	var extent := maxf(box.size.x, box.size.z)
+	# Sit just above the airframe and close behind it: high/far placements made
+	# the drone a tiny speck and looked like a chase camera, while the old nose
+	# lens sliced the body and props on the bottom edge.  This height keeps the
+	# front props and camera pod fully inside the lower third of the frame.
+	var cam_pos := Vector3(0.0,
+			box.end.y + maxf(0.02, extent * 0.12),
+			box.end.z + maxf(0.08, extent * 0.40))
+	cam.position = cam_pos
+	var pitch := clampf(float(p.get("fpv_cam_pitch", -10.0)) + 3.0, -18.0, -3.0)
+	cam.rotation_degrees = Vector3(pitch, 0.0, 0.0)
+	if not bool(cam.get_meta("bomb_view_active", false)):
+		cam.set_meta("desired_local_pos", cam.position)
+
+
+## Airframe bounds without the mounted gun pod: its long barrel would push the
+## tail lens far enough back that the drone became a speck in the frame.
+func _local_airframe_bounds() -> AABB:
+	var root := _model_root
+	if root == null or not is_instance_valid(root):
+		return AABB()
+	var weapon := root.get_node_or_null("MountedWeaponVisual")
+	var box := AABB()
+	var first := true
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var n := String(mi.name).to_lower()
+		if n.begins_with("wp_") or n.contains("propblurdisc") or n.contains("prop_blur"):
+			continue
+		if weapon != null and weapon.is_ancestor_of(mi):
+			continue
+		var xf: Transform3D = DroneCatalog._model_relative_xf(root, mi)
+		var b: AABB = xf * mi.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	return box
+
+
+## A preset lens can end up inside a tall hull (Grim-7M: below the battery
+## deck).  Lift it just above the real model top so the near plane stops
+## slicing the airframe.
+func _keep_fpv_camera_above_airframe(cam: Camera3D) -> void:
+	if _model_root == null or not is_instance_valid(_model_root):
+		return
+	var local: AABB = DroneCatalog._local_model_bounds(_model_root)
+	if local.size.length() < 0.02:
+		return
+	var box: AABB = _model_root.transform * local
+	var margin := maxf(0.012, box.size.y * 0.06)
+	var min_y := box.end.y + margin
+	if cam.position.y < min_y:
+		var lift := min_y - cam.position.y
+		cam.position.y = min_y
+		cam.position.z += minf(lift * 0.45, box.size.z * 0.18)
+
+
 ## Lift the FPV camera above the combat airframe so the warhead/nose stays in
 ## the lower part of the frame instead of blocking the crosshair.
 func _apply_combat_fpv_camera(on: bool, p: Dictionary) -> void:
@@ -12810,6 +12908,7 @@ func _apply_combat_fpv_camera(on: bool, p: Dictionary) -> void:
 			# warhead-only crop needed, otherwise the battery/deck fills the
 			# centre of the frame and the gun disappears under the nose.
 			cam.position += Vector3(0.0, 0.055, 0.05) * k
+		_keep_fpv_camera_above_airframe(cam)
 		if not bool(cam.get_meta("bomb_view_active", false)):
 			cam.set_meta("desired_local_pos", cam.position)
 		cam.rotation_degrees = base_rot

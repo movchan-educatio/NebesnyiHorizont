@@ -88,6 +88,15 @@ func _run() -> void:
 			"airframe body is not cropped to the warhead (%d meshes)" % visible_meshes)
 	var mounted := model.get_node_or_null("MountedWeaponVisual")
 	_check(mounted != null and mounted.visible, "mounted weapon visual is visible")
+	var fpv_cam := level.get_node_or_null("Drone/FPVCamera") as Camera3D
+	if fpv_cam != null:
+		print("[DRONEQA] fpv_cam pos=", fpv_cam.position, " rot=", fpv_cam.rotation_degrees,
+				" desired=", fpv_cam.get_meta("desired_local_pos", Vector3.ZERO))
+		print("[DRONEQA] chase=", level.call("_use_chase_fpv", DroneCatalog.preset(Global.drone_preset)))
+	var obj5 := model.find_child("Object_5", true, false) as MeshInstance3D
+	if obj5 != null:
+		print("[DRONEQA] Object_5 visible=", obj5.visible, " parent_vis=", obj5.get_parent().visible)
+	print("[DRONEQA] local_box=", DroneCatalog._local_model_bounds(model))
 
 	var rd := model.get_node_or_null("RuntimeDetails")
 	_check(rd != null and rd.get_child_count() >= 6,
@@ -97,6 +106,16 @@ func _run() -> void:
 			"airframe has a battery pack")
 	_check(rd != null and rd.get_node_or_null("DetailCameraLens") != null,
 			"airframe has an FPV camera lens")
+	var ant_base := rd.get_node_or_null("DetailVtxBase") as MeshInstance3D if rd != null else null
+	var ant_rod := rd.get_node_or_null("DetailVtxAntenna") as MeshInstance3D if rd != null else null
+	if ant_base != null and ant_rod != null:
+		var model_xf: Transform3D = model.global_transform.affine_inverse()
+		var bb: AABB = model_xf * ant_base.global_transform * ant_base.get_aabb()
+		var rb: AABB = model_xf * ant_rod.global_transform * ant_rod.get_aabb()
+		print("[DRONEQA] ant_base=", bb, " ant_rod=", rb)
+		_check(rb.position.y <= bb.end.y + 0.002,
+				"VTX antenna rod is seated in its base")
+		_check(bb.position.y < 0.06, "VTX antenna base sits on the deck")
 	var disc := model.find_child("PropBlurDisc", true, false) as MeshInstance3D
 	if disc != null and disc.mesh is CylinderMesh:
 		var cyl := disc.mesh as CylinderMesh
