@@ -2,7 +2,7 @@ class_name HudLayoutManager
 extends RefCounted
 
 ## Unified persistence & geometry helper for game-wide HUD customization
-## (FPV flight HUD, touch sticks/buttons, CombatHUD, and Infantry/AA/Vehicle HUD).
+## (FPV flight HUD, touch sticks/buttons and CombatHUD).
 
 const MIN_GLOBAL_SCALE := 0.65
 const MAX_GLOBAL_SCALE := 1.50
@@ -21,11 +21,6 @@ const FPV_ELEMENT_IDS: Array[String] = [
 	"arm", "drop", "drop_right", "fire", "drop_cam", "drop_zoom",
 	"fpv_telem_left", "fpv_mission", "fpv_telem_right",
 	"fpv_top_banner", "fpv_wind", "fpv_radio", "fpv_combat_stats"
-]
-
-const INFANTRY_ELEMENT_IDS: Array[String] = [
-	"fps_move_pad", "fps_fire", "fps_ads", "fps_reload", "fps_jump",
-	"fps_weapons", "fps_vehicle", "fps_stats", "fps_ammo", "fps_menu", "fps_hud_btn"
 ]
 
 
@@ -355,15 +350,4 @@ static func get_element_display_name(id: String) -> String:
 		"fpv_wind": return "WIND INDICATOR" if en else "ІНДИКАТОР ВІТРУ"
 		"fpv_radio": return "RADIO SUBTITLES" if en else "РАДІО-СУБТИТРИ"
 		"fpv_combat_stats": return "COMBAT STATS" if en else "БОЙОВИЙ ЛІЧИЛЬНИК"
-		"fps_move_pad": return "MOVE STICK" if en else "СТІК РУХУ"
-		"fps_fire": return "FIRE BUTTON" if en else "КНОПКА ВОГОНЬ"
-		"fps_ads": return "AIM (ADS)" if en else "ПРИЦІЛ"
-		"fps_reload": return "RELOAD" if en else "ПЕРЕЗАРЯДКА"
-		"fps_jump": return "JUMP" if en else "СТРИБОК"
-		"fps_weapons": return "WEAPON BAR" if en else "ПАНЕЛЬ ЗБРОЇ"
-		"fps_vehicle": return "VEHICLE TIGR" if en else "КНОПКА ТИГРА"
-		"fps_stats": return "HP & WAVES" if en else "ЗДОРОВ'Я / ХВИЛІ"
-		"fps_ammo": return "AMMO / HEAT" if en else "НАБОЇ / НАГРІВ"
-		"fps_menu": return "MENU BUTTON" if en else "КНОПКА МЕНЮ"
-		"fps_hud_btn": return "HUD EDIT BTN" if en else "КНОПКА HUD"
 	return id.to_upper()

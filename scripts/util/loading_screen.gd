@@ -11,7 +11,7 @@ const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 
 
 static func build(mode: int, mission_id: int, map_name: String,
-		difficulty: String = "", with_progress: bool = true, custom_mode: String = "") -> Dictionary:
+		difficulty: String = "", with_progress: bool = true) -> Dictionary:
 	var is_mobile := MenuUI.is_mobile_ui()
 	var layer := CanvasLayer.new()
 	layer.name = "GlobalLoadingOverlay"
@@ -60,7 +60,7 @@ static func build(mode: int, mission_id: int, map_name: String,
 	margin.add_child(box)
 
 	var context := Label.new()
-	context.text = _context_line(mode, mission_id, map_name, difficulty, custom_mode)
+	context.text = _context_line(mode, mission_id, map_name, difficulty)
 	context.add_theme_font_size_override("font_size", 13)
 	if is_mobile:
 		context.add_theme_font_override("font", VoltThemeScript.font_mono())
@@ -70,7 +70,7 @@ static func build(mode: int, mission_id: int, map_name: String,
 	box.add_child(context)
 
 	var title := Label.new()
-	title.text = _title(mode, custom_mode)
+	title.text = _title(mode)
 	title.add_theme_font_size_override("font_size", 28 if is_mobile else 32)
 	if is_mobile:
 		title.add_theme_font_override("font", VoltThemeScript.font_display())
@@ -104,12 +104,8 @@ static func build(mode: int, mission_id: int, map_name: String,
 		box.add_child(bar)
 
 	var tip := Label.new()
-	if custom_mode == "infantry":
-		tip.text = ("ПІДГОТОВКА КАРТИ, ЗБРОЇ, ТЕХНІКИ ТА ХВИЛЬ…" if not MenuUI.is_english()
-				else "PREPARING MAP, WEAPONS, VEHICLES AND WAVES…")
-	else:
-		tip.text = ("ПІДГОТОВКА КАРТИ, ТЕХНІКИ ТА ЦІЛЕЙ…" if not MenuUI.is_english()
-				else "BUILDING TERRAIN, VEHICLES AND TARGETS…")
+	tip.text = ("ПІДГОТОВКА КАРТИ, ТЕХНІКИ ТА ЦІЛЕЙ…" if not MenuUI.is_english()
+			else "BUILDING TERRAIN, VEHICLES AND TARGETS…")
 	tip.add_theme_font_size_override("font_size", 12)
 	if is_mobile:
 		tip.add_theme_font_override("font", VoltThemeScript.font_ui())
@@ -120,9 +116,7 @@ static func build(mode: int, mission_id: int, map_name: String,
 	return {"layer": layer, "bar": bar}
 
 
-static func _title(mode: int, custom_mode: String = "") -> String:
-	if custom_mode == "infantry":
-		return "LOADING INFANTRY COMBAT" if MenuUI.is_english() else "ЗАВАНТАЖЕННЯ ПІХОТНОГО БОЮ"
+static func _title(mode: int) -> String:
 	if MenuUI.is_english():
 		match mode:
 			Global.PlayMode.TUTORIAL:
@@ -159,11 +153,9 @@ static func _map_display_upper(map_name: String, is_en: bool) -> String:
 
 
 static func _context_line(mode: int, mission_id: int, map_name: String,
-		difficulty: String, custom_mode: String = "") -> String:
+		difficulty: String) -> String:
 	var is_en := MenuUI.is_english()
 	var map_upper := _map_display_upper(map_name, is_en)
-	if custom_mode == "infantry":
-		return "%s  ·  %s" % [map_upper, "INFANTRY / AA" if is_en else "ПІХОТА / ППО"]
 	if mode == Global.PlayMode.COMBAT:
 		if Global.special_mission > 0:
 			var op_prefix := "OP" if is_en else "СО"

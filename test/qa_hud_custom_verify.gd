@@ -59,10 +59,7 @@ func _run() -> void:
 	HudLayoutManagerScript.set_global_opacity(0.65, false)
 	HudLayoutManagerScript.set_pos_norm("fpv_telem_left", Vector2(0.18, 0.22), false)
 	HudLayoutManagerScript.set_element_scale("fpv_telem_left", 1.35, false)
-	HudLayoutManagerScript.set_element_opacity("fpv_telem_left", 0.50, false)
-	HudLayoutManagerScript.set_pos_norm("fps_fire", Vector2(0.80, 0.72), false)
-	HudLayoutManagerScript.set_element_scale("fps_fire", 1.25, false)
-	HudLayoutManagerScript.set_element_opacity("fps_fire", 0.75, true)
+	HudLayoutManagerScript.set_element_opacity("fpv_telem_left", 0.50, true)
 
 	global_node.menu_settings["hud_custom_layout"] = {}
 	global_node.load_menu_settings()
@@ -72,8 +69,6 @@ func _run() -> void:
 	_check(pos_fpv is Vector2 and (pos_fpv as Vector2).distance_to(Vector2(0.18, 0.22)) < 0.01, "fpv pos persisted")
 	_check(absf(HudLayoutManagerScript.get_element_scale("fpv_telem_left") - 1.35) < 0.01, "fpv element scale persisted")
 	_check(absf(HudLayoutManagerScript.get_element_opacity("fpv_telem_left") - 0.50) < 0.01, "fpv element opacity persisted")
-	_check(absf(HudLayoutManagerScript.get_element_scale("fps_fire") - 1.25) < 0.01, "fps element scale persisted")
-	_check(absf(HudLayoutManagerScript.get_element_opacity("fps_fire") - 0.75) < 0.01, "fps element opacity persisted")
 
 	HudLayoutManagerScript.reset_element("fpv_telem_left", true)
 	_check(not HudLayoutManagerScript.has_custom_pos("fpv_telem_left"), "reset_element cleared pos")
@@ -106,14 +101,6 @@ func _run() -> void:
 	_check(absf(HudLayoutManagerScript.get_global_opacity() - 0.80) < 0.02, "MobileMenu slider sets global_opacity")
 	await _save_shot("hud_01_settings_tab.png")
 
-	# Launch standalone Infantry preview from MobileMenu
-	menu.call("_open_infantry_hud_editor")
-	await _wait_frames(2)
-	var fps_prev: Variant = menu.get("_infantry_hud_preview")
-	_check(fps_prev != null and bool(fps_prev.call("is_editing")), "MobileMenu opens Infantry HUD preview editor")
-	if fps_prev != null:
-		fps_prev.call("close_hud_editor")
-	await _wait_frames(2)
 	menu.queue_free()
 	await _wait_frames(2)
 	HudLayoutManagerScript.reset_all(true)
@@ -181,66 +168,6 @@ func _run() -> void:
 	prom.queue_free()
 	await _wait_frames(4)
 	HudLayoutManagerScript.reset_all(true)
-
-	# 4. InfantryDefenseLevel + FpsTouchHud full 11-element customization + hit-test + pause
-	global_node.menu_settings["infantry_map"] = "promzona_plavni"
-	var inf_ps := load("res://sceneries/InfantryDefenseLevel.tscn") as PackedScene
-	var inf := inf_ps.instantiate()
-	root.add_child(inf)
-	tree.current_scene = inf
-	for _f in range(30):
-		await _wait_frames(2)
-		if inf.get("_world_host") != null and inf.get("hud") != null:
-			break
-	await _wait_frames(8)
-
-	var fhud: Variant = inf.get("hud")
-	_check(fhud != null, "InfantryDefenseLevel has FpsTouchHud")
-
-	inf.call("open_pause_menu")
-	await _wait_frames(2)
-	var pause_layer := inf.get("_pause_layer") as CanvasLayer
-	_check(pause_layer != null and pause_layer.visible and tree.paused, "Infantry pause menu opens & pauses")
-	inf.call("close_pause_menu")
-	_check(not tree.paused, "Infantry pause menu closes & unpauses")
-
-	fhud.call("open_hud_editor")
-	await _wait_frames(2)
-	_check(bool(fhud.call("is_editing")) and tree.paused, "FpsTouchHud live editor opens & pauses tree")
-
-	fhud.call("_select_edit_item", "fps_fire")
-	var fps_tb: HudEditorToolbar = fhud.get("_toolbar") as HudEditorToolbar
-	_check(fps_tb != null, "FpsTouchHud exposes HudEditorToolbar")
-	if fps_tb != null:
-		fps_tb.scale_slider.value = 1.35
-		fps_tb.opacity_slider.value = 0.55
-	HudLayoutManagerScript.set_pos_norm("fps_fire", Vector2(0.84, 0.65), false)
-	HudLayoutManagerScript.set_pos_norm("fps_weapons", Vector2(0.50, 0.86), false)
-	HudLayoutManagerScript.set_element_scale("fps_weapons", 1.15, false)
-	HudLayoutManagerScript.set_pos_norm("fps_stats", Vector2(0.16, 0.16), false)
-	HudLayoutManagerScript.set_element_opacity("fps_stats", 0.65, false)
-	HudLayoutManagerScript.set_global_opacity(0.80, false)
-	await _wait_frames(4)
-	await _save_shot("hud_03_infantry_editor_live.png")
-
-	fhud.call("close_hud_editor")
-	await _wait_frames(3)
-	_check(not bool(fhud.call("is_editing")) and not tree.paused, "Closing Infantry HUD editor unpauses cleanly")
-	await _save_shot("hud_04_infantry_applied_custom.png")
-
-	var vp := root.get_visible_rect().size
-	var new_fire_c: Vector2 = fhud.call("_fire_center", vp)
-	_check(absf(new_fire_c.x / vp.x - 0.84) < 0.03 and absf(new_fire_c.y / vp.y - 0.65) < 0.03,
-		"fps_fire moved to customized normalized position")
-	fhud.call("_pointer_down", 91, new_fire_c)
-	var fplayer: Variant = inf.get("player")
-	_check(fplayer != null and bool(fplayer.get("firing")), "Tap on moved/resized Fire button triggers firing")
-	fhud.call("_pointer_up", 91)
-	_check(fplayer != null and not bool(fplayer.get("firing")), "Release Fire button stops firing")
-
-	tree.current_scene = self
-	inf.queue_free()
-	await _wait_frames(3)
 
 	# Restore clean player settings
 	global_node.menu_settings = saved_menu

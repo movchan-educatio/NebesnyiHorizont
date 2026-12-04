@@ -124,16 +124,6 @@ func _ready() -> void:
 	set_meta("disable_procedural_grass", true)
 	_defer_loading_dismiss = true
 	_defer_training_rings = true
-	if Global.has_meta("infantry_host_world") and bool(Global.get_meta("infantry_host_world")):
-		await super._ready()
-		_ensure_airport_props_built()
-		await get_tree().physics_frame
-		for gate_nm in ["FPVGates", "VisibleGateRings", "CourseRouteGuide", "RingGuide"]:
-			var gn := find_child(gate_nm, true, false)
-			if gn is Node3D:
-				(gn as Node3D).visible = false
-		set_meta("infantry_world_ready", true)
-		return
 	super._ready()
 	_force_touch_mode()
 	var radio := get_node_or_null("RadioController")

@@ -505,48 +505,6 @@ func _exit_tree() -> void:
 
 
 func _ready() -> void:
-	if Global.has_meta("infantry_host_world") and bool(Global.get_meta("infantry_host_world")):
-		for n_rm in ["Drone", "RadioController", "Respawn"]:
-			var nd := get_node_or_null(n_rm)
-			if nd != null:
-				nd.queue_free()
-		_map_root = get_node_or_null("MapRoot") as Node3D
-		_triggers = get_node_or_null("Triggers") as Node3D
-		Global.play_mode = Global.PlayMode.TRAINING
-		Global.combat_training = false
-		_defer_training_rings = true
-		_load_map()
-		await get_tree().physics_frame
-		await get_tree().physics_frame
-		if _is_authored_glb_map():
-			for _probe_frame in range(4):
-				var w3d := get_world_3d()
-				var probe_space := w3d.direct_space_state if w3d != null else null
-				if probe_space != null:
-					var probe := PhysicsRayQueryParameters3D.create(Vector3(0.0, 300.0, 0.0), Vector3(0.0, -300.0, 0.0))
-					probe.collision_mask = 1
-					if not probe_space.intersect_ray(probe).is_empty():
-						break
-				await get_tree().physics_frame
-		if not frontline_map.is_empty():
-			_build_frontline_props()
-		QualityManagerScript.apply_to_scene(self)
-		_tune_map_environment()
-		for gate_nm in ["FPVGates", "VisibleGateRings", "CourseRouteGuide", "RingGuide", "OilRigGateMarkers"]:
-			var gn := find_child(gate_nm, true, false)
-			if gn is CanvasItem:
-				(gn as CanvasItem).visible = false
-			elif gn is Node3D:
-				(gn as Node3D).visible = false
-		for ch in get_children():
-			if ch is CanvasLayer:
-				(ch as CanvasLayer).visible = false
-		set_process(false)
-		set_physics_process(false)
-		set_process_input(false)
-		set_process_unhandled_input(false)
-		set_meta("infantry_world_ready", true)
-		return
 	if Global.startup:
 		Global.initialize()
 	_configure_dvr_profile()

@@ -18,7 +18,6 @@ const CinematicOverlay = preload("res://scripts/util/cinematic_overlay.gd")
 const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 const DroneWeaponsScript = preload("res://combat/drone_weapons.gd")
 const HudLayoutManagerScript = preload("res://scripts/util/hud_layout_manager.gd")
-const FpsTouchHudScript = preload("res://combat/fps_bodycam/fps_touch_hud.gd")
 ## OptionButton id for the disabled action row.  Godot's -1 means "auto id",
 ## so a dedicated sentinel is required to represent "no channel".
 const ACTION_DISABLED_ID := 99
@@ -217,7 +216,6 @@ var _hud_global_scale_slider: HSlider = null
 var _hud_global_scale_lbl: Label = null
 var _hud_global_opacity_slider: HSlider = null
 var _hud_global_opacity_lbl: Label = null
-var _infantry_hud_preview: Node = null
 
 
 # ---------------------------------------------------------------- UI Controls
@@ -3206,12 +3204,6 @@ func _build_play() -> void:
 	_play_daily_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	daily_row.add_child(_play_daily_lbl)
 
-	var infantry_btn := _button("INFANTRY / AA" if is_en else "ПІХОТА / ППО", 36, false, "ghost")
-	infantry_btn.custom_minimum_size = Vector2(_ui_sz(168), _fs(36))
-	infantry_btn.add_theme_font_size_override("font_size", _fs(13))
-	infantry_btn.pressed.connect(_launch_infantry_defense)
-	daily_row.add_child(infantry_btn)
-
 	_build_mobile_mission_strip(v, is_en)
 
 	# Map cards
@@ -3982,37 +3974,6 @@ func _launch(combat_training: bool = false) -> void:
 	# Tactical Mission Loading Screen (as in PC version)
 	var overlay: Dictionary = LoadingScreen.build(_selected_mode, _selected_mission,
 			launch_map, Global.get_difficulty_name(), true)
-	_loading_layer = overlay.get("layer") as CanvasLayer
-	_async_loading_bar = overlay.get("bar") as ProgressBar
-	if _loading_layer != null:
-		get_tree().root.add_child(_loading_layer)
-	if _async_loading_bar != null:
-		_async_loading_bar.value = 15.0
-	_async_load_path = path
-	var err := ResourceLoader.load_threaded_request(path, "PackedScene", true)
-	if err != OK:
-		_async_load_active = false
-		_async_load_path = ""
-		await get_tree().process_frame
-		_handing_off_loading = true
-		get_tree().change_scene_to_file(path)
-		return
-	_async_load_active = true
-
-
-## On-foot infantry / AA defense mode; streams in through the same async loader.
-func _launch_infantry_defense() -> void:
-	if _async_load_active or _handing_off_loading:
-		return
-	var target_map := _selected_map if not _selected_map.is_empty() else "promzona_plavni"
-	Global.menu_settings["selected_map"] = target_map
-	Global.menu_settings["infantry_map"] = target_map
-	Global.save_menu_settings()
-	var path := "res://sceneries/InfantryDefenseLevel.tscn"
-	Audio.stop_menu_music(0.5)
-	DroneCatalog.clear_model_cache()
-	var overlay: Dictionary = LoadingScreen.build(Global.PlayMode.COMBAT, _selected_mission,
-			target_map, Global.get_difficulty_name(), true, "infantry")
 	_loading_layer = overlay.get("layer") as CanvasLayer
 	_async_loading_bar = overlay.get("bar") as ProgressBar
 	if _loading_layer != null:
@@ -5207,20 +5168,6 @@ func _open_touch_layout_settings() -> void:
 		touch.call("open_layout_editor", true, Callable(self, "_sync_hud_sliders"))
 
 
-func _open_infantry_hud_editor() -> void:
-	if _infantry_hud_preview != null and is_instance_valid(_infantry_hud_preview):
-		return
-	var hud_node := FpsTouchHudScript.new()
-	_infantry_hud_preview = hud_node
-	add_child(hud_node)
-	hud_node.call("open_preview_editor", Callable(self, "_on_infantry_hud_preview_closed"))
-
-
-func _on_infantry_hud_preview_closed() -> void:
-	_infantry_hud_preview = null
-	_sync_hud_sliders()
-
-
 func _sync_hud_sliders() -> void:
 	var sc := HudLayoutManagerScript.get_global_scale()
 	var op := HudLayoutManagerScript.get_global_opacity()
@@ -5263,7 +5210,7 @@ func _build_settings_tab_hud() -> void:
 	sv.add_child(_label(hud_heading, 17 if compact else 20, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
 
 	var is_en := MenuUI.is_english()
-	# Global HUD size & opacity + interactive layout editors (FPV + Infantry)
+	# Global HUD size & opacity + interactive FPV layout editor
 	var cur_g_scale := HudLayoutManagerScript.get_global_scale()
 	var gscale_row := HBoxContainer.new()
 	gscale_row.add_theme_constant_override("separation", _gap(12))
@@ -5326,14 +5273,6 @@ func _build_settings_tab_hud() -> void:
 	fpv_edit_btn.add_theme_constant_override("h_separation", _gap(8))
 	fpv_edit_btn.pressed.connect(_open_touch_layout_settings)
 	editors_box.add_child(fpv_edit_btn)
-
-	var fps_edit_lbl := ("CUSTOMIZE INFANTRY HUD" if is_en else "НАЛАШТУВАТИ HUD ПІХОТИ / ТЕХНІКИ")
-	var fps_edit_btn := _button(fps_edit_lbl, 46, false)
-	fps_edit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fps_edit_btn.icon = MenuIcons.icon_sliders(VoltThemeScript.YELLOW, 18)
-	fps_edit_btn.add_theme_constant_override("h_separation", _gap(8))
-	fps_edit_btn.pressed.connect(_open_infantry_hud_editor)
-	editors_box.add_child(fps_edit_btn)
 	sv.add_child(editors_box)
 
 	# FPS Counter row (Toggle + Slider 5..60 + Number)

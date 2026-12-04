@@ -3,10 +3,7 @@ extends Node
 const MobileMenuScene := preload("res://GUI/mobile/MobileMenu.tscn")
 const PromzonaScene := preload("res://sceneries/PromzonaPlavniLevel.tscn")
 const LisScene := preload("res://sceneries/LisLevel.tscn")
-const InfantryScene := preload("res://sceneries/InfantryDefenseLevel.tscn")
-const LoadingScreenScript := preload("res://scripts/util/loading_screen.gd")
 const DroneWeaponControllerScript := preload("res://combat/drone_weapon_controller.gd")
-const FpsTouchHudScript := preload("res://combat/fps_bodycam/fps_touch_hud.gd")
 
 var _errors: int = 0
 
@@ -125,33 +122,7 @@ func _run() -> void:
 
 
 func _run_assertions() -> void:
-	# 1. Loading screen title + InfantryDefenseLevel dismisses GlobalLoadingOverlay
-	var inf_overlay: Dictionary = LoadingScreenScript.build(Global.PlayMode.COMBAT, 1, "promzona_plavni", "OPERATOR", true, "infantry")
-	var inf_layer := inf_overlay.get("layer") as CanvasLayer
-	_check(inf_layer != null, "LoadingScreen builds Infantry overlay")
-	if inf_layer != null:
-		var labels := inf_layer.find_children("*", "Label", true, false)
-		var joined := ""
-		for l in labels:
-			joined += (l as Label).text + " | "
-		_check(joined.contains("ПІХОТНОГО БОЮ") or joined.contains("INFANTRY COMBAT"), "Infantry loading title is shown (got: %s)" % joined)
-		_check(joined.contains("ПРОМЗОНА") or joined.contains("PROMZONA"), "Localized map name shown on Infantry loading screen")
-		get_tree().root.add_child(inf_layer)
-
-	Global.menu_settings["selected_map"] = "promzona_plavni"
-	Global.menu_settings["infantry_map"] = "promzona_plavni"
-	var inf_lvl := InfantryScene.instantiate()
-	get_tree().root.add_child(inf_lvl)
-	get_tree().current_scene = inf_lvl
-	for _i in range(60):
-		await _wait_frames(2)
-		if get_tree().root.get_node_or_null("GlobalLoadingOverlay") == null:
-			break
-	_check(get_tree().root.get_node_or_null("GlobalLoadingOverlay") == null, "InfantryDefenseLevel dismisses GlobalLoadingOverlay")
-	_check(is_equal_approx(FpsTouchHudScript.PAD_RADIUS, 90.0), "Infantry touch pad radius increased +25% to 90px")
-	await _clear_scene(inf_lvl)
-
-	# 2. Sokol VTOL disallows mounted weapons everywhere
+	# 1. Sokol VTOL disallows mounted weapons everywhere
 	var vtol_idx := _find_preset_by_id("pisun_vtol")
 	_check(vtol_idx >= 0, "Found Sokol VTOL preset index=%d" % vtol_idx)
 	if vtol_idx >= 0:
@@ -375,16 +346,6 @@ func _run_captures(dir_path: String) -> void:
 	if TouchControls != null and TouchControls.has_method("_on_layout_done_pressed"):
 		TouchControls.call("_on_layout_done_pressed")
 	await _clear_scene(prom)
-
-	# 5. Infantry mode with Arena Breakout tactical vector HUD
-	Global.menu_settings["selected_map"] = "promzona_plavni"
-	Global.menu_settings["infantry_map"] = "promzona_plavni"
-	var inf := InfantryScene.instantiate()
-	get_tree().root.add_child(inf)
-	get_tree().current_scene = inf
-	await _wait_physics(24)
-	await _save_shot(dir_path, "fix_05_infantry_pro_hud.png")
-	await _clear_scene(inf)
 
 	# 6. MobileMenu Hangar with Sokil VTOL (weapon buttons locked)
 	var vtol := _find_preset_by_id("pisun_vtol")

@@ -510,7 +510,6 @@ const EN_TEXT: Dictionary = {
 	"ВИБІР МІСІЇ": "MISSION SELECT",
 	"ПІДГОТОВКА ДО ВИЛЬОТУ": "SORTIE SETUP",
 	"Обробка": "Rendering",
-	"ПІХОТНИЙ РЕЖИМ": "INFANTRY MODE",
 	"ШКОЛА ПІЛОТІВ FPV · КУРС ОПЕРАТОРА": "FPV FLIGHT SCHOOL · PILOT COURSE",
 	"ШКОЛА ПІЛОТА · КУРС ОПЕРАТОРА": "FLIGHT SCHOOL · PILOT COURSE",
 	"Модулі: 6/6 · Асистент помилок: активний · Сертифікат: доступний": "Modules: 6/6 · Error coach: active · Certificate: available",

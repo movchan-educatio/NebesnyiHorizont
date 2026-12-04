@@ -25,16 +25,6 @@ func _ready() -> void:
 	if radio != null and radio.has_method("refresh_bindings"):
 		radio.call("refresh_bindings")
 
-	if Global.has_meta("infantry_host_world") and bool(Global.get_meta("infantry_host_world")):
-		if drone != null:
-			drone.queue_free()
-		if radio_controller != null:
-			radio_controller.queue_free()
-		set_process(false)
-		set_physics_process(false)
-		set_process_unhandled_input(false)
-		return
-
 	if drone != null:
 		DroneCatalog.apply_to_drone(drone, Global.drone_preset)
 
