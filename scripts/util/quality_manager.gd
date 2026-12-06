@@ -22,9 +22,9 @@ enum Level {LOW, MEDIUM, HIGH}
 
 const NAMES := ["НИЗЬКА", "СЕРЕДНЯ", "ВИСОКА"]
 const DESCRIPTIONS := [
-	"Максимум FPS: FSR 40-72%, без SSAO, тіні 90 м, легка рослинність",
-	"Баланс: FSR 55-85%, тіні 120 м, щільна трава, без SSAO",
-	"Максимум якості: нативна роздільність, SSAO, м'які тіні 180 м",
+	"Максимум FPS: FSR 67%, без SSAO, тіні 90 м, легка рослинність",
+	"Баланс ПК: FSR 88%, SSAO, тіні 170 м (4 каскади), щільна трава, glow",
+	"ПК Ультра: 100% FXAA, SSAO, SSIL, об'ємний туман, тіні 240 м, щільна рослинність",
 ]
 
 ## Per-preset parameters.
@@ -46,39 +46,40 @@ const PRESETS := {
 		"motion_blur": 0.0,
 	},
 	Level.MEDIUM: {
-		"scale_3d": 0.8, "min_scale": 0.55, "max_scale": 0.85,
+		"scale_3d": 0.88, "min_scale": 0.62, "max_scale": 0.90,
 		"adaptive": false, "target_fps": 60.0,
 		"physics_hz": 60,
 		"static_sky": true,
-		# 0.38 was soft enough to read as a low-resolution image on a 1080p
-		# panel; 0.55 keeps the FSR2-style upscale while restoring micro-detail
-		# on grass, concrete and armour edges.
-		"fsr_sharpness": 0.55, "msaa": 0, "fxaa": true,
-		"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
+		# Godot 4 FSR sharpness is mip bias inverted in feel: 0.25 stays crisp
+		# without haloing on brickwork, grass and armour edges.
+		"fsr_sharpness": 0.25, "msaa": 0, "fxaa": true,
+		"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
+		"ssao_radius": 1.25, "ssao_intensity": 1.35,
 		"ssil": false, "volumetric_fog": false, "glow": true,
-		"shadows": true, "shadow_splits": 4, "shadow_distance": 140.0,
+		"shadows": true, "shadow_splits": 4, "shadow_distance": 170.0,
 		"shadow_atlas": 2048, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
-		"grass_count": 2600, "grass_range": 22.0,
-		"veg_range": 740.0, "veg_density": 0.58, "mesh_lod": 1.2,
-		"world_detail_factor": 0.30, "grass_tuft_mult": 0.45,
-		"ground_detail_level": 1, "far_grass_mult": 0.40,
+		"grass_count": 3000, "grass_range": 28.0,
+		"veg_range": 840.0, "veg_density": 0.68, "mesh_lod": 1.0,
+		"world_detail_factor": 0.35, "grass_tuft_mult": 0.50,
+		"ground_detail_level": 1, "far_grass_mult": 0.45,
 		"motion_blur": 0.0,
 	},
 	Level.HIGH: {
 		"scale_3d": 1.0, "min_scale": 1.0, "max_scale": 1.0,
 		"adaptive": false, "target_fps": 60.0,
 		"physics_hz": 60,
-		"fsr_sharpness": 0.7, "msaa": 0, "fxaa": true,
+		"fsr_sharpness": 0.22, "msaa": 0, "fxaa": true,
 		"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
-		"ssao_intensity": 0.95,
-		"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_LOW,
-		"volumetric_fog": false, "volumetric_density": 0.0011, "glow": true,
-		"shadows": true, "shadow_splits": 4, "shadow_distance": 200.0,
-		"shadow_atlas": 2048, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
-		"grass_count": 3200, "grass_range": 28.0,
-		"veg_range": 920.0, "veg_density": 0.65, "mesh_lod": 0.8,
-		"world_detail_factor": 0.35, "grass_tuft_mult": 0.55,
-		"ground_detail_level": 1, "far_grass_mult": 0.50,
+		"ssao_radius": 1.40, "ssao_intensity": 1.55,
+		"ssil": true, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_LOW,
+		"ssil_radius": 4.0, "ssil_intensity": 0.72,
+		"volumetric_fog": true, "volumetric_density": 0.0012, "glow": true,
+		"shadows": true, "shadow_splits": 4, "shadow_distance": 240.0,
+		"shadow_atlas": 2048, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
+		"grass_count": 3800, "grass_range": 36.0,
+		"veg_range": 1020.0, "veg_density": 0.78, "mesh_lod": 0.75,
+		"world_detail_factor": 0.42, "grass_tuft_mult": 0.58,
+		"ground_detail_level": 1, "far_grass_mult": 0.55,
 		"static_sky": true,
 		"motion_blur": 0.0,
 	},
@@ -255,7 +256,10 @@ static func apply_viewport(vp: Viewport) -> void:
 	RenderingServer.environment_set_ssil_quality(
 			p.get("ssil_quality", RenderingServer.ENV_SSIL_QUALITY_LOW),
 			true, 0.5, 2, 50.0, 300.0)
-	RenderingServer.environment_set_volumetric_fog_volume_size(48, 32)
+	if bool(p["volumetric_fog"]):
+		RenderingServer.environment_set_volumetric_fog_volume_size(64, 48)
+	else:
+		RenderingServer.environment_set_volumetric_fog_volume_size(48, 32)
 	RenderingServer.environment_set_volumetric_fog_filter_active(true)
 	RenderingServer.directional_shadow_atlas_set_size(int(p["shadow_atlas"]), true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(p["soft_shadow"])
@@ -392,11 +396,14 @@ static func apply_environment(env: Environment) -> void:
 		_restore_sky(env)
 	if not mobile:
 		env.ssao_enabled = p["ssao"]
-		env.ssao_radius = float(p.get("ssao_radius", 1.5))
-		env.ssao_intensity = float(p.get("ssao_intensity", 1.0))
+		env.ssao_radius = float(p.get("ssao_radius", 1.35))
+		env.ssao_intensity = float(p.get("ssao_intensity", 1.45))
+		env.ssao_power = 1.5
+		env.ssao_detail = 0.55
+		env.ssao_horizon = 0.06
 		env.ssil_enabled = p["ssil"]
-		env.ssil_radius = float(p.get("ssil_radius", 5.0))
-		env.ssil_intensity = 1.15 if p["ssil"] else 0.0
+		env.ssil_radius = float(p.get("ssil_radius", 4.5))
+		env.ssil_intensity = float(p.get("ssil_intensity", 0.75)) if p["ssil"] else 0.0
 		env.volumetric_fog_enabled = p["volumetric_fog"]
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_white = 6.0
@@ -414,22 +421,28 @@ static func apply_environment(env: Environment) -> void:
 		env.glow_intensity = 0.38
 		env.glow_hdr_threshold = 1.15
 	else:
+		env.fog_sun_scatter = 0.36
 		env.glow_enabled = bool(p["glow"])
 		if env.glow_enabled:
 			env.glow_normalized = true
-			env.glow_bloom = 0.05
-			env.glow_intensity = 0.32
-			env.glow_hdr_threshold = 1.25
+			env.set_glow_level(1, 0.35)
+			env.set_glow_level(2, 0.80)
+			env.set_glow_level(3, 0.50)
+			env.set_glow_level(4, 0.22)
+			env.set_glow_level(5, 0.08)
+			env.glow_bloom = 0.08
+			env.glow_intensity = 0.42
+			env.glow_hdr_threshold = 1.12
+			env.glow_hdr_scale = 2.0
+			env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	if p["volumetric_fog"]:
 		# Height fog over the steppe: dense near the ground, thin at altitude,
-		# 800 m of aerial perspective and faint god rays through tree lines.
-		# The per-preset density is deliberately low: over-strong volumetric fog
-		# washes the horizon out and hides the PBR ground detail.
-		env.volumetric_fog_density = float(p.get("volumetric_density", 0.0016))
-		env.volumetric_fog_length = 800.0
-		env.volumetric_fog_albedo = Color(0.82, 0.86, 0.88)
-		env.volumetric_fog_anisotropy = 0.45
-		env.volumetric_fog_sky_affect = 0.08
+		# 650 m of volumetric haze and crisp god rays through tree lines.
+		env.volumetric_fog_density = float(p.get("volumetric_density", 0.0013))
+		env.volumetric_fog_length = 650.0
+		env.volumetric_fog_albedo = Color(0.84, 0.88, 0.90)
+		env.volumetric_fog_anisotropy = 0.62
+		env.volumetric_fog_sky_affect = 0.12
 		env.fog_enabled = true
 		env.fog_density = 0.00028
 		env.fog_aerial_perspective = 0.55

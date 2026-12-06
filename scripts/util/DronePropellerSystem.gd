@@ -175,6 +175,8 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 				_replace_motor(motor_node, prop_node, preset_index, spin_rot)
 			else:
 				_apply_motor_tint(motor_node, prop_node, preset_index)
+		if target_node != null and prop_node != null:
+			_attach_fpv_blur_disk(target_node, prop_d, tint_from_p(p, preset_index), prop_node.position.y)
 
 	# Fallback for authored GLBs that export individual blades instead of
 	# motor_FL / propeller_FL empties (the enemy-drone pack uses
@@ -182,6 +184,8 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 	# each rotor under a generated pivot so the standard RPM animation works.
 	if pivots.size() < 4 and bool(p.get("native_blade_pivots", false)):
 		_setup_blade_pivots(model, pivots)
+		for pv in pivots:
+			_attach_fpv_blur_disk(pv, prop_d, tint_from_p(p, preset_index), 0.0)
 	model.set_meta("prop_pivots", pivots)
 	model.set_meta("preset_index", preset_index)
 	if OS.has_environment("PROP_DEBUG"):
@@ -612,6 +616,66 @@ static func _apply_material_recursive(node: Node, mat: Material) -> void:
 			mi.material_override = mat
 	for child in node.get_children():
 		_apply_material_recursive(child, mat)
+
+
+static func tint_from_p(p: Dictionary, preset_index: int) -> Color:
+	var idx := _profile_index_for(p, preset_index)
+	return p.get("prop_tint", PROP_TINTS[idx % PROP_TINTS.size()])
+
+
+static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_off: float = 0.0) -> void:
+	if pivot == null or not is_instance_valid(pivot):
+		return
+	if pivot.get_node_or_null("FpvPropBlurDisk") != null:
+		return
+	var r := maxf(prop_d * 0.0254 * 0.34, 0.026)
+	var disk := MeshInstance3D.new()
+	disk.name = "FpvPropBlurDisk"
+	disk.add_to_group("drone_fpv_prop_blur")
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = r
+	cyl.bottom_radius = r
+	cyl.height = 0.0012
+	cyl.radial_segments = 24
+	cyl.rings = 1
+	disk.mesh = cyl
+	disk.position = Vector3(0.0, y_off if absf(y_off) > 0.001 else 0.011, 0.0)
+	disk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.roughness = 0.45
+	mat.metallic = 0.05
+	var edge_col := tint.lightened(0.20)
+	mat.albedo_color = Color(edge_col.r, edge_col.g, edge_col.b, 0.0)
+	disk.material_override = mat
+	disk.visible = false
+	pivot.add_child(disk)
+
+
+static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	var pivots = model.get_meta("prop_pivots", null)
+	if not (pivots is Array):
+		return
+	for i in range(pivots.size()):
+		var pv := pivots[i] as Node3D
+		if pv == null or not is_instance_valid(pv):
+			continue
+		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
+		if disk == null:
+			continue
+		if not is_fpv or not pv.visible:
+			disk.visible = false
+			continue
+		var rpm := float(rpms[i % rpms.size()]) if not rpms.is_empty() else 0.0
+		var blur_a := clampf((absf(rpm) - 3500.0) / 14000.0, 0.0, 1.0) * 0.13
+		disk.visible = blur_a > 0.015
+		if disk.visible and disk.material_override is StandardMaterial3D:
+			var sm := disk.material_override as StandardMaterial3D
+			sm.albedo_color.a = blur_a
 
 
 

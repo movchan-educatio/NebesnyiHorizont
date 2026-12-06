@@ -18,11 +18,18 @@ var _birds: Array[Dictionary] = []
 var _bird_count := 20
 
 var _downwash: GPUParticles3D = null
+var _dust_motes: GPUParticles3D = null
 var _flyovers: Array[Dictionary] = []
 var _flyover_mesh: ArrayMesh = null
 var _flyover_mat: StandardMaterial3D = null
 var _flyover_timer := 18.0
 var _rng := RandomNumberGenerator.new()
+
+
+func _is_desktop_fx() -> bool:
+	return _quality >= 1 and OS.get_name() != "iOS" \
+			and not OS.has_feature("mobile") \
+			and not OS.has_environment("MOBILE_UI")
 
 
 func setup(p_map: String, p_drone: Node3D, p_quality: int = 0, p_ground_y: float = 0.0) -> void:
@@ -35,6 +42,8 @@ func setup(p_map: String, p_drone: Node3D, p_quality: int = 0, p_ground_y: float
 	_build_bird_flock()
 	_build_downwash()
 	_build_flyover_mesh()
+	if _is_desktop_fx():
+		_build_dust_motes()
 	_flyover_timer = _rng.randf_range(28.0, 48.0)
 
 
@@ -149,6 +158,41 @@ func _build_downwash() -> void:
 	qm.material = mat
 	_downwash.draw_pass_1 = qm
 	add_child(_downwash)
+
+
+func _build_dust_motes() -> void:
+	if _dust_motes != null and is_instance_valid(_dust_motes):
+		_dust_motes.queue_free()
+	_dust_motes = GPUParticles3D.new()
+	_dust_motes.name = "SunlitDustMotes"
+	_dust_motes.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_dust_motes.amount = 40
+	_dust_motes.lifetime = 2.8
+	_dust_motes.local_coords = false
+	_dust_motes.emitting = false
+	_dust_motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(14.0, 5.0, 14.0)
+	pm.direction = Vector3(0.4, 0.12, 0.25)
+	pm.spread = 45.0
+	pm.initial_velocity_min = 0.25
+	pm.initial_velocity_max = 0.75
+	pm.gravity = Vector3(0.0, 0.04, 0.0)
+	pm.scale_min = 0.035
+	pm.scale_max = 0.075
+	pm.color = Color(1.0, 0.94, 0.80, 0.26)
+	_dust_motes.process_material = pm
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.08, 0.08)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.albedo_color = Color(1.0, 0.94, 0.82, 0.28)
+	qm.material = mat
+	_dust_motes.draw_pass_1 = qm
+	add_child(_dust_motes)
 
 
 func _build_flyover_mesh() -> void:
@@ -273,7 +317,14 @@ func _process(delta: float) -> void:
 		else:
 			_downwash.emitting = false
 
-	# 3. Distant horizon flyovers
+	# 3. Sunlit dust motes (Desktop MEDIUM/HIGH)
+	if _dust_motes != null and is_instance_valid(_dust_motes):
+		var show_motes := has_drone and (drone_pos.y - _terrain_y(drone_pos.x, drone_pos.z)) < 42.0
+		if show_motes:
+			_dust_motes.global_position = drone_pos + Vector3(0.0, 1.5, 0.0)
+		_dust_motes.emitting = show_motes
+
+	# 4. Distant horizon flyovers
 	_flyover_timer -= delta
 	if _flyover_timer <= 0.0:
 		_flyover_timer = _rng.randf_range(28.0, 55.0)

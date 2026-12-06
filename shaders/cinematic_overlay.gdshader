@@ -58,8 +58,8 @@ float hash21(vec2 p) {
 void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec3 c = texture(screen_tex, uv).rgb;
-	if (enable_rcas && render_scale_3d < 0.95) {
-		float upscale_boost = clamp((0.98 - render_scale_3d) * 1.8, 0.28, 1.0);
+	if (enable_rcas) {
+		float upscale_boost = clamp((0.98 - render_scale_3d) * 1.8, 0.22, 1.0);
 		vec2 rcas_px = 1.0 / max(resolution * mix(render_scale_3d, 1.0, 0.35), vec2(1.0));
 		c = rcas_sharpen(uv, c, rcas_px, sharpen_strength * upscale_boost);
 	}

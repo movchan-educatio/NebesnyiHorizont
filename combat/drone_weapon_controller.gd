@@ -120,6 +120,15 @@ func _find_weapon_anim(node: Node) -> AnimationPlayer:
 	return null
 
 
+func refresh_weapon_rest_transform() -> void:
+	if _weapon_visual != null and is_instance_valid(_weapon_visual):
+		_weapon_rest_xf = _weapon_visual.transform
+		_recoil_z = 0.0
+		_recoil_z_vel = 0.0
+		_recoil_pitch = 0.0
+		_recoil_pitch_vel = 0.0
+
+
 func play_reload_anim() -> void:
 	if _weapon_anim != null and is_instance_valid(_weapon_anim) \
 			and _weapon_anim.has_animation("Reload"):

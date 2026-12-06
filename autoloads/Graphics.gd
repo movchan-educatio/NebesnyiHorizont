@@ -27,7 +27,7 @@ var graphics_settings_path := "%s/Graphics.cfg" % Global.config_dir
 
 var graphics_settings := {"quality": QualityPreset.LOW,
 		"window_mode": WindowMode.FULLSCREEN,
-		"defaults_version": 10,
+		"defaults_version": 11,
 		"resolution": "100",
 		"msaa": GameMSAA.OFF,
 		"af": GameAF.X2,
@@ -78,6 +78,16 @@ func _is_very_weak_gpu() -> bool:
 	var adapter := RenderingServer.get_video_adapter_name().to_lower()
 	return adapter.contains("intel") and adapter.contains("hd graphics") \
 			and not adapter.contains("uhd")
+
+
+func _is_dedicated_gpu() -> bool:
+	if _is_mobile_platform():
+		return false
+	var adapter := RenderingServer.get_video_adapter_name().to_lower()
+	return adapter.contains("nvidia") or adapter.contains("geforce") \
+			or adapter.contains("rtx") or adapter.contains("gtx") \
+			or adapter.contains("quadro") or adapter.contains("radeon rx") \
+			or adapter.contains("intel(r) arc") or adapter.contains("apple m")
 
 
 func _is_mobile_platform() -> bool:
@@ -159,11 +169,17 @@ func load_graphics_settings() -> String:
 			graphics_settings["shadows"] = Shadows.LOW
 			graphics_settings["defaults_version"] = 8
 			save_graphics_settings()
-		# v10: Desktop starts on MEDIUM (Crisp AGX + 4-split shadows at balanced FPS)
-		# while mobile platforms and very weak GPUs stay LOW.
-		if defaults_version < 10:
-			var want_med := not _is_mobile_platform() and not _is_very_weak_gpu()
-			if want_med:
+		# v11: Desktop dedicated GPUs default to HIGH, Intel UHD/Iris to MEDIUM,
+		# very weak Intel HD and mobile to LOW. Simulated MOBILE_UI runs on desktop
+		# must not overwrite the saved desktop Graphics.cfg preset.
+		if defaults_version < 11:
+			var sim_mobile := OS.has_environment("MOBILE_UI") and not (OS.get_name() == "iOS" or OS.has_feature("mobile"))
+			if _is_dedicated_gpu() and not _is_mobile_platform():
+				graphics_settings["quality"] = QualityPreset.HIGH
+				graphics_settings["af"] = GameAF.X8
+				graphics_settings["shadows"] = Shadows.HIGH
+				graphics_settings["msaa"] = GameMSAA.OFF
+			elif not _is_mobile_platform() and not _is_very_weak_gpu():
 				graphics_settings["quality"] = QualityPreset.MEDIUM
 				graphics_settings["af"] = GameAF.X4
 				graphics_settings["shadows"] = Shadows.MEDIUM
@@ -174,8 +190,9 @@ func load_graphics_settings() -> String:
 				graphics_settings["shadows"] = Shadows.LOW
 				graphics_settings["msaa"] = GameMSAA.OFF
 			graphics_settings["fps_limit"] = _mobile_refresh_cap(60) if _is_mobile_platform() else 60
-			graphics_settings["defaults_version"] = 10
-			save_graphics_settings()
+			if not sim_mobile:
+				graphics_settings["defaults_version"] = 11
+				save_graphics_settings()
 		update_window_mode()
 		update_resolution()
 		update_msaa()
@@ -197,21 +214,23 @@ func load_graphics_settings() -> String:
 		text = "Could not open graphics configuration file."
 		text = "%s\nThe defaut settings will be loaded." % err
 	else:
-		# Fresh install: Desktop defaults to MEDIUM (balanced PC lighting/shadows)
-		# and mobile/very weak GPUs default to LOW.
-		var desktop_mid := not _is_mobile_platform() and not _is_very_weak_gpu()
-		graphics_settings["defaults_version"] = 10
-		graphics_settings["quality"] = QualityPreset.MEDIUM if desktop_mid else QualityPreset.LOW
+		# Fresh install: Desktop dedicated GPUs start HIGH, Intel UHD starts MEDIUM.
+		var sim_mobile := OS.has_environment("MOBILE_UI") and not (OS.get_name() == "iOS" or OS.has_feature("mobile"))
+		var desktop_high := _is_dedicated_gpu() and not _is_mobile_platform()
+		var desktop_mid := not desktop_high and not _is_mobile_platform() and not _is_very_weak_gpu()
+		graphics_settings["defaults_version"] = 11
+		graphics_settings["quality"] = QualityPreset.HIGH if desktop_high else (QualityPreset.MEDIUM if desktop_mid else QualityPreset.LOW)
 		graphics_settings["msaa"] = GameMSAA.OFF
-		graphics_settings["af"] = GameAF.X4 if desktop_mid else GameAF.X2
-		graphics_settings["shadows"] = Shadows.MEDIUM if desktop_mid else Shadows.LOW
+		graphics_settings["af"] = GameAF.X8 if desktop_high else (GameAF.X4 if desktop_mid else GameAF.X2)
+		graphics_settings["shadows"] = Shadows.HIGH if desktop_high else (Shadows.MEDIUM if desktop_mid else Shadows.LOW)
 		graphics_settings["fps_limit"] = _mobile_refresh_cap(60) if _is_mobile_platform() else 60
 		update_msaa()
 		update_af()
 		update_shadows()
 		update_fps_limit()
 		update_quality()
-		save_graphics_settings()
+		if not sim_mobile:
+			save_graphics_settings()
 	return text
 
 

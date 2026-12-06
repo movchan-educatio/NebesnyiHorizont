@@ -3,7 +3,7 @@ class_name FPVCamera
 
 
 @export var fov_h := 150.0: set = _set_fov_h
-@export var clip_near := 0.05 # (float, 0.01, 1)
+@export var clip_near := 0.012 # (float, 0.01, 1)
 @export var clip_far := 2500.0 # (float, 10, 10000)
 
 var viewports := []
@@ -21,8 +21,8 @@ var mat: ShaderMaterial = null
 
 
 func _ready() -> void:
-	# Balanced depth precision (0.05..2500 m) prevents close prop-guard clipping and Z-fighting.
-	near = maxf(clip_near, 0.05)
+	# 32-bit reversed-Z depth allows 0.012 m near plane so close props/warheads stay unclipped.
+	near = clampf(clip_near, 0.01, 0.05)
 	far = minf(clip_far, 2500.0)
 	set_process(false)
 

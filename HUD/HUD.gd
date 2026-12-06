@@ -50,7 +50,7 @@ func _ready() -> void:
 	# Light cinematic grade behind the HUD widgets on MEDIUM/HIGH.  On LOW we keep
 	# 0 full-screen post-processing passes (pure forward).
 	_no_sharpen = (DisplayServer.get_name() == "headless" or OS.has_environment("DRONE_NO_SHARPEN"))
-	_cinematic_rect = CinematicOverlay.attach(self, 0.14, 0.010, 0.002, 0.0, 0.09, 1.04, 1.06, 0.03)
+	_cinematic_rect = CinematicOverlay.attach(self, 0.18, 0.005, 0.0, 0.0, 0.0, 1.05, 1.06, 0.04)
 	if _cinematic_rect != null:
 		_cinematic_rect.add_to_group("cinematic_overlay")
 		_cinematic_mat = _cinematic_rect.material as ShaderMaterial

@@ -55,8 +55,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.032, 0.035, 0.020),
 		"model": "res://Assets/Drones/ua_norm/grim7.glb",
 		"model_size": 0.391, "model_fit": false,
-		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.008, -0.068), "fpv_cam_pitch": 16.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
+		"fpv_cam_pos": Vector3(-0.0145, 0.024, -0.044), "fpv_cam_pitch": 11.5,
 	},
 	{
 		"id": "grim7m",
@@ -86,8 +86,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.030, 0.032, 0.018),
 		"model": "res://Assets/Drones/ua_norm/grim7m.glb",
 		"model_size": 0.420, "model_fit": false,
-		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.002, -0.120), "fpv_cam_pitch": 15.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
+		"fpv_cam_pos": Vector3(0.0, 0.056, -0.090), "fpv_cam_pitch": 13.5,
 	},
 	{
 		"id": "strila8",
@@ -116,8 +116,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.034, 0.038, 0.022),
 		"model": "res://Assets/Drones/ua_norm/strila8.glb",
 		"model_size": 0.376, "model_fit": false,
-		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.004, -0.053), "fpv_cam_pitch": 16.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
+		"fpv_cam_pos": Vector3(0.0, 0.026, -0.038), "fpv_cam_pitch": 12.5,
 	},
 	{
 		"id": "quad5",
@@ -146,8 +146,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.012, 0.014, 0.006),
 		"model": "res://Assets/Drones/ua_norm/quad5_custom.glb",
 		"model_size": 0.225, "model_fit": false, "model_yaw": PI * 0.5,
-		"fpv_show_airframe": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.114, -0.026), "fpv_cam_pitch": 20.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
+		"fpv_cam_pos": Vector3(0.0, 0.048, -0.048), "fpv_cam_pitch": 14.0,
 	},
 	{
 		"id": "pisun_vtol",
@@ -209,8 +209,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.050, 0.060, 0.035),
 		"model": "res://Assets/Drones/ua_norm/tactical_uav.glb",
 		"model_size": 0.450, "model_fit": false,
-		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.004, -0.090), "fpv_cam_pitch": 15.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
+		"fpv_cam_pos": Vector3(0.0, 0.026, -0.038), "fpv_cam_pitch": 12.5,
 	},
 	{
 		"id": "baba_yaga",
@@ -370,8 +370,8 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_3.glb",
 		"model_size": 0.147, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.11, -0.02), "fpv_cam_pitch": 18.0,
-		"fpv_show_airframe": true, "fpv_hide_chassis": true,
+		"fpv_cam_pos": Vector3(0.0, 0.032, -0.028), "fpv_cam_pitch": 15.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_hide_chassis": true,
 		"keep_native_props": true, "uman_only": true,
 	},
 	{
@@ -397,8 +397,8 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_5.glb",
 		"model_size": 0.22, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.12, -0.03), "fpv_cam_pitch": 18.0,
-		"fpv_show_airframe": true,
+		"fpv_cam_pos": Vector3(0.0, 0.034, -0.046), "fpv_cam_pitch": 15.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},
 	{
@@ -424,8 +424,8 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_7.glb",
 		"model_size": 0.31, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.17, -0.042), "fpv_cam_pitch": 18.0,
-		"fpv_show_airframe": true,
+		"fpv_cam_pos": Vector3(0.0, 0.038, -0.042), "fpv_cam_pitch": 15.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},
 	# --- Три нові керовані дрони з пакета FPV kamikaze (KT-0 / KT-3 / KT-5) ---
@@ -482,8 +482,8 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT3_Komar.glb",
 		"model_size": 0.22, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.09, -0.02), "fpv_cam_pitch": 18.0,
-		"fpv_show_airframe": true,
+		"fpv_cam_pos": Vector3(0.0, 0.036, -0.042), "fpv_cam_pitch": 14.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
 	},
@@ -510,8 +510,8 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT5_Shmel.glb",
 		"model_size": 0.31, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.13, -0.035), "fpv_cam_pitch": 18.0,
-		"fpv_show_airframe": true,
+		"fpv_cam_pos": Vector3(0.0, 0.042, -0.062), "fpv_cam_pitch": 14.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
 	},
@@ -1336,7 +1336,52 @@ static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
 			player.seek(0.0, true)
 	for node in weapon.find_children("*", "GeometryInstance3D", true, false):
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	weapon.set_meta("third_person_xf", weapon.transform)
 	return weapon
+
+
+## Positions a mounted weapon relative to the active camera mode in Drone space.
+## Direct-fire guns (shotgun / mg) sit lower-center aimed toward the reticle;
+## heavy 40mm launcher sits cleanly at bottom-center without blocking sightlines.
+static func apply_fpv_weapon_framing(weapon_vis: Node3D, model_root: Node3D,
+		weapon_id: String, cam_pos: Vector3, cam_pitch_deg: float,
+		is_fpv: bool, combat_aim_mode: bool = true) -> void:
+	if weapon_vis == null or not is_instance_valid(weapon_vis) or model_root == null:
+		return
+	if not weapon_vis.has_meta("third_person_xf"):
+		weapon_vis.set_meta("third_person_xf", weapon_vis.transform)
+	var base_xf: Transform3D = weapon_vis.get_meta("third_person_xf", weapon_vis.transform)
+	if not is_fpv:
+		weapon_vis.transform = base_xf
+		return
+	var wid := DroneWeaponsScript.normalize_id(weapon_id)
+	if wid == "none":
+		return
+	var pod_scale := base_xf.basis.get_scale()
+	var cam_basis := Basis(Vector3.RIGHT, deg_to_rad(cam_pitch_deg))
+	var cam_local_off := Vector3(0.0, -0.052, 0.045)
+	var pitch_deg := cam_pitch_deg
+	var scale_mult := 0.82
+	match wid:
+		"launcher":
+			cam_local_off = Vector3(0.0, -0.068, 0.025)
+			pitch_deg = cam_pitch_deg * 0.92
+			scale_mult = 0.78
+		"shotgun", "mg":
+			if combat_aim_mode:
+				cam_local_off = Vector3(0.0, -0.052, 0.045)
+				pitch_deg = cam_pitch_deg
+			else:
+				cam_local_off = Vector3(0.0, -0.068, 0.045)
+				pitch_deg = cam_pitch_deg * 0.85
+	var desired_pos := cam_pos + cam_basis * cam_local_off
+	var rot_basis := Basis(Vector3.RIGHT, deg_to_rad(pitch_deg)).scaled(pod_scale * scale_mult)
+	var desired_drone_xf := Transform3D(rot_basis, desired_pos)
+	var parent_xf := model_root.transform
+	if absf(parent_xf.basis.determinant()) > 0.000001:
+		weapon_vis.transform = parent_xf.affine_inverse() * desired_drone_xf
+	else:
+		weapon_vis.transform = desired_drone_xf
 
 
 ## The kamikaze-pack GLBs export "Carbon_Weave" with no base colour/texture,

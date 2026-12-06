@@ -46,6 +46,7 @@ uniform float mud_roughness : hint_range(0.0, 1.0) = 0.78;
 uniform float macro_contrast : hint_range(0.0, 1.0) = 0.28;
 uniform float micro_strength : hint_range(0.0, 1.0) = 0.35;
 uniform float cloud_shadow_strength : hint_range(0.0, 0.5) = 0.16;
+uniform float rain_wetness : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world;
 varying vec3 v_world_normal;
@@ -166,6 +167,14 @@ void fragment() {
 			smoothstep(0.18, 0.72, cloud_w));
 	albedo *= cloud_mul;
 
+	float puddle_noise = value_noise(v_world.xz * 0.14 + vec2(3.1, 7.7)) * 0.65
+			+ value_noise(v_world.xz * 0.42) * 0.35;
+	float flat_mask = smoothstep(0.18, 0.04, slope);
+	float puddle_amt = clamp(rain_wetness + wet * 0.55, 0.0, 1.0);
+	float puddle = smoothstep(0.56 - rain_wetness * 0.24, 0.72 - rain_wetness * 0.18, puddle_noise)
+			* flat_mask * puddle_amt * (1.0 - edge_blend * 0.75);
+	albedo *= mix(1.0, 0.66, clamp(rain_wetness * 0.35 + puddle * 0.55, 0.0, 0.72));
+
 	ALBEDO = albedo;
 	AO = mix(clamp(mix(1.0, 0.34, cavity), 0.22, 1.0), 1.0, edge_blend);
 	AO_LIGHT_AFFECT = 0.65;
@@ -179,7 +188,7 @@ void fragment() {
 	vec3 n = n_grass * grass_w + n_dirt * dirt_w + n_rock * rock_w + n_mud * mud_w;
 	vec3 n_micro = texture(dirt_normal, uv_c).rgb * 2.0 - 1.0;
 	n += n_micro * micro_strength * micro_fade * 0.85;
-	n.xy *= normal_strength * detail_fade * (1.0 - edge_blend * 0.85);
+	n.xy *= normal_strength * detail_fade * (1.0 - edge_blend * 0.85) * (1.0 - puddle * 0.92);
 	n.z = max(n.z, 0.25);
 	NORMAL_MAP = normalize(n) * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = mix(1.35, 0.22, edge_blend);
@@ -192,7 +201,8 @@ void fragment() {
 	float tex_luma = dot(albedo, vec3(0.299, 0.587, 0.114));
 	rough = clamp(rough + (tex_luma - 0.48) * 0.28 - cavity * 0.08, 0.18, 0.98);
 	float seam_rough = grass_roughness * edge_grass_w + dirt_roughness * (1.0 - edge_grass_w);
-	ROUGHNESS = clamp(mix(mix(rough, 0.44, wet * 0.75), seam_rough, edge_blend), 0.36, 1.0);
-	SPECULAR = mix(mix(0.34, 0.46, wet), 0.24, edge_blend);
+	float surface_rough = clamp(mix(mix(rough, 0.44, wet * 0.75 + rain_wetness * 0.28), seam_rough, edge_blend), 0.28, 1.0);
+	ROUGHNESS = mix(surface_rough, 0.07, puddle);
+	SPECULAR = mix(mix(0.34, 0.46, wet), 0.85, max(puddle, rain_wetness * 0.35));
 	METALLIC = 0.0;
 }

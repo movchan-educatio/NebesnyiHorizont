@@ -32,6 +32,7 @@ const CombatTrainingScript = preload("res://scripts/util/combat_training.gd")
 const HudLayoutManagerScript = preload("res://scripts/util/hud_layout_manager.gd")
 const LocScript = preload("res://scripts/util/localization_manager.gd")
 const FpvIconsScript = preload("res://scripts/util/fpv_icons.gd")
+const DronePropellerSystemScript = preload("res://scripts/util/DronePropellerSystem.gd")
 const ReconKillCamScript = preload("res://scripts/combat/recon_kill_cam.gd")
 const GhostScript = preload("res://drone/Ghost.gd")
 const FreestyleCourseScript = preload("res://scripts/util/freestyle_course.gd")
@@ -1326,6 +1327,7 @@ func _tune_map_environment() -> void:
 		if old_vfill != null:
 			old_vfill.queue_free()
 		QualityManager.align_sky_to_sun(env, sun)
+		_sync_terrain_and_water_shaders(sun)
 		return
 
 	var fog_h := _ground_y + 16.0
@@ -1496,6 +1498,7 @@ func _tune_map_environment() -> void:
 			if old_ffill != null:
 				old_ffill.queue_free()
 			QualityManager.align_sky_to_sun(env, sun)
+			_sync_terrain_and_water_shaders(sun)
 			return
 		"wetlands":
 			env.fog_light_color = Color(0.60, 0.72, 0.74)
@@ -1560,6 +1563,52 @@ func _tune_map_environment() -> void:
 		env.ambient_light_energy = clampf(env.ambient_light_energy + 0.06, 0.52, 0.64)
 		env.ambient_light_color = amb_col
 	QualityManager.align_sky_to_sun(env, sun)
+	_sync_terrain_and_water_shaders(sun)
+
+
+func _sync_terrain_and_water_shaders(sun: DirectionalLight3D = null) -> void:
+	var target_root := _map_root if _map_root != null and is_instance_valid(_map_root) \
+			else get_node_or_null("FrontlineTerrain")
+	if target_root == null:
+		return
+	if sun == null:
+		sun = get_node_or_null("Sun") as DirectionalLight3D
+		if sun == null:
+			sun = get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	var wetness := 0.95 if _weather == 2 else (0.78 if _weather == 1 else 0.0)
+	var sun_dir := (-sun.basis.z).normalized() if sun != null else Vector3(-0.45, -0.55, -0.68)
+	var sun_col := sun.light_color if sun != null else Color(1.0, 0.88, 0.68)
+	var stack: Array[Node] = [target_root]
+	var seen_mats := {}
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		if not (n is MeshInstance3D):
+			continue
+		var mi := n as MeshInstance3D
+		var mats: Array[Material] = []
+		if mi.material_override != null:
+			mats.append(mi.material_override)
+		if mi.mesh != null:
+			for s in range(mi.mesh.get_surface_count()):
+				var sm := mi.mesh.surface_get_material(s)
+				if sm != null:
+					mats.append(sm)
+		for m in mats:
+			if not (m is ShaderMaterial):
+				continue
+			var sh_mat := m as ShaderMaterial
+			var mid := sh_mat.get_instance_id()
+			if seen_mats.has(mid) or sh_mat.shader == null:
+				continue
+			seen_mats[mid] = true
+			var sp := sh_mat.shader.resource_path
+			if sp.ends_with("terrain_pbr.gdshader"):
+				sh_mat.set_shader_parameter("rain_wetness", wetness)
+			elif sp.ends_with("water.gdshader"):
+				sh_mat.set_shader_parameter("sun_direction", sun_dir)
+				sh_mat.set_shader_parameter("sun_color", sun_col)
 
 
 ## Called by QualityManager after any preset change (including mid-flight):
@@ -5394,6 +5443,8 @@ func _apply_weather() -> void:
 		_dust.visible = _dust.emitting
 	if not frontline_map.is_empty():
 		_tune_map_environment()
+	else:
+		_sync_terrain_and_water_shaders()
 	if _lightning_light != null and _weather == 0:
 		_sun_light_energy_default = _lightning_light.light_energy
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
@@ -9145,7 +9196,7 @@ func _setup_fpv_camera_for_preset() -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	_base_fpv_fov = 110.0
 	cam.fov = _base_fpv_fov
-	cam.near = clampf(float(p.get("fpv_cam_near", 0.05)), 0.05, 0.1)
+	cam.near = clampf(float(p.get("fpv_cam_near", 0.012)), 0.01, 0.05)
 	cam.far = 2500.0
 	cam.position = p.get("fpv_cam_pos", Vector3(0.0, 0.004, -0.053))
 	# Anti-clip reads this as the camera's home offset; keep it authoritative
@@ -9448,6 +9499,10 @@ func _attach_fpv_rig(reset_ammo: bool = true) -> void:
 	_heavy_bomber = bool(p.get("heavy_bomber", false))
 	if reset_ammo:
 		_payload_ammo_left = int(p.get("payload", 0))
+		if bool(p.get("has_drop", false)):
+			var cs_sync := get_node_or_null("CombatSystem")
+			if cs_sync != null and cs_sync.get("ammo") != null:
+				cs_sync.set("ammo", maxi(int(p.get("payload", 0)), 1))
 	_fpv_payload = _find_model_payload(_model_root)
 	if _fpv_payload != null:
 		_payload_rest = _fpv_payload.transform
@@ -10177,6 +10232,8 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 			(node as Node3D).visible = not is_fpv
 		return
 	if node is MeshInstance3D:
+		if node.name == "VolumetricMuzzleFlash":
+			return
 		var mi := node as MeshInstance3D
 		var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
 				and not Global.combat_training
@@ -10229,6 +10286,9 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 				or n.contains("prop_blur")
 		if is_cam_mesh or is_prop_mesh:
 			mi.visible = not is_fpv
+		elif not is_fpv:
+			# Restore any airframe parts hidden by UFDS quad FPV when switching to chase cam.
+			mi.visible = true
 	for child in node.get_children():
 		_configure_model_for_camera(child, is_fpv, only_payload)
 
@@ -11547,6 +11607,7 @@ func _process(delta: float) -> void:
 					false, "02")
 	_update_bomb_drop_camera()
 	_update_fpv_camera_fx(delta)
+	_update_fpv_prop_blur()
 	_update_training_ghost(delta)
 	# The OSD is shaped by the text server.  Refreshing formatted strings at
 	# 120 Hz burns CPU for readouts that only change once a second or on a hit;
@@ -12632,7 +12693,17 @@ func _refresh_model_visibility() -> void:
 		return
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var third_person := camera != null and camera.name != "FPVCamera"
-	if not third_person:
+	var quad_ufds := bool(p.get("fpv_quad_ufds", false))
+	if not third_person and quad_ufds:
+		var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
+				and not Global.combat_training
+		var hide_model := bool(p.get("fpv_hide_model", false))
+		_model_root.visible = _rig_visible and not hide_model
+		_apply_combat_fpv_camera(false, p)
+		_configure_quad_ufds_fpv(_model_root, p)
+		_apply_quad_ufds_weapon_framing(p, true)
+		_update_fpv_prop_blur()
+	elif not third_person:
 		# Combat airframes show the warhead at the bottom edge with the camera
 		# lifted just above the frame so the body no longer fills the centre.
 		var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
@@ -12656,13 +12727,14 @@ func _refresh_model_visibility() -> void:
 			_configure_fixed_wing_fpv(_model_root)
 		else:
 			_configure_model_for_camera(_model_root, true, combat_airframe)
+		_apply_quad_ufds_weapon_framing(p, true)
 	else:
 		_model_root.visible = true
 		_apply_combat_fpv_camera(false, p)
 		_configure_model_for_camera(_model_root, false, false)
-	# Propellers that live outside DroneModel (the legacy flight-model blades)
-	# must follow the same rule; otherwise their black tips poke into the lower
-	# corners of the FPV frame.
+		_apply_quad_ufds_weapon_framing(p, false)
+		DronePropellerSystemScript.update_fpv_prop_blur(_model_root, [], false)
+	# Legacy Drone1.tscn propellers outside DroneModel follow the same rule.
 	var drone_node := get_node_or_null("Drone")
 	var preset_now := DroneCatalog.preset(Global.drone_preset)
 	var show_props := third_person or (bool(preset_now.get("fpv_show_airframe", false)) \
@@ -12673,15 +12745,127 @@ func _refresh_model_visibility() -> void:
 				prop.call("set_visibility", show_props)
 			elif prop is VisualInstance3D:
 				(prop as VisualInstance3D).visible = show_props
-	if not is_inside_tree():
-		return
-	for pivot in get_tree().get_nodes_in_group("drone_prop_pivot"):
-		if pivot is Node3D:
-			(pivot as Node3D).visible = show_props
-	# 3" cinewhoop: у FPV ховаємо центральний корпус — лишаємо дути,
-	# передні мотори й пофарбовані лопаті (корпус закривав би кадр).
-	if not third_person and bool(preset_now.get("fpv_hide_chassis", false)):
+	if is_inside_tree() and (third_person or not quad_ufds):
+		for pivot in get_tree().get_nodes_in_group("drone_prop_pivot"):
+			if pivot is Node3D and _model_root.is_ancestor_of(pivot):
+				(pivot as Node3D).visible = show_props
+	# 3" cinewhoop fallback only when not using quad UFDS framing
+	if not third_person and not quad_ufds and bool(preset_now.get("fpv_hide_chassis", false)):
 		_uman_hide_chassis()
+
+
+func _local_pos_in(node: Node3D, ancestor: Node3D) -> Vector3:
+	if node == null or ancestor == null:
+		return Vector3.ZERO
+	var pos := Vector3.ZERO
+	var cur: Node = node
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			pos = (cur as Node3D).transform * pos
+		cur = cur.get_parent()
+	return pos
+
+
+func _configure_quad_ufds_fpv(model: Node3D, _p: Dictionary) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	var drone_node := get_node_or_null("Drone") as Node3D
+	var ref_space := drone_node if drone_node != null else model
+	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
+			and not Global.combat_training
+	var show_warhead := (not is_freestyle) and (not _has_mounted_weapon()) and _has_hanging_warhead()
+
+	var front_pivots: Array[Node3D] = []
+	var pivots = model.get_meta("prop_pivots", null)
+	if pivots is Array:
+		for raw_pv in pivots:
+			var pv := raw_pv as Node3D
+			if pv == null or not is_instance_valid(pv):
+				continue
+			var lpos := _local_pos_in(pv, ref_space)
+			var is_front := lpos.z < -0.005
+			pv.visible = is_front
+			if is_front:
+				front_pivots.append(pv)
+
+	for mi in _uman_all_meshes(model):
+		var m := mi as MeshInstance3D
+		if m == null:
+			continue
+		if m.name == "FpvPropBlurDisk" or m.name == "VolumetricMuzzleFlash":
+			continue
+		if _is_mounted_weapon_node(m):
+			m.visible = true
+			continue
+		var under_front := false
+		for fpv_p in front_pivots:
+			if fpv_p == m or fpv_p.is_ancestor_of(m):
+				under_front = true
+				break
+		if under_front:
+			m.visible = true
+			continue
+		var lname := String(m.name).to_lower()
+		var is_wh := _is_warhead_mesh_name(lname) \
+				or (_fpv_payload != null and _is_under(m, _fpv_payload))
+		if is_wh:
+			m.visible = show_warhead
+			continue
+		if lname.contains("_duct"):
+			m.visible = true
+			continue
+		if lname.contains("duct") and _local_pos_in(m, ref_space).z < -0.005:
+			m.visible = true
+			continue
+		m.visible = false
+
+
+func _apply_quad_ufds_weapon_framing(p: Dictionary, is_fpv: bool) -> void:
+	if _model_root == null or not is_instance_valid(_model_root):
+		return
+	var weapon_vis := _model_root.get_node_or_null("MountedWeaponVisual") as Node3D
+	if weapon_vis == null or not is_instance_valid(weapon_vis):
+		return
+	var weapon_id := ""
+	if _weapon_controller != null and is_instance_valid(_weapon_controller) \
+			and _weapon_controller.has_method("get_weapon_id"):
+		weapon_id = str(_weapon_controller.call("get_weapon_id"))
+	elif weapon_vis.has_meta("weapon_id"):
+		weapon_id = str(weapon_vis.get_meta("weapon_id"))
+	if weapon_id.is_empty() or weapon_id == "none":
+		return
+	var cam := get_node_or_null("Drone/FPVCamera") as Camera3D
+	var cam_pos: Vector3 = p.get("fpv_cam_pos", Vector3.ZERO)
+	if cam != null and cam.has_meta("base_pos"):
+		cam_pos = cam.get_meta("base_pos") as Vector3
+	var cam_pitch: float = float(p.get("fpv_cam_pitch", 16.0))
+	var combat_aim := Global != null and Global.play_mode == Global.PlayMode.COMBAT
+	var use_fpv := is_fpv and bool(p.get("fpv_quad_ufds", false))
+	DroneCatalog.apply_fpv_weapon_framing(weapon_vis, _model_root, weapon_id,
+			cam_pos, cam_pitch, use_fpv, combat_aim)
+	if _weapon_controller != null and is_instance_valid(_weapon_controller) \
+			and _weapon_controller.has_method("refresh_weapon_rest_transform"):
+		_weapon_controller.call("refresh_weapon_rest_transform")
+
+
+func _update_fpv_prop_blur() -> void:
+	if _model_root == null or not is_instance_valid(_model_root):
+		return
+	var is_fpv := camera == null or camera.name == "FPVCamera"
+	if not is_fpv:
+		DronePropellerSystemScript.update_fpv_prop_blur(_model_root, [], false)
+		return
+	var p := DroneCatalog.preset(Global.drone_preset)
+	if not bool(p.get("fpv_quad_ufds", false)):
+		DronePropellerSystemScript.update_fpv_prop_blur(_model_root, [], false)
+		return
+	var d := _get_perf_drone()
+	var rpms: Array = []
+	if d != null:
+		var raw_rpms = d.get("_rpms")
+		if raw_rpms is Array:
+			rpms = raw_rpms
+	DronePropellerSystemScript.update_fpv_prop_blur(_model_root, rpms, true)
 
 
 ## Для 3" cinewhoop лишаємо в FPV тільки передні дути/мотори/гвинти.
@@ -12744,6 +12928,8 @@ func _configure_fixed_wing_fpv(node: Node) -> void:
 	var hide_props := bool(DroneCatalog.preset(Global.drone_preset).get("fpv_hide_props", false))
 	var hide_warhead := is_freestyle or _has_mounted_weapon() or not _has_hanging_warhead()
 	if node is MeshInstance3D:
+		if node.name == "VolumetricMuzzleFlash":
+			return
 		if _is_mounted_weapon_node(node):
 			(node as MeshInstance3D).visible = true
 			return
