@@ -353,6 +353,7 @@ var _crash_cam_target_pos := Vector3.ZERO
 var _crash_smoke_trail: Node3D = null
 var _crash_handled_sortie := false
 static var _session_prewarmed_keys: Dictionary = {}
+static var _session_combat_fx_warmed := false
 
 
 func _is_en() -> bool:
@@ -4705,8 +4706,9 @@ func _on_ring_entered(body: Node3D, ring: Area3D) -> void:
 	_ring_clean_streak += 1
 	_score += 50 + mini(_ring_clean_streak, 10) * 10
 	_spawn_ring_pass_effect(passed_xf)
-	if Audio != null and Audio.has_method("play_radio_confirm_beep"):
-		Audio.call("play_radio_confirm_beep", -9.0)
+	if Audio != null and Audio.has_method("play_gate_pass"):
+		Audio.call("play_gate_pass", 3.5,
+				clampf(1.0 + float(mini(_ring_clean_streak - 1, 8)) * 0.025, 1.0, 1.20))
 	Haptics.trigger_ui_tap()
 	_sync_active_training_ring(true)
 	_set_flash("%s %d/%d · %.1fs · ×%d" % [
@@ -9728,22 +9730,19 @@ func _dismiss_global_loading_overlay() -> void:
 	await tree.process_frame
 	if not is_inside_tree() or not is_instance_valid(self):
 		return
-	await tree.process_frame
-	if not is_inside_tree() or not is_instance_valid(self):
-		return
 	if is_instance_valid(overlay):
 		overlay.queue_free()
 	Audio.finish_map_load(0.35)
 
 
-## Compact 6-frame shader & audio warm-up behind the loading card, cached
+## Compact 3-frame shader & audio warm-up behind the loading card, cached
 ## per map/quality/weather key for the session so retries & mode switches load near-instantly.
 func _prewarm_scene_rendering() -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
 	var weather_id := int(GameSettings.hud_config.get("weather", 0)) if GameSettings != null else 0
-	var cache_key := "%s|%d|%d" % [frontline_map, QualityManagerScript.get_active_level(), weather_id]
+	var cache_key := "%s|%d|%d" % [_prewarm_map_id(), QualityManagerScript.get_active_level(), weather_id]
 	if _session_prewarmed_keys.has(cache_key) and not OS.has_environment("DRONE_PREWARM_TEST"):
 		return
 	var warm_text := "КОМПІЛЯЦІЯ ШЕЙДЕРІВ…" if not MenuUI.is_english() else "WARMING SHADERS…"
@@ -9752,36 +9751,43 @@ func _prewarm_scene_rendering() -> void:
 	if drone == null or not is_instance_valid(drone):
 		return
 	var sfx_script = load("res://combat/sfx.gd")
+	var need_combat_warm := Global.play_mode == Global.PlayMode.COMBAT \
+			or Global.combat_training or OS.has_environment("DRONE_PREWARM_TEST")
 	if sfx_script != null:
-		sfx_script.prewarm()
+		if need_combat_warm and not _session_combat_fx_warmed:
+			sfx_script.prewarm()
+		else:
+			sfx_script.race_stream("gate")
 	var vp := get_viewport()
 	var prev: Camera3D = vp.get_camera_3d() if vp != null else null
 	var cam := Camera3D.new()
 	cam.name = "PrewarmCamera"
-	cam.fov = 105.0
+	cam.fov = 120.0
 	cam.near = 0.1
 	cam.far = 3200.0
 	add_child(cam)
 	cam.current = true
 	var eye := drone.global_position + Vector3(0.0, 18.0, 0.0)
 	var worst_ms := 0.0
-	var fx_script = load("res://combat/explosion.gd")
 	var warm_explosion: Node = null
-	if fx_script != null:
-		var blast_at: Vector3 = drone.global_position + Vector3(0.0, 0.0, -45.0)
-		blast_at.y = (_terrain_height_at(blast_at.x, blast_at.z) if not frontline_map.is_empty() else _ground_y) + 0.4
-		warm_explosion = fx_script.spawn(self, blast_at, 3.0, 0.0, true)
-		fx_script.smoke_column(self, blast_at + Vector3.UP * 2.0, 1.0)
-		fx_script.prewarm(self)
-		DestructionFx.prewarm(self, blast_at)
-		HitFx.prewarm(self)
-		AATracer.prewarm(self, 16)
-		ReconKillCamScript.prewarm()
-	for i in range(6):
-		var yaw := TAU * float(i) / 6.0
+	if need_combat_warm and not _session_combat_fx_warmed:
+		_session_combat_fx_warmed = true
+		var fx_script = load("res://combat/explosion.gd")
+		if fx_script != null:
+			var blast_at: Vector3 = drone.global_position + Vector3(0.0, 0.0, -45.0)
+			blast_at.y = (_terrain_height_at(blast_at.x, blast_at.z) if not frontline_map.is_empty() else _ground_y) + 0.4
+			warm_explosion = fx_script.spawn(self, blast_at, 3.0, 0.0, true)
+			fx_script.smoke_column(self, blast_at + Vector3.UP * 2.0, 1.0)
+			fx_script.prewarm(self)
+			DestructionFx.prewarm(self, blast_at)
+			HitFx.prewarm(self)
+			AATracer.prewarm(self, 16)
+			ReconKillCamScript.prewarm()
+	for i in range(3):
+		var yaw := TAU * float(i) / 3.0
 		cam.global_position = eye
 		cam.look_at(eye + Vector3(sin(yaw) * 320.0, -58.0, cos(yaw) * 320.0), Vector3.UP)
-		LoadingScreen.set_progress(tree, 76.0 + float(i + 1) * 3.0, warm_text)
+		LoadingScreen.set_progress(tree, 76.0 + float(i + 1) * 6.0, warm_text)
 		var t0 := Time.get_ticks_usec()
 		await tree.process_frame
 		if not is_inside_tree() or not is_instance_valid(self) \

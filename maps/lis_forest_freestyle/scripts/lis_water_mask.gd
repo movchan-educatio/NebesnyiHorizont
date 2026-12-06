@@ -32,12 +32,36 @@ var dry_list_west: Array[Vector3] = []
 var dry_list_east: Array[Vector3] = []
 var ready_ok: bool = false
 
+var _ray_query: PhysicsRayQueryParameters3D = null
+var _overlap_shape: SphereShape3D = null
+var _overlap_query: PhysicsShapeQueryParameters3D = null
+
 static var _cache_ready: bool = false
 static var _cached_grid_n: int = 0
 static var _cached_heights: PackedFloat32Array = PackedFloat32Array()
 static var _cached_normals: PackedVector3Array = PackedVector3Array()
 static var _cached_dry_west: Array[Vector3] = []
 static var _cached_dry_east: Array[Vector3] = []
+
+const CACHE_DIR := "user://terrain_cache"
+
+
+static func clear_static_caches() -> void:
+	_cache_ready = false
+	_cached_grid_n = 0
+	_cached_heights = PackedFloat32Array()
+	_cached_normals = PackedVector3Array()
+	_cached_dry_west.clear()
+	_cached_dry_east.clear()
+
+
+static func _mask_cache_path() -> String:
+	var m1 := FileAccess.get_modified_time("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd")
+	var m2 := FileAccess.get_modified_time("res://maps/lis_forest_freestyle/lis_freestyle_map.tscn")
+	var stamp := "%d_%d" % [m1, m2]
+	if m1 == 0 and m2 == 0:
+		stamp = str(ProjectSettings.get_setting("application/config/version", "0")).validate_filename()
+	return "%s/lis_water_mask_v1_%s.bin" % [CACHE_DIR, stamp]
 
 
 static func river_center_x(gz: float) -> float:
@@ -85,8 +109,33 @@ func build(level: Node3D, map_instance: Node3D) -> void:
 		return
 	_terrain_root = map_instance.get_node_or_null("Terrain") if map_instance != null else null
 	_collect_exclusions(level, map_instance)
+	_ray_query = PhysicsRayQueryParameters3D.new()
+	_ray_query.collision_mask = 1
+	_ray_query.exclude = _non_terrain_rids
+	_overlap_shape = SphereShape3D.new()
+	_overlap_query = PhysicsShapeQueryParameters3D.new()
+	_overlap_query.shape = _overlap_shape
+	_overlap_query.collision_mask = 1
+	_overlap_query.collide_with_areas = false
+	_overlap_query.exclude = _terrain_only_exclude
 
-	if _cache_ready and _cached_heights.size() > 0:
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var cache_path := _mask_cache_path() if use_cache else ""
+	if use_cache and not _cache_ready and FileAccess.file_exists(cache_path):
+		var f := FileAccess.open(cache_path, FileAccess.READ)
+		if f != null:
+			var loaded: Variant = f.get_var(false)
+			f.close()
+			if loaded is Dictionary and loaded.has("heights") and loaded.has("normals"):
+				_cached_grid_n = int(loaded.get("grid_n", 0))
+				_cached_heights = loaded.get("heights", PackedFloat32Array())
+				_cached_normals = loaded.get("normals", PackedVector3Array())
+				_cached_dry_west = loaded.get("dry_west", [] as Array[Vector3])
+				_cached_dry_east = loaded.get("dry_east", [] as Array[Vector3])
+				if _cached_grid_n > 1 and _cached_heights.size() == _cached_grid_n * _cached_grid_n:
+					_cache_ready = true
+
+	if use_cache and _cache_ready and _cached_heights.size() > 0:
 		_grid_n = _cached_grid_n
 		_heights = _cached_heights
 		_normals = _cached_normals
@@ -104,17 +153,23 @@ func build(level: Node3D, map_instance: Node3D) -> void:
 
 	var h_min := 1e9
 	var h_max := -1e9
-	for gz_i in range(_grid_n):
-		var gz := -GRID_HALF + float(gz_i) * GRID_STEP
-		for gx_i in range(_grid_n):
-			var gx := -GRID_HALF + float(gx_i) * GRID_STEP
-			var idx := gz_i * _grid_n + gx_i
-			var res := _ray_terrain_raw(gx, gz)
-			var ry := float(res["y"])
+	var mesh_sampled := _fill_from_terrain_mesh()
+	if not mesh_sampled:
+		for gz_i in range(_grid_n):
+			var gz := -GRID_HALF + float(gz_i) * GRID_STEP
+			for gx_i in range(_grid_n):
+				var gx := -GRID_HALF + float(gx_i) * GRID_STEP
+				var idx := gz_i * _grid_n + gx_i
+				var res := _ray_terrain_raw(gx, gz)
+				var ry := float(res["y"])
+				h_min = minf(h_min, ry)
+				h_max = maxf(h_max, ry)
+				_heights[idx] = ry
+				_normals[idx] = res["normal"] as Vector3
+	else:
+		for ry in _heights:
 			h_min = minf(h_min, ry)
 			h_max = maxf(h_max, ry)
-			_heights[idx] = ry
-			_normals[idx] = res["normal"] as Vector3
 
 	ready_ok = true
 	# Precompute verified obstacle-free dry fallback spots on both banks.
@@ -134,9 +189,95 @@ func build(level: Node3D, map_instance: Node3D) -> void:
 	_cached_dry_west = dry_list_west.duplicate()
 	_cached_dry_east = dry_list_east.duplicate()
 	_cache_ready = true
+	if use_cache:
+		DirAccess.make_dir_recursive_absolute(CACHE_DIR)
+		var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+		if wf != null:
+			wf.store_var({
+				"grid_n": _cached_grid_n,
+				"heights": _cached_heights,
+				"normals": _cached_normals,
+				"dry_west": _cached_dry_west,
+				"dry_east": _cached_dry_east,
+			})
+			wf.close()
+		else:
+			push_warning("[LIS-WATER] failed to write cache: " + cache_path)
 	print("[LIS-WATER] mask ready: grid=%dx%d y=[%.1f..%.1f] dry_west=%d dry_east=%d" % [
 		_grid_n, _grid_n, h_min, h_max, dry_list_west.size(), dry_list_east.size()
 	])
+
+
+func _fill_from_terrain_mesh() -> bool:
+	if _terrain_root == null:
+		return false
+	var tp := _terrain_root.find_child("terrain_playable", true, false) as MeshInstance3D
+	if tp == null or tp.mesh == null or tp.mesh.get_surface_count() == 0:
+		return false
+	var arr := tp.mesh.surface_get_arrays(0)
+	if arr.is_empty():
+		return false
+	var verts := arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	if verts.is_empty():
+		return false
+	var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr.size() > Mesh.ARRAY_NORMAL and arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+	const T_N := 201
+	const T_HALF := 300.0
+	const T_STEP := 3.0
+	var th := PackedFloat32Array()
+	th.resize(T_N * T_N)
+	th.fill(-9999.0)
+	var tn := PackedVector3Array()
+	tn.resize(T_N * T_N)
+	tn.fill(Vector3.UP)
+	var xf := tp.global_transform
+	var n_basis := xf.basis.orthonormalized()
+	var filled := 0
+	for vi in range(verts.size()):
+		var wp := xf * verts[vi]
+		var ix := roundi((wp.x + T_HALF) / T_STEP)
+		var iz := roundi((wp.z + T_HALF) / T_STEP)
+		if ix >= 0 and ix < T_N and iz >= 0 and iz < T_N:
+			var c := iz * T_N + ix
+			if th[c] <= -9000.0 or wp.y > th[c]:
+				if th[c] <= -9000.0:
+					filled += 1
+				th[c] = wp.y
+				if vi < norms.size():
+					var wn := (n_basis * norms[vi]).normalized()
+					if wn.length_squared() > 0.01:
+						tn[c] = wn
+	if filled < 100:
+		return false
+	for gz_i in range(_grid_n):
+		var gz := -GRID_HALF + float(gz_i) * GRID_STEP
+		var fz := clampf((gz + T_HALF) / T_STEP, 0.0, float(T_N - 1))
+		var iz0 := mini(int(floor(fz)), T_N - 2)
+		var tz := fz - float(iz0)
+		for gx_i in range(_grid_n):
+			var gx := -GRID_HALF + float(gx_i) * GRID_STEP
+			var fx := clampf((gx + T_HALF) / T_STEP, 0.0, float(T_N - 1))
+			var ix0 := mini(int(floor(fx)), T_N - 2)
+			var tx := fx - float(ix0)
+			var i00 := iz0 * T_N + ix0
+			var i10 := i00 + 1
+			var i01 := i00 + T_N
+			var i11 := i01 + 1
+			var h00 := th[i00]; var h10 := th[i10]; var h01 := th[i01]; var h11 := th[i11]
+			var idx := gz_i * _grid_n + gx_i
+			if h00 <= -9000.0 or h10 <= -9000.0 or h01 <= -9000.0 or h11 <= -9000.0:
+				var res := _ray_terrain_raw(gx, gz)
+				_heights[idx] = float(res["y"])
+				_normals[idx] = res["normal"] as Vector3
+			else:
+				var h0 := lerpf(h00, h10, tx)
+				var h1 := lerpf(h01, h11, tx)
+				_heights[idx] = lerpf(h0, h1, tz)
+				var n0 := tn[i00].lerp(tn[i10], tx)
+				var n1 := tn[i01].lerp(tn[i11], tx)
+				var nn := n0.lerp(n1, tz)
+				_normals[idx] = nn.normalized() if nn.length_squared() > 0.01 else Vector3.UP
+	return true
 
 
 func _collect_exclusions(level: Node, map_instance: Node3D) -> void:
@@ -162,11 +303,13 @@ func _collect_exclusions(level: Node, map_instance: Node3D) -> void:
 func _ray_terrain_raw(x: float, gz: float) -> Dictionary:
 	if _space == null:
 		return {"y": 8.0, "normal": Vector3.UP}
-	var query := PhysicsRayQueryParameters3D.create(
-		Vector3(x, 220.0, gz), Vector3(x, -120.0, gz))
-	query.collision_mask = 1
-	query.exclude = _non_terrain_rids
-	var hit := _space.intersect_ray(query)
+	if _ray_query == null:
+		_ray_query = PhysicsRayQueryParameters3D.new()
+		_ray_query.collision_mask = 1
+		_ray_query.exclude = _non_terrain_rids
+	_ray_query.from = Vector3(x, 220.0, gz)
+	_ray_query.to = Vector3(x, -120.0, gz)
+	var hit := _space.intersect_ray(_ray_query)
 	if hit.is_empty():
 		return {"y": 8.0, "normal": Vector3.UP}
 	var pos: Vector3 = hit["position"]
@@ -199,15 +342,17 @@ func sample_terrain(x: float, gz: float) -> Dictionary:
 func _overlaps_structure(x: float, y: float, gz: float, radius: float) -> bool:
 	if _space == null:
 		return false
-	var sphere := SphereShape3D.new()
-	sphere.radius = radius
-	var q := PhysicsShapeQueryParameters3D.new()
-	q.shape = sphere
-	q.collision_mask = 1
-	q.collide_with_areas = false
-	q.exclude = _terrain_only_exclude
-	q.transform = Transform3D(Basis.IDENTITY, Vector3(x, y + radius + 0.35, gz))
-	return not _space.intersect_shape(q, 1).is_empty()
+	if _overlap_shape == null:
+		_overlap_shape = SphereShape3D.new()
+	if _overlap_query == null:
+		_overlap_query = PhysicsShapeQueryParameters3D.new()
+		_overlap_query.shape = _overlap_shape
+		_overlap_query.collision_mask = 1
+		_overlap_query.collide_with_areas = false
+		_overlap_query.exclude = _terrain_only_exclude
+	_overlap_shape.radius = radius
+	_overlap_query.transform = Transform3D(Basis.IDENTITY, Vector3(x, y + radius + 0.35, gz))
+	return not _space.intersect_shape(_overlap_query, 1).is_empty()
 
 
 func is_spot_valid(x: float, gz: float, for_vehicle: bool = false, check_structures: bool = true) -> bool:

@@ -61,6 +61,19 @@ const GATES_DATA := [
 
 static var _cached_ring_mesh: ArrayMesh = null
 static var _ring_outer_radius: float = 1.0
+static var _terr_grid_y: PackedFloat32Array = PackedFloat32Array()
+static var _terr_grid_source_id: int = 0
+
+const _TERR_GRID_N := 201
+const _TERR_HALF := 300.0
+const _TERR_STEP := 3.0
+
+
+static func clear_static_caches() -> void:
+	_cached_ring_mesh = null
+	_ring_outer_radius = 1.0
+	_terr_grid_y = PackedFloat32Array()
+	_terr_grid_source_id = 0
 
 
 static func get_ring_mesh(map_root: Node = null) -> ArrayMesh:
@@ -197,6 +210,7 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 				"pos": m.global_position,
 				"xz": Vector2(m.global_position.x, m.global_position.z),
 				"r_clear": maxf(clear_radius, r + 3.8),
+				"r_clear_sq": maxf(clear_radius, r + 3.8) * maxf(clear_radius, r + 3.8),
 				"r_gate": r,
 			})
 	if gate_list.is_empty():
@@ -225,7 +239,7 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 			for g in gate_list:
 				var gpos: Vector3 = g["pos"]
 				var gr: float = float(g["r_gate"])
-				if wxz.distance_to(g["xz"] as Vector2) < float(g["r_clear"]):
+				if wxz.distance_squared_to(g["xz"] as Vector2) < float(g["r_clear_sq"]):
 					# Clear ground props near gate and conifers whose trunk/crown overlaps gate elevation
 					if gpos.y - gr - 3.5 <= wpos.y + tree_h and wpos.y <= gpos.y + gr + 2.5:
 						mm.set_instance_transform(idx, zero_xf)
@@ -241,27 +255,50 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 	return cleared
 
 
-static func _sample_terrain_mesh_y(map_root: Node3D, x: float, z: float) -> float:
+static func _ensure_terrain_grid(map_root: Node3D) -> void:
+	if map_root == null:
+		return
 	var tp := map_root.find_child("terrain_playable", true, false) as MeshInstance3D
 	if tp == null or tp.mesh == null or tp.mesh.get_surface_count() == 0:
-		return 8.0
+		return
+	var tp_id := tp.get_instance_id()
+	if not _terr_grid_y.is_empty() and _terr_grid_source_id == tp_id:
+		return
 	var arr := tp.mesh.surface_get_arrays(0)
 	if arr.is_empty():
-		return 8.0
+		return
 	var verts := arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
 	if verts.is_empty():
-		return 8.0
+		return
+	_terr_grid_y.resize(_TERR_GRID_N * _TERR_GRID_N)
+	_terr_grid_y.fill(-999.0)
 	var xf := tp.global_transform
-	var best_d2 := 1e12
-	var best_y := 8.0
-	var target := Vector2(x, z)
-	# terrain_playable has ~40k vertices in a 201x201 grid; stride 1 gives exact height quickly
-	for vi in range(0, verts.size(), 1):
-		var v := xf * verts[vi]
-		var d2 := (v.x - target.x) * (v.x - target.x) + (v.z - target.y) * (v.z - target.y)
-		if d2 < best_d2:
-			best_d2 = d2
-			best_y = v.y
-			if d2 < 2.5:
-				break
-	return best_y
+	for v in verts:
+		var wp := xf * v
+		var ix := roundi((wp.x + _TERR_HALF) / _TERR_STEP)
+		var iz := roundi((wp.z + _TERR_HALF) / _TERR_STEP)
+		if ix >= 0 and ix < _TERR_GRID_N and iz >= 0 and iz < _TERR_GRID_N:
+			var cell := iz * _TERR_GRID_N + ix
+			if wp.y > _terr_grid_y[cell]:
+				_terr_grid_y[cell] = wp.y
+	_terr_grid_source_id = tp_id
+
+
+static func _sample_terrain_mesh_y(map_root: Node3D, x: float, z: float) -> float:
+	_ensure_terrain_grid(map_root)
+	if _terr_grid_y.is_empty() or absf(x) > _TERR_HALF or absf(z) > _TERR_HALF:
+		return 8.0
+	var fx := (x + _TERR_HALF) / _TERR_STEP
+	var fz := (z + _TERR_HALF) / _TERR_STEP
+	var ix0 := clampi(int(floor(fx)), 0, _TERR_GRID_N - 2)
+	var iz0 := clampi(int(floor(fz)), 0, _TERR_GRID_N - 2)
+	var tx := clampf(fx - float(ix0), 0.0, 1.0)
+	var tz := clampf(fz - float(iz0), 0.0, 1.0)
+	var idx := iz0 * _TERR_GRID_N + ix0
+	var h00 := _terr_grid_y[idx]
+	var h10 := _terr_grid_y[idx + 1]
+	var h01 := _terr_grid_y[idx + _TERR_GRID_N]
+	var h11 := _terr_grid_y[idx + _TERR_GRID_N + 1]
+	if h00 < -900.0 or h10 < -900.0 or h01 < -900.0 or h11 < -900.0:
+		return 8.0
+	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)

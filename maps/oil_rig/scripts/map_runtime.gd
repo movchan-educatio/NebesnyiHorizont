@@ -107,10 +107,13 @@ func _harden_collider_tree(node: Node) -> void:
 		var body := node as StaticBody3D
 		body.collision_layer = 1
 		body.collision_mask = 1
-		for cs_node in body.find_children("*", "CollisionShape3D", true, false):
-			var shape: Shape3D = (cs_node as CollisionShape3D).shape
-			if shape is ConcavePolygonShape3D:
-				(shape as ConcavePolygonShape3D).backface_collision = true
+		for cs_node in body.get_children():
+			if cs_node is CollisionShape3D:
+				var shape: Shape3D = (cs_node as CollisionShape3D).shape
+				if shape is ConcavePolygonShape3D:
+					var tri := shape as ConcavePolygonShape3D
+					if not tri.backface_collision:
+						tri.backface_collision = true
 	for child in node.get_children():
 		_harden_collider_tree(child)
 

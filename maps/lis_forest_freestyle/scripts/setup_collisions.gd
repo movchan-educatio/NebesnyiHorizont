@@ -12,6 +12,61 @@ var _built: bool = false
 ## Existing authored textures, shared by every structure (GLB materials are
 ## global resources).  Loaded once; no new textures or extra draw calls.
 static var _struct_textures := {}
+static var _shape_cache := {}
+static var _trunk_cyl_cache := {}
+static var _convex_disk_cache: Dictionary = {}
+static var _convex_cache_loaded := false
+static var _convex_cache_dirty := false
+static var _convex_cache_path := ""
+
+
+static func clear_static_caches() -> void:
+	_struct_textures.clear()
+	_shape_cache.clear()
+	_trunk_cyl_cache.clear()
+	_convex_disk_cache.clear()
+	_convex_cache_loaded = false
+	_convex_cache_dirty = false
+	_convex_cache_path = ""
+
+
+static func _load_convex_disk_cache() -> void:
+	if _convex_cache_loaded:
+		return
+	_convex_cache_loaded = true
+	_convex_cache_dirty = false
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		return
+	_convex_cache_path = "user://terrain_cache/lis_convex_v1_%d_%d.bin" % [
+		FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/structures.glb"),
+		FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/freestyle_protos.glb"),
+	]
+	if FileAccess.file_exists(_convex_cache_path):
+		var f := FileAccess.open(_convex_cache_path, FileAccess.READ)
+		if f != null:
+			var loaded: Variant = f.get_var(false)
+			f.close()
+			if loaded is Dictionary:
+				_convex_disk_cache = loaded
+
+
+static func _flush_convex_disk_cache() -> void:
+	if not _convex_cache_dirty or _convex_cache_path.is_empty():
+		return
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		_convex_cache_dirty = false
+		return
+	DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+	var f := FileAccess.open(_convex_cache_path, FileAccess.WRITE)
+	if f != null:
+		f.store_var(_convex_disk_cache)
+		f.close()
+	_convex_cache_dirty = false
+
+
+static func _mesh_cache_key(mesh: Mesh, use_trimesh: bool) -> String:
+	var base := mesh.resource_path if not mesh.resource_path.is_empty() else str(mesh.get_instance_id())
+	return base + "|" + ("tri" if use_trimesh else "cvx")
 
 
 static func _stex(path: String) -> Texture2D:
@@ -26,6 +81,7 @@ func _build() -> void:
 	if _built:
 		return
 	_built = true
+	_load_convex_disk_cache()
 	var gates_node := LisRingsScript.build_markers(self)
 	var scatter_node := get_node_or_null("ScatterMultiMesh") as Node3D
 	LisRingsScript.clear_scatter_near_gates(scatter_node, gates_node, 8.5)
@@ -41,6 +97,7 @@ func _build() -> void:
 	_add_scatter_trunk_colliders()
 	_enable_trimesh_backfaces(self)
 	_harden_solid_bodies(self)
+	_flush_convex_disk_cache()
 	print("[LIS] collisions: %d prebuilt (-colonly) + %d runtime, foliage alpha-scissor" % [existing, bodies_created])
 
 
@@ -84,7 +141,12 @@ func _batch_bank_rocks() -> void:
 	# Bank rocks are batched into one MultiMesh, so their visuals lose their
 	# per-node bodies.  Build one shared convex shape and keep a solid flight
 	# collider for every rock before the source nodes are freed.
-	var rock_shape := sample_mesh.create_convex_shape(true, false)
+	var rock_key := _mesh_cache_key(sample_mesh, false)
+	var rock_shape: Shape3D = _shape_cache.get(rock_key, null) as Shape3D
+	if rock_shape == null:
+		rock_shape = sample_mesh.create_convex_shape(true, false)
+		if rock_shape != null:
+			_shape_cache[rock_key] = rock_shape
 	var rock_body: StaticBody3D = null
 	if rock_shape != null:
 		rock_body = StaticBody3D.new()
@@ -330,7 +392,9 @@ func _enable_trimesh_backfaces(node: Node) -> void:
 	if node is CollisionShape3D:
 		var cs := node as CollisionShape3D
 		if cs.shape is ConcavePolygonShape3D:
-			(cs.shape as ConcavePolygonShape3D).backface_collision = false
+			var tri := cs.shape as ConcavePolygonShape3D
+			if tri.backface_collision:
+				tri.backface_collision = false
 	for c in node.get_children():
 		_enable_trimesh_backfaces(c)
 
@@ -370,24 +434,48 @@ func _walk(node: Node) -> void:
 		_walk(child)
 
 func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = false) -> void:
-	var faces: PackedVector3Array = src.mesh.get_faces()
-	if faces.is_empty():
+	if src == null or src.mesh == null:
 		return
+	var key := _mesh_cache_key(src.mesh, use_trimesh)
+	var shape: Shape3D = _shape_cache.get(key, null) as Shape3D
+	if shape == null:
+		if use_trimesh:
+			if src.mesh.get_surface_count() == 1:
+				var tri := src.mesh.create_trimesh_shape() as ConcavePolygonShape3D
+				if tri == null:
+					return
+				if tri.backface_collision:
+					tri.backface_collision = false
+				shape = tri
+			else:
+				var faces: PackedVector3Array = src.mesh.get_faces()
+				if faces.is_empty():
+					return
+				var tri := ConcavePolygonShape3D.new()
+				tri.backface_collision = false
+				tri.set_faces(faces)
+				shape = tri
+		else:
+			var cached_pts: Variant = _convex_disk_cache.get(key, null)
+			if cached_pts is PackedVector3Array and not (cached_pts as PackedVector3Array).is_empty():
+				var cvx := ConvexPolygonShape3D.new()
+				cvx.set_points(cached_pts as PackedVector3Array)
+				shape = cvx
+			else:
+				shape = src.mesh.create_convex_shape(true, false)
+				if shape is ConvexPolygonShape3D:
+					var pts := (shape as ConvexPolygonShape3D).get_points()
+					if not pts.is_empty():
+						_convex_disk_cache[key] = pts
+						_convex_cache_dirty = true
+		if shape == null:
+			return
+		_shape_cache[key] = shape
 	var body := StaticBody3D.new()
 	body.name = src.name.replace("-", "_") + "_body"
 	body.collision_layer = 1
 	body.collision_mask = 1
 	var cs := CollisionShape3D.new()
-	var shape: Shape3D
-	if use_trimesh:
-		var tri := ConcavePolygonShape3D.new()
-		tri.set_faces(faces)
-		tri.backface_collision = false
-		shape = tri
-	else:
-		shape = src.mesh.create_convex_shape(true, false)
-	if shape == null:
-		return
 	cs.shape = shape
 	body.add_child(cs)
 	body.transform = src.transform
@@ -439,12 +527,20 @@ func _add_scatter_trunk_colliders() -> void:
 			var s := xf.basis.get_scale().y
 			var h := clampf(aabb.size.y * s, 1.2, 18.0)
 			var radius := clampf(maxf(aabb.size.x, aabb.size.z) * 0.5 * s * 0.72, 0.12, 1.1)
-			var cyl := CylinderShape3D.new()
-			cyl.radius = radius
-			cyl.height = h
+			var rq := roundi(radius * 20.0)
+			var hq := roundi(h * 2.0)
+			var q_radius := float(rq) / 20.0
+			var q_h := float(hq) / 2.0
+			var cyl_key := "%d|%d" % [rq, hq]
+			var cyl: CylinderShape3D = _trunk_cyl_cache.get(cyl_key, null) as CylinderShape3D
+			if cyl == null:
+				cyl = CylinderShape3D.new()
+				cyl.radius = q_radius
+				cyl.height = q_h
+				_trunk_cyl_cache[cyl_key] = cyl
 			var cs := CollisionShape3D.new()
 			cs.shape = cyl
-			cs.position = Vector3(xf.origin.x, xf.origin.y + h * 0.5, xf.origin.z)
+			cs.position = Vector3(xf.origin.x, xf.origin.y + q_h * 0.5, xf.origin.z)
 			body.add_child(cs)
 			added += 1
 		if body.get_child_count() == 0:
@@ -464,9 +560,12 @@ func _harden_solid_bodies(node: Node) -> void:
 		var body := node as StaticBody3D
 		body.collision_layer = 1
 		body.collision_mask = 1
-		for cs_node in body.find_children("*", "CollisionShape3D", true, false):
-			var shape: Shape3D = (cs_node as CollisionShape3D).shape
-			if shape is ConcavePolygonShape3D:
-				(shape as ConcavePolygonShape3D).backface_collision = false
+		for cs_node in body.get_children():
+			if cs_node is CollisionShape3D:
+				var shape: Shape3D = (cs_node as CollisionShape3D).shape
+				if shape is ConcavePolygonShape3D:
+					var tri := shape as ConcavePolygonShape3D
+					if tri.backface_collision:
+						tri.backface_collision = false
 	for c in node.get_children():
 		_harden_solid_bodies(c)

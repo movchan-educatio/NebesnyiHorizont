@@ -200,7 +200,7 @@ func _populate_all_chunks() -> void:
 		grid.resize(side * side)
 		for gz in range(-cells, cells + 1):
 			for gx in range(-cells, cells + 1):
-				grid[(gz + cells) * side + (gx + cells)] = FT.height_at(map_name,
+				grid[(gz + cells) * side + (gx + cells)] = FT.mesh_surface_height(map_name,
 						float(gx) * step, float(gz) * step)
 	else:
 		grid = _build_legacy_ground_grid(cells, step, flat_y)

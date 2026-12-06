@@ -80,6 +80,20 @@ func _ready() -> void:
 	if touch != null:
 		touch.call("begin", get_instance_id())
 	_init_level_rain_lens()
+	if not has_method("_dismiss_global_loading_overlay"):
+		call_deferred("_finish_standalone_level_load")
+
+
+func _finish_standalone_level_load() -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree != null:
+		var overlay := tree.root.get_node_or_null("GlobalLoadingOverlay")
+		if overlay != null and is_instance_valid(overlay):
+			overlay.queue_free()
+	if Audio != null and Audio.has_method("finish_map_load"):
+		Audio.finish_map_load(0.2)
 
 
 func _init_level_rain_lens() -> void:
@@ -114,7 +128,7 @@ func _exit_tree() -> void:
 	var touch := get_node_or_null("/root/TouchControls")
 	if touch != null:
 		touch.call("end", get_instance_id())
-	_LevelFrontlineTerrain.clear_caches()
+	_LevelFrontlineTerrain.clear_level_state()
 	if DroneCatalog != null and is_instance_valid(DroneCatalog) and DroneCatalog.has_method("trim_model_cache"):
 		DroneCatalog.call("trim_model_cache", 4)
 

@@ -87,6 +87,7 @@ var _radio_player: AudioStreamPlayer = null
 var _shockwave_player: AudioStreamPlayer = null
 var _static_player: AudioStreamPlayer = null
 var _confirm_player: AudioStreamPlayer = null
+var _gate_player: AudioStreamPlayer = null
 var _radio_cache: Dictionary = {}
 var _shockwave_stream: AudioStreamWAV = null
 var _static_cache: Dictionary = {}
@@ -383,6 +384,40 @@ func play_radio_confirm_beep(vol_db: float = -7.5) -> void:
 	_confirm_player.play()
 
 
+## Audible gate / ring pass cue. Uses the recorded race asset on the SFX
+## (Warning) bus; falls back to the radio confirm beep when it is missing.
+func play_gate_pass(vol_db: float = 3.5, pitch_scale: float = 1.0) -> void:
+	_ensure_audio_buses()
+	if DisplayServer.get_name() == "headless":
+		return
+	var sfx_vol := clampf(float(audio_settings.get("sfx_volume", 0.8)), 0.0, 1.5)
+	if sfx_vol <= 0.001:
+		return
+	var final_db := clampf(vol_db + linear_to_db(sfx_vol), -80.0, 6.0)
+	var stream: AudioStream = CombatSfxScript.race_stream("gate")
+	if stream == null:
+		play_radio_confirm_beep(final_db)
+		return
+	if _gate_player == null or not is_instance_valid(_gate_player):
+		_gate_player = AudioStreamPlayer.new()
+		_gate_player.name = "GatePassPlayer"
+		_gate_player.process_mode = Node.PROCESS_MODE_ALWAYS
+		_gate_player.max_polyphony = 3
+		add_child(_gate_player)
+	var warn_idx := AudioServer.get_bus_index("Warning")
+	var warn_available := warn_idx >= 0 and (not AudioServer.is_bus_mute(warn_idx) or _loading_muted)
+	if warn_available and _loading_muted and float(_subbus_volumes.get("Warning", 1.0)) > 0.001:
+		_gate_player.bus = &"Master"
+	elif warn_idx >= 0:
+		_gate_player.bus = &"Warning"
+	else:
+		_gate_player.bus = &"Master"
+	_gate_player.stream = stream
+	_gate_player.pitch_scale = clampf(pitch_scale, 0.75, 1.35)
+	_gate_player.volume_db = final_db
+	_gate_player.play()
+
+
 func play_recon_shockwave(volume_db: float = -4.0) -> void:
 	_ensure_audio_buses()
 	if _shockwave_stream == null:
@@ -625,7 +660,7 @@ func _exit_tree() -> void:
 	if _music_tween != null:
 		_music_tween.kill()
 		_music_tween = null
-	for p in [_music, _click, _radio_player, _shockwave_player, _static_player, _confirm_player]:
+	for p in [_music, _click, _radio_player, _shockwave_player, _static_player, _confirm_player, _gate_player]:
 		if p != null and is_instance_valid(p):
 			p.stop()
 			p.stream = null
@@ -646,6 +681,7 @@ func _exit_tree() -> void:
 	_shockwave_player = null
 	_static_player = null
 	_confirm_player = null
+	_gate_player = null
 	_radio_cache.clear()
 	_shockwave_stream = null
 	_static_cache.clear()
@@ -653,6 +689,24 @@ func _exit_tree() -> void:
 	var sfx = load("res://combat/sfx.gd")
 	if sfx != null and sfx.has_method("clear_caches"):
 		sfx.call("clear_caches")
+	for cache_entry in [
+		["res://scripts/util/frontline_terrain.gd", "clear_caches"],
+		["res://scripts/util/frontline_assets.gd", "clear_static_caches"],
+		["res://scripts/util/material_upgrader.gd", "clear_caches"],
+		["res://sceneries/RuinsLevel.gd", "clear_static_caches"],
+		["res://sceneries/OilRigLevel.gd", "clear_static_caches"],
+		["res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd", "clear_static_caches"],
+		["res://maps/lis_forest_freestyle/scripts/lis_freestyle_rings.gd", "clear_static_caches"],
+		["res://maps/lis_forest_freestyle/scripts/scatter_multimesh.gd", "clear_static_caches"],
+		["res://maps/lis_forest_freestyle/scripts/setup_collisions.gd", "clear_static_caches"],
+	]:
+		var res_path: String = String(cache_entry[0])
+		if not ResourceLoader.has_cached(res_path):
+			continue
+		var cached_script := ResourceLoader.load(res_path)
+		var method_name: String = String(cache_entry[1])
+		if cached_script != null and cached_script.has_method(method_name):
+			cached_script.call(method_name)
 
 
 ## Restore the cockpit mix before a new level or the menu theme after a sortie.

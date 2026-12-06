@@ -168,6 +168,104 @@ static var _prop_detail_cache: Dictionary = {}
 static var _qa_no_relief_cached := -1
 
 
+const TERRAIN_CACHE_VERSION := 2
+const TERRAIN_CACHE_DIR := "user://terrain_cache"
+static var _geo_mem_cache: Dictionary = {}   # cache_file_path -> Dictionary(key -> Dictionary of arrays)
+static var _geo_active_path := ""
+static var _geo_active: Dictionary = {}
+static var _geo_dirty := false
+static var _hall_pad_cache: Dictionary = {}
+static var _trench_bounds_cache: Dictionary = {}
+static var _crater_bounds_cache: Dictionary = {}
+static var _height_grid_cache: Dictionary = {}
+static var _trimesh_cache: Dictionary = {}
+
+
+## Stable source/engine stamp used to invalidate stale terrain geometry caches.
+static func _geo_source_stamp() -> String:
+	var src := "res://scripts/util/frontline_terrain.gd"
+	var modified := FileAccess.get_modified_time(src)
+	var stamp := ""
+	if modified != 0:
+		stamp = str(modified)
+	else:
+		stamp = str(ProjectSettings.get_setting("application/config/version", "0")).validate_filename()
+	return stamp + "_" + str(hash(Engine.get_version_info().get("string", "")))
+
+
+## Prepares the active geometry cache for one terrain build.
+static func _geo_cache_begin(map_name: String) -> void:
+	var path := TERRAIN_CACHE_DIR + "/%s_t%d_m%d_r%d_v%d_%s.bin" % [
+		map_name,
+		int(_is_tutorial_mode()),
+		int(_is_mobile_platform()),
+		int(OS.has_environment("QA_NO_RELIEF")),
+		TERRAIN_CACHE_VERSION,
+		_geo_source_stamp(),
+	]
+	_geo_active_path = path
+	_geo_active = {}
+	_geo_dirty = false
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		return
+	if _geo_mem_cache.has(path):
+		_geo_active = _geo_mem_cache[path]
+		return
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f != null:
+			var loaded: Variant = f.get_var(false)
+			f.close()
+			if loaded is Dictionary:
+				_geo_active = loaded
+	_geo_mem_cache[path] = _geo_active
+
+
+## Flushes dirty geometry arrays and removes stale cache files.
+static func _geo_cache_end() -> void:
+	if _geo_active_path == "":
+		return
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		_geo_active = {}
+		_geo_active_path = ""
+		_geo_dirty = false
+		return
+	if _geo_dirty:
+		DirAccess.make_dir_recursive_absolute(TERRAIN_CACHE_DIR)
+		var f := FileAccess.open(_geo_active_path, FileAccess.WRITE)
+		if f != null:
+			f.store_var(_geo_active)
+			f.close()
+		else:
+			push_warning("[FrontlineTerrain] terrain cache write failed: " + _geo_active_path)
+		_geo_dirty = false
+	var dir := DirAccess.open(TERRAIN_CACHE_DIR)
+	if dir != null:
+		var active_file := _geo_active_path.get_file()
+		var prefix := _current_map + "_"
+		for file_name in dir.get_files():
+			if not file_name.ends_with(".bin") or file_name == active_file \
+					or not file_name.begins_with(prefix):
+				continue
+			dir.remove(file_name)
+	while _geo_mem_cache.size() > 3:
+		_geo_mem_cache.erase(_geo_mem_cache.keys()[0])
+	_geo_active = {}
+	_geo_active_path = ""
+
+
+## Returns cached geometry arrays for a key, or an empty Dictionary.
+static func _geo_get(key: String) -> Dictionary:
+	var data: Dictionary = _geo_active.get(key, {})
+	return data
+
+
+## Stores geometry arrays for a key and marks the active cache dirty.
+static func _geo_put(key: String, data: Dictionary) -> void:
+	_geo_active[key] = data
+	_geo_dirty = true
+
+
 static func _is_mobile_platform() -> bool:
 	return OS.get_name() == "iOS" or OS.has_feature("mobile") \
 			or OS.has_environment("MOBILE_UI")
@@ -519,6 +617,8 @@ static func build_terrain(level: Node3D, map_name: String, base_y: float) -> voi
 	if map_name == "":
 		return
 	_current_map = map_name
+	_geo_cache_begin(map_name)
+	_ensure_height_grids(map_name)
 	_hero_tree_slots["oak"].clear()
 	_hero_tree_slots["pine"].clear()
 	_placed_tree_positions.clear()
@@ -655,6 +755,7 @@ static func build_terrain(level: Node3D, map_name: String, base_y: float) -> voi
 	_add_smoke_plumes(root, map_name, base_y)
 	flush_contact_shadows(root)
 
+	_geo_cache_end()
 	print("[FrontlineTerrain] built ", map_name, " (", outer_size, " m clipmap, reserved=",
 			get_reserved_structures(root).size(), ")")
 
@@ -683,16 +784,80 @@ static func height_map_tex(map_name: String) -> ImageTexture:
 	const RES := 128
 	var outer_size := _outer_size(map_name)
 	var outer_half := _outer_half(map_name)
-	var img := Image.create(RES, RES, false, Image.FORMAT_R8)
+	var bytes := PackedByteArray()
+	bytes.resize(RES * RES)
 	for j in range(RES):
 		var wz := -outer_half + outer_size * (float(j) + 0.5) / float(RES)
 		for i in range(RES):
 			var wx := -outer_half + outer_size * (float(i) + 0.5) / float(RES)
-			var hn := clampf((_height(map_name, wx, wz) + 16.0) / 64.0, 0.0, 1.0)
-			img.set_pixel(i, j, Color(hn, 0.0, 0.0, 1.0))
+			var hn := clampf((mesh_surface_height(map_name, wx, wz) + 16.0) / 64.0, 0.0, 1.0)
+			# Image.set_pixel(FORMAT_R8) truncates r * 255, so do the same here.
+			bytes[j * RES + i] = int(clampf(hn * 255.0, 0.0, 255.0))
+	var img := Image.create_from_data(RES, RES, false, Image.FORMAT_R8, bytes)
 	var tex := ImageTexture.create_from_image(img)
 	_height_tex_cache[map_name] = tex
 	return tex
+
+
+## Grid variants are keyed by everything that can change the height field.
+static func _height_grid_key(map_name: String) -> String:
+	return "%s|%d|%d" % [
+		map_name,
+		int(_is_tutorial_mode()),
+		int(OS.has_environment("QA_NO_RELIEF")),
+	]
+
+
+## Precomputes whole-map height grids once per build.  Chunk generation and
+## mesh_surface_height then read them instead of recomputing _height thousands
+## of times, and the arrays are persisted with the rest of the terrain cache.
+static func _ensure_height_grids(map_name: String) -> Dictionary:
+	if map_name == "" or map_name == "airport":
+		return {}
+	var gkey := _height_grid_key(map_name)
+	if _height_grid_cache.has(gkey):
+		return _height_grid_cache[gkey]
+	var cached: Dictionary = _geo_get("hgrids")
+	if cached.has("outer") and cached.has("inner") \
+			and cached["outer"] is PackedFloat32Array \
+			and cached["inner"] is PackedFloat32Array:
+		_height_grid_cache[gkey] = cached
+		return cached
+	var outer_size := _outer_size(map_name)
+	var outer_half := _outer_half(map_name)
+	var outer_cells := 32 if map_name == "promzona_plavni" else maxi(16, OUTER_CELLS / 2)
+	var outer_n := OUTER_CHUNKS * outer_cells + 1
+	var outer_step := outer_size / float(outer_n - 1)
+	var outer_stride := outer_n + 2
+	var outer_arr := PackedFloat32Array()
+	outer_arr.resize(outer_stride * outer_stride)
+	for gz in range(outer_stride):
+		for gx in range(outer_stride):
+			var wx := -outer_half + (float(gx) - 1.0) * outer_step
+			var wz := -outer_half + (float(gz) - 1.0) * outer_step
+			outer_arr[gz * outer_stride + gx] = _height(map_name, wx, wz)
+	var inner_size := _inner_size(map_name)
+	var inner_half := inner_size * 0.5
+	var inner_chunks := 4 if map_name == "promzona_plavni" else INNER_CHUNKS
+	var inner_n := inner_chunks * INNER_CELLS + 1
+	var inner_step := inner_size / float(inner_n - 1)
+	var inner_stride := inner_n + 2
+	var inner_arr := PackedFloat32Array()
+	inner_arr.resize(inner_stride * inner_stride)
+	for gz in range(inner_stride):
+		for gx in range(inner_stride):
+			var wx := -inner_half + (float(gx) - 1.0) * inner_step
+			var wz := -inner_half + (float(gz) - 1.0) * inner_step
+			inner_arr[gz * inner_stride + gx] = _height(map_name, wx, wz)
+	var grids := {
+		"outer_half": outer_half, "outer_n": outer_n,
+		"outer_step": outer_step, "outer_stride": outer_stride, "outer": outer_arr,
+		"inner_half": inner_half, "inner_n": inner_n,
+		"inner_step": inner_step, "inner_stride": inner_stride, "inner": inner_arr,
+	}
+	_geo_put("hgrids", grids)
+	_height_grid_cache[gkey] = grids
+	return grids
 
 
 ## Height of the *rendered* terrain surface, not the analytic noise field.
@@ -704,6 +869,48 @@ static func height_map_tex(map_name: String) -> ImageTexture:
 static func mesh_surface_height(map_name: String, x: float, z: float) -> float:
 	if map_name == "airport":
 		return 0.12
+	var hgrids: Dictionary = _height_grid_cache.get(_height_grid_key(map_name), {})
+	if not hgrids.is_empty():
+		var ih := float(hgrids["inner_half"])
+		if absf(x) <= ih and absf(z) <= ih:
+			var istep := float(hgrids["inner_step"])
+			var in_n := int(hgrids["inner_n"])
+			var istr := int(hgrids["inner_stride"])
+			var iarr: PackedFloat32Array = hgrids["inner"]
+			var ix := clampi(int(floor((x + ih) / istep)), 0, in_n - 2)
+			var iz := clampi(int(floor((z + ih) / istep)), 0, in_n - 2)
+			var ix0 := -ih + float(ix) * istep
+			var iz0 := -ih + float(iz) * istep
+			var iu := clampf((x - ix0) / istep, 0.0, 1.0)
+			var iv := clampf((z - iz0) / istep, 0.0, 1.0)
+			var ii00 := (iz + 1) * istr + (ix + 1)
+			var ih00 := iarr[ii00]
+			var ih10 := iarr[ii00 + 1]
+			var ih01 := iarr[ii00 + istr]
+			var ih11 := iarr[ii00 + istr + 1]
+			if iu + iv <= 1.0:
+				return ih00 + iu * (ih10 - ih00) + iv * (ih01 - ih00)
+			return ih11 + (1.0 - iu) * (ih01 - ih11) + (1.0 - iv) * (ih10 - ih11)
+		var oh := float(hgrids["outer_half"])
+		if absf(x) <= oh and absf(z) <= oh:
+			var ostep := float(hgrids["outer_step"])
+			var on_n := int(hgrids["outer_n"])
+			var ostr := int(hgrids["outer_stride"])
+			var oarr: PackedFloat32Array = hgrids["outer"]
+			var ox := clampi(int(floor((x + oh) / ostep)), 0, on_n - 2)
+			var oz := clampi(int(floor((z + oh) / ostep)), 0, on_n - 2)
+			var ox0 := -oh + float(ox) * ostep
+			var oz0 := -oh + float(oz) * ostep
+			var ou := clampf((x - ox0) / ostep, 0.0, 1.0)
+			var ov := clampf((z - oz0) / ostep, 0.0, 1.0)
+			var oi00 := (oz + 1) * ostr + (ox + 1)
+			var oh00 := oarr[oi00]
+			var oh10 := oarr[oi00 + 1]
+			var oh01 := oarr[oi00 + ostr]
+			var oh11 := oarr[oi00 + ostr + 1]
+			if ou + ov <= 1.0:
+				return oh00 + ou * (oh10 - oh00) + ov * (oh01 - oh00)
+			return oh11 + (1.0 - ou) * (oh01 - oh11) + (1.0 - ov) * (oh10 - oh11)
 	var outer_size := _outer_size(map_name)
 	var inner_size := _inner_size(map_name)
 	var inner_chunks := 4 if map_name == "promzona_plavni" else INNER_CHUNKS
@@ -804,6 +1011,14 @@ static func water_level(map_name: String) -> float:
 	return -999.0
 
 
+static func _cached_base_height(key: String, map_name: String, x: float, z: float) -> float:
+	if _hall_pad_cache.has(key):
+		return float(_hall_pad_cache[key])
+	var v := _base_height(map_name, x, z)
+	_hall_pad_cache[key] = v
+	return v
+
+
 static func _height(map_name: String, x: float, z: float) -> float:
 	if map_name == "airport":
 		return 0.12
@@ -817,11 +1032,12 @@ static func _height(map_name: String, x: float, z: float) -> float:
 	if not site.is_empty():
 		var c: Vector2 = site["center"]
 		var half: Vector2 = site["half"]
-		var pad := _base_height(map_name, c.x, c.y)
 		var dx := maxf(absf(x - c.x) - half.x, 0.0)
 		var dz := maxf(absf(z - c.y) - half.y, 0.0)
-		var d := sqrt(dx * dx + dz * dz)
-		h = lerpf(h, pad, 1.0 - smoothstep(0.0, 10.0, d))
+		if dx < 10.0 and dz < 10.0:
+			var pad := _cached_base_height("hall|" + map_name, map_name, c.x, c.y)
+			var d := sqrt(dx * dx + dz * dz)
+			h = lerpf(h, pad, 1.0 - smoothstep(0.0, 10.0, d))
 	# Handcrafted industrial valley: flat pads inside ±162 m so authored GLBs sit level.
 	if map_name == "industrial":
 		h = _flatten_pad(h, x, z, Vector2(-105.0, -98.0), Vector2(56.0, 40.0), 1.6)
@@ -832,8 +1048,9 @@ static func _height(map_name: String, x: float, z: float) -> float:
 		h = _flatten_pad(h, x, z, Vector2(54.0, -96.0),
 				Vector2(34.0, 26.0), 1.0)
 	elif map_name == "steppe":
-		h = _flatten_pad(h, x, z, Vector2(36.0, 128.0),
-				Vector2(36.0, 26.0), _base_height(map_name, 36.0, 128.0))
+		if absf(x - 36.0) < 48.0 and absf(z - 128.0) < 38.0:
+			h = _flatten_pad(h, x, z, Vector2(36.0, 128.0),
+					Vector2(36.0, 26.0), _cached_base_height("steppe_pad", map_name, 36.0, 128.0))
 	elif map_name == "wetlands":
 		h = _flatten_pad(h, x, z, Vector2(-56.0, -118.0),
 				Vector2(26.0, 20.0), -1.0)
@@ -854,13 +1071,17 @@ static func _height(map_name: String, x: float, z: float) -> float:
 				Vector2(62.0, 42.0), 0.4)
 		h = _flatten_pad(h, x, z, Vector2(-56.0, 145.0),
 				Vector2(26.0, 20.0), -0.8)
-		var plateau_d := Vector2(x, z).distance_to(Vector2(0.0, 275.0))
-		h = lerpf(h, 0.8, 1.0 - smoothstep(40.0, 58.0, plateau_d))
+		var pdx := x
+		var pdz := z - 275.0
+		if absf(pdx) < 58.0 and absf(pdz) < 58.0:
+			var plateau_d := sqrt(pdx * pdx + pdz * pdz)
+			h = lerpf(h, 0.8, 1.0 - smoothstep(40.0, 58.0, plateau_d))
 		# Flat, dry training strip for FlightSchool / CombatTraining.
-		var strip_x := 1.0 - smoothstep(26.0, 40.0, absf(x + 225.0))
-		var strip_z := smoothstep(-178.0, -165.0, z) \
-				* (1.0 - smoothstep(225.0, 238.0, z))
-		h = lerpf(h, 1.2, strip_x * strip_z)
+		if absf(x + 225.0) < 40.0 and z > -178.0 and z < 238.0:
+			var strip_x := 1.0 - smoothstep(26.0, 40.0, absf(x + 225.0))
+			var strip_z := smoothstep(-178.0, -165.0, z) \
+					* (1.0 - smoothstep(225.0, 238.0, z))
+			h = lerpf(h, 1.2, strip_x * strip_z)
 	if _is_tutorial_mode() and map_name != "promzona_plavni":
 		var wl_tut := water_level(map_name)
 		var tut_dx := maxf(absf(x + 48.0) - 10.0, 0.0)
@@ -876,17 +1097,26 @@ static func _height(map_name: String, x: float, z: float) -> float:
 			if wl_tut > -100.0:
 				clean_h = maxf(clean_h, wl_tut + 0.95)
 			h = lerpf(h, clean_h, blend)
-		var pad_lvl := _base_height(map_name, -48.0, -38.0)
-		if wl_tut > -100.0:
-			pad_lvl = maxf(pad_lvl, wl_tut + 1.0)
-		h = _flatten_pad(h, x, z, Vector2(-48.0, -38.0), Vector2(10.0, 20.0), pad_lvl)
+		if absf(x + 48.0) < 22.0 and absf(z + 38.0) < 32.0:
+			var pad_lvl := _cached_base_height("tut|" + map_name, map_name, -48.0, -38.0)
+			if wl_tut > -100.0:
+				pad_lvl = maxf(pad_lvl, wl_tut + 1.0)
+			h = _flatten_pad(h, x, z, Vector2(-48.0, -38.0), Vector2(10.0, 20.0), pad_lvl)
 	return h
 
 
 static func _flatten_pad(h: float, x: float, z: float, c: Vector2,
 		half: Vector2, level: float) -> float:
-	var dx := maxf(absf(x - c.x) - half.x, 0.0)
-	var dz := maxf(absf(z - c.y) - half.y, 0.0)
+	var dx := absf(x - c.x) - half.x
+	if dx >= 12.0:
+		return h
+	var dz := absf(z - c.y) - half.y
+	if dz >= 12.0:
+		return h
+	if dx < 0.0:
+		dx = 0.0
+	if dz < 0.0:
+		dz = 0.0
 	var d := sqrt(dx * dx + dz * dz)
 	return lerpf(h, level, 1.0 - smoothstep(0.0, 12.0, d))
 
@@ -937,25 +1167,32 @@ static func _base_height(map_name: String, x: float, z: float) -> float:
 	match map_name:
 		"village":
 			var h := 1.2 + _fbm(x * 0.005, z * 0.005, 3) * 3.6
-			var river := absf(x + 140.0 - 18.0 * sin(z * 0.011))
-			h -= 7.2 * exp(-pow(river / 22.0, 2.0))
+			var rq := absf(x + 140.0 - 18.0 * sin(z * 0.011)) / 22.0
+			h -= 7.2 * exp(-(rq * rq))
 			return h
 		"industrial":
 			var h := 0.8 + _fbm(x * 0.006, z * 0.006, 2) * 1.6
-			h += 13.0 * exp(-pow((x + 145.0) / 55.0, 2.0) - pow((z + 90.0) / 48.0, 2.0))
-			h += 10.0 * exp(-pow((x - 155.0) / 52.0, 2.0) - pow((z - 125.0) / 52.0, 2.0))
-			h += 9.0 * exp(-pow((x + 45.0) / 40.0, 2.0) - pow((z + 150.0) / 30.0, 2.0))
-			h += 7.0 * exp(-pow((x + 160.0) / 34.0, 2.0) - pow((z - 25.0) / 50.0, 2.0))
-			h += 6.0 * exp(-pow((x - 160.0) / 38.0, 2.0) - pow((z + 45.0) / 36.0, 2.0))
+			var ax := (x + 145.0) / 55.0; var az := (z + 90.0) / 48.0
+			h += 13.0 * exp(-(ax * ax) - (az * az))
+			var bx := (x - 155.0) / 52.0; var bz := (z - 125.0) / 52.0
+			h += 10.0 * exp(-(bx * bx) - (bz * bz))
+			var cx := (x + 45.0) / 40.0; var cz := (z + 150.0) / 30.0
+			h += 9.0 * exp(-(cx * cx) - (cz * cz))
+			var dx := (x + 160.0) / 34.0; var dz := (z - 25.0) / 50.0
+			h += 7.0 * exp(-(dx * dx) - (dz * dz))
+			var ex := (x - 160.0) / 38.0; var ez := (z + 45.0) / 36.0
+			h += 6.0 * exp(-(ex * ex) - (ez * ez))
 			# Handcrafted river valley along the northern edge inside ±192 m.
 			var river_z := -170.0 + 10.0 * sin(x * 0.015)
-			h -= 5.8 * exp(-pow((z - river_z) / 18.0, 2.0))
+			var rz := (z - river_z) / 18.0
+			h -= 5.8 * exp(-(rz * rz))
 			return h
 		"wetlands":
 			var h := -0.4 + _fbm(x * 0.007, z * 0.007, 3) * 2.0
 			for i in range(3):
 				var cz := -135.0 + float(i) * 95.0 + 20.0 * sin(x * 0.009 + float(i) * 1.7)
-				h -= 2.6 * exp(-pow((z - cz) / 15.0, 2.0))
+				var wq := (z - cz) / 15.0
+				h -= 2.6 * exp(-(wq * wq))
 			# Keep the southern launch approach dry.
 			h += 2.2 * smoothstep(105.0, 165.0, z)
 			return h
@@ -963,11 +1200,49 @@ static func _base_height(map_name: String, x: float, z: float) -> float:
 			# steppe
 			var h := 1.4 + _fbm(x * 0.004, z * 0.004, 3) * 7.0
 			h += _fbm(x * 0.02, z * 0.02, 2) * 0.8
-			h += 11.0 * exp(-pow((z + 115.0) / 68.0, 2.0)) \
-					* (0.7 + 0.3 * _noise2(x * 0.008, 0.0))
-			h -= 3.5 * exp(-pow((x - 85.0) / 55.0, 2.0)) \
-					* exp(-pow((z - 35.0) / 120.0, 2.0))
+			var sz := (z + 115.0) / 68.0
+			h += 11.0 * exp(-(sz * sz)) * (0.7 + 0.3 * _noise2(x * 0.008, 0.0))
+			var sx := (x - 85.0) / 55.0
+			var sz2 := (z - 35.0) / 120.0
+			h -= 3.5 * exp(-(sx * sx)) * exp(-(sz2 * sz2))
 			return h
+
+
+static func _promzona_north_h(x: float, z: float) -> float:
+	var north_h := 1.0 + _fbm(x * 0.006, z * 0.006, 3) * 1.6
+	north_h = _flatten_pad(north_h, x, z, Vector2(-105.0, -245.0), Vector2(56.0, 40.0), 1.6)
+	north_h = _flatten_pad(north_h, x, z, Vector2(52.0, -180.0), Vector2(68.0, 42.0), 1.6)
+	north_h = _flatten_pad(north_h, x, z, Vector2(-48.0, -285.0), Vector2(28.0, 20.0), 1.6)
+	north_h = _flatten_pad(north_h, x, z, Vector2(-157.0, -302.0), Vector2(38.0, 24.0), 1.6)
+	north_h = _flatten_pad(north_h, x, z, Vector2(-90.0, -293.0), Vector2(12.0, 12.0), 1.6)
+	north_h = _flatten_pad(north_h, x, z, Vector2(-68.0, -273.0), Vector2(20.0, 20.0), 1.6)
+	return north_h
+
+
+static func _promzona_south_h(x: float, z: float) -> float:
+	var south_h := -0.35 + _fbm(x * 0.007, z * 0.007, 3) * 1.8
+	for i in range(4):
+		var cz := 95.0 + float(i) * 52.0 + 16.0 * sin(x * 0.011 + float(i) * 1.9)
+		var cq := (z - cz) / 13.0
+		south_h -= 2.5 * exp(-(cq * cq))
+	# Western barge pool: a broad, permanently wet pocket at (-155, 110).
+	var px := (x + 155.0) / 42.0
+	var pz := (z - 110.0) / 18.0
+	south_h -= 3.0 * exp(-(px * px) - (pz * pz))
+	for i in range(3):
+		var dike_x := -110.0 + float(i) * 110.0
+		if is_equal_approx(dike_x, 0.0) and (z < 210.0 or z > 340.0):
+			continue
+		var dq := (x - dike_x) / 6.0
+		south_h += 1.35 * exp(-(dq * dq))
+	south_h = _flatten_pad(south_h, x, z, Vector2(42.0, 165.0), Vector2(30.0, 22.0), 0.4)
+	south_h = _flatten_pad(south_h, x, z, Vector2(-56.0, 145.0), Vector2(26.0, 20.0), -0.8)
+	var pdx := x
+	var pdz := z - 275.0
+	if absf(pdx) < 58.0 and absf(pdz) < 58.0:
+		var plateau_d := sqrt(pdx * pdx + pdz * pdz)
+		south_h = lerpf(south_h, 0.8, 1.0 - smoothstep(40.0, 58.0, plateau_d))
+	return south_h
 
 
 ## Merged 768 m Promzona/Plavni battlefield.  North of the canal is the
@@ -975,49 +1250,28 @@ static func _base_height(map_name: String, x: float, z: float) -> float:
 ## the canal band so there is no hard seam in the height field.
 static func _promzona_plavni_base(x: float, z: float) -> float:
 	var canal_z := 10.0 + 12.0 * sin(x * 0.012)
-	# North: undulating industrial terrain with authored dry pads.
-	var north_h := 1.0 + _fbm(x * 0.006, z * 0.006, 3) * 1.6
-	north_h = _flatten_pad(north_h, x, z, Vector2(-105.0, -245.0),
-			Vector2(56.0, 40.0), 1.6)
-	north_h = _flatten_pad(north_h, x, z, Vector2(52.0, -180.0),
-			Vector2(68.0, 42.0), 1.6)
-	north_h = _flatten_pad(north_h, x, z, Vector2(-48.0, -285.0),
-			Vector2(28.0, 20.0), 1.6)
-	# Factory north-west container yard and replacement chimney/cooling-tower
-	# pads: one level apron so the authored containers and open towers sit flush.
-	north_h = _flatten_pad(north_h, x, z, Vector2(-157.0, -302.0),
-			Vector2(38.0, 24.0), 1.6)
-	north_h = _flatten_pad(north_h, x, z, Vector2(-90.0, -293.0),
-			Vector2(12.0, 12.0), 1.6)
-	north_h = _flatten_pad(north_h, x, z, Vector2(-68.0, -273.0),
-			Vector2(20.0, 20.0), 1.6)
-	# South: Plavni marsh with sinuous channels and dry dike ridges.
-	var south_h := -0.35 + _fbm(x * 0.007, z * 0.007, 3) * 1.8
-	for i in range(4):
-		var cz := 95.0 + float(i) * 52.0 + 16.0 * sin(x * 0.011 + float(i) * 1.9)
-		south_h -= 2.5 * exp(-pow((z - cz) / 13.0, 2.0))
-	# Western barge pool: a broad, permanently wet pocket at (-155, 110).
-	south_h -= 3.0 * exp(-pow((x + 155.0) / 42.0, 2.0) \
-			- pow((z - 110.0) / 18.0, 2.0))
-	for i in range(3):
-		var dike_x := -110.0 + float(i) * 110.0
-		if is_equal_approx(dike_x, 0.0) and (z < 210.0 or z > 340.0):
-			continue
-		south_h += 1.35 * exp(-pow((x - dike_x) / 6.0, 2.0))
-	south_h = _flatten_pad(south_h, x, z, Vector2(42.0, 165.0),
-			Vector2(30.0, 22.0), 0.4)
-	south_h = _flatten_pad(south_h, x, z, Vector2(-56.0, 145.0),
-			Vector2(26.0, 20.0), -0.8)
-	var plateau_d := Vector2(x, z).distance_to(Vector2(0.0, 275.0))
-	south_h = lerpf(south_h, 0.8, 1.0 - smoothstep(40.0, 58.0, plateau_d))
-	var h := lerpf(north_h, south_h, smoothstep(-10.0, 35.0, z))
+	var h := 0.0
+	if z <= -10.0:
+		h = _promzona_north_h(x, z)
+	elif z >= 35.0:
+		h = _promzona_south_h(x, z)
+	else:
+		h = lerpf(_promzona_north_h(x, z), _promzona_south_h(x, z),
+				smoothstep(-10.0, 35.0, z))
 	# Central canal across the full X range.
-	h -= 4.4 * exp(-pow((z - canal_z) / 16.0, 2.0))
+	var czq := (z - canal_z) / 16.0
+	h -= 4.4 * exp(-(czq * czq))
 	# Dry bridge approach causeways rising to the abutments at ±110 m.
 	for bx in [-110.0, 110.0]:
-		var strip_x := 1.0 - smoothstep(11.0, 25.0, absf(x - bx))
-		var approach := smoothstep(14.0, 34.0, absf(z - canal_z))
-		var near_canal := 1.0 - smoothstep(70.0, 110.0, absf(z - canal_z))
+		var dx := absf(x - bx)
+		if dx >= 25.0:
+			continue
+		var dz := absf(z - canal_z)
+		if dz <= 14.0 or dz >= 110.0:
+			continue
+		var strip_x := 1.0 - smoothstep(11.0, 25.0, dx)
+		var approach := smoothstep(14.0, 34.0, dz)
+		var near_canal := 1.0 - smoothstep(70.0, 110.0, dz)
 		h = lerpf(h, 1.0, strip_x * approach * near_canal)
 	return h
 
@@ -1106,7 +1360,29 @@ static func _trenches(map_name: String) -> Array:
 	return lines
 
 
+static func _trench_bounds(map_name: String) -> Array:
+	if _trench_bounds_cache.has(map_name):
+		return _trench_bounds_cache[map_name]
+	var min_x := 1e9
+	var max_x := -1e9
+	var min_z := 1e9
+	var max_z := -1e9
+	for line in _trenches(map_name):
+		var pl: PackedVector2Array = line
+		for pt in pl:
+			min_x = minf(min_x, pt.x)
+			max_x = maxf(max_x, pt.x)
+			min_z = minf(min_z, pt.y)
+			max_z = maxf(max_z, pt.y)
+	var bounds := [min_x - 6.0, max_x + 6.0, min_z - 6.0, max_z + 6.0]
+	_trench_bounds_cache[map_name] = bounds
+	return bounds
+
+
 static func _trench_offset(map_name: String, x: float, z: float) -> float:
+	var tb := _trench_bounds(map_name)
+	if x < float(tb[0]) or x > float(tb[1]) or z < float(tb[2]) or z > float(tb[3]):
+		return 0.0
 	var p := Vector2(x, z)
 	var cut := 0.0
 	var wall := 0.0
@@ -1115,19 +1391,20 @@ static func _trench_offset(map_name: String, x: float, z: float) -> float:
 		for i in range(pl.size() - 1):
 			var a := pl[i]
 			var b := pl[i + 1]
-			var ab := b - a
 			# Cheap bounding-box reject before the segment maths.
 			if x < minf(a.x, b.x) - 6.0 or x > maxf(a.x, b.x) + 6.0:
 				continue
 			if z < minf(a.y, b.y) - 6.0 or z > maxf(a.y, b.y) + 6.0:
 				continue
+			var ab := b - a
 			var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
 			var d := p.distance_to(a + ab * t)
 			if d < 2.4:
 				var k := 1.0 - d / 2.4
 				cut = minf(cut, -1.9 * k * k * (3.0 - 2.0 * k))
 			if d < 5.2:
-				wall = maxf(wall, exp(-pow((d - 3.2) / 0.9, 2.0)) * 0.85)
+				var wq := (d - 3.2) / 0.9
+				wall = maxf(wall, exp(-(wq * wq)) * 0.85)
 	return cut + wall
 
 
@@ -1154,20 +1431,54 @@ static func _craters(map_name: String) -> Array:
 	return list
 
 
+static func _crater_bounds(map_name: String) -> Array:
+	if _crater_bounds_cache.has(map_name):
+		return _crater_bounds_cache[map_name]
+	var list := _craters(map_name)
+	if list.is_empty():
+		var empty_b := [1.0, -1.0, 1.0, -1.0]
+		_crater_bounds_cache[map_name] = empty_b
+		return empty_b
+	var min_x := 1e9
+	var max_x := -1e9
+	var min_z := 1e9
+	var max_z := -1e9
+	for c in list:
+		var pos: Vector2 = c["pos"]
+		var m := float(c["r"]) * 1.6
+		min_x = minf(min_x, pos.x - m)
+		max_x = maxf(max_x, pos.x + m)
+		min_z = minf(min_z, pos.y - m)
+		max_z = maxf(max_z, pos.y + m)
+	var bounds := [min_x, max_x, min_z, max_z]
+	_crater_bounds_cache[map_name] = bounds
+	return bounds
+
+
 static func _crater_offset(map_name: String, x: float, z: float) -> float:
+	var cb := _crater_bounds(map_name)
+	if x < float(cb[0]) or x > float(cb[1]) or z < float(cb[2]) or z > float(cb[3]):
+		return 0.0
 	var h := 0.0
 	for c in _craters(map_name):
 		var pos: Vector2 = c["pos"]
 		var r: float = c["r"]
-		if absf(x - pos.x) > r * 1.6 or absf(z - pos.y) > r * 1.6:
+		var dx := x - pos.x
+		var dz := z - pos.y
+		var m := r * 1.6
+		if absf(dx) > m or absf(dz) > m:
 			continue
 		if _is_tutorial_corridor(pos.x, pos.y):
 			continue
-		var d := Vector2(x, z).distance_to(pos)
+		var d2 := dx * dx + dz * dz
+		var r_outer := r * 1.55
+		if d2 >= r_outer * r_outer:
+			continue
+		var d := sqrt(d2)
 		if d < r:
 			var t := 1.0 - d / r
 			h -= float(c["d"]) * t * t
-		elif d < r * 1.55:
+		else:
 			h += float(c["d"]) * 0.22 * sin((d - r) / (r * 0.55) * PI)
 	return h
 
@@ -1179,82 +1490,136 @@ static func _build_chunk(root: Node3D, map_name: String, ox: float, oz: float,
 		size: float, cells: int, mat: Material) -> MeshInstance3D:
 	var step := size / float(cells)
 	var stride := cells + 3
-	var hs := PackedFloat32Array()
-	hs.resize(stride * stride)
-	for gz in range(stride):
-		for gx in range(stride):
-			var wx := ox + (float(gx) - 1.0) * step
-			var wz := oz + (float(gz) - 1.0) * step
-			hs[gz * stride + gx] = _height(map_name, wx, wz)
-
-	var vert_count := (cells + 1) * (cells + 1)
+	var key := "chunk|%.3f|%.3f|%.3f|%d" % [ox, oz, size, cells]
+	var cached: Dictionary = _geo_get(key)
+	var has_cached := cached.has("verts") and cached["verts"] is PackedVector3Array \
+			and cached["normals"] is PackedVector3Array \
+			and cached["uvs"] is PackedVector2Array \
+			and cached["colors"] is PackedColorArray \
+			and cached["indices"] is PackedInt32Array \
+			and cached["faces"] is PackedVector3Array
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var colors := PackedColorArray()
-	verts.resize(vert_count)
-	normals.resize(vert_count)
-	uvs.resize(vert_count)
-	colors.resize(vert_count)
-
-	var wl := water_level(map_name)
-	var hall_site: Dictionary = HALL_SITES.get(map_name, {})
-	var struct_circles: Array = STRUCT_AO_CIRCLES.get(map_name, [])
-	for j in range(cells + 1):
-		for i in range(cells + 1):
-			var vi := j * (cells + 1) + i
-			var h := hs[(j + 1) * stride + (i + 1)]
-			var wx := ox + float(i) * step
-			var wz := oz + float(j) * step
-			verts[vi] = Vector3(float(i) * step, h, float(j) * step)
-
-			var hL := hs[(j + 1) * stride + i]
-			var hR := hs[(j + 1) * stride + (i + 2)]
-			var hD := hs[j * stride + (i + 1)]
-			var hU := hs[(j + 2) * stride + (i + 1)]
-			var dx := hR - hL
-			var dz := hU - hD
-			var n := Vector3(-dx, 2.0 * step, -dz).normalized()
-			normals[vi] = n
-
-			uvs[vi] = Vector2(wx, wz) * 0.08
-			# Vertex colour is a per-vertex mask consumed by terrain_pbr shaders:
-			# R = broad 22 m patches, G = 3 m grain, B = local slope,
-			# A = baked static AO (trenches, craters, roadside ditches, banks & curvature).
-			var slope := clampf((1.0 - n.y) * 2.6, 0.0, 1.0)
-			var patch := _noise2(wx * 0.045 + 11.0, wz * 0.045 - 7.0) * 0.5 + 0.5
-			var grain := _noise2(wx * 0.33, wz * 0.33) * 0.5 + 0.5
-			var h_avg := (hL + hR + hD + hU) * 0.25
-			var concav := clampf((h_avg - h) / maxf(step * 0.45, 0.4), -1.0, 1.0)
-			var tr_off := _trench_offset(map_name, wx, wz)
-			var cr_off := _crater_offset(map_name, wx, wz)
-			var rf := _road_factor(map_name, wx, wz)
-			var trench_ao := clampf(-tr_off / 1.85, 0.0, 1.0) * 0.34
-			var crater_ao := clampf(-cr_off / 1.65, 0.0, 1.0) * 0.28
-			var verge_ao := clampf(rf * (1.0 - rf * 0.65) * 2.1, 0.0, 1.0) * 0.16
-			var bank_ao := clampf((wl + 1.8 - h) / 2.6, 0.0, 1.0) * 0.22 if (wl > -50.0 and h < wl + 1.8) else 0.0
-			var concav_ao := clampf(concav, 0.0, 1.0) * 0.18
-			var struct_ao := _structure_footprint_ao(hall_site, struct_circles, wx, wz)
-			var ridge_lift := clampf(-concav, 0.0, 1.0) * 0.06 + clampf(tr_off, 0.0, 0.85) * 0.05
-			var ao := clampf(0.92 - trench_ao - crater_ao - verge_ao - bank_ao - concav_ao - struct_ao + ridge_lift, 0.22, 1.0)
-			colors[vi] = Color(patch, grain, slope, ao)
-
 	var indices := PackedInt32Array()
-	indices.resize(cells * cells * 6)
-	var k := 0
-	for j in range(cells):
-		for i in range(cells):
-			var a := j * (cells + 1) + i
-			var b := a + 1
-			var c := a + (cells + 1)
-			var d := c + 1
-			indices[k] = a
-			indices[k + 1] = b
-			indices[k + 2] = c
-			indices[k + 3] = b
-			indices[k + 4] = d
-			indices[k + 5] = c
-			k += 6
+	var faces := PackedVector3Array()
+	if has_cached:
+		verts = cached["verts"]
+		normals = cached["normals"]
+		uvs = cached["uvs"]
+		colors = cached["colors"]
+		indices = cached["indices"]
+		faces = cached["faces"]
+	else:
+		var hs := PackedFloat32Array()
+		hs.resize(stride * stride)
+		var hs_filled := false
+		var hgrids: Dictionary = _height_grid_cache.get(_height_grid_key(map_name), {})
+		if not hgrids.is_empty():
+			var grid_arr := PackedFloat32Array()
+			var grid_half := 0.0
+			var grid_n := 0
+			var grid_stride := 0
+			if is_equal_approx(step, float(hgrids["outer_step"])):
+				grid_arr = hgrids["outer"]
+				grid_half = float(hgrids["outer_half"])
+				grid_n = int(hgrids["outer_n"])
+				grid_stride = int(hgrids["outer_stride"])
+			elif is_equal_approx(step, float(hgrids["inner_step"])):
+				grid_arr = hgrids["inner"]
+				grid_half = float(hgrids["inner_half"])
+				grid_n = int(hgrids["inner_n"])
+				grid_stride = int(hgrids["inner_stride"])
+			if grid_n > 0:
+				var base_gx := roundi((ox + grid_half) / step)
+				var base_gz := roundi((oz + grid_half) / step)
+				if base_gx >= 0 and base_gz >= 0 \
+						and base_gx + cells < grid_n and base_gz + cells < grid_n:
+					for gz in range(stride):
+						var src_row := (base_gz + gz) * grid_stride + base_gx
+						var dst_row := gz * stride
+						for gx in range(stride):
+							hs[dst_row + gx] = grid_arr[src_row + gx]
+					hs_filled = true
+		if not hs_filled:
+			for gz in range(stride):
+				for gx in range(stride):
+					var wx := ox + (float(gx) - 1.0) * step
+					var wz := oz + (float(gz) - 1.0) * step
+					hs[gz * stride + gx] = _height(map_name, wx, wz)
+
+		var vert_count := (cells + 1) * (cells + 1)
+		verts.resize(vert_count)
+		normals.resize(vert_count)
+		uvs.resize(vert_count)
+		colors.resize(vert_count)
+
+		var wl := water_level(map_name)
+		var hall_site: Dictionary = HALL_SITES.get(map_name, {})
+		var struct_circles: Array = STRUCT_AO_CIRCLES.get(map_name, [])
+		for j in range(cells + 1):
+			for i in range(cells + 1):
+				var vi := j * (cells + 1) + i
+				var h := hs[(j + 1) * stride + (i + 1)]
+				var wx := ox + float(i) * step
+				var wz := oz + float(j) * step
+				verts[vi] = Vector3(float(i) * step, h, float(j) * step)
+
+				var hL := hs[(j + 1) * stride + i]
+				var hR := hs[(j + 1) * stride + (i + 2)]
+				var hD := hs[j * stride + (i + 1)]
+				var hU := hs[(j + 2) * stride + (i + 1)]
+				var dx := hR - hL
+				var dz := hU - hD
+				var n := Vector3(-dx, 2.0 * step, -dz).normalized()
+				normals[vi] = n
+
+				uvs[vi] = Vector2(wx, wz) * 0.08
+				# Vertex colour is a per-vertex mask consumed by terrain_pbr shaders:
+				# R = broad 22 m patches, G = 3 m grain, B = local slope,
+				# A = baked static AO (trenches, craters, roadside ditches, banks & curvature).
+				var slope := clampf((1.0 - n.y) * 2.6, 0.0, 1.0)
+				var patch := _noise2(wx * 0.045 + 11.0, wz * 0.045 - 7.0) * 0.5 + 0.5
+				var grain := _noise2(wx * 0.33, wz * 0.33) * 0.5 + 0.5
+				var h_avg := (hL + hR + hD + hU) * 0.25
+				var concav := clampf((h_avg - h) / maxf(step * 0.45, 0.4), -1.0, 1.0)
+				var tr_off := _trench_offset(map_name, wx, wz)
+				var cr_off := _crater_offset(map_name, wx, wz)
+				var rf := _road_factor(map_name, wx, wz)
+				var trench_ao := clampf(-tr_off / 1.85, 0.0, 1.0) * 0.34
+				var crater_ao := clampf(-cr_off / 1.65, 0.0, 1.0) * 0.28
+				var verge_ao := clampf(rf * (1.0 - rf * 0.65) * 2.1, 0.0, 1.0) * 0.16
+				var bank_ao := clampf((wl + 1.8 - h) / 2.6, 0.0, 1.0) * 0.22 if (wl > -50.0 and h < wl + 1.8) else 0.0
+				var concav_ao := clampf(concav, 0.0, 1.0) * 0.18
+				var struct_ao := _structure_footprint_ao(hall_site, struct_circles, wx, wz)
+				var ridge_lift := clampf(-concav, 0.0, 1.0) * 0.06 + clampf(tr_off, 0.0, 0.85) * 0.05
+				var ao := clampf(0.92 - trench_ao - crater_ao - verge_ao - bank_ao - concav_ao - struct_ao + ridge_lift, 0.22, 1.0)
+				colors[vi] = Color(patch, grain, slope, ao)
+
+		indices.resize(cells * cells * 6)
+		var k := 0
+		for j in range(cells):
+			for i in range(cells):
+				var a := j * (cells + 1) + i
+				var b := a + 1
+				var c := a + (cells + 1)
+				var d := c + 1
+				indices[k] = a
+				indices[k + 1] = b
+				indices[k + 2] = c
+				indices[k + 3] = b
+				indices[k + 4] = d
+				indices[k + 5] = c
+				k += 6
+
+		faces.resize(indices.size())
+		for i in range(indices.size()):
+			faces[i] = verts[indices[i]]
+		_geo_put(key, {
+			"verts": verts, "normals": normals, "uvs": uvs,
+			"colors": colors, "indices": indices, "faces": faces,
+		})
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -1276,13 +1641,9 @@ static func _build_chunk(root: Node3D, map_name: String, ox: float, oz: float,
 	mi.mesh = mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	body.add_child(mi)
-	var faces := PackedVector3Array()
-	faces.resize(indices.size())
-	for i in range(indices.size()):
-		faces[i] = verts[indices[i]]
 	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(faces)
 	shape.backface_collision = false
+	shape.set_faces(faces)
 	var cs := CollisionShape3D.new()
 	cs.shape = shape
 	body.add_child(cs)
@@ -2113,20 +2474,38 @@ static func _hide_handcrafted_windows(node: Node) -> void:
 ## Adds collision for every surface of a mesh.  A multi-surface GLB mesh gave
 ## only one collidable surface with `create_trimesh_shape()`, which let the
 ## player fly through some walls/roofs (the village fly-through report).
+static func _get_or_build_surface_trimesh(mesh: Mesh, surface_idx: int) -> ConcavePolygonShape3D:
+	if mesh == null:
+		return null
+	var base_id := mesh.resource_path if not mesh.resource_path.is_empty() else str(mesh.get_instance_id())
+	var key := base_id + "|" + str(surface_idx)
+	if _trimesh_cache.has(key):
+		return _trimesh_cache[key] as ConcavePolygonShape3D
+	var shape: ConcavePolygonShape3D = null
+	if mesh.get_surface_count() == 1 and surface_idx == 0:
+		shape = mesh.create_trimesh_shape() as ConcavePolygonShape3D
+	else:
+		var arrays := mesh.surface_get_arrays(surface_idx)
+		if arrays == null or arrays.size() == 0 or arrays[Mesh.ARRAY_VERTEX] == null:
+			return null
+		var sm := ArrayMesh.new()
+		sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		shape = sm.create_trimesh_shape() as ConcavePolygonShape3D
+	if shape == null:
+		return null
+	if shape.backface_collision:
+		shape.backface_collision = false
+	_trimesh_cache[key] = shape
+	return shape
+
+
 static func _add_mesh_collision(body: StaticBody3D, mi: MeshInstance3D) -> void:
 	if body == null or mi == null or mi.mesh == null:
 		return
 	for s in range(mi.mesh.get_surface_count()):
-		var arrays := mi.mesh.surface_get_arrays(s)
-		if arrays == null or arrays.size() == 0 \
-				or arrays[Mesh.ARRAY_VERTEX] == null:
-			continue
-		var sm := ArrayMesh.new()
-		sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		var shape := sm.create_trimesh_shape()
+		var shape := _get_or_build_surface_trimesh(mi.mesh, s)
 		if shape == null:
 			continue
-		shape.backface_collision = false
 		var cs := CollisionShape3D.new()
 		cs.shape = shape
 		cs.transform = mi.transform
@@ -2147,16 +2526,9 @@ static func _add_handcrafted_collision(node: Node3D) -> void:
 		body.collision_layer = 1
 		body.collision_mask = 1
 		for s in range(mi.mesh.get_surface_count()):
-			var arrays := mi.mesh.surface_get_arrays(s)
-			if arrays == null or arrays.size() == 0 \
-					or arrays[Mesh.ARRAY_VERTEX] == null:
-				continue
-			var sm := ArrayMesh.new()
-			sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			var shape := sm.create_trimesh_shape()
+			var shape := _get_or_build_surface_trimesh(mi.mesh, s)
 			if shape == null:
 				continue
-			shape.backface_collision = false
 			var cs := CollisionShape3D.new()
 			cs.shape = shape
 			body.add_child(cs)
@@ -3626,15 +3998,9 @@ static func _spawn_cottage(root: Node3D, variant: String, p: Vector2, y: float,
 		var col_mi := mi
 		if mi == node:
 			for s in range(mi.mesh.get_surface_count()):
-				var arrays := mi.mesh.surface_get_arrays(s)
-				if arrays == null or arrays.size() == 0 or arrays[Mesh.ARRAY_VERTEX] == null:
-					continue
-				var sm := ArrayMesh.new()
-				sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-				var shape := sm.create_trimesh_shape()
+				var shape := _get_or_build_surface_trimesh(mi.mesh, s)
 				if shape == null:
 					continue
-				shape.backface_collision = false
 				var cs := CollisionShape3D.new()
 				cs.shape = shape
 				body.add_child(cs)
@@ -3856,135 +4222,152 @@ static func _build_horizon_ring(root: Node3D, map_name: String,
 			_:
 				haze_col = Color(0.58, 0.65, 0.72)
 
-	var append_horizon_vert := func(wx: float, wz: float, n_step: float) -> int:
-		var vi := verts.size()
-		var h := _height(map_name, wx, wz)
-		if not mobile and absf(wx) <= map_outer_half - 3.5 \
-				and absf(wz) <= map_outer_half - 3.5:
-			h -= 0.06
-		verts.append(Vector3(wx, h, wz))
-		var dx := _height(map_name, wx + n_step, wz) - _height(map_name, wx - n_step, wz)
-		var dz := _height(map_name, wx, wz + n_step) - _height(map_name, wx, wz - n_step)
-		var n := Vector3(-dx, 2.0 * n_step, -dz).normalized()
-		normals.append(n)
-		uvs.append(Vector2(wx, wz) * 0.08)
-		var slope := clampf((1.0 - n.y) * 2.6, 0.0, 1.0)
-		var patch_scale := 0.008 if mobile else 0.045
-		var patch := _noise2(wx * patch_scale + 11.0, wz * patch_scale - 7.0) * 0.5 + 0.5
-		var mix_t := 0.25 + patch * 0.50 if mobile else clampf(patch * 0.58, 0.0, 1.0)
-		if not mobile:
-			var grain := _noise2(wx * 0.33, wz * 0.33) * 0.5 + 0.5
-			mix_t = clampf(mix_t + grain * 0.16, 0.0, 1.0)
-		if map_name == "steppe" or map_name == "village":
-			var field_wave := 0.5 + 0.5 * sin(wx * 0.011) * cos(wz * 0.011)
-			mix_t = clampf(mix_t * (0.75 if mobile else 0.65)
-					+ field_wave * (0.25 if mobile else 0.35),
-					0.2 if mobile else 0.0, 0.8 if mobile else 1.0)
-		var col := grass.lerp(dry, mix_t)
-		if map_name == "wetlands" and h < wl + 0.35:
-			col = col.lerp(rock, 0.55 if mobile else 0.70)
-		else:
-			col = col.lerp(rock, slope * (0.45 if mobile else 0.52))
-		var edge_metric := maxf(absf(wx), absf(wz))
-		var edge_blend := smoothstep(_safe_structure_bound(map_name), map_outer_half,
-				edge_metric) if mobile else 0.0
-		var edge_tint := grass.lerp(dry, 0.5)
-		col = col.lerp(edge_tint, edge_blend * 0.35)
-		var dist := Vector2(wx, wz).length()
-		var haze_start := 320.0 if mobile else 260.0
-		var haze_strength := 0.28 if mobile else 0.72
-		var world_haze := smoothstep(haze_start, EXTENT * 0.92, dist) * haze_strength
-		col = col.lerp(haze_col, world_haze)
-		colors.append(col.srgb_to_linear())
-		return vi
+	var cached: Dictionary = _geo_get("horizon")
+	var has_cached := cached.has("verts") and cached["verts"] is PackedVector3Array \
+			and cached["normals"] is PackedVector3Array \
+			and cached["uvs"] is PackedVector2Array \
+			and cached["colors"] is PackedColorArray \
+			and cached["indices"] is PackedInt32Array
+	if has_cached:
+		verts = cached["verts"]
+		normals = cached["normals"]
+		uvs = cached["uvs"]
+		colors = cached["colors"]
+		indices = cached["indices"]
+	else:
+		var append_horizon_vert := func(wx: float, wz: float, n_step: float) -> int:
+			var vi := verts.size()
+			var h := _height(map_name, wx, wz)
+			if not mobile and absf(wx) <= map_outer_half - 3.5 \
+					and absf(wz) <= map_outer_half - 3.5:
+				h -= 0.06
+			verts.append(Vector3(wx, h, wz))
+			var dx := _height(map_name, wx + n_step, wz) - _height(map_name, wx - n_step, wz)
+			var dz := _height(map_name, wx, wz + n_step) - _height(map_name, wx, wz - n_step)
+			var n := Vector3(-dx, 2.0 * n_step, -dz).normalized()
+			normals.append(n)
+			uvs.append(Vector2(wx, wz) * 0.08)
+			var slope := clampf((1.0 - n.y) * 2.6, 0.0, 1.0)
+			var patch_scale := 0.008 if mobile else 0.045
+			var patch := _noise2(wx * patch_scale + 11.0, wz * patch_scale - 7.0) * 0.5 + 0.5
+			var mix_t := 0.25 + patch * 0.50 if mobile else clampf(patch * 0.58, 0.0, 1.0)
+			if not mobile:
+				var grain := _noise2(wx * 0.33, wz * 0.33) * 0.5 + 0.5
+				mix_t = clampf(mix_t + grain * 0.16, 0.0, 1.0)
+			if map_name == "steppe" or map_name == "village":
+				var field_wave := 0.5 + 0.5 * sin(wx * 0.011) * cos(wz * 0.011)
+				mix_t = clampf(mix_t * (0.75 if mobile else 0.65)
+						+ field_wave * (0.25 if mobile else 0.35),
+						0.2 if mobile else 0.0, 0.8 if mobile else 1.0)
+			var col := grass.lerp(dry, mix_t)
+			if map_name == "wetlands" and h < wl + 0.35:
+				col = col.lerp(rock, 0.55 if mobile else 0.70)
+			else:
+				col = col.lerp(rock, slope * (0.45 if mobile else 0.52))
+			var edge_metric := maxf(absf(wx), absf(wz))
+			var edge_blend := smoothstep(_safe_structure_bound(map_name), map_outer_half,
+					edge_metric) if mobile else 0.0
+			var edge_tint := grass.lerp(dry, 0.5)
+			col = col.lerp(edge_tint, edge_blend * 0.35)
+			var dist := Vector2(wx, wz).length()
+			var haze_start := 320.0 if mobile else 260.0
+			var haze_strength := 0.28 if mobile else 0.72
+			var world_haze := smoothstep(haze_start, EXTENT * 0.92, dist) * haze_strength
+			col = col.lerp(haze_col, world_haze)
+			colors.append(col.srgb_to_linear())
+			return vi
 
-	for j in range(stride):
-		var wz := base + float(j) * STEP
-		for i in range(stride):
-			var wx := base + float(i) * STEP
-			append_horizon_vert.call(wx, wz, STEP)
+		for j in range(stride):
+			var wz := base + float(j) * STEP
+			for i in range(stride):
+				var wx := base + float(i) * STEP
+				append_horizon_vert.call(wx, wz, STEP)
 
-	for j in range(cells):
-		for i in range(cells):
-			var x0 := base + float(i) * STEP
-			var z0 := base + float(j) * STEP
-			if x0 >= -hole_grid and x0 + STEP <= hole_grid \
-					and z0 >= -hole_grid and z0 + STEP <= hole_grid:
-				continue
-			var a := j * stride + i
+		for j in range(cells):
+			for i in range(cells):
+				var x0 := base + float(i) * STEP
+				var z0 := base + float(j) * STEP
+				if x0 >= -hole_grid and x0 + STEP <= hole_grid \
+						and z0 >= -hole_grid and z0 + STEP <= hole_grid:
+					continue
+				var a := j * stride + i
+				var b := a + 1
+				var c := a + stride
+				var d := c + 1
+				indices.append_array([a, b, c, b, d, c])
+
+		# Four 24x24 outer corners just outside the playable terrain edge.
+		var c_low := int(round((-map_outer_half - base) / STEP)) - 1
+		var c_high := int(round((map_outer_half - base) / STEP))
+		var corner_specs: Array = [[c_low, c_low], [c_high, c_low],
+				[c_low, c_high], [c_high, c_high]] if mobile else []
+		for corner in corner_specs:
+			var ci := int(corner[0])
+			var cj := int(corner[1])
+			var a := cj * stride + ci
 			var b := a + 1
 			var c := a + stride
 			var d := c + 1
 			indices.append_array([a, b, c, b, d, c])
 
-	# Four 24x24 outer corners just outside the playable terrain edge.
-	var c_low := int(round((-map_outer_half - base) / STEP)) - 1
-	var c_high := int(round((map_outer_half - base) / STEP))
-	var corner_specs: Array = [[c_low, c_low], [c_high, c_low],
-			[c_low, c_high], [c_high, c_high]] if mobile else []
-	for corner in corner_specs:
-		var ci := int(corner[0])
-		var cj := int(corner[1])
-		var a := cj * stride + ci
-		var b := a + 1
-		var c := a + stride
-		var d := c + 1
-		indices.append_array([a, b, c, b, d, c])
-
-	# Watertight 3 m -> 24 m stitched collar along all four terrain sides.
-	var side_cells := int(round(map_outer_size / STEP))
-	var g_start := int(round((-map_outer_half - base) / STEP))
-	var g_end := int(round((map_outer_half - base) / STEP))
-	var c_step := STEP / float(COLLAR_DIVS)                     # 3.0 m
-	var in_count := side_cells * COLLAR_DIVS + 1
-	var collar_sides: Array = [0, 1, 2, 3] if mobile else []
-	for side in collar_sides:
-		var v_in := PackedInt32Array()
-		v_in.resize(in_count)
-		for k in range(in_count):
-			var p := -map_outer_half + float(k) * c_step
-			match side:
-				0: v_in[k] = append_horizon_vert.call(map_outer_half, p, c_step)
-				1: v_in[k] = append_horizon_vert.call(-map_outer_half, p, c_step)
-				2: v_in[k] = append_horizon_vert.call(p, map_outer_half, c_step)
-				_: v_in[k] = append_horizon_vert.call(p, -map_outer_half, c_step)
-		var mid := COLLAR_DIVS / 2
-		for m in range(side_cells):
-			var k0 := m * COLLAR_DIVS
-			var out0 := 0
-			var out1 := 0
-			var flip_cw := false
-			match side:
-				0:  # +X: x = +192 -> +216
-					out0 = (g_start + m) * stride + (g_end + 1)
-					out1 = (g_start + m + 1) * stride + (g_end + 1)
-					flip_cw = true
-				1:  # -X: x = -192 -> -216
-					out0 = (g_start + m) * stride + c_low
-					out1 = (g_start + m + 1) * stride + c_low
-					flip_cw = false
-				2:  # +Z: z = +192 -> +216
-					out0 = (g_end + 1) * stride + (g_start + m)
-					out1 = (g_end + 1) * stride + (g_start + m + 1)
-					flip_cw = false
-				_:  # -Z: z = -192 -> -216
-					out0 = c_low * stride + (g_start + m)
-					out1 = c_low * stride + (g_start + m + 1)
-					flip_cw = true
-			for s in range(0, mid):
+		# Watertight 3 m -> 24 m stitched collar along all four terrain sides.
+		var side_cells := int(round(map_outer_size / STEP))
+		var g_start := int(round((-map_outer_half - base) / STEP))
+		var g_end := int(round((map_outer_half - base) / STEP))
+		var c_step := STEP / float(COLLAR_DIVS)                     # 3.0 m
+		var in_count := side_cells * COLLAR_DIVS + 1
+		var collar_sides: Array = [0, 1, 2, 3] if mobile else []
+		for side in collar_sides:
+			var v_in := PackedInt32Array()
+			v_in.resize(in_count)
+			for k in range(in_count):
+				var p := -map_outer_half + float(k) * c_step
+				match side:
+					0: v_in[k] = append_horizon_vert.call(map_outer_half, p, c_step)
+					1: v_in[k] = append_horizon_vert.call(-map_outer_half, p, c_step)
+					2: v_in[k] = append_horizon_vert.call(p, map_outer_half, c_step)
+					_: v_in[k] = append_horizon_vert.call(p, -map_outer_half, c_step)
+			var mid := COLLAR_DIVS / 2
+			for m in range(side_cells):
+				var k0 := m * COLLAR_DIVS
+				var out0 := 0
+				var out1 := 0
+				var flip_cw := false
+				match side:
+					0:  # +X: x = +192 -> +216
+						out0 = (g_start + m) * stride + (g_end + 1)
+						out1 = (g_start + m + 1) * stride + (g_end + 1)
+						flip_cw = true
+					1:  # -X: x = -192 -> -216
+						out0 = (g_start + m) * stride + c_low
+						out1 = (g_start + m + 1) * stride + c_low
+						flip_cw = false
+					2:  # +Z: z = +192 -> +216
+						out0 = (g_end + 1) * stride + (g_start + m)
+						out1 = (g_end + 1) * stride + (g_start + m + 1)
+						flip_cw = false
+					_:  # -Z: z = -192 -> -216
+						out0 = c_low * stride + (g_start + m)
+						out1 = c_low * stride + (g_start + m + 1)
+						flip_cw = true
+				for s in range(0, mid):
+					if flip_cw:
+						indices.append_array([v_in[k0 + s], out0, v_in[k0 + s + 1]])
+					else:
+						indices.append_array([v_in[k0 + s], v_in[k0 + s + 1], out0])
 				if flip_cw:
-					indices.append_array([v_in[k0 + s], out0, v_in[k0 + s + 1]])
+					indices.append_array([v_in[k0 + mid], out0, out1])
 				else:
-					indices.append_array([v_in[k0 + s], v_in[k0 + s + 1], out0])
-			if flip_cw:
-				indices.append_array([v_in[k0 + mid], out0, out1])
-			else:
-				indices.append_array([v_in[k0 + mid], out1, out0])
-			for s in range(mid, COLLAR_DIVS):
-				if flip_cw:
-					indices.append_array([v_in[k0 + s], out1, v_in[k0 + s + 1]])
-				else:
-					indices.append_array([v_in[k0 + s], v_in[k0 + s + 1], out1])
+					indices.append_array([v_in[k0 + mid], out1, out0])
+				for s in range(mid, COLLAR_DIVS):
+					if flip_cw:
+						indices.append_array([v_in[k0 + s], out1, v_in[k0 + s + 1]])
+					else:
+						indices.append_array([v_in[k0 + s], v_in[k0 + s + 1], out1])
+		_geo_put("horizon", {
+			"verts": verts, "normals": normals, "uvs": uvs,
+			"colors": colors, "indices": indices,
+		})
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
@@ -4024,9 +4407,11 @@ static func _build_horizon_ring(root: Node3D, map_name: String,
 	body.name = "HorizonCollision"
 	body.collision_layer = 1
 	body.collision_mask = 1
-	var shape: ConcavePolygonShape3D = mesh.create_trimesh_shape() as ConcavePolygonShape3D
-	if shape != null:
+	var h_faces := mesh.get_faces()
+	if not h_faces.is_empty():
+		var shape := ConcavePolygonShape3D.new()
 		shape.backface_collision = true
+		shape.set_faces(h_faces)
 		var cs := CollisionShape3D.new()
 		cs.shape = shape
 		body.add_child(cs)
@@ -4235,22 +4620,36 @@ static func _build_roads(root: Node3D, map_name: String) -> void:
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
-	for pts in _road_points(map_name):
-		# Resample the coarse control points before clipping.  The old two-point
-		# road segments could pass straight through the hero hall because only
-		# the endpoints were tested against the clear zone.  A 2 m step gives
-		# the clip pass enough vertices to split exactly on the hall footprint.
-		var dense := _resample_polyline(pts, 2.0)
-		var current := PackedVector2Array()
-		for p in dense:
-			if _hall_clear_zone(map_name, p.x, p.y):
-				if current.size() >= 2:
-					_ribbon_append(current, width, 0.045, verts, normals, uvs, indices)
-				current = PackedVector2Array()
-			else:
-				current.append(p)
-		if current.size() >= 2:
-			_ribbon_append(current, width, 0.045, verts, normals, uvs, indices)
+	var cached_roads := _geo_get("roads")
+	if cached_roads.has("verts") and cached_roads["verts"] is PackedVector3Array \
+			and cached_roads["normals"] is PackedVector3Array \
+			and cached_roads["uvs"] is PackedVector2Array \
+			and cached_roads["indices"] is PackedInt32Array:
+		verts = cached_roads["verts"]
+		normals = cached_roads["normals"]
+		uvs = cached_roads["uvs"]
+		indices = cached_roads["indices"]
+	else:
+		for pts in _road_points(map_name):
+			# Resample the coarse control points before clipping.  The old two-point
+			# road segments could pass straight through the hero hall because only
+			# the endpoints were tested against the clear zone.  A 2 m step gives
+			# the clip pass enough vertices to split exactly on the hall footprint.
+			var dense := _resample_polyline(pts, 2.0)
+			var current := PackedVector2Array()
+			for p in dense:
+				if _hall_clear_zone(map_name, p.x, p.y):
+					if current.size() >= 2:
+						_ribbon_append(current, width, 0.045, verts, normals, uvs, indices)
+					current = PackedVector2Array()
+				else:
+					current.append(p)
+			if current.size() >= 2:
+				_ribbon_append(current, width, 0.045, verts, normals, uvs, indices)
+		if not verts.is_empty():
+			_geo_put("roads", {
+				"verts": verts, "normals": normals, "uvs": uvs, "indices": indices,
+			})
 	if verts.is_empty():
 		return
 	var arrays := []
@@ -8562,7 +8961,8 @@ static func _build_props(root: Node3D, map_name: String) -> void:
 		var pipe_mesh := first_item["mesh"] as Mesh
 		var tri_shape := pipe_mesh.create_trimesh_shape() if pipe_mesh != null else null
 		if tri_shape != null:
-			tri_shape.backface_collision = false
+			if tri_shape.backface_collision:
+				tri_shape.backface_collision = false
 			for item in hollow_xfs:
 				var item_data: Dictionary = item
 				var pipe_body := StaticBody3D.new()
@@ -10042,6 +10442,23 @@ static func _build_village_river_reeds(root: Node3D, map_name: String, wl: float
 		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 
+## Drops only the mutable state owned by one level.  Shared resource, texture
+## and geometry caches stay alive so the next level can reuse them.
+static func clear_level_state() -> void:
+	_hero_tree_slots["oak"].clear()
+	_hero_tree_slots["pine"].clear()
+	_placed_tree_positions.clear()
+	_poi_positions.clear()
+	_reserved_zones.clear()
+	_structure_exclusions.clear()
+	_structure_registry.clear()
+	_contact_shadow_queues.clear()
+	_windbreak_positions.clear()
+	_geo_active = {}
+	_geo_active_path = ""
+	_geo_dirty = false
+
+
 ## QA-only: drop static resource caches so headless tests that load several
 ## maps can exit without "resources still in use at exit" noise.  Never called
 ## during normal play (level transitions reuse these caches on purpose).
@@ -10076,3 +10493,12 @@ static func qa_clear_caches() -> void:
 	_crack_streak_tex_cache = null
 	_windbreak_positions.clear()
 	_low_canopy_cache.clear()
+	_geo_mem_cache.clear()
+	_geo_active = {}
+	_geo_active_path = ""
+	_geo_dirty = false
+	_height_grid_cache.clear()
+	_hall_pad_cache.clear()
+	_trimesh_cache.clear()
+	_trench_bounds_cache.clear()
+	_crater_bounds_cache.clear()

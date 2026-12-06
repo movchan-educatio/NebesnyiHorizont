@@ -76,6 +76,13 @@ const BUILDING_EXCLUSIONS := [
 
 static var _ruins_sky_mat: PanoramaSkyMaterial = null
 static var _ruins_tex_cache: Dictionary = {}
+static var _ruins_extra_tris_cache: PackedVector3Array = PackedVector3Array()
+
+
+static func clear_static_caches() -> void:
+	_ruins_sky_mat = null
+	_ruins_tex_cache.clear()
+	_ruins_extra_tris_cache = PackedVector3Array()
 
 var _map_instance: Node3D = null
 var _sky_fill_light: DirectionalLight3D = null
@@ -154,50 +161,80 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 					if shape_lname.contains("ground") or shape_lname.contains("terrain") \
 							or shape_lname.contains("floor") or shape_lname.contains("road"):
 						is_ground_shape = true
-					(cs.shape as ConcavePolygonShape3D).backface_collision = false
+					var tri := cs.shape as ConcavePolygonShape3D
+					if tri.backface_collision:
+						tri.backface_collision = false
 
 	# 2. Build exact hollow-preserving ConcavePolygonShape3D for hero structures
 	# that had collide=False in Blender (cooling tower, pipe tunnel, billboard, hall roofs)
 	var extra_tris := PackedVector3Array()
-	var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
-		"dirt": true, "grass": true, "asphalt": true, "road": true,
-		"pavement": true, "gravel": true, "wild_rooibos_bush": true,
-		"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
-		"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
-		"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
-		"loco_black": true, "loco_red": true, "brass": true, "glass": true, "lamp": true}
-	for node in map_root.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		if mi.mesh == null:
-			continue
-		var mname := String(mi.name)
-		if mname.begins_with("Train_") or mname.begins_with("EFFECTS_") or mname == "P_overhead_crane":
-			continue
-		var xf := mi.global_transform
-		for s in range(mi.mesh.get_surface_count()):
-			var mat := mi.get_active_material(s)
-			var mat_name := String(mat.resource_name).to_lower() if mat != null else ""
-			if skip_mats.has(mat_name):
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var cache_path := ""
+	if use_cache:
+		var stamp := "%d_%d" % [
+			FileAccess.get_modified_time(MAP_SCENE),
+			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
+		]
+		cache_path = "user://terrain_cache/ruins_extra_tris_v1_%s.bin" % stamp
+		if not _ruins_extra_tris_cache.is_empty():
+			extra_tris = _ruins_extra_tris_cache
+		elif FileAccess.file_exists(cache_path):
+			var cf := FileAccess.open(cache_path, FileAccess.READ)
+			if cf != null:
+				var loaded: Variant = cf.get_var(false)
+				cf.close()
+				if loaded is PackedVector3Array:
+					extra_tris = loaded
+					_ruins_extra_tris_cache = extra_tris
+	if extra_tris.is_empty():
+		var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
+			"dirt": true, "grass": true, "asphalt": true, "road": true,
+			"pavement": true, "gravel": true, "wild_rooibos_bush": true,
+			"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
+			"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
+			"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
+			"loco_black": true, "loco_red": true, "brass": true, "glass": true, "lamp": true}
+		for node in map_root.find_children("*", "MeshInstance3D", true, false):
+			var mi := node as MeshInstance3D
+			if mi.mesh == null:
 				continue
-			var arrays := mi.mesh.surface_get_arrays(s)
-			if arrays.is_empty():
+			var mname := String(mi.name)
+			if mname.begins_with("Train_") or mname.begins_with("EFFECTS_") or mname == "P_overhead_crane":
 				continue
-			var verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-			if verts.is_empty():
-				continue
-			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-			var tri_verts: int = indices.size() if not indices.is_empty() else verts.size()
-			var i := 0
-			while i + 2 < tri_verts:
-				var v0 := xf * verts[indices[i] if not indices.is_empty() else i]
-				var v1 := xf * verts[indices[i + 1] if not indices.is_empty() else (i + 1)]
-				var v2 := xf * verts[indices[i + 2] if not indices.is_empty() else (i + 2)]
-				var c := (v0 + v1 + v2) * (1.0 / 3.0)
-				if absf(c.x) <= 290.0 and absf(c.z) <= 290.0 and c.y >= 0.25:
-					extra_tris.append(v0)
-					extra_tris.append(v1)
-					extra_tris.append(v2)
-				i += 3
+			var xf := mi.global_transform
+			for s in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(s)
+				var mat_name := String(mat.resource_name).to_lower() if mat != null else ""
+				if skip_mats.has(mat_name):
+					continue
+				var arrays := mi.mesh.surface_get_arrays(s)
+				if arrays.is_empty():
+					continue
+				var verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+				if verts.is_empty():
+					continue
+				var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+				var tri_verts: int = indices.size() if not indices.is_empty() else verts.size()
+				var i := 0
+				while i + 2 < tri_verts:
+					var v0 := xf * verts[indices[i] if not indices.is_empty() else i]
+					var v1 := xf * verts[indices[i + 1] if not indices.is_empty() else (i + 1)]
+					var v2 := xf * verts[indices[i + 2] if not indices.is_empty() else (i + 2)]
+					var c := (v0 + v1 + v2) * (1.0 / 3.0)
+					if absf(c.x) <= 290.0 and absf(c.z) <= 290.0 and c.y >= 0.25:
+						extra_tris.append(v0)
+						extra_tris.append(v1)
+						extra_tris.append(v2)
+					i += 3
+		if use_cache and not extra_tris.is_empty():
+			_ruins_extra_tris_cache = extra_tris
+			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+			if wf != null:
+				wf.store_var(extra_tris)
+				wf.close()
+			else:
+				push_warning("[RuinsLevel] failed to write cache: " + cache_path)
 
 	var struct_body := map_root.get_node_or_null("RuinsStructuralCollision") as StaticBody3D
 	if struct_body == null and not extra_tris.is_empty():

@@ -1309,7 +1309,10 @@ func _mark_gate_passed(gate: Dictionary) -> void:
 	gate["passed"] = true
 	passed_count += 1
 	_tint_gate_passed(gate)
-	CombatSfxScript.play_hitmarker(self, true)
+	if Audio != null and Audio.has_method("play_gate_pass"):
+		Audio.call("play_gate_pass")
+	else:
+		CombatSfxScript.play_hitmarker(self, true)
 	if passed_count >= GATE_COUNT:
 		show_toast(_tx("✓ ВСІ 6 ВОРІТ ПРОЙДЕНО! КУРС ЗАВЕРШЕНО.",
 				"✓ ALL 6 GATES CLEARED! COURSE COMPLETE."))

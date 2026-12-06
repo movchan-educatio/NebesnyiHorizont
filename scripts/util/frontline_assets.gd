@@ -110,14 +110,21 @@ static func spawn_prop(parent: Node3D, prop_name: String, pos: Vector3,
 			meshes.append(child_mi)
 	for mesh_mi in meshes:
 		_texture_prop(mesh_mi, prop_name)
-		var shape: Shape3D = null
-		if need_trimesh:
-			var tri := mesh_mi.mesh.create_trimesh_shape()
-			if tri != null:
-				tri.backface_collision = true
-				shape = tri
-		elif need_convex:
-			shape = mesh_mi.mesh.create_convex_shape(true, false)
+		var shape_key := (mesh_mi.mesh.resource_path if not mesh_mi.mesh.resource_path.is_empty() \
+				else str(mesh_mi.mesh.get_instance_id())) + ("|tri" if need_trimesh else "|cvx")
+		var shape: Shape3D = _prop_shape_cache.get(shape_key, null) as Shape3D
+		if shape == null:
+			if need_trimesh:
+				var faces := mesh_mi.mesh.get_faces()
+				if not faces.is_empty():
+					var tri := ConcavePolygonShape3D.new()
+					tri.backface_collision = true
+					tri.set_faces(faces)
+					shape = tri
+			elif need_convex:
+				shape = mesh_mi.mesh.create_convex_shape(true, false)
+			if shape != null:
+				_prop_shape_cache[shape_key] = shape
 		if shape == null:
 			continue
 		var body := StaticBody3D.new()
@@ -271,6 +278,15 @@ static func _hide_collision_meshes(node: Node) -> void:
 
 static var _prop_mat_cache := {}
 static var _hazard_prop_tex: ImageTexture = null
+static var _prop_shape_cache: Dictionary = {}
+
+
+static func clear_static_caches() -> void:
+	_prop_shape_cache.clear()
+	_cache.clear()
+	_props_library = null
+	_prop_mat_cache.clear()
+	_hazard_prop_tex = null
 
 static func _get_hazard_texture() -> Texture2D:
 	if _hazard_prop_tex != null:
@@ -370,8 +386,8 @@ static func _fix_arch(inst: Node3D) -> void:
 				new_faces.append(p2)
 				new_faces.append(p3)
 			var clean_shape := ConcavePolygonShape3D.new()
-			clean_shape.set_faces(new_faces)
 			clean_shape.backface_collision = false
+			clean_shape.set_faces(new_faces)
 			cs.shape = clean_shape
 
 	# 2. Fix materials: replace white/untextured surfaces with weathered military PBR

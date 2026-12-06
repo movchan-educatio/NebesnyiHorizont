@@ -17,7 +17,13 @@ const ORDERED_GATE_INDICES: Array[int] = [
 	2, 3, 7, 4, 5, 0, 48,
 ]
 
+static var _rig_steel_faces_cache: Array = []
+
 var _map_instance: Node3D = null
+
+
+static func clear_static_caches() -> void:
+	_rig_steel_faces_cache.clear()
 var _water_zone: Area3D = null
 var _rig_gates_passed: Dictionary = {}
 var _rig_lap_start: float = -1.0
@@ -474,40 +480,90 @@ func _build_steel_colliders() -> void:
 	var to_level := global_transform.affine_inverse()
 	var gates := _rig_gate_level_positions(to_level)
 	var added := 0
-	# Cover the whole authored rig: decks, legs, girders, pipes, helipads,
-	# hangars and tanker sub-meshes all need solid collision.
-	for mi_node in _map_instance.find_children("*", "MeshInstance3D", true, false):
-		var mi := mi_node as MeshInstance3D
-		if mi == null or mi.mesh == null or not mi.is_visible_in_tree():
-			continue
-		if mc != null and mc.is_ancestor_of(mi):
-			continue
-		if _rig_mesh_is_gate_visual(mi):
-			continue
-		var lnm := String(mi.name).to_lower()
-		if lnm.contains("flare") or lnm.contains("glow") or lnm.contains("light") \
-				or lnm.contains("ocean") or lnm.contains("water") or lnm.contains("sky") \
-				or lnm.contains("flame") or lnm.contains("smoke"):
-			continue
-		var faces := mi.mesh.get_faces()
-		if faces.size() < 3:
-			continue
-		var world_xform := to_level * mi.global_transform
-		var world_faces := _rig_world_faces(faces, world_xform, gates, GATE_MESH_CLEAR)
-		if world_faces.size() < 3:
-			continue
-		var tri := ConcavePolygonShape3D.new()
-		tri.set_faces(world_faces)
-		tri.backface_collision = false
-		var sb := StaticBody3D.new()
-		sb.name = "WorldSteel_%s" % mi.name
-		sb.collision_layer = 1
-		sb.collision_mask = 1
-		var cs := CollisionShape3D.new()
-		cs.shape = tri
-		sb.add_child(cs)
-		container.add_child(sb)
-		added += 1
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var cache_path := ""
+	var cached_entries: Array = []
+	if use_cache:
+		var stamp := "%d_%d" % [
+			FileAccess.get_modified_time(MAP_SCENE),
+			FileAccess.get_modified_time("res://sceneries/OilRigLevel.gd"),
+		]
+		cache_path = "user://terrain_cache/oilrig_steel_v1_%s.bin" % stamp
+		if not _rig_steel_faces_cache.is_empty():
+			cached_entries = _rig_steel_faces_cache
+		elif FileAccess.file_exists(cache_path):
+			var cf := FileAccess.open(cache_path, FileAccess.READ)
+			if cf != null:
+				var loaded: Variant = cf.get_var(false)
+				cf.close()
+				if loaded is Array:
+					cached_entries = loaded
+					_rig_steel_faces_cache = cached_entries
+	if not cached_entries.is_empty():
+		for entry in cached_entries:
+			if not (entry is Array) or entry.size() < 2:
+				continue
+			var world_faces: PackedVector3Array = entry[1]
+			if world_faces.size() < 3:
+				continue
+			var tri := ConcavePolygonShape3D.new()
+			tri.backface_collision = false
+			tri.set_faces(world_faces)
+			var sb := StaticBody3D.new()
+			sb.name = "WorldSteel_%s" % str(entry[0])
+			sb.collision_layer = 1
+			sb.collision_mask = 1
+			var cs := CollisionShape3D.new()
+			cs.shape = tri
+			sb.add_child(cs)
+			container.add_child(sb)
+			added += 1
+	else:
+		var built_entries: Array = []
+		# Cover the whole authored rig: decks, legs, girders, pipes, helipads,
+		# hangars and tanker sub-meshes all need solid collision.
+		for mi_node in _map_instance.find_children("*", "MeshInstance3D", true, false):
+			var mi := mi_node as MeshInstance3D
+			if mi == null or mi.mesh == null or not mi.is_visible_in_tree():
+				continue
+			if mc != null and mc.is_ancestor_of(mi):
+				continue
+			if _rig_mesh_is_gate_visual(mi):
+				continue
+			var lnm := String(mi.name).to_lower()
+			if lnm.contains("flare") or lnm.contains("glow") or lnm.contains("light") \
+					or lnm.contains("ocean") or lnm.contains("water") or lnm.contains("sky") \
+					or lnm.contains("flame") or lnm.contains("smoke"):
+				continue
+			var faces := mi.mesh.get_faces()
+			if faces.size() < 3:
+				continue
+			var world_xform := to_level * mi.global_transform
+			var world_faces := _rig_world_faces(faces, world_xform, gates, GATE_MESH_CLEAR)
+			if world_faces.size() < 3:
+				continue
+			built_entries.append([String(mi.name), world_faces])
+			var tri := ConcavePolygonShape3D.new()
+			tri.backface_collision = false
+			tri.set_faces(world_faces)
+			var sb := StaticBody3D.new()
+			sb.name = "WorldSteel_%s" % mi.name
+			sb.collision_layer = 1
+			sb.collision_mask = 1
+			var cs := CollisionShape3D.new()
+			cs.shape = tri
+			sb.add_child(cs)
+			container.add_child(sb)
+			added += 1
+		if use_cache and not built_entries.is_empty():
+			_rig_steel_faces_cache = built_entries
+			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+			if wf != null:
+				wf.store_var(built_entries)
+				wf.close()
+			else:
+				push_warning("[OilRigLevel] failed to write cache: " + cache_path)
 	var shapes_added := 0
 	if mc != null:
 		shapes_added = _build_world_map_colliders(mc, container, to_level, gates)
@@ -1062,8 +1118,8 @@ func _on_oilrig_gate_entered(body: Node3D, gate_idx: int) -> void:
 	var total := maxi(_rig_gate_triggers.size(), 1)
 	var elapsed := maxf(0.0, now_s - _rig_lap_start)
 	_score += 50
-	if Audio != null and Audio.has_method("play_radio_confirm_beep"):
-		Audio.call("play_radio_confirm_beep", -9.0)
+	if Audio != null and Audio.has_method("play_gate_pass"):
+		Audio.call("play_gate_pass")
 	Haptics.trigger_ui_tap()
 	if passed >= total:
 		if _rig_best_lap <= 0.0 or elapsed < _rig_best_lap:

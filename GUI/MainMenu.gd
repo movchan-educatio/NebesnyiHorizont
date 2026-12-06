@@ -10,7 +10,6 @@ const FRONTLINE_LEVELS := {
 	"valley": "res://sceneries/BigLevel.tscn",
 	"promzona_plavni": "res://sceneries/PromzonaPlavniLevel.tscn",
 	"airport": "res://sceneries/AirportLevel.tscn",
-	"uman": "res://sceneries/UmanLevel.tscn",
 	"oilrig": "res://sceneries/OilRigLevel.tscn",
 	"lis_forest_freestyle": "res://sceneries/LisLevel.tscn",
 	"ruins": "res://sceneries/RuinsLevel.tscn",
@@ -2823,15 +2822,8 @@ func _begin_loading(path: String) -> void:
 	# the old-map flash without breaking resource loads.
 	if not is_instance_valid(_loading_bar):
 		return
-	var tween := create_tween()
-	tween.tween_property(_loading_bar, "value", 45.0, 0.25) \
-			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	# Keep the percentage label in step with the smoothly tweened bar.
-	while tween.is_running() and is_instance_valid(_loading_bar):
-		LoadingScreen.set_progress(get_tree(), _loading_bar.value)
-		await get_tree().process_frame
-	LoadingScreen.set_progress(get_tree(), 45.0)
-	# Hold 45% for one visible frame before the synchronous scene swap.
+	_loading_bar.value = 35.0
+	LoadingScreen.set_progress(get_tree(), 35.0)
 	await get_tree().process_frame
 	if not is_inside_tree():
 		return

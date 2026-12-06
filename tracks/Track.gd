@@ -169,7 +169,10 @@ func set_race_state(state: int) -> void:
 func _on_checkpoint_passed(cp: Checkpoint) -> void:
 	if cp != current_checkpoint:
 		return
-	_play_race_stream(CombatSfx.race_stream("gate"))
+	if Audio != null and Audio.has_method("play_gate_pass"):
+		Audio.call("play_gate_pass")
+	else:
+		_play_race_stream(CombatSfx.race_stream("gate"))
 	current_checkpoint.set_active(false)
 	if current >= lap_end:
 		if current_lap < laps:

@@ -2102,7 +2102,13 @@ static func play_target_hit(parent: Node, world_position: Vector3,
 		play_armor_hit(parent, world_position, heavy, -2.0)
 
 
+static var _prewarmed := false
+
+
 static func prewarm() -> void:
+	if _prewarmed:
+		return
+	_prewarmed = true
 	boom_stream()
 	heavy_boom_stream()
 	shot_stream()
@@ -2118,6 +2124,7 @@ static func prewarm() -> void:
 	player_launcher_stream()
 	player_rifle_stream(0)
 	player_turret_stream(0)
+	race_stream("gate")
 
 
 ## High-definition 44.1 kHz studio weapon SFX for player-fired weapons (no harsh sawtooths).
@@ -2401,3 +2408,4 @@ static func clear_caches() -> void:
 	_player_rifle_streams.clear()
 	_player_turret_streams.clear()
 	_active_3d_voices = 0
+	_prewarmed = false

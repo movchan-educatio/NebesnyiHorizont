@@ -837,10 +837,14 @@ func _harden_solid_colliders(node: Node) -> void:
 		var nm := String(body.name).to_lower()
 		var is_flat := nm.contains("paint") or nm.contains("tarmac") \
 				or nm.contains("ground") or nm.contains("terrain")
-		for cs_node in body.find_children("*", "CollisionShape3D", true, false):
-			var shape: Shape3D = (cs_node as CollisionShape3D).shape
-			if shape is ConcavePolygonShape3D:
-				(shape as ConcavePolygonShape3D).backface_collision = not is_flat
+		for cs_node in body.get_children():
+			if cs_node is CollisionShape3D:
+				var shape: Shape3D = (cs_node as CollisionShape3D).shape
+				if shape is ConcavePolygonShape3D:
+					var tri := shape as ConcavePolygonShape3D
+					var want_bf := not is_flat
+					if tri.backface_collision != want_bf:
+						tri.backface_collision = want_bf
 	for child in node.get_children():
 		_harden_solid_colliders(child)
 
@@ -1301,6 +1305,8 @@ func _add_trimesh_collider_to_mesh(mi: MeshInstance3D) -> void:
 	var shape: ConcavePolygonShape3D = null
 	if mesh.get_surface_count() <= 1:
 		shape = mesh.create_trimesh_shape() as ConcavePolygonShape3D
+		if shape != null and not shape.backface_collision:
+			shape.backface_collision = true
 	else:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1308,10 +1314,13 @@ func _add_trimesh_collider_to_mesh(mi: MeshInstance3D) -> void:
 			st.append_from(mesh, s, Transform3D.IDENTITY)
 		var merged := st.commit()
 		if merged != null:
-			shape = merged.create_trimesh_shape() as ConcavePolygonShape3D
+			var m_faces := merged.get_faces()
+			if not m_faces.is_empty():
+				shape = ConcavePolygonShape3D.new()
+				shape.backface_collision = true
+				shape.set_faces(m_faces)
 	if shape == null:
 		return
-	shape.backface_collision = true
 	var body := StaticBody3D.new()
 	body.name = "LandmarkTrimeshCol"
 	body.collision_layer = 1

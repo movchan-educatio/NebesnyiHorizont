@@ -38,28 +38,51 @@ const GROUND_FIX := {
 	"-126.488,-301.386,5.580": 5.62,
 }
 
-var _mesh_cache: Dictionary = {}
-var _crown_offsets: Dictionary = {}
-var _terr_heights: PackedFloat32Array = PackedFloat32Array()
+static var _s_mesh_cache: Dictionary = {}
+static var _s_crown_offsets: Dictionary = {}
+static var _s_scatter_groups: Dictionary = {}
+static var _s_terr_heights: PackedFloat32Array = PackedFloat32Array()
+
 var chunk_count: int = 0
 var instance_count: int = 0
 var fixes_applied: int = 0
 
 
+static func clear_static_caches() -> void:
+	_s_mesh_cache.clear()
+	_s_crown_offsets.clear()
+	_s_scatter_groups.clear()
+	_s_terr_heights = PackedFloat32Array()
+
+
+static func _mesh_tri_metric(m: Mesh) -> int:
+	if m == null:
+		return 0
+	var am := m as ArrayMesh
+	if am != null:
+		var total := 0
+		for s in range(am.get_surface_count()):
+			var ilen: int = am.surface_get_array_index_len(s)
+			total += ilen if ilen > 0 else am.surface_get_array_len(s)
+		return total
+	return m.get_faces().size()
+
+
 func _ready() -> void:
 	_build_terrain_height_grid()
-	var f := FileAccess.open(SCATTER_JSON, FileAccess.READ)
-	if f == null:
-		push_warning("[LIS] scatter_transforms.json missing — MultiMesh scatter skipped")
-		return
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
-	if typeof(parsed) != TYPE_DICTIONARY:
-		push_warning("[LIS] bad scatter JSON")
-		return
-	var groups: Dictionary = parsed.get("groups", {})
-	for mid in groups.keys():
-		var entries: Array = groups[mid]
+	if _s_scatter_groups.is_empty():
+		var f := FileAccess.open(SCATTER_JSON, FileAccess.READ)
+		if f == null:
+			push_warning("[LIS] scatter_transforms.json missing — MultiMesh scatter skipped")
+			return
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if typeof(parsed) != TYPE_DICTIONARY:
+			push_warning("[LIS] bad scatter JSON")
+			return
+		_s_scatter_groups = parsed.get("groups", {})
+	for mid in _s_scatter_groups.keys():
+		var entries: Array = _s_scatter_groups[mid]
 		if entries.is_empty():
 			continue
 		var meshes: Array[Mesh] = _meshes_for(mid)
@@ -72,16 +95,16 @@ func _ready() -> void:
 
 
 func _meshes_for(mid: String) -> Array[Mesh]:
-	if _mesh_cache.has(mid):
-		return _mesh_cache[mid]
+	if _s_mesh_cache.has(mid):
+		return _s_mesh_cache[mid]
 	var out: Array[Mesh] = []
 	var path := PROTO_DIR + "proto_%s.glb" % mid
 	if not ResourceLoader.exists(path):
-		_mesh_cache[mid] = out
+		_s_mesh_cache[mid] = out
 		return out
 	var packed: PackedScene = load(path)
 	if packed == null:
-		_mesh_cache[mid] = out
+		_s_mesh_cache[mid] = out
 		return out
 	var inst: Node = packed.instantiate()
 	var all: Array[Mesh] = []
@@ -95,7 +118,9 @@ func _meshes_for(mid: String) -> Array[Mesh]:
 		# (tree_trunk_*). Each conifer has ~725 crown faces + ~700 trunk faces
 		# (~338k tris total across all 488 pines), matching the source previews.
 		var crown: Mesh = null
+		var crown_metric := -1
 		var trunk: Mesh = null
+		var trunk_metric := -1
 		for m in all:
 			var nm := String(m.resource_name).to_lower()
 			var has_needle := false
@@ -108,16 +133,22 @@ func _meshes_for(mid: String) -> Array[Mesh]:
 						has_needle = true
 					elif mnm.contains("wood") or mnm.contains("bark") or mnm.contains("trunk"):
 						has_wood = true
+			var metric := _mesh_tri_metric(m)
 			if has_needle or nm.contains("foliage"):
-				if crown == null or m.get_faces().size() > crown.get_faces().size():
+				if crown == null or metric > crown_metric:
 					crown = m
+					crown_metric = metric
 			elif has_wood or nm.contains("trunk"):
-				if trunk == null or m.get_faces().size() > trunk.get_faces().size():
+				if trunk == null or metric > trunk_metric:
 					trunk = m
+					trunk_metric = metric
 		if trunk == null:
 			for m in all:
-				if m != crown and (trunk == null or m.get_faces().size() > trunk.get_faces().size()):
-					trunk = m
+				if m != crown:
+					var metric := _mesh_tri_metric(m)
+					if trunk == null or metric > trunk_metric:
+						trunk = m
+						trunk_metric = metric
 		if crown != null:
 			out.push_back(crown)
 		if trunk != null:
@@ -125,17 +156,20 @@ func _meshes_for(mid: String) -> Array[Mesh]:
 		if not out.is_empty():
 			# Trunks start at y = 0; only shift orphan crowns without trunks.
 			if trunk == null and crown != null:
-				_crown_offsets[mid] = crown.get_aabb().position.y
-			_mesh_cache[mid] = out
+				_s_crown_offsets[mid] = crown.get_aabb().position.y
+			_s_mesh_cache[mid] = out
 			return out
 	# Other prototypes keep the single largest mesh (mobile draw-call budget).
 	var best: Mesh = null
+	var best_metric := -1
 	for m in all:
-		if best == null or m.get_faces().size() > best.get_faces().size():
+		var metric := _mesh_tri_metric(m)
+		if best == null or metric > best_metric:
 			best = m
+			best_metric = metric
 	if best:
 		out.push_back(best)
-	_mesh_cache[mid] = out
+	_s_mesh_cache[mid] = out
 	return out
 
 
@@ -170,7 +204,7 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 			if terr_y > -900.0 and p.y - terr_y > 0.45:
 				p.y = terr_y - 0.05
 				fixes_applied += 1
-		p.y -= float(_crown_offsets.get(mid, 0.0)) * s
+		p.y -= float(_s_crown_offsets.get(mid, 0.0)) * s
 		var key := Vector2i(floori(p.x / CHUNK_SIZE), floori(p.z / CHUNK_SIZE))
 		if not buckets.has(key):
 			buckets[key] = []
@@ -216,7 +250,8 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 
 
 func _build_terrain_height_grid() -> void:
-	_terr_heights.clear()
+	if not _s_terr_heights.is_empty():
+		return
 	var map_root := get_parent()
 	if map_root == null:
 		return
@@ -229,8 +264,9 @@ func _build_terrain_height_grid() -> void:
 	var verts := arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
 	if verts.is_empty():
 		return
-	_terr_heights.resize(TERR_GRID_N * TERR_GRID_N)
-	_terr_heights.fill(-999.0)
+	var heights := PackedFloat32Array()
+	heights.resize(TERR_GRID_N * TERR_GRID_N)
+	heights.fill(-999.0)
 	var xf := tp.transform
 	for v in verts:
 		var wp := xf * v
@@ -238,12 +274,13 @@ func _build_terrain_height_grid() -> void:
 		var iz := roundi((wp.z + TERR_HALF) / TERR_STEP)
 		if ix >= 0 and ix < TERR_GRID_N and iz >= 0 and iz < TERR_GRID_N:
 			var cell := iz * TERR_GRID_N + ix
-			if wp.y > _terr_heights[cell]:
-				_terr_heights[cell] = wp.y
+			if wp.y > heights[cell]:
+				heights[cell] = wp.y
+	_s_terr_heights = heights
 
 
 func _sample_terrain_grid(x: float, z: float) -> float:
-	if _terr_heights.is_empty() or absf(x) > TERR_HALF or absf(z) > TERR_HALF:
+	if _s_terr_heights.is_empty() or absf(x) > TERR_HALF or absf(z) > TERR_HALF:
 		return -999.0
 	var fx := (x + TERR_HALF) / TERR_STEP
 	var fz := (z + TERR_HALF) / TERR_STEP
@@ -251,10 +288,10 @@ func _sample_terrain_grid(x: float, z: float) -> float:
 	var iz0 := clampi(int(floor(fz)), 0, TERR_GRID_N - 2)
 	var tx := clampf(fx - float(ix0), 0.0, 1.0)
 	var tz := clampf(fz - float(iz0), 0.0, 1.0)
-	var h00 := _terr_heights[iz0 * TERR_GRID_N + ix0]
-	var h10 := _terr_heights[iz0 * TERR_GRID_N + ix0 + 1]
-	var h01 := _terr_heights[(iz0 + 1) * TERR_GRID_N + ix0]
-	var h11 := _terr_heights[(iz0 + 1) * TERR_GRID_N + ix0 + 1]
+	var h00 := _s_terr_heights[iz0 * TERR_GRID_N + ix0]
+	var h10 := _s_terr_heights[iz0 * TERR_GRID_N + ix0 + 1]
+	var h01 := _s_terr_heights[(iz0 + 1) * TERR_GRID_N + ix0]
+	var h11 := _s_terr_heights[(iz0 + 1) * TERR_GRID_N + ix0 + 1]
 	if h00 < -900.0 or h10 < -900.0 or h01 < -900.0 or h11 < -900.0:
 		return -999.0
 	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
