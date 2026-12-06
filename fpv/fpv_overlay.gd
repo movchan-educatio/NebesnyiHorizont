@@ -24,6 +24,7 @@ var _manual_override := false
 var _no_sharpen := false
 var _auto_timer := 0.0
 var _cinematic_node: CanvasItem = null
+var _ready_done := false
 var _last_s3d := -1.0
 var _last_screen_size := Vector2(-1.0, -1.0)
 var _last_clean_only := -1
@@ -53,13 +54,25 @@ func _ready() -> void:
 			and (OS.has_environment("DRONE_VIDEO_MODE") \
 			or OS.has_environment("DRONE_SHOW_FPV_EFFECTS"))
 	_material = overlay.material as ShaderMaterial
+	if get_node_or_null("FpvBBC") == null:
+		var bbc := BackBufferCopy.new()
+		bbc.name = "FpvBBC"
+		bbc.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+		add_child(bbc)
+		move_child(bbc, 0)
 	_reb = get_tree().get_first_node_in_group("reb_system")
 	_cinematic_node = get_tree().get_first_node_in_group("cinematic_overlay") as CanvasItem
-	_update_auto_visibility()
 	_mode = int(Graphics.fpv_video_mode)
+	# Activate non-default video modes (Analog / FLIR) automatically if selected in menu.
+	if _mode == 0 or _mode >= 2:
+		_user_visible = true
+		_manual_override = true
+	_update_auto_visibility()
 	# QA hook: render a specific downlink look without touching saved settings.
 	if OS.has_environment("DRONE_VIDEO_MODE"):
 		_mode = clampi(int(OS.get_environment("DRONE_VIDEO_MODE")), 0, 3)
+		_user_visible = true
+		_manual_override = true
 	if not Graphics.fpv_video_mode_changed.is_connected(_on_video_mode_changed):
 		Graphics.fpv_video_mode_changed.connect(_on_video_mode_changed)
 	_on_video_mode_changed(_mode)
@@ -67,6 +80,7 @@ func _ready() -> void:
 	var parent := get_parent()
 	if parent != null:
 		_radio = parent.get_node_or_null("RadioController")
+	_ready_done = true
 
 
 func _sync_fisheye_barrel() -> void:
@@ -104,6 +118,13 @@ func _needs_clean_sharpen() -> bool:
 func _process(delta: float) -> void:
 	if _material == null:
 		return
+	var p_lvl := get_parent()
+	var vis_ov: Variant = p_lvl.get("_vision_overlay") if p_lvl != null else null
+	var tac_active := vis_ov is CanvasItem and (vis_ov as CanvasItem).visible
+	if tac_active:
+		# Never stack FPVOverlay over active TacticalVision (NVG/FLIR F4/T).
+		visible = false
+		return
 	if visible or _manual_override:
 		_update_auto_visibility()
 	else:
@@ -114,14 +135,6 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	_sync_fisheye_barrel()
-	var p_lvl := get_parent()
-	if p_lvl != null:
-		var vis_ov: Variant = p_lvl.get("_vision_overlay")
-		if vis_ov is CanvasItem and (vis_ov as CanvasItem).visible:
-			if _last_clean_only != 1:
-				_last_clean_only = 1
-				_material.set_shader_parameter("clean_sharpen_only", true)
-			return
 	var vp := get_viewport()
 	var s3d := clampf(vp.scaling_3d_scale, 0.25, 1.0) if vp != null else 1.0
 	var vsize := vp.get_visible_rect().size if vp != null else Vector2(1920.0, 1080.0)
@@ -163,6 +176,9 @@ func _process(delta: float) -> void:
 	if _mode != _last_mode:
 		_last_mode = _mode
 		_material.set_shader_parameter("video_mode", _mode)
+	var cur_w := int(p_lvl.get("_weather")) if p_lvl != null and p_lvl.get("_weather") != null else 0
+	var ng := 5.5 if cur_w == 3 else (1.65 if cur_w == 2 else (1.35 if (cur_w == 1 or cur_w == 4) else 1.0))
+	_material.set_shader_parameter("night_gain", ng)
 	if absf(lq - _last_lq) > 0.002:
 		_last_lq = lq
 		_material.set_shader_parameter("link_quality", lq)
@@ -208,8 +224,12 @@ func _update_auto_visibility() -> void:
 
 func _on_video_mode_changed(mode: int) -> void:
 	_mode = clampi(mode, 0, 3)
+	if _ready_done:
+		_manual_override = true
+		_user_visible = true
 	if _material != null:
 		_material.set_shader_parameter("video_mode", _mode)
+	_update_auto_visibility()
 
 
 ## External push used by the REB system and QA harnesses.

@@ -185,19 +185,21 @@ func _flash() -> void:
 
 
 func _destroy() -> void:
+	if is_destroyed:
+		return
 	is_destroyed = true
 	remove_from_group("combat_target")
-	collision_layer = 0
-	collision_mask = 0
+	set_deferred("collision_layer", 0)
+	set_deferred("collision_mask", 0)
 	var parent := get_parent()
 	var centre := global_position + Vector3.UP * _height * 0.5
-	if parent != null:
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		ExplosionScript.spawn(parent, centre, 9.0, 0.0)
 		ExplosionScript.fire_column(parent, global_position + Vector3.UP * 2.0, 12.0)
 		ExplosionScript.smoke_column(parent, centre, 40.0)
 		CombatSfxScript.play_boom(parent, global_position, 4.0, true, true)
 		CombatSfxScript.play_hitmarker(parent, true, 0.5)
-	_spawn_chunks(parent)
+		call_deferred("_spawn_chunks", parent)
 	for part in _parts:
 		if is_instance_valid(part):
 			part.queue_free()

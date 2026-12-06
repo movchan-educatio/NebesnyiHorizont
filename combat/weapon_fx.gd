@@ -224,10 +224,10 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictio
 	var bproc := ParticleProcessMaterial.new()
 	bproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	bproc.emission_sphere_radius = 0.03
-	bproc.direction = Vector3(0.0, 0.12, -1.0)
-	bproc.spread = 28.0
-	bproc.initial_velocity_min = 1.1
-	bproc.initial_velocity_max = 3.0
+	bproc.direction = Vector3(0.0, 0.08, -1.0)
+	bproc.spread = 22.0
+	bproc.initial_velocity_min = 4.2
+	bproc.initial_velocity_max = 7.8
 	bproc.gravity = Vector3(0.0, 1.35, 0.0)
 	bproc.damping_min = 4.5
 	bproc.damping_max = 7.5
@@ -345,8 +345,12 @@ static func trigger_muzzle_fx(rig: Dictionary, flash_scale: float = 1.0, is_heav
 	var flash := rig.get("flash", null) as MeshInstance3D
 	if flash != null and is_instance_valid(flash):
 		flash.visible = true
+		flash.set_meta("base_flash_scale", flash_scale)
 		flash.rotation.z = randf() * TAU
-		flash.scale = Vector3.ONE * flash_scale * randf_range(0.88, 1.18)
+		flash.scale = Vector3.ONE * flash_scale * randf_range(0.92, 1.22)
+	var fmat := rig.get("flash_mat", null) as StandardMaterial3D
+	if fmat != null and is_instance_valid(fmat):
+		fmat.albedo_color.a = 0.96
 	var light := rig.get("light", null) as OmniLight3D
 	if light != null and is_instance_valid(light):
 		light.visible = true
@@ -357,21 +361,29 @@ static func decay_muzzle_fx(rig: Dictionary, flash_timer: float) -> void:
 	if rig.is_empty():
 		return
 	var active := flash_timer > 0.0
+	var k := clampf(flash_timer / 0.055, 0.0, 1.0)
 	var flash := rig.get("flash", null) as MeshInstance3D
 	if flash != null and is_instance_valid(flash):
 		flash.visible = active
+		if active:
+			var bs := float(flash.get_meta("base_flash_scale", 1.0))
+			flash.scale = Vector3.ONE * bs * (0.45 + 0.55 * k)
+	var fmat := rig.get("flash_mat", null) as StandardMaterial3D
+	if fmat != null and is_instance_valid(fmat):
+		fmat.albedo_color.a = k
 	var light := rig.get("light", null) as OmniLight3D
 	if light != null and is_instance_valid(light):
 		light.visible = active
 		if active:
-			light.light_energy = clampf(flash_timer / 0.045, 0.0, 1.0) * 5.2
+			light.light_energy = k * 5.6
 
 
 static func _on_casing_exited() -> void:
 	_active_casings = maxi(0, _active_casings - 1)
 
 
-static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis, is_shotgun: bool = false) -> void:
+static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
+		is_shotgun: bool = false, inherit_vel: Vector3 = Vector3.ZERO) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
@@ -411,7 +423,7 @@ static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis, i
 	_active_casings += 1
 	casing.tree_exiting.connect(_on_casing_exited, CONNECT_ONE_SHOT)
 
-	var eject_vel := basis.x * randf_range(1.6, 2.5) + basis.y * randf_range(0.7, 1.4) + basis.z * randf_range(0.3, 0.8)
+	var eject_vel := inherit_vel + basis.x * randf_range(1.6, 2.5) + basis.y * randf_range(0.7, 1.4) + basis.z * randf_range(0.3, 0.8)
 	var spin := Vector3(randf_range(10.0, 22.0), randf_range(-16.0, 16.0), randf_range(12.0, 24.0))
 	var tween := casing.create_tween()
 	tween.set_parallel(true)

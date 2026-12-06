@@ -52,17 +52,18 @@ uniform bool clean_sharpen_only = false;
 // ---- thermal ---------------------------------------------------------------
 uniform float thermal_contrast : hint_range(0.5, 4.0) = 1.7;
 uniform float thermal_sensitivity : hint_range(0.5, 3.0) = 1.0;
-uniform float thermal_noise : hint_range(0.0, 0.3) = 0.045;
-uniform float thermal_scanlines : hint_range(0.0, 1.0) = 0.18;
+uniform float thermal_noise : hint_range(0.0, 0.3) = 0.025;
+uniform float thermal_scanlines : hint_range(0.0, 1.0) = 0.14;
+uniform float night_gain : hint_range(1.0, 12.0) = 1.0;
 
 vec3 rcas_sharpen(vec2 uv, vec3 center, vec2 inv_size, float strength) {
 	if (strength <= 0.001) {
 		return center;
 	}
-	vec3 n = texture(screen_texture, uv + vec2(0.0, -inv_size.y)).rgb;
-	vec3 s = texture(screen_texture, uv + vec2(0.0,  inv_size.y)).rgb;
-	vec3 w = texture(screen_texture, uv + vec2(-inv_size.x, 0.0)).rgb;
-	vec3 e = texture(screen_texture, uv + vec2( inv_size.x, 0.0)).rgb;
+	vec3 n = textureLod(screen_texture, uv + vec2(0.0, -inv_size.y), 0.0).rgb;
+	vec3 s = textureLod(screen_texture, uv + vec2(0.0,  inv_size.y), 0.0).rgb;
+	vec3 w = textureLod(screen_texture, uv + vec2(-inv_size.x, 0.0), 0.0).rgb;
+	vec3 e = textureLod(screen_texture, uv + vec2( inv_size.x, 0.0), 0.0).rgb;
 	float nc = dot(center, vec3(0.299, 0.587, 0.114));
 	float nn = dot(n, vec3(0.299, 0.587, 0.114));
 	float ns = dot(s, vec3(0.299, 0.587, 0.114));
@@ -107,9 +108,9 @@ vec2 barrel_warp(vec2 uv, float k) {
 vec3 sample_screen(vec2 uv, float chroma) {
 	vec2 dir = uv - 0.5;
 	vec3 col;
-	col.r = texture(screen_texture, 0.5 + dir * (1.0 + chroma)).r;
-	col.g = texture(screen_texture, uv).g;
-	col.b = texture(screen_texture, 0.5 + dir * (1.0 - chroma)).b;
+	col.r = textureLod(screen_texture, clamp(0.5 + dir * (1.0 + chroma), vec2(0.001), vec2(0.999)), 0.0).r;
+	col.g = textureLod(screen_texture, uv, 0.0).g;
+	col.b = textureLod(screen_texture, clamp(0.5 + dir * (1.0 - chroma), vec2(0.001), vec2(0.999)), 0.0).b;
 	return col;
 }
 
@@ -118,14 +119,16 @@ vec3 analog_pass(vec2 uv, vec3 base) {
 	vec2 size = screen_size;
 	float sig = clamp(signal_strength * 0.78 + link_quality * 0.22, 0.0, 1.0);
 	float snow = hash12(floor(uv * size * 0.85) + vec2(TIME * 61.0, TIME * 37.0));
-	float snow_amount = noise_amount + (1.0 - sig) * 0.42 + interference * 0.16;
-	vec3 col = base;
+	float snow_amount = max(noise_amount, 0.022) + (1.0 - sig) * 0.40 + interference * 0.16;
+	// Subtle NTSC color-burst soften & horizontal luma bleed even at full signal.
+	vec2 bleed = vec2(1.5 / max(size.x, 1.0), 0.0);
+	vec3 col = mix(base, (base + textureLod(screen_texture, uv - bleed, 0.0).rgb) * 0.5, 0.22);
 
 	// Motor EMI: horizontal rolling bands when the throttle is opened hard.
-	float emi = smoothstep(0.72, 1.0, throttle) * interference;
+	float emi = clamp(smoothstep(0.65, 1.0, throttle) * max(interference, 0.08), 0.0, 1.0);
 	float band = sin(uv.y * 520.0 + TIME * 71.0) * 0.5 + 0.5;
 	float roll = sin((uv.y + TIME * 0.22) * 6.28318) * 0.5 + 0.5;
-	col += vec3(0.10, 0.075, 0.03) * (band * 0.7 + roll * 0.3) * emi;
+	col += vec3(0.07, 0.055, 0.025) * (band * 0.7 + roll * 0.3) * emi;
 
 	// REB hum: wide horizontal bars and a slow rolling bright band, visible
 	// even at idle throttle when the drone enters an EW dome.
@@ -136,24 +139,25 @@ vec3 analog_pass(vec2 uv, vec3 base) {
 	col += vec3(0.05, 0.045, 0.03) * jam_roll * interference;
 
 	// Snow and horizontal sync tears grow as the signal drops.
-	col = mix(col, vec3(snow), snow_amount * (0.25 + (1.0 - sig) * 0.9));
+	col = mix(col, vec3(snow), snow_amount * (0.20 + (1.0 - sig) * 0.85));
 	float tear_band = floor(uv.y * 140.0);
 	float tear_gate = hash11(tear_band * 1.37 + floor(TIME * 21.0) * 5.13);
 	if (tear_gate < tear_amount * 0.38) {
 		float shift = (hash11(tear_band * 7.1 + floor(TIME * 21.0)) - 0.5);
-		col = mix(col, texture(screen_texture, uv + vec2(shift * tear_amount * 0.18, 0.0)).rgb,
+		col = mix(col, textureLod(screen_texture, clamp(uv + vec2(shift * tear_amount * 0.18, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb,
 				clamp(tear_amount, 0.0, 0.85));
 	}
 
-	// Full colour -> black & white at critical link level.
+	// Analog sensor contrast lift & signal-dependent desaturation.
+	col = clamp((col - 0.5) * 1.08 + 0.5, 0.0, 1.0);
 	float lum = dot(col, vec3(0.299, 0.587, 0.114));
-	float desat = clamp(desaturation + (1.0 - sig) * 1.35, 0.0, 1.0);
+	float desat = clamp(max(desaturation, 0.14) + (1.0 - sig) * 1.25, 0.0, 1.0);
 	col = mix(col, vec3(lum), desat);
 
 	// PAL/NTSC line structure.
-	float lines = 576.0;
+	float lines = 540.0;
 	float scan = sin(uv.y * lines * 3.14159) * 0.5 + 0.5;
-	col *= 1.0 - scanline_amount * scan;
+	col *= 1.0 - max(scanline_amount, 0.065) * scan;
 
 	// Weak signal adds a slow brightness breathing.
 	col *= 1.0 + sin(TIME * 7.3) * (1.0 - sig) * 0.10;
@@ -178,15 +182,15 @@ vec3 digital_pass(vec2 uv, vec3 base) {
 	jitter_uv.y += sin(TIME * 2.1) * spike * 0.018;
 	jitter_uv.x += (hash11(floor(TIME * 11.0)) - 0.5) * spike * 0.006;
 
-	vec3 col = texture(screen_texture, jitter_uv).rgb;
+	vec3 col = textureLod(screen_texture, clamp(jitter_uv, vec2(0.001), vec2(0.999)), 0.0).rgb;
 	float block_hash = hash12(floor(uv * blocks) + floor(TIME * 9.0));
 
 	// Packet loss: whole macroblocks repeat a neighbour, go grey or tear.
 	if (block_hash < packet_loss * 0.55) {
-		vec2 corrupted = block_uv + vec2(
+		vec2 corrupted = clamp(block_uv + vec2(
 				(hash12(floor(uv * blocks) + 17.0) - 0.5) * 0.12,
-				(hash12(floor(uv * blocks) + 41.0) - 0.5) * 0.05);
-		vec3 other = texture(screen_texture, corrupted).rgb;
+				(hash12(floor(uv * blocks) + 41.0) - 0.5) * 0.05), vec2(0.001), vec2(0.999));
+		vec3 other = textureLod(screen_texture, corrupted, 0.0).rgb;
 		col = mix(col, other, 0.65);
 		col = mix(col, vec3(dot(col, vec3(0.299, 0.587, 0.114))), 0.35);
 	}
@@ -199,7 +203,7 @@ vec3 digital_pass(vec2 uv, vec3 base) {
 	// Short freeze: repeat the last block row for a couple of scanlines.
 	if (spike > 0.45) {
 		float freeze_row = floor(uv.y * 32.0) / 32.0;
-		vec3 frozen = texture(screen_texture, vec2(uv.x, freeze_row + 0.015)).rgb;
+		vec3 frozen = textureLod(screen_texture, clamp(vec2(uv.x, freeze_row + 0.015), vec2(0.001), vec2(0.999)), 0.0).rgb;
 		col = mix(col, frozen, (spike - 0.45) * 0.9);
 	}
 	return col;
@@ -207,47 +211,47 @@ vec3 digital_pass(vec2 uv, vec3 base) {
 
 // --- FLIR white-hot / black-hot --------------------------------------------
 vec3 thermal_palette(float t, bool black_hot) {
-	float v = clamp(t, 0.0, 1.0);
-	vec3 col;
+	float v = smoothstep(0.02, 0.96, clamp(t, 0.0, 1.0));
 	if (black_hot) {
-		col = vec3(1.0 - v);
-		col = mix(col, vec3(1.0 - v * 0.92, 1.0 - v * 0.96, 1.0 - v), 0.3);
-	} else {
-		col = vec3(v);
-		col = mix(col, vec3(v, v * 0.94, v * 0.86), 0.35);
+		// Cool sky / ambient light grey-silver, warm targets crisp dark charcoal-black.
+		float iv = 1.0 - v;
+		return mix(vec3(0.06, 0.07, 0.08), vec3(0.90, 0.92, 0.94), iv);
 	}
-	// Warm mid-tones keep the FLIR look readable instead of flat grey.
-	col = mix(col, vec3(0.98, 0.72, 0.40), smoothstep(0.55, 0.9, v) * 0.10);
+	// White-Hot: cool background dark slate, warm structures mid-grey, heat sources crisp white.
+	vec3 col = mix(vec3(0.05, 0.06, 0.08), vec3(0.96, 0.97, 0.99), v);
+	col = mix(col, vec3(1.0, 0.95, 0.85), smoothstep(0.75, 0.98, v) * 0.15);
 	return col;
 }
 
 vec3 thermal_pass(vec2 uv, vec3 base, bool black_hot) {
 	vec2 size = screen_size;
 	float lum = dot(base, vec3(0.299, 0.587, 0.114));
-	// Map the tonemapped image into a sensor window instead of stretching
-	// everything to white: ambient ground sits mid-grey, sky is cooler and
-	// only engines/exhausts saturate.
-	float temp = clamp((lum - 0.18) * 1.5, 0.0, 1.0);
-	temp = pow(temp, 1.15) * thermal_sensitivity;
+	float gain = max(night_gain, 1.0);
+	// Logarithmic Auto-Gain Control keeps both midnight terrain and bright daylight readable.
+	float agc = log(1.0 + lum * gain * 4.5) / log(1.0 + gain * 4.5);
 
-	// Hot spots: engines, exhausts, recently fired barrels.
-	float hot = smoothstep(0.80, 0.99, lum);
-	temp = clamp(temp + hot * 0.50, 0.0, 1.0);
+	// Emphasize warm signatures (fires, explosions, heated vehicles, sun-baked roofs)
+	// and suppress cold blue sky so White-Hot reads as real LWIR instead of a photo invert.
+	float warmth = clamp((base.r - base.b) * 1.45 + max(base.r - base.g, 0.0) * 0.70, 0.0, 1.0);
+	float sky_cool = clamp((base.b - base.r) * 1.60, 0.0, 1.0) * smoothstep(0.68, 0.05, uv.y);
 
-	// A little spatial edge heat so silhouettes read like a real sensor.
-	vec2 px = 2.0 / screen_size;
-	float edge = abs(texture(screen_texture, uv + vec2(px.x, 0.0)).r - base.r)
-			+ abs(texture(screen_texture, uv - vec2(px.x, 0.0)).r - base.r)
-			+ abs(texture(screen_texture, uv + vec2(0.0, px.y)).r - base.r)
-			+ abs(texture(screen_texture, uv - vec2(0.0, px.y)).r - base.r);
-	temp = clamp(temp + edge * 0.22, 0.0, 1.0);
+	vec2 px = 1.75 / max(size, vec2(1.0));
+	float ln = dot(textureLod(screen_texture, clamp(uv + vec2(0.0, -px.y), vec2(0.001), vec2(0.999)), 0.0).rgb, vec3(0.299, 0.587, 0.114));
+	float ls = dot(textureLod(screen_texture, clamp(uv + vec2(0.0,  px.y), vec2(0.001), vec2(0.999)), 0.0).rgb, vec3(0.299, 0.587, 0.114));
+	float lw = dot(textureLod(screen_texture, clamp(uv + vec2(-px.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb, vec3(0.299, 0.587, 0.114));
+	float le = dot(textureLod(screen_texture, clamp(uv + vec2( px.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb, vec3(0.299, 0.587, 0.114));
+	float avg_nbr = (ln + ls + lw + le) * 0.25;
+	float edge = clamp((lum - avg_nbr) * gain * 2.6, -0.20, 0.26);
 
-	float grain = hash12(floor(uv * size * 0.7) + vec2(TIME * 19.0));
-	temp = clamp(temp + (grain - 0.5) * thermal_noise, 0.0, 1.0);
+	float temp = agc * (0.78 * thermal_sensitivity) + warmth * 0.36 - sky_cool * 0.30 + edge + 0.06;
+	temp = clamp((temp - 0.5) * clamp(thermal_contrast * 0.72, 0.85, 1.65) + 0.5, 0.04, 0.98);
+
+	float grain = hash12(floor(uv * size * 0.65) + vec2(TIME * 19.0));
+	temp = clamp(temp + (grain - 0.5) * thermal_noise * 0.45, 0.03, 0.99);
 	vec3 col = thermal_palette(temp, black_hot);
 
 	float scan = sin(uv.y * 420.0 * 3.14159) * 0.5 + 0.5;
-	col *= 1.0 - thermal_scanlines * scan * 0.12;
+	col *= 1.0 - thermal_scanlines * scan * 0.06;
 	return col;
 }
 
@@ -258,14 +262,14 @@ void fragment() {
 	vec2 rcas_px = 1.0 / max(size * mix(render_scale_3d, 1.0, 0.35), vec2(1.0));
 
 	if (clean_sharpen_only) {
-		vec3 base_clean = texture(screen_texture, uv).rgb;
+		vec3 base_clean = textureLod(screen_texture, uv, 0.0).rgb;
 		vec3 sharp_clean = rcas_sharpen(uv, base_clean, rcas_px,
 				sharpen_strength * upscale_boost);
 		COLOR = vec4(sharp_clean, 1.0);
 	} else {
 		// Lens: barrel distortion + chromatic aberration, shared by all modes.
 		vec2 warped = barrel_warp(uv, barrel);
-		float chroma = max(chromatic_aberration, aberration);
+		float chroma = (video_mode >= 2) ? 0.0 : max(chromatic_aberration, aberration);
 		vec3 base = sample_screen(warped, chroma);
 		if (render_scale_3d < 0.95) {
 			base = rcas_sharpen(warped, base, rcas_px,
@@ -283,10 +287,10 @@ void fragment() {
 
 		// Subtle UFDS edge vignette; zero 7.5 Hz screen flicker.
 		vec2 centered = uv - 0.5;
-		float vig_str = (video_mode == 1) ? vignette_amount * 0.45 : (vignette_amount + vignette_intensity * 0.4);
+		float vig_str = (video_mode == 1 || video_mode >= 2) ? vignette_amount * 0.28 : (vignette_amount + vignette_intensity * 0.32);
 		float vig = 1.0 - dot(centered, centered) * vig_str;
 		col *= clamp(vig, 0.0, 1.0);
-		col *= tint;
+		col *= (video_mode >= 2) ? vec3(1.0) : tint;
 
 		COLOR = vec4(clamp(col, 0.0, 1.0), 1.0);
 	}

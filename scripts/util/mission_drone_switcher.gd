@@ -134,9 +134,10 @@ func _build_ui() -> void:
 
 
 func _sync_panel_bounds() -> void:
-	if _panel == null:
+	if _panel == null or not is_inside_tree():
 		return
-	var vp := get_viewport().get_visible_rect().size
+	var vp_node := get_viewport()
+	var vp := vp_node.get_visible_rect().size if vp_node != null else Vector2(1280.0, 720.0)
 	if vp.x < 10.0 or vp.y < 10.0:
 		vp = Vector2(1280.0, 720.0)
 	var pw := clampf(vp.x * 0.88, 560.0, 980.0)
@@ -368,9 +369,9 @@ func _make_drone_card(idx: int, p: Dictionary, is_active: bool, is_rec: bool) ->
 func _on_card_pressed(idx: int) -> void:
 	_open = false
 	visible = false
+	emit_signal("drone_selected", idx)
 	var tree := get_tree()
 	if tree != null:
 		tree.paused = _prev_paused
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(_prev_mouse_mode)
-	emit_signal("drone_selected", idx)

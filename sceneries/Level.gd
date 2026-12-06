@@ -114,11 +114,7 @@ func _exit_tree() -> void:
 	var touch := get_node_or_null("/root/TouchControls")
 	if touch != null:
 		touch.call("end", get_instance_id())
-	_LevelMaterialUpgrader.clear_caches()
 	_LevelFrontlineTerrain.clear_caches()
-	_LevelExplosion.clear_caches()
-	_LevelHitFx.clear_caches()
-	_LevelCombatSfx.clear_caches()
 	if DroneCatalog != null and is_instance_valid(DroneCatalog) and DroneCatalog.has_method("trim_model_cache"):
 		DroneCatalog.call("trim_model_cache", 4)
 
@@ -137,7 +133,7 @@ func _input(event: InputEvent) -> void:
 	var arm_pressed: bool = event.is_action_pressed("arm")
 	var arm_released: bool = event.is_action_released("arm")
 	var active_drone := get_node_or_null("Drone") as Drone
-	if active_drone != null:
+	if active_drone != null and active_drone.flight_controller != null:
 		if toggle_arm:
 			if active_drone.flight_controller.state_armed:
 				active_drone.flight_controller.request_disarm()
@@ -162,10 +158,19 @@ func _input(event: InputEvent) -> void:
 				_adjust_camera_tilt(-2.5)
 				get_viewport().set_input_as_handled()
 				return
+	if event.is_action_pressed("cycle_video_mode"):
+		var vo := get_node_or_null("FPVOverlay")
+		if vo != null and vo.has_method("set_user_visible"):
+			vo.call("set_user_visible", true)
+		Graphics.cycle_fpv_video_mode()
+		if get_viewport() != null:
+			get_viewport().set_input_as_handled()
+		return
 	
 	if event.is_action("pause_menu") and event.is_pressed() and not event.is_echo():
-		if !get_tree().paused:
-			get_tree().paused = true
+		var tree := get_tree()
+		if tree != null and not tree.paused and pause_menu != null:
+			tree.paused = true
 			if pause_menu.has_method("show_menu"):
 				pause_menu.show_menu(true)
 			else:
@@ -202,12 +207,18 @@ func get_cameras(node: Node) -> Array:
 
 
 func change_camera() -> void:
-	camera.visible = false
-	camera.current = false
-	var prev_quad: Variant = camera.get("render_quad") if camera is FPVCamera else null
-	if prev_quad is Node3D and is_instance_valid(prev_quad):
-		(prev_quad as Node3D).visible = false
+	if cameras.is_empty():
+		return
+	camera_index = posmod(camera_index, cameras.size())
+	if camera != null and is_instance_valid(camera):
+		camera.visible = false
+		camera.current = false
+		var prev_quad: Variant = camera.get("render_quad") if camera is FPVCamera else null
+		if prev_quad is Node3D and is_instance_valid(prev_quad):
+			(prev_quad as Node3D).visible = false
 	camera = cameras[camera_index]
+	if camera == null or not is_instance_valid(camera):
+		return
 	camera.current = true
 	var cur_quad: Variant = camera.get("render_quad") if camera is FPVCamera else null
 	if cur_quad is Node3D and is_instance_valid(cur_quad):
@@ -220,10 +231,8 @@ func change_camera() -> void:
 	var is_fpv := (camera.name == "FPVCamera")
 	_configure_drone_visuals_for_camera(is_fpv)
 	
-	if is_fpv:
-		drone.hud.visible = true
-	else:
-		drone.hud.visible = false
+	if drone != null and is_instance_valid(drone) and drone.get("hud") != null:
+		drone.hud.visible = is_fpv
 
 
 func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
@@ -232,29 +241,29 @@ func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var fpv := drone.get_node_or_null("FPVCamera") as Camera3D
 	if fpv != null:
-		fpv.near = maxf(float(p.get("fpv_cam_near", 0.05)), 0.05)
+		fpv.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.012, 0.035)
 		fpv.far = minf(fpv.far, 2500.0)
+		fpv.fov = 110.0
 		var cam_pos = p.get("fpv_cam_pos", null)
 		if cam_pos is Vector3:
 			fpv.position = cam_pos
+			fpv.set_meta("desired_local_pos", fpv.position)
+			fpv.set_meta("base_pos", fpv.position)
 		var cam_pitch = p.get("fpv_cam_pitch", null)
 		if cam_pitch != null:
-			fpv.transform.basis = Basis.IDENTITY.rotated(Vector3.RIGHT, deg_to_rad(float(cam_pitch)))
+			fpv.rotation_degrees = Vector3(clampf(float(cam_pitch), 0.0, 50.0), 0.0, 0.0)
+			fpv.set_meta("base_rot", fpv.rotation_degrees)
 	var model_root := drone.get_node_or_null("DroneModel") as Node3D
 	if model_root != null:
-		var show_airframe := bool(p.get("fpv_show_airframe", false))
-		var hide_props := bool(p.get("fpv_hide_props", false))
-		var hide_whole: bool = (bool(p.get("fpv_hide_model", false)) and not show_airframe) \
-				or bool(p.get("heavy_bomber", false))
-		if hide_whole:
-			model_root.visible = not is_fpv
-		else:
-			model_root.visible = true
-			_hide_props_recursive(model_root, is_fpv and hide_props, show_airframe and not hide_props)
-			if not (is_fpv and show_airframe):
-				_hide_fpv_obstructions_recursive(model_root, model_root, fpv, is_fpv)
-			else:
-				_hide_fpv_obstructions_recursive(model_root, model_root, fpv, false)
+		model_root.visible = true
+		var cam_local: Vector3 = fpv.position if fpv != null else (p.get("fpv_cam_pos", Vector3.ZERO) as Vector3)
+		DroneCatalog.apply_ufds_fpv_visibility(model_root, Global.drone_preset, cam_local,
+				not is_fpv, false, false)
+		var prop_sys = preload("res://scripts/util/DronePropellerSystem.gd")
+		var rpms: Array = []
+		if is_fpv and drone.get("_rpms") is Array:
+			rpms = drone.get("_rpms")
+		prop_sys.update_fpv_prop_blur(model_root, rpms, is_fpv)
 
 
 func _hide_props_recursive(node: Node, hide_props: bool, keep_front: bool = false) -> void:
@@ -307,15 +316,25 @@ func _hide_fpv_obstructions_recursive(node: Node, model_root: Node3D, fpv: Camer
 		_hide_fpv_obstructions_recursive(child, model_root, fpv, is_fpv)
 
 
+var _crash_cam_level: Camera3D = null
+
+
 ## Respawn entry point. Subclasses may extend it (BigLevel re-arms the drone).
 func request_respawn() -> void:
 	_respawn_seq += 1
+	if _crash_cam_level != null and is_instance_valid(_crash_cam_level):
+		_crash_cam_level.queue_free()
+	_crash_cam_level = null
 	if drone == null or not is_instance_valid(drone):
 		return
 	await drone._on_reset()
 	var tree := get_tree()
 	if tree == null or not is_inside_tree() or not is_instance_valid(drone):
 		return
+	var fpv := drone.get_node_or_null("FPVCamera") as Camera3D
+	if fpv != null:
+		fpv.current = true
+	_configure_drone_visuals_for_camera(true)
 	drone.freeze = false
 	drone.linear_velocity = Vector3.ZERO
 	drone.angular_velocity = Vector3.ZERO
@@ -333,7 +352,19 @@ func _on_drone_crashed(_reason: String) -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	await tree.create_timer(1.25, false).timeout
+	if drone != null and is_instance_valid(drone):
+		_configure_drone_visuals_for_camera(false)
+		if _crash_cam_level == null or not is_instance_valid(_crash_cam_level):
+			_crash_cam_level = Camera3D.new()
+			_crash_cam_level.name = "LevelCrashCamera"
+			_crash_cam_level.fov = 58.0
+			_crash_cam_level.near = 0.08
+			add_child(_crash_cam_level)
+		var target: Vector3 = (drone as Node3D).global_position
+		_crash_cam_level.global_position = target + Vector3(2.4, 1.35, 2.2)
+		_crash_cam_level.look_at(target + Vector3.UP * 0.15, Vector3.UP)
+		_crash_cam_level.current = true
+	await tree.create_timer(1.85, false).timeout
 	if seq != _respawn_seq or not is_inside_tree() or not is_instance_valid(self) or tree.paused:
 		return
 	request_respawn()
@@ -370,11 +401,14 @@ func use_urban_ground() -> void:
 
 
 func _on_return_to_menu() -> void:
-	get_tree().paused = false
+	var tree := get_tree()
+	if tree == null:
+		return
+	tree.paused = false
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	var target_menu := "res://GUI/mobile/MobileMenu.tscn" if MenuUI.is_mobile_ui() else "res://GUI/MainMenu.tscn"
-	get_tree().change_scene_to_file(target_menu)
+	tree.call_deferred("change_scene_to_file", target_menu)
 
 
 func _on_game_mode_changed(mode: int) -> void:

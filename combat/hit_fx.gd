@@ -75,6 +75,8 @@ static func _cached_burst_quad(tex: Texture2D, additive: bool) -> QuadMesh:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.albedo_texture = tex
 	mat.albedo_color = Color.WHITE
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -180,9 +182,11 @@ static func _release(fx: Node3D) -> void:
 	if root == null or list.size() >= POOL_PER_KIND:
 		fx.queue_free()
 		return
+	if not is_instance_valid(fx):
+		return
 	fx.set_meta("hitfx_pooled", true)
-	if fx.get_parent() != root:
-		fx.reparent(root, false)
+	if fx.is_inside_tree() and fx.get_parent() != root:
+		fx.call_deferred("reparent", root, false)
 	list.append(fx)
 
 
@@ -210,7 +214,10 @@ static func scene_for(kind: String) -> PackedScene:
 
 static func spawn(parent: Node, world_position: Vector3, kind: String = "vehicle",
 		scale_mult: float = 1.0, power: float = 1.0) -> void:
-	if parent == null or not is_instance_valid(parent):
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var tree := parent.get_tree()
+	if tree == null:
 		return
 	if DisplayServer.get_name() == "headless":
 		return
@@ -270,7 +277,7 @@ static func spawn(parent: Node, world_position: Vector3, kind: String = "vehicle
 		elif not names.is_empty():
 			ap.play(names[0])
 		duration = 6.0
-	var t := parent.get_tree().create_timer(duration)
+	var t := tree.create_timer(duration)
 	t.timeout.connect(func() -> void:
 		if is_instance_valid(fx) and int(fx.get_meta("hitfx_gen", 0)) == gen:
 			_release(fx))

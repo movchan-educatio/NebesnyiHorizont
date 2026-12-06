@@ -10,14 +10,14 @@ extends CanvasLayer
 ## Clear, Night and Dust weather or when the player turns the effect off.
 
 const SHADER_PATH := "res://shaders/rain_lens.gdshader"
-const LAYER := 11
+const LAYER := 8
 
 var _rect: ColorRect = null
 var _mat: ShaderMaterial = null
 ## WeakRefs: the overlay must never keep a drone/camera alive after a reload.
 var _drone: WeakRef = null
 var _camera: WeakRef = null
-var _time_acc := 0.0
+var _slide_acc := 0.0
 
 
 func _init() -> void:
@@ -29,14 +29,18 @@ func _ready() -> void:
 	if shader == null:
 		push_error("[RainLensOverlay] missing shader: %s" % SHADER_PATH)
 		return
+	var bbc := BackBufferCopy.new()
+	bbc.name = "RainLensBBC"
+	bbc.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	add_child(bbc)
+
 	_mat = ShaderMaterial.new()
 	_mat.shader = shader
 	_mat.set_shader_parameter("intensity", 0.0)
-	_mat.set_shader_parameter("speed_factor", 1.0)
-	_mat.set_shader_parameter("flow_dir", Vector2(0.0, 1.0))
+	_mat.set_shader_parameter("drift_x", 0.0)
 	_mat.set_shader_parameter("aspect", 1.7778)
-	_mat.set_shader_parameter("time_offset", 0.0)
-	_mat.set_shader_parameter("refract_strength", 0.075)
+	_mat.set_shader_parameter("slide_offset", 0.0)
+	_mat.set_shader_parameter("refract_strength", 0.022)
 
 	_rect = ColorRect.new()
 	_rect.name = "RainLensRect"
@@ -72,8 +76,8 @@ func set_weather_state(weather: int, enabled_fx: bool) -> void:
 			_mat.set_shader_parameter("intensity", 0.0)
 		set_process(false)
 		return
-	# Rain = 1, Storm = 2.  Both deliver crisp droplets with stronger storm density.
-	var base_intensity := 1.0 if weather == 2 else 0.78
+	# Rain = 1, Storm = 2.  Subtle peripheral lens beads that keep the center clear.
+	var base_intensity := 0.64 if weather == 2 else 0.42
 	visible = true
 	if _rect != null:
 		_rect.visible = true
@@ -103,34 +107,20 @@ func _process(delta: float) -> void:
 	if cam == null and vp != null:
 		cam = vp.get_camera_3d()
 
-	# Gravity projected onto the camera axes is the screen-space flow:
-	#   right.dot(DOWN)  -> sideways lean from camera roll
-	#   -up.dot(DOWN)    -> downward component (upright = +1)
-	# Slipstream from airspeed adds a small lateral/vertical drift so drops
-	# stream outward/downward instead of falling in a perfectly straight line.
+	# Keep lens glass orientation stable (never spin/flip the whole screen grid
+	# during inverted acro flips); apply only a gentle lateral airspeed sway and
+	# monotonic downward bead slide.
 	var right := Vector3.RIGHT
-	var up := Vector3.UP
+	var fwd := Vector3.FORWARD
 	if is_instance_valid(cam):
 		var cam_basis := (cam as Camera3D).global_transform.basis
 		right = cam_basis.x.normalized()
-		up = cam_basis.y.normalized()
-	var flow := Vector2(right.dot(Vector3.DOWN), -up.dot(Vector3.DOWN))
-	flow.x += clampf(velocity.dot(right) * 0.035, -0.55, 0.55)
-	flow.y += clampf(-velocity.dot(up) * 0.020, -0.25, 0.25)
-	if flow.length_squared() > 0.0001:
-		flow = flow.normalized()
-	else:
-		flow = Vector2(0.0, 1.0)
-	var cur_flow := Vector2(_mat.get_shader_parameter("flow_dir"))
-	if cur_flow.length_squared() < 0.0001:
-		cur_flow = flow
-	cur_flow = cur_flow.lerp(flow, clampf(delta * 3.0, 0.0, 1.0)).normalized()
-	_mat.set_shader_parameter("flow_dir", cur_flow)
+		fwd = -cam_basis.z.normalized()
+	var target_drift := clampf(-velocity.dot(right) * 0.012, -0.16, 0.16)
+	var cur_drift := lerpf(float(_mat.get_shader_parameter("drift_x")),
+			target_drift, clampf(delta * 2.5, 0.0, 1.0))
+	_mat.set_shader_parameter("drift_x", cur_drift)
 
-	var airspeed := velocity.length()
-	var target_speed := clampf(0.65 + airspeed * 0.05, 0.65, 2.1)
-	var speed_factor := lerpf(float(_mat.get_shader_parameter("speed_factor")),
-			target_speed, clampf(delta * 2.0, 0.0, 1.0))
-	_mat.set_shader_parameter("speed_factor", speed_factor)
-	_time_acc += delta * clampf(0.75 + speed_factor * 0.65, 0.75, 2.4)
-	_mat.set_shader_parameter("time_offset", _time_acc)
+	var forward_speed := maxf(velocity.dot(fwd), 0.0)
+	_slide_acc += delta * clampf(0.14 + forward_speed * 0.012, 0.12, 0.48)
+	_mat.set_shader_parameter("slide_offset", _slide_acc)

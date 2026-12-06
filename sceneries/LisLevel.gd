@@ -1,7 +1,7 @@
 extends "res://sceneries/BigLevel.gd"
 ## Ліс (lis_forest_freestyle) — повноцінна карта BigLevel: фрістайль + всі місії.
 ## Географія — авторська сцена з maps/lis_forest_freestyle; усе інше (фізика,
-## керування, HUD, місії, техніка, піхота, DVR) успадковується від BigLevel.
+## керування, HUD, місії, техніка, піхота) успадковується від BigLevel.
 
 const MAP_SCENE := "res://maps/lis_forest_freestyle/lis_freestyle_map.tscn"
 const LisWaterMaskScript = preload("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd")

@@ -743,7 +743,7 @@ class _MultiphaseDriver extends Node:
 			return
 
 		# 1. GroundShockRing expands 1.5 -> 21 m * scale_factor over ~0.85 s
-		if ring_mesh != null and ring_mat != null:
+		if ring_mesh != null and is_instance_valid(ring_mesh) and ring_mat != null:
 			var rt := clampf(_t / 0.85, 0.0, 1.0)
 			if rt >= 1.0:
 				ring_mesh.visible = false
@@ -754,7 +754,7 @@ class _MultiphaseDriver extends Node:
 
 		# 2. Shockwave: a flat, fast pressure lens rather than a giant bubble.
 		# Squashing Y keeps the volume cue but removes the translucent-ball look.
-		if dome_mesh != null and dome_mat != null:
+		if dome_mesh != null and is_instance_valid(dome_mesh) and dome_mat != null:
 			var dt := clampf(_t / 0.28, 0.0, 1.0)
 			if dt >= 1.0:
 				dome_mesh.visible = false
@@ -764,7 +764,7 @@ class _MultiphaseDriver extends Node:
 				dome_mat.set_shader_parameter("intensity", 0.20 * pow(1.0 - dt, 2.2))
 
 		# 2b. Bright additive leading edge, gone in a fifth of a second.
-		if flash_mesh != null and flash_mat != null:
+		if flash_mesh != null and is_instance_valid(flash_mesh) and flash_mat != null:
 			var ft2 := clampf(_t / 0.22, 0.0, 1.0)
 			if ft2 >= 1.0:
 				flash_mesh.visible = false
@@ -774,7 +774,7 @@ class _MultiphaseDriver extends Node:
 				flash_mat.albedo_color.a = 0.20 * pow(1.0 - ft2, 1.8)
 
 		# 3. FireballCore: hot white-orange (0..0.4 s) -> billowing smoke mushroom (0.4..1.5 s)
-		if core_mesh != null and core_mat != null:
+		if core_mesh != null and is_instance_valid(core_mesh) and core_mat != null:
 			var ft := clampf(_t / 1.45, 0.0, 1.0)
 			if ft >= 1.0:
 				core_mesh.visible = false
@@ -796,7 +796,7 @@ class _MultiphaseDriver extends Node:
 					core_mat.albedo_color = c2
 
 		# 3b. White-hot ignition flash, gone before the smoke takes over.
-		if hot_mesh != null and hot_mat != null:
+		if hot_mesh != null and is_instance_valid(hot_mesh) and hot_mat != null:
 			var ht := clampf(_t / 0.30, 0.0, 1.0)
 			if ht >= 1.0:
 				hot_mesh.visible = false
@@ -1054,13 +1054,13 @@ static func _unit_extent(unit: Node3D) -> float:
 	if not is_instance_valid(unit):
 		return 6.0
 	var best := 0.0
-	for n in unit.find_children("*", "VisualInstance3D", true, false):
-		var vi := n as VisualInstance3D
-		if vi == null:
+	for n in unit.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null:
 			continue
-		var b: AABB = vi.global_transform * vi.get_aabb()
+		var b: AABB = mi.global_transform * mi.get_aabb()
 		best = maxf(best, maxf(b.size.x, maxf(b.size.y, b.size.z)))
-	return best
+	return best if best > 0.05 else 1.2
 
 
 static func destroy(parent: Node, unit: Node3D, kind: String = "vehicle",
@@ -1151,6 +1151,41 @@ static func _plume(parent: Node3D, name: String, width: float, height: float) ->
 	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(fire)
 	return fire
+
+
+## Compact realistic smoke + ember trail for small FPV / interceptor drones
+## without the oversized 1.8x3.0m upright billboard flame quad.
+static func attach_drone_damage_trail(unit: Node3D) -> Node3D:
+	if unit == null or not is_instance_valid(unit) or not unit.is_inside_tree():
+		return null
+	var trail_root := Node3D.new()
+	trail_root.name = "DroneDamageTrail"
+	unit.add_child(trail_root)
+	_emitter(trail_root, "DroneSmokeTrail", 22, 1.4, Color(0.16, 0.15, 0.14, 0.72),
+			_texture("smoke"), 0.25, 0.85, Vector3(0.0, 0.6, 0.0), 0.22, 0.55, false)
+	_emitter(trail_root, "DroneEmberTrail", 14, 0.55, Color(1.0, 0.55, 0.16, 0.92),
+			_texture("spark"), 0.8, 2.2, Vector3(0.0, -2.5, 0.0), 0.025, 0.065, true)
+	return trail_root
+
+
+static func detach_and_fade_trail(trail_root: Node3D, world_parent: Node) -> void:
+	if trail_root == null or not is_instance_valid(trail_root):
+		return
+	for ch in trail_root.get_children():
+		if ch is GPUParticles3D:
+			(ch as GPUParticles3D).emitting = false
+	if world_parent != null and is_instance_valid(world_parent) and world_parent.is_inside_tree() \
+			and trail_root.is_inside_tree():
+		var wpos := trail_root.global_position
+		trail_root.reparent(world_parent, false)
+		trail_root.global_position = wpos
+		var tree := world_parent.get_tree()
+		if tree != null:
+			tree.create_timer(1.8).timeout.connect(func() -> void:
+				if is_instance_valid(trail_root):
+					trail_root.queue_free())
+			return
+	trail_root.queue_free()
 
 
 ## Burning trail attached to a falling airframe.  Used by the live Vehicle
@@ -1254,6 +1289,8 @@ static func _aerial_fall(parent: Node, unit: Node3D, kind: String, ground_y: flo
 			trail.visible = false
 		if is_instance_valid(smoke):
 			smoke.emitting = false
+		if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+			return
 		var p := unit.global_position + Vector3.UP * 0.5
 		_flash(parent, p, 5.0, Color(1.0, 0.58, 0.14))
 		_shockwave(parent, Vector3(p.x, ground_y + 0.08, p.z), 10.0)
@@ -1304,6 +1341,10 @@ static func burn(unit: Node3D, pos: Vector3, kind: String, duration: float,
 	anchor.name = "BurnAnchor"
 	anchor.tree_exiting.connect(_on_burn_exiting, CONNECT_ONE_SHOT)
 	var host: Node = unit.get_parent() if unit.get_parent() != null else unit
+	if host == null or not is_instance_valid(host) or not host.is_inside_tree():
+		anchor.queue_free()
+		_active_burns = maxi(0, _active_burns - 1)
+		return
 	if kind == "heli" or kind == "shahed":
 		# A crashed airframe lies on its side; a local-space flame would be
 		# buried inside the hull.  Anchor the plume above the wreck in world
@@ -1441,6 +1482,8 @@ static func _emitter(parent: Node3D, name: String, amount: int, lifetime: float,
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		m.billboard_keep_scale = true
+		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		m.albedo_texture = tex
 		m.albedo_color = Color.WHITE
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED

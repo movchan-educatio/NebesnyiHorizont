@@ -215,18 +215,25 @@ func _maybe_snap_to_ground() -> void:
 
 
 func _los_to(t: Node3D) -> bool:
-	if _muzzle == null:
+	if _muzzle == null or not is_inside_tree():
+		return false
+	var w3d := get_world_3d()
+	if w3d == null or w3d.direct_space_state == null:
 		return false
 	_chaos_los_query.from = _muzzle.global_position
 	_chaos_los_query.to = t.global_position + Vector3.UP * 0.9
-	var hit := get_world_3d().direct_space_state.intersect_ray(_chaos_los_query)
+	var hit := w3d.direct_space_state.intersect_ray(_chaos_los_query)
 	if hit.is_empty():
 		return true
 	return hit.get("collider") == t
 
 
 func _fire_at_target(t: Node3D) -> void:
-	if _muzzle == null:
+	if _muzzle == null or not is_inside_tree():
+		return
+	var p := get_parent()
+	var w3d := get_world_3d()
+	if p == null or not is_instance_valid(p) or w3d == null or w3d.direct_space_state == null:
 		return
 	if _detailed_rig != null:
 		_detailed_rig.kick()
@@ -238,15 +245,15 @@ func _fire_at_target(t: Node3D) -> void:
 	var spread := 0.022 + global_position.distance_to(t.global_position) * 0.0009
 	dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
 			randf_range(-1.0, 1.0)) * spread).normalized()
-	TracerScript.acquire(get_parent(), muzzle_pos, dir, tracer_speed, 0.0, self,
+	TracerScript.acquire(p, muzzle_pos, dir, tracer_speed, 0.0, self,
 			Color(0.55, 0.82, 1.0) if team == 0 else Color(1.0, 0.58, 0.34), 0.65)
 	# Direct damage: the stock AATracer only routes damage to the player drone.
 	_chaos_fire_query.from = muzzle_pos
 	_chaos_fire_query.to = muzzle_pos + dir * 90.0
-	var hit := get_world_3d().direct_space_state.intersect_ray(_chaos_fire_query)
+	var hit := w3d.direct_space_state.intersect_ray(_chaos_fire_query)
 	if not hit.is_empty() and hit.get("collider") == t and t.has_method("take_damage"):
 		t.call("take_damage", damage, hit.get("position"))
-	CombatSfxScript.play_rifle(get_parent(), muzzle_pos, -9.0)
+	CombatSfxScript.play_rifle(p, muzzle_pos, -9.0)
 	_muzzle_flash(muzzle_pos)
 	_recoil = 0.065
 

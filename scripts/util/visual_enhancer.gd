@@ -171,8 +171,7 @@ static func setup_sun_lighting(sun: DirectionalLight3D) -> void:
 	sun.directional_shadow_split_2 = 0.12
 	sun.directional_shadow_split_3 = 0.35
 	
-	# Configure shadow atlas size to 4096 for sharp, flicker-free shadows
-	RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	# Shadow atlas size is configured per quality tier by QualityManager.
 
 
 static func enhance_ground(ground_node: Node) -> void:
@@ -270,11 +269,11 @@ static func _spawn_air_dust(cam: Camera3D) -> void:
 		return
 	var particles := GPUParticles3D.new()
 	particles.name = "AirDust"
-	particles.amount = 44
+	particles.amount = 36
 	particles.lifetime = 7.0
 	particles.preprocess = 3.0
 	particles.local_coords = true
-	particles.position = Vector3(0.0, 0.0, -1.8)
+	particles.position = Vector3(0.0, 0.0, -2.0)
 	particles.visibility_aabb = AABB(Vector3(-18.0, -9.0, -18.0), Vector3(36.0, 18.0, 36.0))
 	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -286,20 +285,33 @@ static func _spawn_air_dust(cam: Camera3D) -> void:
 	process.initial_velocity_min = 0.02
 	process.initial_velocity_max = 0.14
 	process.gravity = Vector3(0.0, -0.012, 0.0)
-	process.scale_min = 0.008
-	process.scale_max = 0.022
-	process.color = Color(1.0, 0.93, 0.78, 0.20)
+	process.scale_min = 0.014
+	process.scale_max = 0.036
+	process.color = Color(1.0, 0.93, 0.78, 0.14)
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.2, 0.8, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(1.0, 0.93, 0.78, 0.0),
+		Color(1.0, 0.93, 0.78, 0.14),
+		Color(1.0, 0.93, 0.78, 0.14),
+		Color(1.0, 0.93, 0.78, 0.0),
+	])
+	var rtex := GradientTexture1D.new()
+	rtex.gradient = ramp
+	process.color_ramp = rtex
 	particles.process_material = process
 
 	var quad := QuadMesh.new()
-	quad.size = Vector2(1.0, 1.0)
+	quad.size = Vector2(0.45, 0.45)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.vertex_color_use_as_albedo = true
 	mat.albedo_texture = _soft_dot_texture()
-	mat.albedo_color = Color(1.0, 0.93, 0.78, 0.20)
+	mat.albedo_color = Color.WHITE
 	mat.disable_receive_shadows = true
 	quad.material = mat
 	particles.draw_pass_1 = quad

@@ -55,8 +55,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.032, 0.035, 0.020),
 		"model": "res://Assets/Drones/ua_norm/grim7.glb",
 		"model_size": 0.391, "model_fit": false,
-		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(-0.0145, 0.024, -0.044), "fpv_cam_pitch": 11.5,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(-0.0145, 0.056, -0.044), "fpv_cam_pitch": 17.5,
 	},
 	{
 		"id": "grim7m",
@@ -86,8 +86,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.030, 0.032, 0.018),
 		"model": "res://Assets/Drones/ua_norm/grim7m.glb",
 		"model_size": 0.420, "model_fit": false,
-		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.056, -0.090), "fpv_cam_pitch": 13.5,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(0.0, 0.062, -0.084), "fpv_cam_pitch": 17.5,
 	},
 	{
 		"id": "strila8",
@@ -116,8 +116,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.034, 0.038, 0.022),
 		"model": "res://Assets/Drones/ua_norm/strila8.glb",
 		"model_size": 0.376, "model_fit": false,
-		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.026, -0.038), "fpv_cam_pitch": 12.5,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(0.0, 0.058, -0.036), "fpv_cam_pitch": 17.5,
 	},
 	{
 		"id": "quad5",
@@ -146,8 +146,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.012, 0.014, 0.006),
 		"model": "res://Assets/Drones/ua_norm/quad5_custom.glb",
 		"model_size": 0.225, "model_fit": false, "model_yaw": PI * 0.5,
-		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.048, -0.048), "fpv_cam_pitch": 14.0,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(0.0, 0.070, -0.044), "fpv_cam_pitch": 16.5,
 	},
 	{
 		"id": "pisun_vtol",
@@ -178,8 +178,8 @@ const PRESETS := [
 		"model_size": 0.450, "model_fit": false,
 		"model_pitch": 0.0,
 		"is_vtol": true,
-		"fpv_show_airframe": true, "fpv_hide_props": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.328, 0.125), "fpv_cam_pitch": 12.0,
+		"fpv_show_airframe": true, "fpv_cam_near": 0.020,
+		"fpv_cam_pos": Vector3(0.0, 0.232, -0.055), "fpv_cam_pitch": 15.0,
 	},
 	{
 		"id": "military_fpv",
@@ -209,8 +209,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.050, 0.060, 0.035),
 		"model": "res://Assets/Drones/ua_norm/tactical_uav.glb",
 		"model_size": 0.450, "model_fit": false,
-		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.026, -0.038), "fpv_cam_pitch": 12.5,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(0.0, 0.062, -0.044), "fpv_cam_pitch": 17.5,
 	},
 	{
 		"id": "baba_yaga",
@@ -232,7 +232,7 @@ const PRESETS := [
 		"payload": 4, "payload_mass": 12.8, "combat": true, "has_drop": true,
 		"drop_name": "4× тренувальні контейнери",
 		"drop_name_en": "4× training payloads",
-		"heavy_bomber": true, "fpv_hide_model": true,
+		"heavy_bomber": true, "fpv_show_airframe": true,
 		"max_speed_loaded": 11.11, "max_speed_empty": 22.22,
 		"twr": 2.65,
 		"battery_chemistry": 1, "battery_mah": 30000.0,
@@ -242,7 +242,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.28, 0.58, 0.40),
 		"model": "res://Assets/Drones/ua_norm/baba_yaga.glb",
 		"model_size": 2.80, "model_fit": false,
-		"fpv_cam_pos": Vector3(0.0, 0.16, -0.78), "fpv_cam_pitch": 12.0,
+		"fpv_cam_near": 0.030,
+		"fpv_cam_pos": Vector3(0.0, 0.360, -0.660), "fpv_cam_pitch": 13.0,
 		"bomb_cam_pos": Vector3(0.0, 0.82, 0.10), "bomb_cam_pitch": -78.0,
 	},
 	{
@@ -275,8 +276,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.050, 0.030, 0.035),
 		"model": "res://Assets/Drones/ua_norm/leleka_100.glb",
 		"model_size": 2.0, "model_fit": false,
-		"fpv_show_airframe": true, "fpv_cam_near": 0.02,
-		"fpv_cam_pos": Vector3(0.0, 0.34, -0.38), "fpv_cam_pitch": 12.0,
+		"fpv_show_airframe": true, "fpv_cam_near": 0.030,
+		"fpv_cam_pos": Vector3(0.0, 0.228, -0.585), "fpv_cam_pitch": 10.0,
 	},
 	{
 		"id": "furia",
@@ -308,8 +309,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.045, 0.025, 0.030),
 		"model": "res://Assets/Drones/ua_norm/furia_a1sm.glb",
 		"model_size": 2.0, "model_fit": false,
-		"fpv_show_airframe": true, "fpv_cam_near": 0.02,
-		"fpv_cam_pos": Vector3(0.0, 0.305, -0.32), "fpv_cam_pitch": 12.0,
+		"fpv_show_airframe": true, "fpv_cam_near": 0.030,
+		"fpv_cam_pos": Vector3(0.0, 0.150, -0.625), "fpv_cam_pitch": 10.0,
 	},
 	{
 		"id": "chaklun_jet",
@@ -340,8 +341,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.030, 0.025, 0.022),
 		"model": "res://Assets/Drones/ua_norm/chaklun_jet.glb",
 		"model_size": 1.65, "model_fit": false,
-		"fpv_show_airframe": true, "fpv_cam_near": 0.02,
-		"fpv_cam_pos": Vector3(0.0, 0.24, -0.58), "fpv_cam_pitch": 12.0,
+		"fpv_show_airframe": true, "fpv_cam_near": 0.030,
+		"fpv_cam_pos": Vector3(0.0, 0.125, -0.800), "fpv_cam_pitch": 10.0,
 	},
 	# --- Фрістайл-дрони ТІЛЬКИ для карти Умань ---------------------------------
 	# Моделі з Assets/UmanFPV (оригінальні, CC0-безпечні для App Store).
@@ -370,7 +371,7 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_3.glb",
 		"model_size": 0.147, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.032, -0.028), "fpv_cam_pitch": 15.0,
+		"fpv_cam_pos": Vector3(0.0, 0.056, -0.050), "fpv_cam_pitch": 17.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_hide_chassis": true,
 		"keep_native_props": true, "uman_only": true,
 	},
@@ -396,8 +397,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.012, 0.014, 0.006),
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_5.glb",
 		"model_size": 0.22, "model_fit": false,
-		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.034, -0.046), "fpv_cam_pitch": 15.0,
+		"fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(0.0, 0.060, -0.044), "fpv_cam_pitch": 16.5,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},
@@ -423,8 +424,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.018, 0.020, 0.009),
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_7.glb",
 		"model_size": 0.31, "model_fit": false,
-		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.038, -0.042), "fpv_cam_pitch": 15.0,
+		"fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(0.0, 0.076, -0.068), "fpv_cam_pitch": 16.5,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},
@@ -453,8 +454,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.020, 0.012, 0.014),
 		"model": "res://Assets/enemy_drones/KT0_Wraith.glb",
 		"model_size": 0.51, "model_fit": false,
-		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.16, -0.10), "fpv_cam_pitch": 15.0,
+		"fpv_cam_near": 0.018,
+		"fpv_cam_pos": Vector3(0.0, 0.064, -0.295), "fpv_cam_pitch": 14.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -482,7 +483,7 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT3_Komar.glb",
 		"model_size": 0.22, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.036, -0.042), "fpv_cam_pitch": 14.0,
+		"fpv_cam_pos": Vector3(0.0, 0.054, -0.046), "fpv_cam_pitch": 17.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -509,8 +510,8 @@ const PRESETS := [
 		"drag_area": Vector3(0.013, 0.014, 0.007),
 		"model": "res://Assets/enemy_drones/KT5_Shmel.glb",
 		"model_size": 0.31, "model_fit": false,
-		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.042, -0.062), "fpv_cam_pitch": 14.0,
+		"fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(0.0, 0.064, -0.058), "fpv_cam_pitch": 16.5,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -1359,29 +1360,191 @@ static func apply_fpv_weapon_framing(weapon_vis: Node3D, model_root: Node3D,
 		return
 	var pod_scale := base_xf.basis.get_scale()
 	var cam_basis := Basis(Vector3.RIGHT, deg_to_rad(cam_pitch_deg))
-	var cam_local_off := Vector3(0.0, -0.052, 0.045)
-	var pitch_deg := cam_pitch_deg
-	var scale_mult := 0.82
+	# Mount the tactical weapon cleanly forward-lower-right of the FPV lens so
+	# the receiver never intersects the camera near plane and the barrel frames
+	# toward downrange without covering the touch ARM button or reticle.
+	var cam_local_off := Vector3(0.078, -0.088, -0.058)
+	var pitch_deg := cam_pitch_deg - 1.2
+	var yaw_deg := 2.2
+	var scale_mult := 0.34
 	match wid:
 		"launcher":
-			cam_local_off = Vector3(0.0, -0.068, 0.025)
-			pitch_deg = cam_pitch_deg * 0.92
-			scale_mult = 0.78
-		"shotgun", "mg":
-			if combat_aim_mode:
-				cam_local_off = Vector3(0.0, -0.052, 0.045)
-				pitch_deg = cam_pitch_deg
-			else:
-				cam_local_off = Vector3(0.0, -0.068, 0.045)
-				pitch_deg = cam_pitch_deg * 0.85
+			cam_local_off = Vector3(0.082, -0.092, -0.058)
+			pitch_deg = cam_pitch_deg - 0.8
+			yaw_deg = 2.0
+			scale_mult = 0.34
+		"mg":
+			cam_local_off = Vector3(0.076, -0.084, -0.052)
+			pitch_deg = cam_pitch_deg - 1.2 if combat_aim_mode else cam_pitch_deg - 2.0
+			yaw_deg = 2.2
+			scale_mult = 0.30
+		"shotgun":
+			cam_local_off = Vector3(0.078, -0.088, -0.058)
+			pitch_deg = cam_pitch_deg - 1.2 if combat_aim_mode else cam_pitch_deg - 2.0
+			yaw_deg = 2.2
+			scale_mult = 0.34
 	var desired_pos := cam_pos + cam_basis * cam_local_off
-	var rot_basis := Basis(Vector3.RIGHT, deg_to_rad(pitch_deg)).scaled(pod_scale * scale_mult)
+	var rot_basis := (Basis(Vector3.UP, deg_to_rad(yaw_deg))
+			* Basis(Vector3.RIGHT, deg_to_rad(pitch_deg))).scaled(pod_scale * scale_mult)
 	var desired_drone_xf := Transform3D(rot_basis, desired_pos)
 	var parent_xf := model_root.transform
 	if absf(parent_xf.basis.determinant()) > 0.000001:
 		weapon_vis.transform = parent_xf.affine_inverse() * desired_drone_xf
 	else:
 		weapon_vis.transform = desired_drone_xf
+
+
+static func _mesh_local_pos_in(node: Node3D, ancestor: Node3D) -> Vector3:
+	if node == null or ancestor == null:
+		return Vector3.ZERO
+	var pos := Vector3.ZERO
+	if node is MeshInstance3D:
+		pos = (node as MeshInstance3D).get_aabb().get_center()
+	var cur: Node = node
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			pos = (cur as Node3D).transform * pos
+		cur = cur.get_parent()
+	return pos
+
+
+## Unified UFDS-style FPV part visibility shared by BigLevel, Level, and CrashCam.
+## Guarantees an unobstructed central 80% sightline across all 16 airframes and all modes,
+## leaving only the front prop blur disks (and front ducts/nose silhouettes where clear).
+func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
+		cam_local_pos: Vector3, show_full_exterior: bool,
+		show_warhead: bool = false, has_weapon: bool = false) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	var p := preset(preset_idx)
+	var pid := str(p.get("id", ""))
+	var quad_ufds := bool(p.get("fpv_quad_ufds", false))
+	var heavy_bomber := bool(p.get("heavy_bomber", false))
+	var ref_space := model.get_parent() as Node3D
+	if ref_space == null:
+		ref_space = model
+	var src_glb := str(model.get_meta("source_glb")) if model.has_meta("source_glb") else ""
+
+	var front_pivots: Array[Node3D] = []
+	var pivots = model.get_meta("prop_pivots", null)
+	if pivots is Array:
+		for raw_pv in pivots:
+			var pv := raw_pv as Node3D
+			if pv == null or not is_instance_valid(pv):
+				continue
+			if show_full_exterior:
+				pv.visible = true
+			else:
+				var pv_pos := _mesh_local_pos_in(pv, ref_space)
+				var is_front := pv_pos.z < -0.005
+				if pid == "baba_yaga":
+					is_front = pv_pos.z < -0.35 and absf(pv_pos.x) > 0.25
+				elif pid == "wraith":
+					is_front = pv_pos.z < -0.25
+				elif bool(p.get("fixed_wing", false)):
+					is_front = false
+				pv.visible = is_front
+				if is_front:
+					front_pivots.append(pv)
+
+	var stack: Array[Node] = [model]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		for ch in cur.get_children():
+			stack.append(ch)
+		if not (cur is MeshInstance3D):
+			continue
+		var m := cur as MeshInstance3D
+		if m.name == "VolumetricMuzzleFlash":
+			continue
+		if _is_under_mounted_weapon(m, model):
+			m.visible = true
+			continue
+		if m.name == "FpvPropBlurDisk":
+			if show_full_exterior:
+				m.visible = false
+			continue
+		if show_full_exterior:
+			m.visible = true
+			continue
+
+		var lname := String(m.name).to_lower()
+		var under_front_pivot := false
+		for fp in front_pivots:
+			if fp == m or fp.is_ancestor_of(m):
+				under_front_pivot = true
+				break
+		if under_front_pivot:
+			m.visible = true
+			continue
+
+		# Never draw camera housings, lenses, cheeks, batteries, antennas, straps or standoffs in FPV.
+		if lname.contains("cam") or lname.contains("lens") or lname.contains("cheek") \
+				or lname.contains("gimbal") or lname.contains("hood") or lname.contains("thermal") \
+				or lname.contains("irst") or lname.contains("glowring") or lname.contains("battery") \
+				or lname.contains("lipo") or lname.contains("strap") or lname.contains("xt60") \
+				or lname.contains("antenna") or lname.contains("gps") or lname.contains("elrs") \
+				or lname.contains("vtx") or lname.contains("standoff") or lname.contains("avionics") \
+				or lname.contains("skylink") or lname.contains("starlink") or lname.contains("bolt"):
+			m.visible = false
+			continue
+
+		var is_wh := is_warhead_mesh_name(lname, src_glb)
+		if is_wh:
+			# On grim7m Object_4 is center fuselage; drop/weapon drones keep warheads hidden in FPV.
+			m.visible = show_warhead and not has_weapon and not bool(p.get("has_drop", false))
+			continue
+
+		var m_pos := _mesh_local_pos_in(m, ref_space)
+		if heavy_bomber:
+			# Baba Yaga: show only outer front motor/arm silhouettes (Arm_0/2 + Motor_Bell_0/2)
+			# so the lens frames a crisp hexacopter attitude cue without blocking lower-center view.
+			var is_front_hex := (lname.begins_with("arm_0") or lname.begins_with("arm_2")
+					or lname.begins_with("motor_bell_0") or lname.begins_with("motor_bell_2"))
+			m.visible = is_front_hex and m_pos.z < cam_local_pos.z - 0.15
+			continue
+
+		if bool(p.get("fixed_wing", false)) or pid == "pisun_vtol" or pid == "wraith":
+			# Keep clean peripheral nose/pitot/wing cues without lens clipping or cockpit clutter.
+			if lname.contains("prop") or lname.contains("rotor") or lname.contains("blade") \
+					or (lname.contains("nose") and pid == "wraith"):
+				m.visible = false
+				continue
+			if pid == "pisun_vtol":
+				m.visible = lname.contains("fuselage") or lname.contains("wing") or lname.contains("shoe")
+				continue
+			if pid == "wraith":
+				m.visible = lname == "wing_main"
+				continue
+			if pid == "leleka100":
+				m.visible = lname.contains("pitot") or lname.contains("wing")
+				continue
+			if pid == "furia":
+				m.visible = lname.contains("wing") or lname.contains("chine")
+				continue
+			if pid == "chaklun_jet":
+				m.visible = lname.contains("pitot") or lname.contains("wing")
+				continue
+			var too_close := (m_pos.distance_to(cam_local_pos) < 0.11) or (m_pos.z > cam_local_pos.z - 0.02)
+			m.visible = not too_close
+			continue
+
+		if quad_ufds:
+			# Ducts cleanly framing front corners: hide rear ducts and keep front ducts.
+			if lname.contains("duct"):
+				if pid == "komar":
+					m.visible = (lname == "duct_01" or lname == "duct_03")
+				else:
+					m.visible = true
+				continue
+			# Keep distinct front motor bells/arms strictly forward of camera lens; hide center chassis/rear parts.
+			var is_front_hw := (lname.contains("_fl") or lname.contains("_fr")
+					or lname.contains("arm_01") or lname.contains("arm_03")
+					or lname.contains("motor_01") or lname.contains("motor_03")) \
+					and not lname.contains("screw") and not lname.contains("slot")
+			m.visible = is_front_hw and m_pos.z < cam_local_pos.z - 0.010
+		else:
+			m.visible = m_pos.z < cam_local_pos.z - 0.04
 
 
 ## The kamikaze-pack GLBs export "Carbon_Weave" with no base colour/texture,

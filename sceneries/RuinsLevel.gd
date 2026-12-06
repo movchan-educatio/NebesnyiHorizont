@@ -129,9 +129,7 @@ func _setup_fpv_camera_for_preset() -> void:
 	super._setup_fpv_camera_for_preset()
 	var cam := get_node_or_null("Drone/FPVCamera") as Camera3D
 	if cam != null:
-		# Tight near/far ratio boosts 24-bit depth buffer precision across ruins & roads
-		# without clipping horizon ridges, eliminating distant coplanar flicker.
-		cam.near = maxf(cam.near, 0.06)
+		cam.near = clampf(cam.near, 0.012, 0.035)
 		cam.far = 2600.0
 
 
@@ -562,6 +560,19 @@ func _spawn_barrel_embers(parent: Node3D, pos: Vector3, idx: int) -> void:
 	var em_mat := StandardMaterial3D.new()
 	em_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	em_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	em_mat.billboard_keep_scale = true
+	em_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var eg := Gradient.new()
+	eg.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
+	eg.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
+	var etex := GradientTexture2D.new()
+	etex.width = 24
+	etex.height = 24
+	etex.fill = GradientTexture2D.FILL_RADIAL
+	etex.fill_from = Vector2(0.5, 0.5)
+	etex.fill_to = Vector2(0.95, 0.5)
+	etex.gradient = eg
+	em_mat.albedo_texture = etex
 	em_mat.albedo_color = Color(1.0, 0.62, 0.18, 0.92)
 	em_mat.emission_enabled = true
 	em_mat.emission = Color(1.0, 0.56, 0.14)

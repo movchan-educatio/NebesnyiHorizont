@@ -492,13 +492,16 @@ func _ready() -> void:
 	_load_profiles()
 	_build_background()
 	_build_root()
-	_build_main()
-	_build_play()
+	if not embedded:
+		_build_main()
+		_build_play()
 	_build_controls()
 	_build_rates()
-	_build_drone()
+	if not embedded:
+		_build_drone()
 	_build_settings()
-	_show("main")
+	if not embedded:
+		_show("main")
 	if not visibility_changed.is_connected(_sync_3d_viewports):
 		visibility_changed.connect(_sync_3d_viewports)
 	_sync_3d_viewports()
@@ -3983,7 +3986,7 @@ func _launch(combat_training: bool = false) -> void:
 	# prepare_for_map_load() also mutes the combat buses until the level reports
 	# ready, so prewarm SFX never leak into the loading screen.
 	Audio.prepare_for_map_load()
-	DroneCatalog.clear_model_cache()
+	DroneCatalog.flush_prefetch()
 
 	# Tactical Mission Loading Screen (as in PC version)
 	var overlay: Dictionary = LoadingScreen.build(_selected_mode, _selected_mission,
@@ -3993,19 +3996,17 @@ func _launch(combat_training: bool = false) -> void:
 	if _loading_layer != null:
 		get_tree().root.add_child(_loading_layer)
 	if _async_loading_bar != null:
-		_async_loading_bar.value = 15.0
-	LoadingScreen.set_progress(get_tree(), 15.0)
-	_async_load_path = path
-	var err := ResourceLoader.load_threaded_request(path, "PackedScene", true)
-	if err != OK:
-		_async_load_active = false
-		_async_load_path = ""
-		LoadingScreen.set_progress(get_tree(), 45.0)
-		await get_tree().process_frame
-		_handing_off_loading = true
-		get_tree().change_scene_to_file(path)
+		_async_loading_bar.value = 45.0
+	LoadingScreen.set_progress(get_tree(), 45.0)
+	_async_load_active = false
+	_async_load_path = ""
+	# Synchronous scene switch avoids Godot 4's threaded cyclic-preload crash on water.gdshader
+	await get_tree().process_frame
+	if not is_inside_tree():
 		return
-	_async_load_active = true
+	_handing_off_loading = true
+	get_tree().call_deferred("change_scene_to_file", path)
+	return
 
 
 ## Polled from _process while the mission scene streams in on a worker thread.
@@ -5200,8 +5201,24 @@ func _build_settings_tab_sim() -> void:
 
 func _open_touch_layout_settings() -> void:
 	var touch := get_node_or_null("/root/TouchControls")
-	if touch != null and touch.has_method("open_layout_editor"):
-		touch.call("open_layout_editor", true, Callable(self, "_sync_hud_sliders"))
+	if touch == null or not touch.has_method("open_layout_editor"):
+		return
+	if is_pause_mode:
+		visible = false
+		var pm := get_parent().get_node_or_null("PauseMenu") if get_parent() != null else null
+		if pm != null and pm.has_method("set_hud_suppressed_from_child"):
+			pm.call("set_hud_suppressed_from_child", false)
+		touch.call("open_layout_editor", false, Callable(self, "_on_embedded_hud_editor_closed"))
+		return
+	touch.call("open_layout_editor", true, Callable(self, "_sync_hud_sliders"))
+
+
+func _on_embedded_hud_editor_closed() -> void:
+	_sync_hud_sliders()
+	var pm := get_parent().get_node_or_null("PauseMenu") if get_parent() != null else null
+	if pm != null and pm.has_method("set_hud_suppressed_from_child"):
+		pm.call("set_hud_suppressed_from_child", true)
+	visible = true
 
 
 func _sync_hud_sliders() -> void:

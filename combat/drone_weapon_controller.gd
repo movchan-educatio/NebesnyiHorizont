@@ -41,6 +41,12 @@ var _cam_applied_rot := Vector3.ZERO
 
 var _weapon_visual: Node3D = null
 var _weapon_anim: AnimationPlayer = null
+var _recoil_roll := 0.0
+var _recoil_roll_vel := 0.0
+var _bloom := 0.0
+
+func get_crosshair_bloom() -> float:
+	return _bloom
 var _weapon_rest_xf := Transform3D.IDENTITY
 var _muzzle_node: Node3D = null
 var _heat_mats: Array[ShaderMaterial] = []
@@ -171,17 +177,16 @@ func get_ammo_text(is_en: bool) -> String:
 
 func _physics_process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
+	_bloom = maxf(_bloom - delta * 2.8, 0.0)
 	_step_rockets(delta)
+	var fired_ok := false
+	if weapon_id != "none" and _ammo > 0 and _cooldown <= 0.0 \
+			and drone != null and is_instance_valid(drone):
+		var fc: Variant = drone.get("flight_controller")
+		if fc != null and bool(fc.get("state_armed")):
+			if Input.is_action_pressed("fire_weapon") or _touch_fire_pressed():
+				fired_ok = fire_once()
 	_step_weapon_fx(delta)
-	if weapon_id == "none" or _ammo <= 0 or _cooldown > 0.0:
-		return
-	if drone == null or not is_instance_valid(drone):
-		return
-	var fc: Variant = drone.get("flight_controller")
-	if fc == null or not bool(fc.get("state_armed")):
-		return
-	if Input.is_action_pressed("fire_weapon") or _touch_fire_pressed():
-		fire_once()
 
 
 func _step_weapon_fx(delta: float) -> void:
@@ -202,35 +207,23 @@ func _step_weapon_fx(delta: float) -> void:
 		_flash_timer = maxf(_flash_timer - delta, 0.0)
 		WeaponFxScript.decay_muzzle_fx(_muzzle_rig, _flash_timer)
 
-	# Spring-damped weapon pod kickback on the drone belly.
-	var k := 130.0
-	var c := 16.0
+	# Spring-damped weapon pod kickback strictly in weapon-local basis (+Z back, +X pitch).
+	var k := 220.0
+	var c := 19.0
 	_recoil_z_vel += (-k * _recoil_z - c * _recoil_z_vel) * delta
 	_recoil_z += _recoil_z_vel * delta
 	_recoil_pitch_vel += (-k * _recoil_pitch - c * _recoil_pitch_vel) * delta
 	_recoil_pitch += _recoil_pitch_vel * delta
+	_recoil_roll_vel += (-k * _recoil_roll - c * _recoil_roll_vel) * delta
+	_recoil_roll += _recoil_roll_vel * delta
 	if _weapon_visual != null and is_instance_valid(_weapon_visual):
-		var rec_basis := _weapon_rest_xf.basis.rotated(Vector3.RIGHT, _recoil_pitch)
-		var rec_pos := _weapon_rest_xf.origin + Vector3(0.0, 0.0, _recoil_z)
+		var rec_basis := (_weapon_rest_xf.basis
+				* Basis(Vector3.RIGHT, _recoil_pitch)
+				* Basis(Vector3.FORWARD, _recoil_roll))
+		var fwd_axis := _weapon_rest_xf.basis.z
+		var up_axis := _weapon_rest_xf.basis.y
+		var rec_pos := _weapon_rest_xf.origin + fwd_axis * _recoil_z + up_axis * (_recoil_z * 0.16)
 		_weapon_visual.transform = Transform3D(rec_basis, rec_pos)
-
-	# Subtle non-drifting FPV camera kick + vibration.
-	var cam := _fpv_camera()
-	if cam != null and cam.current:
-		var base_rot: Vector3 = cam.rotation_degrees - _cam_applied_rot
-		_cam_kick_deg = move_toward(_cam_kick_deg, 0.0, delta * 18.0)
-		_cam_shake_amp = move_toward(_cam_shake_amp, 0.0, delta * 12.0)
-		if _cam_kick_deg > 0.001 or _cam_shake_amp > 0.001:
-			_cam_applied_rot = Vector3(
-				_cam_kick_deg + _rng.randf_range(-_cam_shake_amp, _cam_shake_amp),
-				_rng.randf_range(-_cam_shake_amp, _cam_shake_amp) * 0.8,
-				_rng.randf_range(-_cam_shake_amp, _cam_shake_amp) * 0.6
-			)
-		else:
-			_cam_applied_rot = Vector3.ZERO
-		cam.rotation_degrees = base_rot + _cam_applied_rot
-	else:
-		_cam_applied_rot = Vector3.ZERO
 
 
 func _touch_fire_pressed() -> bool:
@@ -332,13 +325,16 @@ func fire_once() -> bool:
 	_cooldown = float(spec.get("cooldown", 0.2))
 
 	if _weapon_anim != null and is_instance_valid(_weapon_anim):
+		var holding := Input.is_action_pressed("fire_weapon") or _touch_fire_pressed()
 		var anim_name := "Fire"
-		if weapon_id == "mg" and _weapon_anim.has_animation("Burst") \
-				and Input.is_action_pressed("fire_weapon"):
+		if weapon_id == "mg" and _weapon_anim.has_animation("Burst") and holding:
 			anim_name = "Burst"
 		if _weapon_anim.has_animation(anim_name):
-			_weapon_anim.stop()
-			_weapon_anim.play(anim_name)
+			if anim_name != "Burst" or not _weapon_anim.is_playing() \
+					or _weapon_anim.current_animation != "Burst":
+				_weapon_anim.stop()
+				_weapon_anim.play(anim_name)
+				_weapon_anim.advance(0.0)
 
 	if weapon_id == "launcher":
 		_launch_rocket(muzzle_world, forward)
@@ -351,24 +347,36 @@ func fire_once() -> bool:
 	WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
 	var heat_smoke := _muzzle_rig.get("heat_smoke", null) as GPUParticles3D
 	WeaponFxScript.update_heat_smoke(heat_smoke, _barrel_heat)
-	_flash_timer = 0.055 if weapon_id == "launcher" else (0.048 if weapon_id == "shotgun" else 0.036)
+	_flash_timer = 0.065 if weapon_id == "launcher" else (0.055 if weapon_id == "shotgun" else 0.042)
 	var fscale := 1.35 if weapon_id == "launcher" else (1.15 if weapon_id == "shotgun" else 0.85)
 	WeaponFxScript.trigger_muzzle_fx(_muzzle_rig, fscale, weapon_id != "mg")
 
-	var kick := 0.075 if weapon_id == "launcher" else (0.055 if weapon_id == "shotgun" else 0.022)
-	_recoil_z_vel += kick * 18.0
-	_recoil_pitch_vel += kick * 3.5
-	_cam_kick_deg = minf(_cam_kick_deg + (2.6 if weapon_id == "launcher" else (2.1 if weapon_id == "shotgun" else 0.65)), 5.5)
-	_cam_shake_amp = minf(_cam_shake_amp + (1.4 if weapon_id == "launcher" else (1.0 if weapon_id == "shotgun" else 0.42)), 2.5)
+	var kick := 0.085 if weapon_id == "launcher" else (0.068 if weapon_id == "shotgun" else 0.032)
+	_recoil_z_vel += kick * 24.0
+	_recoil_pitch_vel += kick * 5.2
+	_recoil_roll_vel += _rng.randf_range(-1.0, 1.0) * kick * 3.8
+	_bloom = clampf(_bloom + (0.95 if weapon_id == "shotgun" else (1.0 if weapon_id == "launcher" else 0.28)), 0.0, 1.4)
 
+	if cam != null and cam.has_method("add_weapon_kick"):
+		if weapon_id == "launcher":
+			cam.call("add_weapon_kick", 2.8, _rng.randf_range(-0.6, 0.6), 2.2, 0.34)
+		elif weapon_id == "shotgun":
+			cam.call("add_weapon_kick", 2.2, _rng.randf_range(-0.55, 0.55), 1.6, 0.26)
+		else:
+			cam.call("add_weapon_kick", 0.58, _rng.randf_range(-0.35, 0.35), 0.45, 0.11)
+
+	var drone_vel := (drone as RigidBody3D).linear_velocity if drone is RigidBody3D else Vector3.ZERO
 	if weapon_id == "shotgun" or weapon_id == "mg":
-		var breech := muzzle_world - forward * 0.22 + drone_xf.basis.x * 0.06
-		WeaponFxScript.spawn_shell_casing(level, breech, drone_xf.basis, weapon_id == "shotgun")
+		var breech := muzzle_world - forward * 0.20 + drone_xf.basis.x * 0.06
+		WeaponFxScript.spawn_shell_casing(level, breech, drone_xf.basis,
+				weapon_id == "shotgun", drone_vel)
 
 	Haptics.pulse(18 if weapon_id == "mg" else 34, 0.55 if weapon_id == "mg" else 0.88, "weapon_fire")
-	var body := drone as RigidBody3D
-	if body != null:
-		body.apply_central_impulse(forward * -float(spec.get("recoil", 0.0)) * 1.25)
+	if drone != null and drone.has_method("apply_weapon_recoil"):
+		var rec_imp := float(spec.get("recoil", 0.0)) * 1.45
+		var pitch_rad := deg_to_rad(14.0 if weapon_id == "launcher" else (11.0 if weapon_id == "shotgun" else 3.2))
+		drone.call("apply_weapon_recoil", -forward * rec_imp, pitch_rad,
+				_rng.randf_range(-0.25, 0.25) * pitch_rad)
 	return true
 
 
@@ -377,12 +385,13 @@ func _fire_bullets(muzzle_world: Vector3, basis: Basis, forward: Vector3) -> voi
 	var speed := float(spec.get("speed", 200.0))
 	var damage := float(spec.get("damage", 20.0))
 	var width := 0.85 if weapon_id == "shotgun" else 0.70
-	var spawn_origin := muzzle_world + forward * 0.40
+	var spawn_origin := muzzle_world + forward * 0.03
+	var inherit_vel := ((drone as RigidBody3D).linear_velocity * 0.85) if drone is RigidBody3D else Vector3.ZERO
 	for i in range(int(spec.get("pellets", 1))):
 		var dir := (forward + basis.x * _rng.randf_range(-spread, spread)
 				+ basis.y * _rng.randf_range(-spread, spread)).normalized()
 		TracerScript.acquire(level, spawn_origin, dir, speed, damage,
-				drone as CollisionObject3D, Color(1.0, 0.85, 0.30), width, true, [])
+				drone as CollisionObject3D, Color(1.0, 0.85, 0.30), width, true, [], inherit_vel)
 	if weapon_id == "shotgun":
 		CombatSfxScript.play_player_shotgun(level, -2.5)
 	else:
@@ -417,7 +426,7 @@ func _launch_rocket(muzzle_world: Vector3, forward: Vector3) -> void:
 	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.add_child(trail)
 	level.add_child(node)
-	node.global_position = muzzle_world + forward * 0.35
+	node.global_position = muzzle_world + forward * 0.08
 	var drone_vel := Vector3.ZERO
 	var body := drone as RigidBody3D
 	if body != null:
@@ -440,8 +449,9 @@ func _step_rockets(delta: float) -> void:
 	if _rockets.is_empty():
 		return
 	var space: PhysicsDirectSpaceState3D = null
-	if level is Node3D:
-		space = (level as Node3D).get_world_3d().direct_space_state
+	var w3d := (level as Node3D).get_world_3d() if level is Node3D else null
+	if w3d != null:
+		space = w3d.direct_space_state
 	var exclude: Array[RID] = []
 	if drone != null and is_instance_valid(drone) and drone is CollisionObject3D:
 		exclude.append((drone as CollisionObject3D).get_rid())

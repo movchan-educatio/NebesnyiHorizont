@@ -190,8 +190,22 @@ func _sync_cinematic_rcas() -> void:
 
 
 func _process(_delta: float) -> void:
-	if _cinematic_rect != null and _cinematic_rect.visible:
-		_sync_cinematic_rcas()
+	if _cinematic_rect != null and is_instance_valid(_cinematic_rect):
+		var tree := get_tree()
+		var sc := tree.current_scene if tree != null else null
+		var tac_on := false
+		if sc != null:
+			var vo: Variant = sc.get("_vision_overlay")
+			if vo is CanvasItem and (vo as CanvasItem).visible:
+				tac_on = true
+			var fpv_ov := sc.get_node_or_null("FPVOverlay") as CanvasLayer
+			if fpv_ov != null and fpv_ov.visible and fpv_ov.has_method("is_user_visible") and bool(fpv_ov.call("is_user_visible")):
+				tac_on = true
+		var want_cinematic := (QualityManager.get_active_level() > QualityManager.Level.LOW) and not tac_on
+		if _cinematic_rect.visible != want_cinematic:
+			_cinematic_rect.visible = want_cinematic
+		if _cinematic_rect.visible:
+			_sync_cinematic_rcas()
 	if hud_delta >= hud_timer:
 		hud_position /= hud_delta
 		hud_angles /= hud_delta

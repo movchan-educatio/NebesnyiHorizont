@@ -1,18 +1,11 @@
 class_name BombSight
 extends Control
 
-## CCIP bomb sight for the Baba Yaga heavy bomber.
+## Ballistic CCIP bomb sight for payload-dropping drones.
 ##
-## The pipper is a real ballistic impact point computed from the drone's
-## current velocity, gravity, quadratic drag and the level wind.  The predicted
-## impact is raychecked against the physics world so roofs, bridges, buildings
-## and vehicle colliders receive a clean lock instead of being ignored in
-## favour of the terrain field.
-##
-## A 3D impact reticle is projected on the exact surface: a small crosshair
-## ring plus the exact blast-radius lethality circle, aligned to the hit
-## normal.  It turns tactical green with a СКИД / DROP callout when a live
-## enemy sits inside the payload's blast radius, otherwise it stays amber.
+## Uses ONLY the corner-bracket square [ ] projected directly at the predicted
+## ballistic impact point (_display_impact). All 3D ground circles/rings and 2D
+## extra circles/fall-lines have been removed.
 ##
 ## Keys: T — thermal camera (white-hot).
 
@@ -43,30 +36,18 @@ var _blast_radius := 8.0
 var _wind := Vector3.ZERO
 var _map_name := ""
 
-# 3D ground reticle: the crosshair ring and the exact blast-radius circle,
-# scaled to the live payload and laid on the hit surface.
-var _reticle_root: Node3D = null
-var _reticle_disc: MeshInstance3D = null
-var _reticle_ring: MeshInstance3D = null
-var _reticle_disc_mat: StandardMaterial3D = null
-var _reticle_ring_mat: StandardMaterial3D = null
-
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_to_group("bomb_sight")
 	_font = ThemeDB.fallback_font
-	_build_impact_reticle()
-
 	set_process(true)
 	queue_redraw()
 
 
 func _exit_tree() -> void:
-	if _reticle_root != null and is_instance_valid(_reticle_root):
-		_reticle_root.queue_free()
-	_reticle_root = null
+	pass
 
 
 func set_thermal(on: bool) -> void:
@@ -81,8 +62,6 @@ func set_bomb_view(on: bool) -> void:
 
 func _process(delta: float) -> void:
 	if not visible:
-		if _reticle_root != null:
-			_reticle_root.visible = false
 		return
 	_solve_elapsed += delta
 	_tick += delta
@@ -91,7 +70,6 @@ func _process(delta: float) -> void:
 		_recompute()
 		_update_aim_ray()
 	_extrapolate_pipper()
-	_update_impact_reticle()
 	queue_redraw()
 
 
@@ -109,90 +87,16 @@ func _extrapolate_pipper() -> void:
 	_display_impact = solved + vel * minf(_solve_elapsed, 0.15)
 
 
-func _build_impact_reticle() -> void:
-	if _reticle_root != null and is_instance_valid(_reticle_root):
-		return
-	_reticle_root = Node3D.new()
-	_reticle_root.name = "BombImpactReticle3D"
-	_reticle_root.top_level = true
-	add_child(_reticle_root)
-
-	# Filled lethality circle.  The whole reticle is scaled to the payload's
-	# blast radius, so a unit cylinder/ring is always exactly the right size.
-	var disc_mesh := CylinderMesh.new()
-	disc_mesh.top_radius = 1.0
-	disc_mesh.bottom_radius = 1.0
-	disc_mesh.height = 0.02
-	disc_mesh.radial_segments = 64
-	disc_mesh.rings = 1
-	_reticle_disc = MeshInstance3D.new()
-	_reticle_disc.name = "LethalityCircle"
-	_reticle_disc.mesh = disc_mesh
-	_reticle_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_reticle_disc_mat = _make_reticle_material(0.16)
-	_reticle_disc.material_override = _reticle_disc_mat
-	_reticle_root.add_child(_reticle_disc)
-
-	# Exact blast-radius brim.
-	_reticle_ring = MeshInstance3D.new()
-	_reticle_ring.name = "BlastRadiusRing"
-	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.98
-	ring_mesh.outer_radius = 1.0
-	ring_mesh.rings = 64
-	ring_mesh.ring_segments = 8
-	_reticle_ring.mesh = ring_mesh
-	_reticle_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_reticle_ring_mat = _make_reticle_material(0.95)
-	_reticle_ring.material_override = _reticle_ring_mat
-	_reticle_root.add_child(_reticle_ring)
-
-	# Small crosshair ring in the middle of the blast circle.
-	var inner := MeshInstance3D.new()
-	inner.name = "CrosshairRing"
-	var inner_mesh := TorusMesh.new()
-	inner_mesh.inner_radius = 0.17
-	inner_mesh.outer_radius = 0.20
-	inner_mesh.rings = 40
-	inner_mesh.ring_segments = 6
-	inner.mesh = inner_mesh
-	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	inner.material_override = _reticle_ring_mat
-	_reticle_root.add_child(inner)
-
-	# Crosshair bars spanning the middle ring.
-	var bar_x := MeshInstance3D.new()
-	var bar_x_mesh := BoxMesh.new()
-	bar_x_mesh.size = Vector3(0.52, 0.015, 0.015)
-	bar_x.mesh = bar_x_mesh
-	bar_x.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	bar_x.material_override = _reticle_ring_mat
-	_reticle_root.add_child(bar_x)
-
-	var bar_z := MeshInstance3D.new()
-	var bar_z_mesh := BoxMesh.new()
-	bar_z_mesh.size = Vector3(0.015, 0.015, 0.52)
-	bar_z.mesh = bar_z_mesh
-	bar_z.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	bar_z.material_override = _reticle_ring_mat
-	_reticle_root.add_child(bar_z)
-
-	_reticle_root.visible = false
-
-
-func _make_reticle_material(alpha: float) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.no_depth_test = false
-	mat.albedo_color = Color(AMBER.r, AMBER.g, AMBER.b, alpha)
-	return mat
-
-
 func _is_sight_idle_hidden() -> bool:
 	if Global.play_mode == Global.PlayMode.TUTORIAL:
+		return true
+	var preset: Dictionary = DroneCatalog.preset(Global.drone_preset)
+	if not bool(preset.get("has_drop", false)):
+		return true
+	if level != null and is_instance_valid(level) and level.has_method("_has_mounted_weapon") \
+			and bool(level.call("_has_mounted_weapon")):
+		return true
+	if _ammo() <= 0:
 		return true
 	if Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training and not bomb_view:
 		return true
@@ -201,43 +105,6 @@ func _is_sight_idle_hidden() -> bool:
 		if fc != null and not bool(fc.get("state_armed")):
 			return true
 	return false
-
-
-func _update_impact_reticle() -> void:
-	if _reticle_root == null or not is_instance_valid(_reticle_root):
-		return
-	if _is_sight_idle_hidden() or _solution.is_empty() or level == null or not is_instance_valid(level):
-		_reticle_root.visible = false
-		return
-	var impact := _display_impact
-	if not impact.is_finite():
-		_reticle_root.visible = false
-		return
-	var hit_normal := _hit_normal
-	if hit_normal.length_squared() < 0.0001 or not hit_normal.is_finite():
-		hit_normal = Vector3.UP
-	hit_normal = hit_normal.normalized()
-
-	var ref := Vector3.FORWARD if absf(hit_normal.dot(Vector3.FORWARD)) < 0.95 \
-			else Vector3.RIGHT
-	var right := ref.cross(hit_normal)
-	if right.length_squared() < 0.0001:
-		right = Vector3.RIGHT.cross(hit_normal)
-	right = right.normalized()
-	var back := right.cross(hit_normal).normalized()
-
-	var radius := maxf(_blast_radius, 0.5)
-	# Local X/Z are scaled to the blast radius; local Y stays along the normal.
-	_reticle_root.global_transform = Transform3D(
-			Basis(right * radius, hit_normal, back * radius),
-			impact + hit_normal * 0.05)
-	_reticle_root.visible = true
-
-	var col := LOCK_GREEN if _locked else AMBER
-	if _reticle_disc_mat != null:
-		_reticle_disc_mat.albedo_color = Color(col.r, col.g, col.b, 0.16)
-	if _reticle_ring_mat != null:
-		_reticle_ring_mat.albedo_color = Color(col.r, col.g, col.b, 0.95)
 
 
 func _update_aim_ray() -> void:
@@ -438,21 +305,15 @@ func _draw() -> void:
 		p = camera.unproject_position(_display_impact)
 		below = p.y > view.y + 1.0
 		marker = _edge_marker(p, view)
-		_draw_fall_line(marker, col)
 
 	if bomb_view:
-		# dark scope frame, vertical mil ladder and an unobstructed centre
-		draw_rect(Rect2(Vector2.ZERO, view), Color(0.005, 0.012, 0.010, 0.20), true)
-		draw_line(Vector2(centre.x, 0), Vector2(centre.x, view.y),
-				Color(0.1, 0.55, 0.25, 0.55), 2.0)
-		draw_line(Vector2(0, centre.y), Vector2(view.x, centre.y),
-				Color(0.1, 0.55, 0.25, 0.55), 2.0)
-		for i in range(-5, 6):
-			var y := centre.y + float(i) * 42.0
-			var w := 22.0 if i % 5 == 0 else 12.0
-			draw_line(Vector2(centre.x - w, y), Vector2(centre.x + w, y), col, 1.5)
-		draw_circle(centre, 4.0, col)
-		draw_arc(centre, 54.0, 0.0, TAU, 48, Color(col, 0.55), 1.5)
+		# Subtle optic vignette and clear-center guide ticks (no circles).
+		draw_rect(Rect2(Vector2.ZERO, view), Color(0.005, 0.012, 0.010, 0.16), true)
+		var guide_col := Color(0.18, 0.65, 0.34, 0.32)
+		draw_line(Vector2(centre.x, 24.0), Vector2(centre.x, centre.y - 54.0), guide_col, 1.5)
+		draw_line(Vector2(centre.x, centre.y + 54.0), Vector2(centre.x, view.y - 24.0), guide_col, 1.5)
+		draw_line(Vector2(24.0, centre.y), Vector2(centre.x - 54.0, centre.y), guide_col, 1.5)
+		draw_line(Vector2(centre.x + 54.0, centre.y), Vector2(view.x - 24.0, centre.y), guide_col, 1.5)
 
 	if not behind:
 		_draw_sight(p, marker, view, centre, col)
@@ -477,82 +338,43 @@ func _draw() -> void:
 
 
 func _edge_marker(p: Vector2, view: Vector2) -> Vector2:
-	var margin := 30.0
+	var margin := 34.0
 	return Vector2(
 			clampf(p.x, margin, maxf(margin, view.x - margin)),
 			clampf(p.y, margin, maxf(margin, view.y - margin)))
 
 
-## Vertical fall line from the drone's nadir screen projection to the pipper.
-func _draw_fall_line(marker: Vector2, col: Color) -> void:
-	if drone == null or not is_instance_valid(drone) or level == null:
-		return
-	var ground := Ballistics.ground_at(level, _map_name,
-			drone.global_position.x, drone.global_position.z)
-	var nadir := Vector3(drone.global_position.x, ground, drone.global_position.z)
-	if camera == null or camera.is_position_behind(nadir):
-		return
-	var p_nadir := camera.unproject_position(nadir)
-	draw_dashed_line(p_nadir, marker, Color(col, 0.30), 1.5, 9.0, true, true)
-	draw_circle(p_nadir, 3.0, Color(col, 0.60))
-
-
-func _draw_sight(p: Vector2, marker: Vector2, view: Vector2, centre: Vector2,
+func _draw_sight(p: Vector2, marker: Vector2, _view: Vector2, _centre: Vector2,
 		col: Color) -> void:
-	var screen_dist := p.distance_to(centre)
-	var dist_to_aim := _display_impact.distance_to(_aim_point) if _aim_valid else 999.0
-	# The release cue is screen-space: a pipper sitting on the camera centre
-	# means the predicted impact is exactly on the aim point.
-	var ready := screen_dist <= 26.0 or (_aim_valid and dist_to_aim < 5.0)
 	var off_screen := marker.distance_to(p) > 0.5
+	var bracket := 22.0 if (_locked or bomb_view) else 25.0
+	var corner_len := 10.0 if (_locked or bomb_view) else 11.0
+	var width := 2.8 if _locked else 2.4
+	var outline_col := Color(0.0, 0.0, 0.0, 0.60)
 
-	# Centre bracket: the release reference.  It lights up when the pipper is
-	# on it, so the pilot can see both the aim point and the predicted impact.
-	var bracket := 38.0 if ready else 30.0
-	var bracket_col := Color(0.45, 1.0, 0.48, 0.95) if ready \
-			else Color(0.66, 1.0, 0.72, 0.5)
+	# Only the corner-bracket square [ ] moving dynamically to the predicted CCIP impact.
 	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
-		var tip: Vector2 = centre + corner * bracket
-		draw_line(tip, tip - Vector2(corner.x * 14.0, 0), bracket_col, 2.0)
-		draw_line(tip, tip - Vector2(0, corner.y * 14.0), bracket_col, 2.0)
+		var tip: Vector2 = marker + corner * bracket
+		draw_line(tip, tip - Vector2(corner.x * corner_len, 0.0), outline_col, width + 2.0)
+		draw_line(tip, tip - Vector2(0.0, corner.y * corner_len), outline_col, width + 2.0)
+		draw_line(tip, tip - Vector2(corner.x * corner_len, 0.0), col, width)
+		draw_line(tip, tip - Vector2(0.0, corner.y * corner_len), col, width)
 
-	# CCIP pipper: brighter and larger than a tiny point so it stays readable
-	# over bright terrain on a phone screen.
-	var radius := 24.0 if bomb_view else 18.0
-	draw_circle(marker, 2.6, col)
-	draw_arc(marker, radius, 0.0, TAU, 40, col, 2.6)
-	if _locked:
-		# Target inside the payload's lethal circle: green lock ring + ДРОП.
-		draw_arc(marker, radius + 9.0, 0.0, TAU, 56, LOCK_GREEN, 3.0)
-		draw_arc(marker, radius + 15.0, 0.0, TAU, 56,
-				Color(LOCK_GREEN.r, LOCK_GREEN.g, LOCK_GREEN.b, 0.42), 1.5)
-	elif ready:
-		draw_arc(marker, radius + 7.0, 0.0, TAU, 40,
-				Color(0.45, 1.0, 0.48, 0.9), 2.0)
-	draw_line(marker + Vector2(-radius - 16, 0), marker + Vector2(-radius - 4, 0), col, 2.2)
-	draw_line(marker + Vector2(radius + 4, 0), marker + Vector2(radius + 16, 0), col, 2.2)
-	draw_line(marker + Vector2(0, -radius - 16), marker + Vector2(0, -radius - 4), col, 2.2)
-	draw_line(marker + Vector2(0, radius + 4), marker + Vector2(0, radius + 16), col, 2.2)
+	# Tiny 2 px square center pip (no circles) so the exact ground point stays pinpoint.
+	draw_rect(Rect2(marker - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), outline_col, true)
+	draw_rect(Rect2(marker - Vector2(1.2, 1.2), Vector2(2.4, 2.4)), col, true)
 
 	if off_screen:
-		# The true impact is outside the lens (common in level flight at
-		# altitude).  Point toward it instead of silently clipping the sight.
 		var dir := (p - marker).normalized()
 		var side := Vector2(-dir.y, dir.x)
 		draw_colored_polygon(PackedVector2Array([
-			marker + dir * 16.0,
-			marker - dir * 4.0 + side * 8.0,
-			marker - dir * 4.0 - side * 8.0,
+			marker + dir * (bracket + 12.0),
+			marker + dir * (bracket + 3.0) + side * 6.0,
+			marker + dir * (bracket + 3.0) - side * 6.0,
 		]), col)
 		var tof := float(_solution.get("tof", 0.0))
-		draw_string(_font, marker + Vector2(-34, -30), "%.1f s" % tof,
-				HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(col, 0.9))
-
-	if ready and not _locked:
-		var release_text := "DROP" if MenuUI.is_english() else "СКИД"
-		draw_string(_font, centre + Vector2(-44, 72), release_text,
-				HORIZONTAL_ALIGNMENT_LEFT, -1, 17,
-				Color(0.45, 1.0, 0.48, 0.96))
+		draw_string(_font, marker + Vector2(-24, -bracket - 10.0), "%.1f s" % tof,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(col, 0.92))
 
 
 func _draw_ccip_panel(view: Vector2, col: Color) -> void:

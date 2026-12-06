@@ -114,6 +114,14 @@ var _flight_mode_sfx_ready := false
 ## Aerodynamic wash bed. Deliberately owned by Drone (never a Motor) so the
 ## engine-audio regression keeps its exact one-owner / eight-player contract.
 var _propwash_audio: AudioStreamPlayer3D = null
+var _pending_impulse := Vector3.ZERO
+var _pending_ang_impulse := Vector3.ZERO
+
+
+func apply_weapon_recoil(world_linear_impulse: Vector3, local_pitch_kick_rad: float,
+		local_roll_kick_rad: float = 0.0) -> void:
+	_pending_impulse += world_linear_impulse
+	_pending_ang_impulse += Vector3(local_pitch_kick_rad, 0.0, local_roll_kick_rad)
 
 ## Mass the propeller model was tuned for. Thrust is scaled by the actual mass
 ## divided by this, so heavy presets (combat bomber) can still hover and climb.
@@ -341,6 +349,9 @@ func _process(delta: float) -> void:
 		for i in range(motors.size()):
 			_rpms[i] = float(motors[i].rpm)
 		DroneCatalog.animate_propellers(_drone_model, delta, _rpms)
+		var fpv_c := get_node_or_null("FPVCamera") as Camera3D
+		var is_fpv_view := fpv_c != null and fpv_c.current and not bool(fpv_c.get_meta("bomb_view_active", false))
+		DroneCatalog.DronePropellerSystem.update_fpv_prop_blur(_drone_model, _rpms, is_fpv_view)
 	
 	if b_debug and debug_geom != null and is_instance_valid(debug_geom):
 		for motor in motors:
@@ -563,6 +574,12 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var basis := xform.basis
 	var lin_vel := state.linear_velocity
 	var ang_vel := state.angular_velocity
+	if _pending_impulse.length_squared() > 0.0:
+		lin_vel += _pending_impulse / maxf(mass, 0.35)
+		_pending_impulse = Vector3.ZERO
+	if _pending_ang_impulse.length_squared() > 0.0:
+		ang_vel += basis * _pending_ang_impulse
+		_pending_ang_impulse = Vector3.ZERO
 	
 	var throttle_cmd: float = 0.0
 	if flight_controller != null and not flight_controller.input.is_empty():
@@ -585,8 +602,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var landing_assist := false
 	var support_dist := 999.0
 	if flight_controller.state_armed and throttle_cmd < 0.25:
-		var world := get_world_3d()
-		var space: PhysicsDirectSpaceState3D = world.direct_space_state if world != null else null
+		var space: PhysicsDirectSpaceState3D = state.get_space_state()
 		if space != null:
 			var span := clampf(maxf(frame_dimensions.x, frame_dimensions.z),
 					0.18, 1.2) + 0.35
@@ -645,17 +661,17 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			# frozen spawn never reach the required speed, so a grass graze or
 			# a normal touchdown cannot self-detonate.
 			if _was_airborne and impact_speed > 5.0:
-				hard_impact.emit(impact_speed)
+				call_deferred("emit_signal", "hard_impact", impact_speed)
 			if not landing_assist and (impact_speed > 14.0 or _prev_lin_vel.y < -12.0):
 				if _env_autotest:
 					print("[Drone] impact check: contacts=", contact_count,
 						" lin=", lin_vel, " prev=", _prev_lin_vel,
 						" speed=", impact_speed, " pos=", pos)
-				_trigger_crash("HARD_IMPACT")
+				call_deferred("_trigger_crash", "HARD_IMPACT")
 			elif basis.y.dot(Vector3.UP) < -0.2:
 				_inverted_ground_timer += state.step
 				if _inverted_ground_timer > 0.6:
-					_trigger_crash("INVERTED_ON_GROUND")
+					call_deferred("_trigger_crash", "INVERTED_ON_GROUND")
 			else:
 				_inverted_ground_timer = 0.0
 				var min_impact := 2.8 if landing_assist else 1.8
@@ -688,20 +704,20 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if on_ground and not _crash_emitted:
 			var soc_now := 1.0 - (battery_used_mah / maxf(battery_capacity_mah, 1.0))
 			if soc_now <= 0.001:
-				_trigger_crash("BATTERY_EMPTY")
+				call_deferred("_trigger_crash", "BATTERY_EMPTY")
 			elif basis.y.dot(Vector3.UP) < -0.2:
 				_inverted_ground_timer += state.step
 				if _inverted_ground_timer > 0.6:
-					_trigger_crash("INVERTED_ON_GROUND")
+					call_deferred("_trigger_crash", "INVERTED_ON_GROUND")
 			else:
 				_inverted_ground_timer = 0.0
 	if wall_contact and wall_normal_sum.length_squared() > 0.0001:
 		var wn := wall_normal_sum.normalized()
 		var into := lin_vel.dot(wn)
 		if flight_controller.state_armed and _was_airborne and into < -5.0:
-			hard_impact.emit(absf(into))
+			call_deferred("emit_signal", "hard_impact", absf(into))
 		if flight_controller.state_armed and not landing_assist and into < -15.0 and _prev_lin_vel.length() > 15.0:
-			_trigger_crash("HARD_IMPACT")
+			call_deferred("_trigger_crash", "HARD_IMPACT")
 		else:
 			if into < 0.0:
 				lin_vel -= wn * into * 1.15
@@ -955,7 +971,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 						lin_vel -= normal * vn * 1.15
 						if flight_controller != null and flight_controller.state_armed \
 								and _was_airborne and absf(vn) > 5.0:
-							hard_impact.emit(absf(vn))
+							call_deferred("emit_signal", "hard_impact", absf(vn))
 						if flight_controller != null and flight_controller.state_armed \
 								and not landing_assist and absf(vn) > 15.0 and pre_spd > 15.0:
 							call_deferred("_trigger_crash", "HARD_IMPACT")
@@ -985,7 +1001,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 						lin_vel -= rn * rvn * 1.15
 						if flight_controller != null and flight_controller.state_armed \
 								and _was_airborne and absf(rvn) > 5.0:
-							hard_impact.emit(absf(rvn))
+							call_deferred("emit_signal", "hard_impact", absf(rvn))
 	else:
 		basis = state.transform.basis.orthonormalized()
 		pos = state.transform.origin
@@ -1066,81 +1082,30 @@ func _update_fpv_camera_anticlip() -> void:
 	var desired_world := to_global(desired_local)
 	var offset := desired_world - anchor
 	var cam_world := desired_world
+	var upright := global_transform.basis.y.y > 0.35
 
-	_anticlip_sphere.radius = maxf(cam.near + 0.14, 0.20)
+	# Keep the camera locked to its authored UFDS rig on the airframe when
+	# upright; only pull back inside solid geometry using a compact sphere
+	# radius so ground takeoffs and walls never rip the lens upward out of frame.
+	_anticlip_sphere.radius = maxf(cam.near + 0.015, 0.032)
 	_anticlip_query.transform = Transform3D(Basis.IDENTITY, anchor)
 	_anticlip_query.motion = offset
 	var hit := space.cast_motion(_anticlip_query)
 	var swept_hit := hit.size() >= 2 and float(hit[0]) < 1.0
 	if swept_hit:
-		cam_world = anchor + offset * maxf(float(hit[0]) - 0.05, 0.0)
+		cam_world = anchor + offset * maxf(float(hit[0]) - 0.02, 0.0)
 
-	# A settled camera keeps reusing its last fully-clamped position: the wall
-	# rays are skipped only when pose and velocity are effectively zero AND no
-	# geometry was found near the lens last time.
 	var cam_basis := cam.global_transform.basis
-	var move_delta := cam_world.distance_to(_anticlip_prev_world)
-	var rot_delta := maxf(maxf(cam_basis.x.angle_to(_anticlip_prev_basis.x),
-			cam_basis.y.angle_to(_anticlip_prev_basis.y)),
-			cam_basis.z.angle_to(_anticlip_prev_basis.z))
-	var slow := linear_velocity.length_squared() < 0.0625 \
-			and angular_velocity.length_squared() < 0.0625
-	var desired_delta := desired_local.distance_to(_anticlip_prev_desired)
-	var walls_needed := not (_anticlip_has_prev and not swept_hit and not _anticlip_near_wall \
-			and move_delta < 0.015 and desired_delta < 0.002 \
-			and rot_delta < 0.008 and slow)
-	if walls_needed:
-		# Six cardinal rays plus four near-frustum corner diagonals push the lens
-		# off nearby walls/ceilings/sides with margin for wide FPV FOV corners.
-		var clearance := maxf(cam.near * 3.0 + 0.14, 0.30)
-		var near_wall := false
-		_anticlip_axes[0] = cam_basis.x
-		_anticlip_axes[1] = -cam_basis.x
-		_anticlip_axes[2] = cam_basis.y
-		_anticlip_axes[3] = -cam_basis.y
-		_anticlip_axes[4] = cam_basis.z
-		_anticlip_axes[5] = -cam_basis.z
-		var half_h := tan(deg_to_rad(cam.fov) * 0.5)
-		var vp_size := get_viewport().get_visible_rect().size
-		var aspect := vp_size.x / maxf(vp_size.y, 1.0)
-		var half_w := half_h * aspect
-		if cam.keep_aspect == Camera3D.KEEP_WIDTH:
-			half_w = tan(deg_to_rad(cam.fov) * 0.5)
-			half_h = half_w / maxf(aspect, 0.01)
-		var idx := 6
-		for sx in [-1.0, 1.0]:
-			for sy in [-1.0, 1.0]:
-				_anticlip_axes[idx] = (cam_basis * Vector3(sx * half_w, sy * half_h, -1.0)).normalized()
-				idx += 1
-		for k in range(_anticlip_axes.size()):
-			var axis: Vector3 = _anticlip_axes[k]
-			var ray_len := 0.42 if k >= 6 else 0.34
-			_wall_ray_q.from = cam_world
-			_wall_ray_q.to = cam_world + axis * ray_len
-			var wall := space.intersect_ray(_wall_ray_q)
-			if not wall.is_empty():
-				var n: Vector3 = wall.get("normal", Vector3.ZERO)
-				var hit_pos: Vector3 = wall.get("position", cam_world)
-				var dist := cam_world.distance_to(hit_pos)
-				var push := maxf(clearance - dist, 0.0)
-				if push > 0.0:
-					near_wall = true
-					cam_world += n * push
-		_anticlip_near_wall = near_wall
-	else:
-		cam_world = _anticlip_prev_world
+	if not upright:
+		_floor_ray_q.from = anchor + Vector3.UP * 0.45
+		_floor_ray_q.to = anchor - Vector3.UP * 1.4
+		var floor_hit := space.intersect_ray(_floor_ray_q)
+		if not floor_hit.is_empty():
+			var hy: float = (floor_hit.get("position", Vector3.ZERO) as Vector3).y
+			cam_world.y = maxf(cam_world.y, hy + cam.near + 0.05)
 
-	# Floor protection: the drone body can be perched on a pad or a barrel
-	# while the lens is well below the authored offset.
-	_floor_ray_q.from = anchor + Vector3.UP * 0.6
-	_floor_ray_q.to = anchor - Vector3.UP * 1.6
-	var floor_hit := space.intersect_ray(_floor_ray_q)
-	if not floor_hit.is_empty():
-		var hy: float = (floor_hit.get("position", Vector3.ZERO) as Vector3).y
-		cam_world.y = maxf(cam_world.y, hy + cam.near + 0.10)
-
-	# Final embedded check: if the lens sits inside any collider, push it out.
-	_anticlip_rest_sphere.radius = cam.near + 0.12
+	# Tight rest check prevents the lens embedding inside a solid wall/terrain collider.
+	_anticlip_rest_sphere.radius = maxf(cam.near + 0.018, 0.035)
 	_anticlip_rest_query.transform = Transform3D(Basis.IDENTITY, cam_world)
 	var rest := space.get_rest_info(_anticlip_rest_query)
 	if not rest.is_empty():
@@ -1148,8 +1113,7 @@ func _update_fpv_camera_anticlip() -> void:
 		var rp: Vector3 = rest.get("point", cam_world)
 		if rn.length_squared() > 0.0001:
 			var depth := _anticlip_rest_sphere.radius - (cam_world - rp).dot(rn)
-			cam_world += rn * clampf(depth, 0.0, 0.5)
-			_anticlip_near_wall = true
+			cam_world += rn * clampf(depth, 0.0, 0.25)
 
 	cam.global_position = cam_world
 	_anticlip_prev_world = cam_world
@@ -1742,9 +1706,11 @@ func _trigger_crash(reason: String) -> void:
 	if _crash_emitted:
 		return
 	var was_armed: bool = flight_controller != null and bool(flight_controller.state_armed)
-	var allow_disarmed_crash := reason == "BATTERY_EMPTY" or reason == "INVERTED_ON_GROUND" or reason == "WATER_IMPACT"
+	var allow_disarmed_crash := reason == "BATTERY_EMPTY" or reason == "INVERTED_ON_GROUND" or reason == "WATER_IMPACT" or reason == "SHOT_DOWN"
 	if not was_armed and not allow_disarmed_crash:
 		return
+	if reason == "SHOT_DOWN":
+		freeze = false
 	_crash_emitted = true
 	Haptics.trigger_crash()
 	emit_signal("crashed", reason)

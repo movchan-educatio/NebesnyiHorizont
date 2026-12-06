@@ -508,8 +508,11 @@ func _update_boxes(cam: Camera3D, drone: Node3D) -> void:
 	var placed_box_labels: Array[Vector2] = []
 	var slot := 0
 	for entry in _box_enemies:
-		var n3 := entry["node"] as Node3D
-		if n3 == null or not is_instance_valid(n3) or not _is_live_enemy(n3):
+		var raw_node: Variant = entry.get("node")
+		if not is_instance_valid(raw_node) or not (raw_node is Node3D):
+			continue
+		var n3 := raw_node as Node3D
+		if not _is_live_enemy(n3):
 			continue
 		var world := n3.global_position + Vector3.UP * 1.2
 		if cam.is_position_behind(world):

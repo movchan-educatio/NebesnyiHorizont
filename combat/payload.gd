@@ -88,7 +88,7 @@ func _air_proximity_fuse() -> bool:
 func _on_body_entered(_body: Node) -> void:
 	if _exploded or _age < arm_time:
 		return
-	explode()
+	call_deferred("explode")
 
 
 func explode() -> void:
@@ -226,12 +226,25 @@ func _build_trail() -> void:
 	process.color_ramp = _ramp()
 	trail.process_material = process
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.25, 0.25)
+	quad.size = Vector2(0.45, 0.45)
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	material.billboard_keep_scale = true
+	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	material.vertex_color_use_as_albedo = true
+	var pg := Gradient.new()
+	pg.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
+	pg.colors = PackedColorArray([Color(1, 1, 1, 0.85), Color(1, 1, 1, 0.35), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
+	var ptex := GradientTexture2D.new()
+	ptex.width = 32
+	ptex.height = 32
+	ptex.fill = GradientTexture2D.FILL_RADIAL
+	ptex.fill_from = Vector2(0.5, 0.5)
+	ptex.fill_to = Vector2(0.95, 0.5)
+	ptex.gradient = pg
+	material.albedo_texture = ptex
 	material.albedo_color = Color(0.6, 0.6, 0.6)
 	quad.material = material
 	trail.draw_pass_1 = quad

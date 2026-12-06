@@ -149,6 +149,8 @@ func set_stats(remaining: int, total: int, ammo: int, ammo_max: int, score: int,
 
 
 func flash_damage() -> void:
+	if not is_inside_tree():
+		return
 	if _damage_tween != null and _damage_tween.is_valid():
 		_damage_tween.kill()
 	damage_flash.modulate.a = 1.0
@@ -235,6 +237,8 @@ func _qa_restart() -> void:
 
 func show_message(text: String, color: Color = Color(0.85, 1.0, 0.65),
 		duration: float = 2.0) -> void:
+	if not is_inside_tree():
+		return
 	if _message_tween != null and _message_tween.is_valid():
 		_message_tween.kill()
 	message.text = MenuUI.translate_text(text)

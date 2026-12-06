@@ -776,12 +776,11 @@ func _build_airport_collision() -> void:
 					target_cells = flat_cells
 			var cell := Vector2i(int(floor(cx / 128.0)), int(floor(cz / 128.0)))
 			if not target_cells.has(cell):
-				target_cells[cell] = PackedVector3Array()
-			var bucket: PackedVector3Array = target_cells[cell]
+				target_cells[cell] = []
+			var bucket: Array = target_cells[cell]
 			bucket.append(v0)
 			bucket.append(v1)
 			bucket.append(v2)
-			target_cells[cell] = bucket
 	var built := 0
 	if has_floor:
 		var floor_body := StaticBody3D.new()
@@ -806,7 +805,7 @@ func _build_airport_collision() -> void:
 func _emit_collision_cells(cells: Dictionary, prefix: String) -> int:
 	var count := 0
 	for cell in cells.keys():
-		var faces: PackedVector3Array = cells[cell]
+		var faces := PackedVector3Array(cells[cell] as Array)
 		if faces.is_empty():
 			continue
 		var shape := ConcavePolygonShape3D.new()

@@ -22,8 +22,8 @@ var btn_hud_layout: Button
 var btn_weather: Button
 var btn_quit: Button
 
-var quad_settings: Control = preload("res://GUI/QuadSettingsMenu.tscn").instantiate()
-var options_menu: Control = preload("res://GUI/OptionsMenu.tscn").instantiate()
+var quad_settings: Control = null
+var options_menu: Control = null
 var mobile_menu: Control = null
 
 var can_show := true
@@ -280,35 +280,70 @@ func _on_visibility_changed() -> void:
 
 
 func add_Sibling_Menus() -> void:
-	await self.ready
+	# Submenus (QuadSettings, OptionsMenu, MobileMenu) are instantiated lazily on
+	# first open so scene startup never pays for hidden UI/3D menu viewports.
+	pass
+
+
+func _ensure_quad_settings() -> Control:
+	if quad_settings != null and is_instance_valid(quad_settings):
+		return quad_settings
+	var scene = load("res://GUI/QuadSettingsMenu.tscn")
+	if not (scene is PackedScene):
+		return null
+	quad_settings = (scene as PackedScene).instantiate() as Control
 	quad_settings.visible = false
-	options_menu.visible = false
 	quad_settings.process_mode = Node.PROCESS_MODE_ALWAYS
-	options_menu.process_mode = Node.PROCESS_MODE_ALWAYS
 	var sibling_parent := get_parent()
-	if sibling_parent == null:
-		return
-	sibling_parent.call_deferred("add_child", quad_settings)
+	if sibling_parent != null:
+		sibling_parent.add_child(quad_settings)
 	quad_settings.visibility_changed.connect(_on_visibility_changed)
 	if quad_settings.has_signal("closed"):
 		var _discard = quad_settings.connect("closed", Callable(self, "_on_sub_menu_closed"))
-	sibling_parent.call_deferred("add_child", options_menu)
+	return quad_settings
+
+
+func _ensure_options_menu() -> Control:
+	if options_menu != null and is_instance_valid(options_menu):
+		return options_menu
+	var scene = load("res://GUI/OptionsMenu.tscn")
+	if not (scene is PackedScene):
+		return null
+	options_menu = (scene as PackedScene).instantiate() as Control
+	options_menu.visible = false
+	options_menu.process_mode = Node.PROCESS_MODE_ALWAYS
+	var sibling_parent := get_parent()
+	if sibling_parent != null:
+		sibling_parent.add_child(options_menu)
 	options_menu.visibility_changed.connect(_on_visibility_changed)
 	if options_menu.has_signal("back"):
 		var _discard = options_menu.connect("back", Callable(self, "_on_sub_menu_closed"))
 	elif options_menu.has_signal("closed"):
 		var _discard = options_menu.connect("closed", Callable(self, "_on_sub_menu_closed"))
+	return options_menu
 
+
+func _ensure_mobile_menu() -> Control:
+	if mobile_menu != null and is_instance_valid(mobile_menu):
+		return mobile_menu
 	var mobile_scene = load("res://GUI/mobile/MobileMenu.tscn")
-	if mobile_scene is PackedScene:
-		mobile_menu = (mobile_scene as PackedScene).instantiate() as Control
-		mobile_menu.set_meta("embedded_pause", true)
-		mobile_menu.visible = false
-		mobile_menu.process_mode = Node.PROCESS_MODE_ALWAYS
-		sibling_parent.call_deferred("add_child", mobile_menu)
-		mobile_menu.visibility_changed.connect(_on_visibility_changed)
-		if mobile_menu.has_signal("closed"):
-			var _discard = mobile_menu.connect("closed", Callable(self, "_on_sub_menu_closed"))
+	if not (mobile_scene is PackedScene):
+		return null
+	mobile_menu = (mobile_scene as PackedScene).instantiate() as Control
+	mobile_menu.set_meta("embedded_pause", true)
+	mobile_menu.visible = false
+	mobile_menu.process_mode = Node.PROCESS_MODE_ALWAYS
+	var sibling_parent := get_parent()
+	if sibling_parent != null:
+		sibling_parent.add_child(mobile_menu)
+	mobile_menu.visibility_changed.connect(_on_visibility_changed)
+	if mobile_menu.has_signal("closed"):
+		var _discard = mobile_menu.connect("closed", Callable(self, "_on_sub_menu_closed"))
+	return mobile_menu
+
+
+func set_hud_suppressed_from_child(suppress: bool) -> void:
+	_set_flight_hud_suppressed(suppress)
 
 
 func _set_flight_hud_suppressed(suppress: bool) -> void:
@@ -367,12 +402,18 @@ func get_scene_drone() -> Node:
 func _input(event: InputEvent) -> void:
 	if !can_show:
 		return
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc != null and tc.has_method("is_layout_editing") and bool(tc.call("is_layout_editing")):
+		return
 	var esc_key := false
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE or event.physical_keycode == KEY_ESCAPE:
 			esc_key = true
 	if (esc_key or event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel")) and not event.is_echo():
-		if !visible and !quad_settings.visible and !options_menu.visible and (mobile_menu == null or !mobile_menu.visible):
+		var quad_vis := quad_settings != null and is_instance_valid(quad_settings) and quad_settings.visible
+		var opts_vis := options_menu != null and is_instance_valid(options_menu) and options_menu.visible
+		var mob_vis := mobile_menu != null and is_instance_valid(mobile_menu) and mobile_menu.visible
+		if !visible and !quad_vis and !opts_vis and !mob_vis:
 			accept_event()
 			get_tree().paused = true
 			_set_drone_frozen(true)
@@ -486,10 +527,13 @@ func _on_weather_cycle_pressed() -> void:
 func _on_controls_pressed() -> void:
 	show_menu(false)
 	_set_flight_hud_suppressed(true)
-	if mobile_menu != null:
-		mobile_menu.call("open_tab", "controls", true)
+	var mob := _ensure_mobile_menu()
+	if mob != null:
+		mob.call("open_tab", "controls", true)
 	else:
-		options_menu.visible = true
+		var opts := _ensure_options_menu()
+		if opts != null:
+			opts.visible = true
 
 
 func _on_switch_drone_pressed() -> void:
@@ -505,19 +549,25 @@ func _on_switch_drone_pressed() -> void:
 func _on_quad_pressed() -> void:
 	show_menu(false)
 	_set_flight_hud_suppressed(true)
-	if mobile_menu != null:
-		mobile_menu.call("open_tab", "rates", true)
+	var mob := _ensure_mobile_menu()
+	if mob != null:
+		mob.call("open_tab", "rates", true)
 	else:
-		quad_settings.show_menu(true)
+		var qs := _ensure_quad_settings()
+		if qs != null:
+			qs.call("show_menu", true)
 
 
 func _on_options_pressed() -> void:
 	show_menu(false)
 	_set_flight_hud_suppressed(true)
-	if mobile_menu != null:
-		mobile_menu.call("open_tab", "settings", true)
+	var mob := _ensure_mobile_menu()
+	if mob != null:
+		mob.call("open_tab", "settings", true)
 	else:
-		options_menu.visible = true
+		var opts := _ensure_options_menu()
+		if opts != null:
+			opts.visible = true
 
 
 func _on_main_menu_pressed() -> void:

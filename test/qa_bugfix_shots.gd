@@ -109,34 +109,6 @@ func _run() -> void:
 		await _shot("03_convoy_escort.png")
 	await _free_level(village)
 
-	# --- DVR replay with real captured frames ---------------------------
-	Global.special_mission = 0
-	Global.combat_mission = 1
-	Global.drone_preset = 0
-	Global.menu_settings["fiber_optic_mode"] = false
-	var combat := await _spawn_level(LevelScene)
-	var c_drone := combat.get_node_or_null("Drone") as Drone
-	if c_drone != null:
-		c_drone.freeze = true
-		c_drone.global_position = Vector3(0.0, 42.0, 96.0)
-		c_drone.look_at(Vector3(0.0, 0.0, 0.0), Vector3.UP)
-		var fc = c_drone.flight_controller
-		if fc != null:
-			fc.call("request_arm")
-		await get_tree().create_timer(1.8).timeout
-	var frames: Array = combat.get("_dvr_frames")
-	print("[BUGFIX_SHOTS] DVR frames captured=", frames.size() if frames != null else -1)
-	var results: Control = combat.get("_results")
-	if results != null:
-		results.visible = true
-	combat.call("_on_dvr_replay_pressed")
-	await get_tree().create_timer(0.45).timeout
-	await _shot("04_dvr_replay.png")
-	var wait_start := Time.get_ticks_msec()
-	while bool(combat.get("_dvr_replaying")) and Time.get_ticks_msec() - wait_start < 20000:
-		await get_tree().create_timer(0.1).timeout
-	await _free_level(combat)
-
 	# --- mobile hangar: props motion and drag-to-scroll -----------------
 	Global.play_mode = Global.PlayMode.TUTORIAL
 	Global.drone_preset = 0

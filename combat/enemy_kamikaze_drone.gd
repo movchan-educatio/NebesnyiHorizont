@@ -16,28 +16,28 @@ const MODEL_PATHS := [
 enum Phase { SPAWN, APPROACH, LOCK, DIVE, OVERSHOOT, FALLING, DEAD, REATTACK }
 
 const PROXIMITY_FUSE := 1.75
-const DIVE_SPEED_MIN := 24.0
-const DIVE_SPEED_MAX := 29.0
-const DIVE_BASE_SPEED := 25.0
-const LEAD_TIME_MAX := 1.35
-const TERMINAL_TURN_SPEED := 1.25
+const DIVE_SPEED_MIN := 18.0
+const DIVE_SPEED_MAX := 22.5
+const DIVE_BASE_SPEED := 19.5
+const LEAD_TIME_MAX := 0.65
+const TERMINAL_TURN_SPEED := 0.72
 ## Human-like reaction lag: tracked velocity/position are low-pass filtered so a
 ## sharp jink throws off the intercept instead of being followed instantly.
-const REACTION_VEL_TAU := 0.35
-const REACTION_POS_TAU := 0.25
-const AIM_ERROR_MIN := 1.5
-const AIM_ERROR_MAX := 3.5
+const REACTION_VEL_TAU := 0.75
+const REACTION_POS_TAU := 0.55
+const AIM_ERROR_MIN := 1.6
+const AIM_ERROR_MAX := 4.2
 
 @export var variant: int = 0
 @export var max_health: float = 45.0
 @export var points: int = 260
-@export var move_speed: float = 23.0
-@export var dive_speed: float = 25.0
-@export var turn_speed: float = 1.65
+@export var move_speed: float = 16.5
+@export var dive_speed: float = 19.5
+@export var turn_speed: float = 1.10
 @export var prop_spin_speed: float = 14.0
-@export var detect_range: float = 230.0
-@export var dive_range: float = 78.0
-@export var impact_damage: float = 34.0
+@export var detect_range: float = 175.0
+@export var dive_range: float = 62.0
+@export var impact_damage: float = 28.0
 @export var cruise_height: float = 58.0
 @export var hostile: bool = true
 
@@ -55,6 +55,7 @@ var _align_timer: float = 0.0
 var _closest_dive_dist: float = INF
 var _prev_dist: float = 1.0e20
 var _reattack_side: float = 1.0
+var _passes_left: int = 3
 var _dive_speed_smooth := 0.0
 var _target_velocity := Vector3.ZERO
 var _last_target_position := Vector3.ZERO
@@ -85,8 +86,9 @@ func _ready() -> void:
 	collision_mask = 0
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
-	# Generous ballistic/pellet hitbox matching the enlarged airframe while warhead fuse stays 1.75 m.
-	sphere.radius = 1.95
+	# Hitbox stays smaller than PROXIMITY_FUSE (1.65 m) so proximity detonation
+	# resolves cleanly before rigidbody ramming/physics-flush collisions.
+	sphere.radius = 0.75
 	shape.shape = sphere
 	add_child(shape)
 	_build_model()
@@ -309,18 +311,11 @@ func _physics_process(delta: float) -> void:
 				_align_timer = 0.0
 				CombatSfx.play_kamikaze_warning(self, global_position)
 		Phase.LOCK:
-			_approach(delta, maxf(move_speed, 24.0) * speed_scale)
+			_approach(delta, move_speed * speed_scale)
 			var lock_dist_now := global_position.distance_to(_target.global_position)
 			if _try_impact(lock_dist_now < _prev_dist - 0.002):
 				return
-			var lock_dir := _aim_direction(_terminal_dive_speed())
-			var alignment := clampf(forward.dot(lock_dir), -1.0, 1.0)
-			if alignment >= 0.88:
-				_align_timer += delta
-			else:
-				_align_timer = 0.0
-			if _phase_timer >= 2.4 or dist <= dive_range * 0.55 \
-					or _align_timer >= 0.2:
+			if _phase_timer >= 2.4 or (_phase_timer >= 1.8 and dist <= dive_range * 0.55):
 				_enter_dive()
 		Phase.DIVE:
 			var dive_speed := _terminal_dive_speed(delta)
@@ -337,17 +332,18 @@ func _physics_process(delta: float) -> void:
 					and to_now.length_squared() > 0.0001 \
 					and forward_now.dot(to_now.normalized()) < -0.25
 			if opening_evade:
-				_enter_approach()
+				_begin_reattack()
 			elif _should_reattack(dist_now, to_now):
 				_begin_reattack()
 		Phase.REATTACK, Phase.OVERSHOOT:
 			_fly_reattack(delta)
-			var re_dist := global_position.distance_to(_target.global_position)
-			var re_dir := _aim_direction(
-					maxf(move_speed, 24.0) * speed_scale)
-			var re_align := (-global_transform.basis.z.normalized()).dot(re_dir)
-			if (re_dist <= dive_range and re_align >= 0.9) or _phase_timer >= 3.0:
-				_enter_dive()
+			if _passes_left <= 0:
+				if _phase_timer >= 8.0 and is_inside_tree():
+					phase = Phase.DEAD
+					queue_free()
+					return
+			elif _phase_timer >= 10.0 or _phase_timer >= 7.5:
+				_enter_approach()
 
 	_prev_dist = global_position.distance_to(_target.global_position)
 
@@ -415,15 +411,14 @@ func _update_target_velocity(delta: float) -> void:
 	_update_aim_error(delta)
 
 
-## Smooth drifting miss offset (1.5..3.5 m) that grows with target speed, is
-## larger on easier difficulties, and vanishes for a hovering target so
-## deliberate dodging is rewarded and stationary targets are hit cleanly.
+## Smooth drifting miss offset (1.35..4.2 m) with baseline hover scatter so
+## deliberate dodging is rewarded and stationary hovers have a fair evasion window.
 func _update_aim_error(delta: float) -> void:
 	_aim_clock += delta
 	var spd := _target_velocity.length()
-	var presence := smoothstep(0.6, 3.0, spd)
+	var presence := lerpf(0.35, 1.0, smoothstep(0.6, 3.0, spd))
 	var mag := lerpf(AIM_ERROR_MIN, AIM_ERROR_MAX, clampf(spd / 20.0, 0.0, 1.0))
-	mag = mag * presence / _difficulty_factor()
+	mag = maxf(1.35, mag * presence) / _difficulty_factor()
 	var drift := Vector3(
 			sin(_aim_clock * 1.3 + _aim_seed),
 			sin(_aim_clock * 0.9 + _aim_seed * 1.7) * 0.6,
@@ -446,9 +441,9 @@ func _terminal_dive_speed(delta: float = -1.0) -> float:
 	var target := clampf(base * _difficulty_factor(),
 			DIVE_SPEED_MIN, DIVE_SPEED_MAX)
 	if _dive_speed_smooth <= 0.0:
-		_dive_speed_smooth = maxf(move_speed * _difficulty_factor(), 24.0)
+		_dive_speed_smooth = move_speed * _difficulty_factor()
 	if delta >= 0.0:
-		_dive_speed_smooth = move_toward(_dive_speed_smooth, target, 24.0 * delta)
+		_dive_speed_smooth = move_toward(_dive_speed_smooth, target, 18.0 * delta)
 	return _dive_speed_smooth
 
 
@@ -493,7 +488,7 @@ func _enter_dive() -> void:
 	_phase_timer = 0.0
 	_align_timer = 0.0
 	_closest_dive_dist = INF
-	_dive_speed_smooth = maxf(move_speed * _difficulty_factor(), 24.0)
+	_dive_speed_smooth = move_speed * _difficulty_factor()
 	if _engine != null and is_instance_valid(_engine):
 		_engine.pitch_scale = 1.25
 
@@ -511,6 +506,7 @@ func _enter_approach() -> void:
 func _begin_reattack() -> void:
 	if _target == null or not is_instance_valid(_target):
 		return
+	_passes_left = maxi(0, _passes_left - 1)
 	phase = Phase.REATTACK
 	_phase_timer = 0.0
 	_align_timer = 0.0
@@ -584,7 +580,7 @@ func _fly_reattack(delta: float) -> void:
 	var dir := to_aim.normalized() if to_aim.length_squared() > 0.0001 \
 			else -global_transform.basis.z.normalized()
 	_fly_toward(delta, dir,
-			maxf(move_speed * 1.15, 24.0) * _difficulty_factor(), false)
+			move_speed * 1.05 * _difficulty_factor(), false)
 
 
 func _update_attack_audio(dist: float, delta: float) -> void:
@@ -651,16 +647,21 @@ func _ground_floor_y() -> float:
 	return _cached_floor_y
 
 
-func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
+var _damage_trail: Node3D = null
+var _exploded := false
+
+
+func _ready_damage_trail() -> void:
+	if _damage_trail == null or not is_instance_valid(_damage_trail):
+		_damage_trail = DestructionFx.attach_drone_damage_trail(self)
+
+
+func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO) -> void:
 	if phase == Phase.FALLING or phase == Phase.DEAD:
 		return
 	health -= amount
 	if OS.has_environment("DRONE_KAMIKAZE_DEBUG"):
 		print("[KAMIKAZE] hit remaining=", health)
-	var fx_pos := hit_position if hit_position != Vector3.ZERO else global_position
-	var p := get_parent()
-	if p != null and is_inside_tree():
-		Explosion.spark_burst(p, fx_pos)
 	if health <= 0.0:
 		_begin_fall(false)
 
@@ -670,6 +671,9 @@ func _impact() -> void:
 		return
 	if not is_inside_tree():
 		return
+	phase = Phase.DEAD
+	set_deferred("collision_layer", 0)
+	set_deferred("collision_mask", 0)
 	if _target != null and is_instance_valid(_target):
 		var level := _find_level()
 		var combat: Node = null
@@ -677,9 +681,9 @@ func _impact() -> void:
 			combat = level.get_node_or_null("CombatSystem")
 		var dmg := impact_damage
 		if Global.difficulty == Global.Difficulty.RECRUIT:
-			dmg *= 0.7
+			dmg *= 0.72
 		elif Global.difficulty == Global.Difficulty.ACE:
-			dmg *= 1.35
+			dmg *= 1.25
 		if combat != null and combat.has_method("damage_drone"):
 			combat.call("damage_drone", dmg, _target.global_position, global_position)
 		elif _target.has_method("take_damage"):
@@ -692,7 +696,7 @@ func _impact() -> void:
 	if not _dead_notified:
 		_dead_notified = true
 		destroyed.emit(points)
-	_explode()
+	call_deferred("_explode_deferred", global_position)
 
 
 func _begin_fall(impacted: bool) -> void:
@@ -711,7 +715,7 @@ func _begin_fall(impacted: bool) -> void:
 	if _buzz != null and is_instance_valid(_buzz):
 		_buzz.stop()
 	CombatSfx.play_kamikaze_fall(self, global_position)
-	DestructionFx.trail(self)
+	_ready_damage_trail()
 	if not _dead_notified:
 		_dead_notified = true
 		destroyed.emit(points)
@@ -728,12 +732,17 @@ func _process_fall(delta: float) -> void:
 		_model.rotate_z(3.1 * delta)
 	_spin_props(delta * 0.4)
 	if _fall_timer >= 1.4:
-		_explode()
+		call_deferred("_explode_deferred", global_position)
 
 
 func _explode() -> void:
-	if phase == Phase.DEAD:
+	call_deferred("_explode_deferred", global_position)
+
+
+func _explode_deferred(at_pos: Vector3) -> void:
+	if _exploded:
 		return
+	_exploded = true
 	phase = Phase.DEAD
 	if _engine != null and is_instance_valid(_engine):
 		_engine.stop()
@@ -744,11 +753,11 @@ func _explode() -> void:
 		destroyed.emit(points)
 	if is_inside_tree():
 		var parent := get_parent()
-		if parent != null:
-			Explosion.spawn(parent, global_position, 7.5, 0.0)
-			DestructionFx.destroy(parent, self, "shahed", 0.0,
-					{"char_unit": false, "move_unit": false, "burn": false, "debris": true})
-			CombatSfx.play_boom(parent, global_position, -2.0)
+		if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
+			DestructionFx.detach_and_fade_trail(_damage_trail, parent)
+			DestructionFx.spawn_multiphase_explosion(parent, at_pos, 0.56, at_pos.y, true)
+			Explosion.spark_burst(parent, at_pos)
+			CombatSfx.play_boom(parent, at_pos, -2.0)
 	queue_free()
 
 

@@ -936,7 +936,6 @@ const EN_TEXT: Dictionary = {
 	"🎓 ФРІСТАЙЛ": "🎓 FREESTYLE",
 	"ОЧКИ ФРІСТАЙЛУ  ": "FREESTYLE SCORE ",
 	"ФРІСТАЙЛ ЗАВЕРШЕНО": "FREESTYLE COMPLETE",
-	"ПОВТОР ПОЛЬОТУ (DVR)": "FLIGHT REPLAY (DVR)",
 	"★ НОВИЙ РЕКОРД!": "★ NEW BEST!",
 	"РЕКОРД ЧАСУ     ": "BEST LAP        ",
 }

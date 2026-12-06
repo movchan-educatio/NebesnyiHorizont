@@ -95,6 +95,8 @@ func _distant_gunfire() -> void:
 
 
 func _spawn_distant_blast() -> void:
+	if not is_inside_tree():
+		return
 	var base := drone.global_position if is_instance_valid(drone) else Vector3.ZERO
 	var angle := randf() * TAU
 	var radius := randf_range(150.0, 520.0)
@@ -115,6 +117,8 @@ func _spawn_distant_blast() -> void:
 ## collapse even if the player only watches.  Only "destructible" nodes are
 ## targeted, never mission-critical vehicles/infantry.
 func _shell_building() -> void:
+	if not is_inside_tree():
+		return
 	var tree := get_tree()
 	if tree == null or not is_inside_tree():
 		return

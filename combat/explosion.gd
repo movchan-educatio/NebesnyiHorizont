@@ -83,6 +83,9 @@ static func _pop_pooled(pool: Array) -> Node:
 
 static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8.0,
 		blast_damage: float = 450.0, is_silent: bool = false) -> Explosion:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return null
+	var in_phys := Engine.is_in_physics_frame()
 	var explosion := _pop_pooled(_explosion_pool) as Explosion
 	if explosion != null:
 		explosion._pooled = false
@@ -92,22 +95,44 @@ static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8
 		explosion.silent = is_silent
 		explosion._age = 0.0
 		explosion._damage_pending = true
-		explosion.reparent(parent, false)
 		explosion.visible = true
-		explosion.global_position = world_position
-		explosion.set_physics_process(true)
-		explosion.call_deferred("_build_vfx")
+		explosion.set_meta("_pending_world_pos", world_position)
+		if in_phys:
+			explosion.call_deferred("_attach_deferred", parent, world_position)
+		else:
+			explosion.reparent(parent, false)
+			explosion.global_position = world_position
+			explosion.set_physics_process(true)
+			explosion.call_deferred("_build_vfx")
 		return explosion
 	explosion = Explosion.new()
 	explosion.radius = blast_radius
 	explosion.damage = blast_damage
 	explosion.silent = is_silent
-	parent.add_child(explosion)
-	explosion.global_position = world_position
+	explosion.set_meta("_pending_world_pos", world_position)
+	if in_phys:
+		parent.call_deferred("add_child", explosion)
+	else:
+		parent.add_child(explosion)
+		explosion.global_position = world_position
 	return explosion
 
 
+func _attach_deferred(parent: Node, world_position: Vector3) -> void:
+	if not is_instance_valid(self) or parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		queue_free()
+		return
+	if get_parent() != parent:
+		reparent(parent, false)
+	global_position = world_position
+	set_physics_process(true)
+	_build_vfx()
+
+
 func _ready() -> void:
+	if has_meta("_pending_world_pos"):
+		global_position = get_meta("_pending_world_pos") as Vector3
+		remove_meta("_pending_world_pos")
 	if _skip_build:
 		return
 	call_deferred("_build_vfx")
@@ -148,14 +173,17 @@ func _release_to_pool() -> void:
 		queue_free()
 		return
 	if get_parent() != root:
-		reparent(root, false)
+		call_deferred("reparent", root, false)
 	_explosion_pool.append(self)
 
 
 func _apply_damage() -> void:
-	if damage <= 0.0:
+	if damage <= 0.0 or not is_inside_tree():
 		return
-	var space := get_world_3d().direct_space_state
+	var w3d := get_world_3d()
+	if w3d == null or w3d.direct_space_state == null:
+		return
+	var space := w3d.direct_space_state
 	var shape := SphereShape3D.new()
 	shape.radius = radius
 	var query := PhysicsShapeQueryParameters3D.new()
@@ -189,7 +217,7 @@ func _apply_damage() -> void:
 		body.take_damage(damage * falloff, global_position)
 		if not was_destroyed:
 			any_hit = true
-			if bool(body.get("is_destroyed")):
+			if is_instance_valid(body) and bool(body.get("is_destroyed")):
 				any_killed = true
 	# Direct distance sweep guarantees infantry/targets near dense geometry
 	# still receive splash damage even if physics shape overlap hits saturate.
@@ -223,7 +251,7 @@ func _apply_damage() -> void:
 			target.take_damage(damage * falloff, global_position)
 			if not t_was_destroyed:
 				any_hit = true
-				if bool(target.get("is_destroyed")):
+				if is_instance_valid(target) and bool(target.get("is_destroyed")):
 					any_killed = true
 		var alert_dist := maxf(radius * 2.4, 24.0)
 		for soldier in tree.get_nodes_in_group("enemy_infantry"):
@@ -234,12 +262,18 @@ func _apply_damage() -> void:
 					soldier.call("notify_blast", global_position, alert_dist)
 	if damage > 0.0 and any_hit:
 		CombatSfxScript.play_target_hit(get_parent(), global_position, any_killed, true)
+		var scene := tree.current_scene if tree != null else null
+		if scene != null and is_instance_valid(scene) and scene.has_method("notify_weapon_hit"):
+			scene.call("notify_weapon_hit", any_killed)
 	_push_drone()
 
 
 func _push_drone() -> void:
-	var scene := get_tree().current_scene
-	if scene == null:
+	var tree := get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	var scene := tree.current_scene
+	if scene == null or not is_instance_valid(scene):
 		return
 	var drone := scene.get_node_or_null("Drone")
 	if not (drone is RigidBody3D):
@@ -282,6 +316,8 @@ func _build_vfx() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var p := get_parent()
+	if p == null or not is_instance_valid(p) or not p.is_inside_tree():
+		return
 	var is_real_blast := damage > 0.0
 	var is_heavy_blast := radius >= 9.0 or damage >= 800.0
 	if not silent:
@@ -302,23 +338,23 @@ func _build_vfx() -> void:
 		p.add_child(tail)
 		tail.timeout.connect(func() -> void:
 			var tp := tail_parent_ref.get_ref() as Node
-			if tp != null and is_instance_valid(tp):
+			if tp != null and is_instance_valid(tp) and tp.is_inside_tree():
 				if not silent:
 					CombatSfxScript.play_boom(tp, tail_pos, -13.0)
 					_route_last_sfx_bus(tp, &"Combat")
-			tail.queue_free())
+			if is_instance_valid(tail):
+				tail.queue_free())
 		tail.start()
 	var true_ground_y := _resolve_ground_y(global_position)
 	var is_aerial := (global_position.y - true_ground_y) > 6.0
 	var dfx = load("res://combat/destruction_fx.gd")
-	var blast_scale := clampf(radius / 8.0, 0.85, 1.75)
-	if dfx != null and damage > 0.0:
+	var blast_scale := clampf(radius / 8.0, 0.45, 1.75) if damage > 0.0 else clampf(radius / 10.0, 0.38, 0.95)
+	if dfx != null:
 		dfx.spawn_multiphase_explosion(p, global_position, blast_scale,
-				true_ground_y, is_aerial)
+				global_position.y if is_aerial else true_ground_y, is_aerial)
 	else:
-		vfx_burst(p, global_position, clampf(radius / 8.0, 0.9, 2.2), is_aerial)
-		_spawn_fire()
-		_spawn_smoke()
+		_spawn_flash()
+		_spawn_light()
 	_spawn_flash()
 	_spawn_light()
 	_spawn_crater()
@@ -452,12 +488,14 @@ static func prewarm(parent: Node = null) -> void:
 ## clods.  This is a visual crater (the terrain mesh is not carved) but from an
 ## FPV camera it reads exactly like a fresh impact hole.
 func _spawn_crater() -> void:
-	if damage <= 0.0:
+	if damage <= 0.0 or not is_inside_tree():
 		return  # ambient battle noise: no decal spam on the horizon
-	var cam := get_viewport().get_camera_3d()
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
 	if cam != null and cam.global_position.distance_to(global_position) > 180.0:
 		return
-	var space := get_world_3d().direct_space_state
+	var w3d := get_world_3d()
+	var space := w3d.direct_space_state if w3d != null else null
 	if space == null:
 		return
 	var query := PhysicsRayQueryParameters3D.create(
@@ -525,7 +563,8 @@ func _spawn_crater() -> void:
 ## autoplays and removes itself.
 static func vfx_burst(parent: Node, world_position: Vector3, size: float = 1.0,
 		airborne: bool = false) -> void:
-	if DisplayServer.get_name() == "headless" or parent == null:
+	if DisplayServer.get_name() == "headless" or parent == null \
+			or not is_instance_valid(parent) or not parent.is_inside_tree():
 		return
 	var path := BINBUN_AIR if airborne else BINBUN_GROUND
 	if not ResourceLoader.exists(path):
@@ -755,7 +794,11 @@ static func _make_sparks() -> GPUParticles3D:
 
 
 static func spark_burst(parent: Node, world_position: Vector3) -> void:
-	if DisplayServer.get_name() == "headless" or parent == null:
+	if DisplayServer.get_name() == "headless" or parent == null \
+			or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var tree := parent.get_tree()
+	if tree == null:
 		return
 	var sparks := _pop_pooled(_spark_pool) as GPUParticles3D
 	if sparks != null:
@@ -771,12 +814,14 @@ static func spark_burst(parent: Node, world_position: Vector3) -> void:
 		sparks.global_position = world_position
 	var gen := int(sparks.get_meta("spark_gen", 0)) + 1
 	sparks.set_meta("spark_gen", gen)
-	parent.get_tree().create_timer(1.2).timeout.connect(func() -> void:
+	tree.create_timer(1.2).timeout.connect(func() -> void:
 		if is_instance_valid(sparks) and int(sparks.get_meta("spark_gen", 0)) == gen:
 			_release_sparks(sparks))
 
 
 static func _release_sparks(sparks: GPUParticles3D) -> void:
+	if not is_instance_valid(sparks):
+		return
 	sparks.emitting = false
 	sparks.visible = false
 	var root := vfx_pool_root(sparks) if sparks.is_inside_tree() else null
@@ -785,7 +830,7 @@ static func _release_sparks(sparks: GPUParticles3D) -> void:
 		sparks.queue_free()
 		return
 	if sparks.get_parent() != root:
-		sparks.reparent(root, false)
+		sparks.call_deferred("reparent", root, false)
 	_spark_pool.append(sparks)
 
 

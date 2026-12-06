@@ -623,35 +623,76 @@ static func tint_from_p(p: Dictionary, preset_index: int) -> Color:
 	return p.get("prop_tint", PROP_TINTS[idx % PROP_TINTS.size()])
 
 
+static var _fpv_blur_tex_cache: Dictionary = {}
+
+
+static func _get_fpv_blur_texture(tint: Color) -> GradientTexture2D:
+	var key := "%02x%02x%02x" % [int(clampf(tint.r, 0.0, 1.0) * 255.0),
+			int(clampf(tint.g, 0.0, 1.0) * 255.0), int(clampf(tint.b, 0.0, 1.0) * 255.0)]
+	if _fpv_blur_tex_cache.has(key):
+		return _fpv_blur_tex_cache[key] as GradientTexture2D
+	var col := tint.lightened(0.28)
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.25, 0.62, 0.86, 0.96, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.08, 0.09, 0.10, 0.0),
+		Color(0.10, 0.11, 0.12, 0.16),
+		Color(col.r * 0.45, col.g * 0.45, col.b * 0.45, 0.22),
+		Color(col.r, col.g, col.b, 0.52),
+		Color(col.r * 1.1, col.g * 1.1, col.b * 1.1, 0.28),
+		Color(col.r, col.g, col.b, 0.0),
+	])
+	var tex := GradientTexture2D.new()
+	tex.width = 128
+	tex.height = 128
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.98, 0.5)
+	tex.gradient = grad
+	_fpv_blur_tex_cache[key] = tex
+	return tex
+
+
 static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_off: float = 0.0) -> void:
 	if pivot == null or not is_instance_valid(pivot):
 		return
 	if pivot.get_node_or_null("FpvPropBlurDisk") != null:
 		return
-	var r := maxf(prop_d * 0.0254 * 0.34, 0.026)
+	var r := maxf(prop_d * 0.0254 * 0.44, 0.028)
 	var disk := MeshInstance3D.new()
 	disk.name = "FpvPropBlurDisk"
 	disk.add_to_group("drone_fpv_prop_blur")
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = r
-	cyl.bottom_radius = r
-	cyl.height = 0.0012
-	cyl.radial_segments = 24
-	cyl.rings = 1
-	disk.mesh = cyl
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(r * 2.0, r * 2.0)
+	disk.mesh = plane
 	disk.position = Vector3(0.0, y_off if absf(y_off) > 0.001 else 0.011, 0.0)
 	disk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.roughness = 0.45
-	mat.metallic = 0.05
-	var edge_col := tint.lightened(0.20)
-	mat.albedo_color = Color(edge_col.r, edge_col.g, edge_col.b, 0.0)
+	mat.roughness = 0.55
+	mat.metallic = 0.0
+	mat.albedo_texture = _get_fpv_blur_texture(tint)
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.0)
 	disk.material_override = mat
 	disk.visible = false
 	pivot.add_child(disk)
+
+
+static func _set_pivot_blades_visible(pivot: Node3D, show_blades: bool) -> void:
+	var stack: Array[Node] = [pivot]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		for ch in cur.get_children():
+			stack.append(ch)
+		if cur is MeshInstance3D and cur != pivot:
+			var nm := String(cur.name).to_lower()
+			if nm == "fpvpropblurdisk":
+				continue
+			if nm.contains("prop") or nm.contains("blade") or nm.contains("tip") \
+					or nm.contains("stripe") or nm.contains("fairing"):
+				(cur as MeshInstance3D).visible = show_blades
 
 
 static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> void:
@@ -665,14 +706,19 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> vo
 		if pv == null or not is_instance_valid(pv):
 			continue
 		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
-		if disk == null:
-			continue
 		if not is_fpv or not pv.visible:
-			disk.visible = false
+			if disk != null:
+				disk.visible = false
+			if pv.visible:
+				_set_pivot_blades_visible(pv, true)
 			continue
 		var rpm := float(rpms[i % rpms.size()]) if not rpms.is_empty() else 0.0
-		var blur_a := clampf((absf(rpm) - 3500.0) / 14000.0, 0.0, 1.0) * 0.13
-		disk.visible = blur_a > 0.015
+		var spinning := absf(rpm) > 1200.0
+		_set_pivot_blades_visible(pv, not spinning)
+		if disk == null:
+			continue
+		var blur_a := clampf((absf(rpm) - 1200.0) / 14000.0, 0.0, 1.0) * 0.42
+		disk.visible = blur_a > 0.02
 		if disk.visible and disk.material_override is StandardMaterial3D:
 			var sm := disk.material_override as StandardMaterial3D
 			sm.albedo_color.a = blur_a

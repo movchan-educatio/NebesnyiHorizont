@@ -121,40 +121,80 @@ func _build_bird_flock() -> void:
 		})
 
 
+static var _soft_puff_tex_cache: GradientTexture2D = null
+
+
+static func _soft_puff_tex() -> GradientTexture2D:
+	if _soft_puff_tex_cache != null:
+		return _soft_puff_tex_cache
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.30, 0.65, 0.90, 1.0])
+	grad.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.92),
+		Color(1.0, 1.0, 1.0, 0.56),
+		Color(1.0, 1.0, 1.0, 0.18),
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(1.0, 1.0, 1.0, 0.0),
+	])
+	var tex := GradientTexture2D.new()
+	tex.width = 64
+	tex.height = 64
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.95, 0.5)
+	tex.gradient = grad
+	_soft_puff_tex_cache = tex
+	return tex
+
+
 func _build_downwash() -> void:
 	if _downwash != null and is_instance_valid(_downwash):
 		_downwash.queue_free()
 	_downwash = GPUParticles3D.new()
 	_downwash.name = "RotorDownwashDust"
-	_downwash.amount = 24 if _quality == 0 else (44 if _quality == 1 else 64)
-	_downwash.lifetime = 0.75
+	_downwash.amount = 24 if _quality == 0 else (40 if _quality == 1 else 56)
+	_downwash.lifetime = 0.85
 	_downwash.local_coords = false
 	_downwash.emitting = false
 	_downwash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
 	pm.emission_ring_axis = Vector3.UP
-	pm.emission_ring_height = 0.15
-	pm.emission_ring_radius = 1.4
-	pm.emission_ring_inner_radius = 0.4
-	pm.direction = Vector3(0.0, 0.25, 0.0)
+	pm.emission_ring_height = 0.12
+	pm.emission_ring_radius = 1.45
+	pm.emission_ring_inner_radius = 0.55
+	pm.direction = Vector3(0.0, 0.22, 0.0)
 	pm.spread = 85.0
-	pm.initial_velocity_min = 2.4
-	pm.initial_velocity_max = 5.2
-	pm.gravity = Vector3(0.0, -1.5, 0.0)
-	pm.scale_min = 0.65
-	pm.scale_max = 1.65
-	pm.color = Color(0.70, 0.63, 0.50, 0.34)
+	pm.initial_velocity_min = 2.6
+	pm.initial_velocity_max = 5.4
+	pm.gravity = Vector3(0.0, -1.2, 0.0)
+	pm.scale_min = 0.55
+	pm.scale_max = 1.25
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.20, 0.65, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(0.76, 0.68, 0.54, 0.0),
+		Color(0.76, 0.68, 0.54, 0.26),
+		Color(0.72, 0.64, 0.50, 0.14),
+		Color(0.70, 0.62, 0.48, 0.0),
+	])
+	var rtex := GradientTexture1D.new()
+	rtex.gradient = ramp
+	pm.color_ramp = rtex
 	_downwash.process_material = pm
 
 	var qm := QuadMesh.new()
-	qm.size = Vector2(0.85, 0.85)
+	qm.size = Vector2(0.65, 0.65)
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.billboard_keep_scale = true
-	mat.albedo_color = Color(0.76, 0.68, 0.54, 0.32)
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_texture = _soft_puff_tex()
+	mat.albedo_color = Color.WHITE
+	mat.disable_receive_shadows = true
 	qm.material = mat
 	_downwash.draw_pass_1 = qm
 	add_child(_downwash)
@@ -166,7 +206,7 @@ func _build_dust_motes() -> void:
 	_dust_motes = GPUParticles3D.new()
 	_dust_motes.name = "SunlitDustMotes"
 	_dust_motes.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	_dust_motes.amount = 40
+	_dust_motes.amount = 36
 	_dust_motes.lifetime = 2.8
 	_dust_motes.local_coords = false
 	_dust_motes.emitting = false
@@ -181,15 +221,30 @@ func _build_dust_motes() -> void:
 	pm.gravity = Vector3(0.0, 0.04, 0.0)
 	pm.scale_min = 0.035
 	pm.scale_max = 0.075
-	pm.color = Color(1.0, 0.94, 0.80, 0.26)
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.22, 0.78, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(1.0, 0.94, 0.80, 0.0),
+		Color(1.0, 0.94, 0.80, 0.22),
+		Color(1.0, 0.94, 0.80, 0.20),
+		Color(1.0, 0.94, 0.80, 0.0),
+	])
+	var rtex := GradientTexture1D.new()
+	rtex.gradient = ramp
+	pm.color_ramp = rtex
 	_dust_motes.process_material = pm
 	var qm := QuadMesh.new()
-	qm.size = Vector2(0.08, 0.08)
+	qm.size = Vector2(0.28, 0.28)
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mat.albedo_color = Color(1.0, 0.94, 0.82, 0.28)
+	mat.billboard_keep_scale = true
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_texture = _soft_puff_tex()
+	mat.albedo_color = Color.WHITE
+	mat.disable_receive_shadows = true
 	qm.material = mat
 	_dust_motes.draw_pass_1 = qm
 	add_child(_dust_motes)

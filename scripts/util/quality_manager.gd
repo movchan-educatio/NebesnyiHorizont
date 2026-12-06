@@ -104,8 +104,9 @@ static func level() -> int:
 			return Level.LOW
 	var g := Engine.get_main_loop() as SceneTree
 	if g != null and g.root.has_node("Graphics"):
-		var settings: Dictionary = g.root.get_node("Graphics").get("graphics_settings")
-		if settings != null and settings.has("quality"):
+		var raw_settings = g.root.get_node("Graphics").get("graphics_settings")
+		var settings: Dictionary = raw_settings if raw_settings is Dictionary else {}
+		if settings.has("quality"):
 			var q := int(settings["quality"])
 			# Configs from the 7-preset builds: UFDS -> HIGH, the rest -> LOW.
 			if q > Level.HIGH:

@@ -276,18 +276,17 @@ func _run() -> void:
 	get_tree().current_scene = prev_scene
 	wind_host.queue_free()
 
-	# #12 & #13: BombSight clean bottom-left + single CCIP marker (CombatSystem hides 3D marker)
+	# #12 & #13: BombSight clean bottom-left + single square CCIP reticle (no 3D torus/circle marker)
 	var sight := BombSight.new()
 	add_child(sight)
 	await get_tree().process_frame
 	_check(sight.is_in_group("bomb_sight"), "#12/#13 BombSight joins bomb_sight group")
+	_check(sight.get("_reticle_root") == null, "#13 BombSight has no 3D ground ring/torus")
 	var cs := CombatSystem.new()
 	add_child(cs)
-	cs.call("_build_impact_marker")
 	await get_tree().process_frame
-	var impact_m: Variant = cs.get("_impact_marker")
-	_check(bool(cs.call("_has_bomb_sight")) and (impact_m == null or not (impact_m as Node3D).visible),
-			"#13 CombatSystem suppresses duplicate 3D impact marker when BombSight active")
+	_check(cs.get("_impact_marker") == null,
+			"#13 CombatSystem has no 3D impact marker torus")
 	cs.queue_free()
 	sight.queue_free()
 

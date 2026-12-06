@@ -188,7 +188,8 @@ func _spawn_soldier(team: int, offset: Vector2, home: Vector2) -> void:
 	var enemy_home := home + Vector2(84.0, 0.0) if team == TEAM_BLUE \
 			else home + Vector2(-84.0, 0.0)
 	var look := Vector3(enemy_home.x, unit.position.y, enemy_home.y)
-	unit.look_at(look, Vector3.UP)
+	if unit.global_position.distance_squared_to(look) > 0.01:
+		unit.look_at(look, Vector3.UP)
 	unit.destroyed.connect(_on_unit_destroyed.bind(team, unit))
 	if team == TEAM_BLUE:
 		_team_a.append(unit)
@@ -485,7 +486,8 @@ func _build_hud() -> void:
 
 func _setup_chaos_fpv() -> void:
 	# First-person only: the player flies the drone from its FPV lens.
-	var level := get_tree().current_scene
+	var tree := get_tree()
+	var level := tree.current_scene if tree != null else null
 	if level != null:
 		_fpv = level.get_node_or_null("Drone/FPVCamera") as Camera3D
 	if _fpv != null:
@@ -499,7 +501,7 @@ func _update_hud() -> void:
 	var red := _alive_team(TEAM_RED)
 	_score.text = "🔵 СИНІ: %d     🔴 ЧЕРВОНІ: %d     ⏱ %.1f с" % [
 		blue, red, _battle_time]
-	if _status.text == "":
+	if _status != null and _status.text == "":
 		_status.text = "АВТОМАТИЧНА БОЙОВА СИМУЛЯЦІЯ" if not MenuUI.is_english() \
 				else "AUTONOMOUS BATTLE SIMULATION"
 
@@ -513,4 +515,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _finished and event is InputEventKey and event.pressed and not event.echo:
 		var key := event as InputEventKey
 		if key.keycode == KEY_R or key.keycode == KEY_ENTER:
-			get_tree().reload_current_scene()
+			var tree := get_tree()
+			if tree != null:
+				tree.paused = false
+				tree.call_deferred("reload_current_scene")

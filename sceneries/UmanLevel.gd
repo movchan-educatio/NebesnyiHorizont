@@ -332,7 +332,10 @@ func _uman_box_overlaps_water(box: AABB) -> bool:
 ## Промінь вниз по шару 1. Повертає реальну висоту поверхні (з урахуванням
 ## GLB-колізій і нашого безпечного ґрунту), щоб нічого не висіло в повітрі.
 func _uman_ground_y(p: Vector3) -> float:
-	var space := get_world_3d().direct_space_state
+	var w3d := get_world_3d()
+	if w3d == null or w3d.direct_space_state == null:
+		return 0.14
+	var space := w3d.direct_space_state
 	var q := PhysicsRayQueryParameters3D.create(
 			Vector3(p.x, 320.0, p.z), Vector3(p.x, -60.0, p.z))
 	q.collision_mask = 1
@@ -730,7 +733,19 @@ func _uman_add_jet(pos: Vector3, nm: String, tall: bool, kind: int, mobile: bool
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	m.billboard_keep_scale = true
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	m.emission_enabled = true
+	var wgrad := Gradient.new()
+	wgrad.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
+	wgrad.colors = PackedColorArray([Color(1, 1, 1, 0.95), Color(1, 1, 1, 0.42), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
+	var wtex := GradientTexture2D.new()
+	wtex.width = 24
+	wtex.height = 24
+	wtex.fill = GradientTexture2D.FILL_RADIAL
+	wtex.fill_from = Vector2(0.5, 0.5)
+	wtex.fill_to = Vector2(0.95, 0.5)
+	wtex.gradient = wgrad
+	m.albedo_texture = wtex
 	var scale := 0.5 if mobile else 1.0
 	if kind == 0:
 		p.amount = int((260 if tall else 170) * scale)
@@ -1197,7 +1212,7 @@ func _uman_populate_stunts() -> void:
 	var total := 0
 	# Fewer, smaller props: the old 240-object soup hid the course and its
 	# box colliders made the map feel like a wall.  Phones get an even lighter
-	# budget so the 3-fps DVR and the ghost stay smooth.
+	# budget so the ghost replay and frame pacing stay smooth.
 	var limit := 64 if mobile else 130
 	for zone in zones:
 		var made := 0

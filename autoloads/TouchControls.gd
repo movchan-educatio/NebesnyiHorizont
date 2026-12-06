@@ -130,9 +130,15 @@ var _layout_was_enabled := false
 var _layout_was_preview := false
 var _layout_was_touch_mode := false
 var _layout_paused_tree := false
+var _layout_prev_process_mode: Node.ProcessMode = Node.PROCESS_MODE_INHERIT
+var _layout_last_touch_ms: int = -10000
 var _layout_preview_osd_root: Control = null
 var _layout_preview_osd_nodes: Dictionary = {}
 var _layout_preview_forced_buttons: Array = []
+
+
+func is_layout_editing() -> bool:
+	return _layout_editing
 
 
 func _tx(ua: String, en: String) -> String:
@@ -409,16 +415,17 @@ func open_layout_editor(close_preview_after: bool = false, on_closed: Callable =
 	_layout_was_enabled = enabled
 	_layout_was_preview = _preview
 	_layout_was_touch_mode = touch_mode
+	_layout_prev_process_mode = process_mode
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_process_input(true)
+	visible = true
 	if not enabled and not _preview:
 		# Explicit access works with mouse input too, both in menu preview
 		# and when launched from PauseMenu on desktop.
 		var cur_scene := get_tree().current_scene if get_tree() != null else null
 		var in_level := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
 		_preview = not in_level
-		process_mode = Node.PROCESS_MODE_ALWAYS
 		enabled = true
-		visible = true
-		set_process_input(true)
 		touch_mode = true if _preview else _layout_was_touch_mode
 		_layout()
 		_reset_sticks()
@@ -874,7 +881,14 @@ func _on_layout_edit_pressed() -> void:
 	_bar_open = false
 	_layout_editing = true
 	_layout_drag_id = ""
+	_layout_drag_pointer = NO_TOUCH
 	_layout_selected_id = ""
+	if process_mode != Node.PROCESS_MODE_ALWAYS:
+		_layout_prev_process_mode = process_mode
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_process_input(true)
+	if DisplayServer.get_name() != "headless":
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	var tree := get_tree()
 	if tree != null and not _preview and not tree.paused:
 		tree.paused = true
@@ -882,11 +896,10 @@ func _on_layout_edit_pressed() -> void:
 	else:
 		_layout_paused_tree = false
 	_layout_preview_forced_buttons.clear()
-	if _preview:
-		for btn in [_pause_button, _more_button, _arm_button, _drop_button, _fire_button, _drop_cam_button, _drop_zoom_button]:
-			if btn != null and not btn.visible:
-				_layout_preview_forced_buttons.append(btn)
-				btn.visible = true
+	for btn in [_pause_button, _more_button, _arm_button, _drop_button, _fire_button, _drop_cam_button, _drop_zoom_button]:
+		if btn != null and not btn.visible:
+			_layout_preview_forced_buttons.append(btn)
+			btn.visible = true
 	var cur_scene := tree.current_scene if tree != null else null
 	if cur_scene != null and cur_scene.has_method("set_hud_edit_preview"):
 		cur_scene.call("set_hud_edit_preview", true)
@@ -945,6 +958,8 @@ func _on_layout_done_pressed() -> void:
 		touch_mode = _layout_was_touch_mode
 		process_mode = Node.PROCESS_MODE_INHERIT
 		set_enabled(false)
+	else:
+		process_mode = _layout_prev_process_mode
 	layout_editor_closed.emit()
 	if on_closed.is_valid():
 		on_closed.call()
@@ -1599,6 +1614,8 @@ func _on_mode_pressed() -> void:
 
 
 func _on_arm_pressed() -> void:
+	if _layout_editing:
+		return
 	# Drive the flight controller directly and ONLY once.  Dispatching
 	# toggle_arm as well made Level._input see a second edge in the same
 	# frame and immediately disarm (or switch modes through an AUX switch),
@@ -1624,10 +1641,14 @@ func _on_arm_pressed() -> void:
 
 
 func _on_pause_pressed() -> void:
+	if _layout_editing:
+		return
 	_dispatch_action("pause_menu")
 
 
 func _on_drone_switch_pressed() -> void:
+	if _layout_editing:
+		return
 	Haptics.trigger_ui_tap()
 	var cur_scene := get_tree().current_scene if get_tree() != null else null
 	if cur_scene != null and cur_scene.has_method("open_drone_switcher"):
@@ -1635,6 +1656,8 @@ func _on_drone_switch_pressed() -> void:
 
 
 func _on_flight_pressed() -> void:
+	if _layout_editing:
+		return
 	Haptics.trigger_ui_tap()
 	var scene := get_tree().current_scene
 	var drone := scene.get_node_or_null("Drone") if scene != null else null
@@ -1656,6 +1679,8 @@ func _on_flight_pressed() -> void:
 
 
 func _on_payload_button_pressed(is_right: bool) -> void:
+	if _layout_editing:
+		return
 	Haptics.trigger_ui_tap()
 	var actual_action := ("activate_payload" if is_right else "deploy_payload") \
 			if _is_dual_payload() else _touch_payload_action()
@@ -1688,6 +1713,8 @@ func is_fire_pressed() -> bool:
 
 
 func _on_fire_button_down() -> void:
+	if _layout_editing:
+		return
 	_fire_pressed = true
 	Haptics.trigger_ui_tap()
 
@@ -1697,6 +1724,8 @@ func _on_fire_button_up() -> void:
 
 
 func _on_drop_cam_pressed() -> void:
+	if _layout_editing:
+		return
 	Haptics.trigger_ui_tap()
 	var scene := get_tree().current_scene if get_tree() != null else null
 	if scene != null and scene.has_method("toggle_bomb_drop_camera"):
@@ -1705,6 +1734,8 @@ func _on_drop_cam_pressed() -> void:
 
 
 func _on_drop_zoom_pressed() -> void:
+	if _layout_editing:
+		return
 	Haptics.trigger_ui_tap()
 	var scene := get_tree().current_scene if get_tree() != null else null
 	if scene != null and scene.has_method("toggle_bomb_cam_zoom"):
@@ -1713,6 +1744,8 @@ func _on_drop_zoom_pressed() -> void:
 
 
 func _on_action_pressed(action: String) -> void:
+	if _layout_editing:
+		return
 	Haptics.trigger_ui_tap()
 	if action == "deploy_payload":
 		var actual_action := _touch_payload_action()
@@ -1745,7 +1778,7 @@ func _sync_payload_buttons() -> void:
 	var base_show := enabled and (touch_mode or _layout_editing) \
 			and (not _preview or _layout_editing)
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
-	var bomb_show := enabled and touch_mode and has_drop \
+	var bomb_show := enabled and (touch_mode or _layout_editing) and has_drop \
 			and (not _preview or _layout_editing) and not _has_mounted_weapon()
 	if _drop_cam_button != null:
 		_drop_cam_button.visible = bomb_show
@@ -2161,11 +2194,11 @@ func _update_setup_channels() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not enabled or (get_tree().paused and not _preview) or (not _preview and _any_modal_menu_open()):
-		return
 	if _layout_editing:
 		if _handle_layout_input(event):
 			get_viewport().set_input_as_handled()
+		return
+	if not enabled or (get_tree().paused and not _preview) or (not _preview and _any_modal_menu_open()):
 		return
 	if event is InputEventScreenTouch and not touch_mode:
 		var t_ev := event as InputEventScreenTouch
@@ -2224,11 +2257,12 @@ func _handle_layout_input(event: InputEvent) -> bool:
 		return false
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
+		_layout_last_touch_ms = Time.get_ticks_msec()
 		if touch.pressed:
 			if _layout_drag_id.is_empty() and _layout_toolbar != null \
 					and _layout_toolbar.get_global_rect().has_point(touch.position):
 				return false
-			if not _begin_layout_drag(touch.index, touch.position):
+			if _layout_drag_id.is_empty() and not _begin_layout_drag(touch.index, touch.position):
 				_select_layout_item("")
 			return true
 		if touch.index == _layout_drag_pointer:
@@ -2237,6 +2271,7 @@ func _handle_layout_input(event: InputEvent) -> bool:
 		return false
 	if event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
+		_layout_last_touch_ms = Time.get_ticks_msec()
 		if drag.index == _layout_drag_pointer and not _layout_drag_id.is_empty():
 			_move_layout_drag(drag.position)
 			return true
@@ -2245,11 +2280,14 @@ func _handle_layout_input(event: InputEvent) -> bool:
 		var mouse_button := event as InputEventMouseButton
 		if mouse_button.button_index != MOUSE_BUTTON_LEFT:
 			return false
+		if Time.get_ticks_msec() - _layout_last_touch_ms < 250 \
+				or (_layout_drag_pointer != NO_TOUCH and _layout_drag_pointer != MOUSE_TOUCH):
+			return true
 		if mouse_button.pressed:
 			if _layout_drag_id.is_empty() and _layout_toolbar != null \
 					and _layout_toolbar.get_global_rect().has_point(mouse_button.position):
 				return false
-			if not _begin_layout_drag(MOUSE_TOUCH, mouse_button.position):
+			if _layout_drag_id.is_empty() and not _begin_layout_drag(MOUSE_TOUCH, mouse_button.position):
 				_select_layout_item("")
 			return true
 		if _layout_drag_pointer == MOUSE_TOUCH:
@@ -2258,6 +2296,8 @@ func _handle_layout_input(event: InputEvent) -> bool:
 		return false
 	if event is InputEventMouseMotion and _layout_drag_pointer == MOUSE_TOUCH \
 			and not _layout_drag_id.is_empty():
+		if Time.get_ticks_msec() - _layout_last_touch_ms < 250:
+			return true
 		_move_layout_drag((event as InputEventMouseMotion).position)
 		return true
 	return false

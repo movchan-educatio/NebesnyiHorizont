@@ -72,7 +72,7 @@ func _ready() -> void:
 
 
 func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
-	if is_destroyed or target == null:
+	if is_destroyed or target == null or not is_instance_valid(target):
 		return
 	health -= amount
 	if hit_position != Vector3.ZERO and health > 0.0:
@@ -87,19 +87,22 @@ func _destroy() -> void:
 		return
 	is_destroyed = true
 	remove_from_group("combat_target")
-	collision_layer = 0
-	collision_mask = 0
+	set_deferred("collision_layer", 0)
+	set_deferred("collision_mask", 0)
+	if target == null or not is_instance_valid(target):
+		destroyed.emit(points)
+		return
 	var centre := target.global_position
 	for node in target.find_children("*", "MeshInstance3D", true, false):
 		(node as MeshInstance3D).visible = false
 	for node in target.find_children("*", "StaticBody3D", true, false):
 		var body := node as StaticBody3D
-		body.collision_layer = 0
-		body.collision_mask = 0
+		body.set_deferred("collision_layer", 0)
+		body.set_deferred("collision_mask", 0)
 		body.remove_from_group("combat_target")
 		body.remove_from_group("destructible")
 	var parent := get_parent()
-	if parent != null:
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		# Visual-only blast: the building itself is already gone, so no second
 		# damage pass is needed.
 		ExplosionScript.spawn(parent, centre + Vector3.UP * 3.0, 13.0, 0.0)
@@ -107,17 +110,23 @@ func _destroy() -> void:
 		ExplosionScript.smoke_column(parent, centre + Vector3.UP * 6.0, 42.0)
 		CombatSfxScript.play_boom(parent, centre, 4.5, true, true)
 		CombatSfxScript.play_hitmarker(parent, true, 0.5)
-		_spawn_rubble(parent, centre)
+		call_deferred("_spawn_rubble", parent, centre)
 	destroyed.emit(points)
 
 
 func _spawn_rubble(parent: Node, centre: Vector3) -> void:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
 	if _rubble_material == null:
 		_rubble_material = StandardMaterial3D.new()
 		_rubble_material.albedo_color = Color(0.33, 0.31, 0.28)
 		_rubble_material.roughness = 0.98
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(String(target.name)) + 17
+	var t_name := String(target.name) if is_instance_valid(target) else "landmark"
+	rng.seed = hash(t_name) + 17
 	for i in range(14):
 		var chunk := RigidBody3D.new()
 		var size := Vector3(rng.randf_range(0.4, 1.8), rng.randf_range(0.25, 0.9),
@@ -144,7 +153,7 @@ func _spawn_rubble(parent: Node, centre: Vector3) -> void:
 				rng.randf_range(-2.0, 2.0)) * chunk.mass * 8.0)
 		chunk.angular_velocity = Vector3(rng.randf_range(-3, 3),
 				rng.randf_range(-3, 3), rng.randf_range(-3, 3))
-		var timer := get_tree().create_timer(10.0)
+		var timer := tree.create_timer(10.0)
 		timer.timeout.connect(func() -> void:
 			if is_instance_valid(chunk):
 				chunk.queue_free())

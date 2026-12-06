@@ -26,12 +26,16 @@ const POOL_CAP := 64
 var player_friendly := false
 var _pooled := false
 var _extra_groups: Array = []
+var _first_step := true
 
 
 static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: float,
 		hit_damage: float, from_shooter: CollisionObject3D,
 		color: Color = Color(1.0, 0.94, 0.55), width: float = 1.0,
-		friendly: bool = false, extra_groups: Array = []) -> AATracer:
+		friendly: bool = false, extra_groups: Array = [],
+		inherit_vel: Vector3 = Vector3.ZERO) -> AATracer:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return null
 	var tracer: AATracer = null
 	while not _pool.is_empty() and tracer == null:
 		var cand = _pool.pop_back()
@@ -68,7 +72,7 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 		tracer.add_to_group(g_str)
 	tracer.visible = true
 	tracer.set_physics_process(true)
-	tracer.setup(origin, direction, speed, hit_damage, from_shooter)
+	tracer.setup(origin, direction, speed, hit_damage, from_shooter, inherit_vel)
 	return tracer
 
 
@@ -112,7 +116,7 @@ func release_to_pool() -> void:
 		return
 	_pooled = true
 	if get_parent() != root:
-		reparent(root, false)
+		call_deferred("reparent", root, false)
 	_pool.append(self)
 
 
@@ -158,9 +162,10 @@ static func _get_shared_visuals(color: Color, width: float, friendly: bool = fal
 
 
 func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
-		from_shooter: CollisionObject3D) -> void:
+		from_shooter: CollisionObject3D, inherit_vel: Vector3 = Vector3.ZERO) -> void:
 	global_position = origin
-	velocity = direction.normalized() * speed
+	_first_step = true
+	velocity = direction.normalized() * speed + inherit_vel
 	damage = hit_damage
 	shooter = from_shooter
 	_ray_query.collision_mask = 1
@@ -228,12 +233,15 @@ func _find_air_target_segment_hit(from: Vector3, to: Vector3) -> Dictionary:
 
 
 func _physics_process(delta: float) -> void:
+	if not is_inside_tree():
+		return
 	life -= delta
 	if life <= 0.0:
 		release_to_pool()
 		return
 	if not _whiz_played:
-		var cam := get_viewport().get_camera_3d()
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
 		if cam != null and global_position.distance_squared_to(cam.global_position) < 9.5 * 9.5:
 			var now := Time.get_ticks_msec()
 			if now - _last_whiz_ms >= 160:
@@ -242,15 +250,19 @@ func _physics_process(delta: float) -> void:
 				CombatSfxScript.play_bullet_whiz(get_parent(), global_position, -9.0)
 	var from := global_position
 	var to := from + velocity * delta
+	var w3d := get_world_3d()
+	if w3d == null or w3d.direct_space_state == null:
+		global_position = to
+		return
 	_ray_query.from = from
 	_ray_query.to = to
-	var hit := get_world_3d().direct_space_state.intersect_ray(_ray_query)
+	var hit := w3d.direct_space_state.intersect_ray(_ray_query)
 	if player_friendly and not hit.is_empty() and hit.get("collider") is Drone:
 		var skip: Array[RID] = []
 		skip.assign(_ray_query.exclude)
 		skip.append((hit.get("collider") as Drone).get_rid())
 		_ray_query.exclude = skip
-		hit = get_world_3d().direct_space_state.intersect_ray(_ray_query)
+		hit = w3d.direct_space_state.intersect_ray(_ray_query)
 	if player_friendly:
 		var air_hit := _find_air_target_segment_hit(from, to)
 		if not air_hit.is_empty():
@@ -260,7 +272,8 @@ func _physics_process(delta: float) -> void:
 	if not hit.is_empty():
 		var collider = hit.get("collider")
 		var point: Vector3 = hit.get("position", to)
-		var scene := get_tree().current_scene
+		var tree := get_tree()
+		var scene := tree.current_scene if tree != null else null
 		if player_friendly:
 			if collider != shooter and collider != null and is_instance_valid(collider) \
 					and collider.has_method("take_damage"):
@@ -274,22 +287,27 @@ func _physics_process(delta: float) -> void:
 					killed = true
 				elif hp_before != null and "health" in collider and float(collider.get("health")) <= 0.0 and float(hp_before) > 0.0:
 					killed = true
-				if scene != null:
+				if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 					CombatSfxScript.play_hitmarker(scene, killed)
 					if scene.has_method("notify_weapon_hit"):
 						scene.call("notify_weapon_hit", killed)
-			if scene != null:
+			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 				ExplosionScript.spark_burst(scene, point)
 		elif collider is Drone:
-			if scene != null:
+			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 				var combat := scene.get_node_or_null("CombatSystem")
 				if combat != null and combat.has_method("damage_drone"):
 					var source_pos := Vector3.ZERO
 					if shooter != null and is_instance_valid(shooter) and shooter is Node3D:
 						source_pos = (shooter as Node3D).global_position
 					combat.call("damage_drone", damage, point, source_pos)
-		elif scene != null:
+		elif scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 			ExplosionScript.spark_burst(scene, point)
 		release_to_pool()
 		return
-	global_position = to
+	if _first_step:
+		_first_step = false
+		var dir_n := velocity.normalized() if velocity.length_squared() > 0.001 else Vector3.FORWARD
+		global_position = from + dir_n * 0.36
+	else:
+		global_position = to

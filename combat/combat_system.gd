@@ -48,7 +48,6 @@ var drone_health := 100.0
 var _drone: Drone = null
 var _range: Node = null
 var _hud: Node = null
-var _impact_marker: MeshInstance3D = null
 var _last_speed := 0.0
 var _lost := false
 var _range_cleared := false
@@ -66,17 +65,18 @@ var _grace_was_armed := false
 
 
 func _ready() -> void:
-	if Global.play_mode != Global.PlayMode.COMBAT:
+	var p_parent := get_parent()
+	if Global.play_mode != Global.PlayMode.COMBAT and not Global.combat_training:
 		set_process(false)
 		set_physics_process(false)
-		var combat_hud := get_parent().get_node_or_null("CombatHUD")
+		var combat_hud := p_parent.get_node_or_null("CombatHUD") if p_parent != null else null
 		if combat_hud is CanvasLayer:
 			(combat_hud as CanvasLayer).visible = false
 		return
-	_drone = get_parent().get_node_or_null("Drone") as Drone
-	_range = get_parent().get_node_or_null("CombatRange")
-	_hud = get_parent().get_node_or_null("CombatHUD")
-	var parent_lvl := get_parent()
+	_drone = p_parent.get_node_or_null("Drone") as Drone if p_parent != null else null
+	_range = p_parent.get_node_or_null("CombatRange") if p_parent != null else null
+	_hud = p_parent.get_node_or_null("CombatHUD") if p_parent != null else null
+	var parent_lvl := p_parent
 	if _hud != null and parent_lvl != null and parent_lvl.has_method("_spawn_combat_mission"):
 		for sub in ["Root/TopRight", "Root/Message", "Root/Hint"]:
 			var item := _hud.get_node_or_null(sub) as CanvasItem
@@ -117,8 +117,6 @@ func _ready() -> void:
 			_drone.connect("respawned", Callable(self, "_on_drone_respawned"))
 
 	_update_hud()
-	if _drone != null and not _has_bomb_sight():
-		_build_impact_marker()
 	if OS.has_environment("DRONE_AUTOTEST_COMBAT"):
 		_combat_autotest()
 	elif OS.has_environment("DRONE_AUTOTEST_INFANTRY"):
@@ -473,7 +471,6 @@ func _physics_process(delta: float) -> void:
 			_grace_timer = SPAWN_FIRE_GRACE
 		_grace_was_armed = armed_now
 		_last_speed = _drone.linear_velocity.length()
-		_update_impact_marker()
 		_check_aerial_and_moving_kamikaze()
 		_check_tracer_near_miss()
 
@@ -533,70 +530,12 @@ func _check_tracer_near_miss() -> void:
 			return
 
 
-## Small orange ring on the ground showing where a bomb released right now
-## would land. Only visible while armed and carrying bombs.
-func _build_impact_marker() -> void:
-	if _has_bomb_sight():
-		return
-	_impact_marker = MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.55
-	torus.outer_radius = 0.9
-	torus.rings = 40
-	torus.ring_segments = 8
-	_impact_marker.mesh = torus
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_color = Color(1.0, 0.55, 0.10, 0.7)
-	material.emission_enabled = true
-	material.emission = Color(1.0, 0.45, 0.08)
-	material.emission_energy_multiplier = 2.0
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_impact_marker.material_override = material
-	_impact_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_impact_marker.visible = false
-	add_child(_impact_marker)
-
-
-func _update_impact_marker() -> void:
-	if _impact_marker == null or not is_instance_valid(_impact_marker):
-		return
-	if _drone == null or not is_instance_valid(_drone):
-		_impact_marker.visible = false
-		return
-	if _has_bomb_sight():
-		_impact_marker.visible = false
-		return
-	var controller := _drone.get_node_or_null("FlightController") as FlightController
-	var armed := controller != null and controller.state_armed
-	if not armed or ammo <= 0 or _lost:
-		_impact_marker.visible = false
-		return
-	var forward := -_drone.global_transform.basis.z
-	var velocity := _drone.linear_velocity + forward * 2.0 + Vector3.DOWN * 1.0
-	var height := _drone.global_position.y - 0.5
-	var gravity := 9.8
-	var discriminant := velocity.y * velocity.y + 2.0 * gravity * height
-	if discriminant < 0.0:
-		_impact_marker.visible = false
-		return
-	var t := (velocity.y + sqrt(discriminant)) / gravity
-	if t <= 0.0 or t > 30.0:
-		_impact_marker.visible = false
-		return
-	var impact := _drone.global_position + Vector3(velocity.x, 0.0, velocity.z) * t
-	impact.y = 0.06
-	_impact_marker.global_position = impact
-	_impact_marker.visible = true
-	var pulse := 1.0 + sin(Time.get_ticks_msec() * 0.008) * 0.07
-	_impact_marker.scale = Vector3.ONE * pulse
-
-
 func _unhandled_input(event: InputEvent) -> void:
 	if Controls.is_action_edge(event, "deploy_payload"):
 		drop_payload()
-		get_viewport().set_input_as_handled()
+		var vp := get_viewport()
+		if vp != null:
+			vp.set_input_as_handled()
 
 
 ## Returns true only when a physical store was actually released.  The level
@@ -779,7 +718,7 @@ static func kamikaze_hit_radius(node: Node) -> float:
 	if node.is_in_group("enemy_infantry"):
 		return 2.16
 	if node.is_in_group("enemy_kamikaze"):
-		return KAMIKAZE_RADIUS_SHAHED + 1.6
+		return 2.6
 	return 0.0
 
 
@@ -806,6 +745,8 @@ func _check_aerial_and_moving_kamikaze() -> void:
 		if not (node is Node3D) or not is_instance_valid(node) or not node.has_method("take_damage"):
 			continue
 		var n3 := node as Node3D
+		if n3.is_in_group("enemy_kamikaze") and not bool(preset.get("kamikaze", false)):
+			continue
 		var hit_radius := kamikaze_hit_radius(node)
 		if hit_radius <= 0.0:
 			# Static buildings and landmarks use physical contact (_on_drone_body_entered)
@@ -882,17 +823,28 @@ func damage_drone(amount: float, _hit_position: Vector3 = Vector3.ZERO,
 		source_position: Vector3 = Vector3.ZERO) -> void:
 	if _lost or _range_cleared or amount <= 0.0 or _results_shown:
 		return
-	if source_position != Vector3.ZERO and get_parent() != null \
-			and get_parent().has_method("report_incoming_fire"):
-		get_parent().call("report_incoming_fire", source_position, "ВОГОНЬ")
+	var lvl := get_parent()
+	if source_position != Vector3.ZERO and lvl != null \
+			and lvl.has_method("report_incoming_fire"):
+		lvl.call("report_incoming_fire", source_position, "ВОГОНЬ")
 	drone_health = maxf(drone_health - amount, 0.0)
+	if _drone != null and is_instance_valid(_drone):
+		if _drone.has_method("apply_weapon_recoil"):
+			_drone.call("apply_weapon_recoil",
+					Vector3(randf_range(-1.2, 1.2), -0.45, randf_range(-1.2, 1.2)),
+					deg_to_rad(randf_range(-10.0, 10.0)),
+					deg_to_rad(randf_range(-14.0, 14.0)))
+		if lvl != null and is_instance_valid(lvl):
+			CombatSfxScript.play_drone_impact(lvl, _drone.global_position, -5.0)
+	if lvl != null and is_instance_valid(lvl) and lvl.has_method("add_camera_trauma"):
+		lvl.call("add_camera_trauma", clampf(amount / 65.0, 0.14, 0.34))
 	Haptics.trigger_collision(maxf(amount * 0.9, 6.0))
 	Haptics.pulse(55, 0.72, "damage")
 	if _hud != null and is_instance_valid(_hud):
 		_hud.call("flash_damage")
 	_update_hud()
 	if drone_health <= 0.0:
-		_destroy_drone("DRONE SHOT DOWN — RESPAWNING")
+		_destroy_drone("ДРОН ЗБИТО — ПАДІННЯ", true)
 		return
 	if drone_health <= 30.0 and not _critical_warned:
 		_critical_warned = true
@@ -967,37 +919,50 @@ func _on_drone_body_entered(body: Node) -> void:
 			return
 		_message("IMPACT STRIKE", Color(1.0, 0.6, 0.2), 1.6)
 		body.call("take_damage", kamikaze_damage, _drone.global_position)
-		_destroy_drone("DRONE LOST — RESPAWNING")
+		call_deferred("_destroy_drone", "DRONE LOST — RESPAWNING", false)
 		return
 	if speed >= crash_speed:
-		_destroy_drone("CRASH — DRONE LOST")
+		call_deferred("_destroy_drone", "CRASH — DRONE LOST", false)
 
 
-func _destroy_drone(text: String) -> void:
+func _destroy_drone(text: String, shootdown: bool = false) -> void:
 	if _lost:
 		return
 	if _drone == null or not is_instance_valid(_drone):
 		return
 	_lost = true
-	var position := _drone.global_position
-	ExplosionScript.spawn(get_parent(), position, 5.0, 0.0)
+	var lvl := get_parent()
+	if shootdown:
+		# Shootdown: trigger realistic falling spin + external crash cam rather than
+		# freezing suspended in mid-air.
+		_message(text, Color(1.0, 0.35, 0.28), 2.2)
+		if _drone.has_method("apply_weapon_recoil"):
+			_drone.call("apply_weapon_recoil", Vector3(randf_range(-2.5, 2.5), -1.5, randf_range(-2.5, 2.5)),
+					deg_to_rad(180.0), deg_to_rad(280.0))
+		if _drone.has_method("_trigger_crash"):
+			_drone.call("_trigger_crash", "SHOT_DOWN")
+			return
+	var pos := _drone.global_position
+	if lvl != null and is_instance_valid(lvl) and lvl.is_inside_tree():
+		ExplosionScript.spawn(lvl, pos, 4.5, 0.0)
 	Haptics.trigger_explosion(0.9)
 	_drone.set_deferred("freeze", true)
-	_drone.linear_velocity = Vector3.ZERO
-	_drone.angular_velocity = Vector3.ZERO
 	_message(text, Color(1.0, 0.4, 0.3), 2.0)
-	var lvl := get_parent()
+	if lvl != null and lvl.has_method("_activate_crash_camera"):
+		lvl.call("_activate_crash_camera", "CRASH")
 	if lvl != null and lvl.has_method("consume_sortie_airframe"):
 		if not bool(lvl.call("consume_sortie_airframe", text)):
 			return
 	var tree := get_tree()
 	if tree == null or not is_inside_tree():
 		return
-	await tree.create_timer(1.3).timeout
+	await tree.create_timer(1.85).timeout
 	if not is_inside_tree() or not is_instance_valid(self):
 		return
 	if lvl != null and not is_instance_valid(lvl):
 		lvl = null
+	if lvl != null and bool(lvl.get("_mission_finished")):
+		return
 	if lvl != null and lvl.has_method("request_kamikaze_respawn_after_replay"):
 		lvl.call("request_kamikaze_respawn_after_replay")
 	elif lvl != null and lvl.has_method("_execute_kamikaze_respawn"):
@@ -1005,7 +970,7 @@ func _destroy_drone(text: String) -> void:
 	elif is_instance_valid(_drone):
 		_drone.freeze = false
 		_drone.reset()
-	_lost = false
+		_lost = false
 
 
 func _on_drone_respawned() -> void:

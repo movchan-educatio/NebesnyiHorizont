@@ -630,10 +630,12 @@ static func build_terrain(level: Node3D, map_name: String, base_y: float) -> voi
 	_build_treelines(root, map_name)
 	_build_ground_detail(root, map_name)
 	_trim_small_shadow_casters(root)
-	var qa_scanner = load("res://scripts/qa/qa_floating_scanner.gd")
-	if qa_scanner != null:
-		qa_scanner.scan(root, map_name,
-				OS.has_environment("QA_STRICT") or OS.has_environment("DRONE_FLOAT_AUDIT"))
+	if OS.has_environment("DRONE_QA_SCAN") or OS.has_environment("QA_STRICT") \
+			or OS.has_environment("DRONE_FLOAT_AUDIT"):
+		var qa_scanner = load("res://scripts/qa/qa_floating_scanner.gd")
+		if qa_scanner != null:
+			qa_scanner.scan(root, map_name,
+					OS.has_environment("QA_STRICT") or OS.has_environment("DRONE_FLOAT_AUDIT"))
 	if not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
 		var upgrader = load("res://scripts/util/material_upgrader.gd")
 		if upgrader != null:
@@ -6450,14 +6452,27 @@ static func _add_hall_lighting(root: Node3D, hall: Node3D, site: Dictionary,
 	dust.process_material = pm
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.075, 0.075)
+	var dg := Gradient.new()
+	dg.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
+	dg.colors = PackedColorArray([Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.4), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
+	var dtex := GradientTexture2D.new()
+	dtex.width = 32
+	dtex.height = 32
+	dtex.fill = GradientTexture2D.FILL_RADIAL
+	dtex.fill_from = Vector2(0.5, 0.5)
+	dtex.fill_to = Vector2(0.95, 0.5)
+	dtex.gradient = dg
 	var dm := StandardMaterial3D.new()
 	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	dm.albedo_color = Color(1.0, 0.9, 0.72, 0.5)
+	dm.billboard_keep_scale = true
+	dm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	dm.albedo_texture = dtex
+	dm.albedo_color = Color(1.0, 0.9, 0.72, 0.38)
 	dm.emission_enabled = true
 	dm.emission = Color(1.0, 0.86, 0.62)
-	dm.emission_energy_multiplier = 1.7
+	dm.emission_energy_multiplier = 0.65
 	dm.vertex_color_use_as_albedo = true
 	quad.material = dm
 	dust.draw_pass_1 = quad

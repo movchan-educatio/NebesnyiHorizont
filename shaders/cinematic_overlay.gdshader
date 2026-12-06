@@ -31,10 +31,10 @@ vec3 rcas_sharpen(vec2 uv, vec3 center, vec2 inv_size, float strength) {
 	if (strength <= 0.001) {
 		return center;
 	}
-	vec3 n = texture(screen_tex, uv + vec2(0.0, -inv_size.y)).rgb;
-	vec3 s = texture(screen_tex, uv + vec2(0.0,  inv_size.y)).rgb;
-	vec3 w = texture(screen_tex, uv + vec2(-inv_size.x, 0.0)).rgb;
-	vec3 e = texture(screen_tex, uv + vec2( inv_size.x, 0.0)).rgb;
+	vec3 n = textureLod(screen_tex, uv + vec2(0.0, -inv_size.y), 0.0).rgb;
+	vec3 s = textureLod(screen_tex, uv + vec2(0.0,  inv_size.y), 0.0).rgb;
+	vec3 w = textureLod(screen_tex, uv + vec2(-inv_size.x, 0.0), 0.0).rgb;
+	vec3 e = textureLod(screen_tex, uv + vec2( inv_size.x, 0.0), 0.0).rgb;
 	float nc = dot(center, vec3(0.299, 0.587, 0.114));
 	float nn = dot(n, vec3(0.299, 0.587, 0.114));
 	float ns = dot(s, vec3(0.299, 0.587, 0.114));
@@ -57,7 +57,7 @@ float hash21(vec2 p) {
 
 void fragment() {
 	vec2 uv = SCREEN_UV;
-	vec3 c = texture(screen_tex, uv).rgb;
+	vec3 c = textureLod(screen_tex, uv, 0.0).rgb;
 	if (enable_rcas) {
 		float upscale_boost = clamp((0.98 - render_scale_3d) * 1.8, 0.22, 1.0);
 		vec2 rcas_px = 1.0 / max(resolution * mix(render_scale_3d, 1.0, 0.35), vec2(1.0));

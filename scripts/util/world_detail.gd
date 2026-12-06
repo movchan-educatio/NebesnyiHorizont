@@ -994,6 +994,8 @@ static func _burning_barrel(root: Node3D, p: Vector2) -> void:
 	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sm.billboard_keep_scale = true
+	sm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	sm.albedo_texture = FT._soft_smoke_texture()
 	sm.albedo_color = Color(0.20, 0.18, 0.16, 0.20)
