@@ -3,8 +3,8 @@ class_name FPVCamera
 
 
 @export var fov_h := 150.0: set = _set_fov_h
-@export var clip_near := 0.005 # (float, 0.001, 1)
-@export var clip_far := 1000.0 # (float, 10, 10000)
+@export var clip_near := 0.05 # (float, 0.01, 1)
+@export var clip_far := 2500.0 # (float, 10, 10000)
 
 var viewports := []
 var cameras := []
@@ -12,17 +12,48 @@ var camera_layer := 11
 var num_cameras := 5
 var fpv_environment: Environment = load("res://drone/FPVCamera/FPVCameraEnvironment.tres")
 
+var _trauma: float = 0.0
+var _shake_phase: float = 0.0
+var _shake_applied := Vector3.ZERO
+
 @onready var render_quad: MeshInstance3D = null
-var mat: ShaderMaterial = load("res://drone/FPVCamera/FPVCamera.tres")
+var mat: ShaderMaterial = null
 
 
 func _ready() -> void:
-	# Allow close prop-guard / airframe visibility while staying > 0 for depth precision.
-	near = maxf(clip_near, 0.012)
-	far = minf(clip_far, 2800.0)
-	# We use the lightweight screen-space FPVOverlay shader instead of rendering
-	# 5 separate 3D SubViewports every frame (which multiplied draw calls by 6x!).
+	# Balanced depth precision (0.05..2500 m) prevents close prop-guard clipping and Z-fighting.
+	near = maxf(clip_near, 0.05)
+	far = minf(clip_far, 2500.0)
 	set_process(false)
+
+
+func add_trauma(amount: float) -> void:
+	_trauma = clampf(_trauma + amount, 0.0, 1.0)
+
+
+func reset_shake() -> void:
+	if _shake_applied != Vector3.ZERO:
+		rotation_degrees -= _shake_applied
+		_shake_applied = Vector3.ZERO
+	_trauma = 0.0
+
+
+func step_shake(delta: float) -> void:
+	if _shake_applied != Vector3.ZERO:
+		rotation_degrees -= _shake_applied
+		_shake_applied = Vector3.ZERO
+	if _trauma <= 0.001:
+		_trauma = 0.0
+		return
+	_trauma = maxf(_trauma - delta * 2.4, 0.0)
+	_shake_phase += delta * 42.0
+	var s := _trauma * _trauma
+	_shake_applied = Vector3(
+		sin(_shake_phase * 1.13) * 2.2 * s,
+		cos(_shake_phase * 0.97) * 1.8 * s,
+		sin(_shake_phase * 1.47 + 1.1) * 3.0 * s
+	)
+	rotation_degrees += _shake_applied
 
 
 func _process(_delta: float) -> void:
@@ -44,7 +75,8 @@ func _set_fov_h(angle: float) -> void:
 
 
 func show_fisheye(show: bool) -> void:
-	render_quad.visible = show
+	if render_quad != null and is_instance_valid(render_quad):
+		render_quad.visible = show
 
 
 func _on_fisheye_resolution_changed() -> void:

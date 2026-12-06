@@ -218,19 +218,27 @@ static func _classify(sm: StandardMaterial3D, names: String) -> String:
 static func _upgrade_one(src: StandardMaterial3D, cat: String, _high: bool) -> StandardMaterial3D:
 	var out: StandardMaterial3D = src.duplicate() as StandardMaterial3D
 	if cat == "glass":
-		out.roughness = minf(out.roughness, 0.18)
-		out.metallic = clampf(out.metallic, 0.08, 0.14)
-		out.metallic_specular = 0.45
+		out.roughness = minf(out.roughness, 0.14)
+		out.metallic = 0.12
+		out.metallic_specular = 0.60
 		return out
 	# Lightweight PBR tuning only: skip synchronous NoiseTexture2D / detail_enabled
 	# cloning and per-mesh triplanar texture loads to prevent shader compilation hangs.
 	var conf: Dictionary = SETS.get(cat, SETS["concrete"])
 	var is_metal := cat in ["metal", "rust", "hall_rust"]
-	out.metallic = clampf(float(conf.get("metallic", 0.0)), 0.0, 0.14 if is_metal else 0.0)
-	out.metallic_specular = 0.28 if is_metal else 0.22
-	out.roughness = maxf(float(conf.get("roughness", 0.90)), 0.72 if is_metal else 0.85)
+	out.metallic = clampf(float(conf.get("metallic", 0.0)), 0.0, 0.85 if is_metal else 0.08)
+	out.metallic_specular = 0.55 if is_metal else 0.35
+	out.roughness = clampf(float(conf.get("roughness", 0.78)), 0.28 if is_metal else 0.45, 0.96)
 	out.detail_enabled = false
 	return out
+
+
+static func clear_caches() -> void:
+	_cache.clear()
+	_weather_cache.clear()
+	_detail_albedo_tex = null
+	_detail_normal_tex = null
+	_height_tex = null
 
 
 static func _detail_albedo() -> Texture2D:

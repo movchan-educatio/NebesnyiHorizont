@@ -42,6 +42,7 @@ var _chunks_populated := false
 var _legacy_ground := PackedFloat32Array()
 var _legacy_ground_ok := false
 var _legacy_ground_flat := false
+var _legacy_exclusions_cache: Dictionary = {}
 
 
 func set_spawn_clear(center: Vector3, p_radius: float) -> void:
@@ -124,6 +125,7 @@ func _prime_legacy_when_collision_ready() -> void:
 	if not is_inside_tree():
 		_populate_all_chunks()
 		return
+	_legacy_exclusions_cache = {}
 	var tries := 0
 	while tries < 8 and is_inside_tree():
 		tries += 1
@@ -134,8 +136,10 @@ func _prime_legacy_when_collision_ready() -> void:
 			await get_tree().physics_frame
 		_populate_all_chunks()
 		if _legacy_ground_ok:
+			_legacy_exclusions_cache = {}
 			return
 		_chunks_populated = false
+	_legacy_exclusions_cache = {}
 
 
 
@@ -366,7 +370,9 @@ func _legacy_blade_height(wx: float, wz: float, grid_y: float) -> float:
 	var space := get_world_3d().direct_space_state
 	if space == null:
 		return grid_y
-	var rids := _collect_legacy_exclusions()
+	if _legacy_exclusions_cache.is_empty():
+		_legacy_exclusions_cache = _collect_legacy_exclusions()
+	var rids := _legacy_exclusions_cache
 	var dynamic: Array[RID] = rids["dynamic"]
 	var map_root: Node = rids["map_root"]
 	var hit := _legacy_ray_down(space, wx, wz, grid_y + 48.0, grid_y - 80.0, dynamic)
@@ -407,7 +413,9 @@ func _build_legacy_ground_grid(cells: int, step: float, fallback_y: float) -> Pa
 		grid.fill(fallback_y)
 		_legacy_ground_ok = true
 		return grid
-	var rids := _collect_legacy_exclusions()
+	if _legacy_exclusions_cache.is_empty():
+		_legacy_exclusions_cache = _collect_legacy_exclusions()
+	var rids := _legacy_exclusions_cache
 	var exclusions: Array[RID] = rids["dynamic"]
 	exclusions.append_array(rids["structures"])
 	var map_root: Node = rids["map_root"]

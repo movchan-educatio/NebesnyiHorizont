@@ -27,6 +27,7 @@ var _cinematic_node: CanvasItem = null
 var _last_s3d := -1.0
 var _last_screen_size := Vector2(-1.0, -1.0)
 var _last_clean_only := -1
+var _last_barrel := -1.0
 var _last_mode := -1
 var _last_lq := -1.0
 var _last_sig := -1.0
@@ -62,9 +63,24 @@ func _ready() -> void:
 	if not Graphics.fpv_video_mode_changed.is_connected(_on_video_mode_changed):
 		Graphics.fpv_video_mode_changed.connect(_on_video_mode_changed)
 	_on_video_mode_changed(_mode)
+	_sync_fisheye_barrel()
 	var parent := get_parent()
 	if parent != null:
 		_radio = parent.get_node_or_null("RadioController")
+
+
+func _sync_fisheye_barrel() -> void:
+	if _material == null:
+		return
+	var fm := int(Graphics.graphics_settings.get("fisheye_mode", Graphics.FisheyeMode.OFF))
+	var k := 0.0
+	if fm == Graphics.FisheyeMode.FAST:
+		k = 0.032
+	elif fm == Graphics.FisheyeMode.FULL:
+		k = 0.058
+	if absf(k - _last_barrel) > 0.0005:
+		_last_barrel = k
+		_material.set_shader_parameter("barrel", k)
 
 
 func _has_visible_cinematic_overlay() -> bool:
@@ -97,6 +113,15 @@ func _process(delta: float) -> void:
 			_update_auto_visibility()
 	if not visible:
 		return
+	_sync_fisheye_barrel()
+	var p_lvl := get_parent()
+	if p_lvl != null:
+		var vis_ov: Variant = p_lvl.get("_vision_overlay")
+		if vis_ov is CanvasItem and (vis_ov as CanvasItem).visible:
+			if _last_clean_only != 1:
+				_last_clean_only = 1
+				_material.set_shader_parameter("clean_sharpen_only", true)
+			return
 	var vp := get_viewport()
 	var s3d := clampf(vp.scaling_3d_scale, 0.25, 1.0) if vp != null else 1.0
 	var vsize := vp.get_visible_rect().size if vp != null else Vector2(1920.0, 1080.0)

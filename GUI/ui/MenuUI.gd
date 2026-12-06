@@ -380,6 +380,9 @@ const EN_TEXT: Dictionary = {
 	"Дозволити ручний режим. Якщо вимкнути Angle і Acro, лишиться HORIZON.": "Allow manual control. Disabling both Angle and Acro leaves HORIZON.",
 	"Нескінченна батарея (тренажер)": "Infinite battery (training)",
 	"Батарея не розряджається під час польоту.": "The battery does not discharge in flight.",
+	"Автопоповнення БК після знищення цілі": "Auto-refill ammo on target kill",
+	"Авто-БК": "Auto Ammo",
+	"Автоматично поповнює боєкомплект і підвіс дрона після кожного знищення цілі.": "Automatically refills drone weapon ammo and payload after each destroyed target.",
 	"Керування, графіка, звук і симуляція": "Controls, graphics, audio and simulation",
 	"ЗВУК, HUD І СИМУЛЯЦІЯ": "AUDIO, HUD & SIMULATION",
 	"FPV-обвіс: вусики + бомба (J)": "FPV rig: antenna + payload (J)",
@@ -991,6 +994,7 @@ const FPV_TEXT := Color("f1f3ee")
 const FPV_MUTED := Color("a2aca4")
 
 static var _theme: Theme = null
+static var _en_to_ua_cache: Dictionary = {}
 
 
 static func is_english() -> bool:
@@ -1000,10 +1004,10 @@ static func is_english() -> bool:
 static func translate_text(text: String) -> String:
 	if is_english():
 		return str(EN_TEXT.get(text, text))
-	for source in EN_TEXT.keys():
-		if str(EN_TEXT[source]) == text:
-			return str(source)
-	return text
+	if _en_to_ua_cache.is_empty():
+		for source in EN_TEXT.keys():
+			_en_to_ua_cache[str(EN_TEXT[source])] = str(source)
+	return str(_en_to_ua_cache.get(text, text))
 
 
 static func localize_tree(root: Node) -> void:

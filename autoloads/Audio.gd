@@ -1,6 +1,6 @@
 extends Node
 
-## Global UI audio: a looping menu theme and a short click for every button.
+## Global UI audio: a looping menu theme and contextual button feedback.
 ## The mission levels keep their own engine/wind/combat audio; this player only
 ## runs in the menus and fades out when a mission starts.
 
@@ -17,6 +17,8 @@ var audio_settings := {
 
 const MENU_THEME := "res://Assets/Audio/menu_theme_loop.wav"
 const MENU_CLICK := "res://Assets/Audio/menu_click.wav"
+const UI_CLICK := "res://Assets/Audio/SFX/UI/ui_click.wav"
+const CombatSfxScript = preload("res://combat/sfx.gd")
 
 const RADIO_DIR := "res://Assets/Audio/radio/"
 const RADIO_LINE_FILES := {
@@ -75,8 +77,12 @@ const SUB_BUSES := ["Engine", "Wind", "Combat", "Radio", "Warning"]
 ## letting wind, engines and gunfire all fight over Master.
 const AUDIO_BUSES := ["Music", "Engine", "Wind", "Combat", "Radio", "Warning"]
 
+## Buses silenced while a mission map is being loaded.
+const MISSION_MUTE_BUSES := ["Engine", "Wind", "Combat", "Warning", "Music"]
+
 var _music: AudioStreamPlayer = null
 var _click: AudioStreamPlayer = null
+var _ui_sfx_players: Array[AudioStreamPlayer] = []
 var _radio_player: AudioStreamPlayer = null
 var _shockwave_player: AudioStreamPlayer = null
 var _static_player: AudioStreamPlayer = null
@@ -93,6 +99,8 @@ var _subbus_volumes: Dictionary = {
 	"Warning": 1.0,
 }
 var _music_tween: Tween = null
+var _loading_muted := false
+var _loading_fade_tween: Tween = null
 var _application_suspended := false
 var _resume_bus_mutes: Array[bool] = []
 
@@ -107,15 +115,27 @@ func _ready() -> void:
 	_click.name = "MenuClick"
 	_click.bus = "Master"
 	add_child(_click)
+	for i in range(2):
+		var ui_player := AudioStreamPlayer.new()
+		ui_player.name = "UiSfx%d" % i
+		ui_player.bus = "Master"
+		add_child(ui_player)
+		_ui_sfx_players.append(ui_player)
 	if ResourceLoader.exists(MENU_THEME):
 		_music.stream = load(MENU_THEME)
-	if ResourceLoader.exists(MENU_CLICK):
-		_click.stream = load(MENU_CLICK)
+	if ResourceLoader.exists(UI_CLICK):
+		var ui_click := ResourceLoader.load(UI_CLICK)
+		if ui_click is AudioStream:
+			_click.stream = ui_click as AudioStream
+	if _click.stream == null and ResourceLoader.exists(MENU_CLICK):
+		var menu_click := ResourceLoader.load(MENU_CLICK)
+		if menu_click is AudioStream:
+			_click.stream = menu_click as AudioStream
 	_configure_music_loop()
 	if _music.stream == null:
 		push_warning("[Audio] menu theme not found: %s" % MENU_THEME)
 	if _click.stream == null:
-		push_warning("[Audio] menu click not found: %s" % MENU_CLICK)
+		push_warning("[Audio] UI click not found: %s (fallback %s)" % [UI_CLICK, MENU_CLICK])
 	# Every Button in every menu gets the click, including buttons created at
 	# runtime by the procedural menu builders.
 	get_tree().node_added.connect(_on_node_added)
@@ -126,7 +146,7 @@ func _ready() -> void:
 	if AudioServer.get_bus_effect_count(0) == 0:
 		var limiter := AudioEffectLimiter.new()
 		limiter.ceiling_db = -1.0
-		limiter.threshold_db = -5.0
+		limiter.threshold_db = -1.5
 		limiter.soft_clip_db = 2.0
 		AudioServer.add_bus_effect(0, limiter)
 	update_master_volume()
@@ -245,6 +265,80 @@ func stop_radio() -> void:
 		_radio_player.pitch_scale = 1.0
 	if _static_player != null and is_instance_valid(_static_player):
 		_static_player.stop()
+
+
+func is_loading_muted() -> bool:
+	return _loading_muted
+
+
+func prepare_for_map_load() -> void:
+	if _music_tween != null and _music_tween.is_valid():
+		_music_tween.kill()
+	if _music != null and is_instance_valid(_music):
+		_music.stop()
+	stop_radio()
+	set_loading_audio_muted(true)
+
+
+func set_loading_audio_muted(muted: bool) -> void:
+	_ensure_audio_buses()
+	_loading_muted = muted
+	if _loading_fade_tween != null and _loading_fade_tween.is_valid():
+		_loading_fade_tween.kill()
+	for bus_name in MISSION_MUTE_BUSES:
+		var idx := AudioServer.get_bus_index(bus_name)
+		if idx < 0:
+			continue
+		if muted:
+			AudioServer.set_bus_mute(idx, true)
+		elif _subbus_volumes.has(bus_name):
+			var lin := clampf(float(_subbus_volumes[bus_name]), 0.0, 1.5)
+			var user_muted := lin <= 0.001
+			AudioServer.set_bus_mute(idx, user_muted)
+			AudioServer.set_bus_volume_db(idx, -80.0 if user_muted else linear_to_db(lin))
+		else:
+			AudioServer.set_bus_mute(idx, false)
+			AudioServer.set_bus_volume_db(idx, 0.0)
+
+
+func finish_map_load(fade_sec: float = 0.35) -> void:
+	if not _loading_muted:
+		return
+	_loading_muted = false
+	_ensure_audio_buses()
+	if _loading_fade_tween != null and _loading_fade_tween.is_valid():
+		_loading_fade_tween.kill()
+	if fade_sec <= 0.0 or DisplayServer.get_name() == "headless" or not is_inside_tree():
+		set_loading_audio_muted(false)
+		return
+	var active_buses: Array[String] = []
+	var target_lins: Array[float] = []
+	for bus_name in MISSION_MUTE_BUSES:
+		var idx := AudioServer.get_bus_index(bus_name)
+		if idx < 0:
+			continue
+		var target_lin := float(_subbus_volumes.get(bus_name, 1.0)) if _subbus_volumes.has(bus_name) else 1.0
+		if target_lin <= 0.001:
+			AudioServer.set_bus_mute(idx, true)
+			AudioServer.set_bus_volume_db(idx, -80.0)
+			continue
+		AudioServer.set_bus_mute(idx, false)
+		AudioServer.set_bus_volume_db(idx, -36.0)
+		active_buses.append(bus_name)
+		target_lins.append(target_lin)
+	if active_buses.is_empty():
+		return
+	_loading_fade_tween = create_tween()
+	_loading_fade_tween.tween_method(_apply_loading_fade.bind(active_buses, target_lins),
+			0.0, 1.0, fade_sec)
+
+
+func _apply_loading_fade(t: float, buses: Array, target_lins: Array) -> void:
+	for i in range(buses.size()):
+		var idx := AudioServer.get_bus_index(str(buses[i]))
+		if idx < 0:
+			continue
+		AudioServer.set_bus_volume_db(idx, lerpf(-36.0, linear_to_db(float(target_lins[i])), t))
 
 
 func play_signal_loss_static(dur_s: float = 0.16, vol_db: float = -5.0) -> void:
@@ -538,6 +632,14 @@ func _exit_tree() -> void:
 			if p.get_parent() == self:
 				remove_child(p)
 			p.free()
+	for ui_player in _ui_sfx_players:
+		if ui_player != null and is_instance_valid(ui_player):
+			ui_player.stop()
+			ui_player.stream = null
+			if ui_player.get_parent() == self:
+				remove_child(ui_player)
+			ui_player.free()
+	_ui_sfx_players.clear()
 	_music = null
 	_click = null
 	_radio_player = null
@@ -567,6 +669,8 @@ func reset_mission_buses() -> void:
 			else:
 				AudioServer.set_bus_mute(index, false)
 				AudioServer.set_bus_volume_db(index, 0.0)
+			if _loading_muted:
+				AudioServer.set_bus_mute(index, true)
 
 
 ## The imported menu theme has loop_mode disabled.  Force a forward loop over
@@ -610,15 +714,39 @@ func set_propwash_audio_enabled(enabled: bool) -> void:
 
 
 func _hook_button(button: Button) -> void:
+	if button == null or button.has_meta("audio_button_hooked"):
+		return
+	button.set_meta("audio_button_hooked", true)
+	button.pressed.connect(_on_button_pressed.bind(button))
+	button.mouse_entered.connect(_on_button_mouse_entered.bind(button))
+
+
+func _on_button_pressed(button: Button) -> void:
 	if button == null:
 		return
-	if not button.pressed.is_connected(play_click):
-		button.pressed.connect(play_click)
+	if button.toggle_mode or button is CheckButton or button is CheckBox:
+		play_ui_toggle(button.button_pressed)
+	elif _is_back_button(button):
+		play_ui_back()
+	else:
+		play_click()
+
+
+func _on_button_mouse_entered(_button: Button) -> void:
+	play_ui_hover()
+
+
+func _is_back_button(button: Button) -> bool:
+	var label := "%s %s" % [button.name, button.text]
+	var lower := label.to_lower()
+	return lower.contains("back") or lower.contains("cancel") \
+			or lower.contains("назад") or lower.contains("скасувати")
 
 
 func play_menu_music() -> void:
 	if _music == null or _music.stream == null:
 		return
+	_loading_muted = false
 	reset_mission_buses()
 	if _music_tween != null and _music_tween.is_valid():
 		_music_tween.kill()
@@ -638,6 +766,45 @@ func stop_menu_music(fade: float = 0.0) -> void:
 	_music_tween = create_tween()
 	_music_tween.tween_property(_music, "volume_db", -60.0, fade)
 	_music_tween.tween_callback(_music.stop)
+
+
+func _play_ui_stream(stream: AudioStreamWAV, volume_db: float) -> void:
+	if stream == null:
+		return
+	var player: AudioStreamPlayer = null
+	for candidate in _ui_sfx_players:
+		if is_instance_valid(candidate) and not candidate.playing:
+			player = candidate
+			break
+	if player == null and not _ui_sfx_players.is_empty():
+		player = _ui_sfx_players[0]
+	if player == null:
+		return
+	player.stream = stream
+	var gain_db := linear_to_db(maxf(0.001, float(audio_settings["sfx_volume"]) * 0.5))
+	player.volume_db = clampf(volume_db + gain_db, -80.0, 0.0)
+	player.bus = "Master"
+	player.play()
+
+
+func play_ui_hover() -> void:
+	_play_ui_stream(CombatSfxScript.ui_stream("hover"), -8.0)
+
+
+func play_ui_toggle(enabled: bool) -> void:
+	_play_ui_stream(CombatSfxScript.ui_stream("toggle_on" if enabled else "toggle_off"), -7.0)
+
+
+func play_ui_back() -> void:
+	_play_ui_stream(CombatSfxScript.ui_stream("back"), -6.0)
+
+
+func play_ui_confirm() -> void:
+	_play_ui_stream(CombatSfxScript.ui_stream("confirm"), -5.0)
+
+
+func play_ui_error() -> void:
+	_play_ui_stream(CombatSfxScript.ui_stream("error"), -5.0)
 
 
 func play_click() -> void:

@@ -85,8 +85,8 @@ func _ready() -> void:
 	collision_mask = 0
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
-	# Generous ballistic/pellet hitbox while the close warhead fuse stays 1.75 m.
-	sphere.radius = 1.65
+	# Generous ballistic/pellet hitbox matching the enlarged airframe while warhead fuse stays 1.75 m.
+	sphere.radius = 1.95
 	shape.shape = sphere
 	add_child(shape)
 	_build_model()
@@ -107,11 +107,34 @@ func _build_model() -> void:
 	if _model == null:
 		return
 	_model.name = "Model"
-	_model.scale = Vector3.ONE * 1.15
+	_model.scale = Vector3.ONE * 3.2
 	add_child(_model)
 	DroneCatalog.apply_pack_colors(_model)
 	_setup_rotor_pivots(_model)
+	_attach_nav_leds(_model)
 	print("[KAMIKAZE] model ", path, " props=", _props.size())
+
+
+func _attach_nav_leds(model: Node3D) -> void:
+	var led_mesh := SphereMesh.new()
+	led_mesh.radius = 0.06
+	led_mesh.height = 0.12
+	var colors := [Color(1.0, 0.18, 0.12), Color(1.0, 0.62, 0.12)]
+	var offsets := [Vector3(-0.32, 0.06, -0.10), Vector3(0.32, 0.06, -0.10)]
+	for i in range(2):
+		var led := MeshInstance3D.new()
+		led.name = "KamikazeNavLED_%d" % i
+		led.mesh = led_mesh
+		led.position = offsets[i]
+		led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = colors[i]
+		mat.emission_enabled = true
+		mat.emission = colors[i]
+		mat.emission_energy_multiplier = 3.5
+		led.material_override = mat
+		model.add_child(led)
 
 
 func set_primary_target(primary: bool) -> void:

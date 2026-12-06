@@ -226,7 +226,7 @@ limits/debugger/max_queued_messages=500
 [physics]
 
 common/physics_ticks_per_second=120
-common/max_physics_steps_per_frame=16
+common/max_physics_steps_per_frame=4
 3d/default_gravity=9.81
 common/physics_interpolation=true
 
@@ -243,7 +243,7 @@ environment/volumetric_fog/volume_depth=48
 environment/defaults/default_clear_color=Color(0.06, 0.08, 0.1, 1)
 occlusion_culling/use_occlusion_culling=true
 environment/defaults/default_environment="res://default_env.tres"
-threads/thread_model=2
+threads/thread_model=1
 quality/directional_shadow/size=2048
 lights_and_shadows/shadow_atlas/size=2048
 quality/shadow_atlas/cubemap_size=1024

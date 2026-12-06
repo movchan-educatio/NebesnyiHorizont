@@ -2124,7 +2124,7 @@ static func _add_mesh_collision(body: StaticBody3D, mi: MeshInstance3D) -> void:
 		var shape := sm.create_trimesh_shape()
 		if shape == null:
 			continue
-		shape.backface_collision = true
+		shape.backface_collision = false
 		var cs := CollisionShape3D.new()
 		cs.shape = shape
 		cs.transform = mi.transform
@@ -2154,7 +2154,7 @@ static func _add_handcrafted_collision(node: Node3D) -> void:
 			var shape := sm.create_trimesh_shape()
 			if shape == null:
 				continue
-			shape.backface_collision = true
+			shape.backface_collision = false
 			var cs := CollisionShape3D.new()
 			cs.shape = shape
 			body.add_child(cs)
@@ -3632,7 +3632,7 @@ static func _spawn_cottage(root: Node3D, variant: String, p: Vector2, y: float,
 				var shape := sm.create_trimesh_shape()
 				if shape == null:
 					continue
-				shape.backface_collision = true
+				shape.backface_collision = false
 				var cs := CollisionShape3D.new()
 				cs.shape = shape
 				body.add_child(cs)
@@ -4537,8 +4537,9 @@ static func _build_power_lines(root: Node3D, map_name: String) -> void:
 		# are physical without creating one body per 1 m cable segment.
 		var wire_body := StaticBody3D.new()
 		wire_body.name = "PowerLineWires"
-		wire_body.collision_layer = 1
-		wire_body.collision_mask = 1
+		# Keep thin overhead cables out of flight layer 1 so fast FPV passes cannot snag.
+		wire_body.collision_layer = 0
+		wire_body.collision_mask = 0
 		root.add_child(wire_body)
 		for i in range(pts.size()):
 			var p: Vector2 = pts[i]
@@ -7912,8 +7913,8 @@ static func _add_tree_colliders(root: Node3D, buckets: Dictionary,
 					int(floor(t.origin.z / 96.0)))
 			if not cells.has(cell):
 				cells[cell] = [] as Array[Vector3]
-			_append_box_faces(cells[cell], t.origin + Vector3(0.0, 2.55 * s, 0.0),
-					Vector3(0.32 * s, 2.55 * s, 0.32 * s))
+			_append_box_faces(cells[cell], t.origin + Vector3(0.0, 2.2 * s, 0.0),
+					Vector3(0.22 * s, 2.2 * s, 0.22 * s))
 	for cell in cells.keys():
 		var faces: Array[Vector3] = cells[cell]
 		if faces.is_empty():
@@ -8546,7 +8547,7 @@ static func _build_props(root: Node3D, map_name: String) -> void:
 		var pipe_mesh := first_item["mesh"] as Mesh
 		var tri_shape := pipe_mesh.create_trimesh_shape() if pipe_mesh != null else null
 		if tri_shape != null:
-			tri_shape.backface_collision = true
+			tri_shape.backface_collision = false
 			for item in hollow_xfs:
 				var item_data: Dictionary = item
 				var pipe_body := StaticBody3D.new()
@@ -10029,6 +10030,10 @@ static func _build_village_river_reeds(root: Node3D, map_name: String, wl: float
 ## QA-only: drop static resource caches so headless tests that load several
 ## maps can exit without "resources still in use at exit" noise.  Never called
 ## during normal play (level transitions reuse these caches on purpose).
+static func clear_caches() -> void:
+	qa_clear_caches()
+
+
 static func qa_clear_caches() -> void:
 	_trench_cache.clear()
 	_crater_cache.clear()

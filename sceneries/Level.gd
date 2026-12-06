@@ -3,6 +3,12 @@ extends Node3D
 
 var pause_menu = preload("res://GUI/PauseMenu.tscn")
 const VisualEnhancer = preload("res://scripts/util/visual_enhancer.gd")
+const LevelRainLensScript = preload("res://scripts/util/rain_lens_overlay.gd")
+const _LevelMaterialUpgrader = preload("res://scripts/util/material_upgrader.gd")
+const _LevelFrontlineTerrain = preload("res://scripts/util/frontline_terrain.gd")
+const _LevelExplosion = preload("res://combat/explosion.gd")
+const _LevelHitFx = preload("res://combat/hit_fx.gd")
+const _LevelCombatSfx = preload("res://combat/sfx.gd")
 
 var cameras := []
 var camera_index := 0
@@ -12,6 +18,8 @@ var camera: Camera3D = null
 @onready var radio_controller := $RadioController
 
 var tracks := []
+var _respawn_seq: int = 0
+var _level_rain_lens: CanvasLayer = null
 
 
 func _ready() -> void:
@@ -50,6 +58,8 @@ func _ready() -> void:
 	
 	if drone != null:
 		_discard = drone.connect("respawned", Callable(self, "_on_drone_reset"))
+		if drone.has_signal("crashed") and not drone.crashed.is_connected(_on_drone_crashed):
+			drone.crashed.connect(_on_drone_crashed)
 	
 	var pause_canvas := CanvasLayer.new()
 	pause_canvas.name = "PauseCanvasLayer"
@@ -69,14 +79,48 @@ func _ready() -> void:
 	var touch := get_node_or_null("/root/TouchControls")
 	if touch != null:
 		touch.call("begin", get_instance_id())
+	_init_level_rain_lens()
+
+
+func _init_level_rain_lens() -> void:
+	if get_node_or_null("RainLensOverlay") != null:
+		return
+	if self.get("_rain_lens_overlay") != null:
+		return
+	_level_rain_lens = LevelRainLensScript.new()
+	_level_rain_lens.name = "RainLensOverlay"
+	add_child(_level_rain_lens)
+	_level_rain_lens.setup(drone)
+	if GameSettings != null and not GameSettings.hud_config_updated.is_connected(_sync_level_rain_lens):
+		GameSettings.hud_config_updated.connect(_sync_level_rain_lens)
+	_sync_level_rain_lens()
+
+
+func _sync_level_rain_lens() -> void:
+	if _level_rain_lens == null or not is_instance_valid(_level_rain_lens):
+		return
+	if GameSettings == null:
+		return
+	var w := clampi(int(GameSettings.hud_config.get("weather", 0)), 0, 4)
+	var fx_on := bool(GameSettings.hud_config.get("rain_lens_fx", true))
+	_level_rain_lens.set_weather_state(w, fx_on)
 
 
 func _exit_tree() -> void:
+	if GameSettings != null and GameSettings.hud_config_updated.is_connected(_sync_level_rain_lens):
+		GameSettings.hud_config_updated.disconnect(_sync_level_rain_lens)
 	if Global != null and Global.game_mode_changed.is_connected(_on_game_mode_changed):
 		Global.game_mode_changed.disconnect(_on_game_mode_changed)
 	var touch := get_node_or_null("/root/TouchControls")
 	if touch != null:
 		touch.call("end", get_instance_id())
+	_LevelMaterialUpgrader.clear_caches()
+	_LevelFrontlineTerrain.clear_caches()
+	_LevelExplosion.clear_caches()
+	_LevelHitFx.clear_caches()
+	_LevelCombatSfx.clear_caches()
+	if DroneCatalog != null and is_instance_valid(DroneCatalog) and DroneCatalog.has_method("trim_model_cache"):
+		DroneCatalog.call("trim_model_cache", 4)
 
 
 func _input(event: InputEvent) -> void:
@@ -110,11 +154,11 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.is_pressed() and not event.is_echo():
 		var ke := event as InputEventKey
 		if camera != null and camera.name == "FPVCamera":
-			if ke.keycode == KEY_V:
+			if ke.keycode == KEY_C and not ke.ctrl_pressed and not ke.alt_pressed:
 				_adjust_camera_tilt(2.5)
 				get_viewport().set_input_as_handled()
 				return
-			elif ke.keycode == KEY_C and not ke.ctrl_pressed and not ke.alt_pressed:
+			elif ke.keycode == KEY_V:
 				_adjust_camera_tilt(-2.5)
 				get_viewport().set_input_as_handled()
 				return
@@ -137,9 +181,9 @@ func _adjust_camera_tilt(delta_deg: float) -> void:
 	var fpv := camera as Camera3D
 	if fpv == null or fpv.name != "FPVCamera":
 		return
-	var current_tilt: float = -fpv.rotation_degrees.x
-	var new_tilt: float = clampf(current_tilt + delta_deg, 0.0, 60.0)
-	fpv.rotation_degrees.x = -new_tilt
+	var current_tilt: float = fpv.rotation_degrees.x
+	var new_tilt: float = clampf(current_tilt + delta_deg, 0.0, 50.0)
+	fpv.rotation_degrees.x = new_tilt
 	_on_camera_tilt_changed(new_tilt)
 
 
@@ -160,13 +204,18 @@ func get_cameras(node: Node) -> Array:
 func change_camera() -> void:
 	camera.visible = false
 	camera.current = false
-	if camera is FPVCamera and Graphics.graphics_settings["fisheye_mode"] != Graphics.FisheyeMode.OFF:
-		camera.render_quad.visible = false
+	var prev_quad: Variant = camera.get("render_quad") if camera is FPVCamera else null
+	if prev_quad is Node3D and is_instance_valid(prev_quad):
+		(prev_quad as Node3D).visible = false
 	camera = cameras[camera_index]
 	camera.current = true
-	if camera is FPVCamera and Graphics.graphics_settings["fisheye_mode"] != Graphics.FisheyeMode.OFF:
-		camera.render_quad.visible = true
+	var cur_quad: Variant = camera.get("render_quad") if camera is FPVCamera else null
+	if cur_quad is Node3D and is_instance_valid(cur_quad):
+		(cur_quad as Node3D).visible = (Graphics.graphics_settings["fisheye_mode"] != Graphics.FisheyeMode.OFF)
 	camera.visible = true
+	var fpv_overlay := get_node_or_null("FPVOverlay")
+	if fpv_overlay != null and fpv_overlay.has_method("_sync_fisheye_barrel"):
+		fpv_overlay.call("_sync_fisheye_barrel")
 	
 	var is_fpv := (camera.name == "FPVCamera")
 	_configure_drone_visuals_for_camera(is_fpv)
@@ -183,8 +232,8 @@ func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var fpv := drone.get_node_or_null("FPVCamera") as Camera3D
 	if fpv != null:
-		fpv.near = maxf(float(p.get("fpv_cam_near", 0.06)), 0.06)
-		fpv.far = minf(fpv.far, 2800.0)
+		fpv.near = maxf(float(p.get("fpv_cam_near", 0.05)), 0.05)
+		fpv.far = minf(fpv.far, 2500.0)
 		var cam_pos = p.get("fpv_cam_pos", null)
 		if cam_pos is Vector3:
 			fpv.position = cam_pos
@@ -260,8 +309,34 @@ func _hide_fpv_obstructions_recursive(node: Node, model_root: Node3D, fpv: Camer
 
 ## Respawn entry point. Subclasses may extend it (BigLevel re-arms the drone).
 func request_respawn() -> void:
-	if drone != null:
-		drone._on_reset()
+	_respawn_seq += 1
+	if drone == null or not is_instance_valid(drone):
+		return
+	await drone._on_reset()
+	var tree := get_tree()
+	if tree == null or not is_inside_tree() or not is_instance_valid(drone):
+		return
+	drone.freeze = false
+	drone.linear_velocity = Vector3.ZERO
+	drone.angular_velocity = Vector3.ZERO
+	await tree.physics_frame
+	await tree.physics_frame
+	if not is_inside_tree() or not is_instance_valid(drone):
+		return
+	if drone.flight_controller != null and not drone.flight_controller.state_armed:
+		drone.flight_controller.request_arm(true)
+
+
+func _on_drone_crashed(_reason: String) -> void:
+	_respawn_seq += 1
+	var seq := _respawn_seq
+	var tree := get_tree()
+	if tree == null:
+		return
+	await tree.create_timer(1.25, false).timeout
+	if seq != _respawn_seq or not is_inside_tree() or not is_instance_valid(self) or tree.paused:
+		return
+	request_respawn()
 
 
 func _on_drone_reset() -> void:

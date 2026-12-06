@@ -12,12 +12,12 @@ const MIN_OPACITY := 0.15
 const MAX_OPACITY := 1.00
 
 const TOUCH_LEGACY_KEYS := [
-	"left", "right", "menu", "drone", "options",
+	"left", "right", "menu", "drone", "options", "reset",
 	"arm", "drop", "drop_right", "fire", "drop_cam", "drop_zoom"
 ]
 
 const FPV_ELEMENT_IDS: Array[String] = [
-	"left", "right", "menu", "drone", "options",
+	"left", "right", "menu", "drone", "options", "reset",
 	"arm", "drop", "drop_right", "fire", "drop_cam", "drop_zoom",
 	"fpv_telem_left", "fpv_mission", "fpv_telem_right",
 	"fpv_top_banner", "fpv_wind", "fpv_radio", "fpv_combat_stats"
@@ -337,6 +337,7 @@ static func get_element_display_name(id: String) -> String:
 		"menu": return "MENU BTN" if en else "КНОПКА МЕНЮ"
 		"drone": return "CRAFT BTN" if en else "КНОПКА БОРТ"
 		"options": return "OPTIONS BTN" if en else "КНОПКА ОПЦІЇ"
+		"reset": return "RESET BTN" if en else "КНОПКА РЕСЕТ"
 		"arm": return "ARM BUTTON" if en else "КНОПКА ARM"
 		"drop": return "DROP / WH" if en else "СКИД / БЧ"
 		"drop_right": return "WARHEAD BTN" if en else "КНОПКА БЧ"

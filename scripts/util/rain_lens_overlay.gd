@@ -10,7 +10,7 @@ extends CanvasLayer
 ## Clear, Night and Dust weather or when the player turns the effect off.
 
 const SHADER_PATH := "res://shaders/rain_lens.gdshader"
-const LAYER := 8
+const LAYER := 11
 
 var _rect: ColorRect = null
 var _mat: ShaderMaterial = null
@@ -36,7 +36,7 @@ func _ready() -> void:
 	_mat.set_shader_parameter("flow_dir", Vector2(0.0, 1.0))
 	_mat.set_shader_parameter("aspect", 1.7778)
 	_mat.set_shader_parameter("time_offset", 0.0)
-	_mat.set_shader_parameter("refract_strength", 0.036)
+	_mat.set_shader_parameter("refract_strength", 0.075)
 
 	_rect = ColorRect.new()
 	_rect.name = "RainLensRect"
@@ -72,8 +72,8 @@ func set_weather_state(weather: int, enabled_fx: bool) -> void:
 			_mat.set_shader_parameter("intensity", 0.0)
 		set_process(false)
 		return
-	# Rain = 1, Storm = 2.  Calm rain stays readable; a storm wets the lens more.
-	var base_intensity := 0.95 if weather == 2 else 0.68
+	# Rain = 1, Storm = 2.  Both deliver crisp droplets with stronger storm density.
+	var base_intensity := 1.0 if weather == 2 else 0.78
 	visible = true
 	if _rect != null:
 		_rect.visible = true

@@ -15,6 +15,7 @@ var _controls: Node = null
 var _real_input_map_path := ""
 var _saved_hud: Dictionary = {}
 var _saved_actions: Dictionary = {}
+var _saved_menu_settings: Dictionary = {}
 var _saved_arm_channel := 4
 var _saved_mode_channel := -1
 var _saved_video_channel := -1
@@ -54,6 +55,17 @@ func _run() -> void:
 	if _controls != null:
 		_real_input_map_path = str(_controls.get("input_map_path"))
 		_controls.set("input_map_path", "user://qa_video_fixes_input.cfg")
+	if Global != null:
+		if Global.startup:
+			Global.initialize()
+		if Global.get("menu_settings") is Dictionary:
+			_saved_menu_settings = (Global.menu_settings as Dictionary).duplicate(true)
+			Global.menu_settings["drone_weapon"] = "none"
+			Global.menu_settings["touch_expo"] = 0.20
+			Global.menu_settings["touch_smoothing"] = 0.0
+			var tc_init := get_node_or_null("/root/TouchControls")
+			if tc_init != null and tc_init.has_method("refresh_touch_settings"):
+				tc_init.call("refresh_touch_settings")
 	if elrs_for_backup != null:
 		_saved_actions = (elrs_for_backup.get("action_channels") as Dictionary).duplicate(true)
 		_saved_arm_channel = int(elrs_for_backup.get("arm_channel"))
@@ -252,6 +264,8 @@ func _run() -> void:
 	_check(pc_unchanged, "desktop fixed-wing loadout and nose-visible FPV framing active")
 	if had_mobile_for_catalog:
 		OS.set_environment("MOBILE_UI", "1")
+	if Global != null and Global.get("menu_settings") is Dictionary:
+		Global.menu_settings["drone_weapon"] = "none"
 	var saved_mode_for_payload := Global.play_mode
 	Global.play_mode = Global.PlayMode.COMBAT
 	for preset_idx in [2, 4, 7, 8, 9]:
@@ -384,6 +398,11 @@ func _finish() -> void:
 	if _settings != null:
 		_settings.set("game_settings_path", _real_settings_path)
 		_settings.set("hud_config", _saved_hud)
+	if Global != null and not _saved_menu_settings.is_empty():
+		Global.menu_settings = _saved_menu_settings
+		var tc_done := get_node_or_null("/root/TouchControls")
+		if tc_done != null and tc_done.has_method("refresh_touch_settings"):
+			tc_done.call("refresh_touch_settings")
 	if _controls != null:
 		_controls.set("input_map_path", _real_input_map_path)
 	var elrs := get_node_or_null("/root/ElrsWifiInput")

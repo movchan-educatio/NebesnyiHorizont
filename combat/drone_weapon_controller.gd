@@ -40,6 +40,7 @@ var _cam_shake_amp := 0.0
 var _cam_applied_rot := Vector3.ZERO
 
 var _weapon_visual: Node3D = null
+var _weapon_anim: AnimationPlayer = null
 var _weapon_rest_xf := Transform3D.IDENTITY
 var _muzzle_node: Node3D = null
 var _heat_mats: Array[ShaderMaterial] = []
@@ -70,6 +71,7 @@ func setup(p_drone: Node3D, p_level: Node) -> void:
 	_heat_mats.clear()
 	_muzzle_rig.clear()
 	_weapon_visual = null
+	_weapon_anim = null
 	_muzzle_node = null
 	if drone == null or not is_instance_valid(drone):
 		return
@@ -93,6 +95,9 @@ func _bind_weapon_visual(vis: Node3D) -> void:
 		return
 	_weapon_visual = vis
 	_weapon_rest_xf = vis.transform
+	_weapon_anim = _find_weapon_anim(vis)
+	if _weapon_anim != null:
+		_weapon_anim.playback_default_blend_time = 0.05
 	var found_muzzle := WeaponFxScript.find_muzzle_node(vis)
 	if found_muzzle == null:
 		found_muzzle = Node3D.new()
@@ -103,6 +108,34 @@ func _bind_weapon_visual(vis: Node3D) -> void:
 	_heat_mats = WeaponFxScript.attach_barrel_heat(vis, found_muzzle)
 	var fscale := 1.25 if weapon_id == "launcher" else (1.10 if weapon_id == "shotgun" else 0.85)
 	_muzzle_rig = WeaponFxScript.build_muzzle_rig(found_muzzle, fscale)
+
+
+func _find_weapon_anim(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for child in node.get_children():
+		var found := _find_weapon_anim(child)
+		if found != null:
+			return found
+	return null
+
+
+func play_reload_anim() -> void:
+	if _weapon_anim != null and is_instance_valid(_weapon_anim) \
+			and _weapon_anim.has_animation("Reload"):
+		_weapon_anim.stop()
+		_weapon_anim.play("Reload")
+
+
+func refill_ammo(silent: bool = false) -> bool:
+	if _max_ammo <= 0:
+		return false
+	_ammo = _max_ammo
+	_barrel_heat = maxf(_barrel_heat * 0.4, 0.0)
+	if not silent:
+		play_reload_anim()
+		CombatSfxScript.play_ammo_refill(drone if drone != null else self)
+	return true
 
 
 func get_weapon_id() -> String:
@@ -145,6 +178,10 @@ func _physics_process(delta: float) -> void:
 func _step_weapon_fx(delta: float) -> void:
 	if weapon_id == "none":
 		return
+	# Pod clips are mounted with manual callback mode; advance them here so
+	# Fire / Burst / Reload actually move the weapon parts during flight.
+	if _weapon_anim != null and is_instance_valid(_weapon_anim) and _weapon_anim.is_playing():
+		_weapon_anim.advance(delta)
 	var cool_rate := 0.11 if weapon_id == "shotgun" else (0.10 if weapon_id == "launcher" else 0.14)
 	if _barrel_heat > 0.0:
 		_barrel_heat = maxf(_barrel_heat - cool_rate * delta, 0.0)
@@ -284,6 +321,15 @@ func fire_once() -> bool:
 
 	_ammo -= 1
 	_cooldown = float(spec.get("cooldown", 0.2))
+
+	if _weapon_anim != null and is_instance_valid(_weapon_anim):
+		var anim_name := "Fire"
+		if weapon_id == "mg" and _weapon_anim.has_animation("Burst") \
+				and Input.is_action_pressed("fire_weapon"):
+			anim_name = "Burst"
+		if _weapon_anim.has_animation(anim_name):
+			_weapon_anim.stop()
+			_weapon_anim.play(anim_name)
 
 	if weapon_id == "launcher":
 		_launch_rocket(muzzle_world, forward)

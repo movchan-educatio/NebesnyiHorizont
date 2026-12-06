@@ -152,6 +152,9 @@ var level: Node3D = null
 var drone: Drone = null
 var school_root: Node3D = null
 var start_pos := Vector3.ZERO
+var _track_yaw: float = 0.0
+var _track_fwd: Vector3 = Vector3(0.0, 0.0, -1.0)
+var _track_right: Vector3 = Vector3(1.0, 0.0, 0.0)
 
 # Course objects / gates
 var hover_pos := Vector3.ZERO
@@ -259,19 +262,20 @@ func _build_world_track() -> void:
 
 	var source := drone.global_position if drone != null else Vector3.ZERO
 	start_pos = Vector3(source.x, ground_y, source.z)
+	_init_track_frame(drone.global_rotation.y if drone != null else 0.0)
 
-	# Gate sequence.  Offsets are relative to the spawn and run south (-Z).
-	gate_forward = _create_arch(Vector2(start_pos.x, start_pos.z - 35.0),
+	# Gate sequence placed strictly along the drone's initial launch heading.
+	gate_forward = _create_arch(_track_xz(35.0, 0.0),
 			7.0, 4.2, 2.6, _tx("ВОРОТА 1 · ШИРОКІ", "GATE 1 · WIDE"), Color(0.20, 0.85, 0.95))
-	gate_slalom_a = _create_arch(Vector2(start_pos.x - 9.0, start_pos.z - 60.0),
+	gate_slalom_a = _create_arch(_track_xz(60.0, -9.0),
 			4.2, 3.6, 2.4, _tx("СЛАЛОМ A · ЛІВО", "SLALOM A · LEFT"), Color(0.95, 0.70, 0.20))
-	gate_slalom_b = _create_arch(Vector2(start_pos.x + 9.0, start_pos.z - 80.0),
+	gate_slalom_b = _create_arch(_track_xz(80.0, 9.0),
 			4.2, 3.6, 2.4, _tx("СЛАЛОМ B · ПРАВО", "SLALOM B · RIGHT"), Color(0.95, 0.70, 0.20))
-	gate_low = _create_arch(Vector2(start_pos.x, start_pos.z - 105.0),
+	gate_low = _create_arch(_track_xz(105.0, 0.0),
 			6.0, 2.8, 2.0, _tx("НИЗЬКО · 2 м", "LOW · 2 m"), Color(0.75, 0.55, 0.95))
-	gate_high = _create_arch(Vector2(start_pos.x, start_pos.z - 123.0),
+	gate_high = _create_arch(_track_xz(123.0, 0.0),
 			6.0, 3.2, 5.0, _tx("ВИСОКО · 5 м", "HIGH · 5 m"), Color(0.75, 0.55, 0.95))
-	gate_window = _create_window_wall(Vector2(start_pos.x, start_pos.z - 150.0))
+	gate_window = _create_window_wall(_track_xz(150.0, 0.0))
 	_gates.assign([gate_forward, gate_slalom_a, gate_slalom_b, gate_low, gate_high, gate_window])
 	for gate in _gates:
 		gate["passed"] = false
@@ -283,6 +287,27 @@ func _build_world_track() -> void:
 
 	if OS.has_environment("DRONE_TUTORIAL_OVERVIEW"):
 		_spawn_overview_camera()
+
+
+func _init_track_frame(yaw: float) -> void:
+	_track_yaw = yaw
+	var rot := Basis(Vector3.UP, yaw)
+	_track_fwd = (rot * Vector3(0.0, 0.0, -1.0))
+	_track_fwd.y = 0.0
+	_track_fwd = _track_fwd.normalized() if _track_fwd.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
+	_track_right = (rot * Vector3(1.0, 0.0, 0.0))
+	_track_right.y = 0.0
+	_track_right = _track_right.normalized() if _track_right.length_squared() > 0.0001 else Vector3(1.0, 0.0, 0.0)
+
+
+func _track_xz(fwd_dist: float, right_offset: float) -> Vector2:
+	var wp := start_pos + _track_fwd * fwd_dist + _track_right * right_offset
+	var safe_bound := 268.0
+	if level != null:
+		var raw_b: Variant = level.get("MAP_FLIGHT_BOUND")
+		if raw_b is float or raw_b is int:
+			safe_bound = maxf(float(raw_b) - 10.0, 120.0)
+	return Vector2(clampf(wp.x, -safe_bound, safe_bound), clampf(wp.z, -safe_bound, safe_bound))
 
 
 func _ground_at(x: float, z: float) -> float:
@@ -384,6 +409,7 @@ func _create_arch(at: Vector2, width: float, height: float, center_h: float,
 	var root := Node3D.new()
 	root.name = "TrainingGate"
 	root.position = Vector3(at.x, gy, at.y)
+	root.rotation.y = _track_yaw
 
 	var top := center_h + height * 0.5
 	var sx := width / 1.94
@@ -461,6 +487,7 @@ func _create_window_wall(at: Vector2) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "TrainingWindowWall"
 	root.position = Vector3(at.x, gy, at.y)
+	root.rotation.y = _track_yaw
 
 	var wall_w := 12.6
 	var wall_h := 7.2
@@ -696,11 +723,13 @@ func _create_landing_pad(pos: Vector3) -> Node3D:
 
 
 func _build_guide_path() -> void:
+	var first_dash := _track_xz(8.0, 0.0)
 	var points: Array[Vector3] = [start_pos,
-			Vector3(start_pos.x, 0.0, start_pos.z - 8.0)]
+			Vector3(first_dash.x, 0.0, first_dash.y)]
 	for gate in [gate_forward, gate_slalom_a, gate_slalom_b, gate_low, gate_high,
 			gate_window]:
-		points.append(Vector3(gate["pos"].x, 0.0, gate["z"]))
+		var gp: Vector3 = gate.get("pos", start_pos)
+		points.append(Vector3(gp.x, 0.0, gp.z))
 
 	var transforms: Array = []
 	for i in range(points.size() - 1):
@@ -736,9 +765,10 @@ func _spawn_overview_camera() -> void:
 	cam.name = "TutorialOverviewCamera"
 	cam.fov = 70.0
 	cam.far = 3000.0
-	cam.position = Vector3(start_pos.x + 20.0, ground_y + 42.0, start_pos.z + 45.0)
+	cam.position = Vector3(start_pos.x, ground_y + 42.0, start_pos.z) - _track_fwd * 45.0 + _track_right * 20.0
 	add_child(cam)
-	cam.look_at(Vector3(start_pos.x, ground_y + 2.0, start_pos.z - 95.0), Vector3.UP)
+	var aim_xz := _track_xz(95.0, 0.0)
+	cam.look_at(Vector3(aim_xz.x, ground_y + 2.0, aim_xz.y), Vector3.UP)
 	_overview_cam = cam
 	cam.current = true
 
@@ -1324,21 +1354,21 @@ func _show_gate_metric(gate: Dictionary, label: String) -> void:
 func _crossed_opening(gate: Dictionary) -> bool:
 	if not _has_prev:
 		return false
-	var z := float(gate.get("z", 0.0))
-	var z0 := _prev_pos.z
-	var z1 := drone.global_position.z
-	# Gates may be flown in either direction.
-	if not ((z0 > z and z1 <= z) or (z0 < z and z1 >= z)):
+	var center: Vector3 = gate.get("pos", Vector3.ZERO)
+	var s0 := (_prev_pos - center).dot(_track_fwd)
+	var s1 := (drone.global_position - center).dot(_track_fwd)
+	# Gates may be flown in either direction along the track axis.
+	if not ((s0 < 0.0 and s1 >= 0.0) or (s0 > 0.0 and s1 <= 0.0)):
 		return false
-	var denom := z0 - z1
+	var denom := s0 - s1
 	if absf(denom) < 0.0001:
 		return false
-	var t := (z0 - z) / denom
+	var t := s0 / denom
 	var hit := _prev_pos.lerp(drone.global_position, t)
-	var center: Vector3 = gate.get("pos", Vector3.ZERO)
+	var lat := (hit - center).dot(_track_right)
 	# Generous forgiveness on touch screens: a near miss still teaches the
 	# idea, while a completely different lane is still a miss.
-	return absf(hit.x - center.x) <= float(gate.get("half_w", 2.0)) + 0.6 \
+	return absf(lat) <= float(gate.get("half_w", 2.0)) + 0.6 \
 			and absf(hit.y - center.y) <= float(gate.get("half_h", 1.5)) + 0.6
 
 
@@ -1348,10 +1378,10 @@ func _report_gate_miss() -> void:
 	for gate in _gates:
 		if bool(gate.get("passed", false)):
 			continue
-		var z := float(gate.get("z", 0.0))
-		var z0 := _prev_pos.z
-		var z1 := drone.global_position.z
-		if (z0 > z and z1 <= z) or (z0 < z and z1 >= z):
+		var center: Vector3 = gate.get("pos", Vector3.ZERO)
+		var s0 := (_prev_pos - center).dot(_track_fwd)
+		var s1 := (drone.global_position - center).dot(_track_fwd)
+		if (s0 < 0.0 and s1 >= 0.0) or (s0 > 0.0 and s1 <= 0.0):
 			gate_misses += 1
 			_miss_cooldown = 5.0
 			show_toast(_tx("⚠ Пролетіли повз отвір. R — повернутись до найближчих воріт.",
@@ -1425,7 +1455,7 @@ func reset_step() -> void:
 	var cp := _checkpoint_for_step()
 	var safe_y := maxf(cp.y, _ground_at(cp.x, cp.z) + 2.6)
 	drone.global_position = Vector3(cp.x, safe_y, cp.z)
-	drone.rotation = Vector3(0.0, 0.0, 0.0)
+	drone.rotation = Vector3(0.0, _track_yaw, 0.0)
 	drone.linear_velocity = Vector3.ZERO
 	drone.angular_velocity = Vector3.ZERO
 	drone.freeze = false
@@ -1443,7 +1473,7 @@ func _checkpoint_for_step() -> Vector3:
 	var g := _nearest_unpassed_gate()
 	if g.is_empty():
 		return start_pos
-	return (g.get("pos", start_pos) as Vector3) + Vector3(0.0, 0.0, 14.0)
+	return (g.get("pos", start_pos) as Vector3) - _track_fwd * 14.0
 
 
 # ---------------------------------------------------------------------------
@@ -1487,7 +1517,7 @@ func _qa_jump_to_step(_step: int) -> void:
 	var cp := _checkpoint_for_step()
 	var y := maxf(cp.y, _ground_at(cp.x, cp.z) + 2.8)
 	drone.global_position = Vector3(cp.x, y, cp.z)
-	drone.rotation = Vector3.ZERO
+	drone.rotation = Vector3(0.0, _track_yaw, 0.0)
 	if drone.flight_controller != null:
 		drone.flight_controller.set_armed(true)
 	# QA screenshots must not fall to the ground while the shutter is open.

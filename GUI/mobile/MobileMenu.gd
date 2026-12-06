@@ -197,6 +197,9 @@ var _is_dragging_hangar: bool = false
 var _hero_load_token := 0
 var _hangar_load_token := 0
 var _rebuilding_screens := false
+var _rebuild_generation := 0
+var _lang_toggle_busy := false
+var _last_lang_toggle_msec := 0
 var _handing_off_loading := false
 var _async_load_active := false
 var _async_load_path := ""
@@ -2062,7 +2065,8 @@ func _load_hero_model(preset_idx: int) -> void:
 	for child in _hero_holder.get_children():
 		if child.name == "DroneModel":
 			child.name = "_OldDroneModel"
-	var model: Node3D = DroneCatalog.attach_model(_hero_holder, preset_idx, true)
+	var prefer_hq := not MenuUI.is_mobile_ui()
+	var model: Node3D = DroneCatalog.attach_model(_hero_holder, preset_idx, prefer_hq)
 	if model == null:
 		for child in _hero_holder.get_children():
 			_hero_holder.remove_child(child)
@@ -2343,6 +2347,7 @@ func _build_controls() -> void:
 	radio_panel.add_child(radio_holder)
 
 	var radio_vp := SubViewport.new()
+	_radio_viewport = radio_vp
 	radio_vp.own_world_3d = true
 	radio_vp.transparent_bg = true
 	radio_vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -2634,18 +2639,21 @@ func _process_controls_screen() -> void:
 			if _auto_target in ["roll", "pitch", "throttle", "yaw"]:
 				elrs.set_stick_channel(_auto_target, moved_ch)
 				if _channel_options.has(_auto_target):
-					_channel_options[_auto_target].selected = moved_ch
+					var opt: OptionButton = _channel_options[_auto_target] as OptionButton
+					if opt != null and is_instance_valid(opt):
+						opt.selected = moved_ch
 			else:
 				elrs.set_action_channel(_auto_target, moved_ch)
 				_refresh_action_options()
 			if _auto_detect_buttons.has(_auto_target):
-				var b: Button = _auto_detect_buttons[_auto_target]
-				b.text = "АВТО"
-				VoltThemeScript.apply_button_variant(b, "secondary", 8)
+				var b: Button = _auto_detect_buttons[_auto_target] as Button
+				if b != null and is_instance_valid(b):
+					b.text = "АВТО"
+					VoltThemeScript.apply_button_variant(b, "secondary", 8)
 			_auto_target = ""
 
 	# Update ARM Status Badge in real-time
-	if _arm_status_label != null:
+	if _arm_status_label != null and is_instance_valid(_arm_status_label):
 		var arm_ch := int(elrs.get_action_channel("arm"))
 		if arm_ch >= 0 and arm_ch < elrs.channels.size():
 			var is_armed: bool = _switch_level(float(elrs.channels[arm_ch]), _arm_status_label.text.begins_with("АРМОВАНО"))
@@ -2662,7 +2670,9 @@ func _process_controls_screen() -> void:
 	# Update AUX Switches Live Indicator Pills
 	for act in _switch_status_labels.keys():
 		var ch: int = int(elrs.get_action_channel(act))
-		var lbl: Label = _switch_status_labels[act]
+		var lbl: Label = _switch_status_labels[act] as Label
+		if lbl == null or not is_instance_valid(lbl):
+			continue
 		if ch >= 0 and ch < elrs.channels.size():
 			var is_on: bool = _switch_level(float(elrs.channels[ch]), lbl.text == "ON")
 			if is_on:
@@ -2677,7 +2687,9 @@ func _process_controls_screen() -> void:
 
 	# Update Live Signal Bars
 	for key in _channel_bars.keys():
-		var b: ProgressBar = _channel_bars[key]
+		var b: ProgressBar = _channel_bars[key] as ProgressBar
+		if b == null or not is_instance_valid(b):
+			continue
 		match key:
 			"roll": b.value = elrs.roll()
 			"pitch": b.value = elrs.pitch()
@@ -3967,8 +3979,10 @@ func _launch(combat_training: bool = false) -> void:
 	var active_tab: String = "touch" if (tc != null and bool(tc.get("touch_mode"))) else "radio"
 	_sync_profile_to_quad(active_tab)
 
-	# Stop menu ambient / music and release showroom GLBs before loading level
-	Audio.stop_menu_music(0.5)
+	# Stop menu ambient / music and release showroom GLBs before loading level.
+	# prepare_for_map_load() also mutes the combat buses until the level reports
+	# ready, so prewarm SFX never leak into the loading screen.
+	Audio.prepare_for_map_load()
 	DroneCatalog.clear_model_cache()
 
 	# Tactical Mission Loading Screen (as in PC version)
@@ -3980,11 +3994,13 @@ func _launch(combat_training: bool = false) -> void:
 		get_tree().root.add_child(_loading_layer)
 	if _async_loading_bar != null:
 		_async_loading_bar.value = 15.0
+	LoadingScreen.set_progress(get_tree(), 15.0)
 	_async_load_path = path
 	var err := ResourceLoader.load_threaded_request(path, "PackedScene", true)
 	if err != OK:
 		_async_load_active = false
 		_async_load_path = ""
+		LoadingScreen.set_progress(get_tree(), 45.0)
 		await get_tree().process_frame
 		_handing_off_loading = true
 		get_tree().change_scene_to_file(path)
@@ -4000,16 +4016,22 @@ func _poll_async_load() -> void:
 		ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			if _async_loading_bar != null and is_instance_valid(_async_loading_bar):
 				var ratio := float(progress[0]) if not progress.is_empty() else 0.0
-				var target := 15.0 + clampf(ratio, 0.0, 1.0) * 77.0
+				var target := 15.0 + clampf(ratio, 0.0, 1.0) * 30.0
 				_async_loading_bar.value = maxf(_async_loading_bar.value,
 						lerpf(_async_loading_bar.value, target, 0.25))
+				LoadingScreen.set_progress(get_tree(), _async_loading_bar.value)
 		ResourceLoader.THREAD_LOAD_LOADED:
 			var path := _async_load_path
 			var packed := ResourceLoader.load_threaded_get(path) as PackedScene
 			_async_load_active = false
 			_async_load_path = ""
 			if _async_loading_bar != null and is_instance_valid(_async_loading_bar):
-				_async_loading_bar.value = 92.0
+				_async_loading_bar.value = 45.0
+			LoadingScreen.set_progress(get_tree(), 45.0)
+			# Let the 45% frame reach the screen before the scene swap.
+			await get_tree().process_frame
+			if not is_inside_tree():
+				return
 			_handing_off_loading = true
 			if packed != null:
 				get_tree().change_scene_to_packed(packed)
@@ -4020,6 +4042,10 @@ func _poll_async_load() -> void:
 			push_warning("MobileMenu: async scene load failed for %s" % failed_path)
 			_async_load_active = false
 			_async_load_path = ""
+			LoadingScreen.set_progress(get_tree(), 45.0)
+			await get_tree().process_frame
+			if not is_inside_tree():
+				return
 			_handing_off_loading = true
 			get_tree().change_scene_to_file(failed_path)
 
@@ -4634,7 +4660,16 @@ func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 		var model := holder.get_node_or_null("DroneModel") as Node3D
 		if model != null:
 			var wanted := weapon_id if DroneCatalog.weapon_allowed(int(entry[1])) else "none"
-			DroneCatalog.attach_mounted_weapon(model, wanted, 1.0)
+			var weapon := DroneCatalog.attach_mounted_weapon(model, wanted, 1.0)
+			if holder == _hangar_holder and weapon != null:
+				# Hangar pods carry an authored slow "Inspect" turntable clip.
+				for ap in weapon.find_children("*", "AnimationPlayer", true, false):
+					var player := ap as AnimationPlayer
+					if player != null and player.has_animation("Inspect"):
+						player.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+						player.play("Inspect")
+						player.speed_scale = 0.55
+						break
 	# The airframe keeps the scale it was fitted with; only the cameras re-frame
 	# so a pod swap never rescales the drone or zooms on the weapon alone.
 	_fit_hangar_camera()
@@ -4995,6 +5030,7 @@ func _build_settings_tab_sim() -> void:
 		["angle_mode", "Режим Angle" if compact else "Режим Angle (стабілізація)"],
 		["acro_mode", "Режим Acro" if compact else "Режим Acro (ручний)"],
 		["infinite_battery", "Батарея без кінця" if compact else "Нескінченна батарея (тренажер)"],
+		["auto_refill_ammo", "Авто-БК" if compact else "Автопоповнення БК після знищення цілі"],
 	]
 
 	for item in sim_items:
@@ -5131,7 +5167,7 @@ func _build_settings_tab_sim() -> void:
 		{"key": "touch_deadzone", "max": 0.15, "def": 0.04,
 				"label": "Мертва зона:" if compact else "Мертва зона (Touch Acro):",
 				"label_en": "Deadzone:" if compact else "Touch Acro Deadzone:"},
-		{"key": "touch_smoothing", "max": 0.35, "def": 0.10,
+		{"key": "touch_smoothing", "max": 0.35, "def": 0.0,
 				"label": "Згладжування:" if compact else "М'яке згладжування (Touch Acro):",
 				"label_en": "Smoothing:" if compact else "Touch Acro Gentle Smoothing:"},
 	]
@@ -5171,13 +5207,13 @@ func _open_touch_layout_settings() -> void:
 func _sync_hud_sliders() -> void:
 	var sc := HudLayoutManagerScript.get_global_scale()
 	var op := HudLayoutManagerScript.get_global_opacity()
-	if _hud_global_scale_slider != null:
+	if _hud_global_scale_slider != null and is_instance_valid(_hud_global_scale_slider):
 		_hud_global_scale_slider.set_value_no_signal(sc)
-	if _hud_global_scale_lbl != null:
+	if _hud_global_scale_lbl != null and is_instance_valid(_hud_global_scale_lbl):
 		_hud_global_scale_lbl.text = "%d%%" % int(roundf(sc * 100.0))
-	if _hud_global_opacity_slider != null:
+	if _hud_global_opacity_slider != null and is_instance_valid(_hud_global_opacity_slider):
 		_hud_global_opacity_slider.set_value_no_signal(op)
-	if _hud_global_opacity_lbl != null:
+	if _hud_global_opacity_lbl != null and is_instance_valid(_hud_global_opacity_lbl):
 		_hud_global_opacity_lbl.text = "%d%%" % int(roundf(op * 100.0))
 
 
@@ -6069,9 +6105,16 @@ func _open_elrs_guide_modal() -> void:
 
 
 func _on_toggle_language() -> void:
-	if _rebuilding_screens:
+	var now := Time.get_ticks_msec()
+	if _rebuilding_screens or _lang_toggle_busy or (now - _last_lang_toggle_msec) < 300:
 		return
+	_last_lang_toggle_msec = now
+	_lang_toggle_busy = true
 	Loc.toggle_language()
+	# Keep the in-game touch overlay in sync with the menu language.
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc != null and tc.has_method("_refresh_language_labels"):
+		tc.call("_refresh_language_labels")
 	call_deferred("_rebuild_screens")
 
 
@@ -6144,12 +6187,19 @@ func _reset_screen_refs() -> void:
 	_settings_body_container = null
 	_fps_slider_hud = null
 	_fps_label_hud = null
+	_hud_global_scale_slider = null
+	_hud_global_scale_lbl = null
+	_hud_global_opacity_slider = null
+	_hud_global_opacity_lbl = null
+	_auto_target = ""
+	_calib_step = 0
 	_screens.clear()
 	_hero_perf_bars.clear()
 	_hangar_perf_bars.clear()
 	_map_cards.clear()
 	_mission_buttons.clear()
 	_diff_buttons.clear()
+	_weapon_buttons.clear()
 	_channel_options.clear()
 	_invert_buttons.clear()
 	_channel_bars.clear()
@@ -6167,13 +6217,40 @@ func _reset_screen_refs() -> void:
 ## Detaches & queue_frees children cleanly (never synchronous .free() on live SubViewports).
 func _rebuild_screens() -> void:
 	if _content == null or not is_instance_valid(_content) or _rebuilding_screens:
+		_lang_toggle_busy = false
 		return
 	_rebuilding_screens = true
+	_rebuild_generation += 1
+	var gen := _rebuild_generation
 	var keep := _current if _screens.has(_current) else "main"
+	# Stop the live SubViewports and detach their 3D children before the old
+	# render targets are freed, so the render thread cannot draw stale nodes.
+	for vp in [_hero_viewport, _hangar_viewport, _radio_viewport]:
+		if vp != null and is_instance_valid(vp):
+			vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			for vc in vp.get_children():
+				vp.remove_child(vc)
+				vc.queue_free()
 	_reset_screen_refs()
 	for c in _content.get_children():
 		_content.remove_child(c)
 		c.queue_free()
+	# Give the render thread two frames to release the old SubViewport GPU
+	# targets before new ones are allocated.  Headless/off-tree rebuilds skip it.
+	var tree := get_tree()
+	if tree != null and is_inside_tree() and DisplayServer.get_name() != "headless":
+		await tree.process_frame
+		if not is_inside_tree() or not is_instance_valid(self) \
+				or not is_instance_valid(_content) or gen != _rebuild_generation:
+			_rebuilding_screens = false
+			_lang_toggle_busy = false
+			return
+		await tree.process_frame
+		if not is_inside_tree() or not is_instance_valid(self) \
+				or not is_instance_valid(_content) or gen != _rebuild_generation:
+			_rebuilding_screens = false
+			_lang_toggle_busy = false
+			return
 	_build_main()
 	_build_play()
 	_build_controls()
@@ -6200,6 +6277,7 @@ func _rebuild_screens() -> void:
 	_update_nav_capsule()
 	MenuUI.localize_tree(self)
 	_rebuilding_screens = false
+	_lang_toggle_busy = false
 
 
 func _spacer(height: float, flags: int = Control.SIZE_SHRINK_CENTER) -> Control:

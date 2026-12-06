@@ -342,12 +342,14 @@ func _build() -> void:
 
 
 func _launch_tutorial() -> void:
+	Audio.prepare_for_map_load()
 	Global.play_mode = Global.PlayMode.TUTORIAL
 	# Same persistent loading card as the main menu, including the authored
 	# battlefield photograph, so the tutorial does not flash a black screen.
 	var overlay: Dictionary = LoadingScreen.build(Global.PlayMode.TUTORIAL, 0,
-			"promzona_plavni", Global.get_difficulty_name(), false)
-	get_tree().root.add_child.call_deferred(overlay["layer"])
+			"promzona_plavni", Global.get_difficulty_name(), true)
+	get_tree().root.add_child(overlay["layer"])
+	LoadingScreen.set_progress(get_tree(), 25.0)
 	await get_tree().process_frame
 	get_tree().change_scene_to_file("res://sceneries/PromzonaPlavniLevel.tscn")
 

@@ -17,6 +17,8 @@ var _timer := 0.8
 
 
 func _process(delta: float) -> void:
+	if Audio != null and Audio.has_method("is_loading_muted") and Audio.is_loading_muted():
+		return
 	_timer -= delta
 	if _timer > 0.0:
 		return

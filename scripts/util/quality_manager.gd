@@ -38,7 +38,7 @@ const PRESETS := {
 		"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
 		"ssil": false, "volumetric_fog": false, "glow": false,
 		"shadows": true, "shadow_splits": 2, "shadow_distance": 90.0,
-		"shadow_atlas": 1024, "soft_shadow": RenderingServer.SHADOW_QUALITY_HARD,
+		"shadow_atlas": 1024, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"grass_count": 1400, "grass_range": 18.0,
 		"veg_range": 560.0, "veg_density": 0.5, "mesh_lod": 1.8,
 		"world_detail_factor": 0.25, "grass_tuft_mult": 0.35,
@@ -47,7 +47,7 @@ const PRESETS := {
 	},
 	Level.MEDIUM: {
 		"scale_3d": 0.8, "min_scale": 0.55, "max_scale": 0.85,
-		"adaptive": true, "target_fps": 60.0,
+		"adaptive": false, "target_fps": 60.0,
 		"physics_hz": 60,
 		"static_sky": true,
 		# 0.38 was soft enough to read as a low-resolution image on a 1080p
@@ -55,9 +55,9 @@ const PRESETS := {
 		# on grass, concrete and armour edges.
 		"fsr_sharpness": 0.55, "msaa": 0, "fxaa": true,
 		"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
-		"ssil": false, "volumetric_fog": false, "glow": false,
-		"shadows": true, "shadow_splits": 2, "shadow_distance": 120.0,
-		"shadow_atlas": 1024, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+		"ssil": false, "volumetric_fog": false, "glow": true,
+		"shadows": true, "shadow_splits": 4, "shadow_distance": 140.0,
+		"shadow_atlas": 2048, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"grass_count": 2600, "grass_range": 22.0,
 		"veg_range": 740.0, "veg_density": 0.58, "mesh_lod": 1.2,
 		"world_detail_factor": 0.30, "grass_tuft_mult": 0.45,
@@ -70,10 +70,10 @@ const PRESETS := {
 		"physics_hz": 60,
 		"fsr_sharpness": 0.7, "msaa": 0, "fxaa": true,
 		"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
-		"ssao_intensity": 1.10,
+		"ssao_intensity": 0.95,
 		"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_LOW,
-		"volumetric_fog": false, "volumetric_density": 0.0011, "glow": false,
-		"shadows": true, "shadow_splits": 2, "shadow_distance": 180.0,
+		"volumetric_fog": false, "volumetric_density": 0.0011, "glow": true,
+		"shadows": true, "shadow_splits": 4, "shadow_distance": 200.0,
 		"shadow_atlas": 2048, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"grass_count": 3200, "grass_range": 28.0,
 		"veg_range": 920.0, "veg_density": 0.65, "mesh_lod": 0.8,
@@ -164,7 +164,7 @@ static func params() -> Dictionary:
 					"shadow_distance": 100.0, "shadow_atlas": 1024,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
-					"glow": true, "fxaa": false}, true)
+					"glow": false, "fxaa": false}, true)
 			Level.HIGH:
 				p.merge({"scale_3d": 0.78, "min_scale": 0.56, "max_scale": 0.84,
 					"adaptive": true, "target_fps": mobile_target,
@@ -173,7 +173,7 @@ static func params() -> Dictionary:
 					"shadow_distance": 115.0, "shadow_atlas": 1024,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
-					"glow": true, "fxaa": false}, true)
+					"glow": false, "fxaa": false}, true)
 	# QA switches used by the FPS benchmark to isolate expensive passes.
 	if OS.has_environment("QA_NO_FOG"):
 		p = p.duplicate(true)
@@ -343,8 +343,8 @@ static func _apply_static_sky(env: Environment) -> void:
 	# sky-dome blue instead of flat grey-blue, while metal & roofs reflect sky.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_color = Color(0.46, 0.58, 0.78)
-	env.ambient_light_sky_contribution = 0.78
-	env.ambient_light_energy = 0.95
+	env.ambient_light_sky_contribution = 0.65
+	env.ambient_light_energy = 0.50
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 
@@ -398,12 +398,13 @@ static func apply_environment(env: Environment) -> void:
 		env.ssil_radius = float(p.get("ssil_radius", 5.0))
 		env.ssil_intensity = 1.15 if p["ssil"] else 0.0
 		env.volumetric_fog_enabled = p["volumetric_fog"]
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.18
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_white = 6.0
+	env.tonemap_exposure = 1.02
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.07
-	env.adjustment_saturation = 1.10
-	env.adjustment_brightness = 1.05
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.08
+	env.adjustment_brightness = 1.0
 	if mobile:
 		# Subtle mobile bloom only on MEDIUM/HIGH: never LOW.  Opt-in from the
 		# preset, and the tight threshold keeps the fill-rate cost on the few
@@ -413,7 +414,12 @@ static func apply_environment(env: Environment) -> void:
 		env.glow_intensity = 0.38
 		env.glow_hdr_threshold = 1.15
 	else:
-		env.glow_enabled = p["glow"]
+		env.glow_enabled = bool(p["glow"])
+		if env.glow_enabled:
+			env.glow_normalized = true
+			env.glow_bloom = 0.05
+			env.glow_intensity = 0.32
+			env.glow_hdr_threshold = 1.25
 	if p["volumetric_fog"]:
 		# Height fog over the steppe: dense near the ground, thin at altitude,
 		# 800 m of aerial perspective and faint god rays through tree lines.
@@ -458,8 +464,8 @@ static func apply_sun(sun: DirectionalLight3D) -> void:
 	sun.shadow_enabled = p["shadows"]
 	# Slight bias/normal-bias kills the acne on the merged terrain without
 	# visible peter-panning at FPV distances.
-	sun.shadow_bias = 0.09
-	sun.shadow_normal_bias = 2.0
+	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 0.90
 	var d := float(p["shadow_distance"])
 	sun.directional_shadow_max_distance = d
 	var cur_lvl := level()
@@ -473,16 +479,13 @@ static func apply_sun(sun: DirectionalLight3D) -> void:
 			sun.directional_shadow_split_1 = two_split_1
 		_:
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			sun.directional_shadow_split_1 = clampf(16.0 / maxf(d, 1.0), 0.08, 0.24)
+			sun.directional_shadow_split_2 = clampf(54.0 / maxf(d, 1.0), 0.26, 0.52)
+			sun.directional_shadow_split_3 = clampf(120.0 / maxf(d, 1.0), 0.56, 0.85)
 	# FPV cascade profile: 0-28 m near flight/obstacles/trees, mid range trenches
 	# and structures, outer falloff covered by contact shadows and height fog.
 	var is_mobile_sun := is_mobile_renderer()
 	if cur_lvl == Level.HIGH:
-		if int(p["shadow_splits"]) >= 4:
-			sun.directional_shadow_split_1 = clampf(16.0 / maxf(d, 1.0), 0.08, 0.25)
-			sun.directional_shadow_split_2 = clampf(60.0 / maxf(d, 1.0), 0.28, 0.55)
-			sun.directional_shadow_split_3 = clampf(140.0 / maxf(d, 1.0), 0.58, 0.88)
-		else:
-			sun.directional_shadow_split_1 = two_split_1
 		sun.directional_shadow_blend_splits = not is_mobile_sun
 		sun.shadow_blur = 0.85
 		sun.directional_shadow_fade_start = 0.85

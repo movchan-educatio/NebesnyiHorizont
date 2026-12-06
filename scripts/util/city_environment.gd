@@ -143,7 +143,7 @@ func _add_collision(mi: MeshInstance3D) -> void:
 	if triangles <= max_trimesh_triangles:
 		shape.shape = mi.mesh.create_trimesh_shape()
 		if shape.shape is ConcavePolygonShape3D:
-			(shape.shape as ConcavePolygonShape3D).backface_collision = true
+			(shape.shape as ConcavePolygonShape3D).backface_collision = false
 	else:
 		var box := BoxShape3D.new()
 		var aabb := mi.mesh.get_aabb()

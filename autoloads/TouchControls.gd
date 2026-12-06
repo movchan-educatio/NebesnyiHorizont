@@ -102,9 +102,9 @@ var _right_anchor := Vector2.ZERO
 var _touch_floating_sticks := false
 var _touch_left_spring := false
 var _touch_sensitivity := 1.0
-var _touch_expo := 0.40
+var _touch_expo := 0.20
 var _touch_deadzone := 0.04
-var _touch_smoothing := 0.10
+var _touch_smoothing := 0.0
 var _target_yaw := 0.0
 var _target_roll := 0.0
 var _target_pitch := 0.0
@@ -179,6 +179,8 @@ func _ready() -> void:
 		_more_button.expand_icon = false
 	else:
 		_more_button.text = _tx("ОПЦ", "OPTIONS")
+	_reset_button = _make_top_button(_tx("РЕСЕТ", "RESET"), _on_action_pressed.bind("respawn"))
+	_reset_button.name = "TouchResetButton"
 
 	_build_more_panel()
 
@@ -269,9 +271,22 @@ func _ready() -> void:
 	var g_node := get_node_or_null("/root/Global")
 	if g_node != null and g_node.has_signal("hud_layout_changed") and not g_node.is_connected("hud_layout_changed", Callable(self, "_on_global_hud_layout_changed")):
 		g_node.connect("hud_layout_changed", Callable(self, "_on_global_hud_layout_changed"))
+	var c_node := get_node_or_null("/root/Controls")
+	if c_node != null and c_node.has_signal("settings_updated") and not c_node.is_connected("settings_updated", Callable(self, "_on_controls_settings_updated")):
+		c_node.connect("settings_updated", Callable(self, "_on_controls_settings_updated"))
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	_refresh_language_labels()
+
+
+func _on_controls_settings_updated() -> void:
+	var c_node := get_node_or_null("/root/Controls")
+	if c_node == null:
+		return
+	if c_node.get("stick_deadzone") != null:
+		_touch_deadzone = clampf(float(c_node.get("stick_deadzone")), 0.0, 0.15)
+	if c_node.get("stick_smoothing") != null:
+		_touch_smoothing = clampf(float(c_node.get("stick_smoothing")), 0.0, 0.35)
 
 
 func _on_global_hud_layout_changed() -> void:
@@ -292,6 +307,8 @@ func _refresh_language_labels() -> void:
 		_drone_button.text = _tx("БОРТ", "CRAFT")
 	if _more_button != null and _more_button.icon == null:
 		_more_button.text = _tx("ОПЦ", "OPTIONS")
+	if _reset_button != null:
+		_reset_button.text = _tx("РЕСЕТ", "RESET")
 	if _more_panel_title != null:
 		_more_panel_title.text = _tx("ШВИДКІ ОПЦІЇ // HUD", "QUICK OPTIONS // HUD")
 	if _drop_button != null:
@@ -586,9 +603,9 @@ func refresh_touch_settings() -> void:
 		_touch_floating_sticks = bool(ms.get("touch_floating_sticks", false))
 		_touch_left_spring = bool(ms.get("touch_left_spring", false))
 		_touch_sensitivity = clampf(float(ms.get("touch_sensitivity", 1.0)), 0.4, 1.6)
-		_touch_expo = clampf(float(ms.get("touch_expo", 0.40)), 0.0, 0.85)
+		_touch_expo = clampf(float(ms.get("touch_expo", 0.20)), 0.0, 0.85)
 		_touch_deadzone = clampf(float(ms.get("touch_deadzone", 0.04)), 0.0, 0.15)
-		_touch_smoothing = clampf(float(ms.get("touch_smoothing", 0.10)), 0.0, 0.35)
+		_touch_smoothing = clampf(float(ms.get("touch_smoothing", 0.0)), 0.0, 0.35)
 		_touch_ui_scale = HudLayoutManagerScript.get_global_scale()
 		HudLayoutManagerScript.ensure_store()
 		var saved_positions: Variant = ms.get("touch_layout_positions", {})
@@ -687,19 +704,13 @@ func _build_more_panel() -> void:
 	_video_button.name = "TouchVideoButton"
 	grid.add_child(_video_button)
 
-	_reset_button = _make_quick_btn(_tx("РЕСЕТ", "RESET"), _on_action_pressed.bind("respawn"))
-	_reset_button.name = "TouchResetButton"
-	grid.add_child(_reset_button)
-
-	# Full-width row: keeps the 2-column quick grid at an even 4x2 so the
-	# panel stays short enough for the iPhone safe area in landscape.
 	var rain_lens_on := bool(GameSettings.hud_config.get("rain_lens_fx", true))
 	_rain_lens_button = _make_quick_btn(
 			_tx("ЛІНЗА ДОЩ: %s" % ("ВКЛ" if rain_lens_on else "ВИКЛ"),
 					"RAIN LENS: %s" % ("ON" if rain_lens_on else "OFF")),
 			_on_toggle_rain_lens)
 	_rain_lens_button.name = "TouchRainLensButton"
-	vb.add_child(_rain_lens_button)
+	grid.add_child(_rain_lens_button)
 
 	_panel_menu_button = _make_quick_btn(_tx("МЕНЮ / ПАУЗА", "MENU / PAUSE"), _on_pause_pressed)
 	_panel_menu_button.name = "TouchPanelMenuButton"
@@ -731,7 +742,7 @@ func _refresh_more_panel_labels() -> void:
 
 func _style_more_panel_buttons() -> void:
 	for b in [_float_button, _spring_button, _tilt_down_button, _tilt_up_button,
-			_flight_button, _mode_button, _video_button, _reset_button,
+			_flight_button, _mode_button, _video_button,
 			_rain_lens_button, _panel_menu_button, _layout_button]:
 		if b == null:
 			continue
@@ -1108,7 +1119,7 @@ func _adjust_camera_tilt(delta_deg: float) -> void:
 			fpv = c
 	var qs := get_node_or_null("/root/QuadSettings")
 	if fpv != null:
-		var new_pitch := clampf(fpv.rotation_degrees.x + delta_deg, -35.0, 45.0)
+		var new_pitch := clampf(fpv.rotation_degrees.x + delta_deg, 0.0, 50.0)
 		fpv.rotation_degrees.x = new_pitch
 		if fpv.has_meta("base_rot"):
 			var br := fpv.get_meta("base_rot") as Vector3
@@ -1147,12 +1158,14 @@ func _apply_top_bar_visibility() -> void:
 		_drone_button.visible = live and cur_scene != null and cur_scene.has_method("open_drone_switcher")
 	if _more_button != null:
 		_more_button.visible = live
+	if _reset_button != null:
+		_reset_button.visible = live
 	var open := live and _bar_open
 	if _more_panel != null:
 		_more_panel.visible = open
 	if _more_button != null:
 		_apply_button_style()
-	for b in [_flight_button, _setup_button, _reset_button, _video_button, _mode_button]:
+	for b in [_flight_button, _setup_button, _video_button, _mode_button]:
 		if b != null:
 			b.visible = open
 
@@ -1250,6 +1263,16 @@ func _layout() -> void:
 		_drone_button.position = drone_center - _drone_button.size * 0.5
 		_drone_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(20.0 * drone_scale))))
 		_drone_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("drone")
+	if _reset_button != null:
+		var reset_scale := HudLayoutManagerScript.get_effective_scale("reset")
+		_reset_button.size = Vector2(132.0 * reset_scale, 48.0 * reset_scale)
+		var reset_center_default := Vector2(side_x + more_w + 10.0 * scale + _reset_button.size.x * 0.5,
+				side_y + menu_h + 8.0 * scale + _reset_button.size.y * 0.5)
+		var reset_center := _clamp_layout_button_center(
+				_saved_layout_center("reset", reset_center_default, vs), _reset_button.size, vs, notch)
+		_reset_button.position = reset_center - _reset_button.size * 0.5
+		_reset_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(18.0 * reset_scale))))
+		_reset_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("reset")
 	if _more_panel != null:
 		var panel_w := clampf(352.0 * scale, 250.0, maxf(250.0, vs.x - notch.x - notch.z - 24.0))
 		var min_panel_h := _more_panel.get_combined_minimum_size().y
@@ -1534,7 +1557,7 @@ func _apply_button_style() -> void:
 	var pressed := normal.duplicate() as StyleBoxFlat
 	pressed.bg_color = Color(0.14, 0.13, 0.04, 0.96)
 	pressed.border_color = VoltThemeScript.YELLOW
-	for b in [_pause_button, _drone_button, _setup_button]:
+	for b in [_pause_button, _drone_button, _setup_button, _reset_button]:
 		if b != null:
 			b.add_theme_stylebox_override("normal", normal)
 			b.add_theme_stylebox_override("hover", normal)
@@ -2295,7 +2318,7 @@ func _find_osd_edit_entry(item: String) -> Dictionary:
 
 func _layout_hit_test(pos: Vector2) -> String:
 	for entry in [
-		["menu", _pause_button], ["drone", _drone_button], ["options", _more_button],
+		["menu", _pause_button], ["drone", _drone_button], ["options", _more_button], ["reset", _reset_button],
 		["arm", _arm_button], ["drop", _drop_button],
 		["drop_right", _drop_button_right], ["fire", _fire_button],
 		["drop_cam", _drop_cam_button], ["drop_zoom", _drop_zoom_button],
@@ -2326,6 +2349,7 @@ func _layout_item_center(item: String) -> Vector2:
 		"menu": return _pause_button.position + _pause_button.size * 0.5
 		"drone": return _drone_button.position + _drone_button.size * 0.5 if _drone_button != null else Vector2.ZERO
 		"options": return _more_button.position + _more_button.size * 0.5
+		"reset": return _reset_button.position + _reset_button.size * 0.5 if _reset_button != null else Vector2.ZERO
 		"arm": return _arm_button.position + _arm_button.size * 0.5
 		"drop": return _drop_button.position + _drop_button.size * 0.5
 		"drop_right": return _drop_button_right.position + _drop_button_right.size * 0.5
@@ -2344,6 +2368,7 @@ func _layout_item_control(item: String) -> Control:
 		"menu": return _pause_button
 		"drone": return _drone_button
 		"options": return _more_button
+		"reset": return _reset_button
 		"arm": return _arm_button
 		"drop": return _drop_button
 		"drop_right": return _drop_button_right
@@ -2422,7 +2447,7 @@ func _save_touch_layout() -> void:
 func _point_hits_ui(pos: Vector2) -> bool:
 	if _setup_root != null and _setup_root.visible:
 		return true
-	for c in [_pause_button, _drone_button, _more_button, _arm_button, _drop_button, _drop_button_right,
+	for c in [_pause_button, _drone_button, _more_button, _reset_button, _arm_button, _drop_button, _drop_button_right,
 			_fire_button, _drop_cam_button, _drop_zoom_button, _more_panel]:
 		if c != null and c.visible and c.get_global_rect().has_point(pos):
 			return true
@@ -2680,7 +2705,7 @@ func _on_drawer_draw() -> void:
 			_drawer.draw_arc(_right_center, _right_radius + 4.0, 0.0, TAU, 64, VoltThemeScript.YELLOW, 3.0, true)
 
 		for entry in [
-			["menu", _pause_button], ["drone", _drone_button], ["options", _more_button],
+			["menu", _pause_button], ["drone", _drone_button], ["options", _more_button], ["reset", _reset_button],
 			["arm", _arm_button], ["drop", _drop_button], ["drop_right", _drop_button_right],
 			["fire", _fire_button], ["drop_cam", _drop_cam_button], ["drop_zoom", _drop_zoom_button],
 		]:

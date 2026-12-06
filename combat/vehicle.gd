@@ -38,7 +38,7 @@ const MODEL_SIZE := {
 	Kind.TRUCK: 6.72,
 	Kind.SAM: 9.84,
 	Kind.HELI: 19.8,
-	Kind.SHAHED: 4.56,
+	Kind.SHAHED: 6.20,
 }
 const MODEL_PITCH := {}
 ## Calibrated yaw so every authored GLB model has its visual front (gun barrel,
@@ -61,8 +61,8 @@ const MODEL_BOX := {
 	Kind.SAM: Vector3(3.84, 4.32, 9.36),
 }
 const ENGINE_DB := {
-	Kind.TANK: 3.5, Kind.BMP: 2.0, Kind.APC: 1.5, Kind.TRUCK: 0.5,
-	Kind.SAM: 2.0, Kind.HELI: 4.5, Kind.SHAHED: 3.5,
+	Kind.TANK: -4.5, Kind.BMP: -6.0, Kind.APC: -6.5, Kind.TRUCK: -7.5,
+	Kind.SAM: -6.0, Kind.HELI: -1.0, Kind.SHAHED: -2.0,
 }
 ## Extra model variants that reuse the behaviour of a base Kind (APC / TRUCK /
 ## SAM) but swap in a dedicated GLB.  They carry their own wheels and tracks, so
@@ -96,7 +96,7 @@ const VARIANTS := {
 		"size": 6.8, "yaw": 0.0, "box": Vector3(3.3, 3.4, 6.8),
 		"hp": 280.0, "points": 580, "tint": Color(0.95, 0.96, 0.92)},
 	"recon_uav": {"kind": Kind.SHAHED, "path": "res://Assets/vehicles/enemy_recon_uav.glb",
-		"size": 3.2, "yaw": 0.0, "box": Vector3(3.2, 0.75, 2.0),
+		"size": 5.40, "yaw": 0.0, "box": Vector3(5.4, 1.25, 3.4),
 		"hp": 70.0, "points": 360, "tint": Color(0.96, 0.98, 1.0)},
 }
 const MLRS_SALVO_INTERVAL := 9.0
@@ -1309,8 +1309,11 @@ func _setup_engine_audio() -> void:
 	var stream := _engine_stream_for_kind()
 	if stream == null:
 		return
+	var airborne := kind == Kind.HELI or kind == Kind.SHAHED
+	var unit_size := 28.0 if airborne else 18.0
+	var max_distance := 420.0 if airborne else 260.0
 	_engine_player = CombatSfxScript.make_looping_player(stream,
-			float(ENGINE_DB.get(kind, 2.0)), 75.0, 1200.0)
+			float(ENGINE_DB.get(kind, 2.0)), unit_size, max_distance)
 	_engine_player.bus = &"Engine"
 	_engine_player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 	add_child(_engine_player)
@@ -1319,12 +1322,12 @@ func _setup_engine_audio() -> void:
 	# truck, the metallic clanks are what make a T-72 recognisable.
 	if kind == Kind.TANK or kind == Kind.BMP or variant == "mtsm":
 		_track_player = CombatSfxScript.make_looping_player(
-				CombatSfxScript.track_clatter_stream(), -8.0, 65.0, 850.0)
+				CombatSfxScript.track_clatter_stream(), -14.0, 14.0, 170.0)
 		_track_player.bus = &"Engine"
 		_track_player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 		add_child(_track_player)
 		_track_player.play()
-		_track_player.volume_db = -8.0
+		_track_player.volume_db = -14.0
 	# Wheeled platforms get a tire/gravel roll layer pitched by road speed.
 	if kind == Kind.APC or kind == Kind.SAM or kind == Kind.TRUCK:
 		_wheel_player = CombatSfxScript.make_looping_player(
@@ -1394,7 +1397,7 @@ func _update_engine_audio(delta: float) -> void:
 	_engine_player.volume_db = base_db + speed_ratio * 4.0
 
 	if _track_player != null and is_instance_valid(_track_player):
-		_track_player.volume_db = lerpf(-10.0, 3.0, speed_ratio)
+		_track_player.volume_db = lerpf(-26.0, -12.0, speed_ratio)
 		_track_player.pitch_scale = 0.92 + speed_ratio * 0.26
 	if _wheel_player != null and is_instance_valid(_wheel_player):
 		_wheel_player.volume_db = lerpf(-26.0, -6.0, speed_ratio)

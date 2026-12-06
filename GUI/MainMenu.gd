@@ -2292,7 +2292,7 @@ func _build_3d_drone_card() -> Control:
 
 	_sub_viewport = SubViewport.new()
 	_sub_viewport.own_world_3d = true
-	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
 	# The preview is a separate viewport: it does NOT inherit the root
 	# viewport's MSAA. 2x MSAA keeps edges crisp without driver stalls.
 	_sub_viewport.msaa_3d = Viewport.MSAA_2X
@@ -2309,6 +2309,11 @@ func _build_3d_drone_card() -> Control:
 	vbox.add_child(hint_lbl)
 
 	return panel
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and _sub_viewport != null and is_instance_valid(_sub_viewport):
+		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
 
 
 func _build_view_btn(text: String, en_text: String, action: Callable) -> Button:
@@ -2634,8 +2639,8 @@ func _build_top_telemetry_bar() -> Control:
 func _on_toggle_language() -> void:
 	LocScript.toggle_language()
 	_refresh_mode_button_labels()
+	# _update_selection_ui() already localizes the whole tree.
 	_update_selection_ui()
-	MenuUI.localize_tree(self)
 
 
 func _open_settings_overlay() -> void:
@@ -2797,7 +2802,7 @@ func _begin_loading(path: String) -> void:
 	_loading_target = path
 	_loading_elapsed = 0.0
 	_loading_done = false
-	Audio.stop_menu_music(0.6)
+	Audio.prepare_for_map_load()
 	var overlay: Dictionary = LoadingScreen.build(_selected_mode, _selected_mission,
 			str(Global.menu_settings.get("selected_map", "oilrig")),
 			Global.get_difficulty_name(), true)
@@ -2805,7 +2810,10 @@ func _begin_loading(path: String) -> void:
 	_loading_bar = overlay["bar"] as ProgressBar
 	# Reparent to the tree root: the overlay must survive the scene swap, not
 	# die with the menu (that was the "old map flashes for a second" bug).
-	get_tree().root.add_child.call_deferred(_loading_layer)
+	# Add it synchronously so LoadingScreen.set_progress() can find it at once.
+	get_tree().root.add_child(_loading_layer)
+	LoadingScreen.set_progress(get_tree(), 10.0)
+	await get_tree().process_frame
 
 	# Threaded loading of this project's scenes is not reliable: BigLevel has
 	# cyclic scene dependencies that GDScript cannot resolve on a loader thread
@@ -2813,12 +2821,20 @@ func _begin_loading(path: String) -> void:
 	# Keep the persistent overlay on the tree root, switch synchronously, and
 	# let the new level dismiss it after its terrain is ready — that removes
 	# the old-map flash without breaking resource loads.
-	_loading_bar.value = 8.0
+	if not is_instance_valid(_loading_bar):
+		return
 	var tween := create_tween()
-	tween.tween_property(_loading_bar, "value", 92.0, 0.6) \
+	tween.tween_property(_loading_bar, "value", 45.0, 0.25) \
 			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	await tween.finished
+	# Keep the percentage label in step with the smoothly tweened bar.
+	while tween.is_running() and is_instance_valid(_loading_bar):
+		LoadingScreen.set_progress(get_tree(), _loading_bar.value)
+		await get_tree().process_frame
+	LoadingScreen.set_progress(get_tree(), 45.0)
+	# Hold 45% for one visible frame before the synchronous scene swap.
 	await get_tree().process_frame
+	if not is_inside_tree():
+		return
 	_loading_done = true
 	get_tree().change_scene_to_file(path)
 

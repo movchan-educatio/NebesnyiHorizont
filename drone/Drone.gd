@@ -31,6 +31,7 @@ var _inverted_ground_timer := 0.0
 var _landing_timer := 0.0
 var _was_airborne := false
 var _parked := false
+var _crash_emitted := false
 var _prev_lin_vel := Vector3.ZERO
 var _arm_diag_frames := 0
 var sim_thrust_mode := true
@@ -108,8 +109,8 @@ var _debug_print_timer: float = 0.0
 var _motor_audio: AudioStreamPlayer3D = null
 var _motor_audio_pitch: float = 0.70
 var _motor_audio_vol: float = -45.0
-var _motor_audio_tick: float = 0.0
-var _motor_audio_accum: float = 0.0
+var _prev_armed_sfx := false
+var _flight_mode_sfx_ready := false
 ## Aerodynamic wash bed. Deliberately owned by Drone (never a Motor) so the
 ## engine-audio regression keeps its exact one-owner / eight-player contract.
 var _propwash_audio: AudioStreamPlayer3D = null
@@ -236,11 +237,11 @@ func _ready() -> void:
 	contact_monitor = true
 	max_contacts_reported = 4
 	
-	# Tactical shock-absorption physics: zero bounce (restitution), high friction rubber skids
+	# Low-snag contact material so walls/frames deflect smoothly instead of grabbing skids
 	var pmat := PhysicsMaterial.new()
-	pmat.bounce = 0.0
-	pmat.friction = 0.95
-	pmat.absorbent = true
+	pmat.bounce = 0.16
+	pmat.friction = 0.16
+	pmat.absorbent = false
 	physics_material_override = pmat
 	linear_damp = 0.25
 	angular_damp = 0.50
@@ -281,6 +282,8 @@ func _ready() -> void:
 	_discard = flight_controller.connect("armed", _on_armed_signal)
 	_discard = flight_controller.connect("disarmed", _on_disarmed_signal)
 	_discard = flight_controller.connect("flight_mode_changed", Callable(hud.status, "_on_mode_changed"))
+	if not flight_controller.flight_mode_changed.is_connected(_on_flight_mode_changed):
+		_discard = flight_controller.connect("flight_mode_changed", _on_flight_mode_changed)
 	_discard = flight_controller.connect("arm_failed", Callable(hud.status, "_on_arm_failed"))
 	
 	add_child(control_profile)
@@ -321,10 +324,12 @@ func _ready() -> void:
 	add_child(ray)
 	ray.enabled = true
 	_setup_motor_audio()
+	_flight_mode_sfx_ready = true
 	
 
 
 func _process(delta: float) -> void:
+	_update_motor_audio(delta)
 	update_hud_data(delta)
 	
 	# Animate the authentic 3D drone model propellers
@@ -410,7 +415,6 @@ func _physics_process(delta: float) -> void:
 		_compute_drag(linear_velocity, angular_velocity, drone_basis)
 		var drag: Vector3 = _drag_force
 		debug_geom.draw_debug_arrow(0.01, drone_pos, drag.normalized(), drag.length() / 10)
-	_update_motor_audio(delta)
 	var motors_armed: bool = flight_controller != null and flight_controller.state_armed \
 			and visible and not freeze
 	var avg_rpm := 0.0
@@ -422,7 +426,6 @@ func _physics_process(delta: float) -> void:
 				max_rpm = maxf(max_rpm, float(m.MAX_RPM))
 		avg_rpm /= float(motors.size())
 	Haptics.update_motor_feedback(motors_armed, throttle_input, avg_rpm, max_rpm, delta)
-	_update_fpv_camera_anticlip()
 
 
 func _setup_motor_audio() -> void:
@@ -442,15 +445,18 @@ func _setup_motor_audio() -> void:
 		_motor_audio.unit_size = 14.0
 		_motor_audio.max_distance = 350.0
 		_motor_audio.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		_motor_audio.pitch_scale = _motor_audio_pitch
+		_motor_audio.volume_db = _motor_audio_vol
 		add_child(_motor_audio)
 
 	if _propwash_audio == null:
 		_propwash_audio = AudioStreamPlayer3D.new()
 		_propwash_audio.name = "PropwashAudio3D"
 		_propwash_audio.bus = "Engine"
-		_propwash_audio.unit_size = 10.0
-		_propwash_audio.max_distance = 180.0
-		_propwash_audio.volume_db = -55.0
+		_propwash_audio.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
+		_propwash_audio.unit_size = 14.0
+		_propwash_audio.max_distance = 350.0
+		_propwash_audio.volume_db = -80.0
 		_propwash_audio.stream = CombatSfx.drone_propwash_stream()
 		add_child(_propwash_audio)
 	refresh_motor_audio()
@@ -463,13 +469,14 @@ func refresh_motor_audio() -> void:
 	var p := DroneCatalog.preset(preset)
 	var kind := int(p.get("audio_kind", 1 if mass >= 1.5 else 0))
 	var propwash_on := Audio.is_propwash_audio_enabled() if Audio != null and Audio.has_method("is_propwash_audio_enabled") else true
-	_motor_audio.stream = CombatSfx.drone_motor_stream(kind, propwash_on)
-	_motor_audio.volume_db = -45.0
-	_motor_audio.pitch_scale = 0.70
-	if _propwash_audio != null and not propwash_on:
-		_propwash_audio.volume_db = -80.0
-		if _propwash_audio.playing:
-			_propwash_audio.stop()
+	var stream := CombatSfx.drone_motor_stream(kind, propwash_on)
+	if _motor_audio.stream != stream:
+		_motor_audio.stream = stream
+	# Reassert the current ramp state without jumping pitch or gain. A refresh
+	# may change the sample or propwash preference, but it must not reset an
+	# in-flight crossfade to its initial values.
+	_motor_audio.pitch_scale = _motor_audio_pitch
+	_motor_audio.volume_db = _motor_audio_vol
 	if flight_controller != null and flight_controller.state_armed and not _motor_audio.playing:
 		_motor_audio.play()
 
@@ -477,26 +484,20 @@ func refresh_motor_audio() -> void:
 func _update_motor_audio(delta: float) -> void:
 	if _motor_audio == null:
 		return
-	_motor_audio_tick -= delta
-	_motor_audio_accum += delta
-	if _motor_audio_tick > 0.0:
-		return
-	_motor_audio_tick = 1.0 / 30.0
-	delta = _motor_audio_accum
-	_motor_audio_accum = 0.0
+	var step_k := 1.0 - exp(-delta / 0.055)
 	var armed: bool = flight_controller != null and flight_controller.state_armed
 	_update_propwash_audio(delta, armed)
 	if not armed:
-		_motor_audio_vol = lerpf(_motor_audio_vol, -65.0, delta * 14.0)
-		_motor_audio.volume_db = _motor_audio_vol
-		if _motor_audio_vol <= -60.0 and _motor_audio.playing:
+		_motor_audio_pitch = lerpf(_motor_audio_pitch, 0.68, step_k)
+		_motor_audio_vol = lerpf(_motor_audio_vol, -65.0, step_k)
+		_motor_audio.pitch_scale = clampf(_motor_audio_pitch, 0.45, 2.75)
+		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
+		if _motor_audio_vol <= -64.0 and _motor_audio.playing:
 			_motor_audio.stop()
 		return
 
 	if not _motor_audio.playing:
-		if _motor_audio_vol < -22.0:
-			_motor_audio_vol = -20.0
-		_motor_audio.volume_db = _motor_audio_vol
+		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
 		_motor_audio.play()
 
 	var throttle: float = 0.0
@@ -512,11 +513,11 @@ func _update_motor_audio(delta: float) -> void:
 	var target_pitch: float = lerpf(0.68, 2.20, throttle) + stick_load
 	var target_vol: float = lerpf(-22.0, -8.0, throttle) + (stick_load * 2.0)
 
-	_motor_audio_pitch = lerpf(_motor_audio_pitch, target_pitch, delta * 15.0)
-	_motor_audio_vol = lerpf(_motor_audio_vol, target_vol, delta * 12.0)
+	_motor_audio_pitch = lerpf(_motor_audio_pitch, target_pitch, step_k)
+	_motor_audio_vol = lerpf(_motor_audio_vol, target_vol, step_k)
 
 	_motor_audio.pitch_scale = clampf(_motor_audio_pitch, 0.45, 2.75)
-	_motor_audio.volume_db = clampf(_motor_audio_vol, -45.0, -3.5)
+	_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
 
 
 ## Airflow layer: idle hiss to fast-flight roar. Kept completely separate from
@@ -524,15 +525,15 @@ func _update_motor_audio(delta: float) -> void:
 func _update_propwash_audio(delta: float, armed: bool) -> void:
 	if _propwash_audio == null:
 		return
+	var step_k := 1.0 - exp(-delta / 0.055)
 	var propwash_on := Audio.is_propwash_audio_enabled() if Audio != null and Audio.has_method("is_propwash_audio_enabled") else true
 	if not armed or not propwash_on:
-		_propwash_audio.volume_db = -80.0 if not propwash_on else lerpf(_propwash_audio.volume_db, -70.0,
-				clampf(delta * 14.0, 0.0, 1.0))
-		if (_propwash_audio.volume_db <= -58.0 or not propwash_on) and _propwash_audio.playing:
+		_propwash_audio.volume_db = lerpf(_propwash_audio.volume_db, -80.0, step_k)
+		_propwash_audio.pitch_scale = lerpf(_propwash_audio.pitch_scale, 0.75, step_k)
+		if _propwash_audio.volume_db <= -78.0 and _propwash_audio.playing:
 			_propwash_audio.stop()
 		return
 	if not _propwash_audio.playing:
-		_propwash_audio.volume_db = -55.0
 		_propwash_audio.play()
 	var speed := linear_velocity.length()
 	var dive := maxf(-linear_velocity.y, 0.0)
@@ -543,10 +544,9 @@ func _update_propwash_audio(delta: float, armed: bool) -> void:
 	var target_db := lerpf(-55.0, -10.5, activity)
 	var target_pitch := lerpf(0.75, 1.55, clampf(speed / 28.0, 0.0, 1.0)) \
 			+ clampf(spin * 0.04, 0.0, 0.15)
-	_propwash_audio.volume_db = lerpf(_propwash_audio.volume_db, target_db,
-			clampf(delta * 8.0, 0.0, 1.0))
+	_propwash_audio.volume_db = lerpf(_propwash_audio.volume_db, target_db, step_k)
 	_propwash_audio.pitch_scale = clampf(lerpf(_propwash_audio.pitch_scale,
-			target_pitch, clampf(delta * 6.0, 0.0, 1.0)), 0.7, 1.75)
+			target_pitch, step_k), 0.7, 1.75)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
@@ -568,7 +568,16 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if flight_controller != null and not flight_controller.input.is_empty():
 		throttle_cmd = float(flight_controller.input[0])
 	var contact_count := state.get_contact_count()
-	var on_ground := (contact_count > 0)
+	var on_ground := false
+	var wall_contact := false
+	var wall_normal_sum := Vector3.ZERO
+	for ci in range(contact_count):
+		var cn := state.get_contact_local_normal(ci)
+		if cn.y >= 0.65:
+			on_ground = true
+		elif absf(cn.y) < 0.65:
+			wall_contact = true
+			wall_normal_sum += cn
 	# Landing assist: at low collective, look up to 5 m below the airframe and
 	# cushion the final descent.  One centre probe gives the real altitude AGL;
 	# the four corner rays only fire close to the ground (or while touching it),
@@ -676,6 +685,27 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	else:
 		_was_airborne = false
 		_landing_timer = 0.0
+		if on_ground and not _crash_emitted:
+			var soc_now := 1.0 - (battery_used_mah / maxf(battery_capacity_mah, 1.0))
+			if soc_now <= 0.001:
+				_trigger_crash("BATTERY_EMPTY")
+			elif basis.y.dot(Vector3.UP) < -0.2:
+				_inverted_ground_timer += state.step
+				if _inverted_ground_timer > 0.6:
+					_trigger_crash("INVERTED_ON_GROUND")
+			else:
+				_inverted_ground_timer = 0.0
+	if wall_contact and wall_normal_sum.length_squared() > 0.0001:
+		var wn := wall_normal_sum.normalized()
+		var into := lin_vel.dot(wn)
+		if flight_controller.state_armed and _was_airborne and into < -5.0:
+			hard_impact.emit(absf(into))
+		if flight_controller.state_armed and not landing_assist and into < -15.0 and _prev_lin_vel.length() > 15.0:
+			_trigger_crash("HARD_IMPACT")
+		else:
+			if into < 0.0:
+				lin_vel -= wn * into * 1.15
+			lin_vel += wn * 1.1
 	
 	var weight: float = mass * 9.81
 	# On ground at idle throttle (<= 4%), eliminate idle lift so the drone rests completely stable on grass
@@ -908,26 +938,29 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			if hit_frac.size() >= 2 and float(hit_frac[0]) < 1.0:
 				_sweep_query.transform = Transform3D(Basis.IDENTITY, start_pos + motion * float(hit_frac[1]))
 				var rest := body_space.get_rest_info(_sweep_query)
-				var normal: Vector3 = rest.get("normal", Vector3.UP)
+				var fallback_n := -motion.normalized() if motion.length_squared() > 1e-8 else Vector3.UP
+				var normal: Vector3 = rest.get("normal", fallback_n)
+				if normal.length_squared() < 1e-6:
+					normal = fallback_n
+				normal = normal.normalized()
 				var skip_upward_snag := float(hit_frac[0]) <= 0.0 and motion.y > 0.0 \
 						and (normal.y > 0.35 or (on_ground and normal.y < -0.35))
 				# Treat contact as blocking only when swept forward (>0) or moving into the surface;
 				# touching a pad beneath while lifting off upward must never glue the airframe.
 				if not skip_upward_snag and (float(hit_frac[0]) > 0.0 or motion.dot(normal) < 0.0):
 					pos = start_pos + motion * maxf(float(hit_frac[0]) - 0.015, 0.0)
-					if not rest.is_empty():
-						var vn := lin_vel.dot(normal)
-						if vn < 0.0:
-							var pre_spd := lin_vel.length()
-							lin_vel -= normal * vn * 1.15
-							if flight_controller != null and flight_controller.state_armed \
-									and _was_airborne and absf(vn) > 5.0:
-								hard_impact.emit(absf(vn))
-							if flight_controller != null and flight_controller.state_armed \
-									and not landing_assist and absf(vn) > 14.0 and pre_spd > 14.0:
-								call_deferred("_trigger_crash", "HARD_IMPACT")
-						if not (on_ground and motion.y >= 0.0 and normal.y < 0.0):
-							pos += normal * 0.015
+					var vn := lin_vel.dot(normal)
+					if vn < 0.0:
+						var pre_spd := lin_vel.length()
+						lin_vel -= normal * vn * 1.15
+						if flight_controller != null and flight_controller.state_armed \
+								and _was_airborne and absf(vn) > 5.0:
+							hard_impact.emit(absf(vn))
+						if flight_controller != null and flight_controller.state_armed \
+								and not landing_assist and absf(vn) > 15.0 and pre_spd > 15.0:
+							call_deferred("_trigger_crash", "HARD_IMPACT")
+					if not (on_ground and motion.y >= 0.0 and normal.y < 0.0):
+						pos += normal * 0.02
 		# Thin decks/walls can slip between sphere-sweep samples at dive speed:
 		# a ray along the final motion (+0.10 m margin) is a second line of defence.
 		var travel := pos - start_pos
@@ -983,11 +1016,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	external_force = Vector3.ZERO
 
 
-## Half-height of the live body collision box (the catalog resizes it per preset).
+## Half-height of the live body collider (the catalog resizes it per preset).
 func _body_half_height() -> float:
 	var col := get_node_or_null("BodyCol") as CollisionShape3D
-	if col != null and col.shape is BoxShape3D:
-		return (col.shape as BoxShape3D).size.y * 0.5
+	if col != null:
+		if col.shape is CylinderShape3D:
+			return (col.shape as CylinderShape3D).height * 0.5
+		if col.shape is BoxShape3D:
+			return (col.shape as BoxShape3D).size.y * 0.5
 	return 0.15
 
 
@@ -997,9 +1033,9 @@ func _body_half_height() -> float:
 func _apply_landing_hit(hit_data: Dictionary, entry_off: Vector3, pos: Vector3, basis: Basis) -> void:
 	var n: Vector3 = hit_data["position"]
 	var normal: Vector3 = hit_data["normal"]
-	# 0.28 accepts pitched roofs, container tops and steep banks;
-	# anything more vertical is a wall and must not attract the drone.
-	if normal.y < 0.28:
+	# Only flat-ish landing surfaces (>= 0.72, ~44 deg max slope) engage landing assist;
+	# walls and tree trunks must never attract or slow the drone.
+	if normal.y < 0.72:
 		return
 	var dist := n.distance_to(pos + entry_off)
 	if dist < _landing_support_dist:
@@ -1151,6 +1187,7 @@ func reset_motion_history() -> void:
 	_prev_lin_vel = Vector3.ZERO
 	_inverted_ground_timer = 0.0
 	_arm_diag_frames = 0
+	_crash_emitted = false
 
 
 func _on_reset() -> void:
@@ -1281,6 +1318,8 @@ func _on_flight_mode_changed(flight_mode: int) -> void:
 		led.set_blink_pattern([Vector2(0.15, 0.15), Vector2(0.55, 0.15)])
 	
 	hud.update_flight_mode(flight_mode)
+	if _flight_mode_sfx_ready:
+		CombatSfx.play_mode_switch(self)
 
 
 ## Individual masses used for the honest inertia tensor.  Positions are in
@@ -1452,6 +1491,20 @@ func drop_payload_action() -> float:
 	if flight_controller != null:
 		flight_controller.set_hover_thrust(mass / 4.0 * 9.81)
 	return dropped_weight
+
+
+func refill_payload(_silent: bool = false) -> bool:
+	var p := DroneCatalog.preset(Global.drone_preset) if Global != null and DroneCatalog != null else {}
+	max_payload_count = maxi(int(p.get("payload", max_payload_count)), 1)
+	payload_count = max_payload_count
+	payload_mass = float(p.get("payload_mass", payload_mass))
+	has_payload = payload_mass > 0.001 or payload_count > 0
+	speed_limit_ms = float(p.get("max_speed_loaded" if has_payload else "max_speed_empty", speed_limit_ms))
+	recalculate_mass_and_inertia()
+	thrust_scale = clampf(mass / THRUST_REFERENCE_MASS, 0.35, 4.5)
+	if flight_controller != null:
+		flight_controller.set_hover_thrust(mass / 4.0 * 9.81)
+	return true
 
 
 func _physics_class_for_prop(prop_d: float) -> String:
@@ -1658,11 +1711,18 @@ func _on_armed_signal(_mode: int = 0) -> void:
 		angular_velocity = Vector3.ZERO
 	_landing_timer = 0.0
 	_was_airborne = false
+	_crash_emitted = false
 	Haptics.trigger_arm_toggle(true)
+	if not _prev_armed_sfx:
+		_prev_armed_sfx = true
+		CombatSfx.play_esc_arm(self)
 
 
 func _on_disarmed_signal() -> void:
 	Haptics.trigger_arm_toggle(false)
+	if _prev_armed_sfx:
+		_prev_armed_sfx = false
+		CombatSfx.play_esc_disarm(self)
 
 
 func _park_on_surface() -> void:
@@ -1679,11 +1739,17 @@ func _apply_park_freeze() -> void:
 
 
 func _trigger_crash(reason: String) -> void:
-	if not flight_controller.state_armed:
+	if _crash_emitted:
 		return
+	var was_armed: bool = flight_controller != null and bool(flight_controller.state_armed)
+	var allow_disarmed_crash := reason == "BATTERY_EMPTY" or reason == "INVERTED_ON_GROUND" or reason == "WATER_IMPACT"
+	if not was_armed and not allow_disarmed_crash:
+		return
+	_crash_emitted = true
 	Haptics.trigger_crash()
 	emit_signal("crashed", reason)
-	flight_controller.request_disarm()
+	if flight_controller != null:
+		flight_controller.request_disarm()
 	for motor in motors:
 		if motor != null:
 			motor.set_pwm(0.0)

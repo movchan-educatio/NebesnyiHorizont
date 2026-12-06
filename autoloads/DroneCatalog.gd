@@ -56,7 +56,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/grim7.glb",
 		"model_size": 0.391, "model_fit": false,
 		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.008, -0.068), "fpv_cam_pitch": -12.0,
+		"fpv_cam_pos": Vector3(0.0, 0.008, -0.068), "fpv_cam_pitch": 16.0,
 	},
 	{
 		"id": "grim7m",
@@ -87,7 +87,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/grim7m.glb",
 		"model_size": 0.420, "model_fit": false,
 		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.002, -0.120), "fpv_cam_pitch": -14.0,
+		"fpv_cam_pos": Vector3(0.0, 0.002, -0.120), "fpv_cam_pitch": 15.0,
 	},
 	{
 		"id": "strila8",
@@ -117,7 +117,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/strila8.glb",
 		"model_size": 0.376, "model_fit": false,
 		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.004, -0.053), "fpv_cam_pitch": -10.0,
+		"fpv_cam_pos": Vector3(0.0, 0.004, -0.053), "fpv_cam_pitch": 16.0,
 	},
 	{
 		"id": "quad5",
@@ -147,7 +147,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/quad5_custom.glb",
 		"model_size": 0.225, "model_fit": false, "model_yaw": PI * 0.5,
 		"fpv_show_airframe": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.114, -0.026), "fpv_cam_pitch": -16.0,
+		"fpv_cam_pos": Vector3(0.0, 0.114, -0.026), "fpv_cam_pitch": 20.0,
 	},
 	{
 		"id": "pisun_vtol",
@@ -179,7 +179,7 @@ const PRESETS := [
 		"model_pitch": 0.0,
 		"is_vtol": true,
 		"fpv_show_airframe": true, "fpv_hide_props": true, "fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.328, 0.125), "fpv_cam_pitch": -9.5,
+		"fpv_cam_pos": Vector3(0.0, 0.328, 0.125), "fpv_cam_pitch": 12.0,
 	},
 	{
 		"id": "military_fpv",
@@ -210,7 +210,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/tactical_uav.glb",
 		"model_size": 0.450, "model_fit": false,
 		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.004, -0.090), "fpv_cam_pitch": -14.0,
+		"fpv_cam_pos": Vector3(0.0, 0.004, -0.090), "fpv_cam_pitch": 15.0,
 	},
 	{
 		"id": "baba_yaga",
@@ -242,7 +242,7 @@ const PRESETS := [
 		"drag_area": Vector3(0.28, 0.58, 0.40),
 		"model": "res://Assets/Drones/ua_norm/baba_yaga.glb",
 		"model_size": 2.80, "model_fit": false,
-		"fpv_cam_pos": Vector3(0.0, 0.16, -0.78), "fpv_cam_pitch": -18.0,
+		"fpv_cam_pos": Vector3(0.0, 0.16, -0.78), "fpv_cam_pitch": 12.0,
 		"bomb_cam_pos": Vector3(0.0, 0.82, 0.10), "bomb_cam_pitch": -78.0,
 	},
 	{
@@ -276,7 +276,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/leleka_100.glb",
 		"model_size": 2.0, "model_fit": false,
 		"fpv_show_airframe": true, "fpv_cam_near": 0.02,
-		"fpv_cam_pos": Vector3(0.0, 0.34, -0.38), "fpv_cam_pitch": -9.0,
+		"fpv_cam_pos": Vector3(0.0, 0.34, -0.38), "fpv_cam_pitch": 12.0,
 	},
 	{
 		"id": "furia",
@@ -309,7 +309,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/furia_a1sm.glb",
 		"model_size": 2.0, "model_fit": false,
 		"fpv_show_airframe": true, "fpv_cam_near": 0.02,
-		"fpv_cam_pos": Vector3(0.0, 0.305, -0.32), "fpv_cam_pitch": -9.0,
+		"fpv_cam_pos": Vector3(0.0, 0.305, -0.32), "fpv_cam_pitch": 12.0,
 	},
 	{
 		"id": "chaklun_jet",
@@ -341,7 +341,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/chaklun_jet.glb",
 		"model_size": 1.65, "model_fit": false,
 		"fpv_show_airframe": true, "fpv_cam_near": 0.02,
-		"fpv_cam_pos": Vector3(0.0, 0.24, -0.58), "fpv_cam_pitch": -9.0,
+		"fpv_cam_pos": Vector3(0.0, 0.24, -0.58), "fpv_cam_pitch": 12.0,
 	},
 	# --- Фрістайл-дрони ТІЛЬКИ для карти Умань ---------------------------------
 	# Моделі з Assets/UmanFPV (оригінальні, CC0-безпечні для App Store).
@@ -370,7 +370,7 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_3.glb",
 		"model_size": 0.147, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.11, -0.02), "fpv_cam_pitch": -16.0,
+		"fpv_cam_pos": Vector3(0.0, 0.11, -0.02), "fpv_cam_pitch": 18.0,
 		"fpv_show_airframe": true, "fpv_hide_chassis": true,
 		"keep_native_props": true, "uman_only": true,
 	},
@@ -397,7 +397,7 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_5.glb",
 		"model_size": 0.22, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.12, -0.03), "fpv_cam_pitch": -16.0,
+		"fpv_cam_pos": Vector3(0.0, 0.12, -0.03), "fpv_cam_pitch": 18.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},
@@ -424,7 +424,7 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_7.glb",
 		"model_size": 0.31, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.17, -0.042), "fpv_cam_pitch": -16.0,
+		"fpv_cam_pos": Vector3(0.0, 0.17, -0.042), "fpv_cam_pitch": 18.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},
@@ -454,7 +454,7 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT0_Wraith.glb",
 		"model_size": 0.51, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.16, -0.10), "fpv_cam_pitch": -13.0,
+		"fpv_cam_pos": Vector3(0.0, 0.16, -0.10), "fpv_cam_pitch": 15.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -482,7 +482,7 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT3_Komar.glb",
 		"model_size": 0.22, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.09, -0.02), "fpv_cam_pitch": -15.0,
+		"fpv_cam_pos": Vector3(0.0, 0.09, -0.02), "fpv_cam_pitch": 18.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -510,7 +510,7 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT5_Shmel.glb",
 		"model_size": 0.31, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.13, -0.035), "fpv_cam_pitch": -14.0,
+		"fpv_cam_pos": Vector3(0.0, 0.13, -0.035), "fpv_cam_pitch": 18.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -776,7 +776,7 @@ func _load_saved_builder_preset() -> void:
 			"model_size": float(frame.get("size_inch", 5.0)) * 0.045,
 			"model_fit": false,
 			"fpv_cam_pos": Vector3(0.0, 0.025, -0.075),
-			"fpv_cam_pitch": -8.0
+			"fpv_cam_pitch": 16.0
 		}
 		var slot := custom_preset_index()
 		set_custom_preset(slot, p)
@@ -819,14 +819,22 @@ func apply_to_drone(drone: Node, index: int) -> void:
 	# usually shared resources in the scene, so duplicate before resizing to
 	# avoid reshaping every drone instance at once.
 	var body_col := drone.get_node_or_null("BodyCol") as CollisionShape3D
-	if body_col != null and body_col.shape is BoxShape3D:
-		var box := body_col.shape as BoxShape3D
-		if body_col.shape.get_reference_count() > 1:
-			box = box.duplicate() as BoxShape3D
-			body_col.shape = box
+	if body_col != null:
 		var dim: Vector3 = p.get("dimensions", Vector3(0.42, 0.20, 0.42))
-		box.size = Vector3(clampf(dim.x, 0.42, 1.60),
-				clampf(dim.y, 0.20, 0.65), clampf(dim.z, 0.42, 1.60))
+		if body_col.shape is CylinderShape3D:
+			var cyl := body_col.shape as CylinderShape3D
+			if body_col.shape.get_reference_count() > 1:
+				cyl = cyl.duplicate() as CylinderShape3D
+				body_col.shape = cyl
+			cyl.radius = clampf(maxf(dim.x, dim.z) * 0.5, 0.21, 0.80)
+			cyl.height = clampf(dim.y, 0.20, 0.65)
+		elif body_col.shape is BoxShape3D:
+			var box := body_col.shape as BoxShape3D
+			if body_col.shape.get_reference_count() > 1:
+				box = box.duplicate() as BoxShape3D
+				body_col.shape = box
+			box.size = Vector3(clampf(dim.x, 0.42, 1.60),
+					clampf(dim.y, 0.20, 0.65), clampf(dim.z, 0.42, 1.60))
 	# If a live FPV rig is already attached, remember its authored offset before
 	# the anti-clip code starts nudging the camera away from nearby geometry.
 	var fpv_cam := drone.get_node_or_null("FPVCamera") as Camera3D
@@ -1045,6 +1053,19 @@ func clear_model_cache() -> void:
 	_model_prefetch_queue.clear()
 	_model_prefetch_active = ""
 	_model_prefetch_failed.clear()
+
+
+func trim_model_cache(max_keep: int = 4) -> void:
+	if _model_scene_cache.size() <= max_keep:
+		return
+	var keep_path := str(preset(Global.drone_preset).get("model", "")) if Global != null else ""
+	var keys := _model_scene_cache.keys()
+	for k in keys:
+		if _model_scene_cache.size() <= max_keep:
+			break
+		if str(k) == keep_path:
+			continue
+		_model_scene_cache.erase(k)
 
 
 func flush_prefetch() -> void:
@@ -1303,6 +1324,16 @@ static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
 	weapon.set_meta("weapon_id", DroneWeaponsScript.normalize_id(weapon_id))
 	target_node.add_child(weapon)
 	weapon.transform = local_xf
+	# New weapon GLBs are authored at 1:1 prop scale; fit them under the pod.
+	weapon.scale *= Vector3.ONE * float(spec.get("scale", 1.0))
+	# Their baked idle clips must not spin up on attach; the controller advances
+	# Fire / Burst explicitly, so manual callback mode keeps playback deterministic.
+	for ap in weapon.find_children("*", "AnimationPlayer", true, false):
+		var player := ap as AnimationPlayer
+		if player != null:
+			player.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+			player.stop()
+			player.seek(0.0, true)
 	for node in weapon.find_children("*", "GeometryInstance3D", true, false):
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return weapon

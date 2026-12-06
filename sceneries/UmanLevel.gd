@@ -249,20 +249,21 @@ func _tune_map_environment() -> void:
 		var env := we.environment
 		env.background_mode = Environment.BG_SKY
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.72
-		env.ambient_light_energy = 1.00
-		env.tonemap_mode = Environment.TONE_MAPPER_ACES
-		env.tonemap_exposure = 1.20
+		env.ambient_light_sky_contribution = 0.65
+		env.ambient_light_energy = 0.52
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_white = 6.0
+		env.tonemap_exposure = 1.02
 		env.fog_enabled = true
 		env.fog_light_color = Color(0.66, 0.74, 0.86, 1.0)
 		env.fog_density = 0.00018
-		env.glow_enabled = true
+		env.glow_enabled = (QualityManagerScript.get_active_level() != QualityManagerScript.Level.LOW)
 		env.glow_intensity = 0.30
-		env.glow_bloom = 0.09
-		env.glow_hdr_threshold = 1.05
+		env.glow_bloom = 0.06
+		env.glow_hdr_threshold = 1.20
 		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.06
-		env.adjustment_contrast = 1.04
+		env.adjustment_brightness = 1.0
+		env.adjustment_contrast = 1.06
 		if ResourceLoader.exists(UMAN_SKY):
 			var hdr: Resource = load(UMAN_SKY)
 			if hdr is Texture2D:
@@ -271,23 +272,19 @@ func _tune_map_environment() -> void:
 				pano.panorama = hdr as Texture2D
 				sky.sky_material = pano
 				env.sky = sky
-		env.background_energy_multiplier = 1.04
+		env.background_energy_multiplier = 1.0
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
 		sun.shadow_enabled = true
-		sun.directional_shadow_max_distance = 800.0
 		sun.rotation_degrees = Vector3(-36.0, 45.0, 0.0)
 		sun.light_color = Color(1.0, 0.86, 0.70, 1.0)
 		sun.light_energy = 3.10
-	var fill := get_node_or_null("UmanFill") as DirectionalLight3D
-	if fill == null:
-		fill = DirectionalLight3D.new()
-		fill.name = "UmanFill"
-		add_child(fill)
-	fill.rotation_degrees = Vector3(-26.0, -120.0, 0.0)
-	fill.light_color = Color(0.57, 0.70, 0.89, 1.0)
-	fill.light_energy = 0.58
-	fill.shadow_enabled = false
+		QualityManagerScript.apply_sun(sun)
+		if we != null and we.environment != null:
+			QualityManagerScript.align_sky_to_sun(we.environment, sun)
+	var old_fill := get_node_or_null("UmanFill")
+	if old_fill != null:
+		old_fill.queue_free()
 
 
 # -------------------------------------------------- колізії / безпека --------
@@ -728,11 +725,11 @@ func _uman_add_jet(pos: Vector3, nm: String, tall: bool, kind: int, mobile: bool
 	pm.direction = Vector3(0, 1, 0)
 	pm.gravity = Vector3(0, -9.8, 0)
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	var mesh := SphereMesh.new()
-	mesh.radial_segments = 6
-	mesh.rings = 3
+	var mesh := QuadMesh.new()
 	var m := StandardMaterial3D.new()
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.billboard_keep_scale = true
 	m.emission_enabled = true
 	var scale := 0.5 if mobile else 1.0
 	if kind == 0:
@@ -745,8 +742,7 @@ func _uman_add_jet(pos: Vector3, nm: String, tall: bool, kind: int, mobile: bool
 		pm.scale_min = 0.55
 		pm.scale_max = 1.25
 		pm.color = Color(0.92, 0.98, 1.0, 0.88)
-		mesh.radius = 0.085
-		mesh.height = 0.17
+		mesh.size = Vector2(0.18, 0.22)
 		m.albedo_color = Color(0.94, 0.99, 1.0, 0.88)
 		m.emission = Color(0.65, 0.85, 1.0)
 	elif kind == 1:
@@ -759,8 +755,7 @@ func _uman_add_jet(pos: Vector3, nm: String, tall: bool, kind: int, mobile: bool
 		pm.scale_min = 0.18
 		pm.scale_max = 0.55
 		pm.color = Color(0.80, 0.93, 1.0, 0.38)
-		mesh.radius = 0.12
-		mesh.height = 0.24
+		mesh.size = Vector2(0.24, 0.24)
 		m.albedo_color = Color(0.88, 0.96, 1.0, 0.34)
 		m.emission = Color(0.5, 0.75, 1.0)
 	else:
@@ -773,8 +768,7 @@ func _uman_add_jet(pos: Vector3, nm: String, tall: bool, kind: int, mobile: bool
 		pm.scale_min = 0.3
 		pm.scale_max = 0.8
 		pm.color = Color(0.88, 0.97, 1.0, 0.6)
-		mesh.radius = 0.1
-		mesh.height = 0.2
+		mesh.size = Vector2(0.20, 0.20)
 		m.albedo_color = Color(0.9, 0.98, 1.0, 0.6)
 		m.emission = Color(0.6, 0.85, 1.0)
 	p.process_material = pm
@@ -783,14 +777,109 @@ func _uman_add_jet(pos: Vector3, nm: String, tall: bool, kind: int, mobile: bool
 
 
 ## Замінює примітивні крони GLB на текстуровані CC0-дерева й кущі
-## (рівно як у демо-проєкті карти — саме це дає «красивий» вигляд).
+## (рівно як у демо-проєкті карти — саме це дає «красивий» вигляд),
+## об'єднуючи повторювані моделі в MultiMeshInstance3D для стабільного FPS.
+func _uman_extract_mesh_parts(root: Node) -> Array[Dictionary]:
+	var parts: Array[Dictionary] = []
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if mi.mesh != null:
+				var rel := Transform3D.IDENTITY
+				var cur: Node = mi
+				while cur != null and cur != root:
+					if cur is Node3D:
+						rel = (cur as Node3D).transform * rel
+					cur = cur.get_parent()
+				parts.append({
+					"mesh": mi.mesh,
+					"rel": rel,
+					"override_mat": mi.material_override,
+				})
+		for c in n.get_children():
+			stack.append(c)
+	return parts
+
+
+func _uman_commit_vegetation_batches(batches: Dictionary) -> void:
+	for model_key in batches.keys():
+		var entry: Dictionary = batches[model_key]
+		var parts: Array = entry.get("parts", [])
+		var xfs: Array = entry.get("xforms", [])
+		if parts.is_empty() or xfs.is_empty():
+			continue
+		for p_idx in range(parts.size()):
+			var part: Dictionary = parts[p_idx]
+			var mesh := part.get("mesh") as Mesh
+			if mesh == null:
+				continue
+			var rel: Transform3D = part.get("rel", Transform3D.IDENTITY)
+			var batch_xfs: Array[Transform3D] = []
+			batch_xfs.resize(xfs.size())
+			for xi in range(xfs.size()):
+				batch_xfs[xi] = (xfs[xi] as Transform3D) * rel
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = "UmanVeg_MM_%s_%d" % [str(model_key), p_idx]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = mesh
+			mm.instance_count = batch_xfs.size()
+			for xi in range(batch_xfs.size()):
+				mm.set_instance_transform(xi, batch_xfs[xi])
+			mmi.multimesh = mm
+			var override_mat = part.get("override_mat")
+			if override_mat is Material:
+				mmi.material_override = override_mat
+			add_child(mmi)
+
+
+func _uman_add_trunk_collider(pos: Vector3, size_vec: Vector3) -> void:
+	var body := StaticBody3D.new()
+	body.name = "uman_scenery_col_%d" % _uman_prop_colliders.size()
+	body.collision_layer = 1
+	body.collision_mask = 1
+	var cs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = clampf(size_vec.x * 0.055, 0.35, 1.3)
+	cyl.height = minf(size_vec.y * 0.62, 9.0)
+	cs.shape = cyl
+	body.position = Vector3(pos.x, pos.y + cyl.height * 0.5, pos.z)
+	body.add_child(cs)
+	add_child(body)
+	_uman_prop_colliders.append(body.get_rid())
+
+
 func _uman_replace_vegetation() -> void:
-	var heights := {}
-	for m in CC0_TREES:
-		var inst := _uman_simple_model(UMAN_MODELS + m + ".glb", Vector3.ZERO, 0.0, 1.0)
-		if inst != null:
-			heights[m] = maxf(_uman_visual_aabb(inst).size.y, 1.0)
-			inst.queue_free()
+	var templates := {}
+	var tree_list: Array[String] = []
+	for item in CC0_TREES:
+		tree_list.append(str(item))
+	tree_list.append("berry-bush")
+	for m: String in tree_list:
+		if templates.has(m):
+			continue
+		var path: String = UMAN_MODELS + m + ".glb"
+		if not ResourceLoader.exists(path):
+			continue
+		var packed := load(path) as PackedScene
+		if packed == null:
+			continue
+		var inst := packed.instantiate() as Node3D
+		if inst == null:
+			continue
+		var box := _uman_visual_aabb(inst)
+		var parts := _uman_extract_mesh_parts(inst)
+		templates[m] = {
+			"height": maxf(box.size.y, 1.0),
+			"size": box.size,
+			"parts": parts,
+		}
+		inst.free()
+	var batches := {}
+	for m in templates.keys():
+		batches[m] = {"parts": templates[m]["parts"], "xforms": []}
 	var placed := 0
 	for n in _uman_find_with_prefix(self, "Tree_"):
 		var node := n as Node3D
@@ -806,9 +895,14 @@ func _uman_replace_vegetation() -> void:
 		if _uman_is_water(gp):
 			continue
 		var m: String = CC0_TREES[placed % CC0_TREES.size()]
-		var s := clampf(h / maxf(float(heights.get(m, 1.0)), 1.0), 0.55, 2.1)
-		_uman_simple_model(UMAN_MODELS + m + ".glb",
-				Vector3(gp.x, _uman_ground_y(gp), gp.z), randf() * TAU, s, 1)
+		var tpl: Dictionary = templates.get(m, {})
+		if tpl.is_empty():
+			continue
+		var s := clampf(h / maxf(float(tpl.get("height", 1.0)), 1.0), 0.55, 2.1)
+		var tp := Vector3(gp.x, _uman_ground_y(gp), gp.z)
+		var xf := Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3.ONE * s), tp)
+		(batches[m]["xforms"] as Array).append(xf)
+		_uman_add_trunk_collider(tp, (tpl.get("size", Vector3(4.0, 6.0, 4.0)) as Vector3) * s)
 		placed += 1
 	var shrubs := 0
 	for n in _uman_find_with_prefix(self, "Shrub_"):
@@ -816,12 +910,14 @@ func _uman_replace_vegetation() -> void:
 		if node == null:
 			continue
 		_uman_hide_and_disable_collision(node)
-		if shrubs < 150 and not _uman_is_water(node.global_position):
+		if shrubs < 150 and not _uman_is_water(node.global_position) and templates.has("berry-bush"):
 			var gp := node.global_position
-			_uman_simple_model(UMAN_MODELS + "berry-bush.glb",
-					Vector3(gp.x, _uman_ground_y(gp), gp.z),
-					randf() * TAU, randf_range(0.8, 1.6))
+			var s := randf_range(0.8, 1.6)
+			var tp := Vector3(gp.x, _uman_ground_y(gp), gp.z)
+			var xf := Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3.ONE * s), tp)
+			(batches["berry-bush"]["xforms"] as Array).append(xf)
 		shrubs += 1
+	_uman_commit_vegetation_batches(batches)
 	print("[UMAN] CC0 trees=", placed, " bushes=", shrubs)
 
 
@@ -1420,9 +1516,9 @@ func _process(delta: float) -> void:
 				or p.y < -6.0
 		if in_water:
 			_uman_water_timer += delta
-			if _uman_water_timer > 1.2:
-				drone.reset()
+			if _uman_water_timer > 0.35:
 				_uman_water_timer = 0.0
+				_trigger_water_crash(drone)
 		else:
 			_uman_water_timer = 0.0
 	for r in _uman_ripples:

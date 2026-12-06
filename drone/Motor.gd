@@ -31,11 +31,7 @@ var sound2: AudioStreamPlayer = null
 var sound_selector := -1
 ## Overall gain of the recorded rotor loops. They are already normalised; a
 ## small negative offset keeps four motors from clipping when they all sum.
-const SOUND_GAIN_DB := -2.0
-## Audio crossfades only need ~30 updates per second.  The old code walked all
-## eight rotor loops for all four motors on every 120 Hz physics tick.
-var _sound_tick := 0.0
-var _sound_accum := 0.0
+const SOUND_GAIN_DB := -3.0
 ## Per-airframe correction for the shared recorded 5" loop.  Kept as plain
 ## floats so update_sound() never needs an autoload lookup in its hot path.
 var _recorded_pitch_mult := 1.0
@@ -51,7 +47,7 @@ func _recorded_motor_profile() -> Dictionary:
 	return result
 
 
-## Re-read only when the selected airframe actually changes (30 Hz hot path).
+## Re-read only when the selected airframe actually changes.
 func _refresh_recorded_profile() -> void:
 	var preset := int(Global.drone_preset)
 	if preset == _recorded_profile_preset:
@@ -129,7 +125,12 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	if Engine.is_editor_hint() or (propeller != null and propeller.suppressed):
+	if Engine.is_editor_hint():
+		return
+	# Audio must follow the rendered frame rate.  A 30 Hz physics update made
+	# the crossfades sound like a zipper whenever the stage changed.
+	update_sound(absf(rpm), delta)
+	if propeller != null and propeller.suppressed:
 		return
 	
 	var rot := rpm * PI / 30.0
@@ -140,19 +141,6 @@ func _process(delta: float) -> void:
 	
 	rotor.transform = rotor.transform.orthonormalized()
 	propeller.transform = propeller.transform.orthonormalized()
-
-
-func _physics_process(delta: float) -> void:
-	if Engine.is_editor_hint():
-		return
-	_sound_tick -= delta
-	_sound_accum += delta
-	if _sound_tick > 0.0:
-		return
-	_sound_tick = 1.0 / 30.0
-	var abs_rpm: float = absf(rpm)
-	update_sound(abs_rpm, _sound_accum)
-	_sound_accum = 0.0
 
 
 func update_thrust(delta: float) -> void:
@@ -214,21 +202,15 @@ func _on_armed(_mode) -> void:
 	sound_selector = -1
 	sound1 = sounds[0]
 	sound2 = sounds[1]
-	# Start every recorded stage once. They loop for the whole flight; volume
-	# crossfades pick the audible pair, so stage changes can never fall silent.
-	for player in sounds:
-		player.volume_db = -80.0
-		if not player.playing:
-			player.play()
-
 
 ## Chooses one of the recorded motor stages and crossfades between the two
-## samples around the current RPM. Every sample keeps playing, so switching
-## stages is instant and cannot leave the drone without engine noise.
+## samples around the current RPM. Only the active pair is kept running;
+## inactive layers fade out and stop instead of wasting audio voices.
 func update_sound(abs_rpm: float = 0.0, delta: float = 0.016) -> void:
 	if sounds.is_empty():
 		return
 	_refresh_recorded_profile()
+	var alpha := 1.0 - exp(-maxf(delta, 0.001) / 0.045)
 	var rpm_ratio: float = clampf(abs_rpm / maxf(MAX_RPM, 1.0), 0.0, 1.0)
 	var stage := 1
 	var level_start := 0.0
@@ -313,19 +295,18 @@ func update_sound(abs_rpm: float = 0.0, delta: float = 0.016) -> void:
 		pitch_low2 = 0.91
 		pitch_high2 = 1.0
 
-	# Keep every stage looping while the rotors are turning.
-	if powered or abs_rpm > 1.0:
-		for player in sounds:
-			if not player.playing:
-				player.play()
-
 	if stage == 0:
+		var idle_target := (-18.0 + SOUND_GAIN_DB + _recorded_gain_db) if powered else -80.0
 		for i in range(sounds.size()):
-			var target := (-18.0 + _recorded_gain_db) if (i == 0 and powered) else -80.0
-			sounds[i].volume_db = move_toward(sounds[i].volume_db, target,
-					absf(delta) * 220.0)
-		if powered:
-			sounds[0].pitch_scale = 1.0 * _recorded_pitch_mult
+			var target := idle_target if i == 0 else -80.0
+			sounds[i].volume_db = lerpf(sounds[i].volume_db, target, alpha)
+			if i == 0 and powered:
+				if not sounds[i].playing:
+					sounds[i].play()
+				sounds[i].pitch_scale = lerpf(sounds[i].pitch_scale,
+						_recorded_pitch_mult, alpha)
+			elif sounds[i].volume_db <= -72.0 and sounds[i].playing:
+				sounds[i].stop()
 		return
 
 	sound_selector = stage
@@ -335,8 +316,10 @@ func update_sound(abs_rpm: float = 0.0, delta: float = 0.016) -> void:
 	sound2 = sounds[index2]
 	var span := maxf(level_end - level_start, 0.0001)
 	var blend := clampf((rpm_ratio - level_start) / span, 0.0, 1.0)
-	sound1.pitch_scale = lerpf(pitch_low1, pitch_high1, blend) * _recorded_pitch_mult
-	sound2.pitch_scale = lerpf(pitch_low2, pitch_high2, blend) * _recorded_pitch_mult
+	var target_pitch1 := lerpf(pitch_low1, pitch_high1, blend) * _recorded_pitch_mult
+	var target_pitch2 := lerpf(pitch_low2, pitch_high2, blend) * _recorded_pitch_mult
+	sound1.pitch_scale = lerpf(sound1.pitch_scale, target_pitch1, alpha)
+	sound2.pitch_scale = lerpf(sound2.pitch_scale, target_pitch2, alpha)
 
 	var levels := [0.0, -80.0]
 	if rpm_ratio <= volume_low:
@@ -352,11 +335,15 @@ func update_sound(abs_rpm: float = 0.0, delta: float = 0.016) -> void:
 	for i in range(sounds.size()):
 		var target := -80.0
 		if i == index1:
-			target = float(levels[0]) + SOUND_GAIN_DB + _recorded_gain_db
+			target = maxf(-80.0, float(levels[0]) + SOUND_GAIN_DB + _recorded_gain_db)
 		elif i == index2:
-			target = float(levels[1]) + SOUND_GAIN_DB + _recorded_gain_db
-		sounds[i].volume_db = move_toward(sounds[i].volume_db, target,
-				absf(delta) * 320.0)
+			target = maxf(-80.0, float(levels[1]) + SOUND_GAIN_DB + _recorded_gain_db)
+		sounds[i].volume_db = lerpf(sounds[i].volume_db, target, alpha)
+		if target > -70.0:
+			if not sounds[i].playing:
+				sounds[i].play()
+		elif sounds[i].volume_db <= -72.0 and sounds[i].playing:
+			sounds[i].stop()
 
 
 ## Kept for compatibility with the old motor scenes/tests.

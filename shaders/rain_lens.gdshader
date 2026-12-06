@@ -1,10 +1,9 @@
 shader_type canvas_item;
 render_mode unshaded;
 
-// Mobile-safe natural rain on the FPV lens.
-// Single screen_texture fetch outside drops; inside clear water beads, spherical
-// optical dome refraction warps/inverts the background with a thin dark Fresnel
-// meniscus rim and a tiny luminance-modulated sky glint (no milky white bubbles).
+// Mobile-safe realistic water droplets on the FPV camera lens.
+// Uses only hint_screen_texture (single pass, no depth/normal sampler) and bounded fract()
+// coordinates so droplets stay sharp forever with zero temporal drift.
 
 uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear;
 
@@ -13,7 +12,7 @@ uniform float speed_factor : hint_range(0.0, 2.5) = 1.0;
 uniform vec2 flow_dir = vec2(0.0, 1.0);
 uniform float aspect = 1.7778;
 uniform float time_offset = 0.0;
-uniform float refract_strength : hint_range(0.0, 0.06) = 0.036;
+uniform float refract_strength : hint_range(0.0, 0.14) = 0.075;
 
 float rain_hash(vec2 p) {
 	p = fract(p * vec2(127.1, 311.7));
@@ -27,10 +26,11 @@ vec2 rot2d(vec2 p, float a) {
 	return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
-// Returns vec4(refract_offset.xy, mask_and_rim, caustic_and_spec) for one bead.
+// Evaluates a single convex lens water droplet:
+// xy = normal refraction offset, z = meniscus coverage, w = glint/caustic lighting
 vec4 optical_bead(vec2 d, float r, float stretch_y) {
-	// Slight natural gravity sag at top, rounder bottom belly.
-	float sag = mix(1.0 + stretch_y, 1.0 - stretch_y * 0.25, clamp(d.y / max(r, 0.001) * 0.5 + 0.5, 0.0, 1.0));
+	float sag = mix(1.0 + stretch_y, 1.0 - stretch_y * 0.25,
+			clamp(d.y / max(r, 0.001) * 0.5 + 0.5, 0.0, 1.0));
 	vec2 dn = vec2(d.x, d.y / max(sag, 0.55));
 	float dist = length(dn);
 	if (dist >= r * 1.08) {
@@ -38,32 +38,32 @@ vec4 optical_bead(vec2 d, float r, float stretch_y) {
 	}
 	float u = clamp(dist / max(r, 0.0001), 0.0, 1.0);
 	float dome = sqrt(max(0.0, 1.0 - u * u));
-	float inside = 1.0 - smoothstep(0.86, 1.0, u);
-	// Convex lens inversion: samples opposite/magnified background through water sphere.
-	vec2 lens_dir = (-dn / max(r, 0.0001)) * (0.45 + 0.75 * dome) * inside;
+	float inside = 1.0 - smoothstep(0.84, 1.0, u);
+	// Strong convex spherical lens refraction inverting the scene through water dome.
+	vec2 lens_dir = (-dn / max(r, 0.0001)) * (0.48 + 0.85 * dome) * inside;
 
-	// Crisp thin Fresnel rim around meniscus (stronger on bottom/side shadow arc).
-	float rim_band = smoothstep(0.76, 0.94, u) * (1.0 - smoothstep(0.94, 1.06, u));
+	// Dark Fresnel meniscus border around the droplet perimeter.
+	float rim_band = smoothstep(0.75, 0.93, u) * (1.0 - smoothstep(0.93, 1.06, u));
 	vec2 n_dir = dn / max(dist, 0.0001);
 	float arc_bias = 0.55 + 0.45 * clamp(dot(n_dir, vec2(0.32, 0.94)), -1.0, 1.0);
 	float rim = rim_band * arc_bias;
 
-	// Tiny sharp top-left glint + very subtle lower internal light focus (never white halo).
-	float glint = smoothstep(0.55, 0.78, u) * (1.0 - smoothstep(0.82, 0.95, u))
+	// Sharp upper-left sky specular glint + focused lower internal caustic glow.
+	float glint = smoothstep(0.52, 0.76, u) * (1.0 - smoothstep(0.80, 0.94, u))
 			* pow(clamp(dot(n_dir, vec2(-0.62, -0.78)), 0.0, 1.0), 5.0);
-	float caustic = (1.0 - smoothstep(0.15, 0.62, length((dn / max(r, 0.0001)) - vec2(0.18, 0.34))))
-			* inside * 0.42;
-	float spec = clamp(glint * 0.9 + caustic * 0.35, 0.0, 1.0);
-	return vec4(lens_dir, max(inside, rim), spec - rim * 0.85);
+	float caustic = (1.0 - smoothstep(0.12, 0.60, length((dn / max(r, 0.0001)) - vec2(0.16, 0.36))))
+			* inside * 0.50;
+	float spec = clamp(glint * 1.1 + caustic * 0.45, 0.0, 1.0);
+	return vec4(lens_dir, max(inside, rim), spec - rim * 0.90);
 }
 
-// Organic cell layer with rotation + wake trail on hero drops.
-// out_lens = refract offset, out_rim_shade = signed lighting (-rim darken, +spec), out_mask = inside coverage
 void rain_layer(vec2 uv_world, float scale, float slide, float seed, float exist_thresh,
 		float r_min, float r_max, float is_hero, float angle,
 		out vec2 out_lens, out float out_rim, out float out_spec, out float out_mask) {
+	// Keep cell progression bounded with mod() so float precision never degrades.
+	float bounded_slide = mod(slide, 256.0);
 	vec2 p = rot2d(uv_world, angle) * scale;
-	p.y -= slide;
+	p.y -= bounded_slide;
 	vec2 id = floor(p);
 	vec2 f = fract(p) - 0.5;
 
@@ -72,33 +72,40 @@ void rain_layer(vec2 uv_world, float scale, float slide, float seed, float exist
 	out_spec = 0.0;
 	out_mask = 0.0;
 
-	// Search 3x3 only implicitly via clamped cell bounds? Keep single-cell zero-loop Mobile budget!
-	// Clamp jitter so beads stay safely inside their own cell with zero seam clipping.
-	float rnd = rain_hash(id + seed);
+	float rnd = rain_hash(mod(id, 128.0) + seed);
 	if (rnd < exist_thresh) {
 		return;
 	}
-	float r = mix(r_min, r_max, pow(rain_hash(id + seed + 7.13), 1.6));
-	float max_jit = max(0.05, 0.46 - r * 1.15);
-	vec2 jrnd = vec2(rain_hash(id * 1.9 + seed + 13.7), rain_hash(id * 2.7 + seed + 29.1)) - 0.5;
-	// Subtle horizontal stick-slip wobble as larger droplets slide down glass.
-	float wobble = is_hero * sin(slide * 1.8 + rnd * 19.0) * 0.045;
+	float r = mix(r_min, r_max, pow(rain_hash(mod(id, 128.0) + seed + 7.13), 1.45));
+	float max_jit = max(0.04, 0.44 - r * 1.05);
+	vec2 jrnd = vec2(
+			rain_hash(mod(id, 128.0) * 1.9 + seed + 13.7),
+			rain_hash(mod(id, 128.0) * 2.7 + seed + 29.1)) - 0.5;
+	// Stick-slip horizontal micro-wobble on hero drops sliding down glass.
+	float slip_step = bounded_slide + floor(sin(bounded_slide * 1.6 + rnd * 17.0) * 0.5 + 0.5) * 0.03;
+	float wobble = is_hero * sin(slip_step * 2.1 + rnd * 19.0) * 0.05;
 	vec2 d = f - jrnd * (max_jit * 2.0) - vec2(wobble, 0.0);
 
-	vec4 b = optical_bead(d, r, is_hero * 0.22);
+	vec4 b = optical_bead(d, r, is_hero * 0.25);
 	vec2 lens = rot2d(b.xy, -angle);
-	float rim = max(0.0, -b.w) * 1.15;
+	float rim = max(0.0, -b.w) * 1.2;
 	float spec = max(0.0, b.w);
-	float mask = smoothstep(r * 1.02, r * 0.70, length(vec2(d.x, d.y / (1.0 + is_hero * 0.14))));
+	float mask = smoothstep(r * 1.02, r * 0.68, length(vec2(d.x, d.y / (1.0 + is_hero * 0.16))));
 
 	if (is_hero > 0.5) {
-		// Micro satellite wake droplet trailing directly behind hero drop.
-		vec2 wake_d = d - vec2(-wobble * 0.6, r * 1.38);
-		vec4 sat = optical_bead(wake_d, r * 0.36, 0.05);
-		lens += rot2d(sat.xy, -angle) * 0.55;
-		rim = max(rim, max(0.0, -sat.w));
-		spec = max(spec, max(0.0, sat.w) * 0.6);
-		mask = max(mask, smoothstep(r * 0.38, r * 0.22, length(wake_d)));
+		// Trail of 4 shrinking micro-droplets in the wake behind each hero drop.
+		for (int wi = 1; wi <= 4; wi++) {
+			float wf = float(wi);
+			float w_rad = r * clamp(0.40 - wf * 0.065, 0.14, 0.40);
+			vec2 w_off = vec2(-wobble * (0.35 + wf * 0.18), r * (1.28 + wf * 0.72));
+			vec2 wd = d - w_off;
+			vec4 sat = optical_bead(wd, w_rad, 0.06);
+			float fade = 1.0 - wf * 0.18;
+			lens += rot2d(sat.xy, -angle) * 0.52 * fade;
+			rim = max(rim, max(0.0, -sat.w) * fade);
+			spec = max(spec, max(0.0, sat.w) * 0.65 * fade);
+			mask = max(mask, smoothstep(w_rad * 1.04, w_rad * 0.5, length(wd)) * fade);
+		}
 	}
 
 	out_lens = lens;
@@ -120,55 +127,56 @@ void fragment() {
 		}
 		dir = normalize(dir);
 		vec2 side = vec2(-dir.y, dir.x);
+		// Strictly bounded flow projection without infinite time stretching.
 		vec2 flow_uv = vec2(dot(centered, side), dot(centered, dir));
 
-		// Airspeed adds a gentle outward slipstream on top of gravity.
-		vec2 outward = centered / max(len, 0.001);
-		flow_uv -= outward * time_offset * 0.012 * clamp(speed_factor, 0.0, 2.5);
-
-		// Keep center crosshair cleaner while letting real droplets frame the optics naturally.
-		float edge_bias = smoothstep(0.06, 0.55, len);
-		float hero_thresh = mix(0.92, 0.84, edge_bias);
-		float med_thresh = mix(0.89, 0.80, edge_bias);
-		float micro_thresh = mix(0.85, 0.76, edge_bias);
+		// Keep center reticle area clearer while real droplets frame the optics.
+		float edge_bias = smoothstep(0.08, 0.58, len);
+		float hero_thresh = mix(0.91, 0.80, edge_bias) - intensity * 0.06;
+		float med_thresh = mix(0.87, 0.75, edge_bias) - intensity * 0.06;
+		float mist_thresh = mix(0.84, 0.68, edge_bias) - intensity * 0.05;
 
 		vec2 lens_a; float rim_a; float spec_a; float mask_a;
 		vec2 lens_b; float rim_b; float spec_b; float mask_b;
 		vec2 lens_c; float rim_c; float spec_c; float mask_c;
 
-		rain_layer(flow_uv, 3.8, time_offset * 0.22, 11.3, hero_thresh, 0.13, 0.25, 1.0, 0.04,
+		float spd = clamp(speed_factor, 0.5, 2.5);
+		// Layer 1: hero sliding drops with wake micro-drop chain
+		rain_layer(flow_uv, 3.6, time_offset * (0.20 * spd), 11.3, hero_thresh, 0.14, 0.27, 1.0, 0.04,
 				lens_a, rim_a, spec_a, mask_a);
-		rain_layer(flow_uv + vec2(0.41, 0.17), 7.4, time_offset * 0.36, 47.7, med_thresh, 0.09, 0.17, 0.35, 0.31,
+		// Layer 2: mid & fine impact beads
+		rain_layer(flow_uv + vec2(0.41, 0.17), 7.6, time_offset * (0.34 * spd), 47.7, med_thresh, 0.09, 0.17, 0.25, 0.28,
 				lens_b, rim_b, spec_b, mask_b);
-		rain_layer(flow_uv + vec2(0.19, 0.63), 13.8, time_offset * 0.11, 89.1, micro_thresh, 0.06, 0.12, 0.0, -0.24,
+		// Layer 3: outer condensation micro-beads & mist
+		rain_layer(flow_uv + vec2(0.19, 0.63), 15.2, time_offset * 0.08, 89.1, mist_thresh, 0.05, 0.11, 0.0, -0.22,
 				lens_c, rim_c, spec_c, mask_c);
 
-		vec2 refract_off = lens_a * 1.25 + lens_b * 0.82 + lens_c * 0.45;
+		vec2 refract_off = lens_a * 1.35 + lens_b * 0.85 + lens_c * 0.45;
 		float drop_cov = clamp(max(mask_a, max(mask_b * 0.85, mask_c * 0.65)), 0.0, 1.0);
 		vec2 screen_uv = clamp(uv + refract_off * refract_strength * intensity,
 				vec2(0.001), vec2(0.999));
 
 		vec3 col = texture(screen_texture, screen_uv).rgb;
 		if (drop_cov > 0.05) {
-			// Soft optical blur inside clear water beads (sampled only inside droplets).
-			vec2 eps = vec2(0.0022 * intensity);
+			vec2 eps = vec2(0.0016 * intensity);
 			vec3 soft_col = (
 				col
 				+ texture(screen_texture, clamp(screen_uv + vec2(eps.x, eps.y), vec2(0.001), vec2(0.999))).rgb
 				+ texture(screen_texture, clamp(screen_uv - vec2(eps.x, eps.y), vec2(0.001), vec2(0.999))).rgb
 			) / 3.0;
-			col = mix(col, soft_col, drop_cov * 0.65);
+			col = mix(col, soft_col, drop_cov * 0.55);
 		}
+		// Subtle cool outer glass condensation ring outside center view
+		float outer_mist = smoothstep(0.32, 0.68, len) * (1.0 - drop_cov) * 0.06 * intensity;
+		col = mix(col, col * vec3(0.93, 0.96, 1.0) + vec3(0.02, 0.025, 0.03), outer_mist);
 
-		// Natural physical shading: subtle dark Fresnel edge + scene-modulated caustic/glint.
 		float rim = max(rim_a, max(rim_b * 0.85, rim_c * 0.65));
-		col *= (1.0 - clamp(rim * 0.24 * intensity, 0.0, 0.28));
+		col *= (1.0 - clamp(rim * 0.28 * intensity, 0.0, 0.34));
 
-		float spec = max(spec_a, max(spec_b * 0.75, spec_c * 0.45));
+		float spec = max(spec_a, max(spec_b * 0.78, spec_c * 0.48));
 		float scene_luma = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.18, 1.0);
-		// Caustic boosts brightness of what is behind the drop + small crisp sky pinpoint.
-		col *= (1.0 + spec * 0.24 * intensity);
-		col += vec3(0.85, 0.92, 0.98) * (spec * spec * 0.14 * scene_luma * intensity);
+		col *= (1.0 + spec * 0.28 * intensity);
+		col += vec3(0.86, 0.93, 1.0) * (spec * spec * 0.18 * scene_luma * intensity);
 
 		COLOR = vec4(col, 1.0);
 	}

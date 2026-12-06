@@ -28,6 +28,7 @@ var hud_config := {"fps": 20, "crosshair": false, "ladder": false,
 		"osd": true, "fpv_rig": true, "weather": 0, "rain_lens_fx": true,
 		"sim_thrust": true,
 		"infinite_battery": true,
+		"auto_refill_ammo": true,
 		# Simulator aids.  Kept in the same persisted dictionary so older
 		# GameSettings.cfg files keep working (missing keys use these defaults).
 		"link_limit": false, "wind_sim": false, "reb_zones": false,
@@ -306,3 +307,12 @@ func apply_realism_profile(profile: String, save := true) -> bool:
 	else:
 		emit_signal("hud_config_updated")
 	return true
+
+
+func is_auto_refill_ammo_enabled() -> bool:
+	return bool(hud_config.get("auto_refill_ammo", true))
+
+
+func set_auto_refill_ammo(enabled: bool) -> void:
+	hud_config["auto_refill_ammo"] = enabled
+	save_hud_config()

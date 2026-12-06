@@ -555,7 +555,9 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				var pos := Vector3(dry_i.x, 0.0, dry_i.y)
 				var patrol_ang := randf() * TAU
 				var axis := Vector3(cos(patrol_ang), 0.0, sin(patrol_ang))
-				var inf_var := "spetsnaz" if (Global.difficulty == Global.Difficulty.ACE and i >= 6) else ""
+				var inf_var: String = ["assault", "heavy", "sniper"][i % 3]
+				if Global.difficulty == Global.Difficulty.ACE and i >= 6:
+					inf_var = "spetsnaz"  # ACE elites map to the sniper rig
 				_add_mission_infantry(pos, axis, randf_range(8.0, 12.0), randf_range(1.05, 1.35), true, inf_var)
 
 		2:

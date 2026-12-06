@@ -641,7 +641,7 @@ func _on_quick_tutorial_pressed() -> void:
 	Global.menu_settings["selected_mode"] = Global.PlayMode.TUTORIAL
 	Global.menu_settings["selected_map"] = "promzona_plavni"
 	Global.save_menu_settings()
-	Audio.stop_menu_music(0.35)
+	Audio.prepare_for_map_load()
 	get_tree().change_scene_to_file("res://sceneries/PromzonaPlavniLevel.tscn")
 
 
@@ -656,7 +656,7 @@ func _on_quick_combat_training_pressed() -> void:
 	# first "find, hover, drop" lesson.
 	DroneCatalog.apply(1)
 	Global.save_menu_settings()
-	Audio.stop_menu_music(0.35)
+	Audio.prepare_for_map_load()
 	get_tree().change_scene_to_file("res://sceneries/PromzonaPlavniLevel.tscn")
 
 

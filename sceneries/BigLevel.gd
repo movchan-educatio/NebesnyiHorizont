@@ -40,6 +40,7 @@ const MissionDroneSwitcherScript = preload("res://scripts/util/mission_drone_swi
 const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 const RainLensOverlayScript = preload("res://scripts/util/rain_lens_overlay.gd")
 const DroneWeaponControllerScript = preload("res://combat/drone_weapon_controller.gd")
+const LivingWorldScript = preload("res://scripts/util/living_world.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -165,7 +166,6 @@ var _hud_tick := 0.0
 var _telemetry_tick := 0.0
 var _telemetry_accum := 0.0
 var _nav_tick := 0.0
-var _audio_priority_tick := 0.0
 var _osd_visible := true
 var _fpv_rig: Node3D = null
 var _reb: RebSystem = null
@@ -179,6 +179,9 @@ var _payload_enabled := false
 var _payload_ammo_left := 0
 var _heavy_bomber := false
 var _bomb_nodes: Array[Node3D] = []
+var _living_world: Node3D = null
+var _kill_streak: int = 0
+var _kill_streak_timer: float = 0.0
 var _bomb_sight: BombSight = null
 var _bomb_cooldown := 0.0
 ## Horizon-stabilised belly camera for bomber/dropper missions.  It is a level
@@ -195,6 +198,7 @@ var _bomb_release_arm: Node3D = null
 var _bomb_kind := "82mm"
 var _model_root: Node3D = null
 var _wind_player: AudioStreamPlayer = null
+var _rain_ambient_player: AudioStreamPlayer = null
 var _beeper_player: AudioStreamPlayer = null
 var _alert_player: AudioStreamPlayer = null
 var _ew_crackle_player: AudioStreamPlayer = null
@@ -253,6 +257,7 @@ var _intercept_leaks := 0
 var _intercept_missiles: Array[Dictionary] = []
 var _intercept_warning_label: Label = null
 var _combat_music: AudioStreamPlayer = null
+var _combat_music_target_db := -26.0
 var _audio_mix_tick := 0.0
 var _rig_visible := true
 var _weather := 0
@@ -262,7 +267,7 @@ enum VisionMode { NORMAL = 0, NVG = 1, FLIR_WHITE_HOT = 2, FLIR_BLACK_HOT = 3 }
 var _vision_mode: VisionMode = VisionMode.NORMAL
 var _vision_overlay: ColorRect = null
 var _vision_material: ShaderMaterial = null
-var _thunder_timer: float = 8.0
+var _thunder_timer: float = 14.0
 var _lightning_light: DirectionalLight3D = null
 var _lightning_flash_timer: float = 0.0
 var _sun_light_energy_default: float = 1.0
@@ -296,6 +301,7 @@ var _kamikaze_wave_count := 0
 var _airframe_fail_timer: Timer = null
 var _kamikaze_respawn_timer: Timer = null
 var _training_auto_restart_timer: Timer = null
+var _water_crash_timer: float = 0.0
 var _victory_timer: Timer = null
 var _weapon_reticle: Control = null
 var _weapon_hit_timer: float = 0.0
@@ -335,8 +341,6 @@ var _fiber_core_mat: StandardMaterial3D = null
 var _fiber_glow_mat: StandardMaterial3D = null
 var _fiber_anchor := Vector3.ZERO
 var _fiber_anchor_ready := false
-var _analog_bar_a: ColorRect = null
-var _analog_bar_b: ColorRect = null
 var _dvr_samples: Array = []
 var _dvr_sample_timer := 0.0
 const DVR_FPS := 5
@@ -573,6 +577,8 @@ func _ready() -> void:
 
 	_map_root = get_node_or_null("MapRoot") as Node3D
 	_triggers = get_node_or_null("Triggers") as Node3D
+	LoadingScreen.set_progress(get_tree(), 50.0,
+			"ЗАВАНТАЖЕННЯ РЕЛЬЄФУ…" if not MenuUI.is_english() else "LOADING TERRAIN…")
 	_load_map()
 	# Let the freshly instantiated map register its collision before probing it.
 	await get_tree().physics_frame
@@ -637,9 +643,6 @@ func _ready() -> void:
 				var half: Vector2 = site["half"]
 				g_center = Vector3(c.x + half.x + 32.0, _ground_y, c.y)
 				g_rad = minf(g_rad, 42.0)
-		FoliageSystemScript.spawn_dense_grass(self, g_center, g_rad, maxi(320, int(float(g_cnt) * 0.35)),
-				g_base, g_tip, frontline_map,
-				Vector3(d.global_position.x, 0.0, d.global_position.z), 9.0)
 		var fg_script = load("res://scripts/util/follow_grass.gd")
 		if fg_script != null:
 			var fg = fg_script.new()
@@ -678,15 +681,22 @@ func _ready() -> void:
 	else:
 		_build_frontline_props()
 		if Global.play_mode == Global.PlayMode.COMBAT \
-				and not OS.has_environment("QA_NO_AMBIENT") \
-				and QualityManager.get_active_level() != QualityManager.Level.LOW:
+				and not OS.has_environment("QA_NO_AMBIENT"):
 			var ambient = AmbientBattleScript.new()
 			ambient.name = "AmbientBattle"
 			ambient.map_name = frontline_map
 			ambient.drone = get_node_or_null("Drone")
-			if QualityManager.get_active_level() == QualityManager.Level.MEDIUM:
-				ambient.rate_scale = 2.0
+			var qlvl := QualityManager.get_active_level()
+			ambient.rate_scale = 2.4 if qlvl == QualityManager.Level.LOW else (1.5 if qlvl == QualityManager.Level.MEDIUM else 1.0)
 			add_child(ambient)
+	if not OS.has_environment("QA_NO_AMBIENT"):
+		_living_world = LivingWorldScript.new()
+		_living_world.name = "LivingWorld"
+		add_child(_living_world)
+		_living_world.call("setup", frontline_map, get_node_or_null("Drone") as Node3D,
+				QualityManagerScript.get_active_level(), _ground_y)
+	LoadingScreen.set_progress(get_tree(), 65.0,
+			"РОЗМІЩЕННЯ ТЕХНІКИ ТА ЦІЛЕЙ…" if not MenuUI.is_english() else "SPAWNING UNITS & TARGETS…")
 	# Valley closed scenic railway loop, moving train, and railway station
 	if frontline_map == "":
 		ValleySceneBuilderScript.build_railway_loop_and_train(self, _ground_y)
@@ -1312,17 +1322,9 @@ func _tune_map_environment() -> void:
 		env.fog_aerial_perspective = maxf(env.fog_aerial_perspective, 0.35)
 		if OS.get_name() == "iOS" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
 			env.glow_enabled = false
-		var v_fill := get_node_or_null("FillLight") as DirectionalLight3D
-		if v_fill == null:
-			v_fill = DirectionalLight3D.new()
-			v_fill.name = "FillLight"
-			add_child(v_fill)
-		var v_yaw := sun.rotation_degrees.y - 165.0 if sun != null else -140.0
-		v_fill.rotation_degrees = Vector3(-48.0, v_yaw, 0.0)
-		v_fill.light_color = Color(0.56, 0.69, 0.89)
-		v_fill.light_energy = 0.28
-		v_fill.shadow_enabled = false
-		v_fill.light_volumetric_fog_energy = 0.0
+		var old_vfill := get_node_or_null("FillLight")
+		if old_vfill != null:
+			old_vfill.queue_free()
 		QualityManager.align_sky_to_sun(env, sun)
 		return
 
@@ -1490,17 +1492,9 @@ func _tune_map_environment() -> void:
 				sun.light_color = Color(1.0, 0.85, 0.68)
 				sun.light_energy = 2.80
 				sun.light_volumetric_fog_energy = 1.0
-			var fill := get_node_or_null("FillLight") as DirectionalLight3D
-			if fill == null:
-				fill = DirectionalLight3D.new()
-				fill.name = "FillLight"
-				add_child(fill)
-			fill.rotation_degrees = Vector3(-48.0,
-					(sun.rotation_degrees.y - 165.0) if sun != null else -46.0, 0.0)
-			fill.light_color = Color(0.60, 0.70, 0.88)
-			fill.light_energy = 0.24
-			fill.shadow_enabled = false
-			fill.light_volumetric_fog_energy = 0.0
+			var old_ffill := get_node_or_null("FillLight")
+			if old_ffill != null:
+				old_ffill.queue_free()
 			QualityManager.align_sky_to_sun(env, sun)
 			return
 		"wetlands":
@@ -1525,11 +1519,12 @@ func _tune_map_environment() -> void:
 				sun.light_energy = 2.90
 				sun.light_color = Color(0.96, 0.86, 0.68)
 				sun.light_volumetric_fog_energy = 3.5
-	# Unified ACES grade + per-map Height Fog: high key-to-fill separation keeps
+	# Unified AGX grade + per-map Height Fog: high key-to-fill separation keeps
 	# armour, trenches and bunkers sharp against grass and mud at FPV altitude.
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = clampf(env.tonemap_exposure, 1.12, 1.28)
-	env.tonemap_white = 1.65
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_white = 6.0
+	env.tonemap_exposure = clampf(env.tonemap_exposure * 0.88, 0.96, 1.08)
 	env.background_energy_multiplier = bg_energy
 	env.ambient_light_color = amb_col
 	env.fog_enabled = true
@@ -1537,14 +1532,14 @@ func _tune_map_environment() -> void:
 	env.fog_height = fog_h
 	env.fog_height_density = fog_h_dens * 0.72
 	env.fog_aerial_perspective = maxf(env.fog_aerial_perspective, 0.34)
-	env.ambient_light_energy = clampf(env.ambient_light_energy, 0.86, 1.12)
-	env.ambient_light_sky_contribution = maxf(env.ambient_light_sky_contribution, 0.72)
+	env.ambient_light_energy = clampf(env.ambient_light_energy * 0.56, 0.44, 0.58)
+	env.ambient_light_sky_contribution = clampf(env.ambient_light_sky_contribution, 0.60, 0.72)
 	if OS.get_name() == "iOS" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
 		env.glow_enabled = false
 	env.adjustment_enabled = true
 	env.adjustment_contrast = contrast
 	env.adjustment_saturation = saturation
-	env.adjustment_brightness = 1.06
+	env.adjustment_brightness = 1.0
 	if sun != null:
 		sun.light_energy = clampf(sun.light_energy, 2.6, 3.35)
 		var mtn := get_node_or_null("FrontlineTerrain/MountainBackdrop") as MeshInstance3D
@@ -1553,33 +1548,17 @@ func _tune_map_environment() -> void:
 			mmat.set_shader_parameter("sun_dir", sun.basis.z.normalized())
 			mmat.set_shader_parameter("sun_scatter_color", sun.light_color)
 			mmat.set_shader_parameter("night_dim", 1.0)
-	# Cool sky-bounce fill opposing the key sun: shapes shaded walls/tumrets
-	# without flattening directional contrast.
-	var fill := get_node_or_null("FillLight") as DirectionalLight3D
-	if fill == null:
-		fill = DirectionalLight3D.new()
-		fill.name = "FillLight"
-		add_child(fill)
-	var fill_yaw := sun.rotation_degrees.y - 165.0 if sun != null else -140.0
-	fill.rotation_degrees = Vector3(-48.0, fill_yaw, 0.0)
-	fill.light_color = fill_col
-	fill.light_energy = fill_energy
-	fill.shadow_enabled = false
-	fill.light_volumetric_fog_energy = 0.0
-	# Mobile daylight grade.  The old cinematic pass crushed contrast, dropped
-	# exposure and warmed every shadow, which made the frontline maps look like
-	# dusk.  Keep the golden-hour sky but lift the whole frame so terrain, props
-	# and targets stay readable on a phone in daylight.  Pure parameter changes:
-	# no extra render passes, so the low-spec budget is untouched.
+	var old_fill := get_node_or_null("FillLight")
+	if old_fill != null:
+		old_fill.queue_free()
+	# Mobile daylight lift without flattening directional shadows.
 	if OS.get_name() == "iOS" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
-		env.adjustment_contrast = clampf(contrast - 0.03, 1.0, 1.12)
+		env.adjustment_contrast = clampf(contrast - 0.02, 1.0, 1.12)
 		env.adjustment_saturation = clampf(saturation + 0.02, 1.0, 1.18)
-		env.adjustment_brightness = 1.07
-		env.tonemap_exposure = clampf(env.tonemap_exposure + 0.06, 1.16, 1.30)
-		env.ambient_light_energy = clampf(env.ambient_light_energy + 0.07, 0.90, 1.05)
+		env.adjustment_brightness = 1.02
+		env.tonemap_exposure = clampf(env.tonemap_exposure + 0.04, 1.02, 1.12)
+		env.ambient_light_energy = clampf(env.ambient_light_energy + 0.06, 0.52, 0.64)
 		env.ambient_light_color = amb_col
-		fill.light_color = fill_col
-		fill.light_energy = fill_energy + 0.06
 	QualityManager.align_sky_to_sun(env, sun)
 
 
@@ -2917,18 +2896,63 @@ func request_respawn() -> void:
 
 
 func _respawn_and_rearm() -> void:
+	_respawn_seq += 1
+	_water_crash_timer = 0.0
 	if _training_auto_restart_timer != null and is_instance_valid(_training_auto_restart_timer):
 		_training_auto_restart_timer.stop()
+	if TouchControls != null and TouchControls.has_method("_reset_sticks"):
+		TouchControls.call("_reset_sticks")
 	var d := get_node_or_null("Drone") as Drone
 	if d == null:
 		return
 	await d._on_reset()
+	if not is_inside_tree() or not is_instance_valid(d):
+		return
+	d.freeze = false
+	d.linear_velocity = Vector3.ZERO
+	d.angular_velocity = Vector3.ZERO
+	_battery = 25.2
+	_low_battery_announced = false
+	_payload_dropped = false
+	_active_dropped_payloads = 0
+	if d.has_method("refill_payload"):
+		d.call("refill_payload", true)
+	if has_method("_reset_fpv_payload"):
+		_reset_fpv_payload()
+	if has_method("_refresh_model_visibility"):
+		_refresh_model_visibility()
+	if _weapon_controller != null and is_instance_valid(_weapon_controller):
+		if _weapon_controller.has_method("refill_ammo"):
+			_weapon_controller.call("refill_ammo", true)
+		else:
+			_weapon_controller.call("setup", d, self)
 	# Let the teleport settle before arming; arming in the same physics frame
 	# as the transform assignment can fling the body.
 	await get_tree().physics_frame
 	await get_tree().physics_frame
+	if not is_inside_tree() or not is_instance_valid(d):
+		return
 	if d.flight_controller != null and not d.flight_controller.state_armed:
-		d.flight_controller.request_arm()
+		d.flight_controller.request_arm(true)
+
+
+func _schedule_auto_respawn(delay_sec: float = 1.25, _reason: String = "") -> void:
+	if _mission_finished or _victory_scheduled or _pending_combat_complete:
+		return
+	_respawn_seq += 1
+	var seq := _respawn_seq
+	var tree := get_tree()
+	if tree == null:
+		return
+	await tree.create_timer(delay_sec, false).timeout
+	if seq != _respawn_seq or not is_inside_tree() or not is_instance_valid(self):
+		return
+	if _mission_finished or _victory_scheduled or _pending_combat_complete or tree.paused:
+		return
+	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
+		_schedule_auto_respawn(0.6, _reason)
+		return
+	_respawn_and_rearm()
 
 
 func _airframes_limited() -> bool:
@@ -3629,20 +3653,24 @@ func _hide_mobile_gameplay_hud() -> void:
 func _on_next_mission_pressed() -> void:
 	if Audio != null and Audio.has_method("stop_radio"):
 		Audio.call("stop_radio")
+	Audio.prepare_for_map_load()
 	get_tree().paused = false
 	Global.combat_mission = clampi(Global.combat_mission + 1, 1, 4)
 	Global.chain_briefing_pending = true
 	if _results != null:
 		_results.visible = false
+	_show_loading_card(Global.combat_mission)
 	get_tree().reload_current_scene()
 
 
 func _on_retry_pressed() -> void:
 	if Audio != null and Audio.has_method("stop_radio"):
 		Audio.call("stop_radio")
+	Audio.prepare_for_map_load()
 	get_tree().paused = false
 	if _results != null:
 		_results.visible = false
+	_show_loading_card(Global.combat_mission)
 	get_tree().reload_current_scene()
 
 
@@ -3656,9 +3684,7 @@ func _show_loading_card(mission_id: int) -> void:
 	if layer == null:
 		return
 	get_tree().root.add_child(layer)
-	var bar := overlay["bar"] as ProgressBar
-	if bar != null:
-		bar.value = 94.0
+	LoadingScreen.set_progress(get_tree(), 35.0)
 
 
 func _on_menu_pressed() -> void:
@@ -5098,6 +5124,8 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 	else:
 		CombatSfxScript.play_hitmarker(self, true)
 		_set_flash("%s +%d" % [_kind_name(kind), points])
+	_try_auto_refill_ammo()
+	_register_kill_streak()
 
 
 func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: float,
@@ -5192,6 +5220,8 @@ func _on_infantry_unit_destroyed(points: int, is_primary: bool, unit: Node3D = n
 			_play_radio_callout(_txt("ЦІЛЬ УРАЖЕНО — ПІХОТА", "TARGET HIT — INFANTRY"))
 	CombatSfxScript.play_hitmarker(self, true)
 	_advance_phase_after_kill(is_primary, kc_active and _mission_targets_destroyed >= _mission_targets_total)
+	_try_auto_refill_ammo()
+	_register_kill_streak()
 
 
 func _advance_phase_after_kill(is_primary: bool, defer_for_kill_cam: bool) -> void:
@@ -5248,58 +5278,70 @@ func _on_victory_timer_timeout() -> void:
 
 
 func _make_weather_particles(color: Color, direction: Vector3, speed: float,
-		size: float, extents: Vector3, amount: int) -> GPUParticles3D:
+		size: float, extents: Vector3, amount: int, is_rain: bool = false) -> GPUParticles3D:
 	var particles := GPUParticles3D.new()
 	particles.amount = amount
-	particles.lifetime = 3.0
-	particles.local_coords = true
-	particles.visibility_aabb = AABB(-extents * 2.0, extents * 4.0)
+	particles.lifetime = 0.85 if is_rain else 3.0
+	particles.local_coords = false
+	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	particles.visibility_aabb = AABB(Vector3(-400.0, -400.0, -400.0), Vector3(800.0, 800.0, 800.0))
 	var process := ParticleProcessMaterial.new()
 	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	process.emission_box_extents = extents
 	process.direction = direction
-	process.spread = 8.0
-	process.initial_velocity_min = speed * 0.8
-	process.initial_velocity_max = speed * 1.2
-	process.gravity = Vector3.ZERO
-	process.scale_min = size
-	process.scale_max = size * 1.6
+	process.spread = 4.0 if is_rain else 8.0
+	process.initial_velocity_min = speed * 0.85
+	process.initial_velocity_max = speed * 1.15
+	process.gravity = Vector3(0.0, -9.8, 0.0) if is_rain else Vector3.ZERO
+	process.scale_min = size * 0.85 if is_rain else size
+	process.scale_max = size * 1.25 if is_rain else size * 1.6
 	particles.process_material = process
 	var mesh := QuadMesh.new()
-	mesh.size = Vector2(0.06, 0.5)
+	mesh.size = Vector2(0.022, 0.85) if is_rain else Vector2(0.06, 0.5)
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.albedo_color = color
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y if is_rain else BaseMaterial3D.BILLBOARD_ENABLED
+	material.disable_receive_shadows = true
 	mesh.material = material
 	particles.draw_pass_1 = mesh
 	return particles
 
 
+func _init_level_rain_lens() -> void:
+	# BigLevel manages RainLensOverlay via _setup_weather() so it never duplicates Level's layer.
+	pass
+
+
 func _setup_weather() -> void:
 	_weather = clampi(int(GameSettings.hud_config.get("weather", 0)), 0, 4)
-	# Layer 8 sits under the vision overlay (10), HUD (12) and TouchControls (30).
+	# Layer 11 renders lens water droplets crisply above FPVOverlay (10) and under HUD (12).
 	if _rain_lens_overlay == null or not is_instance_valid(_rain_lens_overlay):
-		_rain_lens_overlay = RainLensOverlayScript.new()
-		_rain_lens_overlay.name = "RainLensOverlay"
-		add_child(_rain_lens_overlay)
+		var existing_rl := get_node_or_null("RainLensOverlay") as CanvasLayer
+		if existing_rl != null and is_instance_valid(existing_rl):
+			_rain_lens_overlay = existing_rl
+		else:
+			_rain_lens_overlay = RainLensOverlayScript.new()
+			_rain_lens_overlay.name = "RainLensOverlay"
+			add_child(_rain_lens_overlay)
+	if _rain_lens_overlay.has_method("setup"):
 		_rain_lens_overlay.setup(get_node_or_null("Drone") as Node3D)
 	if not GameSettings.hud_config_updated.is_connected(_on_weather_hud_config_updated):
 		GameSettings.hud_config_updated.connect(_on_weather_hud_config_updated)
 	var cam := get_node_or_null("Drone/FPVCamera") as Camera3D
+	var q := QualityManagerScript.get_active_level()
+	var rain_amt := 480 if q == QualityManagerScript.Level.LOW else (780 if q == QualityManagerScript.Level.MEDIUM else 1100)
+	var dust_amt := 120 if q == QualityManagerScript.Level.LOW else (220 if q == QualityManagerScript.Level.MEDIUM else 350)
+	_rain = _make_weather_particles(Color(0.80, 0.88, 0.98, 0.42),
+			Vector3(0.08, -1.0, 0.03), 24.0, 1.0, Vector3(13.0, 7.0, 13.0), rain_amt, true)
+	_dust = _make_weather_particles(Color(0.72, 0.60, 0.40, 0.35),
+			Vector3(1.0, 0.06, 0.2), 5.0, 3.0, Vector3(24.0, 10.0, 24.0), dust_amt, false)
+	add_child(_rain)
+	add_child(_dust)
 	if cam == null:
 		_sync_rain_lens_overlay()
 		return
-	var q := QualityManagerScript.get_active_level()
-	var rain_amt := 280 if q == QualityManagerScript.Level.LOW else (550 if q == QualityManagerScript.Level.MEDIUM else 900)
-	var dust_amt := 120 if q == QualityManagerScript.Level.LOW else (220 if q == QualityManagerScript.Level.MEDIUM else 350)
-	_rain = _make_weather_particles(Color(0.75, 0.82, 0.95, 0.5),
-			Vector3(0.05, -1.0, 0.0), 22.0, 1.0, Vector3(30.0, 18.0, 30.0), rain_amt)
-	_dust = _make_weather_particles(Color(0.72, 0.60, 0.40, 0.35),
-			Vector3(1.0, 0.06, 0.2), 5.0, 3.0, Vector3(34.0, 12.0, 34.0), dust_amt)
-	cam.add_child(_rain)
-	cam.add_child(_dust)
 	_lightning_light = get_node_or_null("Sun") as DirectionalLight3D
 	if _lightning_light == null:
 		_lightning_light = get_node_or_null("DirectionalLight3D") as DirectionalLight3D
@@ -5362,7 +5404,7 @@ func _apply_weather() -> void:
 				_lightning_light.light_energy = _sun_light_energy_default * 0.70
 			2:
 				_lightning_light.light_energy = _sun_light_energy_default * 0.35
-				_thunder_timer = randf_range(3.0, 7.0)
+				_thunder_timer = randf_range(14.0, 26.0)
 			3:
 				_lightning_light.light_energy = 0.05
 			4:
@@ -5519,10 +5561,14 @@ func _setup_audio() -> void:
 	add_child(_alert_player)
 	_ew_crackle_player = AudioStreamPlayer.new()
 	_ew_crackle_player.stream = CombatSfxScript.ew_crackle_stream()
-	_ew_crackle_player.volume_db = -60.0
+	_ew_crackle_player.volume_db = -80.0
 	_ew_crackle_player.bus = "Warning"
 	add_child(_ew_crackle_player)
-	_ew_crackle_player.play()
+	_rain_ambient_player = AudioStreamPlayer.new()
+	_rain_ambient_player.stream = CombatSfxScript.rain_ambient_stream()
+	_rain_ambient_player.volume_db = -80.0
+	_rain_ambient_player.bus = "Wind"
+	add_child(_rain_ambient_player)
 	if Global.play_mode == Global.PlayMode.COMBAT:
 		_combat_music = AudioStreamPlayer.new()
 		_combat_music.stream = CombatSfxScript.combat_music_stream()
@@ -5538,42 +5584,54 @@ func _setup_audio() -> void:
 ## threat, so contact feels different from a quiet transit.
 func _update_audio_mix(delta: float) -> void:
 	_audio_mix_tick -= delta
-	if _audio_mix_tick > 0.0:
-		return
-	_audio_mix_tick = 0.45
-	if _combat_music == null:
-		return
-	var target_db := -26.0
-	if Global.play_mode == Global.PlayMode.COMBAT:
-		match _mission_phase:
-			0:
-				target_db = -30.0
-			2:
-				target_db = -24.0
-			_:
-				target_db = -21.0
-	var drone := _get_perf_drone() as Node3D
-	if drone != null:
-		var nearest_sq := 1e18
-		for unit in get_tree().get_nodes_in_group("combat_target"):
-			if is_instance_valid(unit) and unit.get("is_destroyed") != true:
-				nearest_sq = minf(nearest_sq, drone.global_position.distance_squared_to(
-						(unit as Node3D).global_position))
-		if nearest_sq < 16900.0:
-			target_db += 2.5
-		if nearest_sq < 4225.0:
-			target_db += 1.5
-	_combat_music.volume_db = lerpf(_combat_music.volume_db,
-			clampf(target_db, -30.0, -16.0), 0.16)
-	if _wind_player != null and drone != null:
-		# Wind level is driven at OSD rate by _update_telemetry(), which also
-		# knows the current gust vector.  Keep a gentle fallback only.
-		if _telem_left == null:
-			var speed := 0.0
-			if drone is RigidBody3D:
-				speed = (drone as RigidBody3D).linear_velocity.length()
-			_wind_player.volume_db = lerpf(_wind_player.volume_db,
-					clampf(-46.0 + speed * 0.18, -46.0, -30.0), 0.10)
+	if _audio_mix_tick <= 0.0:
+		_audio_mix_tick = 0.45
+		if _combat_music != null:
+			var target_db := -26.0
+			if Global.play_mode == Global.PlayMode.COMBAT:
+				match _mission_phase:
+					0:
+						target_db = -30.0
+					2:
+						target_db = -24.0
+					_:
+						target_db = -21.0
+			var music_drone := _get_perf_drone() as Node3D
+			if music_drone != null:
+				var nearest_sq := 1e18
+				for unit in get_tree().get_nodes_in_group("combat_target"):
+					if is_instance_valid(unit) and unit.get("is_destroyed") != true:
+						nearest_sq = minf(nearest_sq, music_drone.global_position.distance_squared_to(
+								(unit as Node3D).global_position))
+				if nearest_sq < 16900.0:
+					target_db += 2.5
+				if nearest_sq < 4225.0:
+					target_db += 1.5
+			_combat_music_target_db = clampf(target_db, -30.0, -16.0)
+	if _combat_music != null:
+		var music_blend := 1.0 - exp(-maxf(delta, 0.001) / 0.12)
+		_combat_music.volume_db = lerpf(_combat_music.volume_db,
+				_combat_music_target_db, music_blend)
+
+	if _wind_player != null:
+		var wind_drone := _get_perf_drone() as Node3D
+		if wind_drone != null:
+			var drone_velocity := Vector3.ZERO
+			if wind_drone is RigidBody3D:
+				drone_velocity = (wind_drone as RigidBody3D).linear_velocity
+			var airspeed_vec := drone_velocity - _current_wind_vector
+			var airspeed := airspeed_vec.length()
+			var wind_gust := _current_wind_vector.length()
+			var wind_enabled := bool(GameSettings.hud_config.get("wind_sim", false))
+			var db_floor := -46.0 if wind_enabled else -50.0
+			var target_wind_db := lerpf(db_floor, -6.0,
+					clampf((airspeed + wind_gust * 1.6) / 36.0, 0.0, 1.0))
+			var target_wind_pitch := clampf(
+					0.80 + (airspeed / 55.0) * 0.45 + wind_gust * 0.006, 0.72, 1.60)
+			var wind_blend := 1.0 - exp(-maxf(delta, 0.001) / 0.12)
+			_wind_player.volume_db = lerpf(_wind_player.volume_db, target_wind_db, wind_blend)
+			_wind_player.pitch_scale = lerpf(_wind_player.pitch_scale,
+					target_wind_pitch, wind_blend)
 
 
 func _update_audio_priority(delta: float) -> void:
@@ -5602,7 +5660,7 @@ func _update_audio_priority(delta: float) -> void:
 	if _audio_duck_timer > 0.0:
 		# Radio has the highest priority: engines, wind and gunfire step back.
 		targets = {"Engine": -8.0, "Wind": -7.0, "Combat": -5.0, "Music": -15.0}
-	var blend := clampf(delta * 2.6, 0.0, 1.0)
+	var blend := 1.0 - exp(-maxf(delta, 0.001) / 0.12)
 	for bus_name in targets.keys():
 		var bname := String(bus_name)
 		var idx := AudioServer.get_bus_index(bname)
@@ -5625,11 +5683,53 @@ func _update_audio_priority(delta: float) -> void:
 		var ew := 0.0
 		if _reb != null and _reb.limits_enabled and _reb.reb_zones_enabled:
 			ew = clampf(_reb.in_ew, 0.0, 1.0)
-		var crackle_target := -60.0 + ew * 42.0
-		if _audio_duck_timer > 0.0:
-			crackle_target -= 14.0
-		_ew_crackle_player.volume_db = lerpf(_ew_crackle_player.volume_db,
-				crackle_target, clampf(delta * 5.0, 0.0, 1.0))
+		if _reb != null and _reb.limits_enabled and _reb.link_quality < 0.72:
+			ew += maxf(0.0, (0.72 - _reb.link_quality) / 0.72) * 0.6
+		ew = clampf(ew, 0.0, 1.0)
+		var crackle_blend := 1.0 - exp(-maxf(delta, 0.001) / 0.10)
+		if ew > 0.05:
+			if not _ew_crackle_player.playing:
+				_ew_crackle_player.volume_db = -64.0
+				_ew_crackle_player.play()
+			var duck_offset := 12.0 if _audio_duck_timer > 0.0 else 0.0
+			var crackle_target := clampf(-52.0 + ew * 36.0 - duck_offset, -64.0, -14.0)
+			_ew_crackle_player.volume_db = lerpf(_ew_crackle_player.volume_db,
+					crackle_target, crackle_blend)
+		else:
+			_ew_crackle_player.volume_db = lerpf(_ew_crackle_player.volume_db,
+					-70.0, crackle_blend)
+			if _ew_crackle_player.volume_db <= -64.0 and _ew_crackle_player.playing:
+				_ew_crackle_player.stop()
+
+
+func _update_rain_audio(delta: float) -> void:
+	if _rain_ambient_player == null:
+		return
+	var intensity := 0.0
+	if _weather == 1:
+		intensity = 0.65
+	elif _weather == 2:
+		intensity = 1.0
+	elif _rain != null and _rain.emitting:
+		intensity = 0.65
+	var loading_muted := Audio.is_loading_muted() if Audio != null and Audio.has_method("is_loading_muted") else false
+	var target_db := -70.0
+	if intensity > 0.0 and not loading_muted:
+		target_db = lerpf(-26.0, -10.0, intensity)
+	var rain_blend := 1.0 - exp(-maxf(delta, 0.001) / 0.18)
+	if target_db > -69.0:
+		if not _rain_ambient_player.playing:
+			_rain_ambient_player.play()
+	else:
+		_rain_ambient_player.volume_db = lerpf(_rain_ambient_player.volume_db,
+				target_db, rain_blend)
+		if _rain_ambient_player.volume_db <= -69.5:
+			_rain_ambient_player.volume_db = -70.0
+			if _rain_ambient_player.playing:
+				_rain_ambient_player.stop()
+		return
+	_rain_ambient_player.volume_db = lerpf(_rain_ambient_player.volume_db,
+			target_db, rain_blend)
 
 
 func _on_audio_resumed() -> void:
@@ -5812,10 +5912,14 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 	if not is_primary:
 		_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ ЗБИТО +%d" % points,
 				"ENEMY INTERCEPTOR DOWN +%d" % points))
+		_try_auto_refill_ammo()
+		_register_kill_streak()
 		return
 	_mission_targets_destroyed += 1
 	_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ ЗБИТО", "ENEMY INTERCEPTOR DOWN") + " %d/%d" % [
 			_mission_targets_destroyed, _mission_targets_total])
+	_try_auto_refill_ammo()
+	_register_kill_streak()
 	var want_kc := valid_unit and (not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total)
 	if want_kc:
 		call_deferred("_maybe_trigger_kill_cam", strike_pos, true)
@@ -5991,6 +6095,8 @@ func _on_aa_gun_destroyed(points: int, gun: Node3D = null) -> void:
 			call_deferred("_maybe_trigger_kill_cam", impact_pos, true)
 	CombatSfxScript.play_hitmarker(self, true)
 	_set_flash("%s +%d" % [_txt("Зенітка", "AA Gun"), points])
+	_try_auto_refill_ammo()
+	_register_kill_streak()
 
 
 func _on_vehicle_mobility_kill(_vehicle: Node3D) -> void:
@@ -7310,7 +7416,9 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				var axis := Vector3(cos(patrol_angle), 0.0, sin(patrol_angle))
 				var p_dist := randf_range(8.0, 13.0)
 				var p_spd := randf_range(1.05, 1.35)
-				var inf_var := "spetsnaz" if (Global.difficulty == Global.Difficulty.ACE and i >= 6) else ""
+				var inf_var: String = ["assault", "heavy", "sniper"][i % 3]
+				if Global.difficulty == Global.Difficulty.ACE and i >= 6:
+					inf_var = "spetsnaz"  # ACE elites map to the sniper rig
 				_add_mission_infantry(pos, axis, p_dist, p_spd, true, inf_var)
 
 		2:
@@ -7606,7 +7714,12 @@ func _spawn_reinforcement_wave() -> void:
 	var dist := randf_range(45.0, 85.0)
 	var pos := center + Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
 	var axis := Vector3(cos(angle + 1.2), 0.0, sin(angle + 1.2))
-	_add_mission_infantry(pos, axis, 12.0, 1.8, false)
+	var classes := ["assault", "heavy", "sniper", "spetsnaz"]
+	var v1: String = classes[_reinforcement_wave % classes.size()]
+	var v2: String = classes[(_reinforcement_wave + 1) % classes.size()]
+	_add_mission_infantry(pos, axis, 12.0, 1.8, false, v1)
+	_add_mission_infantry(pos + Vector3(6.0, 0.0, -5.0), axis, 12.0, 1.9, false, v2)
+	ExplosionScript.smoke_column(self, Vector3(pos.x, _find_ground_y(pos.x, pos.z) + 0.5, pos.z), 12.0)
 	_set_flash("ПІДКРІПЛЕННЯ ПРОТИВНИКА · ПІХОТА" if not MenuUI.is_english()
 			else "ENEMY REINFORCEMENTS · INFANTRY")
 
@@ -7963,6 +8076,62 @@ func _on_building_destroyed(points: int) -> void:
 			combat.call("add_bonus_score", points, _txt("БУДІВЛЮ ЗРУЙНОВАНО", "STRUCTURE DESTROYED"))
 	else:
 		_set_flash("%s  +%d" % [_txt("Будівлю зруйновано", "Structure destroyed"), points])
+	_try_auto_refill_ammo()
+	_register_kill_streak()
+
+
+func _try_auto_refill_ammo() -> void:
+	if GameSettings == null or not GameSettings.is_auto_refill_ammo_enabled():
+		return
+	var d := get_node_or_null("Drone")
+	var played_sfx := false
+	if _weapon_controller != null and is_instance_valid(_weapon_controller) \
+			and _weapon_controller.has_method("refill_ammo"):
+		if bool(_weapon_controller.call("refill_ammo", false)):
+			played_sfx = true
+	var p := DroneCatalog.preset(Global.drone_preset)
+	var preset_ammo := int(p.get("payload", 0))
+	if bool(p.get("combat", false)) or preset_ammo > 0:
+		_payload_dropped = false
+		_payload_ammo_left = maxi(preset_ammo, 1)
+		if _heavy_bomber and _fpv_payload != null and is_instance_valid(_fpv_payload):
+			_bomb_nodes.clear()
+			for child in _fpv_payload.get_children():
+				if child is Node3D and String(child.name).begins_with("Bomb_"):
+					(child as Node3D).visible = true
+					_bomb_nodes.append(child as Node3D)
+			_payload_ammo_left = _bomb_nodes.size()
+		elif _fpv_payload != null and is_instance_valid(_fpv_payload) and not _has_mounted_weapon():
+			_fpv_payload.transform = _payload_rest
+			_fpv_payload.visible = _payload_enabled
+			_set_warhead_meshes_visible(_payload_enabled)
+		var cs := get_node_or_null("CombatSystem")
+		if cs != null:
+			cs.set("ammo", _payload_ammo_left)
+			if cs.has_method("_update_hud"):
+				cs.call("_update_hud")
+		if d != null and d.has_method("refill_payload"):
+			d.call("refill_payload", true)
+		if TouchControls != null and TouchControls.has_method("_sync_payload_buttons"):
+			TouchControls.call("_sync_payload_buttons")
+		if not played_sfx:
+			CombatSfxScript.play_ammo_refill(d if d != null else self)
+			played_sfx = true
+	if played_sfx:
+		_set_flash(_txt("БОЄЗАПАС ПОПОВНЕНО", "AMMO REFILLED"))
+		_update_hud()
+
+
+func _register_kill_streak() -> void:
+	_kill_streak += 1
+	_kill_streak_timer = 12.0
+	if _kill_streak >= 2:
+		var bonus := 50 * _kill_streak
+		_score += bonus
+		var cs := get_node_or_null("CombatSystem")
+		if cs != null and cs.get("score") != null:
+			cs.set("score", int(cs.get("score")) + bonus)
+		_set_flash(_txt("★ СЕРІЯ ×%d! +%d", "★ STREAK ×%d! +%d") % [_kill_streak, bonus])
 
 
 # ------------------------------------------------------------------ HUD
@@ -8708,19 +8877,6 @@ func _update_telemetry(delta: float) -> void:
 		q_short = _txt("ВИС", "HIGH")
 	elif q_lvl == 3:
 		q_short = "UFDS"
-	if _wind_player != null:
-		var airspeed_vec: Vector3 = drone.linear_velocity - _current_wind_vector
-		var airspeed: float = airspeed_vec.length()
-		var wind_gust: float = _current_wind_vector.length()
-		# Combat wind is deliberately louder than the calm-weather bed.
-		var wind_enabled := bool(GameSettings.hud_config.get("wind_sim", false))
-		var db_floor := -46.0 if wind_enabled else -50.0
-		var target_wind_db: float = lerpf(db_floor, -6.0,
-				clampf((airspeed + wind_gust * 1.6) / 36.0, 0.0, 1.0))
-		_wind_player.volume_db = lerpf(_wind_player.volume_db, target_wind_db, delta * 8.0)
-		_wind_player.pitch_scale = clampf(
-				0.80 + (airspeed / 55.0) * 0.45 + wind_gust * 0.006, 0.72, 1.60)
-
 	# Low-voltage beeper: classic double beep, faster when the pack is critical.
 	if low_voltage and _beeper_player != null:
 		_beeper_timer -= delta
@@ -8989,16 +9145,15 @@ func _setup_fpv_camera_for_preset() -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	_base_fpv_fov = 110.0
 	cam.fov = _base_fpv_fov
-	cam.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.012, 0.05)
-	cam.far = minf(4000.0, 2800.0)
+	cam.near = clampf(float(p.get("fpv_cam_near", 0.05)), 0.05, 0.1)
+	cam.far = 2500.0
 	cam.position = p.get("fpv_cam_pos", Vector3(0.0, 0.004, -0.053))
 	# Anti-clip reads this as the camera's home offset; keep it authoritative
 	# even when the lens is currently pulled back from nearby geometry.
 	cam.set_meta("desired_local_pos", cam.position)
 	cam.set_meta("base_pos", cam.position)
-	# Respect each preset's camera tilt with a gentle +3 deg sightline lift
-	# without ever pointing an FPV lens upward into the sky.
-	var pitch := clampf(float(p.get("fpv_cam_pitch", -10.0)) + 3.0, -18.0, -3.0)
+	# UFDS positive camera uptilt (+12..+22 deg above horizon; clamped [0, 50]).
+	var pitch := clampf(float(p.get("fpv_cam_pitch", 16.0)), 0.0, 50.0)
 	cam.rotation_degrees = Vector3(pitch, 0.0, 0.0)
 	cam.set_meta("base_rot", cam.rotation_degrees)
 
@@ -9199,48 +9354,20 @@ func _update_fpv_camera_fx(delta: float) -> void:
 			# viewport readback stalled the render thread; replay now flies
 			# the recorded camera path, and F2 is the sole still-image path.
 			_capture_dvr_frame()
-	# Low-altitude radio horizon multipath scanlines (when flying standard radio below 2.6 m)
-	if _hud != null and _analog_bar_a == null:
-		_analog_bar_a = ColorRect.new()
-		_analog_bar_a.name = "AnalogMultipathBarA"
-		_analog_bar_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_analog_bar_a.color = Color(0.85, 0.92, 0.88, 0.0)
-		_analog_bar_a.visible = false
-		_hud.add_child(_analog_bar_a)
-		_analog_bar_b = ColorRect.new()
-		_analog_bar_b.name = "AnalogMultipathBarB"
-		_analog_bar_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_analog_bar_b.color = Color(0.12, 0.16, 0.14, 0.0)
-		_analog_bar_b.visible = false
-		_hud.add_child(_analog_bar_b)
-	if _analog_bar_a != null and _analog_bar_b != null:
-		var alt := drone.global_position.y - _ground_y
-		var show_multipath := armed and (not fiber_mode) \
-				and Global.play_mode == Global.PlayMode.COMBAT \
-				and alt < 2.6 and speed > 3.2 and not _dvr_replaying
-		if show_multipath:
-			var vs := get_viewport().get_visible_rect().size
-			var intensity := clampf((2.6 - alt) / 2.6, 0.0, 1.0)
-			var t_sec := float(Time.get_ticks_msec()) * 0.001
-			var y1 := fposmod(t_sec * 340.0, maxf(vs.y, 100.0))
-			var y2 := fposmod(t_sec * 520.0 + vs.y * 0.42, maxf(vs.y, 100.0))
-			_analog_bar_a.position = Vector2(0.0, y1)
-			_analog_bar_a.size = Vector2(vs.x, 10.0 + intensity * 16.0)
-			_analog_bar_a.color.a = 0.16 * intensity
-			_analog_bar_a.visible = true
-			_analog_bar_b.position = Vector2(0.0, y2)
-			_analog_bar_b.size = Vector2(vs.x, 6.0 + intensity * 12.0)
-			_analog_bar_b.color.a = 0.22 * intensity
-			_analog_bar_b.visible = true
-		else:
-			_analog_bar_a.visible = false
-			_analog_bar_b.visible = false
 	if not cam.current:
 		return
+	if cam.has_method("step_shake"):
+		cam.call("step_shake", delta)
 	var target_fov := _base_fpv_fov
-	if armed and speed > 12.0:
-		target_fov += clampf((speed - 12.0) / 36.0 * 6.0, 0.0, 6.0)
+	if armed and speed > 10.0:
+		target_fov += clampf((speed - 10.0) / 34.0 * 8.0, 0.0, 8.0)
 	cam.fov = lerpf(cam.fov, target_fov, clampf(delta * 6.5, 0.0, 1.0))
+
+
+func add_camera_trauma(amount: float) -> void:
+	var cam := get_node_or_null("Drone/FPVCamera")
+	if cam != null and cam.has_method("add_trauma"):
+		cam.call("add_trauma", amount)
 
 
 func _setup_multi_cameras() -> void:
@@ -9392,6 +9519,9 @@ func _dismiss_global_loading_overlay() -> void:
 		return
 	var overlay := tree.root.get_node_or_null("GlobalLoadingOverlay")
 	if overlay == null:
+		# Direct scene launches have no loading card, but Audio may still be
+		# muted by a previous prepare_for_map_load(); never leave it that way.
+		Audio.finish_map_load(0.0)
 		# QA: a directly launched scene has no menu loading card, but the
 		# prewarm can still be exercised and timed.
 		if OS.has_environment("DRONE_PREWARM_TEST"):
@@ -9410,6 +9540,8 @@ func _dismiss_global_loading_overlay() -> void:
 		await _prewarm_scene_rendering()
 		if not is_inside_tree() or not is_instance_valid(self):
 			return
+	LoadingScreen.set_progress(tree, 100.0,
+			"ГОТОВО ДО ВИЛЬОТУ" if not MenuUI.is_english() else "READY FOR TAKEOFF")
 	await tree.process_frame
 	if not is_inside_tree() or not is_instance_valid(self):
 		return
@@ -9418,6 +9550,7 @@ func _dismiss_global_loading_overlay() -> void:
 		return
 	if is_instance_valid(overlay):
 		overlay.queue_free()
+	Audio.finish_map_load(0.35)
 
 
 ## One full yaw sweep from the spawn (plus a look down at the apron) with the
@@ -9428,6 +9561,8 @@ func _prewarm_scene_rendering() -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
+	var warm_text := "КОМПІЛЯЦІЯ ШЕЙДЕРІВ…" if not MenuUI.is_english() else "WARMING SHADERS…"
+	LoadingScreen.set_progress(tree, 68.0, warm_text)
 	var drone := get_node_or_null("Drone") as Drone
 	if drone == null or not is_instance_valid(drone):
 		return
@@ -9452,7 +9587,9 @@ func _prewarm_scene_rendering() -> void:
 			blast_at.y = _terrain_height_at(blast_at.x, blast_at.z) + 0.4
 		else:
 			blast_at.y = _ground_y + 0.4
-		var warm_explosion = fx_script.spawn(self, blast_at, 3.0, 0.0)
+		# is_silent = true: this is a shader warm-up behind the loading card,
+		# never an audible battle event for the player.
+		var warm_explosion = fx_script.spawn(self, blast_at, 3.0, 0.0, true)
 		fx_script.smoke_column(self, blast_at + Vector3.UP * 2.0, 1.0)
 		fx_script.prewarm(self)
 		DestructionFx.prewarm(self, blast_at)
@@ -9499,6 +9636,7 @@ func _prewarm_scene_rendering() -> void:
 		var yaw := TAU * float(i) / 10.0
 		cam.global_position = eye
 		cam.look_at(eye + Vector3(sin(yaw), -0.10, cos(yaw)) * 400.0, Vector3.UP)
+		LoadingScreen.set_progress(tree, 68.0 + float(i + 1) * 0.8, warm_text)
 		var t0 := Time.get_ticks_usec()
 		await tree.process_frame
 		if not is_inside_tree() or not is_instance_valid(self) \
@@ -9524,6 +9662,7 @@ func _prewarm_scene_rendering() -> void:
 		cam.global_position = eye_high
 		cam.look_at(eye_high + Vector3(sin(yaw) * 400.0, -25.0,
 				cos(yaw) * 400.0), Vector3.UP)
+		LoadingScreen.set_progress(tree, 76.0 + float(i + 1) * 0.75, warm_text)
 		var t2 := Time.get_ticks_usec()
 		await tree.process_frame
 		if not is_inside_tree() or not is_instance_valid(self) \
@@ -9559,10 +9698,13 @@ func _prewarm_scene_rendering() -> void:
 			var h2: Vector2 = site["half"]
 			points.append(Vector2(c2.x + h2.x + 66.0, c2.y - 30.0))
 			points.append(Vector2(c2.x + h2.x + 44.0, c2.y - h2.y - 10.0))
-		for p in points:
+		for pi in points.size():
+			var p: Vector2 = points[pi]
 			var gy: float = _terrain_height_at(p.x, p.y)
 			cam.global_position = Vector3(p.x + 38.0, gy + 42.0, p.y + 38.0)
 			cam.look_at(Vector3(p.x, gy + 8.0, p.y), Vector3.UP)
+			LoadingScreen.set_progress(tree,
+					82.0 + 6.0 * float(pi + 1) / maxf(1.0, float(points.size())), warm_text)
 			var t3 := Time.get_ticks_usec()
 			await tree.process_frame
 			if not is_inside_tree() or not is_instance_valid(self) \
@@ -9582,6 +9724,7 @@ func _prewarm_scene_rendering() -> void:
 			var cy: float = _terrain_height_at(corridor_x, cz)
 			cam.global_position = Vector3(corridor_x, cy + 30.0, cz)
 			cam.look_at(Vector3(corridor_x, cy + 18.0, clampf(cz - 80.0, -175.0, 175.0)), Vector3.UP)
+			LoadingScreen.set_progress(tree, 88.0 + float(i + 1) * 5.0 / 12.0, warm_text)
 			var t4 := Time.get_ticks_usec()
 			await tree.process_frame
 			if not is_inside_tree() or not is_instance_valid(self) \
@@ -9596,6 +9739,7 @@ func _prewarm_scene_rendering() -> void:
 				var cy2: float = _terrain_height_at(mid_x, cz2)
 				cam.global_position = Vector3(mid_x, cy2 + 30.0, cz2)
 				cam.look_at(Vector3(mid_x, cy2 + 16.0, clampf(cz2 - 80.0, -175.0, 175.0)), Vector3.UP)
+				LoadingScreen.set_progress(tree, 93.0 + float(i + 1) * 3.0 / 14.0, warm_text)
 				var t6 := Time.get_ticks_usec()
 				await tree.process_frame
 				if not is_inside_tree() or not is_instance_valid(self) \
@@ -9613,10 +9757,13 @@ func _prewarm_scene_rendering() -> void:
 			Vector2(10.0, base_z - 34.0), Vector2(0.0, base_z),
 			Vector2(28.0, base_z + 18.0), Vector2(-7.0, base_z - 5.0),
 		]
-		for p in valley_points:
+		for pi in valley_points.size():
+			var p: Vector2 = valley_points[pi]
 			var gy := _ground_y
 			cam.global_position = Vector3(p.x + 38.0, gy + 48.0, p.y + 38.0)
 			cam.look_at(Vector3(p.x, gy + 10.0, p.y), Vector3.UP)
+			LoadingScreen.set_progress(tree,
+					82.0 + 11.0 * float(pi + 1) / maxf(1.0, float(valley_points.size())), warm_text)
 			var t5 := Time.get_ticks_usec()
 			await tree.process_frame
 			if not is_inside_tree() or not is_instance_valid(self) \
@@ -9631,8 +9778,10 @@ func _prewarm_scene_rendering() -> void:
 	if not is_inside_tree() or not is_instance_valid(self) \
 			or not is_instance_valid(cam):
 		return
+	LoadingScreen.set_progress(tree, 96.0, warm_text)
 	if not await _prewarm_map_landmarks(cam, tree):
 		return
+	LoadingScreen.set_progress(tree, 97.0, warm_text)
 	print("[PREWARM] yaw_sweep worst_frame_ms=%.1f" % worst_ms)
 	if prev != null and is_instance_valid(prev):
 		prev.current = true
@@ -9716,6 +9865,7 @@ func _prewarm_landmark_points(map_id: String) -> Array[Vector3]:
 func _prewarm_map_landmarks(cam: Camera3D, tree: SceneTree) -> bool:
 	var map_id := _prewarm_map_id()
 	var points := _prewarm_landmark_points(map_id)
+	var warm_text := "КОМПІЛЯЦІЯ ШЕЙДЕРІВ…" if not MenuUI.is_english() else "WARMING SHADERS…"
 	var height := 60.0
 	match map_id:
 		"oilrig":
@@ -9726,9 +9876,12 @@ func _prewarm_map_landmarks(cam: Camera3D, tree: SceneTree) -> bool:
 			height = 62.0
 		"lis_forest_freestyle":
 			height = 70.0
-	for p in points:
+	for pi in points.size():
+		var p: Vector3 = points[pi]
 		cam.global_position = p + Vector3(46.0, height, 46.0)
 		cam.look_at(p, Vector3.UP)
+		LoadingScreen.set_progress(tree,
+				96.0 + float(pi + 1) / maxf(1.0, float(points.size())), warm_text)
 		for _f in range(2):
 			await tree.process_frame
 			if not is_inside_tree() or not is_instance_valid(self) \
@@ -11428,13 +11581,16 @@ func _process(delta: float) -> void:
 				if _elrs_status_timer <= 0.0:
 					_elrs_status_label.visible = false
 	_update_audio_mix(delta)
-	# Audio-bus trimming and the nav marker only need human-perceptible update
-	# rates.  Running them at 120 Hz changed four AudioServer buses and shaped
-	# a Label every frame, which is pure heat on the UHD target.
-	_audio_priority_tick -= delta
-	if _audio_priority_tick <= 0.0:
-		_audio_priority_tick = 0.1
-		_update_audio_priority(0.1)
+	_update_audio_priority(delta)
+	_update_rain_audio(delta)
+	var weather_drone := _get_perf_drone()
+	if weather_drone != null:
+		if _rain != null and _rain.visible:
+			_rain.global_position = weather_drone.global_position + Vector3(0.0, 3.5, 0.0)
+			_rain.global_rotation = Vector3.ZERO
+		if _dust != null and _dust.visible:
+			_dust.global_position = weather_drone.global_position
+			_dust.global_rotation = Vector3.ZERO
 	_update_threats(delta)
 	if Global.play_mode == Global.PlayMode.TRAINING:
 		_update_training_ring_highlight(delta)
@@ -11448,6 +11604,10 @@ func _process(delta: float) -> void:
 	# intentionally hide it only while paused or with _osd_visible=false.
 	if _hud != null and _osd_visible and not get_tree().paused and not _hud.visible:
 		_hud.visible = true
+	if _kill_streak > 0:
+		_kill_streak_timer -= delta
+		if _kill_streak_timer <= 0.0:
+			_kill_streak = 0
 	if _flight_school != null and is_instance_valid(_flight_school):
 		_flight_school.update_flight_school(delta)
 
@@ -11455,7 +11615,7 @@ func _process(delta: float) -> void:
 	if _weather == 2:
 		_thunder_timer -= delta
 		if _thunder_timer <= 0.0:
-			_thunder_timer = randf_range(8.0, 18.0)
+			_thunder_timer = randf_range(14.0, 26.0)
 			_lightning_flash_timer = randf_range(0.10, 0.25)
 			var d_node := get_node_or_null("Drone") as Node3D
 			var thunder_pos := d_node.global_position if d_node != null else Vector3.ZERO
@@ -11621,7 +11781,7 @@ func _physics_process(delta: float) -> void:
 ## frame.  `height_at()` is the exact same height field the mesh and the
 ## collision chunks are generated from, so the guard can restore the drone to
 ## the surface without ever guessing.
-func _enforce_ground_clearance(_delta: float) -> void:
+func _enforce_ground_clearance(delta: float) -> void:
 	if frontline_map.is_empty():
 		return
 	var drone_body := get_node_or_null("Drone") as Drone
@@ -11629,13 +11789,13 @@ func _enforce_ground_clearance(_delta: float) -> void:
 		return
 	var p := drone_body.global_position
 	if frontline_map == "oilrig":
-		if p.y <= 0.25:
-			request_respawn()
+		if not drone_body.freeze and p.y <= 0.25:
+			_trigger_water_crash(drone_body)
 		return
 	if frontline_map == "lis_forest_freestyle":
 		if not drone_body.freeze and p.y <= FrontlineTerrainScript.FOREST_WATER_Y + 0.15 \
 				and FrontlineTerrainScript.forest_is_water(p.x, p.z, p.y):
-			request_respawn()
+			_trigger_water_crash(drone_body)
 			return
 		if p.y < -13.5:
 			drone_body.global_position = Vector3(p.x, -13.0, p.z)
@@ -11655,12 +11815,27 @@ func _enforce_ground_clearance(_delta: float) -> void:
 	# The lake/river bed is below the water mesh: the surface is the real floor,
 	# so a drone can never sink under the water.
 	var wl := FrontlineTerrainScript.water_level(frontline_map)
+	if wl > -100.0 and not drone_body.freeze and _spawn_is_wet(p.x, p.z, gy) and p.y <= wl + 0.42:
+		_water_crash_timer += delta
+		if _water_crash_timer >= 0.20:
+			_water_crash_timer = 0.0
+			_trigger_water_crash(drone_body)
+	else:
+		_water_crash_timer = 0.0
 	gy = maxf(gy, wl + 0.35)
 	if p.y >= gy + 0.08:
 		return
 	drone_body.global_position = Vector3(p.x, gy + 0.22, p.z)
 	if drone_body.linear_velocity.y < 0.0:
 		drone_body.linear_velocity.y = 0.0
+
+
+func _trigger_water_crash(drone_body: Drone) -> void:
+	if drone_body == null or not is_instance_valid(drone_body):
+		return
+	if bool(drone_body.get("_crash_emitted")):
+		return
+	drone_body.call("_trigger_crash", "WATER_IMPACT")
 
 
 func _diag_text() -> String:
@@ -11901,7 +12076,7 @@ func _input(event: InputEvent) -> void:
 			_apply_fpv_rig()
 			_set_flash(_txt("FPV-ОБВІС: УВІМК" if _rig_visible else "FPV-ОБВІС: ВИМК",
 					"FPV RIG: ON" if _rig_visible else "FPV RIG: OFF"))
-		elif event.keycode == KEY_B:
+		elif event.keycode == KEY_N:
 			open_drone_switcher()
 			get_viewport().set_input_as_handled()
 	if event.is_action_pressed("toggle_osd"):
@@ -12345,15 +12520,21 @@ func _on_drone_crashed(reason: String) -> void:
 	var msg := _txt("« АВАРІЯ! ЗНИЩЕНО: %s » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
 			"« CRASH: %s » [PRESS R TO RESPAWN]") % reason
 	match reason:
+		"WATER_IMPACT":
+			msg = _txt("« КРАШ: ПАДІННЯ У ВОДУ » [АВТОРЕСПАВН...]",
+					"« CRASH: WATER IMPACT » [AUTO-RESPAWN...]")
+		"BATTERY_EMPTY":
+			msg = _txt("« КРАШ: РОЗРЯДЖЕНА БАТАРЕЯ » [АВТОРЕСПАВН...]",
+					"« CRASH: BATTERY DEPLETED » [AUTO-RESPAWN...]")
 		"HARD_IMPACT":
-			msg = _txt("« КРАШ: СИЛЬНИЙ УДАР ОБ ПЕРЕШКОДУ » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
-					"« CRASH: HARD OBSTACLE IMPACT » [PRESS R TO RESPAWN]")
+			msg = _txt("« КРАШ: СИЛЬНИЙ УДАР ОБ ПЕРЕШКОДУ » [АВТОРЕСПАВН...]",
+					"« CRASH: HARD OBSTACLE IMPACT » [AUTO-RESPAWN...]")
 		"INVERTED_ON_GROUND":
-			msg = _txt("« КРАШ: ДРОН ПЕРЕВЕРНУТИЙ НА ЗЕМЛІ » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
-					"« CRASH: INVERTED ON GROUND » [PRESS R TO RESPAWN]")
+			msg = _txt("« КРАШ: ДРОН ПЕРЕВЕРНУТИЙ НА ЗЕМЛІ » [АВТОРЕСПАВН...]",
+					"« CRASH: INVERTED ON GROUND » [AUTO-RESPAWN...]")
 		_:
-			msg = _txt("« КРАШ: %s » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
-					"« CRASH: %s » [PRESS R TO RESPAWN]") % reason
+			msg = _txt("« КРАШ: %s » [АВТОРЕСПАВН...]",
+					"« CRASH: %s » [AUTO-RESPAWN...]") % reason
 	var crash_drone := get_node_or_null("Drone") as Node3D
 	if crash_drone != null:
 		CombatSfxScript.play_drone_impact(self, crash_drone.global_position, 0.0)
@@ -12363,17 +12544,10 @@ func _on_drone_crashed(reason: String) -> void:
 	var has_next := consume_sortie_airframe(reason)
 	if not has_next:
 		msg = _txt("« ОСТАННІЙ БОРТ ВТРАЧЕНО (0/%d) »", "« FINAL AIRFRAME LOST (0/%d) »") % _sortie_airframes_total
-	elif _airframes_limited():
-		msg += " [%s %d/%d]" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]
-	elif Global.play_mode == Global.PlayMode.TRAINING and not _mission_finished:
-		msg = _txt("« КРАШ — АВТОРЕСТАРТ... »", "« CRASH — AUTO-RESTARTING... »")
-		if _training_auto_restart_timer == null or not is_instance_valid(_training_auto_restart_timer):
-			_training_auto_restart_timer = Timer.new()
-			_training_auto_restart_timer.name = "TrainingAutoRestartTimer"
-			_training_auto_restart_timer.one_shot = true
-			_training_auto_restart_timer.timeout.connect(_on_training_auto_restart)
-			add_child(_training_auto_restart_timer)
-		_training_auto_restart_timer.start(1.25)
+	elif not _mission_finished:
+		if _airframes_limited():
+			msg += " [%s %d/%d]" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]
+		_schedule_auto_respawn(1.25, reason)
 	_set_flash(msg)
 
 

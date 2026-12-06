@@ -191,10 +191,10 @@ static func enhance_camera(cam: Camera3D) -> void:
 		return
 	# FOV in 100° – 115° range: 110.0° provides authentic wide peripheral speed sense
 	cam.fov = 110.0
-	cam.near = 0.002
-	cam.far = 4000.0
-	# Camera physically tilted up 30° unless overridden by a specific drone model mount
-	cam.rotation_degrees.x = 30.0
+	cam.near = 0.05
+	cam.far = 2500.0
+	# Positive FPV uptilt (+18 deg) unless overridden by a specific drone preset
+	cam.rotation_degrees.x = 18.0
 	# Fixed filmic exposure: the reference look depends on deep, readable
 	# shadows and a bright sky, which auto-exposure flattens away.  The ACES
 	# tonemap in the Environment provides the highlight roll-off instead.

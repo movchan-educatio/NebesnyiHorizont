@@ -9,6 +9,62 @@ const BOOM_HEAVY_PATH := "res://Assets/Audio/SFX/Combat/explosion_heavy.wav"
 const TARGET_HIT_PATH := "res://Assets/Audio/SFX/Combat/target_hit.wav"
 const TARGET_KILL_PATH := "res://Assets/Audio/SFX/Combat/target_kill.wav"
 
+## All recorded 44.1 kHz assets are indexed by a short logical key so callers
+## never have to hard-code a path.  Missing assets always fall back to the
+## original procedural synthesiser.
+const SFX_PATHS := {
+	"ui_click": "res://Assets/Audio/SFX/UI/ui_click.wav",
+	"ui_hover": "res://Assets/Audio/SFX/UI/ui_hover.wav",
+	"ui_toggle_on": "res://Assets/Audio/SFX/UI/ui_toggle_on.wav",
+	"ui_toggle_off": "res://Assets/Audio/SFX/UI/ui_toggle_off.wav",
+	"ui_back": "res://Assets/Audio/SFX/UI/ui_back.wav",
+	"ui_confirm": "res://Assets/Audio/SFX/UI/ui_confirm.wav",
+	"ui_error": "res://Assets/Audio/SFX/UI/ui_error.wav",
+	"esc_arm": "res://Assets/Audio/SFX/Drone/esc_arm.wav",
+	"esc_disarm": "res://Assets/Audio/SFX/Drone/esc_disarm.wav",
+	"mode_switch": "res://Assets/Audio/SFX/Drone/mode_switch.wav",
+	"camera_switch": "res://Assets/Audio/SFX/Drone/camera_switch.wav",
+	"drone_crash": "res://Assets/Audio/SFX/Drone/drone_crash.wav",
+	"wind_loop": "res://Assets/Audio/SFX/Drone/wind_loop.wav",
+	"propwash_loop": "res://Assets/Audio/SFX/Drone/propwash_loop.wav",
+	"weapon_shotgun": "res://Assets/Audio/SFX/Weapons/weapon_shotgun.wav",
+	"weapon_mg": "res://Assets/Audio/SFX/Weapons/weapon_mg.wav",
+	"weapon_gl40": "res://Assets/Audio/SFX/Weapons/weapon_gl40.wav",
+	"weapon_reload": "res://Assets/Audio/SFX/Weapons/weapon_reload.wav",
+	"ammo_refill": "res://Assets/Audio/SFX/Weapons/ammo_refill.wav",
+	"payload_drop": "res://Assets/Audio/SFX/Weapons/payload_drop.wav",
+	"aa_cannon": "res://Assets/Audio/SFX/Weapons/aa_cannon.wav",
+	"enemy_rifle_1": "res://Assets/Audio/SFX/Combat/enemy_rifle_1.wav",
+	"enemy_rifle_2": "res://Assets/Audio/SFX/Combat/enemy_rifle_2.wav",
+	"bullet_whiz": "res://Assets/Audio/SFX/Combat/bullet_whiz.wav",
+	"armor_hit_heavy": "res://Assets/Audio/SFX/Combat/armor_hit_heavy.wav",
+	"armor_hit_light": "res://Assets/Audio/SFX/Combat/armor_hit_light.wav",
+	"cookoff": "res://Assets/Audio/SFX/Combat/cookoff.wav",
+	"fire_loop": "res://Assets/Audio/SFX/Combat/fire_loop.wav",
+	"ew_static_loop": "res://Assets/Audio/SFX/Combat/ew_static_loop.wav",
+	"alert_lock": "res://Assets/Audio/SFX/Combat/alert_lock.wav",
+	"alert_danger": "res://Assets/Audio/SFX/Combat/alert_danger.wav",
+	"alert_destroy": "res://Assets/Audio/SFX/Combat/alert_destroy.wav",
+	"alert_victory": "res://Assets/Audio/SFX/Combat/alert_victory.wav",
+	"engine_diesel_loop": "res://Assets/Audio/SFX/Vehicles/engine_diesel_loop.wav",
+	"engine_truck_loop": "res://Assets/Audio/SFX/Vehicles/engine_truck_loop.wav",
+	"track_clatter_loop": "res://Assets/Audio/SFX/Vehicles/track_clatter_loop.wav",
+	"rain_ambient_loop": "res://Assets/Audio/SFX/Weather/rain_ambient_loop.wav",
+	"thunder_clap": "res://Assets/Audio/SFX/Weather/thunder_clap.wav",
+	"gate_pass": "res://Assets/Audio/SFX/Race/gate_pass.wav",
+	"countdown_tick": "res://Assets/Audio/SFX/Race/countdown_tick.wav",
+	"countdown_go": "res://Assets/Audio/SFX/Race/countdown_go.wav",
+}
+
+static var _ui_streams: Dictionary = {}
+static var _drone_sfx_streams: Dictionary = {}
+static var _weapon_sfx_streams: Dictionary = {}
+static var _combat_sfx_streams: Dictionary = {}
+static var _vehicle_sfx_streams: Dictionary = {}
+static var _race_streams: Dictionary = {}
+static var _rain_ambient_stream_cached: AudioStreamWAV = null
+static var _ammo_refill_stream_cached: AudioStreamWAV = null
+
 static var _active_3d_voices := 0
 static var _last_hit_sfx_ms := -1000
 static var _last_hit_was_kill := false
@@ -31,11 +87,45 @@ static var _player_rifle_streams: Dictionary = {}
 static var _player_turret_streams: Dictionary = {}
 
 
-static func _load_wav_asset(res_path: String) -> AudioStreamWAV:
+static func _load_wav_asset(res_path: String, loop: bool = false) -> AudioStreamWAV:
+	var imported: AudioStreamWAV = null
 	if ResourceLoader.exists(res_path):
 		var loaded := ResourceLoader.load(res_path)
 		if loaded is AudioStreamWAV and not (loaded as AudioStreamWAV).data.is_empty():
-			return loaded as AudioStreamWAV
+			imported = loaded as AudioStreamWAV
+	# Prefer uncompressed PCM when the project source WAV is available. Some
+	# imports use QOA, whose payload is intentionally not an inspectable
+	# waveform buffer and therefore violates the procedural-audio contract.
+	if imported != null and imported.format == AudioStreamWAV.FORMAT_16_BITS:
+		return _prepare_wav_asset(imported, loop)
+	var raw := _load_raw_wav_asset(res_path, false)
+	if raw != null:
+		return _prepare_wav_asset(raw, loop)
+	# Export builds may contain only the imported resource. Keep it as a safe
+	# runtime fallback even when it cannot satisfy the PCM regression contract.
+	if imported == null:
+		return null
+	return _prepare_wav_asset(imported, loop)
+
+
+static func _prepare_wav_asset(wav: AudioStreamWAV, loop: bool) -> AudioStreamWAV:
+	if wav == null or not loop:
+		return wav
+	# Imported resources are shared: never mutate the original, or every
+	# consumer of the same WAV would suddenly start looping.
+	var looping := wav.duplicate() as AudioStreamWAV
+	if looping == null:
+		return wav
+	looping.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	looping.loop_begin = 0
+	looping.loop_end = maxi(1, int(looping.get_length() * float(looping.mix_rate)))
+	return looping
+
+
+## Reads the source WAV as uncompressed 16-bit PCM. Some imported assets use
+## QOA compression, while waveform regression tests and procedural fallbacks
+## require an inspectable PCM buffer.
+static func _load_raw_wav_asset(res_path: String, loop: bool = false) -> AudioStreamWAV:
 	if not FileAccess.file_exists(res_path):
 		return null
 	var raw := FileAccess.get_file_as_bytes(res_path)
@@ -70,7 +160,113 @@ static func _load_wav_asset(res_path: String) -> AudioStreamWAV:
 	wav.stereo = channels >= 2
 	wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
 	wav.data = pcm_data
+	if loop:
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_begin = 0
+		wav.loop_end = maxi(1, pcm_data.size() / (2 * channels))
 	return wav
+
+
+static func _cached_asset(path: String, cache: Dictionary, key: String,
+		loop: bool = false) -> AudioStreamWAV:
+	if cache.has(key):
+		return cache[key] as AudioStreamWAV
+	if not SFX_PATHS.has(path):
+		return null
+	var wav := _load_wav_asset(String(SFX_PATHS[path]), loop)
+	if wav != null:
+		cache[key] = wav
+	return wav
+
+
+## Crisp UI feedback.  Unknown kinds simply return null so the caller can fall
+## back to the legacy menu click without any hard failure.
+static func ui_stream(kind: String) -> AudioStreamWAV:
+	var key := kind.to_lower()
+	match key:
+		"click", "press", "select":
+			key = "ui_click"
+		"hover", "focus":
+			key = "ui_hover"
+		"toggle_on", "on", "enabled":
+			key = "ui_toggle_on"
+		"toggle_off", "off", "disabled":
+			key = "ui_toggle_off"
+		"back", "cancel":
+			key = "ui_back"
+		"confirm", "ok", "launch", "start":
+			key = "ui_confirm"
+		"error", "fail", "invalid":
+			key = "ui_error"
+	if not SFX_PATHS.has(key):
+		return null
+	return _cached_asset(key, _ui_streams, key)
+
+
+static func race_stream(kind: String) -> AudioStreamWAV:
+	var key := kind.to_lower()
+	match key:
+		"gate", "checkpoint", "lap":
+			key = "gate_pass"
+		"tick", "count", "countdown":
+			key = "countdown_tick"
+		"go", "start", "high":
+			key = "countdown_go"
+	if not SFX_PATHS.has(key):
+		return null
+	return _cached_asset(key, _race_streams, key)
+
+
+static func rain_ambient_stream() -> AudioStreamWAV:
+	if _rain_ambient_stream_cached != null:
+		return _rain_ambient_stream_cached
+	_rain_ambient_stream_cached = _load_wav_asset(
+			String(SFX_PATHS["rain_ambient_loop"]), true)
+	return _rain_ambient_stream_cached
+
+
+## Small 2D feedback layers.  They are deliberately quiet and headless-safe so
+## menus, tests and mobile builds never create rogue audio players.
+static func _play_ui_sfx_2d(parent: Node, stream: AudioStreamWAV,
+		bus: String, volume_db: float) -> void:
+	if stream == null or DisplayServer.get_name() == "headless":
+		return
+	if parent == null or not parent.is_inside_tree():
+		return
+	var player := AudioStreamPlayer.new()
+	player.stream = stream
+	player.volume_db = volume_db
+	player.bus = bus
+	player.process_mode = Node.PROCESS_MODE_ALWAYS
+	parent.add_child(player)
+	player.play()
+	player.finished.connect(player.queue_free)
+
+
+static func play_esc_arm(parent: Node) -> void:
+	_play_ui_sfx_2d(parent, _cached_asset("esc_arm", _drone_sfx_streams, "esc_arm"),
+			"Warning", -7.0)
+
+
+static func play_esc_disarm(parent: Node) -> void:
+	_play_ui_sfx_2d(parent, _cached_asset("esc_disarm", _drone_sfx_streams, "esc_disarm"),
+			"Warning", -8.0)
+
+
+static func play_mode_switch(parent: Node) -> void:
+	_play_ui_sfx_2d(parent, _cached_asset("mode_switch", _drone_sfx_streams, "mode_switch"),
+			"Engine", -8.0)
+
+
+static func play_camera_switch(parent: Node) -> void:
+	_play_ui_sfx_2d(parent, _cached_asset("camera_switch", _drone_sfx_streams, "camera_switch"),
+			"Engine", -8.0)
+
+
+static func play_ammo_refill(parent: Node, volume_db: float = -4.0) -> void:
+	if _ammo_refill_stream_cached == null:
+		_ammo_refill_stream_cached = _load_wav_asset(String(SFX_PATHS["ammo_refill"]))
+	_play_ui_sfx_2d(parent, _ammo_refill_stream_cached, "Combat", volume_db)
 
 
 static func _can_spawn_3d_voice(priority: bool = false) -> bool:
@@ -193,6 +389,10 @@ static func play_boom(parent: Node, world_position: Vector3, volume_db: float = 
 static func shot_stream() -> AudioStreamWAV:
 	if _shot_stream != null:
 		return _shot_stream
+	var wav := _cached_asset("aa_cannon", _weapon_sfx_streams, "aa_cannon")
+	if wav != null:
+		_shot_stream = wav
+		return _shot_stream
 	var rate := 22050
 	var length := 0.17
 	var count := int(rate * length)
@@ -240,6 +440,10 @@ static func play_shot(parent: Node, world_position: Vector3, volume_db: float = 
 ## than the AA cannon so a squad reads as small-arms fire.
 static func rifle_stream() -> AudioStreamWAV:
 	if _rifle_stream != null:
+		return _rifle_stream
+	var wav := _cached_asset("enemy_rifle_1", _combat_sfx_streams, "enemy_rifle_1")
+	if wav != null:
+		_rifle_stream = wav
 		return _rifle_stream
 	var rate := 22050
 	var length := 0.26
@@ -345,6 +549,10 @@ static func footstep_stream(variant: int = 0) -> AudioStreamWAV:
 static func reload_stream() -> AudioStreamWAV:
 	if _reload_stream_cached != null:
 		return _reload_stream_cached
+	var wav := _cached_asset("weapon_reload", _weapon_sfx_streams, "weapon_reload")
+	if wav != null:
+		_reload_stream_cached = wav
+		return _reload_stream_cached
 	var rate := 22050
 	var count := int(rate * 0.35)
 	var data := PackedByteArray()
@@ -405,6 +613,12 @@ static func rifle_variant_stream(variant: int = 0) -> AudioStreamWAV:
 	var slot := clampi(variant, 0, 2)
 	if _rifle_variants.has(slot):
 		return _rifle_variants[slot] as AudioStreamWAV
+	if slot < 2:
+		var recorded := _cached_asset("enemy_rifle_%d" % (slot + 1), _combat_sfx_streams,
+				"enemy_rifle_%d" % (slot + 1))
+		if recorded != null:
+			_rifle_variants[slot] = recorded
+			return recorded
 	var rate := 22050
 	var length := 0.30 if slot == 2 else 0.26
 	var count := int(rate * length)
@@ -440,6 +654,10 @@ static func rifle_variant_stream(variant: int = 0) -> AudioStreamWAV:
 ## Supersonic crack + descending zip as the round passes the listener (~0.16 s).
 static func bullet_whiz_stream() -> AudioStreamWAV:
 	if _bullet_whiz_stream_cached != null:
+		return _bullet_whiz_stream_cached
+	var wav := _cached_asset("bullet_whiz", _combat_sfx_streams, "bullet_whiz")
+	if wav != null:
+		_bullet_whiz_stream_cached = wav
 		return _bullet_whiz_stream_cached
 	var rate := 22050
 	var count := int(rate * 0.16)
@@ -572,6 +790,10 @@ static var _servo_stream: AudioStreamWAV = null
 static func cannon_stream() -> AudioStreamWAV:
 	if _cannon_stream != null:
 		return _cannon_stream
+	var wav := _cached_asset("aa_cannon", _weapon_sfx_streams, "cannon_aa")
+	if wav != null:
+		_cannon_stream = wav
+		return _cannon_stream
 	var rate := 22050
 	var count := int(rate * 1.05)
 	var data := PackedByteArray()
@@ -598,6 +820,10 @@ static func cannon_stream() -> AudioStreamWAV:
 static func autocannon_stream() -> AudioStreamWAV:
 	if _autocannon_stream != null:
 		return _autocannon_stream
+	var wav := _cached_asset("aa_cannon", _weapon_sfx_streams, "autocannon_aa")
+	if wav != null:
+		_autocannon_stream = wav
+		return _autocannon_stream
 	var rate := 22050
 	var count := int(rate * 0.16)
 	var data := PackedByteArray()
@@ -620,6 +846,10 @@ static func autocannon_stream() -> AudioStreamWAV:
 ## Played as a second layer whose volume/pitch follows the vehicle speed.
 static func track_clatter_stream() -> AudioStreamWAV:
 	if _track_stream != null:
+		return _track_stream
+	var wav := _load_wav_asset(String(SFX_PATHS["track_clatter_loop"]), true)
+	if wav != null:
+		_track_stream = wav
 		return _track_stream
 	var rate := 22050
 	var count := rate
@@ -645,6 +875,10 @@ static func track_clatter_stream() -> AudioStreamWAV:
 ## Burning wreck: filtered roar with random pops; looped for the fire lifetime.
 static func fire_stream() -> AudioStreamWAV:
 	if _fire_stream != null:
+		return _fire_stream
+	var wav := _load_wav_asset(String(SFX_PATHS["fire_loop"]), true)
+	if wav != null:
+		_fire_stream = wav
 		return _fire_stream
 	var rate := 22050
 	var count := int(rate * 2.0)
@@ -822,6 +1056,11 @@ static func armor_hit_stream(heavy: bool = true) -> AudioStreamWAV:
 	var slot := 1 if heavy else 0
 	if _armor_hit_cache.has(slot):
 		return _armor_hit_cache[slot] as AudioStreamWAV
+	var key := "armor_hit_heavy" if heavy else "armor_hit_light"
+	var wav := _cached_asset(key, _combat_sfx_streams, key)
+	if wav != null:
+		_armor_hit_cache[slot] = wav
+		return wav
 	var rate := 22050
 	var count := int(rate * 0.22)
 	var data := PackedByteArray()
@@ -846,6 +1085,10 @@ static func armor_hit_stream(heavy: bool = true) -> AudioStreamWAV:
 ## Secondary ammo crackle after a vehicle is destroyed (~0.85 s).
 static func cookoff_stream() -> AudioStreamWAV:
 	if _cookoff_cached != null:
+		return _cookoff_cached
+	var wav := _cached_asset("cookoff", _combat_sfx_streams, "cookoff")
+	if wav != null:
+		_cookoff_cached = wav
 		return _cookoff_cached
 	var rate := 22050
 	var count := int(rate * 0.85)
@@ -986,7 +1229,9 @@ static func engine_stream() -> AudioStreamWAV:
 static func tank_engine_stream() -> AudioStreamWAV:
 	if _tank_stream != null:
 		return _tank_stream
-	_tank_stream = _engine_loop(22050, 1.0, 43.0, 4, 0.22, 0.0, 0.0, 7.0, 0.25)
+	_tank_stream = _load_wav_asset(String(SFX_PATHS["engine_diesel_loop"]), true)
+	if _tank_stream == null:
+		_tank_stream = _engine_loop(22050, 1.0, 43.0, 4, 0.22, 0.0, 0.0, 7.0, 0.25)
 	return _tank_stream
 
 
@@ -994,7 +1239,9 @@ static func tank_engine_stream() -> AudioStreamWAV:
 static func bmp_engine_stream() -> AudioStreamWAV:
 	if _bmp_stream != null:
 		return _bmp_stream
-	_bmp_stream = _engine_loop(22050, 1.0, 68.0, 4, 0.17, 620.0, 0.035, 9.0, 0.18)
+	_bmp_stream = _load_wav_asset(String(SFX_PATHS["engine_diesel_loop"]), true)
+	if _bmp_stream == null:
+		_bmp_stream = _engine_loop(22050, 1.0, 68.0, 4, 0.17, 620.0, 0.035, 9.0, 0.18)
 	return _bmp_stream
 
 
@@ -1002,7 +1249,9 @@ static func bmp_engine_stream() -> AudioStreamWAV:
 static func apc_engine_stream() -> AudioStreamWAV:
 	if _apc_stream != null:
 		return _apc_stream
-	_apc_stream = _engine_loop(22050, 1.0, 78.0, 3, 0.14, 480.0, 0.025, 0.0, 0.0)
+	_apc_stream = _load_wav_asset(String(SFX_PATHS["engine_diesel_loop"]), true)
+	if _apc_stream == null:
+		_apc_stream = _engine_loop(22050, 1.0, 78.0, 3, 0.14, 480.0, 0.025, 0.0, 0.0)
 	return _apc_stream
 
 
@@ -1010,7 +1259,9 @@ static func apc_engine_stream() -> AudioStreamWAV:
 static func truck_engine_stream() -> AudioStreamWAV:
 	if _truck_stream != null:
 		return _truck_stream
-	_truck_stream = _engine_loop(22050, 1.0, 96.0, 5, 0.12, 950.0, 0.02, 12.0, 0.15)
+	_truck_stream = _load_wav_asset(String(SFX_PATHS["engine_truck_loop"]), true)
+	if _truck_stream == null:
+		_truck_stream = _engine_loop(22050, 1.0, 96.0, 5, 0.12, 950.0, 0.02, 12.0, 0.15)
 	return _truck_stream
 
 
@@ -1166,6 +1417,9 @@ static func _finalise_loop(values: PackedFloat32Array, rate: int) -> AudioStream
 static func wind_stream() -> AudioStreamWAV:
 	if _wind_stream != null:
 		return _wind_stream
+	_wind_stream = _load_wav_asset(String(SFX_PATHS["wind_loop"]), true)
+	if _wind_stream != null:
+		return _wind_stream
 	var rate := 22050
 	var count := int(rate * 1.1)
 	var values := PackedFloat32Array()
@@ -1210,6 +1464,23 @@ static var _ew_crackle_stream: AudioStreamWAV = null
 static func alert_stream(kind: String) -> AudioStreamWAV:
 	if _alert_streams.has(kind):
 		return _alert_streams[kind] as AudioStreamWAV
+	# Recorded alerts keep their distinct meanings: lock = SAM, danger =
+	# kamikaze/critical link, destroy = kill/EW exit, victory = success.
+	var recorded_key := ""
+	match kind:
+		"sam_lock", "lock":
+			recorded_key = "alert_lock"
+		"kamikaze", "lq_critical", "ew_enter", "incoming", "critical":
+			recorded_key = "alert_danger"
+		"target_destroy", "ew_exit", "destroy", "kill":
+			recorded_key = "alert_destroy"
+		"victory", "win", "mission_complete", "success":
+			recorded_key = "alert_victory"
+	if not recorded_key.is_empty():
+		var recorded := _cached_asset(recorded_key, _combat_sfx_streams, recorded_key)
+		if recorded != null:
+			_alert_streams[kind] = recorded
+			return recorded
 	var rate := 22050
 	var length := 0.45
 	match kind:
@@ -1274,6 +1545,10 @@ static func alert_stream(kind: String) -> AudioStreamWAV:
 static func ew_crackle_stream() -> AudioStreamWAV:
 	if _ew_crackle_stream != null:
 		return _ew_crackle_stream
+	var recorded := _load_wav_asset(String(SFX_PATHS["ew_static_loop"]), true)
+	if recorded != null:
+		_ew_crackle_stream = recorded
+		return _ew_crackle_stream
 	var rate := 22050
 	var count := int(rate * 1.4)
 	var data := PackedByteArray()
@@ -1301,6 +1576,10 @@ static func play_alert_3d(parent: Node, world_position: Vector3, kind: String,
 
 static func drop_stream() -> AudioStreamWAV:
 	if _drop_stream != null:
+		return _drop_stream
+	var recorded := _cached_asset("payload_drop", _weapon_sfx_streams, "payload_drop")
+	if recorded != null:
+		_drop_stream = recorded
 		return _drop_stream
 	var rate := 22050
 	var count := int(rate * 0.5)
@@ -1341,7 +1620,7 @@ static func music_stream() -> AudioStreamWAV:
 	return _music_stream
 
 
-## Long-form combat ambience: low drone, slow minor pad and a heartbeat pulse.
+## Long-form combat ambience: low drone and a slow minor pad.
 ## 24 s seamless loop, generated once and cached.
 static func combat_music_stream() -> AudioStreamWAV:
 	if _combat_music != null:
@@ -1356,11 +1635,24 @@ static func combat_music_stream() -> AudioStreamWAV:
 	var roots := [110.0, 98.0, 87.31, 98.0]
 	for i in range(total):
 		var t := float(i) / float(rate)
-		var s := sin(TAU * 55.0 * t) * 0.10 + sin(TAU * 55.4 * t) * 0.08
-		var chord: float = roots[int(t / 6.0) % roots.size()]
-		s += sin(TAU * chord * t) * 0.05
-		s += sin(TAU * chord * 1.5 * t) * 0.03
-		s += sin(TAU * chord * 2.0 * t) * 0.02
+		var s := sin(TAU * 55.0 * t) * 0.12
+		var bar := int(t / 6.0) % roots.size()
+		var next_bar := (bar + 1) % roots.size()
+		var local_t := fmod(t, 6.0)
+		var xf := clampf((local_t - 4.8) / 1.2, 0.0, 1.0)
+		var chord := float(roots[bar])
+		var next_chord := float(roots[next_bar])
+		var chord_amp := 1.0 - xf
+		var next_amp := xf
+		# Keep absolute oscillator phase while crossfading amplitudes. The
+		# incoming chord is already present throughout the fade, so both the
+		# waveform value and its derivative remain continuous at bar edges.
+		s += (sin(TAU * chord * t) * 0.05
+				+ sin(TAU * chord * 1.5 * t) * 0.03
+				+ sin(TAU * chord * 2.0 * t) * 0.02) * chord_amp
+		s += (sin(TAU * next_chord * t) * 0.05
+				+ sin(TAU * next_chord * 1.5 * t) * 0.03
+				+ sin(TAU * next_chord * 2.0 * t) * 0.02) * next_amp
 		s += rng.randf_range(-1.0, 1.0) * 0.005
 		var edge := minf(1.0, minf(t, length - t) / 1.5)
 		data.encode_s16(i * 2, int(clampf(s * edge, -1.0, 1.0) * 22000.0))
@@ -1399,6 +1691,10 @@ static func soldier_death_stream() -> AudioStreamWAV:
 ## Carbon frame + ground impact for a crashing drone.
 static func drone_impact_stream() -> AudioStreamWAV:
 	if _drone_impact_stream != null:
+		return _drone_impact_stream
+	var wav := _cached_asset("drone_crash", _drone_sfx_streams, "drone_crash")
+	if wav != null:
+		_drone_impact_stream = wav
 		return _drone_impact_stream
 	var rate := 22050
 	var length := 0.9
@@ -1500,43 +1796,43 @@ static func drone_motor_stream(kind: int = 0, with_propwash: bool = true) -> Aud
 					0.0, 0.0, [1.0], 0.16)
 		5:  # 64 Hz six-rotor throb, 10 harmonics, 13 Hz chop, sub wash
 			stream = _synth_quad_motor(22050, 1.0, 64.0, 10, 0.28 if with_propwash else 0.0, 320.0, 0.12,
-					13.0, 0.30 if with_propwash else 0.0, [1.0, 0.992, 1.008], 0.09)
+					13.0, 0.30 if with_propwash else 0.0, [1.0, 0.992, 1.008], 0.09, 0.28)
 		6:  # 118 Hz balanced endurance hum + 520 Hz whistle
 			stream = _synth_quad_motor(22050, 1.0, 118.0, 6, 0.16 if with_propwash else 0.0, 520.0, 0.11,
-					22.0, 0.18 if with_propwash else 0.0)
+					22.0, 0.18 if with_propwash else 0.0, [1.0, 1.015], 0.18, 0.28)
 		7:  # 156 Hz punchy high-KV snarl + 690 Hz tip bite
 			stream = _synth_quad_motor(22050, 1.0, 156.0, 6, 0.18 if with_propwash else 0.0, 690.0, 0.17,
-					31.0, 0.22 if with_propwash else 0.0, [1.0, 1.02])
+					31.0, 0.22 if with_propwash else 0.0, [1.0, 1.02], 0.18, 0.28)
 		8:  # 128 Hz crisp tri-blade chop (34 Hz, 0.28 mix)
 			stream = _synth_quad_motor(22050, 1.0, 128.0, 5, 0.16 if with_propwash else 0.0, 512.0, 0.14,
-					34.0, 0.28 if with_propwash else 0.0, [1.0, 1.01])
+					34.0, 0.28 if with_propwash else 0.0, [1.0, 1.01], 0.16, 0.28)
 		9:  # 86 Hz lugging low-KV groan + 16 Hz loaded wash
 			stream = _synth_quad_motor(22050, 1.0, 86.0, 8, 0.26 if with_propwash else 0.0, 344.0, 0.10,
-					16.0, 0.30 if with_propwash else 0.0, [1.0, 0.99])
+					16.0, 0.30 if with_propwash else 0.0, [1.0, 0.99], 0.18, 0.28)
 		10:  # 116 Hz higher-RPM pusher raspy buzz + 560 Hz airframe whistle
 			stream = _synth_quad_motor(22050, 1.0, 116.0, 5, 0.12 if with_propwash else 0.0, 560.0, 0.16,
-					20.0, 0.16 if with_propwash else 0.0, [1.0, 1.02])
+					20.0, 0.16 if with_propwash else 0.0, [1.0, 1.02], 0.16)
 		11:  # 340 Hz frantic micro scream + 1480 Hz duct whine + 62 Hz chatter
 			stream = _synth_quad_motor(22050, 1.0, 340.0, 6, 0.12 if with_propwash else 0.0, 1480.0, 0.22,
-					62.0, 0.24 if with_propwash else 0.0, [1.0, 1.025], 0.24)
+					62.0, 0.24 if with_propwash else 0.0, [1.0, 1.025], 0.24, 0.28)
 		12:  # 215 Hz warm mid-rich chord + 32 Hz flip/throttle chop
 			stream = _synth_quad_motor(22050, 1.0, 215.0, 7, 0.18 if with_propwash else 0.0, 860.0, 0.12,
-					32.0, 0.30 if with_propwash else 0.0, [1.0, 1.005, 0.995], 0.20)
+					32.0, 0.30 if with_propwash else 0.0, [1.0, 1.005, 0.995], 0.20, 0.28)
 		13:  # 106 Hz silky purr, soft low-pass wash, minimal harsh whistle
 			stream = _synth_quad_motor(22050, 1.0, 106.0, 5, 0.14 if with_propwash else 0.0, 424.0, 0.04,
-					11.0, 0.10 if with_propwash else 0.0, [1.0, 1.004], 0.06)
+					11.0, 0.10 if with_propwash else 0.0, [1.0, 1.004], 0.06, 0.28)
 		14:  # Wraith: low flying-wing throb + ducted-fan whistle
 			stream = _synth_quad_motor(22050, 1.0, 96.0, 7, 0.20 if with_propwash else 0.0, 720.0, 0.15,
-					19.0, 0.22 if with_propwash else 0.0, [1.0, 0.996], 0.12)
+					19.0, 0.22 if with_propwash else 0.0, [1.0, 0.996], 0.12, 0.28)
 		15:  # Komar: high-pitched micro whoop + duct chatter
 			stream = _synth_quad_motor(22050, 1.0, 355.0, 6, 0.11 if with_propwash else 0.0, 1520.0, 0.20,
-					58.0, 0.22 if with_propwash else 0.0, [1.0, 1.03], 0.20)
+					58.0, 0.22 if with_propwash else 0.0, [1.0, 1.03], 0.20, 0.28)
 		16:  # Shmel: aggressive 5" tri-blade snarl
 			stream = _synth_quad_motor(22050, 1.0, 168.0, 7, 0.19 if with_propwash else 0.0, 810.0, 0.17,
-					36.0, 0.28 if with_propwash else 0.0, [1.0, 1.012], 0.16)
+					36.0, 0.28 if with_propwash else 0.0, [1.0, 1.012], 0.16, 0.28)
 		_:  # 245 Hz sharp BLDC scream + 980 Hz whistle + 48 Hz beat
 			stream = _synth_quad_motor(22050, 1.0, 245.0, 7, 0.14 if with_propwash else 0.0, 980.0, 0.20,
-					48.0, 0.15 if with_propwash else 0.0)
+					48.0, 0.15 if with_propwash else 0.0, [1.0, 1.015], 0.18, 0.28)
 	cache[kind] = stream
 	return stream
 
@@ -1547,7 +1843,9 @@ static func drone_motor_stream(kind: int = 0, with_propwash: bool = true) -> Aud
 static func _synth_quad_motor(rate: int, length: float, base_hz: float, harmonics: int,
 		wash_mix: float, whistle_hz: float, whistle_mix: float,
 		beat_hz: float, beat_mix: float,
-		detunes: Array = [1.0, 1.015], lp_cutoff: float = 0.18) -> AudioStreamWAV:
+		detunes: Array = [1.0, 1.015], lp_cutoff: float = 0.18,
+		output_gain: float = 0.75) -> AudioStreamWAV:
+	beat_mix = minf(beat_mix, 0.02)
 	var count := int(rate * (length + 0.05))
 	var values := PackedFloat32Array()
 	values.resize(count)
@@ -1584,13 +1882,17 @@ static func _synth_quad_motor(rate: int, length: float, base_hz: float, harmonic
 			var beat_env := 1.0 - beat_mix * 0.5 \
 					+ beat_mix * 0.5 * sin(TAU * beat_rate * t)
 			s *= beat_env
-		values[i] = clampf(s * 0.75, -1.0, 1.0)
+		values[i] = clampf(s * output_gain, -1.0, 1.0)
 	return _finalise_loop(values, rate)
 
 
-## 1.2 s seamless dual-stage aerodynamic wash with turbulent prop flutter.
+## 1.2 s seamless dual-stage aerodynamic wash without periodic flutter.
 static func drone_propwash_stream() -> AudioStreamWAV:
 	if _propwash_stream != null:
+		return _propwash_stream
+	var recorded := _load_wav_asset(String(SFX_PATHS["propwash_loop"]), true)
+	if recorded != null:
+		_propwash_stream = recorded
 		return _propwash_stream
 	var rate := 22050
 	var count := int(rate * 1.2)
@@ -1608,8 +1910,7 @@ static func drone_propwash_stream() -> AudioStreamWAV:
 		low = lerpf(low, n, 0.04)
 		mid = lerpf(mid, n, 0.18) - low
 		high = lerpf(high, n, 0.55) - mid
-		var flutter := 0.72 + 0.28 * sin(TAU * 23.0 * t)
-		values[i] = clampf((low * 1.6 + mid * 1.25 + high * 0.55) * flutter, -1.0, 1.0)
+		values[i] = clampf(low * 1.6 + mid * 1.25 + high * 0.55, -1.0, 1.0)
 	_propwash_stream = _finalise_loop(values, rate)
 	return _propwash_stream
 
@@ -1617,6 +1918,10 @@ static func drone_propwash_stream() -> AudioStreamWAV:
 ## Distant and near thunderclap for thunderstorms and storm operations.
 static func thunder_stream() -> AudioStreamWAV:
 	if _thunder_stream != null:
+		return _thunder_stream
+	var recorded := _cached_asset("thunder_clap", _combat_sfx_streams, "thunder_clap")
+	if recorded != null:
+		_thunder_stream = recorded
 		return _thunder_stream
 	var rate := 22050
 	var length := 3.2
@@ -1835,6 +2140,10 @@ static func player_shotgun_stream(variant: int = 0) -> AudioStreamWAV:
 	var slot := clampi(variant, 0, 1)
 	if _player_shotgun_streams.has(slot):
 		return _player_shotgun_streams[slot] as AudioStreamWAV
+	var recorded := _cached_asset("weapon_shotgun", _weapon_sfx_streams, "weapon_shotgun")
+	if recorded != null:
+		_player_shotgun_streams[slot] = recorded
+		return recorded
 	var rate := 44100
 	var dur := 0.62
 	var count := int(rate * dur)
@@ -1877,6 +2186,10 @@ static func player_mg_stream(variant: int = 0) -> AudioStreamWAV:
 	var slot := clampi(variant, 0, 2)
 	if _player_mg_streams.has(slot):
 		return _player_mg_streams[slot] as AudioStreamWAV
+	var recorded := _cached_asset("weapon_mg", _weapon_sfx_streams, "weapon_mg")
+	if recorded != null:
+		_player_mg_streams[slot] = recorded
+		return recorded
 	var rate := 44100
 	var dur := 0.28
 	var count := int(rate * dur)
@@ -1909,6 +2222,10 @@ static func player_mg_stream(variant: int = 0) -> AudioStreamWAV:
 static func player_launcher_stream() -> AudioStreamWAV:
 	if _player_launcher_stream != null:
 		return _player_launcher_stream
+	var recorded := _cached_asset("weapon_gl40", _weapon_sfx_streams, "weapon_gl40")
+	if recorded != null:
+		_player_launcher_stream = recorded
+		return recorded
 	var rate := 44100
 	var dur := 0.72
 	var count := int(rate * dur)
@@ -2044,6 +2361,14 @@ static func clear_caches() -> void:
 	_footstep_variants.clear()
 	_rifle_variants.clear()
 	_callout_variants.clear()
+	_ui_streams.clear()
+	_drone_sfx_streams.clear()
+	_weapon_sfx_streams.clear()
+	_combat_sfx_streams.clear()
+	_vehicle_sfx_streams.clear()
+	_race_streams.clear()
+	_rain_ambient_stream_cached = null
+	_ammo_refill_stream_cached = null
 	_reload_stream_cached = null
 	_mg_burst_stream_cached = null
 	_bullet_whiz_stream_cached = null
@@ -2067,6 +2392,9 @@ static func clear_caches() -> void:
 	_thunder_stream = null
 	_alert_streams.clear()
 	_ew_crackle_stream = null
+	_kamikaze_warning_stream = null
+	_kamikaze_fall_stream = null
+	_kamikaze_engines.clear()
 	_player_shotgun_streams.clear()
 	_player_mg_streams.clear()
 	_player_launcher_stream = null

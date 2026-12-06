@@ -29,6 +29,22 @@ static var _burst_quad_add: Dictionary = {}
 static var _burst_quad_mix: Dictionary = {}
 
 
+static func clear_caches() -> void:
+	for arr in _pool.values():
+		if arr is Array:
+			for n in (arr as Array):
+				if n != null and is_instance_valid(n):
+					(n as Node).queue_free()
+	_pool.clear()
+	_active_list.clear()
+	_process_cache.clear()
+	_spark_texture = null
+	_smoke_texture = null
+	_dust_texture = null
+	_burst_quad_add.clear()
+	_burst_quad_mix.clear()
+
+
 static func _ensure_textures() -> void:
 	if _spark_texture == null:
 		_spark_texture = _radial_texture([

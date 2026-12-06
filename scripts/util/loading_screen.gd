@@ -89,8 +89,8 @@ static func build(mode: int, mission_id: int, map_name: String,
 		bar.max_value = 100.0
 		bar.value = 6.0
 		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(760, 8 if is_mobile else 10)
-		bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		bar.custom_minimum_size = Vector2(0, 10 if is_mobile else 12)
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if is_mobile:
 			bar.add_theme_stylebox_override("background",
 					VoltThemeScript.panel_box(Color(0.094, 0.094, 0.114, 1.0), VoltThemeScript.BORDER, 1, 4, 0, 0, 0))
@@ -103,17 +103,56 @@ static func build(mode: int, mission_id: int, map_name: String,
 					VoltThemeScript.panel_box(VoltThemeScript.YELLOW, VoltThemeScript.YELLOW, 0, 4, 0, 0, 0))
 		box.add_child(bar)
 
+	var tip_row := HBoxContainer.new()
+	box.add_child(tip_row)
+
 	var tip := Label.new()
 	tip.text = ("ПІДГОТОВКА КАРТИ, ТЕХНІКИ ТА ЦІЛЕЙ…" if not MenuUI.is_english()
 			else "BUILDING TERRAIN, VEHICLES AND TARGETS…")
 	tip.add_theme_font_size_override("font_size", 12)
+	tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if is_mobile:
 		tip.add_theme_font_override("font", VoltThemeScript.font_ui())
 		tip.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
 	else:
 		tip.add_theme_color_override("font_color", MenuUI.MUTED)
-	box.add_child(tip)
+	tip_row.add_child(tip)
+
+	var pct_lbl: Label = null
+	if with_progress:
+		pct_lbl = Label.new()
+		pct_lbl.text = "6%"
+		pct_lbl.add_theme_font_size_override("font_size", 12)
+		if is_mobile:
+			pct_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
+			pct_lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+		else:
+			pct_lbl.add_theme_color_override("font_color", MenuUI.FPV_AMBER)
+		tip_row.add_child(pct_lbl)
+
+	layer.set_meta("progress_bar", bar)
+	layer.set_meta("tip_label", tip)
+	layer.set_meta("pct_label", pct_lbl)
 	return {"layer": layer, "bar": bar}
+
+
+static func set_progress(tree: SceneTree, value: float, status_text: String = "") -> void:
+	if tree == null or tree.root == null:
+		return
+	var overlay := tree.root.get_node_or_null("GlobalLoadingOverlay")
+	if overlay == null or not is_instance_valid(overlay):
+		return
+	var bar := overlay.get_meta("progress_bar", null) as ProgressBar
+	var tip := overlay.get_meta("tip_label", null) as Label
+	var pct := overlay.get_meta("pct_label", null) as Label
+	var clamped := clampf(value, 0.0, 100.0)
+	if bar != null and is_instance_valid(bar):
+		bar.value = maxf(bar.value, clamped) if clamped > 0.0 else 0.0
+	if pct != null and is_instance_valid(pct):
+		var display_v := bar.value if (bar != null and is_instance_valid(bar)) else clamped
+		pct.text = "%d%%" % int(roundf(display_v))
+	if not status_text.is_empty() and tip != null and is_instance_valid(tip):
+		tip.text = status_text
 
 
 static func _title(mode: int) -> String:

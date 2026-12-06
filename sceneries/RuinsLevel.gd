@@ -156,7 +156,7 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 					if shape_lname.contains("ground") or shape_lname.contains("terrain") \
 							or shape_lname.contains("floor") or shape_lname.contains("road"):
 						is_ground_shape = true
-					(cs.shape as ConcavePolygonShape3D).backface_collision = not is_ground_shape
+					(cs.shape as ConcavePolygonShape3D).backface_collision = false
 
 	# 2. Build exact hollow-preserving ConcavePolygonShape3D for hero structures
 	# that had collide=False in Blender (cooling tower, pipe tunnel, billboard, hall roofs)
@@ -210,7 +210,7 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 		var cs := CollisionShape3D.new()
 		cs.name = "ConcaveHull"
 		var cshape := ConcavePolygonShape3D.new()
-		cshape.backface_collision = true
+		cshape.backface_collision = false
 		cshape.set_faces(extra_tris)
 		cs.shape = cshape
 		struct_body.add_child(cs)
@@ -608,17 +608,17 @@ func _tune_map_environment() -> void:
 		env.background_mode = Environment.BG_SKY
 		env.background_energy_multiplier = 0.85
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.72
+		env.ambient_light_sky_contribution = 0.65
 		env.ambient_light_color = Color(0.50, 0.56, 0.68)
-		env.ambient_light_energy = 0.62
+		env.ambient_light_energy = 0.50
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 1.08
+		env.tonemap_exposure = 1.02
 		env.tonemap_white = 6.0
 		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.02
-		env.adjustment_contrast = 1.10
-		env.adjustment_saturation = 1.12
+		env.adjustment_brightness = 1.0
+		env.adjustment_contrast = 1.06
+		env.adjustment_saturation = 1.08
 		env.volumetric_fog_enabled = false
 		env.volumetric_fog_density = 0.0
 		env.fog_height_density = 0.0
@@ -645,34 +645,23 @@ func _tune_map_environment() -> void:
 
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
-		sun.rotation_degrees = Vector3(-11.0, 20.0, 0.0)
-		sun.light_color = Color(1.0, 0.82, 0.58)
+		sun.rotation_degrees = Vector3(-25.0, 20.0, 0.0)
+		sun.light_color = Color(1.0, 0.84, 0.62)
 		sun.light_energy = 2.85
 		sun.light_volumetric_fog_energy = 0.0
-		sun.shadow_bias = 0.03
-		sun.shadow_normal_bias = 1.5
-		var act_lvl := QualityManager.get_active_level()
-		if act_lvl == QualityManager.Level.LOW:
-			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-			sun.directional_shadow_max_distance = 100.0
-			var fpv := get_node_or_null("Drone/FPVCamera") as Camera3D
-			if fpv != null and fpv.far > 1100.0:
-				fpv.far = 1100.0
-		elif act_lvl == QualityManager.Level.MEDIUM:
-			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-			sun.directional_shadow_max_distance = 175.0
-		else:
-			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-			sun.directional_shadow_max_distance = 200.0
+		QualityManagerScript.apply_sun(sun)
+		var fpv := get_node_or_null("Drone/FPVCamera") as Camera3D
+		if fpv != null and QualityManager.get_active_level() == QualityManager.Level.LOW and fpv.far > 1100.0:
+			fpv.far = 1100.0
+		if we != null and we.environment != null:
+			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 
-	if (_sky_fill_light == null or not is_instance_valid(_sky_fill_light)) and is_inside_tree():
-		_sky_fill_light = DirectionalLight3D.new()
-		_sky_fill_light.name = "RuinsSkyFill"
-		_sky_fill_light.rotation_degrees = Vector3(-42.0, -145.0, 0.0)
-		_sky_fill_light.light_color = Color(0.54, 0.68, 0.94)
-		_sky_fill_light.light_energy = 0.34
-		_sky_fill_light.shadow_enabled = false
-		add_child(_sky_fill_light)
+	var old_fill := get_node_or_null("RuinsSkyFill")
+	if old_fill != null:
+		old_fill.queue_free()
+	if _sky_fill_light != null and is_instance_valid(_sky_fill_light):
+		_sky_fill_light.queue_free()
+		_sky_fill_light = null
 
 
 func _authored_freestyle_waypoints() -> Array:
@@ -804,8 +793,8 @@ func _find_ruins_spawn() -> Dictionary:
 	var raw_xz := Vector2(25.0, 72.0)
 	var yaw := 0.0
 	if Global.play_mode == Global.PlayMode.TUTORIAL or (Global.play_mode == Global.PlayMode.TRAINING and Global.combat_training):
-		# Open north Main Avenue straight facing south (+Z) away from northern edge.
-		raw_xz = Vector2(25.0, -210.0)
+		# Open north Main Avenue straight facing south (+Z) cleanly inside bounds.
+		raw_xz = Vector2(26.5, -218.0)
 		yaw = PI
 	elif Global.play_mode == Global.PlayMode.COMBAT and Global.special_mission in [2, 11]:
 		# Behind Convoy A on open west East-West Street facing east toward Avenue.
@@ -929,7 +918,9 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				var pos := Vector3(dry_i.x, 0.0, dry_i.y)
 				var patrol_ang := randf() * TAU
 				var axis := Vector3(cos(patrol_ang), 0.0, sin(patrol_ang))
-				var inf_var := "spetsnaz" if (Global.difficulty == Global.Difficulty.ACE and i >= 6) else ""
+				var inf_var: String = ["assault", "heavy", "sniper"][i % 3]
+				if Global.difficulty == Global.Difficulty.ACE and i >= 6:
+					inf_var = "spetsnaz"  # ACE elites map to the sniper rig
 				_add_mission_infantry(pos, axis, randf_range(7.0, 11.0), randf_range(1.05, 1.35), true, inf_var)
 
 		2:

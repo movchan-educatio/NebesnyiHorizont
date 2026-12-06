@@ -29,6 +29,8 @@ const SIM_TOGGLES := [
 			"Дозволити ручний режим. Якщо вимкнути Angle і Acro, лишиться HORIZON."],
 	["infinite_battery", "Нескінченна батарея (тренажер)",
 			"Батарея не розряджається під час польоту."],
+	["auto_refill_ammo", "Автопоповнення БК після знищення цілі",
+			"Автоматично поповнює боєкомплект і підвіс дрона після кожного знищення цілі."],
 ]
 
 signal back
@@ -161,6 +163,32 @@ func _build() -> void:
 		sim_grid.add_child(toggle)
 	box.add_child(sim_grid)
 	_refresh_sim_controls()
+
+	box.add_child(MenuUI.hline())
+	box.add_child(MenuUI.section("ПОГОДА ТА ОПТИКА"))
+	var w_row := HBoxContainer.new()
+	w_row.add_theme_constant_override("separation", 16)
+	w_row.add_child(MenuUI.body("Погода на місії", 18))
+	var w_opt := OptionButton.new()
+	for w_label in ["Ясно", "Дощ", "Гроза", "Ніч", "Пил"]:
+		w_opt.add_item(w_label)
+	w_opt.selected = clampi(int(GameSettings.hud_config.get("weather", 0)), 0, 4)
+	w_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	w_opt.item_selected.connect(func(idx: int) -> void:
+		GameSettings.hud_config["weather"] = clampi(idx, 0, 4)
+		GameSettings.save_hud_config()
+	)
+	w_row.add_child(w_opt)
+	box.add_child(w_row)
+
+	var rain_lens_chk := CheckButton.new()
+	rain_lens_chk.text = "Краплі дощу на лінзі (HUD-оптика)"
+	rain_lens_chk.button_pressed = bool(GameSettings.hud_config.get("rain_lens_fx", true))
+	rain_lens_chk.toggled.connect(func(on: bool) -> void:
+		GameSettings.hud_config["rain_lens_fx"] = on
+		GameSettings.save_hud_config()
+	)
+	box.add_child(rain_lens_chk)
 
 	box.add_child(MenuUI.hline())
 	box.add_child(MenuUI.section("ІНТЕРФЕЙС (HUD)"))

@@ -135,6 +135,41 @@ var _collision_box: BoxShape3D = null
 var _convoy_target: Node3D = null
 
 
+## Squads get a deterministic class mix: 55% assault, 25% heavy, 20% sniper.
+## Explicit variants from the level scripts are normalised but never overridden.
+func _resolve_infantry_class() -> void:
+	if variant.is_empty():
+		var cls_roll := absi(get_instance_id()) % 20
+		if cls_roll < 11:
+			variant = "assault"
+		elif cls_roll < 16:
+			variant = "heavy"
+		else:
+			variant = "sniper"
+	else:
+		var raw := variant.strip_edges().to_lower()
+		if raw == "spetsnaz":
+			variant = "sniper"
+		elif raw == "rifleman":
+			variant = "assault"
+	match variant:
+		"heavy":
+			max_health = maxf(max_health, 76.0)
+			burst_shots = maxi(burst_shots, 6)
+			shot_interval = minf(shot_interval, 0.11)
+			points = maxi(points, 190)
+		"sniper":
+			max_health = maxf(max_health, 62.0)
+			detect_range = maxf(detect_range, 150.0)
+			tracer_damage = maxf(tracer_damage, 3.0)
+			burst_shots = 2
+			shot_interval = 0.34
+			burst_pause_min = 1.6
+			burst_pause_max = 2.4
+			points = maxi(points, 220)
+	health = max_health
+
+
 func _ready() -> void:
 	health = max_health
 	add_to_group("combat_target")
@@ -146,6 +181,7 @@ func _ready() -> void:
 	_strafe_dir = -1.0 if (abs(get_instance_id()) % 2 == 0) else 1.0
 	# Deterministic per-soldier gait offset so squads never march in lockstep.
 	_walk_phase = fmod(float(abs(get_instance_id())) * 0.6180339, TAU)
+	_resolve_infantry_class()
 	_build()
 	_build_lod_proxy()
 	# Uniform +20% scale boost across all platforms (and mobile visual scale on top),
@@ -574,6 +610,12 @@ func _physics_process(delta: float) -> void:
 	_group_cache_timer = maxf(0.0, _group_cache_timer - delta)
 	if is_destroyed or _disabled:
 		return
+	if _detailed_rig != null:
+		var has_tgt := (_drone != null and is_instance_valid(_drone)) \
+				or (_convoy_target != null and is_instance_valid(_convoy_target))
+		var engaging := _burst_left > 0 and _reload_timer <= 0.0 \
+				and _los_clear and has_tgt
+		_detailed_rig.set_firing(engaging)
 	_clamp_to_map_bounds()
 	# Visual LOD follows the camera independently of AI distance throttling or
 	# the presence of a drone. Use every frame's delta for its 0.25 s timer.

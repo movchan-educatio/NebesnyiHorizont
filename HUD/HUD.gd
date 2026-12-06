@@ -3,6 +3,7 @@ class_name HUD
 
 const CinematicOverlay := preload("res://scripts/util/cinematic_overlay.gd")
 const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.gd")
+const VoltThemeScript := preload("res://GUI/mobile/VoltTheme.gd")
 
 
 enum Component {CROSSHAIR, STATUS, HEADING, SPEED, ALTITUDE, LADDER, STICKS, RPM}
@@ -34,6 +35,7 @@ var _no_sharpen := false
 var _last_s3d := -1.0
 var _last_res := Vector2(-1.0, -1.0)
 var _comp_visible := {}
+var _desktop_reset_btn: Button = null
 
 
 func _ready() -> void:
@@ -60,7 +62,76 @@ func _ready() -> void:
 	_sync_cinematic_for_quality(QualityManager.get_active_level())
 	if is_instance_valid(Global) and not Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.connect(apply_hud_customization)
+	_build_desktop_reset_button()
 	call_deferred("apply_hud_customization")
+
+
+func _build_desktop_reset_button() -> void:
+	if _desktop_reset_btn != null and is_instance_valid(_desktop_reset_btn):
+		return
+	var btn := Button.new()
+	btn.name = "DesktopResetButton"
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.anchor_left = 1.0
+	btn.anchor_right = 1.0
+	btn.anchor_top = 0.0
+	btn.anchor_bottom = 0.0
+	btn.offset_left = -272.0
+	btn.offset_right = -142.0
+	btn.offset_top = 18.0
+	btn.offset_bottom = 54.0
+	var is_en := MenuUI.is_english() if MenuUI != null else false
+	btn.text = "RESET [R]" if is_en else "РЕСЕТ [R]"
+	btn.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
+	btn.add_theme_font_size_override("font_size", 14)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.045, 0.055, 0.065, 0.84)
+	normal.border_color = VoltThemeScript.BORDER_STRONG
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(8)
+	normal.content_margin_left = 10
+	normal.content_margin_right = 10
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.11, 0.11, 0.05, 0.92)
+	hover.border_color = VoltThemeScript.YELLOW
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.18, 0.16, 0.04, 0.96)
+	pressed.border_color = VoltThemeScript.YELLOW
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_color_override("font_color", VoltThemeScript.STONE)
+	btn.add_theme_color_override("font_hover_color", VoltThemeScript.YELLOW)
+	btn.add_theme_color_override("font_pressed_color", VoltThemeScript.YELLOW)
+	btn.pressed.connect(_on_desktop_reset_pressed)
+	add_child(btn)
+	_desktop_reset_btn = btn
+	_sync_desktop_reset_visibility()
+
+
+func _sync_desktop_reset_visibility() -> void:
+	if _desktop_reset_btn == null or not is_instance_valid(_desktop_reset_btn):
+		return
+	var tc := get_node_or_null("/root/TouchControls")
+	var touch_on := (tc != null and bool(tc.get("enabled")) and bool(tc.get("visible"))) or MenuUI.is_mobile_ui()
+	_desktop_reset_btn.visible = not touch_on
+	if _desktop_reset_btn.visible:
+		var is_en := MenuUI.is_english() if MenuUI != null else false
+		_desktop_reset_btn.text = "RESET [R]" if is_en else "РЕСЕТ [R]"
+
+
+func _on_desktop_reset_pressed() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var cur := tree.current_scene
+	if cur != null and cur.has_method("request_respawn"):
+		cur.call("request_respawn")
+		return
+	var p := get_parent()
+	if p != null and p.has_method("reset"):
+		p.call("reset")
 
 
 func _exit_tree() -> void:
@@ -92,6 +163,7 @@ func apply_hud_customization() -> void:
 		mc.modulate.a = g_op if bool(_comp_visible.get(Component.STATUS, true)) else 0.0
 		mc.pivot_offset = Vector2(mc.size.x, 0.0)
 		mc.scale = Vector2.ONE * g_sc
+	_sync_desktop_reset_visibility()
 
 
 func _sync_cinematic_for_quality(lvl: int) -> void:

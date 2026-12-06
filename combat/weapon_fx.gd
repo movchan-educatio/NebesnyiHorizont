@@ -137,6 +137,8 @@ static func find_muzzle_node(weapon_root: Node3D) -> Node3D:
 	if weapon_root == null or not is_instance_valid(weapon_root):
 		return null
 	var m := weapon_root.find_child("MuzzlePoint", true, false)
+	if m == null:
+		m = weapon_root.find_child("Muzzle_Point", true, false)
 	return m as Node3D
 
 
@@ -144,7 +146,9 @@ static func _is_barrel_heat_candidate(mi: MeshInstance3D) -> bool:
 	if mi == null or mi.mesh == null:
 		return false
 	var nm := String(mi.name).to_lower()
-	for bad in ["glove", "sleeve", "grip", "optic", "reticle", "glass", "shell", "brass", "polymer", "tan", "hand", "arm"]:
+	for bad in ["glove", "sleeve", "grip", "optic", "reticle", "glass", "shell", "brass",
+			"polymer", "tan", "hand", "arm", "rail", "clamp", "trunnion", "bolt",
+			"mount", "spring", "receiver", "cradle", "box", "ammo"]:
 		if nm.contains(bad):
 			return false
 	for good in ["steel", "gunmetal", "olive", "barrel", "muzzle", "tube"]:

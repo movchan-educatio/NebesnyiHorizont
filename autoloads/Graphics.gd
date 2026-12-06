@@ -27,7 +27,7 @@ var graphics_settings_path := "%s/Graphics.cfg" % Global.config_dir
 
 var graphics_settings := {"quality": QualityPreset.LOW,
 		"window_mode": WindowMode.FULLSCREEN,
-		"defaults_version": 9,
+		"defaults_version": 10,
 		"resolution": "100",
 		"msaa": GameMSAA.OFF,
 		"af": GameAF.X2,
@@ -37,11 +37,11 @@ var graphics_settings := {"quality": QualityPreset.LOW,
 		"fisheye_msaa": FisheyeMSAA.OFF,
 		"vsync": false,
 		"fps_limit": 60,
-		"fpv_video_mode": FpvVideoMode.ANALOG_58}
+		"fpv_video_mode": FpvVideoMode.DIGITAL_O3}
 var fisheye_resolution := 720
 ## Active FPV downlink look. Kept in Graphics so every level and the pause
 ## menu agree on it, and so the composite shader can be switched live.
-var fpv_video_mode: int = FpvVideoMode.ANALOG_58
+var fpv_video_mode: int = FpvVideoMode.DIGITAL_O3
 ## FPV downlink effects are opt-in: the clean camera is the default for new
 ## pilots and every fresh session.
 var fpv_effects_enabled := false
@@ -128,7 +128,7 @@ func load_graphics_settings() -> String:
 			graphics_settings["shadows"] = Shadows.LOW
 			graphics_settings["fisheye_mode"] = FisheyeMode.OFF
 			graphics_settings["fisheye_msaa"] = FisheyeMSAA.OFF
-			graphics_settings["fpv_video_mode"] = FpvVideoMode.ANALOG_58
+			graphics_settings["fpv_video_mode"] = FpvVideoMode.DIGITAL_O3
 			graphics_settings["vsync"] = false
 			graphics_settings["fps_limit"] = 60
 		# Version 6: the seven-preset list collapsed to LOW / MEDIUM / HIGH.
@@ -159,12 +159,22 @@ func load_graphics_settings() -> String:
 			graphics_settings["shadows"] = Shadows.LOW
 			graphics_settings["defaults_version"] = 8
 			save_graphics_settings()
-		# v9: 60 Hz is the global pacing target on desktop and mobile.  This
-		# changes only the frame cap - texture resolution, PBR materials,
-		# lighting and scenery detail stay at the selected quality preset.
-		if defaults_version < 9:
-			graphics_settings["fps_limit"] = 60
-			graphics_settings["defaults_version"] = 9
+		# v10: Desktop starts on MEDIUM (Crisp AGX + 4-split shadows at balanced FPS)
+		# while mobile platforms and very weak GPUs stay LOW.
+		if defaults_version < 10:
+			var want_med := not _is_mobile_platform() and not _is_very_weak_gpu()
+			if want_med:
+				graphics_settings["quality"] = QualityPreset.MEDIUM
+				graphics_settings["af"] = GameAF.X4
+				graphics_settings["shadows"] = Shadows.MEDIUM
+				graphics_settings["msaa"] = GameMSAA.OFF
+			else:
+				graphics_settings["quality"] = QualityPreset.LOW
+				graphics_settings["af"] = GameAF.X2
+				graphics_settings["shadows"] = Shadows.LOW
+				graphics_settings["msaa"] = GameMSAA.OFF
+			graphics_settings["fps_limit"] = _mobile_refresh_cap(60) if _is_mobile_platform() else 60
+			graphics_settings["defaults_version"] = 10
 			save_graphics_settings()
 		update_window_mode()
 		update_resolution()
@@ -187,16 +197,15 @@ func load_graphics_settings() -> String:
 		text = "Could not open graphics configuration file."
 		text = "%s\nThe defaut settings will be loaded." % err
 	else:
-		# Fresh install defaults to Low quality for responsive frame times across
-		# desktop and mobile GPUs; players can raise it anytime in Settings.
-		graphics_settings["defaults_version"] = 9
-		graphics_settings["quality"] = QualityPreset.LOW
+		# Fresh install: Desktop defaults to MEDIUM (balanced PC lighting/shadows)
+		# and mobile/very weak GPUs default to LOW.
+		var desktop_mid := not _is_mobile_platform() and not _is_very_weak_gpu()
+		graphics_settings["defaults_version"] = 10
+		graphics_settings["quality"] = QualityPreset.MEDIUM if desktop_mid else QualityPreset.LOW
 		graphics_settings["msaa"] = GameMSAA.OFF
-		graphics_settings["af"] = GameAF.X2
-		graphics_settings["shadows"] = Shadows.LOW
-		graphics_settings["fps_limit"] = 60
-		if _is_mobile_platform():
-			graphics_settings["fps_limit"] = _mobile_refresh_cap(60)
+		graphics_settings["af"] = GameAF.X4 if desktop_mid else GameAF.X2
+		graphics_settings["shadows"] = Shadows.MEDIUM if desktop_mid else Shadows.LOW
+		graphics_settings["fps_limit"] = _mobile_refresh_cap(60) if _is_mobile_platform() else 60
 		update_msaa()
 		update_af()
 		update_shadows()
@@ -392,34 +401,14 @@ func _apply_runtime(scene: Node = null) -> void:
 	if vp != null and DisplayServer.get_name() != "headless":
 		if vp.msaa_2d != Viewport.MSAA_DISABLED:
 			vp.msaa_2d = Viewport.MSAA_DISABLED
-		if lvl == QualityPreset.LOW:
-			if not is_equal_approx(vp.scaling_3d_scale, 0.67):
-				vp.scaling_3d_scale = 0.67
-			if not is_equal_approx(vp.fsr_sharpness, 0.85):
-				vp.fsr_sharpness = 0.85
-			if vp.msaa_3d != Viewport.MSAA_DISABLED:
-				vp.msaa_3d = Viewport.MSAA_DISABLED
-		elif lvl == QualityPreset.HIGH:
-			if _is_mobile_platform():
-				graphics_settings["msaa"] = GameMSAA.OFF
-				if vp.msaa_3d != Viewport.MSAA_DISABLED:
-					vp.msaa_3d = Viewport.MSAA_DISABLED
-				if vp.screen_space_aa != Viewport.SCREEN_SPACE_AA_DISABLED:
-					vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-			else:
-				# Guard against MSAA 4X + FXAA + Volumetric Fog stalls on HIGH preset.
-				if int(graphics_settings.get("msaa", GameMSAA.X2)) > GameMSAA.X2:
-					graphics_settings["msaa"] = GameMSAA.X2
-				if vp.msaa_3d != Viewport.MSAA_2X:
-					vp.msaa_3d = Viewport.MSAA_2X
-				if vp.screen_space_aa != Viewport.SCREEN_SPACE_AA_DISABLED:
-					vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		if _is_mobile_platform() and vp.msaa_3d != Viewport.MSAA_DISABLED:
+			vp.msaa_3d = Viewport.MSAA_DISABLED
 	var target_scene := scene if scene != null and is_instance_valid(scene) else get_tree().current_scene
 	if target_scene != null and is_instance_valid(target_scene):
 		_apply_runtime_environment(target_scene, lvl)
 
 
-func _apply_runtime_environment(root: Node, lvl: int) -> void:
+func _apply_runtime_environment(root: Node, _lvl: int) -> void:
 	var envs: Array[Environment] = []
 	for n in root.find_children("*", "WorldEnvironment", true, false):
 		var we := n as WorldEnvironment
@@ -438,15 +427,6 @@ func _apply_runtime_environment(root: Node, lvl: int) -> void:
 	for env in envs:
 		if env.volumetric_fog_enabled:
 			env.volumetric_fog_enabled = false
-		if lvl == QualityPreset.HIGH:
-			if not env.fog_enabled:
-				env.fog_enabled = true
-			if env.fog_height < 6.0:
-				env.fog_height = 8.0
-			if env.fog_height_density <= 0.001:
-				env.fog_height_density = 0.015
-			if env.fog_aerial_perspective < 0.5:
-				env.fog_aerial_perspective = 0.65
 
 
 func apply_quality_preset(level: int) -> void:
@@ -480,7 +460,7 @@ func apply_quality_preset(level: int) -> void:
 
 
 func update_fpv_video_mode() -> void:
-	fpv_video_mode = clampi(int(graphics_settings.get("fpv_video_mode", FpvVideoMode.ANALOG_58)), 0, 3)
+	fpv_video_mode = clampi(int(graphics_settings.get("fpv_video_mode", FpvVideoMode.DIGITAL_O3)), 0, 3)
 	graphics_settings["fpv_video_mode"] = fpv_video_mode
 	emit_signal("fpv_video_mode_changed", fpv_video_mode)
 
@@ -501,7 +481,7 @@ func fpv_video_mode_name(mode: int = -1) -> String:
 	var m := fpv_video_mode if mode < 0 else mode
 	match m:
 		FpvVideoMode.DIGITAL_O3:
-			return "DIGITAL HD"
+			return "UFDS DIGITAL HD"
 		FpvVideoMode.THERMAL_WHITE_HOT:
 			return "FLIR WHITE-HOT"
 		FpvVideoMode.THERMAL_BLACK_HOT:

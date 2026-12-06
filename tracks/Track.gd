@@ -169,7 +169,7 @@ func set_race_state(state: int) -> void:
 func _on_checkpoint_passed(cp: Checkpoint) -> void:
 	if cp != current_checkpoint:
 		return
-	
+	_play_race_stream(CombatSfx.race_stream("gate"))
 	current_checkpoint.set_active(false)
 	if current >= lap_end:
 		if current_lap < laps:
@@ -315,29 +315,48 @@ func _get_active_drone() -> Drone:
 	return null
 
 
+func _play_race_stream(stream: AudioStreamWAV) -> AudioStreamPlayer:
+	if DisplayServer.get_name() == "headless" or stream == null:
+		return null
+	var player := AudioStreamPlayer.new()
+	player.stream = stream
+	player.volume_db = -6.0
+	player.bus = "Master"
+	add_child(player)
+	player.play()
+	player.finished.connect(player.queue_free)
+	return player
+
+
 func _play_beep(high: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var stream := CombatSfx.race_stream("go" if high else "tick")
+	if _play_race_stream(stream) != null:
+		return
+	# Clean 16-bit fallback for builds without the recorded countdown assets.
 	var freq: float = 1600.0 if high else 800.0
 	var dur: float = 0.20 if high else 0.12
 	var rate := 22050
 	var total_samples := int(rate * dur)
 	var pcm := PackedByteArray()
-	pcm.resize(total_samples)
+	pcm.resize(total_samples * 2)
 	for i in range(total_samples):
 		var t := float(i) / float(rate)
 		var s := sin(t * freq * TAU)
-		var env := 1.0 - (float(i) / float(total_samples))
-		var byte_val := int(clampf(s * env * 120.0 + 128.0, 0.0, 255.0))
-		pcm[i] = byte_val
+		var env := sin(PI * float(i) / float(total_samples))
+		pcm.encode_s16(i * 2, int(clampf(s * env * 0.35, -1.0, 1.0) * 32767.0))
 	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_8_BITS
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = rate
 	wav.data = pcm
-	var p := AudioStreamPlayer.new()
-	p.stream = wav
-	p.bus = "Master"
-	add_child(p)
-	p.play()
-	p.finished.connect(p.queue_free)
+	var player := AudioStreamPlayer.new()
+	player.stream = wav
+	player.volume_db = -6.0
+	player.bus = "Master"
+	add_child(player)
+	player.play()
+	player.finished.connect(player.queue_free)
 
 
 func update_countdown(step: int = 1) -> void:

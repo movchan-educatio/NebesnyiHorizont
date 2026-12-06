@@ -8,8 +8,9 @@
 [ext_resource path="res://Assets/Drones/Parts/Motors/Motor1/Motor1.glb" type="PackedScene" id=7]
 [ext_resource path="res://drone/Frame.gd" type="Script" id=8]
 
-[sub_resource type="BoxShape3D" id=1]
-size = Vector3( 0.5, 0.2, 0.5 )
+[sub_resource type="CylinderShape3D" id=1]
+radius = 0.25
+height = 0.20
 
 [node name="Drone1" type="RigidBody3D"]
 mass = 0.7

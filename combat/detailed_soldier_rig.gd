@@ -10,11 +10,27 @@ extends Node3D
 
 const MODEL_PATH := "res://Assets/combat/soldier_detailed_merged.glb"
 const SPETSNAZ_MODEL_PATH := "res://Assets/combat/spetsnaz_soldier.glb"
+const ASSAULT_MODEL_PATH := "res://Assets/combat/infantry_assault.glb"
+const HEAVY_MODEL_PATH := "res://Assets/combat/infantry_heavy.glb"
+const SNIPER_MODEL_PATH := "res://Assets/combat/infantry_sniper.glb"
 const HEIGHT := 2.26
 const EnemyMarkingsScript = preload("res://combat/enemy_markings.gd")
 const WEAPON_BONE_NAME := "Line01_028"
+## Authored infantry clips (baked into the new GLBs). The procedural clips below
+## remain as a fallback for the legacy merged/spetsnaz soldiers.
+const AUTHORED_LOOP_ANIMS := ["Idle_Ready", "Walk_Terrain", "Sprint_Terrain",
+		"Fire_Burst", "Take_Cover", "Cover_Peek_Fire"]
+const AUTHORED_ONESHOT_ANIMS := ["Hit_React", "Death_Collapse"]
 
 static var _stripped_mesh_cache: Dictionary = {}
+
+static func normalize_variant_id(raw: String) -> String:
+	var v := raw.strip_edges().to_lower()
+	if v == "heavy" or v == "mg" or v == "gunner":
+		return "heavy"
+	if v == "sniper" or v == "spetsnaz" or v == "marksman":
+		return "sniper"
+	return "assault"
 
 var variant: String = ""
 var model: Node3D = null
@@ -66,6 +82,19 @@ var _death_progress := 0.0
 var _mobile_animation_hz := -1.0
 var _mobile_animation_accumulator := 0.0
 var clip_player: AnimationPlayer = null
+
+## Authored-animation path (new infantry GLBs with a baked AnimationPlayer).
+var _uses_authored_anims := false
+var _legacy_spetsnaz := false
+var _anim_player: AnimationPlayer = null
+var _active_anim := ""
+var _firing := false
+var _fire_anim_timer := 0.0
+var _hit_anim_timer := 0.0
+var _death_anim_started := false
+var _death_anim_done := false
+var _weapon_attach: BoneAttachment3D = null
+
 var _base_model_pos := Vector3.ZERO
 var _base_model_rot := Vector3.ZERO
 var _rifle_rest := Vector3.ZERO
@@ -102,9 +131,18 @@ const RIFLE_MUZZLE_OFFSET := 0.4867
 func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 	if _ready_ok:
 		return true
-	variant = model_variant
-	var use_spetsnaz := (variant == "spetsnaz" and ResourceLoader.exists(SPETSNAZ_MODEL_PATH))
-	var path := SPETSNAZ_MODEL_PATH if use_spetsnaz else MODEL_PATH
+	variant = normalize_variant_id(model_variant)
+	var path := ASSAULT_MODEL_PATH
+	if variant == "heavy":
+		path = HEAVY_MODEL_PATH
+	elif variant == "sniper":
+		path = SNIPER_MODEL_PATH
+	if not ResourceLoader.exists(path):
+		# Legacy soldiers still work if the new authored GLBs have not been imported.
+		path = SPETSNAZ_MODEL_PATH if ResourceLoader.exists(SPETSNAZ_MODEL_PATH) else MODEL_PATH
+	_uses_authored_anims = path == ASSAULT_MODEL_PATH \
+			or path == HEAVY_MODEL_PATH or path == SNIPER_MODEL_PATH
+	_legacy_spetsnaz = path == SPETSNAZ_MODEL_PATH
 	var packed := load(path) as PackedScene
 	if packed == null:
 		push_warning("[DetailSoldier] missing " + path)
@@ -113,13 +151,15 @@ func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 	if model == null:
 		return false
 	model.name = "Soldier"
-	if use_spetsnaz:
+	if _uses_authored_anims:
+		# The new GLBs face +Z; game forward is -Z for every combat script.
+		model.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+	elif _legacy_spetsnaz:
 		# spetsnaz_soldier.glb is baked upright facing -Z at 1.88 m in Blender.
 		model.rotation_degrees = Vector3.ZERO
 	else:
-		# The authored file is authored lying on its back after the glTF axis
-		# conversion.  Stand it up and turn it so its face follows the node's -Z
-		# (the direction EnemyRifleman calls "forward").
+		# The merged file is authored lying on its back after the glTF axis
+		# conversion.  Stand it up and turn it so its face follows the node's -Z.
 		model.rotation_degrees = Vector3(90.0, 180.0, 0.0)
 	add_child(model)
 
@@ -141,27 +181,70 @@ func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 		# A huge margin kept skinned meshes alive offscreen; the rig re-anchors
 		# its feet in local space, so the normal small margin is safe.
 		mi.extra_cull_margin = 2.5
+
+	_anim_player = _find_animation_player(model)
+	if _uses_authored_anims and _anim_player != null:
+		_anim_player.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		for clip_name in AUTHORED_LOOP_ANIMS:
+			if _anim_player.has_animation(clip_name):
+				var loop_clip := _anim_player.get_animation(clip_name)
+				if loop_clip != null:
+					loop_clip.loop_mode = Animation.LOOP_LINEAR
+		for once_name in AUTHORED_ONESHOT_ANIMS:
+			if _anim_player.has_animation(once_name):
+				var once_clip := _anim_player.get_animation(once_name)
+				if once_clip != null:
+					once_clip.loop_mode = Animation.LOOP_NONE
+		clip_player = _anim_player
+
 	_cache_bones()
-	_apply_base_pose()
-	_build_rifle_prop()
+	if _uses_authored_anims:
+		# The authored rifle is part of the skinned mesh: keep it and attach the
+		# muzzle marker to the weapon bone rather than building a box carbine.
+		_setup_authored_weapon_attachment()
+		if _anim_player != null and _anim_player.has_animation("Idle_Ready"):
+			_anim_player.play("Idle_Ready")
+			_anim_player.advance(0.0)
+			_active_anim = "Idle_Ready"
+	else:
+		_apply_base_pose()
+		_build_rifle_prop()
 	_capture_rest_heights()
 	if team_id == 0:
 		_build_team_patch(team_id)
-	elif variant != "spetsnaz" and QualityManager.get_active_level() != QualityManager.Level.LOW:
+	elif not _legacy_spetsnaz and QualityManager.get_active_level() != QualityManager.Level.LOW:
 		# The shoulder marking is a separate one-draw mesh per soldier.  On the
 		# 60 FPS profiles the squad is seen from 20+ m, so skip it and keep the
 		# draw budget for the body mesh.  Spetsnaz carries authored shoulder patches.
 		EnemyMarkingsScript.mark_infantry(self)
 	scale = Vector3.ONE * 1.8
 	_ready_ok = true
-	if OS.get_name() == "iOS" or OS.has_feature("mobile") \
-			or OS.has_environment("MOBILE_UI"):
+	if (OS.get_name() == "iOS" or OS.has_feature("mobile") \
+			or OS.has_environment("MOBILE_UI")) and not _uses_authored_anims:
 		_ensure_clip_preview()
 	return true
 
 
 func _cache_bones() -> void:
-	if variant == "spetsnaz":
+	if _uses_authored_anims:
+		_b_pelvis = _bone("Hips")
+		_b_thigh_l = _bone("LeftUpperLeg")
+		_b_thigh_r = _bone("RightUpperLeg")
+		_b_calf_l = _bone("LeftLowerLeg")
+		_b_calf_r = _bone("RightLowerLeg")
+		_b_foot_l = _bone("LeftFoot")
+		_b_foot_r = _bone("RightFoot")
+		_b_spine = _bone("Spine")
+		_b_spine1 = _bone("Chest")
+		_b_spine2 = _bone("Chest")
+		_b_spine3 = _bone("UpperChest")
+		_b_neck = _bone("Neck")
+		_b_head = _bone("Head")
+		_b_support = _bone("LeftUpperArm")
+		_b_forearm_l = _bone("LeftLowerArm")
+		_b_arm_r = _bone("RightUpperArm")
+		_b_forearm_r = _bone("RightLowerArm")
+	elif _legacy_spetsnaz:
 		_b_pelvis = _bone("Bip01_Pelvis")
 		_b_thigh_l = _bone("Bip01_L_Thigh")
 		_b_thigh_r = _bone("Bip01_R_Thigh")
@@ -247,7 +330,7 @@ func _set_spetsnaz_arms(reload_blend: float = 0.0, aim_pitch: float = 0.0) -> vo
 
 
 func _apply_base_pose() -> void:
-	if variant == "spetsnaz":
+	if _legacy_spetsnaz:
 		# Fold arms down and forward from A-pose into a combat rifle-ready hold.
 		_set_spetsnaz_arms(0.0, 0.0)
 		return
@@ -295,11 +378,11 @@ func _build_rifle_prop() -> void:
 ## drop: six primitives, one shared material, plus the muzzle marker.
 func _build_procedural_rifle() -> void:
 	var grip_pos := Vector3(0.303, 1.235, -0.090)
-	var b_r_hand := _bone("Bip01_R_Hand" if variant == "spetsnaz" else "Bip01 R Hand")
+	var b_r_hand := _bone("Bip01_R_Hand" if _legacy_spetsnaz else "Bip01 R Hand")
 	if skeleton != null and b_r_hand >= 0:
 		skeleton.force_update_all_bone_transforms()
 		grip_pos = to_local(skeleton.to_global(skeleton.get_bone_global_pose(b_r_hand).origin))
-	elif variant == "spetsnaz":
+	elif _legacy_spetsnaz:
 		grip_pos = Vector3(0.14, 1.25, -0.34)
 	rifle_pivot = Node3D.new()
 	rifle_pivot.name = "RiflePivot"
@@ -372,7 +455,16 @@ func set_walk(phase: float, stride: float) -> void:
 	# On the desktop path an idle caller passes the same values every frame, so
 	# only re-pose when the gait actually changed.
 	if changed and _mobile_animation_hz < 0.0:
-		_update_pose(0.0)
+		if _uses_authored_anims:
+			_update_authored_animation(0.0)
+		else:
+			_update_pose(0.0)
+
+
+## Firing state is latched by the owner for the whole burst; the authored player
+## blends between Fire_Burst and Cover_Peek_Fire based on the crouch pose.
+func set_firing(firing: bool) -> void:
+	_firing = firing
 
 
 func set_crouch(crouching: bool) -> void:
@@ -393,6 +485,7 @@ func set_look_yaw(yaw: float) -> void:
 
 func kick() -> void:
 	_kick = 1.0
+	_fire_anim_timer = 0.45
 
 
 func start_reload(duration: float = 1.8) -> void:
@@ -411,6 +504,7 @@ func hit_react(heavy: bool = false) -> void:
 		return
 	_hit_flinch = 1.0 if heavy else 0.65
 	_hit_dir = -1.0 if randf() < 0.5 else 1.0
+	_hit_anim_timer = 0.42
 
 
 func play_death(variant: int = -1) -> void:
@@ -433,7 +527,10 @@ func set_mobile_animation_lod(distance: float) -> void:
 		if was_suspended and next_hz > 0.0 and _ready_ok:
 			_crouch_t = _crouch_target
 			_crouch = _crouch_t * _crouch_t * (3.0 - 2.0 * _crouch_t)
-			_update_pose(0.0)
+			if _uses_authored_anims:
+				_update_authored_animation(0.0)
+			else:
+				_update_pose(0.0)
 
 
 ## Reference/preview clips baked from the procedural poses. Gameplay stays
@@ -456,6 +553,14 @@ func _ensure_clip_preview() -> void:
 
 
 func preview_clip(clip_name: String, speed: float = 1.0) -> bool:
+	# The authored player already hosts the eight baked clips; never replace it
+	# with the procedural preview player for these soldiers.
+	if _uses_authored_anims and _anim_player != null and is_instance_valid(_anim_player) \
+			and _anim_player.has_animation(clip_name):
+		_anim_player.play(clip_name)
+		_anim_player.speed_scale = speed
+		_active_anim = clip_name
+		return true
 	if clip_player == null:
 		_ensure_clip_preview()
 	if clip_player == null or not clip_player.has_animation("soldier/" + clip_name):
@@ -463,6 +568,14 @@ func preview_clip(clip_name: String, speed: float = 1.0) -> bool:
 	clip_player.play("soldier/" + clip_name)
 	clip_player.speed_scale = speed
 	return true
+
+
+func uses_authored_animations() -> bool:
+	return _uses_authored_anims
+
+
+func get_active_animation() -> String:
+	return _active_anim
 
 
 func stop_preview() -> void:
@@ -489,6 +602,8 @@ func _process(delta: float) -> void:
 			return
 		pose_delta = _mobile_animation_accumulator
 		_mobile_animation_accumulator = 0.0
+	_fire_anim_timer = maxf(0.0, _fire_anim_timer - pose_delta)
+	_hit_anim_timer = maxf(0.0, _hit_anim_timer - pose_delta)
 	_breath_phase += pose_delta * (2.2 + _walk_stride * 2.4)
 	_sway_phase += pose_delta * (0.9 + _walk_stride * 0.5)
 	_aim_smooth = lerpf(_aim_smooth, _aim_pitch, 1.0 - exp(-pose_delta / 0.09))
@@ -499,11 +614,84 @@ func _process(delta: float) -> void:
 	_hit_flinch = move_toward(_hit_flinch, 0.0, pose_delta * 4.2)
 	if _reload_time > 0.0:
 		_reload_time = maxf(0.0, _reload_time - pose_delta)
+	if _uses_authored_anims:
+		# Baked clips own the skeleton; the procedural bone solver must not touch
+		# it. The collapse finishes on its own and pins the corpse to the floor.
+		_update_authored_animation(pose_delta)
+		return
 	if _dead:
 		_death_progress = move_toward(_death_progress, 1.0, pose_delta * 2.1)
 	_update_pose(pose_delta)
 	if _dead and _death_progress >= 1.0:
 		set_process(false)
+
+
+## Drives the baked AnimationPlayer clips. Priority: death > hit > cover/fire >
+## locomotion > idle; advance() is explicit because playback is manual.
+func _update_authored_animation(pose_delta: float) -> void:
+	if skeleton == null or _anim_player == null or not is_instance_valid(_anim_player):
+		return
+	if _dead:
+		if not _anim_player.has_animation("Death_Collapse"):
+			_death_anim_done = true
+			_death_progress = 1.0
+			set_process(false)
+			return
+		if not _death_anim_started:
+			_death_anim_started = true
+			_anim_player.play("Death_Collapse", 0.08)
+			_anim_player.speed_scale = 1.0
+			_active_anim = "Death_Collapse"
+		_anim_player.advance(pose_delta)
+		var collapse := _anim_player.get_animation("Death_Collapse")
+		var anim_len := collapse.length if collapse != null else 0.0
+		_death_progress = clampf(_anim_player.current_animation_position \
+				/ maxf(anim_len, 0.001), 0.0, 1.0)
+		if _death_progress >= 1.0 or _anim_player.current_animation_position >= anim_len - 0.02 \
+				or (anim_len > 0.0 and not _anim_player.is_playing()):
+			if not _anim_player.is_playing() and _anim_player.has_animation("Death_Collapse"):
+				_anim_player.play("Death_Collapse", 0.0)
+			_anim_player.seek(anim_len, true)
+			_anim_player.advance(0.0)
+			_death_progress = 1.0
+			_death_anim_done = true
+			set_process(false)
+		return
+
+	var target_anim := "Idle_Ready"
+	var spd := 1.0
+	var blend := 0.18
+	if _hit_anim_timer > 0.0 and _anim_player.has_animation("Hit_React"):
+		target_anim = "Hit_React"
+		spd = 1.15
+		blend = 0.08
+	elif _crouch > 0.45:
+		if (_firing or _fire_anim_timer > 0.0) and _anim_player.has_animation("Cover_Peek_Fire"):
+			target_anim = "Cover_Peek_Fire"
+			spd = 1.0
+			blend = 0.12
+		elif _anim_player.has_animation("Take_Cover"):
+			target_anim = "Take_Cover"
+			spd = 1.0
+			blend = 0.15
+	elif (_firing or _fire_anim_timer > 0.0) and _anim_player.has_animation("Fire_Burst"):
+		target_anim = "Fire_Burst"
+		spd = 1.0
+		blend = 0.10
+	elif _walk_stride > 0.08:
+		if _run_blend >= 0.55 and _anim_player.has_animation("Sprint_Terrain"):
+			target_anim = "Sprint_Terrain"
+			spd = clampf(_walk_stride * 0.9, 0.8, 1.45)
+			blend = 0.15
+		else:
+			target_anim = "Walk_Terrain"
+			spd = clampf(_walk_stride * 1.05, 0.75, 1.40)
+			blend = 0.15
+	if target_anim != _active_anim or not _anim_player.is_playing():
+		_active_anim = target_anim
+		_anim_player.play(target_anim, blend)
+	_anim_player.speed_scale = spd
+	_anim_player.advance(pose_delta)
 
 
 func _update_pose(_delta: float) -> void:
@@ -536,7 +724,7 @@ func _update_pose(_delta: float) -> void:
 		var prog := 1.0 - (_reload_time / _reload_duration)
 		reload_blend = sin(prog * PI)
 
-	if variant == "spetsnaz":
+	if _legacy_spetsnaz:
 		_apply_spetsnaz_bones(swing, walk_w, amp, crouch_hip, crouch_knee,
 				crouch_foot, heel_toe, lean, head_pitch, flinch_yaw, reload_blend)
 	else:
@@ -686,7 +874,7 @@ func _apply_death_pose() -> void:
 	var hip_fold := 0.72 * k if _death_variant != 1 else 0.38 * k
 	var sp_pitch := (0.42 if _death_variant == 0 else -0.28) * k
 	var sp3_pitch := (0.48 if _death_variant == 0 else -0.32) * k
-	if variant == "spetsnaz":
+	if _legacy_spetsnaz:
 		if _b_thigh_l >= 0:
 			skeleton.set_bone_pose_rotation(_b_thigh_l,
 					_rot_rig(_b_thigh_l, "x", hip_fold) * _rest[_b_thigh_l])
@@ -746,7 +934,7 @@ func _apply_death_pose() -> void:
 			skeleton.set_bone_pose_rotation(_b_support,
 					Quaternion(Vector3.UP, deg_to_rad(90.0 - 52.0 * k)))
 	if model != null:
-		var drop_y := (-0.14 if variant == "spetsnaz" else -0.78) * k
+		var drop_y := (-0.14 if _legacy_spetsnaz else -0.78) * k
 		model.position = _base_model_pos + Vector3(0.0, drop_y, 0.0)
 		var pitch_fall := deg_to_rad(74.0) if _death_variant == 0 else (deg_to_rad(-68.0) if _death_variant == 1 else deg_to_rad(52.0))
 		var roll_fall := deg_to_rad(64.0) if _death_variant == 2 else deg_to_rad(14.0)
@@ -792,6 +980,65 @@ func _find_skeleton(node: Node) -> Skeleton3D:
 		if found != null:
 			return found
 	return null
+
+
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for c in node.get_children():
+		var found := _find_animation_player(c)
+		if found != null:
+			return found
+	return null
+
+
+## The new infantry GLBs ship the rifle inside the skinned mesh. We only add a
+## BoneAttachment3D + pivot + marker so tracers and FX still have a muzzle, and
+## never strip or replace the authored weapon geometry.
+func _setup_authored_weapon_attachment() -> void:
+	if model == null:
+		return
+	var existing_muzzle := model.find_child("MuzzlePoint", true, false) as Node3D
+	var attach: BoneAttachment3D = null
+	if existing_muzzle != null and existing_muzzle.get_parent() is BoneAttachment3D \
+			and existing_muzzle.get_parent().get_parent() == skeleton:
+		attach = existing_muzzle.get_parent() as BoneAttachment3D
+	if attach == null and skeleton != null:
+		var bone_name := "RightHand"
+		if skeleton.find_bone("WeaponMount") >= 0:
+			bone_name = "WeaponMount"
+		attach = BoneAttachment3D.new()
+		attach.name = "WeaponMountAttachment"
+		attach.bone_name = bone_name
+		skeleton.add_child(attach)
+	_weapon_attach = attach
+
+	var muzzle_local := Vector3(0.0, 0.077, 0.704)
+	if attach != null:
+		skeleton.force_update_all_bone_transforms()
+		if existing_muzzle != null:
+			if is_inside_tree() and attach.is_inside_tree() and existing_muzzle.is_inside_tree():
+				var rel := attach.global_transform.affine_inverse() * existing_muzzle.global_position
+				muzzle_local = rel if rel.length() < 8.0 else existing_muzzle.position
+			else:
+				muzzle_local = existing_muzzle.position
+
+	rifle_pivot = Node3D.new()
+	rifle_pivot.name = "RiflePivot"
+	if attach != null:
+		attach.add_child(rifle_pivot)
+	else:
+		model.add_child(rifle_pivot)
+	rifle_pivot.position = muzzle_local
+	_rifle_rest = rifle_pivot.position
+	_rifle_basis = Basis.IDENTITY
+
+	muzzle = Marker3D.new()
+	muzzle.name = "Muzzle"
+	muzzle.position = Vector3.ZERO
+	rifle_pivot.add_child(muzzle)
+	if muzzle == null:
+		push_warning("[DetailSoldier] authored muzzle marker missing")
 
 
 func _find_rifle_mesh(node: Node) -> MeshInstance3D:

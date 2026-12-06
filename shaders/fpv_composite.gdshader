@@ -28,10 +28,10 @@ uniform float scanline_amount : hint_range(0.0, 0.5) = 0.06;
 uniform float noise_amount : hint_range(0.0, 0.25) = 0.025;
 uniform float vignette_amount : hint_range(0.0, 1.0) = 0.42;
 uniform float aberration : hint_range(0.0, 0.01) = 0.0022;
-uniform float barrel : hint_range(0.0, 0.3) = 0.038;
-uniform float desaturation : hint_range(0.0, 1.0) = 0.06;
-uniform float flicker : hint_range(0.0, 1.0) = 0.015;
-uniform vec3 tint = vec3(0.96, 1.0, 0.98);
+uniform float barrel : hint_range(0.0, 0.3) = 0.0;
+uniform float desaturation : hint_range(0.0, 1.0) = 0.04;
+uniform float flicker : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 tint = vec3(0.98, 1.0, 0.99);
 
 // ---- live link state (set by reb_system.gd) --------------------------------
 uniform int video_mode : hint_range(0, 3) = 0; // 0 analog, 1 digital, 2 white-hot, 3 black-hot
@@ -91,9 +91,17 @@ float hash11(float p) {
 }
 
 vec2 barrel_warp(vec2 uv, float k) {
+	if (k <= 0.0001) {
+		return uv;
+	}
+	float asp = screen_size.x / max(screen_size.y, 1.0);
 	vec2 c = uv - 0.5;
-	float r2 = dot(c, c);
-	return 0.5 + c * (1.0 + k * r2 * 2.0);
+	vec2 ca = vec2(c.x * asp, c.y);
+	float r2 = dot(ca, ca);
+	// Auto-zoom corners inward so barrel distortion never stretches out-of-bounds pixels.
+	float corner_r2 = 0.25 * (asp * asp + 1.0);
+	float edge_zoom = 1.0 / (1.0 + k * corner_r2 * 1.15);
+	return clamp(0.5 + c * edge_zoom * (1.0 + k * r2 * 1.15), vec2(0.001), vec2(0.999));
 }
 
 vec3 sample_screen(vec2 uv, float chroma) {
@@ -152,11 +160,15 @@ vec3 analog_pass(vec2 uv, vec3 base) {
 	return col;
 }
 
-// --- DIGITAL O3 / Walksnail -------------------------------------------------
+// --- DIGITAL O3 / Walksnail (UFDS Digital Clean by default) ---------------
 vec3 digital_pass(vec2 uv, vec3 base) {
 	vec2 size = screen_size;
 	float rate = clamp(bitrate_mbps / 50.0, 0.02, 1.0);
-	float block_px = mix(1.0, 30.0, pow(1.0 - rate, 2.15));
+	if (rate >= 0.84 && packet_loss <= 0.02 && latency_spike <= 0.02) {
+		// Clean HD UFDS link: crisp image with zero synthetic macroblock noise.
+		return base;
+	}
+	float block_px = mix(1.0, 28.0, pow(1.0 - rate, 2.15));
 	vec2 blocks = max(floor(size / block_px), vec2(1.0));
 	vec2 block_uv = (floor(uv * blocks) + 0.5) / blocks;
 
@@ -262,19 +274,19 @@ void fragment() {
 
 		vec3 col;
 		if (video_mode == 0) {
-			col = analog_pass(uv, base);
+			col = analog_pass(warped, base);
 		} else if (video_mode == 1) {
 			col = digital_pass(warped, base);
 		} else {
 			col = thermal_pass(warped, base, video_mode == 3);
 		}
 
-		// Common lens falloff and sensor character.
+		// Subtle UFDS edge vignette; zero 7.5 Hz screen flicker.
 		vec2 centered = uv - 0.5;
-		float vig = 1.0 - dot(centered, centered) * (vignette_amount + vignette_intensity * 0.5);
+		float vig_str = (video_mode == 1) ? vignette_amount * 0.45 : (vignette_amount + vignette_intensity * 0.4);
+		float vig = 1.0 - dot(centered, centered) * vig_str;
 		col *= clamp(vig, 0.0, 1.0);
 		col *= tint;
-		col *= 1.0 + sin(TIME * 47.0) * flicker * 0.5;
 
 		COLOR = vec4(clamp(col, 0.0, 1.0), 1.0);
 	}

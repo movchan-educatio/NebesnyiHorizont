@@ -452,7 +452,7 @@ func _add_airport_tree_colliders(xforms: Array[Transform3D]) -> void:
 		if faces.is_empty():
 			continue
 		var shape := ConcavePolygonShape3D.new()
-		shape.backface_collision = true
+		shape.backface_collision = false
 		shape.set_faces(PackedVector3Array(faces))
 		var body := StaticBody3D.new()
 		body.name = "AirportTreeCol_%d_%d" % [cell.x, cell.y]
@@ -701,26 +701,27 @@ func _apply_airport_grade() -> void:
 		env.fog_enabled = true
 		env.fog_light_color = Color(0.74, 0.67, 0.57, 1.0)
 		env.fog_density = 0.00055
-		env.tonemap_mode = Environment.TONE_MAPPER_ACES
-		env.tonemap_exposure = 1.20
-		env.ambient_light_energy = 0.96
-		env.ambient_light_sky_contribution = 0.76
-		env.background_energy_multiplier = 1.04
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_white = 6.0
+		env.tonemap_exposure = 1.02
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_energy = 0.50
+		env.ambient_light_sky_contribution = 0.65
+		env.background_energy_multiplier = 1.0
 		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.06
-		env.adjustment_contrast = 1.04
+		env.adjustment_brightness = 1.0
+		env.adjustment_contrast = 1.06
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
-		sun.rotation_degrees = Vector3(-38.0, -28.0, 12.0)
+		sun.rotation_degrees = Vector3(-38.0, -28.0, 0.0)
 		sun.light_color = Color(1.0, 0.86, 0.72, 1.0)
 		sun.light_energy = 3.05
-		# Keep a bias floor for the large flat tarmac/ruins surfaces: too small
-		# a value stripes the ground on mobile shadow maps at grazing angles.
-		sun.shadow_bias = maxf(sun.shadow_bias, 0.035)
-		sun.shadow_normal_bias = maxf(sun.shadow_normal_bias, 1.5)
+		QualityManagerScript.apply_sun(sun)
+		if we != null and we.environment != null:
+			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 	var fill := get_node_or_null("FillLight") as DirectionalLight3D
 	if fill != null:
-		fill.light_energy = 0.56
+		fill.queue_free()
 
 
 func _build_airport_collision() -> void:

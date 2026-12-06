@@ -17,6 +17,7 @@ const AIR_TARGET_BLAST_BONUS := 2.0
 
 var radius := 8.0
 var damage := 450.0
+@export var silent := false
 var _damage_pending := true
 var _age := 0.0
 var _pooled := false
@@ -81,13 +82,14 @@ static func _pop_pooled(pool: Array) -> Node:
 
 
 static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8.0,
-		blast_damage: float = 450.0) -> Explosion:
+		blast_damage: float = 450.0, is_silent: bool = false) -> Explosion:
 	var explosion := _pop_pooled(_explosion_pool) as Explosion
 	if explosion != null:
 		explosion._pooled = false
 		explosion._skip_build = false
 		explosion.radius = blast_radius
 		explosion.damage = blast_damage
+		explosion.silent = is_silent
 		explosion._age = 0.0
 		explosion._damage_pending = true
 		explosion.reparent(parent, false)
@@ -99,6 +101,7 @@ static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8
 	explosion = Explosion.new()
 	explosion.radius = blast_radius
 	explosion.damage = blast_damage
+	explosion.silent = is_silent
 	parent.add_child(explosion)
 	explosion.global_position = world_position
 	return explosion
@@ -264,16 +267,29 @@ func _route_last_sfx_bus(parent: Node, bus_name: StringName) -> void:
 func _build_vfx() -> void:
 	if not is_inside_tree():
 		return
+	var tree := get_tree()
+	var scene := tree.current_scene if tree != null else get_parent()
+	if scene != null and is_instance_valid(scene):
+		var living := scene.get_node_or_null("LivingWorld")
+		if living != null and living.has_method("notify_blast"):
+			living.call("notify_blast", global_position)
+		if damage > 0.0 and scene.has_method("add_camera_trauma"):
+			var player_drone := scene.get_node_or_null("Drone") as Node3D
+			if player_drone != null and is_instance_valid(player_drone):
+				var dist := player_drone.global_position.distance_to(global_position)
+				if dist < 55.0:
+					scene.call("add_camera_trauma", clampf((1.0 - dist / 55.0) * 0.55, 0.08, 0.55))
 	if DisplayServer.get_name() == "headless":
 		return
 	var p := get_parent()
 	var is_real_blast := damage > 0.0
 	var is_heavy_blast := radius >= 9.0 or damage >= 800.0
-	CombatSfxScript.play_boom(p, global_position,
-			5.5 if is_real_blast else 2.0,
-			is_real_blast,
-			is_heavy_blast if is_real_blast else false)
-	_route_last_sfx_bus(p, &"Combat")
+	if not silent:
+		CombatSfxScript.play_boom(p, global_position,
+				5.5 if is_real_blast else 2.0,
+				is_real_blast,
+				is_heavy_blast if is_real_blast else false)
+		_route_last_sfx_bus(p, &"Combat")
 	if damage > 0.0:
 		# A delayed, quieter tail makes the blast read as a real pressure wave
 		# rather than a single dry sample.  Ambient explosions skip it to keep
@@ -287,8 +303,9 @@ func _build_vfx() -> void:
 		tail.timeout.connect(func() -> void:
 			var tp := tail_parent_ref.get_ref() as Node
 			if tp != null and is_instance_valid(tp):
-				CombatSfxScript.play_boom(tp, tail_pos, -13.0)
-				_route_last_sfx_bus(tp, &"Combat")
+				if not silent:
+					CombatSfxScript.play_boom(tp, tail_pos, -13.0)
+					_route_last_sfx_bus(tp, &"Combat")
 			tail.queue_free())
 		tail.start()
 	var true_ground_y := _resolve_ground_y(global_position)
@@ -334,6 +351,24 @@ static var _crater_clod_mat: StandardMaterial3D = null
 static var _flash_quad_cache: QuadMesh = null
 static var _radial_tex_cache: GradientTexture2D = null
 static var _soft_tex_cache: GradientTexture2D = null
+
+
+static func clear_caches() -> void:
+	for node in _explosion_pool:
+		if node != null and is_instance_valid(node):
+			(node as Node).queue_free()
+	_explosion_pool.clear()
+	for node in _spark_pool:
+		if node != null and is_instance_valid(node):
+			(node as Node).queue_free()
+	_spark_pool.clear()
+	_pool_root_ref = null
+	_particle_quad_cache.clear()
+	_crater_texture = null
+	_crater_clod_mat = null
+	_flash_quad_cache = null
+	_radial_tex_cache = null
+	_soft_tex_cache = null
 
 
 static func _ensure_crater_texture() -> GradientTexture2D:

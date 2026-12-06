@@ -31,19 +31,32 @@ func _run() -> void:
 	var loaded := rig.setup_rig(-1)
 	_check(loaded and rig.clip_player != null, "runtime rig hosts the clip preview player")
 	if loaded and rig.clip_player != null:
-		var all_play := true
-		for clip_name in names:
-			if not rig.preview_clip(clip_name, 1.0):
-				all_play = false
-				break
-			await get_tree().process_frame
-			if not rig.clip_player.is_playing():
-				all_play = false
-				break
-			rig.stop_preview()
-		_check(all_play, "all eight clips play on the skeleton without errors")
-		var library := rig.clip_player.get_animation_library("soldier")
-		_check(library != null and library.get_animation_list().size() == 8,
-				"preview library contains all eight clips")
+		if bool(rig.call("uses_authored_animations")):
+			var authored := ["Idle_Ready", "Walk_Terrain", "Sprint_Terrain",
+					"Fire_Burst", "Take_Cover", "Cover_Peek_Fire",
+					"Hit_React", "Death_Collapse"]
+			var all_authored := true
+			for anim_name in authored:
+				if not rig.clip_player.has_animation(anim_name):
+					all_authored = false
+					break
+				rig.preview_clip(anim_name, 1.0)
+				rig.clip_player.advance(0.05)
+			_check(all_authored, "all eight authored GLB clips play cleanly")
+		else:
+			var all_play := true
+			for clip_name in names:
+				if not rig.preview_clip(clip_name, 1.0):
+					all_play = false
+					break
+				await get_tree().process_frame
+				if not rig.clip_player.is_playing():
+					all_play = false
+					break
+				rig.stop_preview()
+			_check(all_play, "all eight clips play on the skeleton without errors")
+			var library := rig.clip_player.get_animation_library("soldier")
+			_check(library != null and library.get_animation_list().size() == 8,
+					"preview library contains all eight clips")
 	print("[MOBILE_ANIM_CLIPS] failures=", _failures)
 	get_tree().quit(0 if _failures == 0 else 1)

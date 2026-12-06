@@ -334,26 +334,26 @@ static func _used_collider(cat: int, v: int) -> void:
 	var center := Vector3(0.0, 0.9, 0.0)
 	match cat:
 		0:
-			size = Vector3(1.0, 1.1, 1.0)
-			center = Vector3(0.0, 0.55, 0.0)
+			size = Vector3(0.84, 1.0, 0.84)
+			center = Vector3(0.0, 0.50, 0.0)
 		1:
-			size = Vector3(1.25, 1.1, 1.25)
-			center = Vector3(0.0, 0.55, 0.0)
+			size = Vector3(1.05, 1.0, 1.05)
+			center = Vector3(0.0, 0.50, 0.0)
 		2:
-			size = Vector3(2.0, 1.2, 1.1)
+			size = Vector3(1.70, 1.05, 0.92)
 		3, 4, 5, 7:
-			size = Vector3(2.4, 1.8, 1.8)
+			size = Vector3(2.05, 1.60, 1.50)
 		6:
-			size = Vector3(1.8, 1.3, 1.5)
-			center = Vector3(0.0, 0.65, 0.0)
+			size = Vector3(1.50, 1.15, 1.25)
+			center = Vector3(0.0, 0.57, 0.0)
 		8:
-			size = Vector3(1.8, 1.0, 1.5)
-			center = Vector3(0.0, 0.5, 0.0)
+			size = Vector3(1.50, 0.90, 1.25)
+			center = Vector3(0.0, 0.45, 0.0)
 		9:
 			if v == 3 or v == 9:
 				return
-			size = Vector3(2.2, 1.2, 1.0)
-			center = Vector3(0.0, 0.6, 0.0)
+			size = Vector3(1.85, 1.05, 0.85)
+			center = Vector3(0.0, 0.52, 0.0)
 		_:
 			return
 	_collide(center, size)

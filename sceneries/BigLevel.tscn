@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://sceneries/BigLevel.gd" id="1_level"]
 [ext_resource type="PackedScene" path="res://drone/drones/Drone1.tscn" id="2_drone"]
@@ -7,6 +7,7 @@
 [ext_resource type="PackedScene" path="res://combat/combat_hud.tscn" id="9_hud"]
 [ext_resource type="Script" path="res://combat/combat_system.gd" id="10_combat"]
 [ext_resource type="PackedScene" path="res://fpv/fpv_overlay.tscn" id="11_fpv"]
+[ext_resource type="Script" path="res://drone/FPVCamera/FPVCamera.gd" id="12_fpvcam"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMat"]
 sky_top_color = Color(0.06, 0.1, 0.24, 1)
@@ -74,8 +75,9 @@ transform = Transform3D(1, 0, 0, 0, 0.866025, -0.5, 0, 0.5, 0.866025, 0, 0.08, -
 cull_mask = 1
 current = true
 fov = 110.0
-near = 0.02
-far = 3600.0
+near = 0.05
+far = 2500.0
+script = ExtResource("12_fpvcam")
 
 [node name="RadioController" type="Node" parent="."]
 script = ExtResource("5_radio")

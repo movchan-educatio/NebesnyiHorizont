@@ -43,6 +43,11 @@ func _ready() -> void:
 				int(OS.get_environment("DRONE_HANGAR_TEST_SELECT")))
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and _preview != null and is_instance_valid(_preview):
+		_preview.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
+
+
 func _build() -> void:
 	add_child(MenuUI.background(MenuUI.BG))
 
@@ -583,6 +588,7 @@ func _show_model(index: int) -> void:
 	DronePropellerSystem.setup_propellers(model, index,
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 	DroneCatalog._apply_composite_detail(model, index)
+	DroneCatalog._mount_active_weapon(model, index)
 	MenuUI.fit_preview_model(model, 1.25, -0.18)
 	_fit_preview_camera()
 	if MenuUI.is_mobile_ui():

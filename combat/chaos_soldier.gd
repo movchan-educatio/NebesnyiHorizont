@@ -32,6 +32,11 @@ var _last_snap_z := 1.0e9
 
 
 func _ready() -> void:
+	if variant.is_empty():
+		# Deterministic class mix from instance id + child count, so both teams
+		# field assault/heavy/sniper soldiers without any random draw.
+		var mix := (absi(get_instance_id()) + get_child_count()) % 5
+		variant = "assault" if mix < 3 else ("heavy" if mix == 3 else "sniper")
 	super._ready()
 	add_to_group("chaos_soldier")
 	max_health = 100.0
@@ -55,6 +60,9 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if is_destroyed or _disabled:
 		return
+	if _detailed_rig != null:
+		_detailed_rig.set_firing(_chaos_burst > 0 and _reload_timer <= 0.0
+				and target != null and is_instance_valid(target))
 	if battle == null or not is_instance_valid(battle):
 		return
 	_update_lod(delta)

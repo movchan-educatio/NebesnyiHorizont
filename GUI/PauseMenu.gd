@@ -19,6 +19,7 @@ var btn_switch_drone: Button
 var btn_controls: Button
 var btn_touch_sticks: Button
 var btn_hud_layout: Button
+var btn_weather: Button
 var btn_quit: Button
 
 var quad_settings: Control = preload("res://GUI/QuadSettingsMenu.tscn").instantiate()
@@ -45,6 +46,7 @@ func _ready() -> void:
 	_bind_button(btn_controls, Callable(self, "_on_controls_pressed"))
 	_bind_button(btn_touch_sticks, Callable(self, "_on_touch_sticks_toggled"))
 	_bind_button(btn_hud_layout, Callable(self, "_on_hud_layout_pressed"))
+	_bind_button(btn_weather, Callable(self, "_on_weather_cycle_pressed"))
 	_bind_button(btn_quad, Callable(self, "_on_quad_pressed"))
 	if btn_help != null:
 		btn_help.visible = false
@@ -148,12 +150,16 @@ func _apply_military_styling() -> void:
 	btn_hud_layout.name = "ButtonHudLayout"
 	vbox.add_child(btn_hud_layout)
 
+	btn_weather = Button.new()
+	btn_weather.name = "ButtonWeather"
+	vbox.add_child(btn_weather)
+
 	btn_quit = Button.new()
 	btn_quit.name = "ButtonQuit"
 	vbox.add_child(btn_quit)
 
-	# Ensure clean order: header -> title -> resume -> switch_drone -> controls -> touch_sticks -> hud_layout -> quad -> options -> main_menu -> quit
-	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu, btn_quit]
+	# Ensure clean order: header -> title -> resume -> switch_drone -> controls -> touch_sticks -> hud_layout -> weather -> quad -> options -> main_menu -> quit
+	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu, btn_quit]
 	var order_idx := 0
 	for el in desired_order:
 		if el != null and el.get_parent() == vbox:
@@ -161,7 +167,7 @@ func _apply_military_styling() -> void:
 			order_idx += 1
 
 	var pause_btn_height := 84.0 if mobile_ui else 46.0
-	var btn_list := [btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu, btn_quit]
+	var btn_list := [btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu, btn_quit]
 
 	for b in btn_list:
 		if b != null:
@@ -189,6 +195,10 @@ func _apply_military_styling() -> void:
 	btn_hud_layout.text = "  CUSTOMIZE HUD (POS / SIZE)" if MenuUI.is_english() else "  НАЛАШТУВАТИ HUD (ПОЗИЦІЯ / РОЗМІР)"
 	btn_hud_layout.icon = MenuIcons.icon_sliders(sec_icon_col, 22 if mobile_ui else 18)
 	btn_hud_layout.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+	_sync_weather_button()
+	btn_weather.icon = MenuIcons.icon_camera(sec_icon_col, 22 if mobile_ui else 18)
+	btn_weather.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	btn_quad.text = "  РЕЙТИ ТА ЕКСПО БОРТУ"
 	btn_quad.icon = MenuIcons.icon_rates(sec_icon_col, 22 if mobile_ui else 18)
@@ -220,7 +230,7 @@ func _apply_military_styling() -> void:
 	if mobile_ui:
 		VoltThemeScript.apply_button_variant(btn_resume, "primary", 14)
 		btn_resume.add_theme_font_override("font", VoltThemeScript.font_display())
-		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu]:
 			VoltThemeScript.apply_button_variant(b, "secondary", 12)
 		VoltThemeScript.apply_button_variant(btn_quit, "danger", 12)
 	else:
@@ -241,7 +251,7 @@ func _apply_military_styling() -> void:
 				Color(0.32, 0.48, 0.38, 0.6), 1, 12, 16, 8)
 		var def_hover := MenuUI.feel_style(Color(0.08, 0.15, 0.11, 0.96),
 				Color(0.45, 0.65, 0.50, 0.85), 1, 12, 16, 8)
-		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu]:
 			b.add_theme_stylebox_override("normal", def_style)
 			b.add_theme_stylebox_override("hover", def_hover)
 			b.add_theme_stylebox_override("focus", def_hover)
@@ -376,6 +386,7 @@ func show_menu(show_flag: bool) -> void:
 	visible = show_flag
 	if visible:
 		_sync_touch_sticks_button()
+		_sync_weather_button()
 		_set_flight_hud_suppressed(true)
 		btn_resume.grab_focus()
 		if MenuUI.is_mobile_ui() and panel != null:
@@ -452,6 +463,24 @@ func _set_drone_frozen(frozen: bool) -> void:
 				_pause_freeze_applied = false
 			if drone.flight_controller != null:
 				drone.flight_controller.input = [0.0, 0.0, 0.0, 0.0]
+
+
+func _sync_weather_button() -> void:
+	if btn_weather == null:
+		return
+	var w := clampi(int(GameSettings.hud_config.get("weather", 0)), 0, 4)
+	var names_en := ["CLEAR", "RAIN", "STORM", "NIGHT", "DUST"]
+	var names_ua := ["ЯСНО", "ДОЩ", "ГРОЗА", "НІЧ", "ПИЛ"]
+	btn_weather.text = ("  WEATHER: %s" % names_en[w]) if MenuUI.is_english() else ("  ПОГОДА: %s" % names_ua[w])
+
+
+func _on_weather_cycle_pressed() -> void:
+	var next_w := (int(GameSettings.hud_config.get("weather", 0)) + 1) % 5
+	GameSettings.hud_config["weather"] = next_w
+	if next_w == 1 or next_w == 2:
+		GameSettings.hud_config["rain_lens_fx"] = true
+	GameSettings.save_hud_config()
+	_sync_weather_button()
 
 
 func _on_controls_pressed() -> void:

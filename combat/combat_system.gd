@@ -720,12 +720,19 @@ func _on_aa_spawned(gun: Node3D) -> void:
 	_update_hud()
 
 
+func _notify_parent_refill() -> void:
+	var p := get_parent()
+	if p != null and not p.has_method("_spawn_combat_mission") and p.has_method("_try_auto_refill_ammo"):
+		p.call("_try_auto_refill_ammo")
+
+
 func _on_aa_destroyed(points: int) -> void:
 	aa_destroyed += 1
 	score += points
 	Haptics.pulse(36, 0.55, "kill")
 	CombatSfxScript.play_hitmarker(self, true)
 	_message("AA DESTROYED  +%d" % points, Color(1.0, 0.82, 0.35), 1.8)
+	_notify_parent_refill()
 	_update_hud()
 
 
@@ -744,6 +751,7 @@ func _on_infantry_destroyed(points: int) -> void:
 	Haptics.pulse(32, 0.48, "kill")
 	CombatSfxScript.play_hitmarker(self, true)
 	_message("INFANTRY DOWN  +%d" % points, Color(1.0, 0.78, 0.30), 1.5)
+	_notify_parent_refill()
 	_update_hud()
 
 
@@ -821,6 +829,7 @@ func _on_target_destroyed(points: int) -> void:
 	Haptics.pulse(42, 0.62, "kill")
 	CombatSfxScript.play_hitmarker(self, true)
 	_message("TARGET DESTROYED  +%d" % points, Color(1.0, 0.85, 0.4), 1.8)
+	_notify_parent_refill()
 	_update_hud()
 	if get_parent() != null and get_parent().has_method("_spawn_combat_mission"):
 		return

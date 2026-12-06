@@ -13,7 +13,7 @@ enum Kind {TANK, TRUCK, BUNKER, INFANTRY}
 const MODEL_PATHS := {
 	Kind.TANK: "res://Assets/vehicles/low_poly_t-72_tank_-_game_ready.glb",
 	Kind.TRUCK: "res://Assets/vehicles/gaz_tigr_low_poly.glb",
-	Kind.INFANTRY: "res://Assets/combat/rifleman.glb",
+	Kind.INFANTRY: "res://Assets/combat/infantry_assault.glb",
 }
 const TARGET_SIZE_BOOST := 1.44
 const MODEL_SIZE := {
@@ -24,7 +24,7 @@ const MODEL_SIZE := {
 const MODEL_YAW := {
 	Kind.TANK: 0.0,
 	Kind.TRUCK: PI,
-	Kind.INFANTRY: 0.0,
+	Kind.INFANTRY: PI,
 }
 
 @export var kind: Kind = Kind.TANK
