@@ -185,8 +185,6 @@ static func _map_display_upper(map_name: String, is_en: bool) -> String:
 			return "OIL RIG" if is_en else "НАФТОВА ПЛАТФОРМА"
 		"ruins":
 			return "RUINS" if is_en else "РУЇНИ"
-		"uman":
-			return "UMAN" if is_en else "УМАНЬ"
 		_:
 			return map_name.to_upper()
 

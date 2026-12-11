@@ -55,6 +55,11 @@ var limits_enabled := true
 var reb_zones_enabled := true
 ## Always keep telemetry/video clean and mast domes disabled in Freestyle.
 var unlimited_freestyle := false
+## Fiber-optic tether state (EW & radio-horizon immune until cable breaks/runs out).
+const FIBER_SPOOL_LIMIT_M := 2500.0
+var fiber_optic_active := false
+var fiber_snapped := false
+var fiber_remaining_m := FIBER_SPOOL_LIMIT_M
 
 var _drone: Node3D = null
 var _radio: Node = null
@@ -164,18 +169,41 @@ func _physics_process(delta: float) -> void:
 		reb_zones_enabled = zones
 		_set_masts_visible(limits_enabled and reb_zones_enabled)
 		_unlimited_applied = false
-	if not limits_enabled:
+	var fiber_enabled := is_fiber_optic_enabled()
+	if not limits_enabled and not fiber_enabled:
+		fiber_optic_active = false
 		if not _unlimited_applied:
 			_apply_unlimited_link()
 		return
-	var global_node := _global_node if _global_node != null else get_node_or_null("/root/Global")
-	if global_node != null:
-		_global_node = global_node
-		var ms = global_node.get("menu_settings")
-		if ms is Dictionary and bool((ms as Dictionary).get("fiber_optic_mode", false)):
-			if not _unlimited_applied:
-				_apply_unlimited_link()
+	if fiber_enabled:
+		if fiber_snapped:
+			fiber_optic_active = false
+			_unlimited_applied = false
+			link_quality = 0.0
+			signal_strength = 0.0
+			bitrate_mbps = 1.0
+			packet_loss = 1.0
+			latency_spike = 1.0
+			tear_amount = 1.0
+			interference = 1.0
+			latency_ms = 380.0
+			in_ew = 0.0
+			blocked = true
+			stick_jitter = Vector2(
+					_rng.randf_range(-0.35, 0.35),
+					_rng.randf_range(-0.35, 0.35))
+			if not failsafe:
+				failsafe = true
+				failsafe_changed.emit(true)
+			if _radio != null:
+				_radio.set("input_latency_frames", 28)
+			emit_signal("link_updated", 0.0)
 			return
+		fiber_optic_active = true
+		if not _unlimited_applied:
+			_apply_unlimited_link()
+		return
+	fiber_optic_active = false
 	_unlimited_applied = false
 
 	# 1. Free-space distance loss.
@@ -272,6 +300,45 @@ func _read_reb_zones_enabled() -> bool:
 	if config is Dictionary:
 		return bool((config as Dictionary).get("reb_zones", true))
 	return true
+
+
+func is_fiber_optic_enabled() -> bool:
+	var global_node := _global_node if _global_node != null else get_node_or_null("/root/Global")
+	if global_node == null:
+		return false
+	_global_node = global_node
+	var ms = global_node.get("menu_settings")
+	return ms is Dictionary and bool((ms as Dictionary).get("fiber_optic_mode", false))
+
+
+func trigger_fiber_snap(_reason: String = "") -> void:
+	if fiber_snapped:
+		return
+	fiber_snapped = true
+	fiber_optic_active = false
+	_unlimited_applied = false
+	link_quality = 0.0
+	signal_strength = 0.0
+	bitrate_mbps = 1.0
+	packet_loss = 1.0
+	latency_spike = 1.0
+	tear_amount = 1.0
+	interference = 1.0
+	latency_ms = 380.0
+	blocked = true
+	if not failsafe:
+		failsafe = true
+		failsafe_changed.emit(true)
+	emit_signal("link_updated", 0.0)
+
+
+func reset_fiber_state() -> void:
+	fiber_snapped = false
+	fiber_remaining_m = FIBER_SPOOL_LIMIT_M
+	_unlimited_applied = false
+	if is_fiber_optic_enabled():
+		fiber_optic_active = true
+		_apply_unlimited_link()
 
 
 func _set_masts_visible(active: bool) -> void:

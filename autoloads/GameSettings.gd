@@ -3,6 +3,7 @@ extends Node
 const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.gd")
 
 signal hud_config_updated
+signal camera_tilt_changed(preset_idx: int, tilt_deg: float)
 
 ## Realism presets.  Arcade is the default for a fresh install: a new pilot
 ## gets a calm, predictable aircraft for the first sorties.  Combat restores
@@ -13,6 +14,7 @@ const REALISM_CUSTOM := "custom"
 
 
 var game_settings_path := "%s/GameSettings.cfg" % Global.config_dir
+var camera_tilt_overrides: Dictionary = {}
 
 
 func _ready() -> void:
@@ -148,6 +150,12 @@ func load_hud_config() -> void:
 			hud_config["reb_zones"] = bool(hud_config.get("link_limit", false))
 		if not has_profile:
 			hud_config["realism_profile"] = infer_realism_profile()
+		camera_tilt_overrides.clear()
+		if config.has_section("camera_tilt"):
+			for k in config.get_section_keys("camera_tilt"):
+				var tv = config.get_value("camera_tilt", k)
+				if tv is int or tv is float:
+					camera_tilt_overrides[String(k)] = clampf(float(tv), 0.0, 45.0)
 		return
 	elif err == ERR_PARSE_ERROR:
 		Global.log_error(err, "Parse error while loading HUD config.")
@@ -168,6 +176,9 @@ func save_hud_config() -> void:
 	if err == OK or err == ERR_FILE_NOT_FOUND or err == ERR_PARSE_ERROR:
 		for key in hud_config.keys():
 			config.set_value("hud_config", key, hud_config[key])
+		config.erase_section("camera_tilt")
+		for tk in camera_tilt_overrides.keys():
+			config.set_value("camera_tilt", String(tk), float(camera_tilt_overrides[tk]))
 		var _discard = config.save(game_settings_path)
 		emit_signal("hud_config_updated")
 	else:
@@ -188,6 +199,40 @@ func reset_hud_to_defaults() -> void:
 	hud_config["rain_lens_fx"] = true
 	hud_config["status"] = true
 	save_hud_config()
+
+
+func get_default_camera_tilt(preset_idx: int) -> float:
+	var p := DroneCatalog.preset(preset_idx)
+	return clampf(float(p.get("fpv_cam_pitch", 14.0)), 0.0, 45.0)
+
+
+func get_camera_tilt(preset_idx: int) -> float:
+	var key := str(preset_idx)
+	if camera_tilt_overrides.has(key):
+		return clampf(float(camera_tilt_overrides[key]), 0.0, 45.0)
+	return get_default_camera_tilt(preset_idx)
+
+
+func set_camera_tilt(preset_idx: int, tilt_deg: float, save_now: bool = true) -> float:
+	var clamped := clampf(float(tilt_deg), 0.0, 45.0)
+	camera_tilt_overrides[str(preset_idx)] = clamped
+	if Global != null and preset_idx == Global.drone_preset and QuadSettings != null:
+		QuadSettings.angle = int(roundf(clamped))
+	if save_now:
+		save_hud_config()
+	camera_tilt_changed.emit(preset_idx, clamped)
+	return clamped
+
+
+func reset_camera_tilt(preset_idx: int, save_now: bool = true) -> float:
+	camera_tilt_overrides.erase(str(preset_idx))
+	var def_tilt := get_default_camera_tilt(preset_idx)
+	if Global != null and preset_idx == Global.drone_preset and QuadSettings != null:
+		QuadSettings.angle = int(roundf(def_tilt))
+	if save_now:
+		save_hud_config()
+	camera_tilt_changed.emit(preset_idx, def_tilt)
+	return def_tilt
 	HudLayoutManagerScript.reset_all(true)
 
 

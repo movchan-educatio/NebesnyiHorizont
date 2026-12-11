@@ -1134,13 +1134,16 @@ func _adjust_camera_tilt(delta_deg: float) -> void:
 			fpv = c
 	var qs := get_node_or_null("/root/QuadSettings")
 	if fpv != null:
-		var new_pitch := clampf(fpv.rotation_degrees.x + delta_deg, 0.0, 50.0)
+		var new_pitch := clampf(fpv.rotation_degrees.x + delta_deg, 0.0, 45.0)
 		fpv.rotation_degrees.x = new_pitch
 		if fpv.has_meta("base_rot"):
 			var br := fpv.get_meta("base_rot") as Vector3
 			fpv.set_meta("base_rot", Vector3(new_pitch, br.y, br.z))
 		if qs != null:
 			qs.set("angle", int(roundf(new_pitch)))
+		var gs := get_node_or_null("/root/GameSettings")
+		if gs != null and gs.has_method("set_camera_tilt"):
+			gs.call("set_camera_tilt", Global.drone_preset, new_pitch, true)
 		if scene != null and scene.has_method("_on_camera_tilt_changed"):
 			scene.call("_on_camera_tilt_changed", new_pitch)
 		_show_toast(_tx("КАМЕРА: %+d°" % int(roundf(new_pitch)),

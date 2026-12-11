@@ -1138,7 +1138,7 @@ func _add_vehicle_detail() -> void:
 					_cyl(self, 0.025, 1.35, Vector3(side * 1.12, 2.45, 1.55), dark)
 				_box(self, Vector3(1.2, 0.28, 0.5), Vector3(0.0, 1.75, 1.8), dark)
 				_box(self, Vector3(1.45, 0.24, 0.85), Vector3(0.0, 1.98, -1.05), metal)
-	if EnemyMarkingsScript.is_russian_vehicle(self):
+	if EnemyMarkingsScript.is_opfor_vehicle(self):
 		var mark_box: Vector3 = _variant_get("box", MODEL_BOX.get(kind, Vector3(3.0, 1.8, 5.0)))
 		if kind == Kind.HELI:
 			mark_box = Vector3(3.6, 2.8, 12.0)

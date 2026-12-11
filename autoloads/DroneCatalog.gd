@@ -56,7 +56,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/grim7.glb",
 		"model_size": 0.391, "model_fit": false,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
-		"fpv_cam_pos": Vector3(-0.0145, 0.056, -0.044), "fpv_cam_pitch": 17.5,
+		"fpv_cam_pos": Vector3(-0.0145, 0.052, -0.032), "fpv_cam_pitch": 11.5,
 	},
 	{
 		"id": "grim7m",
@@ -117,7 +117,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/strila8.glb",
 		"model_size": 0.376, "model_fit": false,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
-		"fpv_cam_pos": Vector3(0.0, 0.058, -0.036), "fpv_cam_pitch": 17.5,
+		"fpv_cam_pos": Vector3(0.0, 0.058, -0.036), "fpv_cam_pitch": 11.5,
 	},
 	{
 		"id": "quad5",
@@ -132,8 +132,8 @@ const PRESETS := [
 		"tag_en": "AGILE FPV 5\"",
 		"desc": "Маневрений 5\" FPV на карбоновій X-рамі",
 		"desc_en": "Agile 5\" carbon X-frame tactical FPV",
-		"info": "Швидкісний 5-дюймовий FPV-дрон на посиленій карбоновій рамі Mark4. Збалансований центр ваги, верхнє розташування LiPo 6S, миттєвий відгук на стіки та тяга 6.5:1 для фрістайлу, перехоплення й тренування.",
-		"info_en": "Agile 5-inch FPV quad on a reinforced Mark4 carbon frame. Balanced center of gravity, top-mounted 6S LiPo, crisp stick response, and a 6.5:1 thrust-to-weight ratio for training and interception.",
+		"info": "Швидкісний 5-дюймовий FPV-дрон на посиленій карбоновій рамі. Збалансований центр ваги, верхнє розташування LiPo 6S, миттєвий відгук на стіки та тяга 6.5:1 для фрістайлу, перехоплення й тренування.",
+		"info_en": "Agile 5-inch FPV quad on a reinforced carbon X-frame. Balanced center of gravity, top-mounted 6S LiPo, crisp stick response, and a 6.5:1 thrust-to-weight ratio for training and interception.",
 		"dry": 0.41, "batt": 0.24, "kv": 2450, "torque": 1450.0, "rpm": 34000.0,
 		"prop_d": 5.0, "prop_p": 4.5, "blades": 4, "rate": 800, "motor_size": 2207,
 		"payload": 1, "payload_mass": 0.18, "combat": true, "has_drop": true,
@@ -147,10 +147,10 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/quad5_custom.glb",
 		"model_size": 0.225, "model_fit": false, "model_yaw": PI * 0.5,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
-		"fpv_cam_pos": Vector3(0.0, 0.070, -0.044), "fpv_cam_pitch": 16.5,
+		"fpv_cam_pos": Vector3(0.0, 0.070, -0.044), "fpv_cam_pitch": 13.0,
 	},
 	{
-		"id": "pisun_vtol",
+		"id": "sokil_vtol",
 		"parts_profile": 3,
 		"audio_kind": 1,
 		"prop_tint": Color(0.18, 0.25, 0.16),
@@ -210,7 +210,7 @@ const PRESETS := [
 		"model": "res://Assets/Drones/ua_norm/tactical_uav.glb",
 		"model_size": 0.450, "model_fit": false,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_cam_near": 0.015,
-		"fpv_cam_pos": Vector3(0.0, 0.062, -0.044), "fpv_cam_pitch": 17.5,
+		"fpv_cam_pos": Vector3(0.0, 0.062, -0.044), "fpv_cam_pitch": 11.0,
 	},
 	{
 		"id": "baba_yaga",
@@ -219,14 +219,14 @@ const PRESETS := [
 		"prop_tint": Color(0.10, 0.12, 0.09),
 		"motor_tint": Color(0.12, 0.14, 0.11),
 		"no_ukraine_mark": true,
-		"name": "«БАБА ЯГА»",
-		"name_en": "BABA YAGA",
+		"name": "«АТЛАНТ-6»",
+		"name_en": "ATLAS-6",
 		"tag": "ВАЖКИЙ ГЕКСАКОПТЕР 6×",
 		"tag_en": "HEAVY HEX 6×",
-		"desc": "Нічний важкий БПЛА: 6 моторів, 20 кг, Starlink",
-		"desc_en": "Heavy night hexacopter: 6 motors, 20 kg, Starlink",
-		"info": "Важка шестимоторна платформа нічних тренувальних вильотів. Несе до 20 кг корисного навантаження. Два тепловізійні канали, захищені GNSS-антени та супутниковий термінал Starlink зберігають зв'язок в умовах РЕБ. З повним навантаженням летить близько 40 км/год, після скиду — до 80 км/год; приціл скидання з поправкою на вітер.",
-		"info_en": "Heavy six-rotor platform for night training sorties. Carries up to 20 kg payload with dual thermal channels, protected GNSS antennas, and satellite link telemetry. Cruises near 40 km/h loaded and up to 80 km/h after release with a wind-compensated drop sight.",
+		"desc": "Нічний важкий БПЛА: 6 моторів, 20 кг, супутниковий зв'язок",
+		"desc_en": "Heavy night hexacopter: 6 motors, 20 kg, satellite relay",
+		"info": "Важка шестимоторна платформа нічних тренувальних вильотів. Несе до 20 кг корисного навантаження. Два тепловізійні канали, захищені GNSS-антени та супутниковий канал зв'язку зберігають стабільну телеметрію в умовах РЕБ. З повним навантаженням летить близько 40 км/год, після скиду — до 80 км/год; приціл скидання з поправкою на вітер.",
+		"info_en": "Heavy six-rotor platform for night training sorties. Carries up to 20 kg payload with dual thermal channels, protected GNSS antennas, and a protected satellite telemetry link in jamming zones. Cruises near 40 km/h loaded and up to 80 km/h after release with a wind-compensated drop sight.",
 		"dry": 26.0, "batt": 12.0, "kv": 120, "torque": 12000.0, "rpm": 5600.0,
 		"prop_d": 28.0, "prop_p": 8.0, "blades": 3, "rate": 260, "motor_size": 8318,
 		"payload": 4, "payload_mass": 12.8, "combat": true, "has_drop": true,
@@ -255,8 +255,8 @@ const PRESETS := [
 		"pusher": true,
 		"composite_base": true,
 		"no_ukraine_mark": true,
-		"name": "«ЛЕЛЕКА-100»",
-		"name_en": "LELEKA-100",
+		"name": "«АЛЬБАТРОС-100»",
+		"name_en": "ALBATROSS-100",
 		"tag": "РОЗВІДУВАЛЬНИЙ БПЛА 2 м",
 		"tag_en": "RECON UAV 2 m",
 		"desc": "Оперативно-тактичний БАК, день/ніч",
@@ -288,8 +288,8 @@ const PRESETS := [
 		"pusher": true,
 		"composite_base": true,
 		"no_ukraine_mark": true,
-		"name": "«ФУРІЯ» A1-СМ",
-		"name_en": "FURIA A1-SM",
+		"name": "«КРЕЧЕТ» R1",
+		"name_en": "KESTREL R1",
 		"tag": "ЛІТАЮЧЕ КРИЛО 2 м",
 		"tag_en": "FLYING WING 2 m",
 		"desc": "Тактичне літаюче крило, 130 км/год",
@@ -320,8 +320,8 @@ const PRESETS := [
 		"motor_tint": Color(0.10, 0.11, 0.12),
 		"composite_base": true,
 		"no_ukraine_mark": true,
-		"name": "«ЧАКЛУН JET»",
-		"name_en": "CHAKLUN JET",
+		"name": "«ВИХОР JET»",
+		"name_en": "VORTEX JET",
 		"tag": "РЕАКТИВНИЙ ПЕРЕХОПЛЮВАЧ",
 		"tag_en": "JET INTERCEPTOR",
 		"desc": "320 км/год, перехоплення повітряних цілей",
@@ -357,8 +357,8 @@ const PRESETS := [
 		"tag": "ФРІСТАЙЛ 3\" CINEWHOOP", "tag_en": "FREESTYLE 3\" CINEWHOOP",
 		"desc": "Компактний 3\" cinewhoop з захисними кільцями",
 		"desc_en": "Compact 3\" cinewhoop with ducted prop guards",
-		"info": "Малий захищений квадрокоптер для польотів у паркових зонах Умані. Легкий, тихий і маневрений; передні гвинти видно в камері завдяки зміщеній рамі.",
-		"info_en": "Small ducted quad for flying through Uman's park areas. Light, quiet and agile; front propellers stay visible in the FPV view.",
+		"info": "Малий захищений квадрокоптер для польотів між деревами, альтанками та перешкодами. Легкий, тихий і маневрений; передні гвинти видно в камері завдяки зміщеній рамі.",
+		"info_en": "Small ducted quad for threading trees, arches, and tight park lines. Light, quiet and agile; front propellers stay visible in the FPV view.",
 		"dry": 0.18, "batt": 0.10, "kv": 14000, "torque": 420.0, "rpm": 42000.0,
 		"prop_d": 3.0, "prop_p": 3.0, "blades": 3, "rate": 1000, "motor_size": 1104,
 		"payload": 0, "payload_mass": 0.0, "combat": false, "has_drop": false,
@@ -455,7 +455,7 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT0_Wraith.glb",
 		"model_size": 0.51, "model_fit": false,
 		"fpv_cam_near": 0.018,
-		"fpv_cam_pos": Vector3(0.0, 0.064, -0.295), "fpv_cam_pitch": 14.0,
+		"fpv_cam_pos": Vector3(0.0, 0.058, -0.140), "fpv_cam_pitch": 11.0,
 		"fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -483,7 +483,7 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT3_Komar.glb",
 		"model_size": 0.22, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.054, -0.046), "fpv_cam_pitch": 17.0,
+		"fpv_cam_pos": Vector3(0.0, 0.048, 0.008), "fpv_cam_pitch": 11.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -511,7 +511,8 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT5_Shmel.glb",
 		"model_size": 0.31, "model_fit": false,
 		"fpv_cam_near": 0.015,
-		"fpv_cam_pos": Vector3(0.0, 0.064, -0.058), "fpv_cam_pitch": 16.5,
+		"fpv_cam_near": 0.015,
+		"fpv_cam_pos": Vector3(0.0, 0.056, 0.012), "fpv_cam_pitch": 11.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
 		"keep_authored_colors": true,
@@ -765,7 +766,7 @@ func _load_saved_builder_preset() -> void:
 			"payload_mass": float(ttx.get("payload_mass_g", 0.0)) / 1000.0,
 			"combat": is_combat,
 			"has_drop": has_drop,
-			"drop_name": "ВОГ-17 ОФ (340г)" if has_drop else "",
+			"drop_name": "Уламковий заряд (340г)" if has_drop else "",
 			"twr": twr,
 			"cog_offset": Vector3(0.0, 0.005, 0.0),
 			"dimensions": Vector3(0.25, 0.08, 0.25),
@@ -1173,6 +1174,8 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 				var factor := target / max_dim
 				model.scale = Vector3.ONE * factor
 				model.position = -(box.get_center() - parent.global_position) * factor
+	# Body-space mapping used by the menu FPV tilt preview.
+	model.set_meta("catalog_local_xf", model.transform)
 	DronePropellerSystem.setup_propellers(model, index,
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 	_apply_composite_detail(model, index)
@@ -1184,7 +1187,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 
 func is_vtol(index: int) -> bool:
 	var p := preset(index)
-	return str(p.get("id", "")) == "pisun_vtol" or bool(p.get("is_vtol", false))
+	return str(p.get("id", "")) == "sokil_vtol" or bool(p.get("is_vtol", false))
 
 
 ## Freestyle-only Uman airframes and Sokil VTOL tailsitter never carry weapon pods.
@@ -1206,6 +1209,7 @@ static func is_warhead_mesh_name(lower_name: String, source_glb: String = "") ->
 	if lower_name.contains("morkva") or lower_name.contains("provoloka") \
 			or lower_name.contains("styazka") or lower_name.contains("detonator") \
 			or lower_name.contains("warhead") or lower_name.contains("pg7") \
+			or lower_name.contains("payloadmesh") \
 			or lower_name.contains("bomb_") or lower_name == "bombbay" \
 			or lower_name == "bomb_bay" or lower_name == "bomb bay" \
 			or lower_name.begins_with("bombbay_"):
@@ -1491,8 +1495,9 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 
 		var is_wh := is_warhead_mesh_name(lname, src_glb)
 		if is_wh:
-			# On grim7m Object_4 is center fuselage; drop/weapon drones keep warheads hidden in FPV.
-			m.visible = show_warhead and not has_weapon and not bool(p.get("has_drop", false))
+			# On grim7m Object_4 is center fuselage; heavy bomber bomb bay is behind camera.
+			var is_fuselage_or_rear := (pid == "grim7m" and lname == "object_4") or heavy_bomber
+			m.visible = show_warhead and not has_weapon and not is_fuselage_or_rear
 			continue
 
 		var m_pos := _mesh_local_pos_in(m, ref_space)
@@ -1504,13 +1509,13 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			m.visible = is_front_hex and m_pos.z < cam_local_pos.z - 0.15
 			continue
 
-		if bool(p.get("fixed_wing", false)) or pid == "pisun_vtol" or pid == "wraith":
+		if bool(p.get("fixed_wing", false)) or pid == "sokil_vtol" or pid == "wraith":
 			# Keep clean peripheral nose/pitot/wing cues without lens clipping or cockpit clutter.
 			if lname.contains("prop") or lname.contains("rotor") or lname.contains("blade") \
 					or (lname.contains("nose") and pid == "wraith"):
 				m.visible = false
 				continue
-			if pid == "pisun_vtol":
+			if pid == "sokil_vtol":
 				m.visible = lname.contains("fuselage") or lname.contains("wing") or lname.contains("shoe")
 				continue
 			if pid == "wraith":
@@ -1770,383 +1775,6 @@ func _apply_composite_detail(model: Node3D, index: int) -> void:
 			mat.uv1_scale = Vector3(7.0, 7.0, 7.0)
 			mat.uv1_world_triplanar = false
 			mi.set_surface_override_material(s, mat)
-
-
-static var _ukraine_texture: ImageTexture = null
-
-
-## Every Ukrainian airframe carries a small blue-yellow flag with a trident.
-## The three new Blender models have it painted in; older GLBs get this compact
-## runtime decal placed on a real broad top surface found by CPU raycasts.
-## The old version used the merged AABB top, which put flags on antenna tips or
-## left them hovering above a wing; the decal is now seated on geometry.
-func _attach_ukraine_mark(model: Node3D, p: Dictionary, _index: int) -> void:
-	if model == null or bool(p.get("no_ukraine_mark", false)):
-		return
-	var preset_name := str(p.get("name", ""))
-	if preset_name.contains("ЛЕЛЕКА") or preset_name.contains("ФУРІЯ") \
-			or preset_name.contains("ЧАКЛУН") or preset_name.contains("БАБА"):
-		return
-	if _ukraine_texture == null:
-		_ukraine_texture = _make_ukraine_texture()
-	var surfaces := _collect_mark_surfaces(model)
-	var tris: Dictionary = surfaces["tris"]
-	var box: AABB = surfaces["box"]
-	if box.size == Vector3.ZERO:
-		return
-	var anchor := _pick_mark_anchor(tris, box)
-	if anchor.is_empty():
-		var center := box.get_center()
-		anchor = {"point": Vector3(center.x, box.end.y, center.z),
-				"normal": Vector3.UP}
-	var point: Vector3 = anchor["point"]
-	var normal: Vector3 = anchor["normal"]
-	if normal.length_squared() < 0.0001:
-		normal = Vector3.UP
-	else:
-		normal = normal.normalized()
-	# Deliberately small: a discreet marking, not a billboard.
-	var w := clampf(maxf(box.size.x, box.size.z) * 0.17, 0.028, 0.085)
-	var h := w * 0.58
-	var mi := MeshInstance3D.new()
-	mi.name = "UkraineMark"
-	var quad := QuadMesh.new()
-	quad.size = Vector2(w, h)
-	mi.mesh = quad
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = _ukraine_texture
-	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.88)
-	mat.roughness = 0.62
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Basis with +Z on the surface normal and the texture "up" along the nose
-	# (-Z), matching the old flat decal's reading direction.
-	var up := Vector3(0.0, 0.0, -1.0)
-	up -= normal * up.dot(normal)
-	if up.length_squared() < 0.0001:
-		up = Vector3(1.0, 0.0, 0.0) - normal * normal.x
-	if up.length_squared() < 0.0001:
-		up = Vector3.UP
-	up = up.normalized()
-	var right := up.cross(normal)
-	if right.length_squared() < 0.0001:
-		right = Vector3.RIGHT
-	right = right.normalized()
-	up = normal.cross(right).normalized()
-	model.add_child(mi)
-	# Keep the decal close to the skin: a fixed 6 mm lift was visible as a
-	# shadow gap on the smallest airframes in the hangar close-up.
-	var lift := clampf(w * 0.05, 0.002, 0.004)
-	mi.transform = Transform3D(Basis(right, up, normal), point + normal * lift)
-
-
-## Parts that must never carry the flag: moving propellers, motors, antennas,
-## wires, weapons and payloads.  Skipping them also keeps the cost down.
-const _MARK_SKIP_PARTS := ["prop", "motor", "blade", "antenna", "ant_",
-		"vtx_ant", "rx_ant", "wire", "provod", "bomb", "missile", "grenade",
-		"payload", "ukrainemark"]
-
-
-## Collect every visible airframe triangle in model space.  Transparent
-## surfaces (canopies, camera domes) stay in the list as occluders but are
-## marked non-solid so a flag can never be buried under glass.
-func _collect_mark_surfaces(model: Node3D) -> Dictionary:
-	var visuals: Array = []
-	var box := AABB()
-	var first := true
-	for v in _visuals(model):
-		var mi := v as MeshInstance3D
-		if mi == null or mi.mesh == null:
-			continue
-		var visible := mi.visible
-		if mi.is_inside_tree():
-			visible = mi.is_visible_in_tree()
-		if not visible:
-			continue
-		var xf := _model_relative_xf(model, mi)
-		var lb: AABB = xf * mi.mesh.get_aabb()
-		visuals.append({"mi": mi, "xf": xf, "box": lb})
-		if first:
-			box = lb
-			first = false
-		else:
-			box = box.merge(lb)
-	if visuals.is_empty():
-		return {"tris": {}, "box": AABB()}
-	var ta := PackedVector3Array()
-	var tb := PackedVector3Array()
-	var tc := PackedVector3Array()
-	var centers := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var areas := PackedFloat32Array()
-	var solid := PackedByteArray()
-	# Only top-side geometry can host the marking.  Hundreds of tiny bolts and
-	# low frame parts on the detailed kits used to cost most of the attach
-	# time without ever winning the anchor.
-	var low_cut := box.position.y + box.size.y * 0.35
-	var mesh_entries: Array = []
-	for entry in visuals:
-		var mi: MeshInstance3D = entry["mi"]
-		var lb: AABB = entry["box"]
-		if _mark_part_skipped(String(mi.name)):
-			continue
-		if maxf(lb.size.x, maxf(lb.size.y, lb.size.z)) < 0.008:
-			continue
-		if lb.end.y < low_cut:
-			continue
-		mesh_entries.append(entry)
-	# The quad kit is split into hundreds of 8-24 triangle nodes; fetching
-	# their arrays alone cost ~1.7 s.  Rank by height/size and keep the parts
-	# that can actually form the visible top deck.
-	if mesh_entries.size() > 48:
-		mesh_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			var ba: AABB = a["box"]
-			var bb: AABB = b["box"]
-			var da: float = maxf(ba.size.x, maxf(ba.size.y, ba.size.z))
-			var db: float = maxf(bb.size.x, maxf(bb.size.y, bb.size.z))
-			return ba.end.y + da * 0.15 > bb.end.y + db * 0.15)
-		mesh_entries = mesh_entries.slice(0, 48)
-	for entry in mesh_entries:
-		var mi: MeshInstance3D = entry["mi"]
-		var xf: Transform3D = entry["xf"]
-		var mesh := mi.mesh
-		for s in range(mesh.get_surface_count()):
-			var arrays := mesh.surface_get_arrays(s)
-			if arrays.is_empty():
-				continue
-			var verts = arrays[Mesh.ARRAY_VERTEX]
-			if verts == null:
-				continue
-			var is_solid := 1 if _mark_material_solid(mesh.surface_get_material(s)) else 0
-			var idx = arrays[Mesh.ARRAY_INDEX]
-			if idx != null and (idx as PackedInt32Array).size() >= 3:
-				var indices: PackedInt32Array = idx
-				var i := 0
-				while i + 2 < indices.size():
-					_append_mark_tri(xf, verts[indices[i]], verts[indices[i + 1]],
-							verts[indices[i + 2]], ta, tb, tc, centers, normals,
-							areas, solid, is_solid)
-					i += 3
-			else:
-				var i := 0
-				while i + 2 < verts.size():
-					_append_mark_tri(xf, verts[i], verts[i + 1], verts[i + 2],
-							ta, tb, tc, centers, normals, areas, solid, is_solid)
-					i += 3
-	var tris := {"a": ta, "b": tb, "c": tc, "center": centers,
-			"normal": normals, "area": areas, "solid": solid}
-	return {"tris": tris, "box": box}
-
-
-func _mark_part_skipped(node_name: String) -> bool:
-	var lname := node_name.to_lower()
-	for part in _MARK_SKIP_PARTS:
-		if lname.contains(part):
-			return true
-	return false
-
-
-func _mark_material_solid(mat: Material) -> bool:
-	if mat == null:
-		return true
-	var mat_name := String(mat.resource_name).to_lower()
-	if mat_name.contains("glass") or mat_name.contains("canopy"):
-		return false
-	if mat is BaseMaterial3D:
-		var bm := mat as BaseMaterial3D
-		if bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
-			return false
-		if bm.albedo_color.a < 0.90:
-			return false
-	return true
-
-
-func _append_mark_tri(xf: Transform3D, va: Vector3, vb: Vector3, vc: Vector3,
-		ta: PackedVector3Array, tb: PackedVector3Array, tc: PackedVector3Array,
-		centers: PackedVector3Array, normals: PackedVector3Array,
-		areas: PackedFloat32Array, solid: PackedByteArray, is_solid: int) -> void:
-	var a := xf * va
-	var b := xf * vb
-	var c := xf * vc
-	var cross := (b - a).cross(c - a)
-	var area := cross.length() * 0.5
-	if area < 0.000001:
-		return
-	ta.append(a)
-	tb.append(b)
-	tc.append(c)
-	centers.append((a + b + c) / 3.0)
-	normals.append(cross / (area * 2.0))
-	areas.append(area)
-	solid.append(is_solid)
-
-
-## Pick a genuinely visible solid top surface.  Triangles are bucketed in a
-## coarse XZ grid once; each cell keeps its highest solid top band.  Only the
-## best few cells are verified with a real downward ray, which treats every
-## mesh (including glass canopies) as an occluder.  This avoids the old
-## 49 x all-triangles search that cost 1.5-3.5 s per model and could seat a
-## flag on a deck hidden under a battery or canopy.
-func _pick_mark_anchor(tris: Dictionary, box: AABB) -> Dictionary:
-	var centers: PackedVector3Array = tris.get("center", PackedVector3Array())
-	if centers.is_empty():
-		return {}
-	var normals: PackedVector3Array = tris["normal"]
-	var areas: PackedFloat32Array = tris["area"]
-	var solid: PackedByteArray = tris["solid"]
-	var ta: PackedVector3Array = tris["a"]
-	var tb: PackedVector3Array = tris["b"]
-	var tc: PackedVector3Array = tris["c"]
-	var size := box.size
-	if size.x <= 0.0001 or size.z <= 0.0001:
-		return {}
-	var center := box.get_center()
-	var span := maxf(size.x, size.z)
-	var cell_size := clampf(span / 14.0, 0.008, 0.06)
-	var nx := maxi(1, ceili(size.x / cell_size))
-	var nz := maxi(1, ceili(size.z / cell_size))
-	var origin := Vector2(box.position.x, box.position.z)
-	var band := maxf(0.015, size.y * 0.10)
-	var grid := {}
-	for k in range(centers.size()):
-		if solid[k] == 0:
-			continue
-		var n := normals[k]
-		if absf(n.y) < 0.30:
-			continue
-		var c := centers[k]
-		var gx := clampi(int(floor((c.x - origin.x) / cell_size)), 0, nx - 1)
-		var gz := clampi(int(floor((c.z - origin.y) / cell_size)), 0, nz - 1)
-		var key := gz * nx + gx
-		var weighted := areas[k] * absf(n.y)
-		var cell = grid.get(key)
-		if cell == null:
-			grid[key] = [c.y, weighted, k, areas[k]]
-		else:
-			if c.y > float(cell[0]) + band:
-				cell[0] = c.y
-				cell[1] = weighted
-				cell[2] = k
-				cell[3] = areas[k]
-			elif absf(c.y - float(cell[0])) <= band:
-				cell[1] = float(cell[1]) + weighted
-				if areas[k] > float(cell[3]):
-					cell[2] = k
-					cell[3] = areas[k]
-				cell[0] = maxf(float(cell[0]), c.y)
-	var cands: Array = []
-	for key in grid:
-		var cell = grid[key]
-		var k: int = cell[2]
-		var p := centers[k]
-		var dx := p.x - center.x
-		var dz := p.z - center.z
-		var radial := clampf(sqrt(dx * dx + dz * dz) / (span * 0.55 + 0.0001), 0.0, 1.0)
-		var central := 1.0 - 0.50 * radial
-		var hnorm := clampf((p.y - center.y) / (size.y * 0.5 + 0.0001), 0.0, 1.0)
-		var height_bias := 0.70 + 0.30 * hnorm
-		cands.append({"score": float(cell[1]) * central * height_bias, "point": p})
-	cands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return float(a["score"]) > float(b["score"]))
-	var max_tries: int = mini(cands.size(), 10)
-	for ci in range(max_tries):
-		var p: Vector3 = cands[ci]["point"]
-		var origin3 := Vector3(p.x, box.end.y + maxf(0.05, size.y * 0.20), p.z)
-		var hit := _raycast_down(ta, tb, tc, normals, origin3)
-		if hit.is_empty():
-			continue
-		var hi: int = hit["index"]
-		if solid[hi] == 0:
-			continue
-		var hp: Vector3 = hit["point"]
-		if absf(hp.y - p.y) > maxf(0.030, size.y * 0.22):
-			continue
-		var hn: Vector3 = hit["normal"]
-		# A flat decal needs a flat seat.  The old 0.45 threshold let the
-		# Пісун land on the 35-degree flank of its camera dome, where the
-		# quad's edges visibly hover above the curved shell.  Airframe GLBs
-		# mix winding orders, so judge the absolute slope and flip after.
-		if absf(hn.y) < 0.88:
-			continue
-		if hn.y < 0.0:
-			hn = -hn
-		return {"point": hp, "normal": hn}
-	return {}
-
-
-func _raycast_down(ta: PackedVector3Array, tb: PackedVector3Array,
-		tc: PackedVector3Array, normals: PackedVector3Array,
-		origin: Vector3) -> Dictionary:
-	var best_y := -INF
-	var best: Dictionary = {}
-	for i in range(ta.size()):
-		var d := _ray_tri(origin, Vector3.DOWN, ta[i], tb[i], tc[i])
-		if d < 0.0:
-			continue
-		var p := Vector3(origin.x, origin.y - d, origin.z)
-		if p.y > best_y:
-			best_y = p.y
-			best = {"point": p, "normal": normals[i], "index": i}
-	return best
-
-
-func _ray_tri(o: Vector3, d: Vector3, a: Vector3, b: Vector3, c: Vector3) -> float:
-	var e1 := b - a
-	var e2 := c - a
-	var p := d.cross(e2)
-	var det := e1.dot(p)
-	if absf(det) < 0.0000001:
-		return -1.0
-	var inv := 1.0 / det
-	var tv := o - a
-	var u := tv.dot(p) * inv
-	if u < -0.001 or u > 1.001:
-		return -1.0
-	var q := tv.cross(e1)
-	var v := d.dot(q) * inv
-	if v < -0.001 or u + v > 1.001:
-		return -1.0
-	var t := e2.dot(q) * inv
-	return t if t > 0.0001 else -1.0
-
-
-func _model_relative_xf(model: Node3D, node: Node3D) -> Transform3D:
-	if model.is_inside_tree() and node.is_inside_tree():
-		return model.global_transform.affine_inverse() * node.global_transform
-	var xf := Transform3D.IDENTITY
-	var cur: Node = node
-	while cur != null and cur != model:
-		var n3 := cur as Node3D
-		if n3 == null:
-			break
-		xf = n3.transform * xf
-		cur = cur.get_parent()
-	return xf
-
-
-static func _make_ukraine_texture() -> ImageTexture:
-	var img := Image.create(64, 40, false, Image.FORMAT_RGBA8)
-	for y in range(40):
-		for x in range(64):
-			var col := Color(0.02, 0.10, 0.42) if y < 20 \
-					else Color(0.92, 0.73, 0.05)
-			img.set_pixel(x, y, col)
-	# simple white trident silhouette
-	for y in range(9, 32):
-		for x in range(30, 34):
-			img.set_pixel(x, y, Color(0.95, 0.95, 0.90))
-	for x in range(20, 45):
-		for y in range(18, 22):
-			img.set_pixel(x, y, Color(0.95, 0.95, 0.90))
-	for x in range(21, 25):
-		for y in range(10, 19):
-			img.set_pixel(x, y, Color(0.95, 0.95, 0.90))
-	for x in range(39, 43):
-		for y in range(10, 19):
-			img.set_pixel(x, y, Color(0.95, 0.95, 0.90))
-	return ImageTexture.create_from_image(img)
 
 
 ## Animate propellers on a drone model based on motor RPMs or idle spin

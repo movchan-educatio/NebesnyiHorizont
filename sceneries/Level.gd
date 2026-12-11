@@ -263,9 +263,10 @@ func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
 			fpv.position = cam_pos
 			fpv.set_meta("desired_local_pos", fpv.position)
 			fpv.set_meta("base_pos", fpv.position)
-		var cam_pitch = p.get("fpv_cam_pitch", null)
+		var cam_pitch = GameSettings.get_camera_tilt(Global.drone_preset) if GameSettings != null \
+				else p.get("fpv_cam_pitch", null)
 		if cam_pitch != null:
-			fpv.rotation_degrees = Vector3(clampf(float(cam_pitch), 0.0, 50.0), 0.0, 0.0)
+			fpv.rotation_degrees = Vector3(clampf(float(cam_pitch), 0.0, 45.0), 0.0, 0.0)
 			fpv.set_meta("base_rot", fpv.rotation_degrees)
 	var model_root := drone.get_node_or_null("DroneModel") as Node3D
 	if model_root != null:

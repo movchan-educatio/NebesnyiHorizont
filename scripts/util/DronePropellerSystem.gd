@@ -12,7 +12,7 @@ const PROP_TINTS := [
 	Color(0.07, 0.09, 0.09), # 0 Golka - black racing props
 	Color(0.84, 0.86, 0.83), # 1 PinaPipe - white props
 	Color(0.16, 0.18, 0.20), # 2 DJI Avata 2 - graphite
-	Color(0.18, 0.25, 0.16), # 3 Pisun VTOL - olive
+	Color(0.18, 0.25, 0.16), # 3 Sokil VTOL - olive
 	Color(0.08, 0.09, 0.08), # 4 Peleng - black
 	Color(0.17, 0.18, 0.20), # 5 Grim-7 - gunmetal
 	Color(0.17, 0.18, 0.20), # 6 Grim-7M - gunmetal

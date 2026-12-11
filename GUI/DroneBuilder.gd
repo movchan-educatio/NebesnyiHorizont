@@ -212,8 +212,8 @@ func _apply_to_catalog() -> void:
 		"payload_mass": payload_g / 1000.0,
 		"combat": is_combat,
 		"has_drop": has_drop,
-		"drop_name": "ВОГ-17 ОФ (340г)" if has_drop else "",
-		"drop_name_en": "VOG-17 HE (340 g)" if has_drop else "",
+		"drop_name": "Уламковий заряд (340г)" if has_drop else "",
+		"drop_name_en": "HE Munition (340 g)" if has_drop else "",
 		"twr": twr,
 		"cog_offset": Vector3(0.0, 0.005, 0.0),
 		"dimensions": Vector3(0.25, 0.08, 0.25),
@@ -225,7 +225,7 @@ func _apply_to_catalog() -> void:
 		"model_size": float(frame.get("size_inch", 5.0)) * 0.045,
 		"model_fit": false,
 		"fpv_cam_pos": Vector3(0.0, 0.025, -0.075),
-		"fpv_cam_pitch": -8.0
+		"fpv_cam_pitch": 12.0
 	}
 
 	var slot := DroneCatalog.custom_preset_index()
@@ -1156,7 +1156,7 @@ func _check_compatibility(frame: Dictionary, motor: Dictionary, prop: Dictionary
 
 	# 4. Small frame + Heavy PG7
 	if str(payload.get("id")) == "payload_kamikaze_pg7" and frame_size < 7.0:
-		errors.append(("❌ UNSAFE: %s\" frame is too small for the 1.45 kg PG-7 payload. Use a 10\" frame." if is_en else "❌ НЕБЕЗПЕЧНО: рама %s\" замала для БЧ ПГ-7 масою 1,45 кг. Потрібна рама 10\".") % str(frame_size))
+		errors.append(("❌ UNSAFE: %s\" frame is too small for the 1.45 kg shaped-charge payload. Use a 10\" frame." if is_en else "❌ НЕБЕЗПЕЧНО: рама %s\" замала для кумулятивної БЧ масою 1,45 кг. Потрібна рама 10\".") % str(frame_size))
 
 	# 5. TWR Critical
 	if twr < 1.6:

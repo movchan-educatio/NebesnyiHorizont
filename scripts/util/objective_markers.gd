@@ -192,9 +192,9 @@ func _target_type_name(n3: Node3D, is_en: bool) -> String:
 		elif v == "cruise_missile":
 			return "CRUISE MISSILE" if is_en else "КРИЛАТА РАКЕТА"
 		elif v == "mlrs":
-			return "BM-21 MLRS" if is_en else "РСЗВ БМ-21"
+			return "MLRS" if is_en else "РСЗВ"
 		elif v == "spaag":
-			return "SPAAG AA" if is_en else "ЗСУ ППО"
+			return "MOBILE AA" if is_en else "ЗЕНІТНА ППО"
 		elif v == "recon_uav":
 			return "RECON UAV" if is_en else "БПЛА-РОЗВІДНИК"
 		match k:
@@ -202,9 +202,9 @@ func _target_type_name(n3: Node3D, is_en: bool) -> String:
 			1: return "IFV" if is_en else "БМП"
 			2: return "WHEELED APC" if is_en else "БРОНЕТРАНСПОРТЕР"
 			3: return "ARMORED CAR" if is_en else "БРОНЕАВТО"
-			4: return "SAM AA" if is_en else "ЗРК ППО"
+			4: return "SAM SYSTEM" if is_en else "ЗРК ППО"
 			5: return "HELICOPTER" if is_en else "ГЕЛІКОПТЕР"
-			6: return "DELTA-136" if is_en else "БПЛА-136"
+			6: return "STRIKE UAV" if is_en else "УДАРНИЙ БПЛА"
 	return "TARGET" if is_en else "ЦІЛЬ"
 
 
@@ -416,7 +416,7 @@ func _is_live_enemy(n3: Node3D) -> bool:
 
 func _enemy_class_name(n3: Node3D, is_en: bool) -> String:
 	if n3.is_in_group("aa_gun"):
-		return "SPAAG" if is_en else "ЗСУ"
+		return "AA TURRET" if is_en else "ЗЕНІТНА ППО"
 	if n3.is_in_group("enemy_kamikaze"):
 		return "FPV" if is_en else "ФПВ"
 	if n3.is_in_group("enemy_infantry"):
@@ -434,20 +434,20 @@ func _enemy_class_name(n3: Node3D, is_en: bool) -> String:
 		"cruise_missile":
 			return "MISSILE" if is_en else "РАКЕТА"
 		"mlrs":
-			return "BM-21 MLRS" if is_en else "РСЗВ БМ-21"
+			return "MLRS" if is_en else "РСЗВ"
 		"spaag":
-			return "SPAAG AA" if is_en else "ЗСУ ППО"
+			return "MOBILE AA" if is_en else "ЗЕНІТНА ППО"
 		"recon_uav":
 			return "RECON UAV" if is_en else "БПЛА-РОЗВІДНИК"
 	if n3.get("kind") != null:
 		match int(n3.get("kind")):
-			0: return "T-72" if is_en else "Т-72"
+			0: return "MBT" if is_en else "ТАНК"
 			1: return "APC" if is_en else "БТР"
 			2: return "TRUCK" if is_en else "ВАНТАЖІВКА"
 			3: return "IFV" if is_en else "БМП"
-			4: return "SPAAG" if is_en else "ЗСУ"
+			4: return "SAM SYSTEM" if is_en else "ЗРК ППО"
 			5: return "HELI" if is_en else "ГЕЛІКОПТЕР"
-			6: return "SHAHED" if is_en else "ШАХЕД"
+			6: return "STRIKE UAV" if is_en else "УДАРНИЙ БПЛА"
 	return "TARGET" if is_en else "ЦІЛЬ"
 
 

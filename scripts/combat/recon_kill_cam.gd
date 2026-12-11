@@ -480,16 +480,16 @@ func _refresh_telemetry_label() -> void:
 	var slant := _cam.global_position.distance_to(_impact_pos)
 	var zoom_x := FOV_START / maxf(_cam.fov, 1.0)
 	var alt := maxf(_cam.global_position.y - _impact_pos.y, 0.0)
-	var lat := 48.5012 + _impact_pos.z * 0.00001
-	var lon := 37.9844 + _impact_pos.x * 0.000014
+	var gx := int(round(500.0 + _impact_pos.x))
+	var gz := int(round(500.0 + _impact_pos.z))
 	var is_en := Loc.get_language() == Loc.Language.EN
 	if is_en:
-		_telemetry_lbl.text = "COORD %.4fN %.4fE\nALT %dm  DIST %dm  ZOOM %.1fx" % [
-			lat, lon, int(round(alt)), int(round(slant)), zoom_x
+		_telemetry_lbl.text = "GRID %04dE %04dN\nALT %dm  DIST %dm  ZOOM %.1fx" % [
+			gx, gz, int(round(alt)), int(round(slant)), zoom_x
 		]
 	else:
-		_telemetry_lbl.text = "КООРД %.4fN %.4fE\nВИС %dм  ВІДСТ %dм  ЗУМ %.1fx" % [
-			lat, lon, int(round(alt)), int(round(slant)), zoom_x
+		_telemetry_lbl.text = "СІТКА %04dE %04dN\nВИС %dм  ВІДСТ %dм  ЗУМ %.1fx" % [
+			gx, gz, int(round(alt)), int(round(slant)), zoom_x
 		]
 
 

@@ -1502,7 +1502,7 @@ func apply_preset_physics(p: Dictionary) -> void:
 	is_fixed_wing = bool(p.get("fixed_wing", false))
 	is_pusher = bool(p.get("pusher", false))
 	is_jet = bool(p.get("is_jet", false))
-	is_vtol_frame = (str(p.get("id", "")) == "pisun_vtol")
+	is_vtol_frame = (str(p.get("id", "")) == "sokil_vtol")
 	if motors.size() >= 4:
 		if _base_motor_origins.size() < 4:
 			_base_motor_origins.clear()
@@ -1623,7 +1623,8 @@ func _on_quad_settings_updated() -> void:
 		# Remember the authored offset: the FPV anti-clip code may pull the
 		# camera back from a wall but must never treat that as its home position.
 		fpv.set_meta("desired_local_pos", fpv.position)
-		var cam_pitch: float = float(p.get("fpv_cam_pitch", QuadSettings.angle))
+		var cam_pitch: float = GameSettings.get_camera_tilt(Global.drone_preset) if GameSettings != null \
+				else float(p.get("fpv_cam_pitch", QuadSettings.angle))
 		fpv.transform.basis = Basis.IDENTITY.rotated(Vector3.RIGHT, deg_to_rad(cam_pitch))
 		var parent_level := get_parent()
 		if parent_level != null and parent_level.has_method("_sync_fpv_drone_model") \

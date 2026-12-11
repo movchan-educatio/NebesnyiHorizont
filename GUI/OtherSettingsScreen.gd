@@ -510,9 +510,9 @@ func _refresh_sim_controls() -> void:
 
 func _on_reset_hud() -> void:
 	GameSettings.hud_config["fps"] = 20
-	for key in ["crosshair", "speed", "altitude", "heading", "osd"]:
+	for key in ["crosshair", "speed", "altitude", "heading", "osd", "fpv_rig"]:
 		GameSettings.hud_config[key] = true
-	for key in ["ladder", "sticks", "rpm", "fpv_rig"]:
+	for key in ["ladder", "sticks", "rpm"]:
 		GameSettings.hud_config[key] = false
 	GameSettings.save_hud_config()
 	get_tree().reload_current_scene()

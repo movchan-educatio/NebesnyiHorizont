@@ -670,8 +670,8 @@ func _build_presets_and_curves_panel(parent: VBoxContainer, compact: bool) -> vo
 	vb.add_child(preset_row)
 
 	var presets := [
-		{"id": "xbox", "label": _ui_text("Xbox / Геймпад", "Xbox / Gamepad")},
-		{"id": "playstation", "label": "PlayStation"},
+		{"id": "xbox", "label": _ui_text("Bluetooth / Геймпад", "Gamepad / Controller")},
+		{"id": "playstation", "label": _ui_text("Геймпад (Тип B)", "Gamepad (Alt Layout)")},
 		{"id": "mfi", "label": "Apple MFi"},
 		{"id": "edgetx", "label": "USB-C RC / ELRS"},
 	]

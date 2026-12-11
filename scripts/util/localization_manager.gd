@@ -88,8 +88,8 @@ const DICT: Dictionary = {
 	# Optics & Weather
 	"VISION_NORMAL": {Language.UA: "ОПТИКА: ДЕННА (RGB)", Language.EN: "OPTICS: DAYLIGHT (RGB)"},
 	"VISION_NVG": {Language.UA: "ОПТИКА: НІЧНЕ БАЧЕННЯ (NVG)", Language.EN: "OPTICS: NIGHT VISION (NVG)"},
-	"VISION_WHITE_HOT": {Language.UA: "ТЕПЛОВІЗОР: WHITE-HOT", Language.EN: "THERMAL: WHITE-HOT (FLIR)"},
-	"VISION_BLACK_HOT": {Language.UA: "ТЕПЛОВІЗОР: BLACK-HOT", Language.EN: "THERMAL: BLACK-HOT (FLIR)"},
+	"VISION_WHITE_HOT": {Language.UA: "ТЕПЛОВІЗОР: WHITE-HOT", Language.EN: "THERMAL: WHITE-HOT"},
+	"VISION_BLACK_HOT": {Language.UA: "ТЕПЛОВІЗОР: BLACK-HOT", Language.EN: "THERMAL: BLACK-HOT"},
 
 	"WEATHER_CLEAR": {Language.UA: "ПОГОДА: ЯСНО", Language.EN: "WEATHER: CLEAR"},
 	"WEATHER_RAIN": {Language.UA: "ПОГОДА: ДОЩ", Language.EN: "WEATHER: RAIN"},

@@ -1289,7 +1289,7 @@ func _apply_gamepad_preset() -> void:
 		Controls.stick_invert[ch] = false
 	Controls.save_bindings()
 	_refresh_binding_labels()
-	_message.text = _ui_text("✓ Застосовано профіль: Стандартний геймпад (Xbox / PS)", "✓ Applied profile: Standard gamepad (Xbox / PlayStation)")
+	_message.text = _ui_text("✓ Застосовано профіль: Стандартний геймпад", "✓ Applied profile: Standard Gamepad / MFi")
 
 
 func _apply_keyboard_preset() -> void:

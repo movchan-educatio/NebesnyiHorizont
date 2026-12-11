@@ -8,7 +8,7 @@ static var _flag_tex: ImageTexture = null
 static var _z_tex: ImageTexture = null
 
 
-static func is_russian_vehicle(vehicle: Node) -> bool:
+static func is_opfor_vehicle(vehicle: Node) -> bool:
 	if vehicle == null:
 		return false
 	var ai_vs_ai := bool(vehicle.get("ai_vs_ai"))
@@ -88,7 +88,7 @@ static func _add_quad(parent: Node3D, tex: Texture2D, size: Vector3,
 	var quad := QuadMesh.new()
 	quad.size = Vector2(size.x, size.y)
 	var mi := MeshInstance3D.new()
-	mi.name = "RussianMarking"
+	mi.name = "UnitMarking"
 	mi.mesh = quad
 	mi.position = pos
 	mi.rotation_degrees = rot_deg

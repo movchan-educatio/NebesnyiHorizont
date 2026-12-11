@@ -196,6 +196,10 @@ var _is_dragging_hangar: bool = false
 # origin-space AABB and shrink the whole drone to a speck.
 var _hero_load_token := 0
 var _hangar_load_token := 0
+const FpvTiltPreviewScript = preload("res://scripts/util/fpv_tilt_preview.gd")
+## target ("hero"/"hangar") -> {"slider": HSlider, "lbl": Label, "eye": Button}
+var _tilt_rows: Dictionary = {}
+var _fpv_eye_target := ""
 var _rebuilding_screens := false
 var _rebuild_generation := 0
 var _lang_toggle_busy := false
@@ -564,7 +568,7 @@ func _process(delta: float) -> void:
 	# 3D Drone Hero Turntable: continuous idle rotation and propeller animation.
 	# Skip it while another screen is open; the hero viewport is hidden then.
 	if _hero_holder != null and is_instance_valid(_hero_holder) and _current == "main":
-		if not _is_dragging_hero:
+		if not _is_dragging_hero and _fpv_eye_target != "hero":
 			var hero_idle := delta * 0.45
 			_hero_holder.rotation.y += hero_idle
 			if _hero_pad_rotator != null and is_instance_valid(_hero_pad_rotator):
@@ -581,7 +585,7 @@ func _process(delta: float) -> void:
 
 	# 3D Drone Hangar Turntable: rotation and propeller animation when viewing Hangar
 	if _hangar_holder != null and is_instance_valid(_hangar_holder) and _current == "drone":
-		if not _is_dragging_hangar:
+		if not _is_dragging_hangar and _fpv_eye_target != "hangar":
 			var hangar_idle := delta * 0.45
 			_hangar_holder.rotation.y += hangar_idle
 			if _hangar_pad_rotator != null and is_instance_valid(_hangar_pad_rotator):
@@ -1704,6 +1708,7 @@ func _build_3d_hero() -> Control:
 		if lbl != null:
 			lbl.add_theme_font_size_override("font_size", _fs_small(10))
 	info_v.add_child(perf_grid)
+	info_v.add_child(_build_tilt_row("hero"))
 
 	top_info.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
@@ -2147,6 +2152,7 @@ func _fit_hero_camera() -> void:
 		_hero_camera.look_at_from_position(cam_pos, focus, Vector3.UP)
 	else:
 		_hero_camera.transform = Transform3D(Basis.looking_at(focus - cam_pos, Vector3.UP), cam_pos)
+	_apply_tilt_preview("hero", false)
 
 
 func _combined_bounds(node: Node3D, include_hidden: bool = false) -> AABB:
@@ -2223,6 +2229,120 @@ func _update_hero_drone_info(preset_idx: int) -> void:
 		var pos := maxi(list.find(preset_idx), 0)
 		_hero_index_lbl.text = "%02d / %02d" % [pos + 1, tot]
 	_update_perf_bars(_hero_perf_bars, p)
+	_refresh_tilt_row("hero")
+
+
+# ---------------------------------------------------------------- FPV CAMERA TILT (live preview)
+func _tilt_preset(target: String) -> int:
+	return _hangar_preview_idx if target == "hangar" else Global.drone_preset
+
+
+func _tilt_holder(target: String) -> Node3D:
+	return _hangar_holder if target == "hangar" else _hero_holder
+
+
+func _tilt_camera(target: String) -> Camera3D:
+	return _hangar_camera if target == "hangar" else _hero_camera
+
+
+func _build_tilt_row(target: String) -> Control:
+	var is_en := MenuUI.is_english()
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", _gap(6))
+	var lbl := _label("", 11, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	lbl.add_theme_font_size_override("font_size", _fs_small(11))
+	lbl.custom_minimum_size.x = _ui_sz(96)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(lbl)
+	var slider := HSlider.new()
+	slider.min_value = 0.0
+	slider.max_value = 45.0
+	slider.step = 1.0
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.custom_minimum_size = Vector2(_ui_sz(120), _ui_sz(30))
+	slider.mouse_filter = Control.MOUSE_FILTER_STOP
+	slider.tooltip_text = "FPV camera tilt (0–45°)" if is_en else "Нахил FPV-камери (0–45°)"
+	slider.set_value_no_signal(GameSettings.get_camera_tilt(_tilt_preset(target)))
+	slider.value_changed.connect(func(v: float):
+		GameSettings.set_camera_tilt(_tilt_preset(target), v, true)
+		_refresh_tilt_row(target)
+		_apply_tilt_preview(target, false)
+	)
+	row.add_child(slider)
+	var eye := _button("FPV", 34, false, "ghost")
+	eye.toggle_mode = true
+	eye.mouse_filter = Control.MOUSE_FILTER_STOP
+	eye.custom_minimum_size = Vector2(_ui_sz(56), _ui_sz(34))
+	eye.add_theme_font_size_override("font_size", _fs_small(12))
+	eye.toggled.connect(func(on: bool):
+		_set_fpv_eye(target, on)
+	)
+	row.add_child(eye)
+	var reset := _button("↺", 34, false, "ghost")
+	reset.mouse_filter = Control.MOUSE_FILTER_STOP
+	reset.custom_minimum_size = Vector2(_ui_sz(40), _ui_sz(34))
+	reset.tooltip_text = "Reset camera tilt" if is_en else "Скинути кут камери"
+	reset.pressed.connect(func():
+		GameSettings.reset_camera_tilt(_tilt_preset(target))
+		_refresh_tilt_row(target)
+		_apply_tilt_preview(target, false)
+	)
+	row.add_child(reset)
+	_tilt_rows[target] = {"slider": slider, "lbl": lbl, "eye": eye}
+	_refresh_tilt_row(target)
+	return row
+
+
+func _refresh_tilt_row(target: String) -> void:
+	var rec: Dictionary = _tilt_rows.get(target, {})
+	if rec.is_empty():
+		return
+	var tilt := GameSettings.get_camera_tilt(_tilt_preset(target))
+	var slider := rec.get("slider") as HSlider
+	if slider != null and is_instance_valid(slider):
+		slider.set_value_no_signal(tilt)
+	var lbl := rec.get("lbl") as Label
+	if lbl != null and is_instance_valid(lbl):
+		lbl.text = ("TILT %d°" if MenuUI.is_english() else "КАМЕРА %d°") % int(roundf(tilt))
+
+
+func _apply_tilt_preview(target: String, visibility_changed: bool) -> void:
+	var holder := _tilt_holder(target)
+	if holder == null or not is_instance_valid(holder):
+		return
+	FpvTiltPreviewScript.apply_live_preview(holder, _tilt_preset(target), _tilt_camera(target),
+			_fpv_eye_target == target, GameSettings.get_camera_tilt(_tilt_preset(target)),
+			visibility_changed)
+
+
+func _set_fpv_eye(target: String, on: bool) -> void:
+	var prev := _fpv_eye_target
+	if on:
+		_fpv_eye_target = target
+	elif _fpv_eye_target == target:
+		_fpv_eye_target = ""
+	if prev != "" and prev != _fpv_eye_target:
+		var prev_rec: Dictionary = _tilt_rows.get(prev, {})
+		var prev_eye := prev_rec.get("eye") as Button
+		if prev_eye != null and is_instance_valid(prev_eye):
+			prev_eye.set_pressed_no_signal(false)
+		_apply_tilt_preview(prev, true)
+		_restore_tilt_camera(prev)
+	_apply_tilt_preview(target, true)
+	if not on:
+		_restore_tilt_camera(target)
+
+
+func _restore_tilt_camera(target: String) -> void:
+	var cam := _tilt_camera(target)
+	if cam != null and is_instance_valid(cam):
+		cam.near = 0.05
+		cam.far = 100.0
+	if target == "hangar":
+		_fit_hangar_camera()
+	else:
+		_fit_hero_camera()
 
 
 func _select_next_drone() -> void:
@@ -3678,9 +3798,9 @@ func _refresh_briefing_tactical_buttons() -> void:
 	var flank := bool(Global.menu_settings.get("flank_spawn", false)) if Global != null else false
 	if _briefing_fiber_btn != null:
 		if is_en:
-			_briefing_fiber_btn.text = "LINK: FIBER-OPTIC 10 KM" if fiber else "LINK: RADIO (STANDARD)"
+			_briefing_fiber_btn.text = "LINK: FIBER-OPTIC 2.5 KM" if fiber else "LINK: RADIO (STANDARD)"
 		else:
-			_briefing_fiber_btn.text = "ЗВ'ЯЗОК: ОПТОВОЛОКНО 10 КМ" if fiber else "ЗВ'ЯЗОК: РАДІОКАНАЛ"
+			_briefing_fiber_btn.text = "ЗВ'ЯЗОК: ОПТОВОЛОКНО 2.5 КМ" if fiber else "ЗВ'ЯЗОК: РАДІОКАНАЛ"
 		VoltThemeScript.apply_button_variant(_briefing_fiber_btn, "active_soft" if fiber else "secondary", 10)
 		_briefing_fiber_btn.icon = MenuIcons.icon_check(VoltThemeScript.YELLOW, 16) if fiber else null
 	if _briefing_flank_btn != null:
@@ -3712,8 +3832,8 @@ func _draw_kropyva_map() -> void:
 		_kropyva_canvas.draw_line(Vector2(rect.position.x, gy), Vector2(rect.end.x, gy), grid_col, 1.0)
 	_kropyva_canvas.draw_rect(rect, VoltThemeScript.YELLOW_BORDER, false, 1.5)
 
-	# Header bar ("KROPYVA // SECTOR 36U")
-	var hdr_txt := "KROPYVA // SECTOR 36U-XA" if is_en else "КРОПИВА // СЕКТОР 36U-XA"
+	# Header bar ("TACTICAL MAP // SECTOR ALPHA-01")
+	var hdr_txt := "TACTICAL MAP // SECTOR ALPHA-01" if is_en else "ТАКТИЧНА МАПА // СЕКТОР ALPHA-01"
 	_kropyva_canvas.draw_string(font, Vector2(pad, pad + 15.0), hdr_txt,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 13, VoltThemeScript.YELLOW)
 
@@ -4332,6 +4452,7 @@ func _build_drone() -> void:
 	info_v.add_child(_hangar_specs_lbl)
 	info_v.add_child(_build_weapon_row("hangar"))
 	info_v.add_child(_build_perf_bars_row(_hangar_perf_bars))
+	info_v.add_child(_build_tilt_row("hangar"))
 
 	ov_box.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
@@ -4585,6 +4706,7 @@ func _fit_hangar_camera() -> void:
 		_hangar_camera.look_at_from_position(cam_pos, focus, Vector3.UP)
 	else:
 		_hangar_camera.transform = Transform3D(Basis.looking_at(focus - cam_pos, Vector3.UP), cam_pos)
+	_apply_tilt_preview("hangar", false)
 
 
 ## Mass (g) and TWR including the selected weapon pod; Uman & Sokil VTOL craft carry none.
@@ -4699,7 +4821,7 @@ func _update_hangar_info(preset_idx: int) -> void:
 		var mass: int = int(round((float(p.get("dry", 0.4)) + float(p.get("batt", 0.2))) * 1000.0))
 		var twr: float = float(p.get("twr", 5.0))
 		var kv: int = int(p.get("kv", 2000))
-		var tilt: int = int(p.get("cam_tilt", 25))
+		var tilt: int = int(roundf(GameSettings.get_camera_tilt(preset_idx)))
 		var loaded := _weapon_loadout(preset_idx, mass, twr)
 		mass = int(loaded["mass"])
 		twr = float(loaded["twr"])
@@ -4708,6 +4830,7 @@ func _update_hangar_info(preset_idx: int) -> void:
 		else:
 			_hangar_specs_lbl.text = "МАСА %dГ // ТЯГА %.1f:1 // %d KV // КАМЕРА %d°" % [mass, twr, kv, tilt]
 	_update_perf_bars(_hangar_perf_bars, p)
+	_refresh_tilt_row("hangar")
 	if _hangar_select_btn != null and is_instance_valid(_hangar_select_btn):
 		var duid := Progress.drone_unlock_id(preset_idx)
 		var dcost := Progress.price_of(duid)
@@ -5488,8 +5611,8 @@ func _build_settings_tab_gfx() -> void:
 	var fpv_opt := OptionButton.new()
 	fpv_opt.custom_minimum_size = Vector2(_fs(100 if compact else 190), _fs(40))
 	_style_option_button(fpv_opt)
-	var fpv_modes := ["ANALOG", "DIGITAL", "FLIR W", "FLIR B"] if compact \
-			else ["Аналог 5.8 GHz", "Digital HD" if is_en else "Цифровий HD", "FLIR White-Hot", "FLIR Black-Hot"]
+	var fpv_modes := ["ANALOG", "DIGITAL", "THERMAL W", "THERMAL B"] if compact \
+			else ["Аналог 5.8 GHz", "Digital HD" if is_en else "Цифровий HD", "Thermal White-Hot" if is_en else "Тепловізор Білий", "Thermal Black-Hot" if is_en else "Тепловізор Чорний"]
 	for item in fpv_modes:
 		fpv_opt.add_item(item)
 	fpv_opt.selected = clampi(int(Graphics.graphics_settings.get("fpv_video_mode", 0)), 0, 3)

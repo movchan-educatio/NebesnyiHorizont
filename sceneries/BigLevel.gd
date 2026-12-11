@@ -336,6 +336,7 @@ var _payload_hits := 0
 var _results_career_label: Label = null
 var _results_career_bar: ProgressBar = null
 var _fiber_spool_used_m := 0.0
+const FIBER_SPOOL_LIMIT_M := 2500.0
 const FIBER_CABLE_SEGMENTS := 26
 const FIBER_CABLE_COLOR := Color(0.28, 0.93, 1.0, 1.0)
 var _fiber_cable: MeshInstance3D = null
@@ -345,6 +346,12 @@ var _fiber_core_mat: StandardMaterial3D = null
 var _fiber_glow_mat: StandardMaterial3D = null
 var _fiber_anchor := Vector3.ZERO
 var _fiber_anchor_ready := false
+var _fiber_snapped := false
+var _fiber_low_warned := false
+var _fiber_has_prev_tip := false
+var _fiber_prev_tip := Vector3.ZERO
+var _fiber_prev_speed := 0.0
+var _fiber_trail_pts := PackedVector3Array()
 var _last_strike_pos := Vector3.ZERO
 var _crash_cam: Camera3D = null
 var _crash_cam_active := false
@@ -3096,7 +3103,7 @@ func _start_mission() -> void:
 		if Global.special_mission > 0:
 			_play_radio_callout(
 				_txt("Штаб, я Борт-01. Операція «%s» — заходжу на курс. Прийом." % Global.get_special_mission_name(Global.special_mission),
-					"HQ, this is Valkyrie-01. Operation %s underway, commencing run. Over." % Global.get_special_mission_name(Global.special_mission)),
+					"HQ, this is Flight-01. Operation %s underway, commencing run. Over." % Global.get_special_mission_name(Global.special_mission)),
 				true, "01")
 			_radio_beat_01_sent = true
 			# Місія перехоплення: один чоловік (льотчик) і одна жінка (Штаб)
@@ -3105,13 +3112,13 @@ func _start_mission() -> void:
 			if Global.special_mission == 10:
 				_radio_beat_02_sent = true
 				_play_radio_callout(
-					_txt("Валькірія-01, Штаб на зв'язку. Сектор перехоплення зайнято, чекаємо цілі. Завершуйте.",
-						"Valkyrie-01, HQ on frequency. Intercept sector is set, standing by for contacts. Out."),
+					_txt("Борт-01, Штаб на зв'язку. Сектор перехоплення зайнято, чекаємо цілі. Завершуйте.",
+						"Flight-01, HQ on frequency. Intercept sector is set, standing by for contacts. Out."),
 					true, "02")
 		else:
 			_play_radio_callout(
 				_txt("Штаб, я Борт-01. Ціль у квадраті спостерігаю, заходжу на бойовий курс. Прийом.",
-					"HQ, this is Valkyrie-01. Target spotted in sector, commencing attack run. Over."),
+					"HQ, this is Flight-01. Target spotted in sector, commencing attack run. Over."),
 				true, "01")
 			_radio_beat_01_sent = true
 			if not _mission_phase_active:
@@ -3176,7 +3183,7 @@ func _enter_strike_phase() -> void:
 	_radio_beat_02_fallback_timer = -1.0
 	_play_radio_callout(
 		_txt("Борт-01, я Штаб. Координати підтверджено, поправка на вітер східний. Роботу дозволяю. Кінець зв'язку.",
-			"Valkyrie-01, HQ copies. Coordinates confirmed, adjust for east crosswind. Cleared hot. Out."),
+			"Flight-01, HQ copies. Coordinates confirmed, adjust for east crosswind. Cleared hot. Out."),
 		true, "02")
 
 
@@ -3189,7 +3196,7 @@ func _enter_extract_phase() -> void:
 	_radio_beat_04_sent = true
 	_play_radio_callout(
 		_txt("Борт-01, ураження цілі зафіксовано камерою розвідника. Відмінна робота, повертайтесь на базу.",
-			"Valkyrie-01, target destruction verified by recon feed. Good effect on target, RTB."),
+			"Flight-01, target destruction verified by recon feed. Good effect on target, RTB."),
 		true, "04")
 
 
@@ -3322,7 +3329,7 @@ func _combat_mission_banner(m_id: int) -> String:
 		3:
 			return _txt("МІСІЯ 3/4: ЗНИЩИТИ ГЕЛІКОПТЕР", "MISSION 3/4: DESTROY HELICOPTER")
 		_:
-			return _txt("МІСІЯ 4/4: ПЕРЕХОПИТИ «ДЕЛЬТА-136»", "MISSION 4/4: INTERCEPT DELTA-136")
+			return _txt("МІСІЯ 4/4: ПЕРЕХОПИТИ УДАРНИЙ БПЛА", "MISSION 4/4: INTERCEPT STRIKE UAV")
 
 
 func _finish_mission(reason: String, failed: bool = false) -> void:
@@ -3555,7 +3562,7 @@ func _show_results(reason: String) -> void:
 			3:
 				award_line = "%s %s %s [%s]\n" % [
 					_txt("НАГОРОДА        ", "AWARD           "), m_stars_str,
-					_txt("ЗОЛОТИЙ ХРЕСТ (АС)", "GOLD CROSS (ACE)"), m_grade]
+					_txt("ЗОЛОТА ЗІРКА (АС)", "GOLD STAR (ACE)"), m_grade]
 			2:
 				award_line = "%s %s %s [%s]\n" % [
 					_txt("НАГОРОДА        ", "AWARD           "), m_stars_str,
@@ -5093,8 +5100,8 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 		target_label = _txt("КРИЛАТА РАКЕТА", "CRUISE MISSILE")
 	elif vehicle != null and is_instance_valid(vehicle):
 		match String(vehicle.get("variant")):
-			"mlrs": target_label = _txt("РСЗВ БМ-21", "BM-21 MLRS")
-			"spaag": target_label = _txt("ЗСУ ППО", "SPAAG AA")
+			"mlrs": target_label = _txt("РСЗВ", "MLRS")
+			"spaag": target_label = _txt("ЗЕНІТНА ППО", "MOBILE AA")
 			"recon_uav": target_label = _txt("БПЛА-РОЗВІДНИК", "RECON UAV")
 	if Global.play_mode == Global.PlayMode.COMBAT:
 		if is_primary_target:
@@ -5918,7 +5925,7 @@ func _kind_name(kind: int) -> String:
 		Vehicle.Kind.HELI:
 			return _txt("ГЕЛІКОПТЕР", "HELICOPTER")
 		Vehicle.Kind.SHAHED:
-			return _txt("ДЕЛЬТА-136", "DELTA-136")
+			return _txt("УДАРНИЙ БПЛА", "STRIKE UAV")
 	return _txt("ЦІЛЬ", "TARGET")
 
 
@@ -6967,7 +6974,7 @@ func _enter_special_extraction() -> void:
 	_radio_beat_04_sent = true
 	_play_radio_callout(
 		_txt("Борт-01, ураження цілі зафіксовано камерою розвідника. Відмінна робота, повертайтесь на базу.",
-			"Valkyrie-01, target destruction verified by recon feed. Good effect on target, RTB."),
+			"Flight-01, target destruction verified by recon feed. Good effect on target, RTB."),
 		true, "04")
 
 
@@ -9006,7 +9013,7 @@ func _update_telemetry(delta: float) -> void:
 	if low_voltage:
 		batt_tag = _txt("  НИЗЬКА НАПРУГА!", "  LOW VOLTAGE!")
 	var fiber_mode: bool = Global != null and bool(Global.menu_settings.get("fiber_optic_mode", false))
-	if fiber_mode and _reb != null:
+	if fiber_mode and not _fiber_snapped and _reb != null:
 		_reb.in_ew = 0.0
 		_reb.link_quality = 1.0
 		_reb.failsafe = false
@@ -9015,12 +9022,19 @@ func _update_telemetry(delta: float) -> void:
 	var warn_phase := int(Time.get_ticks_msec() / 280) % 2 == 0
 	var lq_line := ""
 	if fiber_mode:
-		lq_line = "\n%s %d / 10000 %s [%s]" % [
-			_txt("ОПТО", "FIBER"),
-			int(round(_fiber_spool_used_m)),
-			_txt("м", "m"),
-			_txt("БЕЗ РЕБ", "EW IMMUNE")
-		]
+		if _fiber_snapped:
+			lq_line = "\n%s: %s" % [_txt("ОПТО", "FIBER"), _txt("ОБРИВ [FAILSAFE]", "SNAPPED [FAILSAFE]")]
+		else:
+			var rem_m := maxi(0, int(round(FIBER_SPOOL_LIMIT_M - _fiber_spool_used_m)))
+			var low_tag := _txt("МАЛО КАБЕЛЮ!", "LOW SPOOL!") if (rem_m <= 250 and warn_phase) \
+					else _txt("БЕЗ РЕБ", "EW IMMUNE")
+			lq_line = "\n%s: %d / %d %s [%s]" % [
+				_txt("ОПТО ЗАЛ.", "FIBER REM."),
+				rem_m,
+				int(FIBER_SPOOL_LIMIT_M),
+				_txt("м", "m"),
+				low_tag
+			]
 	elif _reb != null:
 		var jam_tag := ""
 		if jamming:
@@ -9051,7 +9065,7 @@ func _update_telemetry(delta: float) -> void:
 	elif q_lvl == 2:
 		q_short = _txt("ВИС", "HIGH")
 	elif q_lvl == 3:
-		q_short = "UFDS"
+		q_short = "ULTRA"
 	# Low-voltage beeper: classic double beep, faster when the pack is critical.
 	if low_voltage and _beeper_player != null:
 		_beeper_timer -= delta
@@ -9106,7 +9120,8 @@ func _update_telemetry(delta: float) -> void:
 			_txt("ДВИГУНИ УВІМКНЕНО" if armed else "ДВИГУНИ ВИМКНЕНО",
 				"MOTORS ARMED" if armed else "MOTORS DISARMED"),
 			ammo_line, mode_str, int(throttle * 100.0), weapon_tag]
-	var warning := low_voltage or jamming \
+	var fiber_warn := fiber_mode and (_fiber_snapped or (FIBER_SPOOL_LIMIT_M - _fiber_spool_used_m) <= 250.0)
+	var warning := low_voltage or jamming or fiber_warn \
 			or (_reb != null and (_reb.failsafe or _reb.link_quality < 0.32))
 	if warning:
 		var warn_color := Color(1.0, 0.22, 0.18, 0.98) if warn_phase \
@@ -9327,8 +9342,9 @@ func _setup_fpv_camera_for_preset() -> void:
 	# even when the lens is currently pulled back from nearby geometry.
 	cam.set_meta("desired_local_pos", cam.position)
 	cam.set_meta("base_pos", cam.position)
-	# UFDS positive camera uptilt (+10..+22 deg above horizon; clamped [0, 50]).
-	var pitch := clampf(float(p.get("fpv_cam_pitch", 16.5)), 0.0, 50.0)
+	# UFDS positive camera uptilt (+10..+22 deg above horizon; clamped [0, 45]).
+	var pitch := GameSettings.get_camera_tilt(Global.drone_preset) if GameSettings != null \
+			else clampf(float(p.get("fpv_cam_pitch", 14.0)), 0.0, 45.0)
 	cam.rotation_degrees = Vector3(pitch, 0.0, 0.0)
 	cam.set_meta("base_rot", cam.rotation_degrees)
 
@@ -9402,6 +9418,24 @@ func _fiber_cable_material(core: bool) -> StandardMaterial3D:
 
 func _fiber_cable_path(anchor: Vector3, tip: Vector3) -> PackedVector3Array:
 	var pts := PackedVector3Array()
+	var use_trail := _fiber_trail_pts.size() >= 2 and anchor.distance_squared_to(_fiber_anchor) < 0.25
+	if use_trail:
+		pts.append(anchor)
+		for i in range(1, _fiber_trail_pts.size()):
+			pts.append(_fiber_trail_pts[i])
+		var tail_start := pts[pts.size() - 1]
+		var tail_segs := maxi(8, FIBER_CABLE_SEGMENTS + 2 - pts.size())
+		var seg_horiz := Vector2(tip.x - tail_start.x, tip.z - tail_start.z).length()
+		var seg_sag := minf(seg_horiz * 0.025, 1.4)
+		for j in range(1, tail_segs + 1):
+			var t := float(j) / float(tail_segs)
+			var p := tail_start.lerp(tip, t)
+			p.y -= seg_sag * 4.0 * t * (1.0 - t)
+			p.y = maxf(p.y, anchor.y + 0.018)
+			pts.append(p)
+		pts[0] = anchor
+		pts[pts.size() - 1] = tip
+		return pts
 	var horizontal := Vector2(tip.x - anchor.x, tip.z - anchor.z).length()
 	var height := maxf(tip.y - anchor.y, 0.0)
 	var sag := minf(horizontal * 0.012, 0.32 + height * 0.055)
@@ -9472,14 +9506,40 @@ func _rebuild_fiber_cable(tip: Vector3, cam_pos: Vector3) -> void:
 		_fiber_spool_marker.visible = true
 
 
+func _fiber_tail_tip(drone: Node3D) -> Vector3:
+	var p := DroneCatalog.preset(Global.drone_preset)
+	var cam_off: Vector3 = p.get("fpv_cam_pos", Vector3.ZERO)
+	var tail_z := clampf(absf(cam_off.z) + 0.28, 0.28, 0.46)
+	return drone.global_position + drone.global_transform.basis.z * tail_z
+
+
+func _snap_fiber_cable(reason: String) -> void:
+	if _fiber_snapped:
+		return
+	_fiber_snapped = true
+	if _fiber_cable != null and is_instance_valid(_fiber_cable):
+		_fiber_cable.visible = false
+	if _reb != null and _reb.has_method("trigger_fiber_snap"):
+		_reb.call("trigger_fiber_snap", reason)
+	_play_alert("lq_critical", -4.0)
+	if reason == "spool":
+		_set_flash(_txt("КОТУШКА ВИЧЕРПАНА (2500 м) — ОБРИВ ОПТОВОЛОКНА!",
+				"FIBER SPOOL EXHAUSTED (2500 m) — CABLE SNAPPED!"))
+		_play_radio_callout(_txt("Оптоволокно закінчилось, обрив каналу!",
+				"Fiber spool exhausted, link lost!"), true)
+	else:
+		_set_flash(_txt("ОБРИВ ОПТОВОЛОКНА — ВТРАТА ВІДЕО!",
+				"FIBER OPTIC SNAPPED — VIDEO LOST!"))
+
+
 func _update_fiber_cable(drone: Node3D, cam: Camera3D, fiber_mode: bool) -> void:
 	if drone == null or not is_instance_valid(drone):
 		return
-	if not fiber_mode:
+	if not fiber_mode or _fiber_snapped:
 		if _fiber_cable != null and is_instance_valid(_fiber_cable):
 			_fiber_cable.visible = false
 		if _fiber_spool_marker != null and is_instance_valid(_fiber_spool_marker):
-			_fiber_spool_marker.visible = false
+			_fiber_spool_marker.visible = _fiber_snapped and _fiber_anchor_ready
 		return
 	if not _fiber_anchor_ready:
 		var behind := drone.global_transform.basis.z
@@ -9488,10 +9548,43 @@ func _update_fiber_cable(drone: Node3D, cam: Camera3D, fiber_mode: bool) -> void
 			behind = Vector3.BACK
 		behind = behind.normalized() * 2.4
 		var anchor := drone.global_position + behind
-		anchor.y = _terrain_y(anchor.x, anchor.z) + 0.16
+		var ty := _terrain_y(anchor.x, anchor.z)
+		if absf(drone.global_position.y - ty) <= 4.5:
+			anchor.y = ty + 0.16
+		else:
+			var space := get_world_3d().direct_space_state if get_world_3d() != null else null
+			var placed := false
+			if space != null:
+				var q := PhysicsRayQueryParameters3D.create(
+						anchor + Vector3.UP * 1.2, anchor + Vector3.DOWN * 3.5)
+				q.collision_mask = 1
+				q.collide_with_areas = false
+				var hit := space.intersect_ray(q)
+				if not hit.is_empty():
+					anchor.y = (hit["position"] as Vector3).y + 0.16
+					placed = true
+			if not placed:
+				anchor.y = drone.global_position.y - 0.08
 		_fiber_anchor = anchor
 		_fiber_anchor_ready = true
-	var tip := drone.global_position + drone.global_transform.basis.z * 0.34
+		_fiber_trail_pts = PackedVector3Array([_fiber_anchor])
+	var tip := _fiber_tail_tip(drone)
+	if _fiber_trail_pts.is_empty():
+		_fiber_trail_pts.append(_fiber_anchor)
+	var last_pt := _fiber_trail_pts[_fiber_trail_pts.size() - 1]
+	if tip.distance_to(last_pt) >= 10.0:
+		var settled := tip
+		var gy := _terrain_y(settled.x, settled.z)
+		if absf(settled.y - gy) <= 30.0:
+			var drop := clampf((settled.y - gy) * 0.55, 0.0, 2.2)
+			settled.y = maxf(gy + 0.09, settled.y - drop)
+		_fiber_trail_pts.append(settled)
+		if _fiber_trail_pts.size() > 60:
+			var thinned := PackedVector3Array([_fiber_trail_pts[0]])
+			for k in range(1, _fiber_trail_pts.size() - 1, 2):
+				thinned.append(_fiber_trail_pts[k])
+			thinned.append(_fiber_trail_pts[_fiber_trail_pts.size() - 1])
+			_fiber_trail_pts = thinned
 	var cam_pos := cam.global_position if cam != null and is_instance_valid(cam) \
 			else drone.global_position + Vector3.UP * 0.15
 	_rebuild_fiber_cable(tip, cam_pos)
@@ -9501,6 +9594,14 @@ func _reset_fiber_cable() -> void:
 	_fiber_anchor_ready = false
 	_fiber_anchor = Vector3.ZERO
 	_fiber_spool_used_m = 0.0
+	_fiber_snapped = false
+	_fiber_low_warned = false
+	_fiber_has_prev_tip = false
+	_fiber_prev_tip = Vector3.ZERO
+	_fiber_prev_speed = 0.0
+	_fiber_trail_pts.clear()
+	if _reb != null and _reb.has_method("reset_fiber_state"):
+		_reb.call("reset_fiber_state")
 	if _fiber_cable != null and is_instance_valid(_fiber_cable):
 		_fiber_cable.visible = false
 	if _fiber_spool_marker != null and is_instance_valid(_fiber_spool_marker):
@@ -9519,8 +9620,30 @@ func _update_fpv_camera_fx(delta: float) -> void:
 	var fiber_mode: bool = Global != null and not is_freestyle \
 			and bool(Global.menu_settings.get("fiber_optic_mode", false))
 	_update_fiber_cable(drone, cam, fiber_mode)
-	if armed and fiber_mode:
-		_fiber_spool_used_m = clampf(_fiber_spool_used_m + speed * delta, 0.0, 10000.0)
+	if armed and fiber_mode and not _fiber_snapped:
+		var cur_tip := _fiber_tail_tip(drone)
+		if _fiber_has_prev_tip:
+			var dl := cur_tip.distance_to(_fiber_prev_tip)
+			_fiber_spool_used_m = minf(_fiber_spool_used_m + dl, FIBER_SPOOL_LIMIT_M)
+		_fiber_prev_tip = cur_tip
+		_fiber_has_prev_tip = true
+		# Subtle physical spool unwinding drag + snag/exhaustion rupture check.
+		if speed > 3.0 and delta > 0.0:
+			var drag := clampf(speed * 0.0085, 0.0, 0.35)
+			drone.linear_velocity *= maxf(0.0, 1.0 - drag * delta)
+		if _fiber_spool_used_m >= FIBER_SPOOL_LIMIT_M:
+			_snap_fiber_cable("spool")
+		elif (_fiber_prev_speed - speed) > 18.0 and drone.get_contact_count() > 0:
+			_snap_fiber_cable("impact")
+		elif not _fiber_low_warned and (FIBER_SPOOL_LIMIT_M - _fiber_spool_used_m) <= 250.0:
+			_fiber_low_warned = true
+			_play_alert("ew_enter", -6.0)
+			_set_flash(_txt("УВАГА: ЗАЛИШОК ОПТОВОЛОКНА < 250 м",
+					"WARNING: FIBER SPOOL < 250 m"))
+		_fiber_prev_speed = speed
+	elif not fiber_mode or not armed:
+		_fiber_has_prev_tip = false
+		_fiber_prev_speed = speed
 	if not cam.current:
 		return
 	if armed:
@@ -11023,16 +11146,16 @@ func _mission_chain_tasks(mission_id: int) -> String:
 				"MISSION: Locate and neutralize six infantry in the tree line.\nTARGETS: infantry, trenches, and machine-gun positions.")
 		2:
 			return _txt(
-				"ЗАВДАННЯ: знищити ОБТ М-72 та БТР-800, що маневрують біля заводу.\nЦІЛІ: 2 одиниці бронетехніки + піхота прикриття.",
-				"MISSION: Destroy the MBT-72 tank and APC-800 maneuvering near the plant.\nTARGETS: two armored vehicles with infantry escort.")
+				"ЗАВДАННЯ: знищити ОБТ та БТР, що маневрують біля заводу.\nЦІЛІ: 2 одиниці бронетехніки + піхота прикриття.",
+				"MISSION: Destroy the MBT and APC maneuvering near the plant.\nTARGETS: two armored vehicles with infantry escort.")
 		3:
 			return _txt(
 				"ЗАВДАННЯ: перехопити ударний гелікоптер і знищити мобільну ППО.\nЦІЛІ: гелікоптер, ЗРК, прикриття.",
 				"MISSION: Intercept the attack helicopter and destroy the mobile air-defense unit.\nTARGETS: helicopter, SAM system, and escort.")
 		_:
 			return _txt(
-				"ЗАВДАННЯ: перехопити два БПЛА «Дельта-136» на маршруті.\nЦІЛІ: 2 БПЛА, ЗРК і БМП прикриття.",
-				"MISSION: Intercept two Delta-136 UAVs along their route.\nTARGETS: two UAVs, a SAM system, and an IFV escort.")
+				"ЗАВДАННЯ: перехопити два ударних БПЛА «Дельта-Х» на маршруті.\nЦІЛІ: 2 БПЛА, ЗРК і БМП прикриття.",
+				"MISSION: Intercept two Delta-X strike UAVs along their route.\nTARGETS: two UAVs, a SAM system, and an IFV escort.")
 
 
 func _mission_phase_plan_text(_mission_id: int) -> String:
@@ -11316,7 +11439,7 @@ func _process(delta: float) -> void:
 				_radio_beat_02_sent = true
 				_play_radio_callout(
 					_txt("Борт-01, я Штаб. Координати підтверджено, поправка на вітер східний. Роботу дозволяю. Кінець зв'язку.",
-						"Valkyrie-01, HQ copies. Coordinates confirmed, adjust for east crosswind. Cleared hot. Out."),
+						"Flight-01, HQ copies. Coordinates confirmed, adjust for east crosswind. Cleared hot. Out."),
 					false, "02")
 	_update_bomb_drop_camera()
 	_update_fpv_camera_fx(delta)
@@ -11783,7 +11906,7 @@ func _update_hud() -> void:
 						_txt("ЗРК", "SAM"), int(_kills.get(Vehicle.Kind.SAM, 0))]
 				4:
 					detail = "%s %d/2 · %s %d/2" % [
-						_txt("БПЛА-136", "UAV-136"), int(_kills.get(Vehicle.Kind.SHAHED, 0)),
+						_txt("УДАРНИЙ БПЛА", "STRIKE UAV"), int(_kills.get(Vehicle.Kind.SHAHED, 0)),
 						_txt("ППО", "ADA"), int(_kills.get(Vehicle.Kind.SAM, 0)) + int(_kills.get(Vehicle.Kind.BMP, 0))]
 				_:
 					detail = "%s %d/1" % [_txt("ГЕС", "HYDRO"), int(_kills.get("HYDRO_PLANT", 0))]
@@ -12097,7 +12220,10 @@ func change_camera() -> void:
 
 
 func _on_camera_tilt_changed(tilt_deg: float) -> void:
-	_set_flash("« НАХИЛ FPV КАМЕРИ: %d° »  [C / V — РЕГУЛЮВАННЯ]" % int(tilt_deg))
+	if GameSettings != null:
+		GameSettings.set_camera_tilt(Global.drone_preset, tilt_deg, true)
+	_set_flash(_txt("« НАХИЛ FPV КАМЕРИ: %d° »  [C / V — РЕГУЛЮВАННЯ]" % int(roundf(tilt_deg)),
+			"« FPV CAMERA TILT: %d° »  [C / V — ADJUST]" % int(roundf(tilt_deg))))
 
 
 ## FPV strike aircraft carry the warhead in the airframe.  A hard body contact
@@ -12613,7 +12739,8 @@ func _apply_quad_ufds_weapon_framing(p: Dictionary, is_fpv: bool) -> void:
 	var cam_pos: Vector3 = p.get("fpv_cam_pos", Vector3.ZERO)
 	if cam != null and cam.has_meta("base_pos"):
 		cam_pos = cam.get_meta("base_pos") as Vector3
-	var cam_pitch: float = float(p.get("fpv_cam_pitch", 16.0))
+	var cam_pitch: float = GameSettings.get_camera_tilt(Global.drone_preset) if GameSettings != null \
+			else float(p.get("fpv_cam_pitch", 16.0))
 	var combat_aim := Global != null and Global.play_mode == Global.PlayMode.COMBAT
 	var use_fpv := is_fpv
 	DroneCatalog.apply_fpv_weapon_framing(weapon_vis, _model_root, weapon_id,

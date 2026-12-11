@@ -47,6 +47,13 @@ const OPTIONS_SCREEN := "res://GUI/OptionsMenu.tscn"
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const LocScript = preload("res://scripts/util/localization_manager.gd")
 const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
+const FpvTiltPreviewScript = preload("res://scripts/util/fpv_tilt_preview.gd")
+
+# Live FPV camera-tilt preview state (3D drone card)
+var _tilt_slider: HSlider = null
+var _tilt_value_lbl: Label = null
+var _fpv_eye_btn: Button = null
+var _fpv_eye_active := false
 
 # Selection state
 var _selected_mode: int = Global.PlayMode.TUTORIAL
@@ -148,13 +155,13 @@ const BRIEFINGS := {
 			"Уникати зустрічного вогню на гранично малих висотах"
 		],
 		"threats": [
-			"Стрілецька зброя (АК-74 / ПКМ) — прицільний радіус до 45м",
+			"Автомати та кулемети — прицільний радіус до 45м",
 			"Маскування під кронами дерев та в польових траншеях"
 		],
-		"drone": "7\" Квадрокоптер зі скидами (ВОГ-17) або 8\" Ударний FPV",
+		"drone": "7\" Квадрокоптер зі скидами або 8\" Ударний FPV",
 		"weather": "Вітер: помірний 3–5 м/с · Видимість 100% · Світла пора доби",
 		"rewards": [
-			"★★★ Золотий Хрест (Ас): Час < 4:00 або складна ліквідація на рівні «Ас»",
+			"★★★ Золота Зірка (Ас): Час < 4:00 або складна ліквідація на рівні «Ас»",
 			"★★ Срібна відзнака: Час < 8:00 або рівень «Оператор»",
 			"★ Бронзова відзнака: Успішна зачистка всіх 6 цілей"
 		]
@@ -181,7 +188,7 @@ const BRIEFINGS := {
 		"drone": "10\" Важкий ударний FPV з кумулятивним макетом БЧ",
 		"weather": "Вітер: поривчастий 5–8 м/с · Локальне задимлення палаючої посадки",
 		"rewards": [
-			"★★★ Золотий Хрест (Ас): Час < 5:00 або рівень «Ас»",
+			"★★★ Золота Зірка (Ас): Час < 5:00 або рівень «Ас»",
 			"★★ Срібна відзнака: Час < 9:00 або рівень «Оператор»",
 			"★ Бронзова відзнака: Повне знищення бронегрупи"
 		]
@@ -208,20 +215,20 @@ const BRIEFINGS := {
 		"drone": "7\"–8\" Високошвидкісний перехоплювач (3000 KV, TWR 8.5:1)",
 		"weather": "Турбулентність, висхідні потоки гарячого повітря над схилами",
 		"rewards": [
-			"★★★ Золотий Хрест (Ас): Час < 3:30 або рівень «Ас»",
+			"★★★ Золота Зірка (Ас): Час < 3:30 або рівень «Ас»",
 			"★★ Срібна відзнака: Час < 7:00 або рівень «Оператор»",
 			"★ Бронзова відзнака: Збиття гелікоптера противника"
 		]
 	},
 	4: {
 		"code": "TAC-04",
-		"name": "БАРАЖУЮЧИЙ БПЛА-136",
+		"name": "УДАРНИЙ БПЛА",
 		"op_name": "ОПЕРАЦІЯ «ЧИСТЕ НЕБО»",
 		"sector": "Ешелон 18–30 м · курс 240° · швидкість 58–72 км/год",
 		"time": "20:00 хв",
 		"diff": "ЕКСТРЕМ",
-		"desc": "Повітряне перехоплення високошвидкісної БПЛА-мішені «Дельта-136».",
-		"intel": "Радіолокаційними постами полігону зафіксовано одиночний високошвидкісний БПЛА-мішень «Дельта-136», що прямує на захищений енерговузол. Крейсерська швидкість 58–72 км/год за автопілотом. Час на реакцію обмежений.",
+		"desc": "Повітряне перехоплення високошвидкісної БПЛА-мішені «Дельта-Х».",
+		"intel": "Радіолокаційними постами полігону зафіксовано одиночний високошвидкісний БПЛА-мішень «Дельта-Х», що прямує на захищений енерговузол. Крейсерська швидкість 58–72 км/год за автопілотом. Час на реакцію обмежений.",
 		"tasks": [
 			"Вийти на точку рандеву з випередженням курсу цілі",
 			"Розігнати перехоплювач до максимальної швидкості у похилому пікіруванні",
@@ -235,9 +242,9 @@ const BRIEFINGS := {
 		"drone": "7\" FPV-перехоплювач з екстремальним TWR (10:1)",
 		"weather": "Сутінки, слабкий боковий вітер",
 		"rewards": [
-			"★★★ Золотий Хрест (Ас): Час < 3:00 або рівень «Ас»",
+			"★★★ Золота Зірка (Ас): Час < 3:00 або рівень «Ас»",
 			"★★ Срібна відзнака: Час < 6:00 або рівень «Оператор»",
-			"★ Бронзова відзнака: Перехоплення БПЛА «Дельта-136»"
+			"★ Бронзова відзнака: Перехоплення БПЛА «Дельта-Х»"
 		]
 	}
 }
@@ -250,9 +257,9 @@ const BRIEFINGS_EN := {
 		"intel": "Recon has identified forward observation posts and range positions in a tree line along a farm road. Simulated OPFOR targets are positioned in field shelters and trenches overlooking the approach route.",
 		"tasks": ["Locate and neutralize six range targets", "Strike or drop payloads into fortified positions", "Avoid defensive fire at very low altitude"],
 		"threats": ["Small arms fire, effective range up to 45 m", "Camouflaged positions under trees and in trenches"],
-		"drone": "7-inch quad with VOG-17 drop system or an 8-inch strike quad",
+		"drone": "7-inch quad with HE drop system or an 8-inch strike quad",
 		"weather": "Moderate wind: 3–5 m/s · Visibility: clear · Daylight",
-		"rewards": ["★★★ Gold Cross (Ace): under 4:00 or complete on Ace", "★★ Silver award: under 8:00 or complete on Operator", "★ Bronze award: clear all six range targets"]
+		"rewards": ["★★★ Gold Star (Ace): under 4:00 or complete on Ace", "★★ Silver award: under 8:00 or complete on Operator", "★ Bronze award: clear all six range targets"]
 	},
 	2: {
 		"name": "ARMORED COLUMN",
@@ -263,7 +270,7 @@ const BRIEFINGS_EN := {
 		"threats": ["APC 30 mm autocannon", "Turret machine gun on the tank", "Composite and reactive armor plating"],
 		"drone": "10-inch heavy strike quad with shaped-charge payload",
 		"weather": "Gusty wind: 5–8 m/s · Local smoke over the tree line",
-		"rewards": ["★★★ Gold Cross (Ace): under 5:00 or complete on Ace", "★★ Silver award: under 9:00 or complete on Operator", "★ Bronze award: disable the entire armor group"]
+		"rewards": ["★★★ Gold Star (Ace): under 5:00 or complete on Ace", "★★ Silver award: under 9:00 or complete on Operator", "★ Bronze award: disable the entire armor group"]
 	},
 	3: {
 		"name": "ATTACK HELICOPTER",
@@ -274,18 +281,18 @@ const BRIEFINGS_EN := {
 		"threats": ["Closing speed up to 45 km/h", "Strong rotor downwash may destabilize the quad", "Side defensive fire arcs"],
 		"drone": "7–8-inch high-speed interceptor (3000 KV, TWR 8.5:1)",
 		"weather": "Turbulence · Ridge updrafts and hot-air currents",
-		"rewards": ["★★★ Gold Cross (Ace): under 3:30 or complete on Ace", "★★ Silver award: under 7:00 or complete on Operator", "★ Bronze award: intercept the helicopter"]
+		"rewards": ["★★★ Gold Star (Ace): under 3:30 or complete on Ace", "★★ Silver award: under 7:00 or complete on Operator", "★ Bronze award: intercept the helicopter"]
 	},
 	4: {
-		"name": "LOITERING UAV-136",
+		"name": "STRIKE UAV",
 		"op_name": "OPERATION \"CLEAR SKY\"",
 		"sector": "Air corridor · 18–30 m AGL · Heading 240° · 58–72 km/h",
-		"intel": "Range radar has detected a Delta-136 target UAV heading toward a simulated power node. It is flying on autopilot at 58–72 km/h; the interception window is short.",
+		"intel": "Range radar has detected a Delta-X target UAV heading toward a simulated power node. It is flying on autopilot at 58–72 km/h; the interception window is short.",
 		"tasks": ["Reach the rendezvous point ahead of the target", "Build speed in a shallow dive", "Intercept the pusher propeller or wing root"],
 		"threats": ["Target speed: 58–72 km/h", "Short interception window before telemetry is lost", "High kinetic energy on impact"],
 		"drone": "7-inch FPV interceptor with extreme thrust-to-weight ratio (10:1)",
 		"weather": "Twilight · Light crosswind",
-		"rewards": ["★★★ Gold Cross (Ace): under 3:00 or complete on Ace", "★★ Silver award: under 6:00 or complete on Operator", "★ Bronze award: intercept the Delta-136 UAV"]
+		"rewards": ["★★★ Gold Star (Ace): under 3:00 or complete on Ace", "★★ Silver award: under 6:00 or complete on Operator", "★ Bronze award: intercept the Delta-X UAV"]
 	}
 }
 
@@ -430,14 +437,14 @@ class _TacticalMapCanvas extends Control:
 			_draw_map_text(font, Vector2(center.x - 20, sz.y - 6), "ПЕРЕХОПЛЕННЯ В ПОВІТРІ", 11, amber, HORIZONTAL_ALIGNMENT_CENTER)
 
 		elif mission_id == 4:
-			# TAC-04: DELTA-136
+			# TAC-04: STRIKE UAV
 			var sh_pos := center + Vector2(75, -20)
 			draw_line(sh_pos + Vector2(7, 0), sh_pos + Vector2(-7, -5), tgt_red, 1.6)
 			draw_line(sh_pos + Vector2(-7, -5), sh_pos + Vector2(-3, 0), tgt_red, 1.6)
 			draw_line(sh_pos + Vector2(-3, 0), sh_pos + Vector2(-7, 5), tgt_red, 1.6)
 			draw_line(sh_pos + Vector2(-7, 5), sh_pos + Vector2(7, 0), tgt_red, 1.6)
 			draw_line(sh_pos, sh_pos + Vector2(-48, 18), tgt_red, 1.4)
-			_draw_map_text(font, sh_pos + Vector2(11, -3), "ДЕЛЬТА-136", 11, tgt_red)
+			_draw_map_text(font, sh_pos + Vector2(11, -3), "ДЕЛЬТА-Х", 11, tgt_red)
 			_draw_map_text(font, sh_pos + Vector2(11, 7), "58–72 км/год · КУРС 240°", 10, tgt_red)
 			_draw_map_text(font, Vector2(center.x - 20, sz.y - 6), "ШВИДКІСНИЙ ПЕРЕХОПЛЮВАЧ", 11, tgt_red, HORIZONTAL_ALIGNMENT_CENTER)
 
@@ -649,9 +656,9 @@ func _build() -> void:
 	_ribbon_buttons[Global.PlayMode.TRAINING] = train_btn
 	_ribbon_buttons[Global.PlayMode.COMBAT] = combat_mode_btn
 
-	# Frontline map selector.  The four procedural Ukrainian maps live in
-	# sceneries/*Level.tscn; "valley" keeps the original map.
-	left_box.add_child(MenuUI.feel_section("Карта / Frontline"))
+	# Training range map selector. The active procedural maps live in
+	# sceneries/*Level.tscn.
+	left_box.add_child(MenuUI.feel_section("Карта / Полігон"))
 	_coin_lbl = Label.new()
 	_coin_lbl.text = "◈ МОНЕТИ: %d" % Progress.coins
 	_coin_lbl.add_theme_font_size_override("font_size", 18)
@@ -690,7 +697,7 @@ func _build() -> void:
 		{"id": 1, "code": "TAC-01", "name": "1. Піхота в окопах", "desc": "Виявлення та ліквідація живої сили", "diff": "Легка", "col": MenuUI.FPV_GREEN},
 		{"id": 2, "code": "TAC-02", "name": "2. Колона бронетехніки", "desc": "Ураження танка та бронетранспортера", "diff": "Середня", "col": MenuUI.FPV_AMBER},
 		{"id": 3, "code": "TAC-03", "name": "3. Гелікоптер у русі", "desc": "Перехоплення низьковисотної авіації", "diff": "Важка", "col": MenuUI.FPV_AMBER},
-		{"id": 4, "code": "TAC-04", "name": "4. БПЛА «Дельта-136»", "desc": "Швидкісне перехоплення БПЛА", "diff": "Екстрим", "col": MenuUI.FPV_RED},
+		{"id": 4, "code": "TAC-04", "name": "4. Ударний БПЛА", "desc": "Швидкісне перехоплення БПЛА", "diff": "Екстрим", "col": MenuUI.FPV_RED},
 	]
 	for md in m_defs:
 		var m_btn := _build_mission_btn(md)
@@ -919,7 +926,9 @@ func _build_recon_card() -> Control:
 			["reb_zones", "Зони РЕБ",
 					"Глушіння відео та керування поблизу ворожих антен."],
 			["link_battery", "Обмеження зв’язку та батареї",
-					"Дальність/рельєф впливають на LQ, батарея просідає під газом."]]:
+					"Дальність/рельєф впливають на LQ, батарея просідає під газом."],
+			["fiber_optic_mode", "Оптоволокно 2.5 км (без РЕБ)",
+					"Оптоволоконна котушка 2500 м: абсолютний імунітет до РЕБ та рельєфу."]]:
 		realism_checks.add_child(_build_realism_check(
 				str(entry[1]), str(entry[0]), str(entry[2])))
 	_realism_container.add_child(realism_checks)
@@ -1460,9 +1469,9 @@ func _update_selection_ui() -> void:
 				_map_stats_lbl.text = ("Target: Helicopter (20–30 m)  ·  Time: %s  ·  Diff: %s" if is_en else "Ціль: гелікоптер (20–30 м)  ·  Час: %s  ·  Складність: %s") % [t_limit_str, diff_str]
 				_launch_btn.text = "▶  START MISSION: TAC-03" if is_en else "▶  ПОЧАТИ ВИЛІТ: TAC-03"
 			4:
-				_map_title_lbl.text = "TAC-04: HEADING 240° · DELTA-136" if is_en else "TAC-04: Курс 240° · Дельта-136"
-				_map_obj_lbl.text = "Intercept incoming high-speed Delta-136 target UAV." if is_en else "Перехоплення швидкісного БПЛА-мішені «Дельта-136»."
-				_map_stats_lbl.text = ("Target: Delta-136 (58–72 km/h)  ·  Time: %s  ·  Difficulty: %s" if is_en else "Ціль: Дельта-136 (58–72 км/год)  ·  Час: %s  ·  Складність: %s") % [t_limit_str, diff_str]
+				_map_title_lbl.text = "TAC-04: HEADING 240° · STRIKE UAV" if is_en else "TAC-04: Курс 240° · Ударний БПЛА"
+				_map_obj_lbl.text = "Intercept incoming high-speed Delta-X target UAV." if is_en else "Перехоплення швидкісного БПЛА-мішені «Дельта-Х»."
+				_map_stats_lbl.text = ("Target: Delta-X (58–72 km/h)  ·  Time: %s  ·  Difficulty: %s" if is_en else "Ціль: Дельта-Х (58–72 км/год)  ·  Час: %s  ·  Складність: %s") % [t_limit_str, diff_str]
 				_launch_btn.text = "▶  START MISSION: TAC-04" if is_en else "▶  ПОЧАТИ ВИЛІТ: TAC-04"
 	if _launch_btn != null:
 		match _selected_mode:
@@ -1645,6 +1654,12 @@ func _select_realism_profile(profile: String) -> void:
 
 
 func _on_realism_toggled(pressed: bool, key: String) -> void:
+	if key == "fiber_optic_mode":
+		if Global != null:
+			Global.menu_settings["fiber_optic_mode"] = pressed
+			Global.save_menu_settings()
+		_refresh_realism_controls()
+		return
 	if key == "reb_zones" and not bool(GameSettings.hud_config.get("link_limit", false)):
 		_refresh_realism_controls()
 		return
@@ -1680,6 +1695,10 @@ func _refresh_realism_controls() -> void:
 	var link_cb: CheckButton = _realism_checks.get("link_battery")
 	if link_cb != null:
 		link_cb.set_pressed_no_signal(link_on and not bool(hc.get("infinite_battery", false)))
+	var fiber_cb: CheckButton = _realism_checks.get("fiber_optic_mode")
+	if fiber_cb != null:
+		var fiber_on := Global != null and bool(Global.menu_settings.get("fiber_optic_mode", false))
+		fiber_cb.set_pressed_no_signal(fiber_on)
 
 	for p in _realism_profile_btns.keys():
 		var b: Button = _realism_profile_btns[p]
@@ -2300,6 +2319,50 @@ func _build_3d_drone_card() -> Control:
 
 	_setup_3d_scene()
 
+	# FPV camera tilt: live preview on the 3D model, saved per drone for flight.
+	var tilt_row := HBoxContainer.new()
+	tilt_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(tilt_row)
+	var tilt_cap := Label.new()
+	tilt_cap.text = _ui_text("Кут камери (Tilt):", "Camera Tilt:")
+	tilt_cap.add_theme_font_size_override("font_size", 11)
+	tilt_cap.add_theme_color_override("font_color", MenuUI.FPV_TEXT)
+	tilt_row.add_child(tilt_cap)
+	_tilt_slider = HSlider.new()
+	_tilt_slider.min_value = 0.0
+	_tilt_slider.max_value = 45.0
+	_tilt_slider.step = 1.0
+	_tilt_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tilt_slider.custom_minimum_size = Vector2(120, 22)
+	_tilt_slider.tooltip_text = _ui_text("Нахил FPV-камери для польоту (0–45°)", "FPV camera uptilt for flight (0–45°)")
+	_tilt_slider.set_value_no_signal(GameSettings.get_camera_tilt(Global.drone_preset))
+	_tilt_slider.value_changed.connect(_on_tilt_slider_changed)
+	tilt_row.add_child(_tilt_slider)
+	_tilt_value_lbl = Label.new()
+	_tilt_value_lbl.custom_minimum_size = Vector2(36, 0)
+	_tilt_value_lbl.add_theme_font_size_override("font_size", 11)
+	_tilt_value_lbl.add_theme_color_override("font_color", MenuUI.FPV_CYAN)
+	tilt_row.add_child(_tilt_value_lbl)
+	_fpv_eye_btn = Button.new()
+	_fpv_eye_btn.text = "FPV"
+	_fpv_eye_btn.toggle_mode = true
+	_fpv_eye_btn.tooltip_text = _ui_text("Перегляд з FPV-камери", "View through the FPV camera")
+	_fpv_eye_btn.custom_minimum_size = Vector2(46, 26)
+	_fpv_eye_btn.add_theme_font_size_override("font_size", 11)
+	_fpv_eye_btn.toggled.connect(_on_fpv_eye_toggled)
+	tilt_row.add_child(_fpv_eye_btn)
+	var tilt_reset := Button.new()
+	tilt_reset.text = "↺"
+	tilt_reset.tooltip_text = _ui_text("Скинути кут камери", "Reset Camera Tilt")
+	tilt_reset.custom_minimum_size = Vector2(30, 26)
+	tilt_reset.pressed.connect(func():
+		GameSettings.reset_camera_tilt(Global.drone_preset)
+		_refresh_tilt_ui()
+		_apply_tilt_preview(false)
+	)
+	tilt_row.add_child(tilt_reset)
+	_refresh_tilt_ui()
+
 	var hint_lbl := Label.new()
 	hint_lbl.text = _ui_text("Перетягніть, щоб обертати · Колесо — масштаб", "Drag to rotate · Scroll to zoom")
 	hint_lbl.add_theme_font_size_override("font_size", 10)
@@ -2472,7 +2535,7 @@ func _load_drone_model() -> void:
 	if actual.size.length_squared() > 0.000001:
 		var extra_lift := 0.0
 		match str(DroneCatalog.preset(Global.drone_preset).get("id", "")):
-			"pisun_vtol":
+			"sokil_vtol":
 				extra_lift = 0.10
 			"grim7", "grim7m":
 				extra_lift = 0.03
@@ -2489,6 +2552,39 @@ func _load_drone_model() -> void:
 		var tall := clampf((box.size.y - 0.25) / 0.65, 0.0, 1.0)
 		_preview_focus_y = lerpf(-0.08, box.get_center().y, tall)
 	_update_cam_transform()
+	_refresh_tilt_ui()
+	_apply_tilt_preview(_fpv_eye_active)
+
+
+func _refresh_tilt_ui() -> void:
+	var tilt := GameSettings.get_camera_tilt(Global.drone_preset)
+	if _tilt_slider != null and is_instance_valid(_tilt_slider):
+		_tilt_slider.set_value_no_signal(tilt)
+	if _tilt_value_lbl != null and is_instance_valid(_tilt_value_lbl):
+		_tilt_value_lbl.text = "%d°" % int(roundf(tilt))
+
+
+func _apply_tilt_preview(visibility_changed: bool) -> void:
+	if _model_holder == null or not is_instance_valid(_model_holder):
+		return
+	FpvTiltPreviewScript.apply_live_preview(_model_holder, Global.drone_preset, _camera,
+			_fpv_eye_active, GameSettings.get_camera_tilt(Global.drone_preset), visibility_changed)
+
+
+func _on_tilt_slider_changed(value: float) -> void:
+	GameSettings.set_camera_tilt(Global.drone_preset, value, true)
+	_refresh_tilt_ui()
+	_apply_tilt_preview(false)
+
+
+func _on_fpv_eye_toggled(on: bool) -> void:
+	_fpv_eye_active = on
+	_apply_tilt_preview(true)
+	if not on and _camera != null:
+		_camera.fov = 38.0
+		_camera.near = 0.05
+		_camera.far = 100.0
+		_update_cam_transform()
 
 
 func _preview_world_aabb(model: Node3D) -> AABB:
@@ -2542,6 +2638,9 @@ func _on_3d_gui_input(event: InputEvent) -> void:
 
 func _update_cam_transform() -> void:
 	if _camera == null:
+		return
+	if _fpv_eye_active:
+		_apply_tilt_preview(false)
 		return
 	var cos_p := cos(_cam_pitch)
 	var sin_p := sin(_cam_pitch)

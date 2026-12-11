@@ -6,6 +6,11 @@ const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const GlbMaterialUtilsScript = preload("res://scripts/util/glb_material_utils.gd")
 const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
+const FpvTiltPreviewScript = preload("res://scripts/util/fpv_tilt_preview.gd")
+
+var _tilt_slider: HSlider = null
+var _tilt_value_lbl: Label = null
+var _fpv_eye_active := false
 
 var _pending := 0
 var _rows: Array[Dictionary] = []
@@ -184,6 +189,7 @@ func _build() -> void:
 	_specs.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_specs.custom_minimum_size = Vector2(column_width, 0)
 	right.add_child(_specs)
+	right.add_child(_build_tilt_row(column_width))
 	_info = MenuUI.body("", 11 if MenuUI.is_mobile_ui() else 13, MenuUI.MUTED)
 	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -591,8 +597,71 @@ func _show_model(index: int) -> void:
 	DroneCatalog._mount_active_weapon(model, index)
 	MenuUI.fit_preview_model(model, 1.25, -0.18)
 	_fit_preview_camera()
+	_refresh_tilt_ui()
+	_apply_tilt_preview(_fpv_eye_active)
 	if MenuUI.is_mobile_ui():
 		_on_preview_resized.call_deferred()
+
+
+func _build_tilt_row(column_width: float) -> Control:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size = Vector2(column_width, 0)
+	row.add_theme_constant_override("separation", 6)
+	var cap := MenuUI.body("Кут камери (Tilt):", 12 if MenuUI.is_mobile_ui() else 13, MenuUI.TEXT)
+	row.add_child(cap)
+	_tilt_slider = HSlider.new()
+	_tilt_slider.min_value = 0.0
+	_tilt_slider.max_value = 45.0
+	_tilt_slider.step = 1.0
+	_tilt_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tilt_slider.custom_minimum_size = Vector2(120, 24)
+	_tilt_slider.set_value_no_signal(GameSettings.get_camera_tilt(_pending))
+	_tilt_slider.value_changed.connect(func(v: float):
+		GameSettings.set_camera_tilt(_pending, v, true)
+		_refresh_tilt_ui()
+		_apply_tilt_preview(false)
+	)
+	row.add_child(_tilt_slider)
+	_tilt_value_lbl = MenuUI.body("", 13, MenuUI.ACCENT)
+	_tilt_value_lbl.custom_minimum_size = Vector2(40, 0)
+	row.add_child(_tilt_value_lbl)
+	var eye := Button.new()
+	eye.text = "FPV"
+	eye.toggle_mode = true
+	eye.custom_minimum_size = Vector2(52, 30)
+	eye.toggled.connect(func(on: bool):
+		_fpv_eye_active = on
+		_apply_tilt_preview(true)
+		if not on:
+			_fit_preview_camera()
+	)
+	row.add_child(eye)
+	var reset := Button.new()
+	reset.text = "↺"
+	reset.custom_minimum_size = Vector2(34, 30)
+	reset.pressed.connect(func():
+		GameSettings.reset_camera_tilt(_pending)
+		_refresh_tilt_ui()
+		_apply_tilt_preview(false)
+	)
+	row.add_child(reset)
+	_refresh_tilt_ui()
+	return row
+
+
+func _refresh_tilt_ui() -> void:
+	var tilt := GameSettings.get_camera_tilt(_pending)
+	if _tilt_slider != null:
+		_tilt_slider.set_value_no_signal(tilt)
+	if _tilt_value_lbl != null:
+		_tilt_value_lbl.text = "%d°" % int(roundf(tilt))
+
+
+func _apply_tilt_preview(visibility_changed: bool) -> void:
+	if _holder == null:
+		return
+	FpvTiltPreviewScript.apply_live_preview(_holder, _pending, _preview_camera,
+			_fpv_eye_active, GameSettings.get_camera_tilt(_pending), visibility_changed)
 
 
 func _on_preview_resized() -> void:
@@ -646,8 +715,11 @@ func _fit_preview_camera() -> void:
 	var dir := Vector3(0.62, 0.38, 1.0).normalized()
 	var focus := center - Vector3(0.0, frame_box.size.y * 0.04, 0.0)
 	_preview_camera.fov = fov
+	_preview_camera.near = 0.05
 	_preview_camera.position = focus + dir * dist
 	_preview_camera.look_at(focus, Vector3.UP)
+	if _fpv_eye_active:
+		_apply_tilt_preview(false)
 
 
 func _combined_aabb(node: Node3D) -> AABB:
@@ -684,7 +756,7 @@ func _refresh() -> void:
 
 func _process(delta: float) -> void:
 	if _holder != null:
-		if not _is_dragging_preview:
+		if not _is_dragging_preview and not _fpv_eye_active:
 			var dyaw := delta * 0.5
 			_holder.rotate_y(dyaw)
 			if _pad_rotator != null:

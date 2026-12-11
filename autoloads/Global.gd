@@ -96,6 +96,7 @@ var menu_settings := {"haptics_enabled": true, "drone_preset": 0,
 		"selected_mode": PlayMode.TUTORIAL, "selected_mission": 1, "selected_special": 0,
 		"selected_map": "promzona_plavni", "difficulty": 1, "drone_weapon": "none",
 		"radio_chatter_mode": 2,
+		"fiber_optic_mode": false,
 		"touch_floating_sticks": false, "touch_left_spring": false,
 		"touch_input_mode": "auto",
 		"touch_sensitivity": 1.0, "touch_expo": 0.20,
@@ -321,6 +322,7 @@ func load_menu_settings() -> void:
 	if not (raw_w in ["none", "shotgun", "mg", "launcher"]):
 		raw_w = "none"
 	menu_settings["drone_weapon"] = raw_w
+	menu_settings["fiber_optic_mode"] = bool(menu_settings.get("fiber_optic_mode", false))
 	menu_settings["touch_floating_sticks"] = bool(menu_settings.get("touch_floating_sticks", false))
 	menu_settings["touch_left_spring"] = bool(menu_settings.get("touch_left_spring", false))
 	var raw_tim := str(menu_settings.get("touch_input_mode", "auto")).to_lower()

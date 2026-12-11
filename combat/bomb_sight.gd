@@ -484,7 +484,7 @@ func _airframe_label() -> String:
 		var preset: Dictionary = DroneCatalog.preset(Global.drone_preset)
 		var name_key := "name_en" if MenuUI.is_english() else "name"
 		return String(preset.get(name_key, preset.get("name", "ДРОН")))
-	return "BABA YAGA"
+	return "ATLAS-6"
 
 
 func _control_hint(in_bomb_view: bool) -> String:

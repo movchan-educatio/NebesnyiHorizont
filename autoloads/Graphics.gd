@@ -500,11 +500,11 @@ func fpv_video_mode_name(mode: int = -1) -> String:
 	var m := fpv_video_mode if mode < 0 else mode
 	match m:
 		FpvVideoMode.DIGITAL_O3:
-			return "UFDS DIGITAL HD"
+			return "DIGITAL HD"
 		FpvVideoMode.THERMAL_WHITE_HOT:
-			return "FLIR WHITE-HOT"
+			return "THERMAL WHITE-HOT"
 		FpvVideoMode.THERMAL_BLACK_HOT:
-			return "FLIR BLACK-HOT"
+			return "THERMAL BLACK-HOT"
 		_:
 			return "ANALOG 5.8 GHz"
 

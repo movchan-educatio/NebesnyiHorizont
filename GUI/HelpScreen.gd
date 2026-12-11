@@ -89,7 +89,7 @@ const MODES_TEXT := """[b]БОЙОВІ МІСІЇ (КАМПАНІЯ 1–4)[/b]
 • TAC-01: Піхота (виявлення та ліквідація живої сили)
 • TAC-02: Танк і БТР (знищення броньованої колони)
 • TAC-03: Гелікоптер (перехоплення низьковисотної авіації)
-• TAC-04: БПЛА «Дельта-136» (перехоплення швидкісного ударного БПЛА)
+• TAC-04: Ударний БПЛА (перехоплення швидкісного ударного БПЛА)
 Місії відкриваються послідовно: наступна — лише після завершення
 попередньої. Брифінг → виліт → дебрифінг ідуть безперервно, а кнопка
 «ПРОДОВЖИТИ КАМПАНІЮ» веде до першої незавершеної місії.
@@ -101,8 +101,8 @@ const MODES_TEXT := """[b]БОЙОВІ МІСІЇ (КАМПАНІЯ 1–4)[/b]
 Маркер фази показує відстань і відсоток утримання зони.
 
 [b]ЕФЕКТИ ВЛУЧАНЬ[/b]
-Кожен тип цілі має власну Blender-сцену влучання: танк, БМП, БТР,
-вантажівка, ЗРК, гелікоптер, «Дельта-136» і піхота. Додатково працюють
+Кожен тип цілі має власну детальну сцену влучання: танк, БМП, БТР,
+вантажівка, ЗРК, гелікоптер, ударний БПЛА і піхота. Додатково працюють
 іскри, пил, дим і спалах, тому влучання читається навіть у русі.
 
 [b]ШКОЛА ПІЛОТА (10 МОДУЛІВ)[/b]
@@ -120,7 +120,7 @@ const MODES_TEXT := """[b]БОЙОВІ МІСІЇ (КАМПАНІЯ 1–4)[/b]
 Пульт: B — повторити модуль, Start — довідка.
 
 [b]ФРІСТАЙЛ / ВІЛЬНИЙ ПОЛІТ[/b]
-4 карти без супротивника: Умань (Софіївка), Промзона + Плавні, Аеропорт. Практика стіків, 24 неонових воріт і Привид.
+5 карт для вільного польоту: Нафтова платформа, Ліс, Промзона + Плавні, Аеропорт, Руїни. Практика стіків, 24 неонових воріт і Привид.
 
 [b]ЗЛІТ[/b]
 Бойові БПЛА стартують з тактичної пускової бочки.
@@ -174,7 +174,7 @@ const MODES_TEXT_EN := """[b]COMBAT CAMPAIGN 1–4[/b]
 • TAC-01: infantry
 • TAC-02: tank and APC
 • TAC-03: helicopter
-• TAC-04: Delta-136 UAV
+• TAC-04: Strike UAV
 Missions unlock sequentially. The next sortie opens only after the previous
 one is completed. Briefing → mission → debriefing flows continuously, and
 “CONTINUE CAMPAIGN” jumps to the first unfinished mission.
@@ -186,8 +186,8 @@ one is completed. Briefing → mission → debriefing flows continuously, and
 The phase marker shows distance and hold percentage.
 
 [b]HIT EFFECTS[/b]
-Every target class has its own authored Blender hit scene: tank, BMP, APC,
-truck, SAM, helicopter, Delta-136 and infantry. Additive sparks, dust, smoke
+Every target class has its own detailed impact scene: tank, BMP, APC,
+truck, SAM, helicopter, strike UAV and infantry. Additive sparks, dust, smoke
 and a flash layer make the impact readable even at speed.
 
 [b]FLIGHT SCHOOL (10 MODULES)[/b]
@@ -205,7 +205,7 @@ The coach warns about throttle spikes, lost horizon, VRS and side slip.
 Gamepad: B — retry module, Start — help.
 
 [b]FREE FLIGHT[/b]
-Four maps without opponents: Uman (Sofiyivka), Industrial Zone + Wetlands and Airport. Practise sticks, 24 neon gates and Ghost lap.
+Five maps for free flight: Oil Rig, Forest, Industrial Zone + Wetlands, Airport and Ruins. Practise sticks, 24 neon gates and Ghost lap.
 
 [b]TAKEOFF[/b]
 Combat drones launch from a field tube.

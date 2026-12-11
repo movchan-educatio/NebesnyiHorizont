@@ -38,6 +38,7 @@ var _last_spike := -1.0
 var _last_throttle := -1.0
 var _last_tear := -1.0
 var _last_emi := -1.0
+var _last_rf_immune := -1.0
 
 # Cached shader parameter names keep the per-frame update allocation-free.
 const _P := [
@@ -160,6 +161,7 @@ func _process(delta: float) -> void:
 	var spike := 0.0
 	var tear := 0.0
 	var interference := 0.0
+	var rf_immune := 0.0
 	if _reb != null:
 		lq = clampf(float(_reb.get("link_quality")), 0.0, 1.0)
 		sig = clampf(float(_reb.get("signal_strength")), 0.0, 1.0)
@@ -168,6 +170,15 @@ func _process(delta: float) -> void:
 		spike = clampf(float(_reb.get("latency_spike")), 0.0, 1.0)
 		tear = clampf(float(_reb.get("tear_amount")), 0.0, 1.0)
 		interference = clampf(float(_reb.get("interference")), 0.0, 1.0)
+		if bool(_reb.get("fiber_optic_active")) and not bool(_reb.get("fiber_snapped")):
+			rf_immune = 1.0
+			lq = 1.0
+			sig = 1.0
+			bitrate = 50.0
+			loss = 0.0
+			spike = 0.0
+			tear = 0.0
+			interference = 0.0
 	var throttle := 0.0
 	if _radio != null:
 		var input_arr = _radio.get("input")
@@ -203,17 +214,25 @@ func _process(delta: float) -> void:
 	if absf(interference - _last_emi) > 0.002:
 		_last_emi = interference
 		_material.set_shader_parameter("interference", interference)
+	if absf(rf_immune - _last_rf_immune) > 0.05:
+		_last_rf_immune = rf_immune
+		_material.set_shader_parameter("rf_immunity", rf_immune)
 
 
 func _update_auto_visibility() -> void:
 	var sharpen := _needs_clean_sharpen()
 	if _manual_override:
-		visible = _user_visible or sharpen
+		var snapped_force := _reb != null and bool(_reb.get("fiber_snapped"))
+		visible = _user_visible or sharpen or snapped_force
 		return
 	if _reb == null or not is_instance_valid(_reb):
 		_reb = get_tree().get_first_node_in_group("reb_system")
 	var auto := false
-	if bool(GameSettings.hud_config.get("link_limit", false)):
+	if _reb != null and bool(_reb.get("fiber_snapped")):
+		auto = true
+	elif _reb != null and bool(_reb.get("fiber_optic_active")):
+		auto = false
+	elif bool(GameSettings.hud_config.get("link_limit", false)):
 		if _reb != null:
 			var lq := clampf(float(_reb.get("link_quality")), 0.0, 1.0)
 			var ew := clampf(float(_reb.get("in_ew")), 0.0, 1.0)

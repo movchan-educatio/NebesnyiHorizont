@@ -43,6 +43,7 @@ uniform float latency_spike : hint_range(0.0, 1.0) = 0.0;
 uniform float throttle : hint_range(0.0, 1.0) = 0.0;
 uniform float tear_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float interference : hint_range(0.0, 1.0) = 0.0;
+uniform float rf_immunity : hint_range(0.0, 1.0) = 0.0;
 
 // ---- upscaling edge-aware RCAS sharpen (bilinear scale_3d < 1.0 fix) ------
 uniform float render_scale_3d : hint_range(0.25, 1.0) = 1.0;
@@ -117,15 +118,17 @@ vec3 sample_screen(vec2 uv, float chroma) {
 // --- ANALOG 5.8 GHz ---------------------------------------------------------
 vec3 analog_pass(vec2 uv, vec3 base) {
 	vec2 size = screen_size;
-	float sig = clamp(signal_strength * 0.78 + link_quality * 0.22, 0.0, 1.0);
+	float immune = clamp(rf_immunity, 0.0, 1.0);
+	float sig = mix(clamp(signal_strength * 0.78 + link_quality * 0.22, 0.0, 1.0), 1.0, immune);
 	float snow = hash12(floor(uv * size * 0.85) + vec2(TIME * 61.0, TIME * 37.0));
-	float snow_amount = max(noise_amount, 0.022) + (1.0 - sig) * 0.40 + interference * 0.16;
+	float eff_interference = interference * (1.0 - immune);
+	float snow_amount = (max(noise_amount, 0.022) * (1.0 - immune)) + (1.0 - sig) * 0.40 + eff_interference * 0.16;
 	// Subtle NTSC color-burst soften & horizontal luma bleed even at full signal.
 	vec2 bleed = vec2(1.5 / max(size.x, 1.0), 0.0);
-	vec3 col = mix(base, (base + textureLod(screen_texture, uv - bleed, 0.0).rgb) * 0.5, 0.22);
+	vec3 col = mix(base, (base + textureLod(screen_texture, uv - bleed, 0.0).rgb) * 0.5, 0.22 * (1.0 - immune * 0.75));
 
 	// Motor EMI: horizontal rolling bands when the throttle is opened hard.
-	float emi = clamp(smoothstep(0.65, 1.0, throttle) * max(interference, 0.08), 0.0, 1.0);
+	float emi = clamp(smoothstep(0.65, 1.0, throttle) * max(eff_interference, 0.08 * (1.0 - immune)), 0.0, 1.0);
 	float band = sin(uv.y * 520.0 + TIME * 71.0) * 0.5 + 0.5;
 	float roll = sin((uv.y + TIME * 0.22) * 6.28318) * 0.5 + 0.5;
 	col += vec3(0.07, 0.055, 0.025) * (band * 0.7 + roll * 0.3) * emi;
@@ -134,30 +137,31 @@ vec3 analog_pass(vec2 uv, vec3 base) {
 	// even at idle throttle when the drone enters an EW dome.
 	float jam_bars = smoothstep(0.55, 1.0,
 			sin((uv.y + TIME * 0.18) * 38.0) * 0.5 + 0.5);
-	col += vec3(0.075, 0.065, 0.045) * jam_bars * interference;
+	col += vec3(0.075, 0.065, 0.045) * jam_bars * eff_interference;
 	float jam_roll = step(0.86, fract(uv.y * 6.0 - TIME * 0.55));
-	col += vec3(0.05, 0.045, 0.03) * jam_roll * interference;
+	col += vec3(0.05, 0.045, 0.03) * jam_roll * eff_interference;
 
 	// Snow and horizontal sync tears grow as the signal drops.
 	col = mix(col, vec3(snow), snow_amount * (0.20 + (1.0 - sig) * 0.85));
+	float eff_tear = tear_amount * (1.0 - immune);
 	float tear_band = floor(uv.y * 140.0);
 	float tear_gate = hash11(tear_band * 1.37 + floor(TIME * 21.0) * 5.13);
-	if (tear_gate < tear_amount * 0.38) {
+	if (tear_gate < eff_tear * 0.38) {
 		float shift = (hash11(tear_band * 7.1 + floor(TIME * 21.0)) - 0.5);
-		col = mix(col, textureLod(screen_texture, clamp(uv + vec2(shift * tear_amount * 0.18, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb,
-				clamp(tear_amount, 0.0, 0.85));
+		col = mix(col, textureLod(screen_texture, clamp(uv + vec2(shift * eff_tear * 0.18, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb,
+				clamp(eff_tear, 0.0, 0.85));
 	}
 
 	// Analog sensor contrast lift & signal-dependent desaturation.
-	col = clamp((col - 0.5) * 1.08 + 0.5, 0.0, 1.0);
+	col = clamp((col - 0.5) * mix(1.08, 1.02, immune) + 0.5, 0.0, 1.0);
 	float lum = dot(col, vec3(0.299, 0.587, 0.114));
-	float desat = clamp(max(desaturation, 0.14) + (1.0 - sig) * 1.25, 0.0, 1.0);
+	float desat = clamp(max(desaturation * (1.0 - immune * 0.85), 0.14 * (1.0 - immune)) + (1.0 - sig) * 1.25, 0.0, 1.0);
 	col = mix(col, vec3(lum), desat);
 
 	// PAL/NTSC line structure.
 	float lines = 540.0;
 	float scan = sin(uv.y * lines * 3.14159) * 0.5 + 0.5;
-	col *= 1.0 - max(scanline_amount, 0.065) * scan;
+	col *= 1.0 - max(scanline_amount * (1.0 - immune * 0.70), 0.065 * (1.0 - immune)) * scan;
 
 	// Weak signal adds a slow brightness breathing.
 	col *= 1.0 + sin(TIME * 7.3) * (1.0 - sig) * 0.10;
