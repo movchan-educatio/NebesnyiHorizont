@@ -1242,12 +1242,12 @@ func _try_callout() -> void:
 	var now := Time.get_ticks_msec()
 	if _callout_cd > 0.0 or now - _last_callout_ms < 1800:
 		return
-	if not _sfx_camera_near(110.0):
+	if not _sfx_camera_near(140.0):
 		return
 	_callout_cd = randf_range(2.4, 4.0)
 	_last_callout_ms = now
 	CombatSfxScript.play_infantry_callout(self,
-			global_position + Vector3.UP * 1.6, -12.0, randi() % 3)
+			global_position + Vector3.UP * 1.6, -9.0, randi() % 3)
 
 
 func _set_locomotion(delta: float, speed: float) -> void:
@@ -1255,9 +1255,9 @@ func _set_locomotion(delta: float, speed: float) -> void:
 		_step_timer -= delta
 		if _step_timer <= 0.0:
 			_step_timer = lerpf(0.46, 0.28, clampf(speed / 5.0, 0.0, 1.0))
-			if _sfx_camera_near(65.0):
+			if _sfx_camera_near(85.0):
 				CombatSfxScript.play_footstep(self,
-						global_position + Vector3.UP * 0.12, -18.0)
+						global_position + Vector3.UP * 0.12, -12.0)
 	else:
 		_step_timer = 0.0
 	var target_stride := clampf(speed / 2.2, 0.0, 1.35)
@@ -1446,7 +1446,7 @@ func _fire() -> void:
 				if not hit.is_empty() and hit.get("collider") == _convoy_target \
 						and _convoy_target.has_method("take_damage"):
 					_convoy_target.call("take_damage", tracer_damage * 0.40, hit.get("position"))
-	CombatSfxScript.play_rifle(get_parent(), muzzle_pos, -9.0)
+	CombatSfxScript.play_rifle(get_parent(), muzzle_pos, -6.5)
 	_muzzle_flash(muzzle_pos)
 	_recoil = 0.065
 
@@ -1603,7 +1603,7 @@ func _destroy() -> void:
 		ExplosionScript.spark_burst(parent, global_position + Vector3.UP * 1.1)
 		ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 0.3, 8.0)
 		CombatSfxScript.play_soldier_death(parent,
-				global_position + Vector3.UP * 1.0, -6.0)
+				global_position + Vector3.UP * 1.0, -3.5)
 	if _detailed_rig != null:
 		if _using_proxy and _distance < 150.0 and _lod_proxy != null and _model != null:
 			_using_proxy = false

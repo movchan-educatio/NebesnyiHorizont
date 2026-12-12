@@ -34,6 +34,7 @@ var hud_config := {"fps": 20, "crosshair": false, "ladder": false,
 		# Simulator aids.  Kept in the same persisted dictionary so older
 		# GameSettings.cfg files keep working (missing keys use these defaults).
 		"link_limit": false, "wind_sim": false, "reb_zones": false,
+		"prop_damage": true,
 		"realism_profile": REALISM_ARCADE,
 		"angle_mode": true, "acro_mode": true,
 		# ELRS WiFi / mobile input.  These keys must live in the default
@@ -199,6 +200,7 @@ func reset_hud_to_defaults() -> void:
 	hud_config["rain_lens_fx"] = true
 	hud_config["status"] = true
 	save_hud_config()
+	HudLayoutManagerScript.reset_all(true)
 
 
 func get_default_camera_tilt(preset_idx: int) -> float:
@@ -233,7 +235,10 @@ func reset_camera_tilt(preset_idx: int, save_now: bool = true) -> float:
 		save_hud_config()
 	camera_tilt_changed.emit(preset_idx, def_tilt)
 	return def_tilt
-	HudLayoutManagerScript.reset_all(true)
+
+
+func is_prop_damage_enabled() -> bool:
+	return bool(hud_config.get("prop_damage", true))
 
 
 # ------------------------------------------- mobile rate-profile ownership --

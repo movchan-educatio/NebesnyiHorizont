@@ -7,6 +7,7 @@ signal destroyed(points: int)
 signal damaged(health_left: float)
 
 const ExplosionScript = preload("res://combat/explosion.gd")
+const CombatSfxScript = preload("res://combat/sfx.gd")
 
 enum Kind {TANK, TRUCK, BUNKER, INFANTRY}
 
@@ -106,6 +107,7 @@ func _destroy() -> void:
 		ExplosionScript.spawn(parent, global_position + Vector3.UP * 1.1, 6.5, 140.0)
 		ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 1.6, 30.0)
 		ExplosionScript.fire_column(parent, global_position + Vector3.UP * 0.6, 8.0)
+		CombatSfxScript.play_boom(parent, global_position, 2.0, kind == Kind.TANK or kind == Kind.BUNKER, true)
 	destroyed.emit(points)
 
 

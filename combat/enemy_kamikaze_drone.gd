@@ -221,20 +221,31 @@ func _build_audio() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	_engine = CombatSfx.make_looping_player(
-			CombatSfx.kamikaze_engine_stream(variant), -12.0, 14.0, 320.0)
+			CombatSfx.kamikaze_engine_stream(variant), -6.0, 24.0, 450.0)
 	if _engine != null:
 		_engine.name = "KamikazeEngine"
+		_engine.bus = &"Combat"
 		add_child(_engine)
 		_engine.play()
 	# Dedicated close-approach buzz layer. It is silent until the drone closes,
 	# then pitches up sharply as a terminal-cue over the engine drone.
 	_buzz = CombatSfx.make_looping_player(
-			CombatSfx.kamikaze_engine_stream(variant), -60.0, 9.0, 90.0)
+			CombatSfx.kamikaze_engine_stream(variant), -60.0, 12.0, 110.0)
 	if _buzz != null:
 		_buzz.name = "KamikazeBuzz"
+		_buzz.bus = &"Combat"
 		add_child(_buzz)
 		_buzz.volume_db = -60.0
 		_buzz.pitch_scale = 1.15
+		_buzz.play()
+
+
+func resume_audio() -> void:
+	if _exploded or phase == Phase.DEAD or DisplayServer.get_name() == "headless":
+		return
+	if _engine != null and is_instance_valid(_engine) and not _engine.playing:
+		_engine.play()
+	if _buzz != null and is_instance_valid(_buzz) and not _buzz.playing:
 		_buzz.play()
 
 

@@ -22,6 +22,7 @@ signal crashed(reason: String)
 ## Emitted just before a hard-contact crash.  Armed strike airframes listen to
 ## this to initiate their integrated warhead; gentle touchdowns never reach it.
 signal hard_impact(impact_speed: float)
+signal propeller_damaged(motor_idx: int, new_state: int, world_pos: Vector3)
 
 var drone_transform := Transform3D.IDENTITY
 var drone_pos := Vector3.ZERO
@@ -35,6 +36,10 @@ var _crash_emitted := false
 var _prev_lin_vel := Vector3.ZERO
 var _arm_diag_frames := 0
 var sim_thrust_mode := true
+var _prop_states: Array[int] = [0, 0, 0, 0]
+var _prop_hit_cd: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _prop_fail_timer := 0.0
+var _prop_vib_phase := 0.0
 
 func set_wind(wind: Vector3) -> void:
 	wind_velocity = wind
@@ -584,10 +589,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var throttle_cmd: float = 0.0
 	if flight_controller != null and not flight_controller.input.is_empty():
 		throttle_cmd = float(flight_controller.input[0])
+	for pi in range(4):
+		if _prop_hit_cd[pi] > 0.0:
+			_prop_hit_cd[pi] = maxf(_prop_hit_cd[pi] - state.step, 0.0)
 	var contact_count := state.get_contact_count()
 	var on_ground := false
 	var wall_contact := false
 	var wall_normal_sum := Vector3.ZERO
+	var prop_dmg_on := is_prop_damage_enabled()
 	for ci in range(contact_count):
 		var cn := state.get_contact_local_normal(ci)
 		if cn.y >= 0.65:
@@ -595,6 +604,15 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		elif absf(cn.y) < 0.65:
 			wall_contact = true
 			wall_normal_sum += cn
+		if prop_dmg_on and flight_controller != null and flight_controller.state_armed and (_was_airborne or basis.y.dot(Vector3.UP) < 0.35):
+			var raw_cp := state.get_contact_local_position(ci)
+			var local_cp := basis.inverse() * (raw_cp - pos if raw_cp.distance_squared_to(pos) < 16.0 else raw_cp)
+			var local_cn := basis.inverse() * cn
+			var contact_spd := maxf(absf(lin_vel.dot(cn)), absf(_prev_lin_vel.dot(cn)))
+			if basis.y.dot(Vector3.UP) < 0.35 and throttle_cmd > 0.14:
+				contact_spd = maxf(contact_spd, 8.8)
+			if contact_spd > 2.2:
+				_evaluate_prop_strike(local_cp, local_cn, contact_spd, pos, basis)
 	# Landing assist: at low collective, look up to 5 m below the airframe and
 	# cushion the final descent.  One centre probe gives the real altitude AGL;
 	# the four corner rays only fire close to the ground (or while touching it),
@@ -788,61 +806,81 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		
 		if sim_thrust_mode:
 			# P1-1 Realistic motor RPM & propeller aerodynamics
-			for motor in motors:
+			for mi in range(motors.size()):
+				var motor = motors[mi]
+				var p_eff := _prop_efficiency(mi)
 				motor.update_thrust(dt)
 				var prop = motor.propeller
 				if prop != null:
 					prop.set_velocity((lin_vel - wind_velocity) * basis)
 					prop.update_forces()
 					var m_thrust: float = maxf(prop.forces[0].y, 0.0) \
-							* battery_sag_factor * battery_sag_factor * _battery_cutoff
+							* battery_sag_factor * battery_sag_factor * _battery_cutoff * p_eff
 					m_thrust *= bet_high_speed_loss
 					if on_ground and throttle_cmd <= 0.05:
 						m_thrust = 0.0
+					if _prop_states[mi] == 1 and m_thrust > 0.05:
+						_prop_vib_phase += dt * 115.0
+						m_thrust *= (1.0 + sin(_prop_vib_phase + float(mi)) * 0.14)
 					var m_force: Vector3 = basis.y * m_thrust
 					_step_force += m_force
 					
 					var r_motor: Vector3 = basis * (motor.transform.origin - center_of_mass)
 					_step_torque += r_motor.cross(m_force) * ground_torque_scale
 					
-					_step_force += basis * prop.forces[1]
-					_step_torque += basis * prop.forces[3] * 0.5
-					_step_torque += basis * prop.forces[4] * 0.5
+					_step_force += basis * prop.forces[1] * p_eff
+					_step_torque += basis * prop.forces[3] * 0.5 * p_eff
+					_step_torque += basis * prop.forces[4] * 0.5 * p_eff
 				
-				_step_torque += motor.get_torque() * _yaw_torque_scale * basis.y * battery_sag_factor * ground_torque_scale * ground_torque_scale
+				_step_torque += motor.get_torque() * _yaw_torque_scale * basis.y * battery_sag_factor * ground_torque_scale * ground_torque_scale * p_eff
 		else:
 			# 1. Primary collective lift applied cleanly through center of mass along body normal
-			_step_force += basis.y * demanded_thrust
+			var eff0 := _prop_efficiency(0)
+			var eff1 := _prop_efficiency(1)
+			var eff2 := _prop_efficiency(2)
+			var eff3 := _prop_efficiency(3)
+			var avg_eff := (eff0 + eff1 + eff2 + eff3) * 0.25
+			_step_force += basis.y * demanded_thrust * avg_eff
+			var roll_imbal := ((eff0 + eff3) - (eff1 + eff2)) * 0.5
+			var pitch_imbal := ((eff0 + eff1) - (eff2 + eff3)) * 0.5
+			var yaw_imbal := ((eff0 + eff2) - (eff1 + eff3)) * 0.5
+			if absf(roll_imbal) > 0.01 or absf(pitch_imbal) > 0.01:
+				var imbal_cap := demanded_thrust * arm_len * 0.72 * ground_torque_scale
+				_step_torque += basis.z * (-roll_imbal * imbal_cap)
+				_step_torque += basis.x * (pitch_imbal * imbal_cap)
+				_step_torque += basis.y * (yaw_imbal * demanded_thrust * arm_len * 0.18 * ground_torque_scale)
 			
 			# 2. Update motor RPM and collect motor reaction torques + blade drag
-			for motor in motors:
+			for mi in range(motors.size()):
+				var motor = motors[mi]
+				var p_eff := _prop_efficiency(mi)
 				motor.update_thrust(dt)
 				var prop = motor.propeller
 				if prop != null:
 					prop.set_velocity((lin_vel - wind_velocity) * basis)
 					prop.update_forces()
-					var prop_drag: Vector3 = basis * prop.forces[1]
+					var prop_drag: Vector3 = basis * prop.forces[1] * p_eff
 					_step_force += prop_drag
-				_step_torque += motor.get_torque() * basis.y * battery_sag_factor * ground_torque_scale
+				_step_torque += motor.get_torque() * basis.y * battery_sag_factor * ground_torque_scale * p_eff
 			
 			# 3. Control torques from flight controller PID mixer around CoG (Air Mode)
 			var pitch_roll_thrust_cap: float = max_t * 0.40 * battery_sag_factor * ground_torque_scale
 			
 			# Pitch: differential between front (0, 1) and rear (2, 3)
-			var front_pwr: float = (float(motors[0].rpm_target) + float(motors[1].rpm_target)) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
-			var rear_pwr: float = (float(motors[2].rpm_target) + float(motors[3].rpm_target)) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
+			var front_pwr: float = (float(motors[0].rpm_target) * eff0 + float(motors[1].rpm_target) * eff1) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
+			var rear_pwr: float = (float(motors[2].rpm_target) * eff2 + float(motors[3].rpm_target) * eff3) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
 			var diff_pitch: float = front_pwr - rear_pwr
 			_step_torque += basis.x * (diff_pitch * pitch_roll_thrust_cap * arm_len)
 			
 			# Roll: differential between left (0, 3) and right (1, 2)
-			var left_pwr: float = (float(motors[0].rpm_target) + float(motors[3].rpm_target)) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
-			var right_pwr: float = (float(motors[1].rpm_target) + float(motors[2].rpm_target)) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
+			var left_pwr: float = (float(motors[0].rpm_target) * eff0 + float(motors[3].rpm_target) * eff3) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
+			var right_pwr: float = (float(motors[1].rpm_target) * eff1 + float(motors[2].rpm_target) * eff2) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
 			var diff_roll: float = left_pwr - right_pwr
 			_step_torque += basis.z * (-diff_roll * pitch_roll_thrust_cap * arm_len)
 			
 			# Yaw: differential between CW (0, 2) and CCW (1, 3) motors
-			var cw_pwr: float = (float(motors[0].rpm_target) + float(motors[2].rpm_target)) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
-			var ccw_pwr: float = (float(motors[1].rpm_target) + float(motors[3].rpm_target)) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
+			var cw_pwr: float = (float(motors[0].rpm_target) * eff0 + float(motors[2].rpm_target) * eff2) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
+			var ccw_pwr: float = (float(motors[1].rpm_target) * eff1 + float(motors[3].rpm_target) * eff3) * 0.5 / maxf(float(motors[0].MAX_RPM), 1.0)
 			var diff_yaw: float = cw_pwr - ccw_pwr
 			_step_torque += basis.y * (diff_yaw * max_t * 0.10 * arm_len * battery_sag_factor * ground_torque_scale)
 		
@@ -972,6 +1010,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 						if flight_controller != null and flight_controller.state_armed \
 								and _was_airborne and absf(vn) > 5.0:
 							call_deferred("emit_signal", "hard_impact", absf(vn))
+						if prop_dmg_on and flight_controller != null and flight_controller.state_armed:
+							var sw_p: Vector3 = rest.get("position", pos + normal * -0.18)
+							_evaluate_prop_strike(basis.inverse() * (sw_p - pos), basis.inverse() * normal,
+									maxf(absf(vn), pre_spd * 0.65), pos, basis)
 						if flight_controller != null and flight_controller.state_armed \
 								and not landing_assist and absf(vn) > 15.0 and pre_spd > 15.0:
 							call_deferred("_trigger_crash", "HARD_IMPACT")
@@ -1002,6 +1044,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 						if flight_controller != null and flight_controller.state_armed \
 								and _was_airborne and absf(rvn) > 5.0:
 							call_deferred("emit_signal", "hard_impact", absf(rvn))
+						if prop_dmg_on and flight_controller != null and flight_controller.state_armed:
+							_evaluate_prop_strike(basis.inverse() * (rpos - pos), basis.inverse() * rn,
+									absf(rvn), pos, basis)
 	else:
 		basis = state.transform.basis.orthonormalized()
 		pos = state.transform.origin
@@ -1027,6 +1072,16 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	drone_transform = state.transform
 	drone_pos = state.transform.origin
 	drone_basis = state.transform.basis
+	var broken_props := 0
+	for st in _prop_states:
+		if st >= 2:
+			broken_props += 1
+	if prop_dmg_on and broken_props >= 2 and flight_controller != null and flight_controller.state_armed and not is_fixed_wing:
+		_prop_fail_timer += state.step
+		if _prop_fail_timer >= 1.35:
+			call_deferred("_trigger_crash", "PROP_FAILURE")
+	else:
+		_prop_fail_timer = 0.0
 	_prev_lin_vel = lin_vel
 	_prev_throttle_cmd = throttle_cmd
 	external_force = Vector3.ZERO
@@ -1196,6 +1251,7 @@ func _on_reset() -> void:
 	battery_current_draw = 0.0
 	sustained_sag_accum = 0.0
 	low_voltage_warn = false
+	repair_propellers()
 	
 	emit_signal("respawned")
 
@@ -1570,6 +1626,7 @@ func apply_preset_physics(p: Dictionary) -> void:
 	if flight_controller != null:
 		flight_controller.set("_is_fixed_wing", is_fixed_wing)
 		flight_controller.set_hover_thrust(mass / 4.0 * 9.81)
+	repair_propellers()
 
 
 ## Measure the installed propeller set's static thrust at full RPM and keep it
@@ -1742,6 +1799,8 @@ func _on_hud_config_updated() -> void:
 	hud.show_component(HUD.Component.STICKS, show_stick_monitor)
 	hud.show_component(HUD.Component.RPM, GameSettings.hud_config["rpm"])
 	sim_thrust_mode = bool(GameSettings.hud_config.get("sim_thrust", true))
+	if not is_prop_damage_enabled():
+		repair_propellers()
 	if flight_controller != null:
 		var resolved: int = flight_controller.resolve_flight_mode(flight_controller.flight_mode)
 		if resolved != flight_controller.flight_mode:
@@ -1755,6 +1814,88 @@ func _hide_all_visuals(node: Node) -> void:
 		(node as VisualInstance3D).visible = false
 	for child in node.get_children():
 		_hide_all_visuals(child)
+
+
+func is_prop_damage_enabled() -> bool:
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null and gs.has_method("is_prop_damage_enabled"):
+		return bool(gs.call("is_prop_damage_enabled"))
+	return true
+
+
+func get_propeller_states() -> Array[int]:
+	return _prop_states.duplicate()
+
+
+func _prop_efficiency(idx: int) -> float:
+	if idx < 0 or idx >= _prop_states.size():
+		return 1.0
+	match _prop_states[idx]:
+		1:
+			return 0.55
+		2:
+			return 0.0
+		_:
+			return 1.0
+
+
+func repair_propellers() -> void:
+	_prop_states = [0, 0, 0, 0]
+	_prop_hit_cd = [0.0, 0.0, 0.0, 0.0]
+	_prop_fail_timer = 0.0
+	if _drone_model != null and is_instance_valid(_drone_model):
+		DroneCatalog.DronePropellerSystem.reset_propeller_damage(_drone_model)
+
+
+func _evaluate_prop_strike(local_hit: Vector3, local_normal: Vector3,
+		hit_speed: float, body_pos: Vector3, body_basis: Basis) -> void:
+	if not is_prop_damage_enabled() or motors.is_empty():
+		return
+	var upright := body_basis.y.dot(Vector3.UP)
+	# Protect soft upright landing touches on horizontal ground.
+	if upright > 0.72 and local_normal.y > 0.65 and hit_speed < 7.5:
+		return
+	var best_idx := 0
+	if is_fixed_wing or is_pusher:
+		best_idx = 0
+		if hit_speed < 8.0 and local_hit.z < 0.05:
+			return
+	else:
+		var best_d := 1e9
+		for i in range(mini(motors.size(), 4)):
+			var m_pos: Vector3 = motors[i].transform.origin
+			var d := Vector2(local_hit.x - m_pos.x, local_hit.z - m_pos.z).length_squared()
+			if d < best_d:
+				best_d = d
+				best_idx = i
+	if _prop_hit_cd[best_idx] > 0.0 or _prop_states[best_idx] >= 2:
+		return
+	var p := DroneCatalog.preset(current_preset_index)
+	var is_ducted := bool(p.get("ducted", false)) or float(p.get("prop_d", 5.0)) <= 3.5
+	var side_or_inverted := absf(local_normal.y) < 0.72 or upright < 0.35
+	var chip_spd := 9.2 if is_ducted else (3.4 if side_or_inverted else 4.6)
+	var break_spd := 14.5 if is_ducted else (6.2 if side_or_inverted else 7.8)
+	var new_state := _prop_states[best_idx]
+	if hit_speed >= break_spd or (new_state == 1 and hit_speed >= chip_spd):
+		new_state = 2
+	elif hit_speed >= chip_spd and new_state < 1:
+		new_state = 1
+	else:
+		return
+	_prop_states[best_idx] = new_state
+	_prop_hit_cd[best_idx] = 0.25
+	var m_node: Node3D = motors[best_idx] as Node3D
+	var m_orig: Vector3 = m_node.transform.origin if m_node != null else Vector3.ZERO
+	var world_hit: Vector3 = body_pos + body_basis * m_orig
+	call_deferred("_notify_prop_damage", best_idx, new_state, world_hit)
+
+
+func _notify_prop_damage(motor_idx: int, new_state: int, world_pos: Vector3) -> void:
+	if _drone_model == null or not is_instance_valid(_drone_model):
+		_drone_model = get_node_or_null("DroneModel") as Node3D
+	if _drone_model != null and is_instance_valid(_drone_model):
+		DroneCatalog.DronePropellerSystem.set_motor_prop_state(_drone_model, motor_idx, new_state)
+	propeller_damaged.emit(motor_idx, new_state, world_pos)
 
 
 func _exit_tree() -> void:

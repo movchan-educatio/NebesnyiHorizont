@@ -928,7 +928,9 @@ func _build_recon_card() -> Control:
 			["link_battery", "Обмеження зв’язку та батареї",
 					"Дальність/рельєф впливають на LQ, батарея просідає під газом."],
 			["fiber_optic_mode", "Оптоволокно 2.5 км (без РЕБ)",
-					"Оптоволоконна котушка 2500 м: абсолютний імунітет до РЕБ та рельєфу."]]:
+					"Оптоволоконна котушка 2500 м: абсолютний імунітет до РЕБ та рельєфу."],
+			["prop_damage", "Ламання пропелерів",
+					"Пошкодження та ламання гвинтів при ударах об гілки, перешкоди чи землю."]]:
 		realism_checks.add_child(_build_realism_check(
 				str(entry[1]), str(entry[0]), str(entry[2])))
 	_realism_container.add_child(realism_checks)
@@ -1660,6 +1662,11 @@ func _on_realism_toggled(pressed: bool, key: String) -> void:
 			Global.save_menu_settings()
 		_refresh_realism_controls()
 		return
+	if key == "prop_damage":
+		GameSettings.hud_config["prop_damage"] = pressed
+		GameSettings.save_hud_config()
+		_refresh_realism_controls()
+		return
 	if key == "reb_zones" and not bool(GameSettings.hud_config.get("link_limit", false)):
 		_refresh_realism_controls()
 		return
@@ -1699,6 +1706,9 @@ func _refresh_realism_controls() -> void:
 	if fiber_cb != null:
 		var fiber_on := Global != null and bool(Global.menu_settings.get("fiber_optic_mode", false))
 		fiber_cb.set_pressed_no_signal(fiber_on)
+	var prop_cb: CheckButton = _realism_checks.get("prop_damage")
+	if prop_cb != null:
+		prop_cb.set_pressed_no_signal(bool(hc.get("prop_damage", true)))
 
 	for p in _realism_profile_btns.keys():
 		var b: Button = _realism_profile_btns[p]

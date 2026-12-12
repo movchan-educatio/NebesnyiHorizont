@@ -61,8 +61,8 @@ const MODEL_BOX := {
 	Kind.SAM: Vector3(3.84, 4.32, 9.36),
 }
 const ENGINE_DB := {
-	Kind.TANK: -4.5, Kind.BMP: -6.0, Kind.APC: -6.5, Kind.TRUCK: -7.5,
-	Kind.SAM: -6.0, Kind.HELI: -1.0, Kind.SHAHED: -2.0,
+	Kind.TANK: -2.0, Kind.BMP: -3.5, Kind.APC: -4.0, Kind.TRUCK: -5.0,
+	Kind.SAM: -3.0, Kind.HELI: 2.5, Kind.SHAHED: 0.5,
 }
 ## Extra model variants that reuse the behaviour of a base Kind (APC / TRUCK /
 ## SAM) but swap in a dedicated GLB.  They carry their own wheels and tracks, so
@@ -276,6 +276,7 @@ var _halt_left := 0.0
 var _engine_player: AudioStreamPlayer3D = null
 var _track_player: AudioStreamPlayer3D = null
 var _wheel_player: AudioStreamPlayer3D = null
+var _downwash_sfx_cd := 0.0
 var _engine_speed := 0.0
 var _base_engine_pitch := 1.0
 ## Audio-only acceleration tracking. The physics suspension uses `_prev_speed`,
@@ -1312,28 +1313,32 @@ func _setup_engine_audio() -> void:
 	if stream == null:
 		return
 	var airborne := kind == Kind.HELI or kind == Kind.SHAHED
-	var unit_size := 28.0 if airborne else 18.0
-	var max_distance := 420.0 if airborne else 260.0
+	var heavy_armour := kind == Kind.TANK or kind == Kind.BMP or kind == Kind.SAM
+	var unit_size := 44.0 if kind == Kind.HELI else (30.0 if kind == Kind.SHAHED else (24.0 if heavy_armour else 20.0))
+	var max_distance := 720.0 if kind == Kind.HELI else (520.0 if kind == Kind.SHAHED else (360.0 if heavy_armour else 280.0))
 	_engine_player = CombatSfxScript.make_looping_player(stream,
 			float(ENGINE_DB.get(kind, 2.0)), unit_size, max_distance)
-	_engine_player.bus = &"Engine"
+	# Route aerial vehicles and hostile armor engines through Combat so the
+	# player's own drone buzz on Engine never masks an incoming helicopter.
+	_engine_player.bus = &"Combat" if airborne else &"Engine"
 	_engine_player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 	add_child(_engine_player)
 	_engine_player.play()
 	# Tracked vehicles get a second clatter layer: the diesel alone reads as a
-	# truck, the metallic clanks are what make a T-72 recognisable.
-	if kind == Kind.TANK or kind == Kind.BMP or variant == "mtsm":
+	# truck, the metallic clanks are what make tracked armor recognisable.
+	if kind == Kind.TANK or kind == Kind.BMP or variant == "mtsm" or variant == "spaag":
 		_track_player = CombatSfxScript.make_looping_player(
-				CombatSfxScript.track_clatter_stream(), -14.0, 14.0, 170.0)
-		_track_player.bus = &"Engine"
+				CombatSfxScript.track_clatter_stream(), -10.0, 18.0, 220.0)
+		_track_player.bus = &"Combat"
 		_track_player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 		add_child(_track_player)
 		_track_player.play()
-		_track_player.volume_db = -14.0
+		_track_player.volume_db = -10.0
 	# Wheeled platforms get a tire/gravel roll layer pitched by road speed.
-	if kind == Kind.APC or kind == Kind.SAM or kind == Kind.TRUCK:
+	if (kind == Kind.APC or kind == Kind.SAM or kind == Kind.TRUCK) \
+			and variant != "mtsm" and variant != "spaag":
 		_wheel_player = CombatSfxScript.make_looping_player(
-				CombatSfxScript.wheel_roll_stream(), -24.0, 14.0, 170.0)
+				CombatSfxScript.wheel_roll_stream(), -20.0, 16.0, 200.0)
 		_wheel_player.bus = &"Combat"
 		_wheel_player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 		add_child(_wheel_player)
@@ -1344,23 +1349,43 @@ func _setup_engine_audio() -> void:
 	if kind == Kind.HELI or kind == Kind.SHAHED:
 		_base_engine_pitch = 1.0
 	else:
-		_base_engine_pitch = 0.82
+		_base_engine_pitch = 0.86
 
 
 func _engine_stream_for_kind() -> AudioStreamWAV:
+	match variant:
+		"cruise_missile":
+			return CombatSfxScript.cruise_missile_stream()
+		"recon_uav":
+			return CombatSfxScript.recon_uav_stream()
+		"spaag":
+			return CombatSfxScript.bmp_engine_stream()
 	match kind:
 		Kind.TANK:
 			return CombatSfxScript.tank_engine_stream()
 		Kind.BMP:
 			return CombatSfxScript.bmp_engine_stream()
-		Kind.APC, Kind.SAM:
+		Kind.APC:
 			return CombatSfxScript.apc_engine_stream()
+		Kind.SAM:
+			return CombatSfxScript.sam_engine_stream()
 		Kind.HELI:
 			return CombatSfxScript.heli_rotor_stream()
 		Kind.SHAHED:
 			return CombatSfxScript.shahed_engine_stream()
 		_:
 			return CombatSfxScript.truck_engine_stream()
+
+
+func resume_audio() -> void:
+	if is_destroyed or DisplayServer.get_name() == "headless":
+		return
+	if _engine_player != null and is_instance_valid(_engine_player) and not _engine_player.playing:
+		_engine_player.play()
+	if _track_player != null and is_instance_valid(_track_player) and not _track_player.playing:
+		_track_player.play()
+	if _wheel_player != null and is_instance_valid(_wheel_player) and not _wheel_player.playing:
+		_wheel_player.play()
 
 
 func _update_engine_audio(delta: float) -> void:
@@ -1380,6 +1405,9 @@ func _update_engine_audio(delta: float) -> void:
 	var dv := speed - prev_speed
 	_audio_prev_speed = speed
 	var speed_ratio := clampf(speed / maxf(move_speed, 0.1), 0.0, 1.0)
+	if kind == Kind.HELI:
+		# Rotor discs turn at full flight RPM even while hovering in combat.
+		speed_ratio = maxf(speed_ratio, 0.78 if _engaging else 0.65)
 
 	# Rev surge: a hard throttle input lifts the whole engine note briefly.
 	_accel_rev = maxf(_accel_rev - delta * 0.9, 0.0)
@@ -1388,9 +1416,9 @@ func _update_engine_audio(delta: float) -> void:
 
 	var target_pitch := _base_engine_pitch
 	if kind == Kind.HELI:
-		target_pitch = 0.95 + speed_ratio * 0.12
+		target_pitch = 0.96 + speed_ratio * 0.14
 	elif kind == Kind.SHAHED:
-		target_pitch = 0.98 + speed_ratio * 0.10
+		target_pitch = 0.98 + speed_ratio * 0.12
 	else:
 		target_pitch = _base_engine_pitch + speed_ratio * 0.42 + _accel_rev
 	_engine_player.pitch_scale = lerpf(_engine_player.pitch_scale, target_pitch,
@@ -1399,10 +1427,14 @@ func _update_engine_audio(delta: float) -> void:
 	_engine_player.volume_db = base_db + speed_ratio * 4.0
 
 	if _track_player != null and is_instance_valid(_track_player):
-		_track_player.volume_db = lerpf(-26.0, -12.0, speed_ratio)
+		if not _track_player.playing:
+			_track_player.play()
+		_track_player.volume_db = lerpf(-22.0, -9.0, speed_ratio)
 		_track_player.pitch_scale = 0.92 + speed_ratio * 0.26
 	if _wheel_player != null and is_instance_valid(_wheel_player):
-		_wheel_player.volume_db = lerpf(-26.0, -6.0, speed_ratio)
+		if not _wheel_player.playing:
+			_wheel_player.play()
+		_wheel_player.volume_db = lerpf(-24.0, -5.0, speed_ratio)
 		_wheel_player.pitch_scale = 0.90 + speed_ratio * 0.35
 
 	# Pneumatic brake hiss on a sharp stop, if the player is close enough.
@@ -1987,7 +2019,7 @@ func _update_mlrs_salvo(delta: float) -> void:
 		tw.tween_callback(trail.set.bind("emitting", false))
 		tw.tween_interval(2.6)
 		tw.tween_callback(rocket.queue_free)
-	CombatSfxScript.play_servo(parent, global_position, -12.0)
+	CombatSfxScript.play_rocket_launch(parent, origin, -1.5)
 	_route_last_sfx_bus(parent, &"Combat")
 
 
@@ -2531,7 +2563,8 @@ func _turret_servo_audio(before: float, delta: float) -> void:
 	_route_last_sfx_bus(get_parent(), &"Combat")
 
 
-func _apply_downwash(_delta: float) -> void:
+func _apply_downwash(delta: float) -> void:
+	_downwash_sfx_cd = maxf(_downwash_sfx_cd - delta, 0.0)
 	if not hostile or is_destroyed or _combat_disabled():
 		return
 	if _drone == null or not is_instance_valid(_drone):
@@ -2555,6 +2588,9 @@ func _apply_downwash(_delta: float) -> void:
 	var force := Vector3.DOWN * downwash_strength * falloff \
 			+ outward * downwash_strength * falloff * 0.35
 	body.apply_external_force(force)
+	if falloff > 0.15 and _downwash_sfx_cd <= 0.0 and get_parent() != null:
+		_downwash_sfx_cd = 0.85
+		CombatSfxScript.play_air_brake(get_parent(), _drone.global_position, lerpf(-16.0, -5.0, falloff))
 
 
 # ------------------------------------------------------------------ combat
@@ -2801,12 +2837,17 @@ func _fire_at_unit(target: Node3D, dmg_scale: float = 1.0) -> void:
 	match kind:
 		Kind.TANK:
 			CombatSfxScript.play_cannon(get_parent(), muzzle, -3.0)
-		Kind.BMP, Kind.APC, Kind.SAM:
-			CombatSfxScript.play_autocannon(get_parent(), muzzle, -6.0)
+		Kind.SAM:
+			if variant == "spaag":
+				CombatSfxScript.play_autocannon(get_parent(), muzzle, -5.0)
+			else:
+				CombatSfxScript.play_rocket_launch(get_parent(), muzzle, -3.5)
+		Kind.BMP, Kind.APC:
+			CombatSfxScript.play_autocannon(get_parent(), muzzle, -5.5)
 		Kind.HELI:
-			CombatSfxScript.play_autocannon(get_parent(), muzzle, -9.0)
+			CombatSfxScript.play_autocannon(get_parent(), muzzle, -7.5)
 		_:
-			CombatSfxScript.play_shot(get_parent(), muzzle, -8.0)
+			CombatSfxScript.play_shot(get_parent(), muzzle, -7.0)
 
 
 func _muzzle_world() -> Vector3:
@@ -2873,12 +2914,17 @@ func _fire_at(target: Vector3) -> void:
 	match kind:
 		Kind.TANK:
 			CombatSfxScript.play_cannon(get_parent(), muzzle, -3.0)
-		Kind.BMP, Kind.APC, Kind.SAM:
-			CombatSfxScript.play_autocannon(get_parent(), muzzle, -7.0)
+		Kind.SAM:
+			if variant == "spaag":
+				CombatSfxScript.play_autocannon(get_parent(), muzzle, -5.0)
+			else:
+				CombatSfxScript.play_rocket_launch(get_parent(), muzzle, -3.5)
+		Kind.BMP, Kind.APC:
+			CombatSfxScript.play_autocannon(get_parent(), muzzle, -5.5)
 		Kind.HELI:
-			CombatSfxScript.play_autocannon(get_parent(), muzzle, -10.0)
+			CombatSfxScript.play_autocannon(get_parent(), muzzle, -7.5)
 		_:
-			CombatSfxScript.play_shot(get_parent(), muzzle, -8.0)
+			CombatSfxScript.play_shot(get_parent(), muzzle, -7.0)
 	_route_last_sfx_bus(get_parent(), &"Combat")
 
 
@@ -3233,6 +3279,8 @@ func _destroy() -> void:
 								cookoff_parent, cookoff_at, -6.0))
 
 	if aerial:
+		if kind == Kind.HELI and parent != null:
+			CombatSfxScript.play_heli_fall(parent, global_position, -1.5)
 		_start_crash_fall(gy)
 	else:
 		_char_hull()

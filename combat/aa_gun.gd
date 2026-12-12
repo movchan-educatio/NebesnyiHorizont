@@ -222,7 +222,7 @@ func _fire() -> void:
 	if tracer_parent != null:
 		TracerScript.acquire(tracer_parent, muzzle_pos, dir, tracer_speed, tracer_damage, self,
 				Color(1.0, 0.58, 0.16), 1.85, false, ["aa_tracer"])
-	CombatSfxScript.play_autocannon(get_parent(), muzzle_pos, -5.0)
+	CombatSfxScript.play_autocannon(get_parent(), muzzle_pos, -4.0)
 	_muzzle_flash(muzzle_pos)
 
 

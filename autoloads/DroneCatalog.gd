@@ -511,7 +511,6 @@ const PRESETS := [
 		"model": "res://Assets/enemy_drones/KT5_Shmel.glb",
 		"model_size": 0.31, "model_fit": false,
 		"fpv_cam_near": 0.015,
-		"fpv_cam_near": 0.015,
 		"fpv_cam_pos": Vector3(0.0, 0.056, 0.012), "fpv_cam_pitch": 11.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "native_blade_pivots": true,
@@ -1469,7 +1468,17 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 				m.visible = false
 			continue
 		if show_full_exterior:
-			m.visible = true
+			var ext_broken := false
+			var ex_l := String(m.name).to_lower()
+			if ex_l.contains("prop") or ex_l.contains("blade") or ex_l.contains("tip") \
+					or ex_l.contains("stripe") or ex_l.contains("fairing"):
+				var cur_p: Node = m
+				while cur_p != null and cur_p != model:
+					if cur_p.has_meta("prop_damage_state") and int(cur_p.get_meta("prop_damage_state", 0)) >= 2:
+						ext_broken = true
+						break
+					cur_p = cur_p.get_parent()
+			m.visible = not ext_broken
 			continue
 
 		var lname := String(m.name).to_lower()
@@ -1479,7 +1488,16 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 				under_front_pivot = true
 				break
 		if under_front_pivot:
-			m.visible = true
+			var broken_prop := false
+			var lcheck := lname
+			var is_blade := lcheck.contains("prop") or lcheck.contains("blade") or lcheck.contains("tip") \
+					or lcheck.contains("stripe") or lcheck.contains("fairing") or lcheck == "fpvpropblurdisk"
+			if is_blade:
+				for fp in front_pivots:
+					if (fp == m or fp.is_ancestor_of(m)) and int(fp.get_meta("prop_damage_state", 0)) >= 2:
+						broken_prop = true
+						break
+			m.visible = not broken_prop
 			continue
 
 		# Never draw camera housings, lenses, cheeks, batteries, antennas, straps or standoffs in FPV.

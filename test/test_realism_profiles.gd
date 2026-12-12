@@ -9,6 +9,9 @@ func _ready() -> void:
 	for key in ["wind_sim", "reb_zones", "link_limit", "infinite_battery",
 			"realism_profile"]:
 		_saved[key] = GameSettings.hud_config[key]
+	var had_fiber := Global.menu_settings.has("fiber_optic_mode")
+	var saved_fiber := bool(Global.menu_settings.get("fiber_optic_mode", false))
+	Global.menu_settings["fiber_optic_mode"] = false
 
 	var ok := true
 
@@ -91,6 +94,10 @@ func _ready() -> void:
 
 	for key in _saved.keys():
 		GameSettings.hud_config[key] = _saved[key]
+	if had_fiber:
+		Global.menu_settings["fiber_optic_mode"] = saved_fiber
+	else:
+		Global.menu_settings.erase("fiber_optic_mode")
 	print("[REALISM] RESULT ", "PASS" if ok else "FAIL")
 	get_tree().quit(0 if ok else 1)
 

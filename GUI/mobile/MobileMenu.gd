@@ -5155,6 +5155,7 @@ func _build_settings_tab_sim() -> void:
 		["acro_mode", "Режим Acro" if compact else "Режим Acro (ручний)"],
 		["infinite_battery", "Батарея без кінця" if compact else "Нескінченна батарея (тренажер)"],
 		["auto_refill_ammo", "Авто-БК" if compact else "Автопоповнення БК після знищення цілі"],
+		["prop_damage", "Ламання гвинтів" if compact else "Ламання пропелерів (фізика ударів)"],
 	]
 
 	for item in sim_items:

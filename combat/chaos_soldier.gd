@@ -253,7 +253,7 @@ func _fire_at_target(t: Node3D) -> void:
 	var hit := w3d.direct_space_state.intersect_ray(_chaos_fire_query)
 	if not hit.is_empty() and hit.get("collider") == t and t.has_method("take_damage"):
 		t.call("take_damage", damage, hit.get("position"))
-	CombatSfxScript.play_rifle(p, muzzle_pos, -9.0)
+	CombatSfxScript.play_rifle(p, muzzle_pos, -7.0)
 	_muzzle_flash(muzzle_pos)
 	_recoil = 0.065
 

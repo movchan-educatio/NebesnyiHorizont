@@ -47,6 +47,9 @@ const MOTOR_TINTS := [
 const PARTS_PATH := "res://Assets/Drones/drone_parts.glb"
 ## Must stay in sync with PROFILES in tools/blender_drone_parts.py.
 const PROP_BLADES := [3, 3, 3, 2, 2, 3, 3, 3, 4, 4, 4, 3, 3, 2, 2, 3]
+const PROP_INTACT := 0
+const PROP_CHIPPED := 1
+const PROP_BROKEN := 2
 
 static var _parts_ready := false
 static var _props := {}          # preset index -> ArrayMesh
@@ -129,6 +132,7 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 		if pivots.size() == 6:
 			model.set_meta("prop_pivots", pivots)
 			model.set_meta("preset_index", preset_index)
+			_assign_motor_slots(model, pivots)
 			if OS.has_environment("PROP_DEBUG"):
 				print("[PROP-HEX] Baba Yaga pivots=", pivots.size())
 			return pivots
@@ -188,6 +192,7 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 			_attach_fpv_blur_disk(pv, prop_d, tint_from_p(p, preset_index), 0.0)
 	model.set_meta("prop_pivots", pivots)
 	model.set_meta("preset_index", preset_index)
+	_assign_motor_slots(model, pivots)
 	if OS.has_environment("PROP_DEBUG"):
 		for mi in model.find_children("*", "MeshInstance3D", true, false):
 			var n := String(mi.name).to_lower()
@@ -300,11 +305,15 @@ static func animate_propellers(model: Node3D, delta: float, rpms: Array = []) ->
 		var pivot: Node3D = pivots[i]
 		if pivot == null or not is_instance_valid(pivot):
 			continue
+		var dmg_state := int(pivot.get_meta("prop_damage_state", PROP_INTACT))
+		if dmg_state >= PROP_BROKEN:
+			continue
 		var rpm: float = 240.0 # Menu idle spin (4 rev/s - smooth, visible rotation without wagon-wheel aliasing)
 		if has_rpms and not rpms.is_empty():
-			# The flight model has four physical motors; the six-rotor visual
-			# maps them onto its six pivots.
-			rpm = float(rpms[i % rpms.size()])
+			var slot_idx := int(pivot.get_meta("motor_slot", i % rpms.size()))
+			rpm = float(rpms[slot_idx % rpms.size()])
+		if dmg_state == PROP_CHIPPED:
+			rpm *= 0.72
 		var dir: float = float(pivot.get_meta("spin_dir", 1.0))
 		# Preserve direction and the zero-RPM stop, but squeeze the enormous
 		# physical RPM into a range the eye can actually resolve.
@@ -706,22 +715,143 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> vo
 		if pv == null or not is_instance_valid(pv):
 			continue
 		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
+		var dmg_state := int(pv.get_meta("prop_damage_state", PROP_INTACT))
+		if dmg_state >= PROP_BROKEN:
+			_set_pivot_blades_visible(pv, false)
+			if disk != null:
+				disk.visible = false
+			continue
 		if not is_fpv or not pv.visible:
 			if disk != null:
 				disk.visible = false
 			if pv.visible:
 				_set_pivot_blades_visible(pv, true)
 			continue
-		var rpm := float(rpms[i % rpms.size()]) if not rpms.is_empty() else 0.0
+		var slot_idx := int(pv.get_meta("motor_slot", i % maxi(rpms.size(), 1)))
+		var rpm := float(rpms[slot_idx % rpms.size()]) if not rpms.is_empty() else 0.0
 		var spinning := absf(rpm) > 1200.0
-		_set_pivot_blades_visible(pv, not spinning)
+		_set_pivot_blades_visible(pv, not spinning or dmg_state == PROP_CHIPPED)
 		if disk == null:
 			continue
-		var blur_a := clampf((absf(rpm) - 1200.0) / 14000.0, 0.0, 1.0) * 0.42
+		var blur_a := clampf((absf(rpm) - 1200.0) / 14000.0, 0.0, 1.0) * (0.20 if dmg_state == PROP_CHIPPED else 0.42)
 		disk.visible = blur_a > 0.02
 		if disk.visible and disk.material_override is StandardMaterial3D:
 			var sm := disk.material_override as StandardMaterial3D
 			sm.albedo_color.a = blur_a
+
+
+static func _node_pos_in_model_parent(node: Node3D, model: Node3D) -> Vector3:
+	var stop_node := model.get_parent() if model.get_parent() != null else model
+	var pos := Vector3.ZERO
+	var cur: Node = node
+	while cur != null and cur != stop_node:
+		if cur is Node3D:
+			pos = (cur as Node3D).transform * pos
+		cur = cur.get_parent()
+	return pos
+
+
+static func _assign_motor_slots(model: Node3D, pivots: Array[Node3D]) -> void:
+	for i in range(pivots.size()):
+		var pv := pivots[i]
+		if pv == null or not is_instance_valid(pv):
+			continue
+		var nm := String(pv.name).to_lower()
+		var slot := i % 4
+		if nm.contains("_fl") or nm.ends_with("fl"):
+			slot = 0
+		elif nm.contains("_fr") or nm.ends_with("fr"):
+			slot = 1
+		elif nm.contains("_br") or nm.ends_with("br") or nm.contains("_rl"):
+			if nm.contains("_br") or nm.ends_with("br"):
+				slot = 2
+			else:
+				slot = 3
+		elif nm.contains("_bl") or nm.ends_with("bl"):
+			slot = 3
+		elif pivots.size() > 1:
+			var mp := _node_pos_in_model_parent(pv, model)
+			var front := mp.z <= 0.0
+			var left := mp.x <= 0.0
+			if front and left:
+				slot = 0
+			elif front and not left:
+				slot = 1
+			elif not front and not left:
+				slot = 2
+			else:
+				slot = 3
+		pv.set_meta("motor_slot", slot)
+		if not pv.has_meta("prop_damage_state"):
+			pv.set_meta("prop_damage_state", PROP_INTACT)
+
+
+static func _set_blades_deformed(pivot: Node3D, chipped: bool) -> void:
+	var stack: Array[Node] = [pivot]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		for ch in cur.get_children():
+			stack.append(ch)
+		if cur is MeshInstance3D and cur != pivot:
+			var mi := cur as MeshInstance3D
+			var nm := String(mi.name).to_lower()
+			if nm == "fpvpropblurdisk":
+				continue
+			if nm.contains("prop") or nm.contains("blade") or nm.contains("tip") \
+					or nm.contains("stripe") or nm.contains("fairing"):
+				if not mi.has_meta("_orig_blade_scale"):
+					mi.set_meta("_orig_blade_scale", mi.scale)
+					mi.set_meta("_orig_blade_rot", mi.rotation_degrees)
+				var base_s: Vector3 = mi.get_meta("_orig_blade_scale")
+				var base_r: Vector3 = mi.get_meta("_orig_blade_rot")
+				if chipped:
+					mi.scale = Vector3(base_s.x * 0.78, base_s.y, base_s.z * 0.62)
+					mi.rotation_degrees = Vector3(base_r.x + 11.0, base_r.y, base_r.z + 9.0)
+				else:
+					mi.scale = base_s
+					mi.rotation_degrees = base_r
+
+
+static func set_motor_prop_state(model: Node3D, motor_idx: int, state: int) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	var pivots = model.get_meta("prop_pivots", null)
+	if not (pivots is Array):
+		return
+	for raw_pv in pivots:
+		var pv := raw_pv as Node3D
+		if pv == null or not is_instance_valid(pv):
+			continue
+		var slot := int(pv.get_meta("motor_slot", 0))
+		if slot != motor_idx:
+			continue
+		pv.set_meta("prop_damage_state", state)
+		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
+		if state >= PROP_BROKEN:
+			_set_pivot_blades_visible(pv, false)
+			if disk != null:
+				disk.visible = false
+		elif state == PROP_CHIPPED:
+			_set_pivot_blades_visible(pv, true)
+			_set_blades_deformed(pv, true)
+		else:
+			_set_blades_deformed(pv, false)
+			_set_pivot_blades_visible(pv, true)
+
+
+static func reset_propeller_damage(model: Node3D) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	var pivots = model.get_meta("prop_pivots", null)
+	if not (pivots is Array):
+		return
+	for raw_pv in pivots:
+		var pv := raw_pv as Node3D
+		if pv == null or not is_instance_valid(pv):
+			continue
+		pv.set_meta("prop_damage_state", PROP_INTACT)
+		_set_blades_deformed(pv, false)
+		_set_pivot_blades_visible(pv, true)
 
 
 

@@ -603,6 +603,9 @@ func _ready() -> void:
 		if d.has_signal("hard_impact") \
 				and not d.hard_impact.is_connected(_on_drone_hard_impact):
 			d.hard_impact.connect(_on_drone_hard_impact)
+		if d.has_signal("propeller_damaged") \
+				and not d.propeller_damaged.is_connected(_on_drone_propeller_damaged):
+			d.propeller_damaged.connect(_on_drone_propeller_damaged)
 	# Combat targets get a fresh area offset every load.  The launch point is
 	# computed from the same offset so the drone always starts far away.
 	if Global.play_mode == Global.PlayMode.COMBAT:
@@ -5906,6 +5909,12 @@ func _on_audio_resumed() -> void:
 	_audio_duck_timer = 0.0
 	if _combat_music != null and not _combat_music.playing:
 		_combat_music.play()
+	var tree := get_tree()
+	if tree != null:
+		for g in ["vehicle", "air_target"]:
+			for node in tree.get_nodes_in_group(g):
+				if node != null and is_instance_valid(node) and node.has_method("resume_audio"):
+					node.call("resume_audio")
 	_update_audio_mix(1.0)
 	_update_audio_priority(1.0)
 
@@ -9116,10 +9125,10 @@ func _update_telemetry(delta: float) -> void:
 	if _weapon_controller != null and is_instance_valid(_weapon_controller) \
 			and _weapon_controller.get_weapon_id() != "none":
 		weapon_tag = "  |  " + _weapon_controller.get_ammo_text(MenuUI.is_english())
-	_telem_left.text = "%s\n%s%s   GAS %d%%%s" % [
+	_telem_left.text = "%s\n%s%s   GAS %d%%%s%s" % [
 			_txt("ДВИГУНИ УВІМКНЕНО" if armed else "ДВИГУНИ ВИМКНЕНО",
 				"MOTORS ARMED" if armed else "MOTORS DISARMED"),
-			ammo_line, mode_str, int(throttle * 100.0), weapon_tag]
+			ammo_line, mode_str, int(throttle * 100.0), weapon_tag, _prop_hud_status()]
 	var fiber_warn := fiber_mode and (_fiber_snapped or (FIBER_SPOOL_LIMIT_M - _fiber_spool_used_m) <= 250.0)
 	var warning := low_voltage or jamming or fiber_warn \
 			or (_reb != null and (_reb.failsafe or _reb.link_quality < 0.32))
@@ -12237,6 +12246,67 @@ func _on_drone_hard_impact(impact_speed: float) -> void:
 	_try_kamikaze_impact(impact_speed)
 
 
+func _prop_hud_status() -> String:
+	var d := get_node_or_null("Drone")
+	if d == null or not d.has_method("get_propeller_states"):
+		return ""
+	var states: Array = d.call("get_propeller_states")
+	var any_dmg := false
+	for s in states:
+		if int(s) > 0:
+			any_dmg = true
+			break
+	if not any_dmg:
+		return ""
+	var tags := ["FL", "FR", "BR", "BL"]
+	var parts := PackedStringArray()
+	for i in range(mini(states.size(), 4)):
+		var s := int(states[i])
+		var sym := "OK" if s == 0 else ("!" if s == 1 else "✕")
+		parts.append("%s:%s" % [tags[i], sym])
+	return "\n%s [%s]" % [_txt("ГВИНТИ", "PROPS"), " ".join(parts)]
+
+
+func _on_drone_propeller_damaged(motor_idx: int, new_state: int, world_pos: Vector3) -> void:
+	var broken := new_state >= 2
+	CombatSfxScript.play_prop_snap(self, world_pos, broken, -1.0 if broken else -3.5)
+	add_camera_trauma(0.42 if broken else 0.20)
+	if Haptics != null:
+		Haptics.pulse(110 if broken else 55, 0.65 if broken else 0.35, "impact")
+	var tags := ["FL", "FR", "BR", "BL"]
+	var corner: String = tags[clampi(motor_idx, 0, 3)]
+	if broken:
+		_set_flash(_txt("ЗЛАМАНО ПРОПЕЛЕР %s — ВТРАТА ТЯГИ!" % corner,
+				"PROPELLER %s SHATTERED — THRUST LOSS!" % corner))
+	else:
+		_set_flash(_txt("ПОШКОДЖЕНО ПРОПЕЛЕР %s!" % corner,
+				"PROPELLER %s DAMAGED!" % corner))
+	_spawn_prop_debris(world_pos, 4 if broken else 2)
+
+
+func _spawn_prop_debris(world_pos: Vector3, count: int) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var shard_mesh := BoxMesh.new()
+	shard_mesh.size = Vector3(0.055, 0.005, 0.016)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.08, 0.09, 0.10, 1.0)
+	mat.roughness = 0.55
+	for i in range(count):
+		var shard := MeshInstance3D.new()
+		shard.mesh = shard_mesh
+		shard.material_override = mat
+		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(shard)
+		shard.global_position = world_pos + Vector3(randf_range(-0.04, 0.04), 0.01, randf_range(-0.04, 0.04))
+		var vel := Vector3(randf_range(-3.2, 3.2), randf_range(0.6, 2.8), randf_range(-3.2, 3.2))
+		var tw := shard.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(shard, "global_position", shard.global_position + vel * 0.65 + Vector3(0.0, -2.4, 0.0), 0.75)
+		tw.tween_property(shard, "rotation_degrees", Vector3(randf_range(-360.0, 360.0), randf_range(-360.0, 360.0), randf_range(-360.0, 360.0)), 0.75)
+		tw.chain().tween_callback(shard.queue_free)
+
+
 ## One physics-tick memory of the airframe speed.  The Area3D sensor can report
 ## a wall/terrain overlap on the same frame the rigid body has already been
 ## stopped by the contact solver, so the sensor handler compares against this
@@ -12524,6 +12594,9 @@ func _on_drone_crashed(reason: String) -> void:
 		"INVERTED_ON_GROUND":
 			msg = _txt("« КРАШ: ДРОН ПЕРЕВЕРНУТИЙ НА ЗЕМЛІ » [АВТОРЕСПАВН...]",
 					"« CRASH: INVERTED ON GROUND » [AUTO-RESPAWN...]")
+		"PROP_FAILURE":
+			msg = _txt("« КРАШ: ВТРАТА ПРОПЕЛЕРІВ У ПОЛЬОТІ » [АВТОРЕСПАВН...]",
+					"« CRASH: PROPELLER FAILURE » [AUTO-RESPAWN...]")
 		_:
 			msg = _txt("« КРАШ: %s » [АВТОРЕСПАВН...]",
 					"« CRASH: %s » [AUTO-RESPAWN...]") % reason

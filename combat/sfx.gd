@@ -77,6 +77,8 @@ static var _rifle_stream: AudioStreamWAV = null
 static var _radio_stream: AudioStreamWAV = null
 static var _hitmarker_stream: AudioStreamWAV = null
 static var _target_kill_stream: AudioStreamWAV = null
+static var _prop_snap_stream: AudioStreamWAV = null
+static var _prop_chip_stream: AudioStreamWAV = null
 static var _kamikaze_engines: Dictionary = {}
 static var _kamikaze_warning_stream: AudioStreamWAV = null
 static var _kamikaze_fall_stream: AudioStreamWAV = null
@@ -474,7 +476,7 @@ static func rifle_stream() -> AudioStreamWAV:
 	return _rifle_stream
 
 
-static func play_rifle(parent: Node, world_position: Vector3, volume_db: float = -9.0) -> void:
+static func play_rifle(parent: Node, world_position: Vector3, volume_db: float = -6.5) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	if parent == null or not parent.is_inside_tree():
@@ -488,8 +490,8 @@ static func play_rifle(parent: Node, world_position: Vector3, volume_db: float =
 	player.pitch_scale = randf_range(0.93, 1.08)
 	player.volume_db = volume_db
 	player.bus = "Combat"
-	player.unit_size = 9.0
-	player.max_distance = 180.0
+	player.unit_size = 14.0
+	player.max_distance = 240.0
 	_track_3d_voice(player)
 	parent.add_child(player)
 	player.global_position = world_position
@@ -532,13 +534,15 @@ static func footstep_stream(variant: int = 0) -> AudioStreamWAV:
 		lp2 = lerpf(lp2, lp, 0.28)
 		var s := 0.0
 		match slot:
-			0:  # sharp gravel crunch with a few discrete stone clicks
-				s = lp * 0.95 + lp2 * 0.40 \
-						+ rng.randf_range(-0.45, 0.45) * exp(-t * 55.0)
-			1:  # heavy boot on packed earth
-				s = sin(TAU * 96.0 * t) * exp(-t * 32.0) * 0.95 + lp * 0.42
-			2:  # dry grass / loose dirt scuff (softer, longer)
-				s = (lp2 - lp) * 1.9 + lp * 0.85
+			0:  # sharp gravel crunch with discrete stone clicks (readable >250 Hz on phone speakers)
+				s = lp * 0.90 + lp2 * 0.35 \
+						+ rng.randf_range(-0.62, 0.62) * exp(-t * 48.0) \
+						+ sin(TAU * 380.0 * t) * exp(-t * 44.0) * 0.25
+			1:  # heavy boot impact + mid heel transient
+				s = sin(TAU * 112.0 * t) * exp(-t * 30.0) * 0.85 \
+						+ sin(TAU * 310.0 * t) * exp(-t * 46.0) * 0.34 + lp * 0.48
+			2:  # dry grass / loose dirt scuff
+				s = (lp2 - lp) * 2.1 + lp * 0.80 + sin(TAU * 460.0 * t) * exp(-t * 50.0) * 0.16
 		data.encode_s16(i * 2, int(clampf(s * env, -1.0, 1.0) * 28000.0))
 	var stream := _make_stream(rate, data, false)
 	_footstep_variants[slot] = stream
@@ -743,35 +747,35 @@ static func infantry_callout_stream(variant: int = 0) -> AudioStreamWAV:
 
 
 static func play_reload(parent: Node, world_position: Vector3,
-		volume_db: float = -14.0) -> void:
+		volume_db: float = -10.0) -> void:
 	_play_3d(parent, reload_stream(), world_position, volume_db,
-			2.0, 60.0, randf_range(0.95, 1.05))
+			4.5, 85.0, randf_range(0.95, 1.05))
 
 
 static func play_mg_burst(parent: Node, world_position: Vector3,
-		volume_db: float = -7.0) -> void:
+		volume_db: float = -5.5) -> void:
 	_play_3d(parent, mg_burst_stream(), world_position, volume_db,
-			9.0, 200.0, randf_range(0.93, 1.07))
+			16.0, 260.0, randf_range(0.93, 1.07))
 
 
 static func play_bullet_whiz(parent: Node, world_position: Vector3,
-		volume_db: float = -9.0) -> void:
+		volume_db: float = -7.0) -> void:
 	_play_3d(parent, bullet_whiz_stream(), world_position, volume_db,
-			2.5, 55.0, randf_range(0.92, 1.10))
+			4.0, 75.0, randf_range(0.92, 1.10))
 
 
 static func play_infantry_hit(parent: Node, world_position: Vector3,
-		volume_db: float = -4.0) -> void:
+		volume_db: float = -3.0) -> void:
 	_play_3d(parent, infantry_hit_stream(), world_position, volume_db,
 			18.0, 280.0, randf_range(0.94, 1.06))
 
 
 ## `variant < 0` picks a random voice; callers may request a specific one.
 static func play_infantry_callout(parent: Node, world_position: Vector3,
-		volume_db: float = -12.0, variant: int = -1) -> void:
+		volume_db: float = -9.0, variant: int = -1) -> void:
 	var slot := randi() % 3 if variant < 0 else clampi(variant, 0, 2)
 	_play_3d(parent, infantry_callout_stream(slot), world_position, volume_db,
-			4.0, 110.0, randf_range(0.94, 1.06))
+			8.0, 150.0, randf_range(0.94, 1.06))
 
 
 # ---------------------------------------------------------------------------
@@ -785,34 +789,106 @@ static var _artillery_stream: AudioStreamWAV = null
 static var _servo_stream: AudioStreamWAV = null
 
 
-## Tank main gun: a deep 42 Hz thump, a broadband muzzle blast and a long tail.
-## The AA/rifle crack was never meant to carry a 125 mm cannon.
+## 125 mm MBT cannon: dedicated deep thump + metallic breech punch & midrange roar
+## (>250 Hz content ensures punchy delivery on iPhone speakers).
 static func cannon_stream() -> AudioStreamWAV:
 	if _cannon_stream != null:
 		return _cannon_stream
-	var wav := _cached_asset("aa_cannon", _weapon_sfx_streams, "cannon_aa")
-	if wav != null:
-		_cannon_stream = wav
-		return _cannon_stream
 	var rate := 22050
-	var count := int(rate * 1.05)
+	var count := int(rate * 1.15)
 	var data := PackedByteArray()
 	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12542
 	var lp := 0.0
 	var lp2 := 0.0
 	for i in range(count):
 		var t := float(i) / float(rate)
-		var env: float = exp(-t * 3.0)
-		var noise := randf_range(-1.0, 1.0)
-		lp = lerpf(lp, noise, 0.22)
-		lp2 = lerpf(lp2, lp, 0.06)
-		var thump: float = sin(TAU * 42.0 * t) * exp(-t * 4.2) * 0.95
-		var crack: float = noise * exp(-t * 34.0) * 0.55
-		var blast: float = lp2 * 2.1
-		var s: float = (thump + crack + blast) * env
-		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
+		var env: float = exp(-t * 2.8)
+		var noise := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, noise, 0.28)
+		lp2 = lerpf(lp2, lp, 0.07)
+		var thump: float = sin(TAU * (46.0 + 38.0 * exp(-t * 20.0)) * t) * exp(-t * 4.5) * 0.90
+		var mid_punch: float = sin(TAU * 285.0 * t) * exp(-t * 16.0) * 0.42 \
+				+ sin(TAU * 620.0 * t) * exp(-t * 26.0) * 0.26
+		var crack: float = noise * exp(-t * 32.0) * 0.65
+		var blast: float = (lp * 0.95 + lp2 * 1.65)
+		var s: float = tanh((thump + mid_punch + crack + blast) * env * 1.15)
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30500.0))
 	_cannon_stream = _make_stream(rate, data, false)
 	return _cannon_stream
+
+
+static var _rocket_launch_stream: AudioStreamWAV = null
+static var _heli_fall_stream: AudioStreamWAV = null
+
+
+static func rocket_launch_stream() -> AudioStreamWAV:
+	if _rocket_launch_stream != null:
+		return _rocket_launch_stream
+	var rate := 22050
+	var dur := 1.05
+	var count := int(float(rate) * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 88210
+	var lp := 0.0
+	var hp_prev := 0.0
+	var hp_in := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.22)
+		var hp := 0.84 * (hp_prev + n - hp_in)
+		hp_prev = hp
+		hp_in = n
+		var env := minf(t / 0.025, 1.0) * exp(-maxf(t - 0.06, 0.0) * 2.5)
+		var pop := sin(TAU * 135.0 * t) * exp(-t * 28.0) * 0.65
+		var whoosh := hp * 0.85 + lp * 0.90 + sin(TAU * 540.0 * t) * exp(-t * 6.0) * 0.16
+		var s := tanh((pop + whoosh) * env * 1.25)
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
+	_rocket_launch_stream = _make_stream(rate, data, false)
+	return _rocket_launch_stream
+
+
+static func play_rocket_launch(parent: Node, world_position: Vector3,
+		volume_db: float = -2.0) -> void:
+	_play_3d(parent, rocket_launch_stream(), world_position, volume_db,
+			38.0, 820.0, randf_range(0.93, 1.08), "Combat", true)
+
+
+static func heli_fall_stream() -> AudioStreamWAV:
+	if _heli_fall_stream != null:
+		return _heli_fall_stream
+	var rate := 22050
+	var dur := 2.1
+	var count := int(float(rate) * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91920
+	var lp := 0.0
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var frac := t / dur
+		var hz := lerpf(920.0, 185.0, frac)
+		phase += TAU * hz / float(rate)
+		var chop_hz := lerpf(11.0, 4.0, frac)
+		var slap := 0.45 + 0.55 * pow(maxf(0.0, sin(TAU * chop_hz * t)), 2.0)
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.25)
+		var env := minf(t / 0.04, 1.0) * (1.0 - frac * 0.72)
+		var s := (sin(phase) * 0.45 + sin(phase * 2.0) * 0.18 + lp * 0.65 * slap) * env
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 29000.0))
+	_heli_fall_stream = _make_stream(rate, data, false)
+	return _heli_fall_stream
+
+
+static func play_heli_fall(parent: Node, world_position: Vector3,
+		volume_db: float = -1.5) -> void:
+	_play_3d(parent, heli_fall_stream(), world_position, volume_db,
+			34.0, 620.0, randf_range(0.96, 1.04), "Combat", true)
 
 
 ## Autocannon / heavy machine gun: shorter and harder than the rifle, with a
@@ -1190,7 +1266,9 @@ static var _shahed_stream: AudioStreamWAV = null
 static var _motor_streams := {}
 static var _motor_streams_clean := {}
 static var _propwash_stream: AudioStreamWAV = null
-static var _thunder_stream: AudioStreamWAV = null
+static var _sam_stream: AudioStreamWAV = null
+static var _cruise_missile_stream: AudioStreamWAV = null
+static var _recon_uav_stream: AudioStreamWAV = null
 
 
 static func _make_stream(rate: int, samples: PackedByteArray,
@@ -1224,89 +1302,139 @@ static func engine_stream() -> AudioStreamWAV:
 	return _engine_stream
 
 
-## Diesel rumble used for the T-72. Low fundamental, a hard second harmonic
-## and filtered clatter read as a tracked vehicle rather than a car engine.
+static var _thunder_stream: AudioStreamWAV = null
+
+
+## Heavy diesel for MBT: 44 Hz fundamental + rich midrange harmonics (>250 Hz) + turbo hum.
 static func tank_engine_stream() -> AudioStreamWAV:
 	if _tank_stream != null:
 		return _tank_stream
 	_tank_stream = _load_wav_asset(String(SFX_PATHS["engine_diesel_loop"]), true)
 	if _tank_stream == null:
-		_tank_stream = _engine_loop(22050, 1.0, 43.0, 4, 0.22, 0.0, 0.0, 7.0, 0.25)
+		_tank_stream = _engine_loop(22050, 1.0, 44.0, 8, 0.24, 580.0, 0.08, 7.0, 0.24)
 	return _tank_stream
 
 
-## BMP-2: faster, harder diesel than the tank, with a small turbo whine.
+## BMP IFV: brisk, punchier tracked diesel (distinct from MBT, no shared asset overlap).
 static func bmp_engine_stream() -> AudioStreamWAV:
 	if _bmp_stream != null:
 		return _bmp_stream
-	_bmp_stream = _load_wav_asset(String(SFX_PATHS["engine_diesel_loop"]), true)
-	if _bmp_stream == null:
-		_bmp_stream = _engine_loop(22050, 1.0, 68.0, 4, 0.17, 620.0, 0.035, 9.0, 0.18)
+	_bmp_stream = _engine_loop(22050, 1.0, 66.0, 8, 0.20, 760.0, 0.095, 9.0, 0.20)
 	return _bmp_stream
 
 
-## BTR-90: wheeled APC, a little smoother and higher than the BMP.
+## Wheeled APC: smooth 8x8 diesel with transfer-case whine (~510 Hz).
 static func apc_engine_stream() -> AudioStreamWAV:
 	if _apc_stream != null:
 		return _apc_stream
-	_apc_stream = _load_wav_asset(String(SFX_PATHS["engine_diesel_loop"]), true)
-	if _apc_stream == null:
-		_apc_stream = _engine_loop(22050, 1.0, 78.0, 3, 0.14, 480.0, 0.025, 0.0, 0.0)
+	_apc_stream = _engine_loop(22050, 1.0, 84.0, 6, 0.16, 510.0, 0.075, 4.0, 0.08)
 	return _apc_stream
 
 
-## Light truck / Tigr: busy petrol engine with a valvetrain rattle.
+## Utility / MLRS truck: higher-RPM valvetrain chatter & gearbox tone.
 static func truck_engine_stream() -> AudioStreamWAV:
 	if _truck_stream != null:
 		return _truck_stream
 	_truck_stream = _load_wav_asset(String(SFX_PATHS["engine_truck_loop"]), true)
 	if _truck_stream == null:
-		_truck_stream = _engine_loop(22050, 1.0, 96.0, 5, 0.12, 950.0, 0.02, 12.0, 0.15)
+		_truck_stream = _engine_loop(22050, 1.0, 98.0, 6, 0.15, 980.0, 0.06, 12.0, 0.16)
 	return _truck_stream
 
 
-## Helicopter: 13 Hz blade slap + turbine whine. The amplitude modulation is
-## what makes it unmistakably a rotor aircraft.
+## SAM Launcher: generator APU hum + radar/servo tracking tone (>320 Hz).
+static func sam_engine_stream() -> AudioStreamWAV:
+	if _sam_stream != null:
+		return _sam_stream
+	_sam_stream = _engine_loop(22050, 1.0, 110.0, 5, 0.14, 1180.0, 0.11, 2.0, 0.18)
+	return _sam_stream
+
+
+## Cruise Missile: clean high-thrust turbojet whine & afterburner exhaust (>480 Hz).
+static func cruise_missile_stream() -> AudioStreamWAV:
+	if _cruise_missile_stream != null:
+		return _cruise_missile_stream
+	var rate := 22050
+	var fade := mini(int(rate * 0.05), rate / 6)
+	var count := rate + fade
+	var values := PackedFloat32Array()
+	values.resize(count)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 48024
+	var lp := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.24)
+		var s := sin(TAU * 480.0 * t) * 0.22 + sin(TAU * 960.0 * t) * 0.18 \
+				+ sin(TAU * 1920.0 * t) * 0.12 + (n * 0.28 + lp * 0.36)
+		values[i] = clampf(s, -1.0, 1.0)
+	_cruise_missile_stream = _finalise_loop(values, rate)
+	return _cruise_missile_stream
+
+
+## Recon UAV: high-revving two-stroke pusher + aerodynamic airframe whistle.
+static func recon_uav_stream() -> AudioStreamWAV:
+	if _recon_uav_stream != null:
+		return _recon_uav_stream
+	_recon_uav_stream = _engine_loop(22050, 1.0, 168.0, 5, 0.14, 672.0, 0.12, 16.0, 0.14)
+	return _recon_uav_stream
+
+
+## Helicopter: 13 Hz blade-slap air bursts + 312/624 Hz gearbox & turbine whine
+## tuned with rich >250 Hz energy so iPhone speakers project it clearly.
 static func heli_rotor_stream() -> AudioStreamWAV:
 	if _heli_stream != null:
 		return _heli_stream
 	var rate := 22050
-	var count := rate
+	var fade := mini(int(rate * 0.05), rate / 6)
+	var count := rate + fade
 	var values := PackedFloat32Array()
 	values.resize(count)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 13312
 	var lp := 0.0
+	var hp_in := 0.0
+	var hp_prev := 0.0
 	for i in range(count):
 		var t := float(i) / float(rate)
-		lp = lerpf(lp, randf_range(-1.0, 1.0), 0.09)
-		var slap: float = pow(maxf(0.0, sin(TAU * 13.0 * t)), 3.0)
-		var s := lp * (0.30 + 0.80 * slap)
-		s += sin(TAU * 55.0 * t) * 0.16
-		s += sin(TAU * 104.0 * t) * 0.07 * (0.5 + 0.5 * slap)
-		s += sin(TAU * 880.0 * t) * 0.035
-		values[i] = clampf(s * 0.9, -1.0, 1.0)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.24)
+		var hp := 0.80 * (hp_prev + n - hp_in)
+		hp_prev = hp
+		hp_in = n
+		var slap: float = pow(maxf(0.0, sin(TAU * 13.0 * t)), 3.2)
+		var mid_slap := (sin(TAU * 260.0 * t) * 0.28 + sin(TAU * 416.0 * t) * 0.20 + hp * 0.42) * slap
+		var wash := lp * (0.24 + 0.65 * slap)
+		var turbine := sin(TAU * 312.0 * t) * 0.14 + sin(TAU * 624.0 * t) * 0.12 + sin(TAU * 1248.0 * t) * 0.075
+		var sub := sin(TAU * 52.0 * t) * 0.15 + sin(TAU * 104.0 * t) * 0.12
+		var s := wash + mid_slap + turbine + sub
+		values[i] = clampf(s * 0.86, -1.0, 1.0)
 	_heli_stream = _finalise_loop(values, rate)
 	return _heli_stream
 
 
-## Shahed-136: angry two-stroke pusher buzz, much higher and sharper than the
-## ground vehicles.
+## Strike delta UAV: noisy 2-stroke pusher drone buzz + high-harmonic exhaust.
 static func shahed_engine_stream() -> AudioStreamWAV:
 	if _shahed_stream != null:
 		return _shahed_stream
 	var rate := 22050
-	var count := rate
+	var fade := mini(int(rate * 0.05), rate / 6)
+	var count := rate + fade
 	var values := PackedFloat32Array()
 	values.resize(count)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11214
 	var lp := 0.0
 	for i in range(count):
 		var t := float(i) / float(rate)
-		lp = lerpf(lp, randf_range(-1.0, 1.0), 0.20)
-		var s := sin(TAU * 112.0 * t) * 0.30
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.24)
+		var s := sin(TAU * 112.0 * t) * 0.24
 		s += sin(TAU * 224.0 * t) * 0.22
-		s += sin(TAU * 336.0 * t) * 0.13
-		s += sin(TAU * 448.0 * t) * 0.07
-		s += lp * 0.16
-		s *= 0.82 + 0.18 * sin(TAU * 14.0 * t)
+		s += sin(TAU * 336.0 * t) * 0.17
+		s += sin(TAU * 448.0 * t) * 0.12
+		s += sin(TAU * 672.0 * t) * 0.08
+		s += lp * 0.20
+		s *= 0.80 + 0.20 * sin(TAU * 14.0 * t)
 		values[i] = clampf(s, -1.0, 1.0)
 	_shahed_stream = _finalise_loop(values, rate)
 	return _shahed_stream
@@ -1380,24 +1508,35 @@ static func play_kamikaze_fall(parent: Node, world_position: Vector3,
 static func _engine_loop(rate: int, length: float, base: float, harmonics: int,
 		noise_mix: float, whine_hz: float, whine_mix: float,
 		pulse_hz: float, pulse_mix: float) -> AudioStreamWAV:
-	var count := int(rate * length)
+	var fade := mini(int(rate * 0.05), int(rate * length) / 6)
+	var count := int(rate * length) + fade
 	var values := PackedFloat32Array()
 	values.resize(count)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(base * 100.0) + int(whistle_or_zero(whine_hz)) * 17 + harmonics * 41
 	var lp := 0.0
+	var base_w := roundf(base)
+	var whine_w := roundf(whine_hz)
+	var pulse_w := roundf(pulse_hz)
 	for i in range(count):
 		var t := float(i) / float(rate)
 		var s := 0.0
 		for h in range(1, harmonics + 1):
-			s += sin(TAU * base * float(h) * t) * (0.55 / float(h))
-		lp = lerpf(lp, randf_range(-1.0, 1.0), 0.11)
+			var w := 0.55 / pow(float(h), 0.82)
+			s += sin(TAU * base_w * float(h) * t) * w
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.16)
 		s += lp * noise_mix
-		if whine_hz > 0.0:
-			s += sin(TAU * whine_hz * t) * whine_mix
-		if pulse_hz > 0.0:
-			var p_mix := minf(pulse_mix, 0.24)
-			s *= 1.0 - p_mix * 0.5 + p_mix * 0.5 * sin(TAU * pulse_hz * t)
-		values[i] = clampf(s * 0.72, -1.0, 1.0)
+		if whine_w > 0.0:
+			s += sin(TAU * whine_w * t) * whine_mix
+		if pulse_w > 0.0:
+			var p_mix := minf(pulse_mix, 0.26)
+			s *= 1.0 - p_mix * 0.5 + p_mix * 0.5 * sin(TAU * pulse_w * t)
+		values[i] = clampf(s * 0.78, -1.0, 1.0)
 	return _finalise_loop(values, rate)
+
+
+static func whistle_or_zero(v: float) -> float:
+	return v if v > 0.0 else 0.0
 
 
 static func _finalise_loop(values: PackedFloat32Array, rate: int) -> AudioStreamWAV:
@@ -1720,15 +1859,15 @@ static func drone_impact_stream() -> AudioStreamWAV:
 
 
 static func play_footstep(parent: Node, world_position: Vector3,
-		volume_db: float = -18.0) -> void:
+		volume_db: float = -12.0) -> void:
 	_play_3d(parent, footstep_stream(randi() % 3), world_position, volume_db,
-			0.8, 34.0, randf_range(0.92, 1.12))
+			4.5, 85.0, randf_range(0.92, 1.12))
 
 
 static func play_soldier_death(parent: Node, world_position: Vector3,
-		volume_db: float = -5.0) -> void:
+		volume_db: float = -3.0) -> void:
 	_play_3d(parent, soldier_death_stream(), world_position, volume_db,
-			1.0, 55.0, randf_range(0.94, 1.06))
+			8.0, 145.0, randf_range(0.94, 1.06))
 
 
 static func play_drone_impact(parent: Node, world_position: Vector3,
@@ -2095,6 +2234,54 @@ static func play_hitmarker(parent: Node, is_kill: bool = false,
 	player.finished.connect(player.queue_free)
 
 
+static func prop_snap_stream(broken: bool = true) -> AudioStreamWAV:
+	if broken and _prop_snap_stream != null:
+		return _prop_snap_stream
+	if (not broken) and _prop_chip_stream != null:
+		return _prop_chip_stream
+	var rate := 22050
+	var dur := 0.22 if broken else 0.14
+	var count := int(float(rate) * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4417 if broken else 2203
+	var hp_prev := 0.0
+	var hp_in_prev := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var wn := rng.randf_range(-1.0, 1.0)
+		var hp := 0.86 * (hp_prev + wn - hp_in_prev)
+		hp_prev = hp
+		hp_in_prev = wn
+		# Sharp carbon snap transient + descending splinter crackle in iPhone speaker range (450-3400 Hz)
+		var snap_env := exp(-t * (28.0 if broken else 42.0))
+		var splinter_env := exp(-maxf(t - 0.038, 0.0) * 32.0) if t >= 0.035 else 0.0
+		var pitch_drop := 1350.0 * exp(-t * 22.0) + 420.0
+		var crack := sin(TAU * pitch_drop * t) * 0.48 * snap_env
+		var click2 := sin(TAU * 2150.0 * t) * 0.34 * exp(-t * 58.0)
+		var noise_burst := hp * (0.78 * snap_env + (0.48 * splinter_env if broken else 0.18 * snap_env))
+		var sample := clampf(crack + click2 + noise_burst, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 29500.0))
+	var stream := _make_stream(rate, data, false)
+	if broken:
+		_prop_snap_stream = stream
+	else:
+		_prop_chip_stream = stream
+	return stream
+
+
+static func play_prop_snap(parent: Node, world_position: Vector3,
+		broken: bool = true, volume_db: float = -1.5) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if parent == null or not parent.is_inside_tree():
+		return
+	var stream := prop_snap_stream(broken)
+	_play_3d(parent, stream, world_position, volume_db,
+			randf_range(0.92, 1.08), 8.0, 55.0, &"Combat", true)
+
+
 static func play_target_hit(parent: Node, world_position: Vector3,
 		is_kill: bool = false, heavy: bool = true) -> void:
 	play_hitmarker(parent, is_kill, 0.5 if is_kill else -1.5)
@@ -2391,8 +2578,15 @@ static func clear_caches() -> void:
 	_bmp_stream = null
 	_apc_stream = null
 	_truck_stream = null
+	_sam_stream = null
+	_cruise_missile_stream = null
+	_recon_uav_stream = null
 	_heli_stream = null
 	_shahed_stream = null
+	_rocket_launch_stream = null
+	_heli_fall_stream = null
+	_prop_snap_stream = null
+	_prop_chip_stream = null
 	_motor_streams.clear()
 	_motor_streams_clean.clear()
 	_propwash_stream = null
