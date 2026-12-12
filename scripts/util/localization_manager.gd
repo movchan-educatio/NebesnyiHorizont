@@ -18,7 +18,7 @@ static var _initialized: bool = false
 
 const DICT: Dictionary = {
 	# Menu & Navigation
-	"MENU_TITLE": {Language.UA: "НЕБЕСНИЙ ГОРИЗОНТ · FPV", Language.EN: "HEAVENLY HORIZON · FPV"},
+	"MENU_TITLE": {Language.UA: "SKY HORIZON · FPV", Language.EN: "SKY HORIZON · FPV"},
 	"BTN_LAUNCH": {Language.UA: "ПОЧАТИ ВИЛІТ", Language.EN: "START SORTIE"},
 	"BTN_BRIEFING": {Language.UA: "БРИФІНГ", Language.EN: "BRIEFING"},
 	"BTN_TUTORIAL": {Language.UA: "ТУТОРІАЛ", Language.EN: "TUTORIAL"},

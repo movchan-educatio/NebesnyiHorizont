@@ -322,7 +322,7 @@ func _build_vfx() -> void:
 	var is_heavy_blast := radius >= 9.0 or damage >= 800.0
 	if not silent:
 		CombatSfxScript.play_boom(p, global_position,
-				5.5 if is_real_blast else 2.0,
+				1.5 if is_real_blast else -1.5,
 				is_real_blast,
 				is_heavy_blast if is_real_blast else false)
 		_route_last_sfx_bus(p, &"Combat")

@@ -571,7 +571,7 @@ func _refresh_home_language() -> void:
 	if _brand_project != null:
 		_brand_project.text = "TACTICAL FPV FLIGHT SIMULATOR" if is_en else "ТАКТИЧНИЙ FPV-СИМУЛЯТОР"
 	if _brand_title != null:
-		_brand_title.text = "NEBESNYI HORIZONT" if is_en else "НЕБЕСНИЙ ГОРИЗОНТ"
+		_brand_title.text = "SKY HORIZON"
 	if _brand_subtitle != null:
 		_brand_subtitle.text = "TUTORIAL  ·  COMBAT TRAINING  ·  TACTICAL MISSIONS" if is_en else "ТУТОРІАЛ  ·  БОЙОВЕ ТРЕНУВАННЯ  ·  БОЙОВИЙ РЕЖИМ"
 	if _quick_ct_btn != null:

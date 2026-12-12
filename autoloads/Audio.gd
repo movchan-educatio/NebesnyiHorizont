@@ -199,13 +199,19 @@ func _on_node_added(node: Node) -> void:
 ## be ducked independently by the mission's priority mixer.
 func _ensure_audio_buses() -> void:
 	for bus_name in AUDIO_BUSES:
-		if AudioServer.get_bus_index(bus_name) >= 0:
-			continue
-		AudioServer.add_bus()
-		var index := AudioServer.bus_count - 1
-		AudioServer.set_bus_name(index, bus_name)
-		AudioServer.set_bus_send(index, "Master")
-		AudioServer.set_bus_volume_db(index, 0.0)
+		if AudioServer.get_bus_index(bus_name) < 0:
+			AudioServer.add_bus()
+			var index := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(index, bus_name)
+			AudioServer.set_bus_send(index, "Master")
+			AudioServer.set_bus_volume_db(index, 0.0)
+	var combat_idx := AudioServer.get_bus_index("Combat")
+	if combat_idx >= 0 and AudioServer.get_bus_effect_count(combat_idx) == 0:
+		var combat_limiter := AudioEffectLimiter.new()
+		combat_limiter.ceiling_db = -1.0
+		combat_limiter.threshold_db = -2.0
+		combat_limiter.soft_clip_db = 2.0
+		AudioServer.add_bus_effect(combat_idx, combat_limiter)
 
 
 func set_subbus_volume_linear(bus_name: String, linear: float, persist: bool = true) -> void:

@@ -610,8 +610,8 @@ func _build_tilt_row(column_width: float) -> Control:
 	var cap := MenuUI.body("Кут камери (Tilt):", 12 if MenuUI.is_mobile_ui() else 13, MenuUI.TEXT)
 	row.add_child(cap)
 	_tilt_slider = HSlider.new()
-	_tilt_slider.min_value = 0.0
-	_tilt_slider.max_value = 45.0
+	_tilt_slider.min_value = GameSettings.MIN_CAMERA_TILT
+	_tilt_slider.max_value = GameSettings.MAX_CAMERA_TILT
 	_tilt_slider.step = 1.0
 	_tilt_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tilt_slider.custom_minimum_size = Vector2(120, 24)

@@ -12,6 +12,9 @@ const REALISM_ARCADE := "arcade"
 const REALISM_COMBAT := "combat"
 const REALISM_CUSTOM := "custom"
 
+const MIN_CAMERA_TILT := -15.0
+const MAX_CAMERA_TILT := 45.0
+
 
 var game_settings_path := "%s/GameSettings.cfg" % Global.config_dir
 var camera_tilt_overrides: Dictionary = {}
@@ -27,7 +30,7 @@ func _ready() -> void:
 
 var hud_config := {"fps": 20, "crosshair": false, "ladder": false,
 		"speed": true, "altitude": true, "heading": true, "sticks": true, "rpm": false,
-		"osd": true, "fpv_rig": true, "weather": 0, "rain_lens_fx": true,
+		"osd": true, "fpv_rig": true, "fpv_props": true, "weather": 0, "rain_lens_fx": true,
 		"sim_thrust": true,
 		"infinite_battery": true,
 		"auto_refill_ammo": true,
@@ -156,7 +159,7 @@ func load_hud_config() -> void:
 			for k in config.get_section_keys("camera_tilt"):
 				var tv = config.get_value("camera_tilt", k)
 				if tv is int or tv is float:
-					camera_tilt_overrides[String(k)] = clampf(float(tv), 0.0, 45.0)
+					camera_tilt_overrides[String(k)] = clampf(float(tv), MIN_CAMERA_TILT, MAX_CAMERA_TILT)
 		return
 	elif err == ERR_PARSE_ERROR:
 		Global.log_error(err, "Parse error while loading HUD config.")
@@ -177,7 +180,8 @@ func save_hud_config() -> void:
 	if err == OK or err == ERR_FILE_NOT_FOUND or err == ERR_PARSE_ERROR:
 		for key in hud_config.keys():
 			config.set_value("hud_config", key, hud_config[key])
-		config.erase_section("camera_tilt")
+		if config.has_section("camera_tilt"):
+			config.erase_section("camera_tilt")
 		for tk in camera_tilt_overrides.keys():
 			config.set_value("camera_tilt", String(tk), float(camera_tilt_overrides[tk]))
 		var _discard = config.save(game_settings_path)
@@ -197,6 +201,7 @@ func reset_hud_to_defaults() -> void:
 	hud_config["rpm"] = false
 	hud_config["osd"] = true
 	hud_config["fpv_rig"] = true
+	hud_config["fpv_props"] = true
 	hud_config["rain_lens_fx"] = true
 	hud_config["status"] = true
 	save_hud_config()
@@ -205,18 +210,18 @@ func reset_hud_to_defaults() -> void:
 
 func get_default_camera_tilt(preset_idx: int) -> float:
 	var p := DroneCatalog.preset(preset_idx)
-	return clampf(float(p.get("fpv_cam_pitch", 14.0)), 0.0, 45.0)
+	return clampf(float(p.get("fpv_cam_pitch", 14.0)), MIN_CAMERA_TILT, MAX_CAMERA_TILT)
 
 
 func get_camera_tilt(preset_idx: int) -> float:
 	var key := str(preset_idx)
 	if camera_tilt_overrides.has(key):
-		return clampf(float(camera_tilt_overrides[key]), 0.0, 45.0)
+		return clampf(float(camera_tilt_overrides[key]), MIN_CAMERA_TILT, MAX_CAMERA_TILT)
 	return get_default_camera_tilt(preset_idx)
 
 
 func set_camera_tilt(preset_idx: int, tilt_deg: float, save_now: bool = true) -> float:
-	var clamped := clampf(float(tilt_deg), 0.0, 45.0)
+	var clamped := clampf(float(tilt_deg), MIN_CAMERA_TILT, MAX_CAMERA_TILT)
 	camera_tilt_overrides[str(preset_idx)] = clamped
 	if Global != null and preset_idx == Global.drone_preset and QuadSettings != null:
 		QuadSettings.angle = int(roundf(clamped))
@@ -239,6 +244,10 @@ func reset_camera_tilt(preset_idx: int, save_now: bool = true) -> float:
 
 func is_prop_damage_enabled() -> bool:
 	return bool(hud_config.get("prop_damage", true))
+
+
+func is_fpv_props_visible() -> bool:
+	return bool(hud_config.get("fpv_props", true))
 
 
 # ------------------------------------------- mobile rate-profile ownership --

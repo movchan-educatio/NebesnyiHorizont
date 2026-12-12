@@ -660,7 +660,7 @@ func _build() -> void:
 	# sceneries/*Level.tscn.
 	left_box.add_child(MenuUI.feel_section("Карта / Полігон"))
 	_coin_lbl = Label.new()
-	_coin_lbl.text = "◈ МОНЕТИ: %d" % Progress.coins
+	_coin_lbl.text = "◈ %s: %d" % ["COINS" if MenuUI.is_english() else "МОНЕТИ", Progress.coins]
 	_coin_lbl.add_theme_font_size_override("font_size", 18)
 	_coin_lbl.add_theme_color_override("font_color", Color("e2c276"))
 	left_box.add_child(_coin_lbl)
@@ -772,8 +772,8 @@ func _build() -> void:
 
 	_foot_status_lbl = Label.new()
 	_foot_status_lbl.text = _ui_text(
-			"НЕБЕСНИЙ ГОРИЗОНТ · ТАКТИЧНИЙ FPV-СИМУЛЯТОР · v1.20.0",
-			"NEBESNYI HORIZONT · TACTICAL FPV SIMULATOR · v1.20.0")
+			"SKY HORIZON · ТАКТИЧНИЙ FPV-СИМУЛЯТОР · v1.20.0",
+			"SKY HORIZON · TACTICAL FPV SIMULATOR · v1.20.0")
 	_foot_status_lbl.add_theme_font_size_override("font_size", 11)
 	_foot_status_lbl.add_theme_color_override("font_color", MenuUI.FPV_MUTED)
 	bottom_bar.add_child(_foot_status_lbl)
@@ -1510,7 +1510,7 @@ func _update_selection_ui() -> void:
 	if _top_title_lbl != null:
 		_top_title_lbl.text = "SORTIE SETUP" if is_en else "Підготовка до вильоту"
 	if _foot_status_lbl != null:
-		_foot_status_lbl.text = "NEBESNYI HORIZONT · TACTICAL FPV SIMULATOR · v1.20.0" if is_en else "НЕБЕСНИЙ ГОРИЗОНТ · ТАКТИЧНИЙ FPV-СИМУЛЯТОР · v1.20.0"
+		_foot_status_lbl.text = "SKY HORIZON · TACTICAL FPV SIMULATOR · v1.20.0" if is_en else "SKY HORIZON · ТАКТИЧНИЙ FPV-СИМУЛЯТОР · v1.20.0"
 
 	# На фрістайл-карті Умань або з фрістайл-дронами доступний виключно Фрістайл.
 	var hide_combat_ui := _is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset)
@@ -2339,12 +2339,12 @@ func _build_3d_drone_card() -> Control:
 	tilt_cap.add_theme_color_override("font_color", MenuUI.FPV_TEXT)
 	tilt_row.add_child(tilt_cap)
 	_tilt_slider = HSlider.new()
-	_tilt_slider.min_value = 0.0
-	_tilt_slider.max_value = 45.0
+	_tilt_slider.min_value = GameSettings.MIN_CAMERA_TILT
+	_tilt_slider.max_value = GameSettings.MAX_CAMERA_TILT
 	_tilt_slider.step = 1.0
 	_tilt_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tilt_slider.custom_minimum_size = Vector2(120, 22)
-	_tilt_slider.tooltip_text = _ui_text("Нахил FPV-камери для польоту (0–45°)", "FPV camera uptilt for flight (0–45°)")
+	_tilt_slider.tooltip_text = _ui_text("Нахил FPV-камери для польоту (-15–45°)", "FPV camera tilt for flight (-15–45°)")
 	_tilt_slider.set_value_no_signal(GameSettings.get_camera_tilt(Global.drone_preset))
 	_tilt_slider.value_changed.connect(_on_tilt_slider_changed)
 	tilt_row.add_child(_tilt_slider)

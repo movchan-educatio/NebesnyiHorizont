@@ -1,4 +1,4 @@
-# Політика конфіденційності / Privacy Policy — Небесний горизонт (Nebesnyi Horizont)
+# Політика конфіденційності / Privacy Policy — Sky Horizon
 
 **Дата набрання чинності / Effective Date:** 2026-11-27  
 **Версія застосунку / App Version:** 1.20.0 (Build 20)
@@ -8,7 +8,7 @@
 ## Українська версія (UK)
 
 ### 1. Збір персональних даних
-Симулятор **«Небесний горизонт»** розроблений за принципом **повної приватності та офлайн-роботи**. Застосунок **не збирає, не зберігає на сторонніх серверах і не передає** жодних персональних даних, включаючи:
+Симулятор **«Sky Horizon»** розроблений за принципом **повної приватності та офлайн-роботи**. Застосунок **не збирає, не зберігає на сторонніх серверах і не передає** жодних персональних даних, включаючи:
 - ім’я, електронну пошту, номер телефону чи облікові записи;
 - геолокацію або точні координати пристрою;
 - рекламні або аналітичні ідентифікатори (IDFA / IDFV);
@@ -32,7 +32,7 @@ GitHub Issues: https://github.com/movchan-educatio/NebesnyiHorizont/issues
 ## English Version (EN)
 
 ### 1. Zero Personal Data Collection
-**Nebesnyi Horizont** operates completely offline by design. The app does **not** collect, store on external servers, sell, or share any personal data, including:
+**Sky Horizon** operates completely offline by design. The app does **not** collect, store on external servers, sell, or share any personal data, including:
 - names, email addresses, accounts, or contact lists;
 - location or GPS coordinates;
 - advertising or tracking identifiers (IDFA / telemetry);
@@ -45,7 +45,7 @@ All simulator preferences—such as graphics preset, audio volumes, FPV rates (R
 On iOS, Local Network permission is requested only when you choose to activate **ELRS Wi-Fi radio input** (`Пульт 3D / Radio 3D` or the ELRS guide). It is used solely to listen for local CRSF joystick packets on UDP port **11000** directly from your personal ExpressLRS transmitter (`10.0.0.1`). No traffic leaves your local Wi-Fi link. Declining Local Network permission never blocks offline flight with on-screen touch controls or standard Bluetooth/MFi controllers.
 
 ### 4. Third-Party SDKs & Tracking
-**Nebesnyi Horizont** includes **zero** third-party ad networks, analytics SDKs, crash-reporting trackers, or cross-app tracking (`NSPrivacyTracking = false`).
+**Sky Horizon** includes **zero** third-party ad networks, analytics SDKs, crash-reporting trackers, or cross-app tracking (`NSPrivacyTracking = false`).
 
 ### 5. Contact & Support
 For support or privacy inquiries, please contact us via:  

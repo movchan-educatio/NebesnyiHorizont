@@ -283,6 +283,17 @@ static func _on_3d_voice_exited() -> void:
 	_active_3d_voices = maxi(_active_3d_voices - 1, 0)
 
 
+static func _configure_3d_player(player: AudioStreamPlayer3D, volume_db: float,
+		unit_size: float, max_distance: float, is_loop: bool = false) -> void:
+	player.volume_db = volume_db
+	player.unit_size = unit_size
+	player.max_distance = max_distance
+	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+	player.max_db = minf(volume_db + (2.0 if is_loop else 1.5), -0.5 if is_loop else 0.0)
+	player.attenuation_filter_cutoff_hz = 12000.0
+	player.attenuation_filter_db = -18.0
+
+
 static func _track_3d_voice(player: AudioStreamPlayer3D) -> void:
 	_active_3d_voices += 1
 	player.tree_exiting.connect(_on_3d_voice_exited, CONNECT_ONE_SHOT)
@@ -355,7 +366,7 @@ static func play_boom_2d(parent: Node, world_position: Vector3, heavy: bool = fa
 	var player := AudioStreamPlayer.new()
 	player.stream = heavy_boom_stream() if heavy else boom_stream()
 	player.pitch_scale = randf_range(0.95, 1.04)
-	player.volume_db = base_db - 6.0 + atten_db
+	player.volume_db = clampf(base_db - 6.0 + atten_db, -30.0, -3.0)
 	player.bus = &"Combat"
 	player.process_mode = Node.PROCESS_MODE_ALWAYS
 	parent.add_child(player)
@@ -373,10 +384,8 @@ static func play_boom(parent: Node, world_position: Vector3, volume_db: float = 
 		var player := AudioStreamPlayer3D.new()
 		player.stream = heavy_boom_stream() if heavy else boom_stream()
 		player.pitch_scale = randf_range(0.93, 1.07)
-		player.volume_db = volume_db
 		player.bus = &"Combat"
-		player.unit_size = 55.0
-		player.max_distance = 950.0
+		_configure_3d_player(player, volume_db, 55.0, 950.0, false)
 		player.process_mode = Node.PROCESS_MODE_ALWAYS
 		_track_3d_voice(player)
 		parent.add_child(player)
@@ -427,10 +436,8 @@ static func play_shot(parent: Node, world_position: Vector3, volume_db: float = 
 		return
 	var player := AudioStreamPlayer3D.new()
 	player.stream = shot_stream()
-	player.volume_db = volume_db
 	player.bus = "Combat"
-	player.unit_size = 14.0
-	player.max_distance = 260.0
+	_configure_3d_player(player, volume_db, 14.0, 260.0, false)
 	_track_3d_voice(player)
 	parent.add_child(player)
 	player.global_position = world_position
@@ -488,10 +495,8 @@ static func play_rifle(parent: Node, world_position: Vector3, volume_db: float =
 	# from sounding like one sample repeated on a timer.
 	player.stream = rifle_variant_stream(randi() % 3)
 	player.pitch_scale = randf_range(0.93, 1.08)
-	player.volume_db = volume_db
 	player.bus = "Combat"
-	player.unit_size = 14.0
-	player.max_distance = 240.0
+	_configure_3d_player(player, volume_db, 14.0, 240.0, false)
 	_track_3d_voice(player)
 	parent.add_child(player)
 	player.global_position = world_position
@@ -1007,11 +1012,9 @@ static func _play_3d(parent: Node, stream: AudioStream, world_position: Vector3,
 		return
 	var player := AudioStreamPlayer3D.new()
 	player.stream = stream
-	player.volume_db = volume_db
 	player.bus = bus
-	player.unit_size = unit_size
-	player.max_distance = max_distance
 	player.pitch_scale = pitch
+	_configure_3d_player(player, volume_db, unit_size, max_distance, false)
 	player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 	_track_3d_voice(player)
 	parent.add_child(player)
@@ -1216,10 +1219,8 @@ static func start_burning(parent: Node, world_position: Vector3,
 		return
 	var fire := AudioStreamPlayer3D.new()
 	fire.stream = fire_stream()
-	fire.volume_db = -13.0
 	fire.bus = "Combat"
-	fire.unit_size = 11.0
-	fire.max_distance = 220.0
+	_configure_3d_player(fire, -13.0, 11.0, 220.0, true)
 	_track_3d_voice(fire)
 	parent.add_child(fire)
 	fire.global_position = world_position
@@ -1880,10 +1881,8 @@ static func make_looping_player(stream: AudioStreamWAV, volume_db: float,
 		unit_size: float, max_distance: float) -> AudioStreamPlayer3D:
 	var player := AudioStreamPlayer3D.new()
 	player.stream = stream
-	player.volume_db = volume_db
-	player.unit_size = unit_size
-	player.max_distance = max_distance
 	player.bus = "Engine"
+	_configure_3d_player(player, volume_db, unit_size, max_distance, true)
 	return player
 
 
@@ -1896,10 +1895,8 @@ static func play_drop(parent: Node, world_position: Vector3, volume_db: float = 
 		return
 	var player := AudioStreamPlayer3D.new()
 	player.stream = drop_stream()
-	player.volume_db = volume_db
 	player.bus = "Combat"
-	player.unit_size = 10.0
-	player.max_distance = 120.0
+	_configure_3d_player(player, volume_db, 10.0, 120.0, false)
 	_track_3d_voice(player)
 	parent.add_child(player)
 	player.global_position = world_position
@@ -2092,7 +2089,7 @@ static func thunder_stream() -> AudioStreamWAV:
 	return _thunder_stream
 
 
-static func play_thunder(parent: Node, world_position: Vector3, volume_db: float = 6.0) -> void:
+static func play_thunder(parent: Node, world_position: Vector3, volume_db: float = 0.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	if parent == null or not parent.is_inside_tree():
@@ -2101,10 +2098,8 @@ static func play_thunder(parent: Node, world_position: Vector3, volume_db: float
 		return
 	var player := AudioStreamPlayer3D.new()
 	player.stream = thunder_stream()
-	player.volume_db = volume_db
 	player.bus = "Combat"
-	player.unit_size = 45.0
-	player.max_distance = 1800.0
+	_configure_3d_player(player, volume_db, 45.0, 1800.0, false)
 	_track_3d_voice(player)
 	parent.add_child(player)
 	player.global_position = world_position
@@ -2279,7 +2274,7 @@ static func play_prop_snap(parent: Node, world_position: Vector3,
 		return
 	var stream := prop_snap_stream(broken)
 	_play_3d(parent, stream, world_position, volume_db,
-			randf_range(0.92, 1.08), 8.0, 55.0, &"Combat", true)
+			8.0, 55.0, randf_range(0.92, 1.08), "Combat", true)
 
 
 static func play_target_hit(parent: Node, world_position: Vector3,

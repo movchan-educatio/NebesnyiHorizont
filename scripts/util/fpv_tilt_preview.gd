@@ -57,47 +57,11 @@ static func _catalog_xf(model: Node3D, preset_idx: int) -> Transform3D:
 static func _ensure_guide(model: Node3D) -> Node3D:
 	var existing := model.get_node_or_null("FpvTiltGuide") as Node3D
 	if existing != null and is_instance_valid(existing):
+		existing.visible = false
 		return existing
 	var root := Node3D.new()
 	root.name = "FpvTiltGuide"
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = Color(0.18, 0.92, 1.0, 0.75)
-	var beam_mesh := CylinderMesh.new()
-	beam_mesh.top_radius = 0.0022
-	beam_mesh.bottom_radius = 0.0022
-	beam_mesh.height = 0.34
-	beam_mesh.radial_segments = 6
-	beam_mesh.rings = 1
-	var beam := MeshInstance3D.new()
-	beam.name = "AxisBeam"
-	beam.mesh = beam_mesh
-	beam.material_override = mat
-	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	beam.rotation_degrees.x = 90.0
-	beam.position = Vector3(0.0, 0.0, -0.17)
-	root.add_child(beam)
-	var cone_mesh := CylinderMesh.new()
-	cone_mesh.top_radius = 0.004
-	cone_mesh.bottom_radius = 0.13
-	cone_mesh.height = 0.24
-	cone_mesh.radial_segments = 14
-	cone_mesh.rings = 1
-	cone_mesh.cap_top = false
-	cone_mesh.cap_bottom = false
-	var cone := MeshInstance3D.new()
-	cone.name = "FovCone"
-	cone.mesh = cone_mesh
-	var cone_mat := mat.duplicate() as StandardMaterial3D
-	cone_mat.albedo_color = Color(0.18, 0.92, 1.0, 0.13)
-	cone.material_override = cone_mat
-	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Apex sits on the lens, the wide end points along the view axis (-Z).
-	cone.rotation_degrees.x = 90.0
-	cone.position = Vector3(0.0, 0.0, -0.12)
-	root.add_child(cone)
+	root.visible = false
 	model.add_child(root)
 	return root
 
@@ -129,7 +93,7 @@ static func apply_live_preview(holder: Node3D, preset_idx: int,
 		return
 	var guide: Node3D = info["guide"]
 	var model: Node3D = info["model"]
-	guide.visible = not fpv_eye_active
+	guide.visible = false
 	if visibility_changed:
 		var has_weapon := DroneCatalog.weapon_allowed(preset_idx) and Global != null \
 				and str(Global.menu_settings.get("drone_weapon", "none")) != "none"
@@ -137,7 +101,9 @@ static func apply_live_preview(holder: Node3D, preset_idx: int,
 				not fpv_eye_active, true, has_weapon)
 	if fpv_eye_active and viewport_cam != null and is_instance_valid(viewport_cam) \
 			and viewport_cam.is_inside_tree():
-		viewport_cam.near = 0.01
+		var p := DroneCatalog.preset(preset_idx)
+		viewport_cam.cull_mask = 1
+		viewport_cam.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.010, 0.035)
 		viewport_cam.far = 150.0
 		viewport_cam.fov = 100.0
 		viewport_cam.global_transform = info["world_transform"]

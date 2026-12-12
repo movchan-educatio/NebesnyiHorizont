@@ -2716,13 +2716,13 @@ func _capture_player_screenshot() -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var stamp := Time.get_datetime_string_from_system(false, true)
 	stamp = stamp.replace(":", "-").replace(" ", "_")
-	var path := dir.path_join("nebesnyi_" + stamp + ".png")
+	var path := dir.path_join("sky_horizon_" + stamp + ".png")
 	var err := image.save_png(path)
 	if err != OK:
 		# A read-only EXE folder (Program Files) must not lose the shot.
 		dir = ProjectSettings.globalize_path("user://screenshots")
 		DirAccess.make_dir_recursive_absolute(dir)
-		path = dir.path_join("nebesnyi_" + stamp + ".png")
+		path = dir.path_join("sky_horizon_" + stamp + ".png")
 		err = image.save_png(path)
 	_set_flash(_txt("СКРІНШОТ: " + ("збережено" if err == OK else "помилка " + str(err)),
 			"SCREENSHOT: " + ("SAVED" if err == OK else "ERROR " + str(err))))
@@ -5857,6 +5857,8 @@ func _update_audio_priority(delta: float) -> void:
 			ew = clampf(_reb.in_ew, 0.0, 1.0)
 		if _reb != null and _reb.limits_enabled and _reb.link_quality < 0.72:
 			ew += maxf(0.0, (0.72 - _reb.link_quality) / 0.72) * 0.6
+		if _reb != null and _reb.fiber_snapped:
+			ew = 1.0
 		ew = clampf(ew, 0.0, 1.0)
 		var crackle_blend := 1.0 - exp(-maxf(delta, 0.001) / 0.10)
 		if ew > 0.05:
@@ -9021,7 +9023,10 @@ func _update_telemetry(delta: float) -> void:
 	var low_voltage := cell_v < 3.5
 	if low_voltage:
 		batt_tag = _txt("  НИЗЬКА НАПРУГА!", "  LOW VOLTAGE!")
-	var fiber_mode: bool = Global != null and bool(Global.menu_settings.get("fiber_optic_mode", false))
+	var is_freestyle := frontline_map == "uman" \
+			or (Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training)
+	var fiber_mode: bool = Global != null and not is_freestyle \
+			and bool(Global.menu_settings.get("fiber_optic_mode", false))
 	if fiber_mode and not _fiber_snapped and _reb != null:
 		_reb.in_ew = 0.0
 		_reb.link_quality = 1.0
@@ -9105,8 +9110,8 @@ func _update_telemetry(delta: float) -> void:
 				else "EW: JAMMING")
 	elif not jamming:
 		_jamming_announced = false
-	var critical_lq: bool = _reb != null and _reb.limits_enabled \
-			and _reb.link_quality < 0.20
+	var critical_lq: bool = (_reb != null and _reb.limits_enabled \
+			and _reb.link_quality < 0.20) or (_reb != null and _reb.fiber_snapped)
 	if critical_lq and not _lq_was_critical:
 		_play_alert("lq_critical", -8.0)
 		_lq_warn_timer = 3.0
@@ -9305,6 +9310,8 @@ func _setup_drone_weapon() -> void:
 	if weapon_drone == null:
 		return
 	if _weapon_controller != null and is_instance_valid(_weapon_controller):
+		if _weapon_controller.get_parent() != null:
+			_weapon_controller.get_parent().remove_child(_weapon_controller)
 		_weapon_controller.queue_free()
 	_weapon_controller = DroneWeaponControllerScript.new()
 	_weapon_controller.name = "DroneWeaponController"
@@ -9315,9 +9322,9 @@ func _setup_drone_weapon() -> void:
 		if _fpv_payload != null and is_instance_valid(_fpv_payload):
 			_fpv_payload.visible = false
 		_fpv_payload = null
-		_refresh_model_visibility()
-		if TouchControls != null:
-			TouchControls.call("_sync_payload_buttons")
+	_refresh_model_visibility()
+	if TouchControls != null:
+		TouchControls.call("_sync_payload_buttons")
 
 
 func _ammo_count() -> int:
@@ -9342,18 +9349,19 @@ func _setup_fpv_camera_for_preset() -> void:
 	if cam == null:
 		return
 	var p := DroneCatalog.preset(Global.drone_preset)
-	_base_fpv_fov = 110.0
+	_base_fpv_fov = clampf(float(p.get("fpv_fov", 110.0)), 80.0, 120.0)
+	cam.cull_mask = 1
 	cam.fov = _base_fpv_fov
-	cam.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.012, 0.035)
+	cam.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.010, 0.035)
 	cam.far = 2500.0
 	cam.position = p.get("fpv_cam_pos", Vector3(0.0, 0.056, -0.044))
 	# Anti-clip reads this as the camera's home offset; keep it authoritative
 	# even when the lens is currently pulled back from nearby geometry.
 	cam.set_meta("desired_local_pos", cam.position)
 	cam.set_meta("base_pos", cam.position)
-	# UFDS positive camera uptilt (+10..+22 deg above horizon; clamped [0, 45]).
+	# UFDS camera tilt (clamped [-15, 45] deg).
 	var pitch := GameSettings.get_camera_tilt(Global.drone_preset) if GameSettings != null \
-			else clampf(float(p.get("fpv_cam_pitch", 14.0)), 0.0, 45.0)
+			else clampf(float(p.get("fpv_cam_pitch", 14.0)), GameSettings.MIN_CAMERA_TILT, GameSettings.MAX_CAMERA_TILT)
 	cam.rotation_degrees = Vector3(pitch, 0.0, 0.0)
 	cam.set_meta("base_rot", cam.rotation_degrees)
 
@@ -9634,6 +9642,8 @@ func _update_fpv_camera_fx(delta: float) -> void:
 		if _fiber_has_prev_tip:
 			var dl := cur_tip.distance_to(_fiber_prev_tip)
 			_fiber_spool_used_m = minf(_fiber_spool_used_m + dl, FIBER_SPOOL_LIMIT_M)
+		if _reb != null:
+			_reb.fiber_remaining_m = maxf(FIBER_SPOOL_LIMIT_M - _fiber_spool_used_m, 0.0)
 		_fiber_prev_tip = cur_tip
 		_fiber_has_prev_tip = true
 		# Subtle physical spool unwinding drag + snag/exhaustion rupture check.
@@ -10736,6 +10746,7 @@ func switch_drone_in_mission(new_preset: int) -> bool:
 	_kill_cam_paused_drone = false
 	DroneCatalog.apply_to_drone(drone, new_preset)
 	_sync_fpv_drone_model(true, true, false)
+	_setup_drone_weapon()
 	var p := DroneCatalog.preset(new_preset)
 	var is_combat_uav := bool(p.get("combat", false))
 	var has_drop := bool(p.get("has_drop", false))
@@ -12229,10 +12240,19 @@ func change_camera() -> void:
 
 
 func _on_camera_tilt_changed(tilt_deg: float) -> void:
+	var clamped := clampf(tilt_deg, GameSettings.MIN_CAMERA_TILT, GameSettings.MAX_CAMERA_TILT) if GameSettings != null \
+			else clampf(tilt_deg, -15.0, 45.0)
+	var cam := get_node_or_null("Drone/FPVCamera") as Camera3D
+	if cam != null:
+		var br: Vector3 = cam.get_meta("base_rot", cam.rotation_degrees) as Vector3
+		var next_rot := Vector3(clamped, br.y, br.z)
+		cam.set_meta("base_rot", next_rot)
+		cam.rotation_degrees = next_rot
 	if GameSettings != null:
-		GameSettings.set_camera_tilt(Global.drone_preset, tilt_deg, true)
-	_set_flash(_txt("« НАХИЛ FPV КАМЕРИ: %d° »  [C / V — РЕГУЛЮВАННЯ]" % int(roundf(tilt_deg)),
-			"« FPV CAMERA TILT: %d° »  [C / V — ADJUST]" % int(roundf(tilt_deg))))
+		GameSettings.set_camera_tilt(Global.drone_preset, clamped, true)
+	_apply_quad_ufds_weapon_framing(DroneCatalog.preset(Global.drone_preset), true)
+	_set_flash(_txt("« НАХИЛ FPV КАМЕРИ: %d° »  [C / V — РЕГУЛЮВАННЯ]" % int(roundf(clamped)),
+			"« FPV CAMERA TILT: %d° »  [C / V — ADJUST]" % int(roundf(clamped))))
 
 
 ## FPV strike aircraft carry the warhead in the airframe.  A hard body contact

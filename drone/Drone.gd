@@ -461,6 +461,9 @@ func _setup_motor_audio() -> void:
 		_motor_audio.unit_size = 14.0
 		_motor_audio.max_distance = 350.0
 		_motor_audio.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		_motor_audio.max_db = -2.0
+		_motor_audio.attenuation_filter_cutoff_hz = 12000.0
+		_motor_audio.attenuation_filter_db = -18.0
 		_motor_audio.pitch_scale = _motor_audio_pitch
 		_motor_audio.volume_db = _motor_audio_vol
 		add_child(_motor_audio)
@@ -472,6 +475,10 @@ func _setup_motor_audio() -> void:
 		_propwash_audio.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 		_propwash_audio.unit_size = 14.0
 		_propwash_audio.max_distance = 350.0
+		_propwash_audio.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		_propwash_audio.max_db = -6.0
+		_propwash_audio.attenuation_filter_cutoff_hz = 12000.0
+		_propwash_audio.attenuation_filter_db = -18.0
 		_propwash_audio.volume_db = -80.0
 		_propwash_audio.stream = CombatSfx.drone_propwash_stream()
 		add_child(_propwash_audio)
@@ -528,6 +535,19 @@ func _update_motor_audio(delta: float) -> void:
 	# RPM modulation: Idle pitch ~0.68, Full throttle ~2.20 + extra pitch bite on stick load
 	var target_pitch: float = lerpf(0.68, 2.20, throttle) + stick_load
 	var target_vol: float = lerpf(-22.0, -8.0, throttle) + (stick_load * 2.0)
+
+	# Subtle acoustic roughness/loss when any propeller is chipped or shattered.
+	var chipped_cnt := 0
+	var broken_cnt := 0
+	for ps in _prop_states:
+		if ps == 1:
+			chipped_cnt += 1
+		elif ps >= 2:
+			broken_cnt += 1
+	if chipped_cnt > 0 or broken_cnt > 0:
+		var rattle := sin(Time.get_ticks_msec() * 0.055) * 0.045 * float(chipped_cnt)
+		target_pitch = maxf(0.45, target_pitch * (1.0 - float(broken_cnt) * 0.06) + rattle)
+		target_vol -= float(broken_cnt) * 2.2
 
 	_motor_audio_pitch = lerpf(_motor_audio_pitch, target_pitch, step_k)
 	_motor_audio_vol = lerpf(_motor_audio_vol, target_vol, step_k)
@@ -606,7 +626,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			wall_normal_sum += cn
 		if prop_dmg_on and flight_controller != null and flight_controller.state_armed and (_was_airborne or basis.y.dot(Vector3.UP) < 0.35):
 			var raw_cp := state.get_contact_local_position(ci)
-			var local_cp := basis.inverse() * (raw_cp - pos if raw_cp.distance_squared_to(pos) < 16.0 else raw_cp)
+			var local_cp := basis.inverse() * (raw_cp - pos)
 			var local_cn := basis.inverse() * cn
 			var contact_spd := maxf(absf(lin_vel.dot(cn)), absf(_prev_lin_vel.dot(cn)))
 			if basis.y.dot(Vector3.UP) < 0.35 and throttle_cmd > 0.14:

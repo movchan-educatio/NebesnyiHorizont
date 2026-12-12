@@ -223,6 +223,8 @@ var _hud_global_scale_slider: HSlider = null
 var _hud_global_scale_lbl: Label = null
 var _hud_global_opacity_slider: HSlider = null
 var _hud_global_opacity_lbl: Label = null
+var _settings_tilt_slider: HSlider = null
+var _settings_tilt_lbl: Label = null
 
 
 # ---------------------------------------------------------------- UI Controls
@@ -1142,7 +1144,7 @@ func _build_root() -> void:
 	brand_txt.add_theme_constant_override("separation", 0)
 	_top_brand.add_child(brand_txt)
 
-	var logo := _label("НЕБЕСНИЙ ГОРИЗОНТ", 17, VoltThemeScript.TEXT, VoltThemeScript.font_display())
+	var logo := _label("SKY HORIZON", 17, VoltThemeScript.TEXT, VoltThemeScript.font_display())
 	logo.name = "TopBrandLogo"
 	logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_main_logo = logo
@@ -1633,7 +1635,7 @@ func _build_3d_hero() -> Control:
 			Color(0.055, 0.055, 0.064, 0.88), VoltThemeScript.YELLOW_BORDER, _gap(14), _gap(6)))
 	load_layer.add_child(_hero_loading_badge)
 
-	_hero_loading_lbl = _label("ЗАВАНТАЖЕННЯ 3D...", 11, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	_hero_loading_lbl = _label("LOADING 3D..." if MenuUI.is_english() else "ЗАВАНТАЖЕННЯ 3D...", 11, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
 	_hero_loading_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hero_loading_badge.add_child(_hero_loading_lbl)
 
@@ -2255,18 +2257,19 @@ func _build_tilt_row(target: String) -> Control:
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(lbl)
 	var slider := HSlider.new()
-	slider.min_value = 0.0
-	slider.max_value = 45.0
+	slider.min_value = GameSettings.MIN_CAMERA_TILT
+	slider.max_value = GameSettings.MAX_CAMERA_TILT
 	slider.step = 1.0
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.custom_minimum_size = Vector2(_ui_sz(120), _ui_sz(30))
 	slider.mouse_filter = Control.MOUSE_FILTER_STOP
-	slider.tooltip_text = "FPV camera tilt (0–45°)" if is_en else "Нахил FPV-камери (0–45°)"
+	slider.tooltip_text = "FPV camera tilt (-15–45°)" if is_en else "Нахил FPV-камери (-15–45°)"
 	slider.set_value_no_signal(GameSettings.get_camera_tilt(_tilt_preset(target)))
 	slider.value_changed.connect(func(v: float):
 		GameSettings.set_camera_tilt(_tilt_preset(target), v, true)
 		_refresh_tilt_row(target)
+		_refresh_settings_tilt_row()
 		_apply_tilt_preview(target, false)
 	)
 	row.add_child(slider)
@@ -2286,6 +2289,7 @@ func _build_tilt_row(target: String) -> Control:
 	reset.pressed.connect(func():
 		GameSettings.reset_camera_tilt(_tilt_preset(target))
 		_refresh_tilt_row(target)
+		_refresh_settings_tilt_row()
 		_apply_tilt_preview(target, false)
 	)
 	row.add_child(reset)
@@ -2305,6 +2309,14 @@ func _refresh_tilt_row(target: String) -> void:
 	var lbl := rec.get("lbl") as Label
 	if lbl != null and is_instance_valid(lbl):
 		lbl.text = ("TILT %d°" if MenuUI.is_english() else "КАМЕРА %d°") % int(roundf(tilt))
+
+
+func _refresh_settings_tilt_row() -> void:
+	var tilt := GameSettings.get_camera_tilt(Global.drone_preset)
+	if _settings_tilt_slider != null and is_instance_valid(_settings_tilt_slider):
+		_settings_tilt_slider.set_value_no_signal(tilt)
+	if _settings_tilt_lbl != null and is_instance_valid(_settings_tilt_lbl):
+		_settings_tilt_lbl.text = "%d°" % int(roundf(tilt))
 
 
 func _apply_tilt_preview(target: String, visibility_changed: bool) -> void:
@@ -2522,26 +2534,28 @@ func _build_controls() -> void:
 	left_v.add_child(tuning_v)
 
 	var dead_row := HBoxContainer.new()
-	var dead_lbl := _label("Мертва зона: %d%%" % int(round(Controls.stick_deadzone * 100.0)),
+	var dead_txt := "Deadzone: %d%%" if MenuUI.is_english() else "Мертва зона: %d%%"
+	var dead_lbl := _label(dead_txt % int(round(Controls.stick_deadzone * 100.0)),
 			11, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
 	dead_lbl.custom_minimum_size.x = _fs(118)
 	dead_row.add_child(dead_lbl)
 	dead_row.add_child(_slider(Controls.stick_deadzone, 0.0, 0.15, 0.01, func(val: float):
 		Controls.stick_deadzone = val
 		Controls.save_bindings()
-		dead_lbl.text = "Мертва зона: %d%%" % int(round(val * 100.0))
+		dead_lbl.text = ("Deadzone: %d%%" if MenuUI.is_english() else "Мертва зона: %d%%") % int(round(val * 100.0))
 	))
 	tuning_v.add_child(dead_row)
 
 	var smooth_row := HBoxContainer.new()
-	var smooth_lbl := _label("Згладжування: %.2f" % Controls.stick_smoothing,
+	var smooth_txt := "Smoothing: %.2f" if MenuUI.is_english() else "Згладжування: %.2f"
+	var smooth_lbl := _label(smooth_txt % Controls.stick_smoothing,
 			11, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
 	smooth_lbl.custom_minimum_size.x = _fs(118)
 	smooth_row.add_child(smooth_lbl)
 	smooth_row.add_child(_slider(Controls.stick_smoothing, 0.0, 0.35, 0.01, func(val: float):
 		Controls.stick_smoothing = val
 		Controls.save_bindings()
-		smooth_lbl.text = "Згладжування: %.2f" % val
+		smooth_lbl.text = ("Smoothing: %.2f" if MenuUI.is_english() else "Згладжування: %.2f") % val
 	))
 	tuning_v.add_child(smooth_row)
 
@@ -3334,7 +3348,7 @@ func _build_play() -> void:
 	if bool(trec.get("completed", false)):
 		rec_suffix = ("  //  Course: %.1fs %d* [%s]" if is_en else "  //  Траса: %.1f с %d* [%s]") % [
 			float(trec.get("best_time", 0.0)), int(trec.get("stars", 1)), str(trec.get("rank", trec.get("best_rank", "B")))]
-	_play_daily_lbl = _label(("ВИКЛИК: %s (+%d)%s%s" % [dc_title, int(dc.get("bonus_score", 500)), dc_done, rec_suffix]),
+	_play_daily_lbl = _label((("CHALLENGE: %s (+%d)%s%s" if is_en else "ВИКЛИК: %s (+%d)%s%s") % [dc_title, int(dc.get("bonus_score", 500)), dc_done, rec_suffix]),
 			12, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
 	_play_daily_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	daily_row.add_child(_play_daily_lbl)
@@ -4709,7 +4723,7 @@ func _fit_hangar_camera() -> void:
 	_apply_tilt_preview("hangar", false)
 
 
-## Mass (g) and TWR including the selected weapon pod; Uman & Sokil VTOL craft carry none.
+## Mass (g) and TWR including the selected weapon pod; Uman & aircraft-type craft carry none.
 func _weapon_loadout(preset_idx: int, base_mass_g: int, base_twr: float) -> Dictionary:
 	if not DroneCatalog.weapon_allowed(preset_idx):
 		return {"mass": base_mass_g, "twr": base_twr}
@@ -4939,6 +4953,7 @@ func _on_hangar_choose_pressed() -> void:
 	_update_hangar_list_styles()
 	_sync_weapon_selector_ui()
 	_update_play_caption()
+	_refresh_settings_tilt_row()
 
 
 ## Manual drag-to-scroll for the hangar list.  iOS sends touch drags directly
@@ -5505,6 +5520,7 @@ func _build_settings_tab_hud() -> void:
 		["sticks", "Позиція стіків" if not compact else "Стіки"],
 		["rpm", "Оберти моторів" if not compact else "Оберти"],
 		["osd", "Увесь OSD (H)" if not compact else "Увесь OSD"],
+		["fpv_props", "Пропелери у FPV" if compact else "Відображення пропелерів у FPV"],
 		["fpv_rig", "FPV-обвіс: вусики + бомба (J)" if not compact else "FPV-обвіс"],
 	]
 
@@ -5526,6 +5542,44 @@ func _build_settings_tab_hud() -> void:
 		_hud_toggles[key] = sw
 		row.add_child(sw)
 		grid.add_child(row)
+
+	# FPV camera tilt slider right below the FPV visibility toggles.
+	var tilt_row := HBoxContainer.new()
+	tilt_row.add_theme_constant_override("separation", _gap(10))
+	var tilt_cap := _label(
+		("Camera Tilt:" if is_en else "Кут камери (Tilt):"),
+		16 if compact else 17, VoltThemeScript.TEXT)
+	tilt_cap.custom_minimum_size.x = _fs(124 if compact else 220)
+	tilt_row.add_child(tilt_cap)
+	var cur_tilt := GameSettings.get_camera_tilt(Global.drone_preset)
+	_settings_tilt_lbl = _label("%d°" % int(roundf(cur_tilt)),
+		17, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	_settings_tilt_lbl.custom_minimum_size.x = _fs(48)
+	_settings_tilt_slider = _slider(cur_tilt,
+		GameSettings.MIN_CAMERA_TILT, GameSettings.MAX_CAMERA_TILT, 1.0,
+		func(val: float):
+			var clamped := GameSettings.set_camera_tilt(Global.drone_preset, val, true)
+			if _settings_tilt_lbl != null:
+				_settings_tilt_lbl.text = "%d°" % int(roundf(clamped))
+			_refresh_tilt_row("hero")
+			_refresh_tilt_row("hangar")
+	)
+	tilt_row.add_child(_settings_tilt_slider)
+	tilt_row.add_child(_settings_tilt_lbl)
+	var tilt_rst := _button("↺", 38, false, "ghost")
+	tilt_rst.custom_minimum_size = Vector2(_ui_sz(40), _ui_sz(38))
+	tilt_rst.tooltip_text = "Reset camera tilt" if is_en else "Скинути кут камери"
+	tilt_rst.pressed.connect(func():
+		var def_t := GameSettings.reset_camera_tilt(Global.drone_preset)
+		if _settings_tilt_slider != null:
+			_settings_tilt_slider.set_value_no_signal(def_t)
+		if _settings_tilt_lbl != null:
+			_settings_tilt_lbl.text = "%d°" % int(roundf(def_t))
+		_refresh_tilt_row("hero")
+		_refresh_tilt_row("hangar")
+	)
+	tilt_row.add_child(tilt_rst)
+	sv.add_child(tilt_row)
 
 	sv.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
@@ -6116,16 +6170,16 @@ func _open_legal_modal() -> void:
 		credits_txt = FileAccess.get_file_as_string("res://CREDITS.md").strip_edges()
 	if credits_txt.is_empty():
 		credits_txt = (
-			"© 2026 Nebesnyi Horizont. All Rights Reserved.\n"
+			"© 2026 Sky Horizon. All Rights Reserved.\n"
 			+ "• Godot Engine — MIT License (https://godotengine.org/license)\n"
 			+ "• ambientCG PBR Textures (Concrete034, Bricks075A, Metal032, RoofingTiles006) — CC0 1.0 Universal\n"
 			+ "• Poly Haven Sky (kloofendal_sky) — CC0 1.0 Universal\n"
 			+ "• Stylized Explosion FX Vol.2 (Binbun3D) — CC0 1.0 Universal\n"
-			+ "• Procedural 44.1 kHz SFX & Game Code — Nebesnyi Horizont"
+			+ "• Procedural 44.1 kHz SFX & Game Code — Sky Horizon"
 		)
 
 	var legal_txt := (
-		"ПОЛІТИКА КОНФІДЕНЦІЙНОСТІ («НЕБЕСНИЙ ГОРИЗОНТ»)\n"
+		"ПОЛІТИКА КОНФІДЕНЦІЙНОСТІ («SKY HORIZON»)\n"
 		+ "• Симулятор не збирає, не зберігає на серверах і не передає третім особам жодних персональних даних, аналітики, ідентифікаторів пристрою чи геолокації.\n"
 		+ "• Прогрес кампаній, калібрування пульта, налаштування графіки та звуку зберігаються виключно локально на вашому пристрої.\n"
 		+ "• Доступ до «Локальної мережі» (iOS) використовується лише коли ви самі відкриваєте режим ELRS Wi-Fi для прийому пакетів керування з вашого пульта (CRSF по UDP порту 11000, без виходу в інтернет).\n"
@@ -6133,7 +6187,7 @@ func _open_legal_modal() -> void:
 		+ "ЛІЦЕНЗІЇ ТА АВТОРИ АСЕТІВ:\n"
 		+ credits_txt
 	) if not is_en else (
-		"PRIVACY POLICY (NEBESNYI HORIZONT)\n"
+		"PRIVACY POLICY (SKY HORIZON)\n"
 		+ "• This simulator collects, stores on servers, and shares zero personal data, analytics, device identifiers, location, camera, or microphone data.\n"
 		+ "• All campaign progress, controller calibrations, rates, and audio/graphics settings stay strictly on your device.\n"
 		+ "• iOS Local Network permission is only requested when you activate ELRS Wi-Fi radio input to receive local CRSF packets on UDP port 11000 from your RC transmitter.\n"
@@ -6209,7 +6263,7 @@ func _open_elrs_guide_modal() -> void:
 		+ "   • Відкрийте Налаштування iOS → Wi-Fi та оберіть мережу «ExpressLRS TX».\n"
 		+ "   • Стандартний пароль мережі: expresslrs\n\n"
 		+ "3. ДОЗВІЛ «ЛОКАЛЬНА МЕРЕЖА» В iOS:\n"
-		+ "   • При першому запуску дозвольте грі пошук пристроїв у локальній мережі (Налаштування → Небесний горизонт → Локальна мережа: УВІМК).\n\n"
+		+ "   • При першому запуску дозвольте грі пошук пристроїв у локальній мережі (Налаштування → Sky Horizon → Локальна мережа: УВІМК).\n\n"
 		+ "4. АВТОМАТИЧНИЙ ПРИЙОМ КАНАЛІВ (CRSF / UDP 11000):\n"
 		+ "   • Відкрийте розділ «ПУЛЬТ ТА ELRS» у грі. При русі стіків індикатори ГАЗ / РИСКАННЯ / ТАНГАЖ / КРЕН та 3D-модель пульта реагуватимуть у реальному часі.\n"
 		+ "   • Натисніть «КАЛІБРУВАТИ СТІКИ» для точного центрування осей.\n\n"
@@ -6227,7 +6281,7 @@ func _open_elrs_guide_modal() -> void:
 		+ "   • Open iOS Settings → Wi-Fi and join the “ExpressLRS TX” network.\n"
 		+ "   • Default Wi-Fi password: expresslrs\n\n"
 		+ "3. iOS LOCAL NETWORK PERMISSION:\n"
-		+ "   • Allow Local Network access when prompted (or enable it in iOS Settings → NebesnyiHorizont → Local Network).\n\n"
+		+ "   • Allow Local Network access when prompted (or enable it in iOS Settings → Sky Horizon → Local Network).\n\n"
 		+ "4. AUTOMATIC CHANNEL STREAMING (CRSF / UDP 11000):\n"
 		+ "   • Open “RADIO & ELRS” in the game. Moving your physical sticks will immediately animate the 3D transmitter and live channel bars.\n"
 		+ "   • Tap “CALIBRATE STICKS” to center and scale all axes.\n\n"
@@ -6332,6 +6386,8 @@ func _reset_screen_refs() -> void:
 	_hud_global_scale_lbl = null
 	_hud_global_opacity_slider = null
 	_hud_global_opacity_lbl = null
+	_settings_tilt_slider = null
+	_settings_tilt_lbl = null
 	_auto_target = ""
 	_calib_step = 0
 	_screens.clear()
@@ -6408,7 +6464,7 @@ func _rebuild_screens() -> void:
 		var logo_lbl := _top_brand.find_child("TopBrandLogo", true, false) as Label
 		var sub_lbl := _top_brand.find_child("TopBrandSub", true, false) as Label
 		if logo_lbl != null:
-			logo_lbl.text = "HEAVENLY HORIZON" if MenuUI.is_english() else "НЕБЕСНИЙ ГОРИЗОНТ"
+			logo_lbl.text = "SKY HORIZON"
 		if sub_lbl != null:
 			sub_lbl.text = "TACTICAL FPV SIMULATOR" if MenuUI.is_english() \
 					else "ТАКТИЧНИЙ FPV-СИМУЛЯТОР"

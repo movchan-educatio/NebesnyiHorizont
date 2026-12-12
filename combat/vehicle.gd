@@ -62,7 +62,7 @@ const MODEL_BOX := {
 }
 const ENGINE_DB := {
 	Kind.TANK: -2.0, Kind.BMP: -3.5, Kind.APC: -4.0, Kind.TRUCK: -5.0,
-	Kind.SAM: -3.0, Kind.HELI: 2.5, Kind.SHAHED: 0.5,
+	Kind.SAM: -3.0, Kind.HELI: -1.5, Kind.SHAHED: -2.0,
 }
 ## Extra model variants that reuse the behaviour of a base Kind (APC / TRUCK /
 ## SAM) but swap in a dedicated GLB.  They carry their own wheels and tracks, so
@@ -1424,7 +1424,7 @@ func _update_engine_audio(delta: float) -> void:
 	_engine_player.pitch_scale = lerpf(_engine_player.pitch_scale, target_pitch,
 			clampf(delta * 3.0, 0.0, 1.0))
 	var base_db := float(ENGINE_DB.get(kind, 2.0))
-	_engine_player.volume_db = base_db + speed_ratio * 4.0
+	_engine_player.volume_db = clampf(base_db + speed_ratio * 3.0, -40.0, 0.0)
 
 	if _track_player != null and is_instance_valid(_track_player):
 		if not _track_player.playing:

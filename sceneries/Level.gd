@@ -80,6 +80,8 @@ func _ready() -> void:
 	if touch != null:
 		touch.call("begin", get_instance_id())
 	_init_level_rain_lens()
+	if GameSettings != null and not GameSettings.hud_config_updated.is_connected(_on_level_hud_config_updated):
+		GameSettings.hud_config_updated.connect(_on_level_hud_config_updated)
 	if not has_method("_dismiss_global_loading_overlay"):
 		call_deferred("_finish_standalone_level_load")
 
@@ -121,6 +123,8 @@ func _sync_level_rain_lens() -> void:
 
 
 func _exit_tree() -> void:
+	if GameSettings != null and GameSettings.hud_config_updated.is_connected(_on_level_hud_config_updated):
+		GameSettings.hud_config_updated.disconnect(_on_level_hud_config_updated)
 	if GameSettings != null and GameSettings.hud_config_updated.is_connected(_sync_level_rain_lens):
 		GameSettings.hud_config_updated.disconnect(_sync_level_rain_lens)
 	if Global != null and Global.game_mode_changed.is_connected(_on_game_mode_changed):
@@ -196,13 +200,22 @@ func _input(event: InputEvent) -> void:
 			pause_menu.emit_signal("resumed")
 
 
+func _on_level_hud_config_updated() -> void:
+	if has_method("_refresh_model_visibility"):
+		return
+	var is_fpv := camera != null and camera.name == "FPVCamera"
+	_configure_drone_visuals_for_camera(is_fpv)
+
+
 func _adjust_camera_tilt(delta_deg: float) -> void:
 	var fpv := camera as Camera3D
 	if fpv == null or fpv.name != "FPVCamera":
 		return
 	var current_tilt: float = fpv.rotation_degrees.x
-	var new_tilt: float = clampf(current_tilt + delta_deg, 0.0, 50.0)
+	var new_tilt: float = clampf(current_tilt + delta_deg,
+			GameSettings.MIN_CAMERA_TILT, GameSettings.MAX_CAMERA_TILT)
 	fpv.rotation_degrees.x = new_tilt
+	fpv.set_meta("base_rot", Vector3(new_tilt, 0.0, 0.0))
 	_on_camera_tilt_changed(new_tilt)
 
 
@@ -255,9 +268,10 @@ func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var fpv := drone.get_node_or_null("FPVCamera") as Camera3D
 	if fpv != null:
-		fpv.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.012, 0.035)
+		fpv.cull_mask = 1
+		fpv.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.010, 0.035)
 		fpv.far = minf(fpv.far, 2500.0)
-		fpv.fov = 110.0
+		fpv.fov = clampf(float(p.get("fpv_fov", 110.0)), 80.0, 120.0)
 		var cam_pos = p.get("fpv_cam_pos", null)
 		if cam_pos is Vector3:
 			fpv.position = cam_pos
@@ -266,7 +280,8 @@ func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
 		var cam_pitch = GameSettings.get_camera_tilt(Global.drone_preset) if GameSettings != null \
 				else p.get("fpv_cam_pitch", null)
 		if cam_pitch != null:
-			fpv.rotation_degrees = Vector3(clampf(float(cam_pitch), 0.0, 45.0), 0.0, 0.0)
+			fpv.rotation_degrees = Vector3(clampf(float(cam_pitch),
+					GameSettings.MIN_CAMERA_TILT, GameSettings.MAX_CAMERA_TILT), 0.0, 0.0)
 			fpv.set_meta("base_rot", fpv.rotation_degrees)
 	var model_root := drone.get_node_or_null("DroneModel") as Node3D
 	if model_root != null:

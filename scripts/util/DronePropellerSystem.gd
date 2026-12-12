@@ -161,16 +161,24 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 			pivots.append(target_node)
 			
 		var spin_rot := Vector3.ZERO
+		var eff_prop_d := prop_d
+		if target_node != null:
+			var mp := _node_pos_in_model_parent(target_node, model)
+			if absf(mp.x) > 0.04:
+				var max_safe_d := absf(mp.x) * 2.0 * 0.78
+				var base_vis_d := prop_d * 0.0254 * 0.72
+				if base_vis_d > max_safe_d:
+					eff_prop_d = max_safe_d / (0.0254 * 0.72)
 		if prop_node != null:
 			spin_rot = _flat_rotation(prop_node)
 			if keep_native:
 				# Рідні гвинти вже в метрах/Y-up — лише легка нормалізація розміру.
-				_normalise_prop_size(prop_node, prop_d)
+				_normalise_prop_size(prop_node, eff_prop_d)
 				_apply_prop_tint(prop_node, preset_index)
 			elif _parts_available():
-				_replace_prop(prop_node, preset_index, prop_d, blades, spin_rot)
+				_replace_prop(prop_node, preset_index, eff_prop_d, blades, spin_rot)
 			else:
-				_normalise_prop_size(prop_node, prop_d)
+				_normalise_prop_size(prop_node, eff_prop_d)
 				_apply_prop_tint(prop_node, preset_index)
 		if motor_node != null:
 			if keep_native:
@@ -180,7 +188,7 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 			else:
 				_apply_motor_tint(motor_node, prop_node, preset_index)
 		if target_node != null and prop_node != null:
-			_attach_fpv_blur_disk(target_node, prop_d, tint_from_p(p, preset_index), prop_node.position.y)
+			_attach_fpv_blur_disk(target_node, eff_prop_d, tint_from_p(p, preset_index), prop_node.position.y)
 
 	# Fallback for authored GLBs that export individual blades instead of
 	# motor_FL / propeller_FL empties (the enemy-drone pack uses
@@ -190,6 +198,7 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 		_setup_blade_pivots(model, pivots)
 		for pv in pivots:
 			_attach_fpv_blur_disk(pv, prop_d, tint_from_p(p, preset_index), 0.0)
+	_align_resting_front_props(model, pivots, preset_index)
 	model.set_meta("prop_pivots", pivots)
 	model.set_meta("preset_index", preset_index)
 	_assign_motor_slots(model, pivots)
@@ -689,6 +698,22 @@ static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_o
 	pivot.add_child(disk)
 
 
+static func _is_blade_mesh(mi: MeshInstance3D, pivot: Node3D) -> bool:
+	var nm := String(mi.name).to_lower()
+	if nm == "fpvpropblurdisk" or nm == "newmotorbell" or nm.contains("motor"):
+		return false
+	if nm.contains("prop") or nm.contains("blade") or nm.contains("tip") \
+			or nm.contains("stripe") or nm.contains("fairing"):
+		return true
+	var cur: Node = mi.get_parent()
+	while cur != null and cur != pivot:
+		var pn := String(cur.name).to_lower()
+		if pn.contains("prop"):
+			return true
+		cur = cur.get_parent()
+	return String(pivot.name).to_lower().begins_with("propeller_")
+
+
 static func _set_pivot_blades_visible(pivot: Node3D, show_blades: bool) -> void:
 	var stack: Array[Node] = [pivot]
 	while not stack.is_empty():
@@ -696,12 +721,9 @@ static func _set_pivot_blades_visible(pivot: Node3D, show_blades: bool) -> void:
 		for ch in cur.get_children():
 			stack.append(ch)
 		if cur is MeshInstance3D and cur != pivot:
-			var nm := String(cur.name).to_lower()
-			if nm == "fpvpropblurdisk":
-				continue
-			if nm.contains("prop") or nm.contains("blade") or nm.contains("tip") \
-					or nm.contains("stripe") or nm.contains("fairing"):
-				(cur as MeshInstance3D).visible = show_blades
+			var mi := cur as MeshInstance3D
+			if _is_blade_mesh(mi, pivot):
+				mi.visible = show_blades
 
 
 static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> void:
@@ -738,6 +760,23 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> vo
 		if disk.visible and disk.material_override is StandardMaterial3D:
 			var sm := disk.material_override as StandardMaterial3D
 			sm.albedo_color.a = blur_a
+
+
+static func _align_resting_front_props(model: Node3D, pivots: Array[Node3D], preset_index: int) -> void:
+	if model == null:
+		return
+	var p := DroneCatalog.preset(preset_index)
+	if bool(p.get("heavy_bomber", false)) or bool(p.get("fixed_wing", false)) or bool(p.get("is_vtol", false)):
+		return
+	for pv in pivots:
+		if pv == null or not is_instance_valid(pv) or pv.has_meta("resting_aligned"):
+			continue
+		var mp := _node_pos_in_model_parent(pv, model)
+		if mp.z < -0.005 and absf(mp.x) > 0.03:
+			pv.set_meta("resting_aligned", true)
+			var axis: Vector3 = pv.get_meta("spin_axis", Vector3.UP)
+			var rest_rad := deg_to_rad(28.0 if mp.x < 0.0 else -28.0)
+			pv.rotate_object_local(axis, rest_rad)
 
 
 static func _node_pos_in_model_parent(node: Node3D, model: Node3D) -> Vector3:
@@ -794,11 +833,7 @@ static func _set_blades_deformed(pivot: Node3D, chipped: bool) -> void:
 			stack.append(ch)
 		if cur is MeshInstance3D and cur != pivot:
 			var mi := cur as MeshInstance3D
-			var nm := String(mi.name).to_lower()
-			if nm == "fpvpropblurdisk":
-				continue
-			if nm.contains("prop") or nm.contains("blade") or nm.contains("tip") \
-					or nm.contains("stripe") or nm.contains("fairing"):
+			if _is_blade_mesh(mi, pivot):
 				if not mi.has_meta("_orig_blade_scale"):
 					mi.set_meta("_orig_blade_scale", mi.scale)
 					mi.set_meta("_orig_blade_rot", mi.rotation_degrees)

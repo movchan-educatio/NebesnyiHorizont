@@ -13,6 +13,7 @@ const HUD_TOGGLES := [
 	["sticks", "Позиція стіків"],
 	["rpm", "Оберти моторів"],
 	["osd", "Увесь OSD (H)"],
+	["fpv_props", "Відображення пропелерів у FPV"],
 	["fpv_rig", "FPV-обвіс: вусики + бомба (J)"],
 ]
 
@@ -42,6 +43,8 @@ var _volume_slider: HSlider
 var _volume_label: Label
 var _fps_slider: HSlider
 var _fps_label: Label
+var _tilt_slider: HSlider
+var _tilt_label: Label
 var _sim_toggles: Dictionary = {}
 var _profile_btns: Dictionary = {}
 
@@ -225,11 +228,14 @@ func _build() -> void:
 		var key: String = entry[0]
 		var toggle := CheckButton.new()
 		toggle.text = entry[1]
-		toggle.button_pressed = bool(GameSettings.hud_config[key])
+		toggle.button_pressed = bool(GameSettings.hud_config.get(key, true))
 		toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		toggle.toggled.connect(_on_hud_toggled.bind(key))
 		grid.add_child(toggle)
 	box.add_child(grid)
+
+	var tilt_row := _build_camera_tilt_row(false)
+	box.add_child(tilt_row)
 
 	box.add_child(MenuUI.spacer(4))
 	var bottom := HBoxContainer.new()
@@ -392,9 +398,10 @@ func _build_mobile() -> void:
 		var key: String = entry[0]
 		var toggle := CheckButton.new()
 		toggle.text = entry[1]
-		toggle.button_pressed = bool(GameSettings.hud_config[key])
+		toggle.button_pressed = bool(GameSettings.hud_config.get(key, true))
 		toggle.toggled.connect(_on_hud_toggled.bind(key))
 		hud_box.add_child(toggle)
+	hud_box.add_child(_build_camera_tilt_row(true))
 	# Room for the soft fade, so the last HUD row can scroll fully into view.
 	content.add_child(MenuUI.spacer(48))
 
@@ -510,9 +517,47 @@ func _refresh_sim_controls() -> void:
 			btn.add_theme_color_override("font_hover_color", MenuUI.BUTTON_TEXT)
 
 
+func _build_camera_tilt_row(is_mobile: bool) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.add_child(MenuUI.body("Кут камери (Tilt)", 18 if is_mobile else 17))
+	_tilt_slider = HSlider.new()
+	_tilt_slider.min_value = GameSettings.MIN_CAMERA_TILT
+	_tilt_slider.max_value = GameSettings.MAX_CAMERA_TILT
+	_tilt_slider.step = 1.0
+	_tilt_slider.custom_minimum_size = Vector2(150 if is_mobile else 240, 34 if is_mobile else 28)
+	_tilt_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cur_tilt := GameSettings.get_camera_tilt(Global.drone_preset)
+	_tilt_slider.set_value_no_signal(cur_tilt)
+	_tilt_slider.value_changed.connect(_on_tilt_changed)
+	row.add_child(_tilt_slider)
+	_tilt_label = MenuUI.body("%d°" % int(roundf(cur_tilt)), 17 if is_mobile else 18, MenuUI.MUTED)
+	_tilt_label.custom_minimum_size = Vector2(48, 0)
+	_tilt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(_tilt_label)
+	var reset_btn := MenuUI.button("↺", 34 if is_mobile else 30)
+	reset_btn.custom_minimum_size = Vector2(40, 34 if is_mobile else 30)
+	reset_btn.tooltip_text = "Скинути кут камери"
+	reset_btn.pressed.connect(func() -> void:
+		var def_t := GameSettings.reset_camera_tilt(Global.drone_preset)
+		if _tilt_slider != null:
+			_tilt_slider.set_value_no_signal(def_t)
+		if _tilt_label != null:
+			_tilt_label.text = "%d°" % int(roundf(def_t))
+	)
+	row.add_child(reset_btn)
+	return row
+
+
+func _on_tilt_changed(value: float) -> void:
+	var clamped := GameSettings.set_camera_tilt(Global.drone_preset, value, true)
+	if _tilt_label != null:
+		_tilt_label.text = "%d°" % int(roundf(clamped))
+
+
 func _on_reset_hud() -> void:
 	GameSettings.hud_config["fps"] = 20
-	for key in ["crosshair", "speed", "altitude", "heading", "osd", "fpv_rig"]:
+	for key in ["crosshair", "speed", "altitude", "heading", "osd", "fpv_rig", "fpv_props"]:
 		GameSettings.hud_config[key] = true
 	for key in ["ladder", "sticks", "rpm"]:
 		GameSettings.hud_config[key] = false
