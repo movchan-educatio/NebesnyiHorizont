@@ -115,6 +115,9 @@ var _debug_print_timer: float = 0.0
 var _motor_audio: AudioStreamPlayer3D = null
 var _motor_audio_pitch: float = 0.70
 var _motor_audio_vol: float = -45.0
+## Motor haptics are throttled to 20 Hz: the texture pulses at 4-12 Hz anyway,
+## and polling the Android vibrator every physics tick wastes battery.
+var _haptics_update_accum: float = 0.0
 var _prev_armed_sfx := false
 var _flight_mode_sfx_ready := false
 ## Aerodynamic wash bed. Deliberately owned by Drone (never a Motor) so the
@@ -448,7 +451,11 @@ func _physics_process(delta: float) -> void:
 				avg_rpm += absf(float(m.rpm))
 				max_rpm = maxf(max_rpm, float(m.MAX_RPM))
 		avg_rpm /= float(motors.size())
-	Haptics.update_motor_feedback(motors_armed, throttle_input, avg_rpm, max_rpm, delta)
+	_haptics_update_accum += delta
+	if _haptics_update_accum >= 0.05:
+		Haptics.update_motor_feedback(motors_armed, throttle_input, avg_rpm, max_rpm,
+				_haptics_update_accum)
+		_haptics_update_accum = 0.0
 
 
 func _setup_motor_audio() -> void:
@@ -2031,6 +2038,13 @@ func _exit_tree() -> void:
 	if _propwash_audio != null and is_instance_valid(_propwash_audio):
 		_propwash_audio.stop()
 		_propwash_audio.stream = null
+	if _motor_audio != null and is_instance_valid(_motor_audio):
+		_motor_audio.stop()
+		_motor_audio.stream = null
+	var tc_node := get_node_or_null("/root/TouchControls")
+	if tc_node != null and tc_node.has_signal("mode_changed") \
+			and tc_node.is_connected("mode_changed", _on_touch_mode_changed):
+		tc_node.disconnect("mode_changed", _on_touch_mode_changed)
 	if QuadSettings != null and QuadSettings.settings_updated.is_connected(_on_quad_settings_updated):
 		QuadSettings.settings_updated.disconnect(_on_quad_settings_updated)
 	if GameSettings != null and GameSettings.hud_config_updated.is_connected(_on_hud_config_updated):

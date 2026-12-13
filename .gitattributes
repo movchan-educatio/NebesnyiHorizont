@@ -17,3 +17,6 @@ export_templates/** filter=lfs diff=lfs merge=lfs -text
 *.mp4 filter=lfs diff=lfs merge=lfs -text
 *.zip filter=lfs diff=lfs merge=lfs -text
 *.tpz filter=lfs diff=lfs merge=lfs -text
+# Small text shader: keep it as a plain tracked file so a checkout without
+# Git LFS (CI/App Store build machines) still receives real GLSL, not a pointer.
+Assets/water.gdshader !filter !diff !merge text

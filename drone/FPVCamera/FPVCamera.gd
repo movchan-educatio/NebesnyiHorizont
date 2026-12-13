@@ -32,7 +32,45 @@ func _ready() -> void:
 	# 32-bit reversed-Z depth allows 0.015-0.025 m near plane (>= 0.01 for Metal) so close props/warheads stay unclipped.
 	near = clampf(clip_near, 0.015, 0.025)
 	far = minf(clip_far, 2500.0)
-	set_process(false)
+	_collect_fisheye_nodes()
+	if not Graphics.fisheye_mode_changed.is_connected(_on_fisheye_mode_changed):
+		Graphics.fisheye_mode_changed.connect(_on_fisheye_mode_changed)
+	if not Graphics.fisheye_resolution_changed.is_connected(_on_fisheye_resolution_changed):
+		Graphics.fisheye_resolution_changed.connect(_on_fisheye_resolution_changed)
+	if not Graphics.fisheye_msaa_changed.is_connected(_on_fisheye_msaa_changed):
+		Graphics.fisheye_msaa_changed.connect(_on_fisheye_msaa_changed)
+	_sync_fisheye_process()
+
+
+## The five UFDS viewports are optional: BigLevel defines a bare FPV camera, so
+## the arrays stay empty and every fisheye path below must stay a no-op.
+func _collect_fisheye_nodes() -> void:
+	viewports.clear()
+	cameras.clear()
+	render_quad = get_node_or_null("RenderQuad") as MeshInstance3D
+	for i in range(num_cameras):
+		var vp := get_node_or_null("Viewport%d" % i) as SubViewport
+		var cam := get_node_or_null("Viewport%d/Camera%d" % [i, i]) as Camera3D
+		if vp == null or cam == null:
+			break
+		viewports.append(vp)
+		cameras.append(cam)
+
+
+func _fisheye_ready() -> bool:
+	return cameras.size() >= num_cameras and viewports.size() >= num_cameras
+
+
+func _sync_fisheye_process() -> void:
+	var mode := int(Graphics.graphics_settings.get("fisheye_mode", 0))
+	set_process(mode != Graphics.FisheyeMode.OFF and _fisheye_ready())
+
+
+func _on_fisheye_mode_changed() -> void:
+	_sync_fisheye_process()
+	if render_quad != null and is_instance_valid(render_quad):
+		render_quad.visible = int(Graphics.graphics_settings.get("fisheye_mode", 0)) \
+				!= Graphics.FisheyeMode.OFF and _fisheye_ready()
 
 
 func add_trauma(amount: float) -> void:
@@ -112,15 +150,17 @@ func step_shake(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
-	var fisheye_mode: int = Graphics.graphics_settings["fisheye_mode"]
-	if fisheye_mode != Graphics.FisheyeMode.OFF:
-		for camera in cameras:
-			camera.global_transform = global_transform
-		if fisheye_mode == Graphics.FisheyeMode.FULL:
-			cameras[1].rotate_object_local(Vector3.UP, PI/2)
-			cameras[2].rotate_object_local(Vector3.UP, -PI/2)
-			cameras[3].rotate_object_local(Vector3.RIGHT, -PI/2)
-			cameras[4].rotate_object_local(Vector3.RIGHT, PI/2)
+	var fisheye_mode: int = int(Graphics.graphics_settings.get("fisheye_mode", 0))
+	if fisheye_mode == Graphics.FisheyeMode.OFF or not _fisheye_ready():
+		set_process(false)
+		return
+	for camera in cameras:
+		(camera as Camera3D).global_transform = global_transform
+	if fisheye_mode == Graphics.FisheyeMode.FULL:
+		(cameras[1] as Camera3D).rotate_object_local(Vector3.UP, PI/2)
+		(cameras[2] as Camera3D).rotate_object_local(Vector3.UP, -PI/2)
+		(cameras[3] as Camera3D).rotate_object_local(Vector3.RIGHT, -PI/2)
+		(cameras[4] as Camera3D).rotate_object_local(Vector3.RIGHT, PI/2)
 
 
 func _set_fov_h(angle: float) -> void:
@@ -131,12 +171,17 @@ func _set_fov_h(angle: float) -> void:
 
 func show_fisheye(show: bool) -> void:
 	if render_quad != null and is_instance_valid(render_quad):
-		render_quad.visible = show
+		render_quad.visible = show and _fisheye_ready()
+	if show:
+		_sync_fisheye_process()
 
 
 func _on_fisheye_resolution_changed() -> void:
 	for viewport in viewports:
-		viewport.size = Vector2i(Graphics.fisheye_resolution, Graphics.fisheye_resolution)
+		if viewport == null or not is_instance_valid(viewport):
+			continue
+		(viewport as SubViewport).size = Vector2i(
+				Graphics.fisheye_resolution, Graphics.fisheye_resolution)
 
 
 func _on_fisheye_msaa_changed() -> void:
@@ -144,11 +189,17 @@ func _on_fisheye_msaa_changed() -> void:
 		if viewport == null or not is_instance_valid(viewport):
 			continue
 		if Graphics.graphics_settings["fisheye_msaa"] == Graphics.FisheyeMSAA.SAME_AS_GAME:
-			viewport.msaa_3d = Graphics.graphics_settings["msaa"]
+			(viewport as SubViewport).msaa_3d = Graphics.graphics_settings["msaa"]
 		else:
-			viewport.msaa_3d = Graphics.graphics_settings["fisheye_msaa"]
+			(viewport as SubViewport).msaa_3d = Graphics.graphics_settings["fisheye_msaa"]
 
 
 func _exit_tree() -> void:
+	if Graphics.fisheye_mode_changed.is_connected(_on_fisheye_mode_changed):
+		Graphics.fisheye_mode_changed.disconnect(_on_fisheye_mode_changed)
+	if Graphics.fisheye_resolution_changed.is_connected(_on_fisheye_resolution_changed):
+		Graphics.fisheye_resolution_changed.disconnect(_on_fisheye_resolution_changed)
+	if Graphics.fisheye_msaa_changed.is_connected(_on_fisheye_msaa_changed):
+		Graphics.fisheye_msaa_changed.disconnect(_on_fisheye_msaa_changed)
 	viewports.clear()
 	cameras.clear()

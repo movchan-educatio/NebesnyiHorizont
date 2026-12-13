@@ -1,15 +1,15 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx, cull_back;
 
-// Cheap terrain variant for the low-end presets (РќРР—Р¬РљРђ / 120 FPS / РџР›РђР’РќРћ).
+// Cheap terrain variant for the low-end presets (LOW / 120 FPS / SMOOTH).
 //
 // The full terrain_pbr.gdshader samples 14 textures per pixel (two UV sets for
 // four layers, plus two detail maps) and evaluates two fBm noise fields.
 // Fragment cost dominated the frame time on Intel UHD.  This variant keeps the
 // four-layer blend that gives each map its colour identity but:
-//   * samples every albedo once (4 textures instead of 8),
-//   * drops the detail-normal and micro-detail samples entirely,
-//   * replaces the fBm with the vertex-colour grain,
+//   * samples every albedo and normal map once (8 textures instead of 14),
+//   * replaces the two fBm fields with two cheap value-noise taps,
+//   * derives the micro grain from the existing macro noise and vertex colour,
 //   * uses a constant per-layer roughness.
 //
 // On the ground it reads as the same battlefield from FPV altitude; the loss is
@@ -46,6 +46,7 @@ uniform float rock_roughness : hint_range(0.0, 1.0) = 0.86;
 uniform float mud_roughness : hint_range(0.0, 1.0) = 0.78;
 uniform float macro_contrast : hint_range(0.0, 1.0) = 0.28;
 uniform float cloud_shadow_strength : hint_range(0.0, 0.5) = 0.16;
+uniform float rain_wetness : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world;
 varying vec3 v_world_normal;
@@ -120,8 +121,10 @@ void fragment() {
 	float proc_macro = clamp(macro_a * 0.60 + macro_b * 0.40, 0.0, 1.0);
 	float view_dist = length(v_world - CAMERA_POSITION_WORLD);
 	float micro_fade = 1.0 - smoothstep(10.0, 46.0, view_dist);
-	// Non-periodic world-space organic value noise (replaces sine grids so no striping appears)
-	float micro_c = value_noise(v_world.xz * 1.45 + vec2(37.1, 19.7));
+	// Derive the micro grain from the two macro taps and the vertex colour: the
+	// old third value_noise() cost four extra hashes for detail that is only
+	// visible within 46 m and is already dominated by the normal map.
+	float micro_c = clamp(proc_macro * 0.55 + grain * 0.45, 0.0, 1.0);
 	float micro_var = clamp(grain * 0.55 + micro_c * 0.45, 0.0, 1.0);
 	float macro_lum = mix(1.0 - macro_contrast, 1.0 + macro_contrast,
 			clamp(macro * 0.45 + proc_macro * 0.45 + grain * 0.10, 0.0, 1.0));
@@ -133,6 +136,9 @@ void fragment() {
 	// Baked cavity/trench/crater/roadside-verge AO + damp lowland wetness
 	float lowland = 1.0 - smoothstep(wet_height - 0.15, wet_height + 0.95, v_world.y);
 	float wet = clamp((mud_w * 0.45 + lowland * (0.65 + cavity * 0.45)) * mud_amount, 0.0, 0.65);
+	// Rain wetness is driven from BigLevel._sync_terrain_and_water_shaders();
+	// the shader used to ignore it, so storms left the terrain bone dry.
+	wet = clamp(max(wet, rain_wetness * 0.62), 0.0, 0.75);
 	albedo *= mix(1.0, 0.72, wet);
 	albedo = mix(albedo, albedo * vec3(0.95, 0.94, 0.93), cavity * 0.30);
 	albedo *= mix(1.0, 0.86, cavity) * (1.0 + ridge * 0.03);
@@ -152,9 +158,10 @@ void fragment() {
 			* edge_lum * edge_hue, map_edge_tint.rgb * edge_lum, 0.14);
 	albedo = mix(albedo, seam_albedo, edge_blend);
 
-	// Soft drifting cloud-shadow patches using non-periodic value noise
+	// Soft drifting cloud-shadow patches using non-periodic value noise.  The
+	// domain warp reuses the macro taps instead of paying for a third noise.
 	vec2 cloud_uv = v_world.xz * 0.0042 + vec2(TIME * 0.006, TIME * 0.0035);
-	float cloud_w = value_noise(cloud_uv + vec2(value_noise(cloud_uv * 0.55 + vec2(4.2, -3.1)) * 0.45));
+	float cloud_w = value_noise(cloud_uv + vec2(macro_a - 0.5, macro_b - 0.5) * 0.45);
 	float cloud_mul = mix(1.0 - cloud_shadow_strength * 0.72, 1.0 + cloud_shadow_strength * 0.16,
 			smoothstep(0.28, 0.78, cloud_w));
 	albedo *= cloud_mul;

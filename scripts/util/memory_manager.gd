@@ -9,6 +9,7 @@ static var _active_map_id: String = ""
 static var _switch_count: int = 0
 
 const ALL_MAP_IDS: Array[String] = [
+	"valley",
 	"airport",
 	"ruins",
 	"oilrig",
@@ -55,6 +56,9 @@ static func on_level_exit(_map_id: String = "") -> void:
 
 static func _purge_map_caches(map_id: String) -> void:
 	match map_id:
+		"valley":
+			# Legacy BigLevel owns the shared sky/environment cache.
+			_call_if_cached("res://sceneries/BigLevel.gd", "clear_shared_sky_cache")
 		"airport":
 			_call_if_cached("res://sceneries/AirportLevel.gd", "clear_static_caches")
 		"ruins":

@@ -152,6 +152,12 @@ static func level_name_ua(lvl: int) -> String:
 	return NAMES[clampi(lvl, 0, NAMES.size() - 1)]
 
 
+## Localized preset name for UI/logs.  NAMES stays the Ukrainian source so QA
+## scripts keep a stable, locale-independent value.
+static func level_name(lvl: int) -> String:
+	return MenuUI.translate_text(level_name_ua(lvl))
+
+
 static func target_fps_cap() -> int:
 	return 45 if is_eco_mode() else 60
 
@@ -674,7 +680,7 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 	# map to the same global atmosphere.
 	if scene_root.has_method("on_quality_applied"):
 		scene_root.call("on_quality_applied")
-	print("[Quality] preset=", NAMES[level()], " eco=", is_eco_mode(), " scale3d=", p["scale_3d"])
+	print("[Quality] preset=", level_name(level()), " eco=", is_eco_mode(), " scale3d=", p["scale_3d"])
 
 
 static func _apply_multimesh_visibility_recursive(root: Node, veg_range: float, grass_range: float) -> void:

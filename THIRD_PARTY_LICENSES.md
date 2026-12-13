@@ -37,3 +37,30 @@ All third-party assets shipped in the iOS / Apple App Store build carry commerci
 | Drone & Propeller Motors, Wind, Propwash (`motor*_loop.wav`, `idle_loop.wav`, `propwash_loop.wav`, `wind_loop.wav`) | Sky Horizon Team (Original) | Project-original multi-harmonic & aero-wash DSP (`combat/sfx.gd` + WAV pack) | MIT / CC0 1.0 | `res://Assets/Audio/SFX/Propellers/looped/`, `res://Assets/Audio/SFX/Drone/` |
 | Vehicle Engines, Rotorcraft, Track Clatter, Explosions, Ballistics & Infantry Cues | Sky Horizon Team (Original) | Project-original 16-bit PCM DSP synthesis & tactical SFX WAVs (`combat/sfx.gd`) | MIT / CC0 1.0 | `res://combat/sfx.gd`, `res://Assets/Audio/SFX/Vehicles/`, `res://Assets/Audio/SFX/Combat/`, `res://Assets/Audio/SFX/Weapons/` |
 | Radio Callouts UA/EN (`radio_01..04*.wav`) & Race / Weather Cues | Sky Horizon Team (Original) | Project-original voice recordings & synth loops | CC0 1.0 / Project Original | `res://Assets/Audio/radio/`, `res://Assets/Audio/SFX/Race/`, `res://Assets/Audio/SFX/Weather/` |
+
+## Weapon Asset Audit (v1.22 iOS Release Pass)
+
+No third-party weapon audio or models were imported in this pass. The two
+candidate GitHub packs were checked and rejected because they are **GPL-3.0**,
+not CC0/MIT:
+
+| Candidate | Author | Source URL | License | Result |
+| :--- | :--- | :--- | :--- | :--- |
+| ValTrainer audio pack | idoraz1 | https://github.com/idoraz1/ValTrainer | GPL-3.0 | Rejected — copyleft, incompatible with the App Store asset policy |
+| VS-ModernArsenal sound pack | jeffreyhockema | https://github.com/jeffreyhockema/VS-ModernArsenal | GPL-3.0 | Rejected — copyleft, incompatible with the App Store asset policy |
+| OpenGameArt "The Free Firearm Sound Library" | N/A | https://opengameart.org/ | CC0 (per page) | Not downloaded — the site returned HTTP 403 to automated requests |
+
+The four shipped one-shots remain the project-original DSP/Blender assets
+already credited above. They were re-normalized in place (peak exactly
+−1.0 dBFS, 44.1 kHz, mono, 16-bit, < 0.1 ms onset, 3 ms de-click fade-out):
+
+| Asset | Local Path | Source | License |
+| :--- | :--- | :--- | :--- |
+| `weapon_mg.wav`, `weapon_shotgun.wav`, `weapon_gl40.wav`, `weapon_reload.wav` | `res://Assets/Audio/SFX/Weapons/` | Sky Horizon Team (Original DSP synthesis) | MIT / CC0 1.0 |
+
+The three weapon pods are project-original Blender 5.2 models
+(`tools/build_drone_weapons.py` family) and keep their existing node sets:
+`shotgun_pod.glb` — `MuzzlePoint`, `Barrel_Assembly`, `Shell_Red_0..3`;
+`mg_pod.glb` — `MuzzlePoint`, `Barrel_Assembly`, `Ammo_Belt`;
+`gl40_pod.glb` — `MuzzlePoint`, `Barrel_Assembly`, `Cylinder_Drum`,
+`Recoil_Buffer`, `Grenade_0..3`. No external model was downloaded.

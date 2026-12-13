@@ -318,6 +318,10 @@ signal level_load_completed
 
 var is_level_ready: bool = false
 var _load_slice_start_us: int = 0
+## Loading stages run from several places (base map loader, per-map subclass,
+## spawn phase, shader prewarm).  Remember the highest value so a later stage can
+## never make the bar jump backwards.
+var _load_progress_pct: float = 0.0
 var _water_crash_timer: float = 0.0
 var _victory_timer: Timer = null
 var _weapon_reticle: Control = null
@@ -523,7 +527,8 @@ func _get_current_map_id() -> String:
 		return "lis_forest_freestyle"
 	if sp.contains("promzona"):
 		return "promzona_plavni"
-	return "promzona_plavni"
+	# Plain BigLevel.tscn is the legacy valley map (MainMenu maps "valley" here).
+	return "valley"
 
 
 func _exit_tree() -> void:
@@ -626,7 +631,7 @@ func _ready() -> void:
 	_map_root = get_node_or_null("MapRoot") as Node3D
 	_triggers = get_node_or_null("Triggers") as Node3D
 	MemoryManagerScript.set_active_map_id(_get_current_map_id())
-	LoadingScreen.set_progress(get_tree(), 52.0,
+	_set_load_progress(52.0,
 			"ЗАВАНТАЖЕННЯ РЕЛЬЄФУ…" if not MenuUI.is_english() else "LOADING TERRAIN…")
 	await _load_map_async()
 	# Let the freshly instantiated map register its collision before probing it.
@@ -743,7 +748,7 @@ func _ready() -> void:
 		add_child(_living_world)
 		_living_world.call("setup", frontline_map, get_node_or_null("Drone") as Node3D,
 				QualityManagerScript.get_active_level(), _ground_y)
-	LoadingScreen.set_progress(get_tree(), 65.0,
+	_set_load_progress(83.0,
 			"РОЗМІЩЕННЯ ТЕХНІКИ ТА ЦІЛЕЙ…" if not MenuUI.is_english() else "SPAWNING UNITS & TARGETS…")
 	# Valley closed scenic railway loop, moving train, and railway station
 	if frontline_map == "":
@@ -1618,9 +1623,16 @@ func _tune_map_environment() -> void:
 
 
 func _sync_terrain_and_water_shaders(sun: DirectionalLight3D = null) -> void:
-	var target_root := _map_root if _map_root != null and is_instance_valid(_map_root) \
-			else get_node_or_null("FrontlineTerrain")
-	if target_root == null:
+	# FrontlineTerrain is added as a child of the level, not under MapRoot, so
+	# scanning MapRoot alone never reached the terrain/water materials and
+	# rain_wetness stayed unset on every frontline map.  Scan both roots.
+	var roots: Array[Node] = []
+	if _map_root != null and is_instance_valid(_map_root):
+		roots.append(_map_root)
+	var ft_root := get_node_or_null("FrontlineTerrain")
+	if ft_root != null and not roots.has(ft_root):
+		roots.append(ft_root)
+	if roots.is_empty():
 		return
 	if sun == null:
 		sun = get_node_or_null("Sun") as DirectionalLight3D
@@ -1629,7 +1641,8 @@ func _sync_terrain_and_water_shaders(sun: DirectionalLight3D = null) -> void:
 	var wetness := 0.95 if _weather == 2 else (0.78 if _weather == 1 else 0.0)
 	var sun_dir := (-sun.basis.z).normalized() if sun != null else Vector3(-0.45, -0.55, -0.68)
 	var sun_col := sun.light_color if sun != null else Color(1.0, 0.88, 0.68)
-	var stack: Array[Node] = [target_root]
+	var stack: Array[Node] = []
+	stack.append_array(roots)
 	var seen_mats := {}
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
@@ -1655,7 +1668,8 @@ func _sync_terrain_and_water_shaders(sun: DirectionalLight3D = null) -> void:
 				continue
 			seen_mats[mid] = true
 			var sp := sh_mat.shader.resource_path
-			if sp.ends_with("terrain_pbr.gdshader"):
+			if sp.ends_with("terrain_pbr.gdshader") \
+					or sp.ends_with("terrain_pbr_lite.gdshader"):
 				sh_mat.set_shader_parameter("rain_wetness", wetness)
 			elif sp.ends_with("water.gdshader"):
 				sh_mat.set_shader_parameter("sun_direction", sun_dir)
@@ -1923,7 +1937,7 @@ func _run_gfx_audit() -> void:
 			false).size() if ft != null else 0
 	var lvl := QualityManagerScript.get_active_level()
 	print("[GFX-AUDIT] map=", frontline_map, " mode=", Global.play_mode,
-			" quality=", QualityManagerScript.NAMES[lvl])
+			" quality=", QualityManagerScript.level_name(lvl))
 	print("[GFX-AUDIT] terrain: multimeshes=", mm_count,
 			" instances=", mm_instances, " meshes=", mesh_count,
 			" pbr_meshes=", pbr_meshes)
@@ -1963,14 +1977,19 @@ func _should_yield_loading() -> bool:
 			or OS.has_environment("DRONE_ASYNC_LOAD")
 
 
-func _update_load_progress(pct: float, stage: String = "") -> void:
+func _set_load_progress(pct: float, stage: String = "") -> void:
 	if not is_inside_tree():
 		return
 	var tree := get_tree()
 	if tree == null or tree.root == null:
 		return
+	_load_progress_pct = maxf(_load_progress_pct, clampf(pct, 0.0, 100.0))
 	if tree.root.get_node_or_null("GlobalLoadingOverlay") != null:
-		LoadingScreen.set_progress(tree, pct, stage)
+		LoadingScreen.set_progress(tree, _load_progress_pct, stage)
+
+
+func _update_load_progress(pct: float, stage: String = "") -> void:
+	_set_load_progress(pct, stage)
 
 
 func _maybe_yield_load(pct: float = -1.0, stage: String = "", budget_ms: float = 12.0) -> void:
@@ -2184,6 +2203,7 @@ func _assign_materials(node: Node, ground_mat: Material, rock: StandardMaterial3
 			# so only the terrain surface and ValleySceneBuilder landmarks remain.
 			mesh.visible = false
 			_disable_collisions_recursive(mesh)
+			_disable_legacy_body_collisions(mesh)
 			mesh.queue_free()
 			return
 	for child in node.get_children():
@@ -2196,6 +2216,25 @@ func _disable_collisions_recursive(node: Node) -> void:
 		(node as CollisionObject3D).collision_mask = 0
 	for child in node.get_children():
 		_disable_collisions_recursive(child)
+
+
+## Imported map_*.glb assets often pair a placeholder mesh with a StaticBody3D
+## that is a sibling or the parent rather than a child.  Hiding the mesh alone
+## left an invisible collision box in the world, so disable those bodies too.
+func _disable_legacy_body_collisions(mesh: Node) -> void:
+	var parent := mesh.get_parent()
+	if parent == null:
+		return
+	var stem := String(mesh.name).to_lower()
+	if parent is CollisionObject3D and String(parent.name).to_lower().contains(stem):
+		_disable_collisions_recursive(parent)
+		return
+	for sibling in parent.get_children():
+		if sibling == mesh or not (sibling is CollisionObject3D):
+			continue
+		var sn := String(sibling.name).to_lower()
+		if sn == stem or sn.begins_with(stem + "_") or sn.begins_with(stem + "-"):
+			_disable_collisions_recursive(sibling)
 
 
 var _perf_ground_cache: Dictionary = {}
@@ -10196,7 +10235,7 @@ func _dismiss_global_loading_overlay() -> void:
 			return
 	if is_instance_valid(overlay) and bool(overlay.get_meta("managed_by_async_loader", false)):
 		return
-	LoadingScreen.set_progress(tree, 100.0,
+	_set_load_progress(100.0,
 			"ГОТОВО ДО ВИЛЬОТУ" if not MenuUI.is_english() else "READY FOR TAKEOFF")
 	await tree.process_frame
 	if not is_inside_tree() or not is_instance_valid(self):
@@ -10217,7 +10256,7 @@ func _prewarm_scene_rendering() -> void:
 	if _session_prewarmed_keys.has(cache_key) and not OS.has_environment("DRONE_PREWARM_TEST"):
 		return
 	var warm_text := "КОМПІЛЯЦІЯ ШЕЙДЕРІВ…" if not MenuUI.is_english() else "WARMING SHADERS…"
-	LoadingScreen.set_progress(tree, 74.0, warm_text)
+	_set_load_progress(86.0, warm_text)
 	var drone := get_node_or_null("Drone") as Drone
 	if drone == null or not is_instance_valid(drone):
 		return
@@ -10253,7 +10292,7 @@ func _prewarm_scene_rendering() -> void:
 		var yaw := TAU * float(i) / 3.0
 		cam.global_position = eye
 		cam.look_at(eye + Vector3(sin(yaw) * 320.0, -58.0, cos(yaw) * 320.0), Vector3.UP)
-		LoadingScreen.set_progress(tree, 76.0 + float(i + 1) * 6.0, warm_text)
+		_set_load_progress(88.0 + float(i + 1) * 3.0, warm_text)
 		var t0 := Time.get_ticks_usec()
 		await tree.process_frame
 		if not is_inside_tree() or not is_instance_valid(self) \
@@ -10268,7 +10307,7 @@ func _prewarm_scene_rendering() -> void:
 		prewarm_rig.queue_free()
 	if warm_explosion != null and is_instance_valid(warm_explosion):
 		warm_explosion.queue_free()
-	LoadingScreen.set_progress(tree, 96.0, warm_text)
+	_set_load_progress(98.0, warm_text)
 	print("[PREWARM] compact_sweep worst_frame_ms=%.1f" % worst_ms)
 	if prev != null and is_instance_valid(prev):
 		prev.current = true
@@ -10368,8 +10407,7 @@ func _prewarm_map_landmarks(cam: Camera3D, tree: SceneTree) -> bool:
 		var p: Vector3 = points[pi]
 		cam.global_position = p + Vector3(46.0, height, 46.0)
 		cam.look_at(p, Vector3.UP)
-		LoadingScreen.set_progress(tree,
-				96.0 + float(pi + 1) / maxf(1.0, float(points.size())), warm_text)
+		_set_load_progress(98.0 + float(pi + 1) / maxf(1.0, float(points.size())), warm_text)
 		for _f in range(2):
 			await tree.process_frame
 			if not is_inside_tree() or not is_instance_valid(self) \

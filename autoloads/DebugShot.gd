@@ -9,6 +9,13 @@ extends Node
 
 
 func _ready() -> void:
+	# App Store builds must never expose QA hooks, environment probes or the
+	# screenshot/benchmark code paths.  They only exist in debug/editor builds.
+	if not OS.is_debug_build():
+		set_process(false)
+		set_physics_process(false)
+		queue_free()
+		return
 	# QA-only: force a drone preset before the level applies its loadout.
 	var preset_test := OS.get_environment("DRONE_PRESET_TEST")
 	if not preset_test.is_empty():

@@ -78,22 +78,22 @@ func _load_map_async() -> void:
 				_map_instance = c
 				break
 	if _map_instance != null and _map_instance.has_method("_build"):
-		await _yield_load_frame(68.0,
+		await _yield_load_frame(84.0,
 				"FOREST SCATTER & COLLISIONS…" if en else "ЛІСОВИЙ МАСИВ ТА КОЛІЗІЇ…")
 		_map_instance.call("_build")
 	_neutralize_map_extras()
-	await _yield_load_frame(78.0,
+	await _yield_load_frame(88.0,
 			"OUTER FOREST PERIMETER…" if en else "РОЗШИРЕНИЙ ПЕРИМЕТР ЛІСУ…")
 	_build_lis_expanded_ring(false)
 	await get_tree().physics_frame
-	await _yield_load_frame(84.0,
+	await _yield_load_frame(91.0,
 			"FOREST CAMP PROPS…" if en else "ТАБІРНІ ОБ'ЄКТИ ЛІСУ…")
 	_build_lis_cc0_camp_props()
-	await _yield_load_frame(90.0,
+	await _yield_load_frame(95.0,
 			"RIVER MASK & HYDROPHYSICS…" if en else "РІЧКОВА МАСКА Й ГІДРОФІЗИКА…")
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
-	await _yield_load_frame(95.0,
+	await _yield_load_frame(97.0,
 			"FINALIZING FOREST…" if en else "ФІНАЛІЗАЦІЯ ЛІСУ…")
 
 
@@ -614,9 +614,14 @@ func _spawn_training_rings() -> void:
 var _ground_y_cache: Dictionary = {}
 
 
-func _find_ground_y(x: float, z: float) -> float:
+## [param overhead_y] lets the drone guard ignore bridge/trestle decks that sit
+## above the aircraft: the ray keeps going and reports the terrain underneath.
+## Caching is disabled for those probes because the same XZ cell has two valid
+## answers (deck for spawn markers, river bank for the guard).
+func _find_ground_y(x: float, z: float, overhead_y: float = 1.0e20) -> float:
+	var use_cache := overhead_y >= 1.0e20
 	var cell := Vector2i(int(round(x * 0.5)), int(round(z * 0.5)))
-	if _ground_y_cache.has(cell):
+	if use_cache and _ground_y_cache.has(cell):
 		return float(_ground_y_cache[cell])
 	var space := get_world_3d().direct_space_state
 	if space == null:
@@ -645,7 +650,8 @@ func _find_ground_y(x: float, z: float) -> float:
 	for _i in range(16):
 		var hit := space.intersect_ray(query)
 		if hit.is_empty():
-			_ground_y_cache[cell] = DEFAULT_SPAWN.y
+			if use_cache:
+				_ground_y_cache[cell] = DEFAULT_SPAWN.y
 			return DEFAULT_SPAWN.y
 		var collider: Object = hit.get("collider")
 		var is_map_hit := ground_root == null
@@ -654,7 +660,18 @@ func _find_ground_y(x: float, z: float) -> float:
 			is_map_hit = col_node == ground_root or ground_root.is_ancestor_of(col_node)
 		if is_map_hit:
 			var y_hit := (hit["position"] as Vector3).y
-			_ground_y_cache[cell] = y_hit
+			if y_hit > overhead_y and _is_overhead_structure(collider):
+				# Bridge deck / trestle above the drone: keep the ray going so
+				# the aircraft is not teleported up onto the roadway.
+				if collider is CollisionObject3D:
+					var deck_rid := (collider as CollisionObject3D).get_rid()
+					if not exclude.has(deck_rid):
+						exclude.append(deck_rid)
+						query.exclude = exclude
+						continue
+				break
+			if use_cache:
+				_ground_y_cache[cell] = y_hit
 			return y_hit
 		if collider is CollisionObject3D:
 			var hit_rid := (collider as CollisionObject3D).get_rid()
@@ -664,6 +681,16 @@ func _find_ground_y(x: float, z: float) -> float:
 				continue
 		break
 	return DEFAULT_SPAWN.y
+
+
+func _is_overhead_structure(collider: Object) -> bool:
+	var node := collider as Node
+	while node != null:
+		var nm := String(node.name).to_lower()
+		if nm.contains("bridge") or nm.contains("trestle") or nm.contains("overpass"):
+			return true
+		node = node.get_parent()
+	return false
 
 
 func _is_ground_spot_clear(x: float, z: float) -> bool:
@@ -735,7 +762,7 @@ func _guard_drone_above_terrain() -> void:
 	if now - _guard_probe_ms >= 500 or _guard_probe_xz.distance_squared_to(xz) > 9.0:
 		_guard_probe_ms = now
 		_guard_probe_xz = xz
-		_guard_probe_y = _find_ground_y(p.x, p.z)
+		_guard_probe_y = _find_ground_y(p.x, p.z, p.y + 1.0)
 	var gy := _guard_probe_y
 	if p.y < gy - 1.2:
 		drone.global_position = Vector3(p.x, gy + 1.2, p.z)
