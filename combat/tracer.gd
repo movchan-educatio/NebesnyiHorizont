@@ -5,6 +5,7 @@ extends Node3D
 
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
+const COMBAT_COLLISION_MASK := 0xFFFFFFFF
 
 var velocity := Vector3.ZERO
 var damage := 8.5
@@ -161,6 +162,66 @@ static func _get_shared_visuals(color: Color, width: float, friendly: bool = fal
 	return entry
 
 
+static func _collect_shooter_exclude_rids(root: Node) -> Array[RID]:
+	var rids: Array[RID] = []
+	if root == null or not is_instance_valid(root):
+		return rids
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is CollisionObject3D:
+			rids.append((cur as CollisionObject3D).get_rid())
+		for ch in cur.get_children():
+			stack.append(ch)
+	return rids
+
+
+static func _is_combat_area(area: Area3D) -> bool:
+	if area == null or not is_instance_valid(area):
+		return false
+	for grp in ["combat_target", "enemy_infantry", "enemy_kamikaze", "air_target"]:
+		if area.is_in_group(grp):
+			return true
+	if area.has_method("take_damage"):
+		return true
+	var p := area.get_parent()
+	if p != null and is_instance_valid(p):
+		for grp in ["combat_target", "enemy_infantry", "enemy_kamikaze", "air_target"]:
+			if p.is_in_group(grp):
+				return true
+		if p.has_method("take_damage"):
+			return true
+	return false
+
+
+static func _resolve_damageable_target(obj: Object) -> Object:
+	if obj == null or not is_instance_valid(obj):
+		return null
+	if obj.has_method("take_damage"):
+		return obj
+	if obj is Area3D:
+		var p := (obj as Area3D).get_parent()
+		if p != null and is_instance_valid(p) and p.has_method("take_damage"):
+			return p
+	return null
+
+
+static func _is_target_dead(obj: Object) -> bool:
+	if obj == null or not is_instance_valid(obj):
+		return true
+	if obj is Node and (obj as Node).is_queued_for_deletion():
+		return true
+	if bool(obj.get("is_destroyed")):
+		return true
+	var ph: Variant = obj.get("phase")
+	if ph != null and (int(ph) == 5 or int(ph) == 6):
+		return true
+	var hp: Variant = obj.get("health")
+	if hp != null and float(hp) <= 0.0:
+		return true
+	return false
+
+
 func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 		from_shooter: CollisionObject3D, inherit_vel: Vector3 = Vector3.ZERO) -> void:
 	global_position = origin
@@ -168,10 +229,11 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 	velocity = direction.normalized() * speed + inherit_vel
 	damage = hit_damage
 	shooter = from_shooter
-	_ray_query.collision_mask = 1
-	_ray_query.collide_with_areas = false
+	_ray_query.collision_mask = COMBAT_COLLISION_MASK
+	_ray_query.collide_with_bodies = true
+	_ray_query.collide_with_areas = true
 	if shooter != null and is_instance_valid(shooter):
-		_ray_query.exclude = [shooter.get_rid()]
+		_ray_query.exclude = _collect_shooter_exclude_rids(shooter)
 	else:
 		_ray_query.exclude = []
 	var flat := direction.normalized()
@@ -256,13 +318,26 @@ func _physics_process(delta: float) -> void:
 		return
 	_ray_query.from = from
 	_ray_query.to = to
-	var hit := w3d.direct_space_state.intersect_ray(_ray_query)
-	if player_friendly and not hit.is_empty() and hit.get("collider") is Drone:
-		var skip: Array[RID] = []
-		skip.assign(_ray_query.exclude)
-		skip.append((hit.get("collider") as Drone).get_rid())
-		_ray_query.exclude = skip
-		hit = w3d.direct_space_state.intersect_ray(_ray_query)
+	var hit: Dictionary = {}
+	for _attempt in range(4):
+		var cand := w3d.direct_space_state.intersect_ray(_ray_query)
+		if cand.is_empty():
+			break
+		var cand_col = cand.get("collider")
+		if player_friendly and cand_col is Drone:
+			var skip: Array[RID] = []
+			skip.assign(_ray_query.exclude)
+			skip.append((cand_col as Drone).get_rid())
+			_ray_query.exclude = skip
+			continue
+		if cand_col is Area3D and not _is_combat_area(cand_col as Area3D):
+			var skip_a: Array[RID] = []
+			skip_a.assign(_ray_query.exclude)
+			skip_a.append((cand_col as Area3D).get_rid())
+			_ray_query.exclude = skip_a
+			continue
+		hit = cand
+		break
 	if player_friendly:
 		var air_hit := _find_air_target_segment_hit(from, to)
 		if not air_hit.is_empty():
@@ -275,21 +350,18 @@ func _physics_process(delta: float) -> void:
 		var tree := get_tree()
 		var scene := tree.current_scene if tree != null else null
 		if player_friendly:
-			if collider != shooter and collider != null and is_instance_valid(collider) \
-					and collider.has_method("take_damage"):
-				var hp_before: Variant = collider.get("health") if "health" in collider else null
-				var was_dead: bool = bool(collider.get("is_destroyed")) if "is_destroyed" in collider else false
-				collider.take_damage(damage, point)
-				var killed := false
-				if not is_instance_valid(collider) or collider.is_queued_for_deletion():
-					killed = true
-				elif not was_dead and "is_destroyed" in collider and bool(collider.get("is_destroyed")):
-					killed = true
-				elif hp_before != null and "health" in collider and float(collider.get("health")) <= 0.0 and float(hp_before) > 0.0:
-					killed = true
-				if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
-					CombatSfxScript.play_hitmarker(scene, killed)
-					if scene.has_method("notify_weapon_hit"):
+			var target := _resolve_damageable_target(collider)
+			if target != null and target != shooter:
+				var was_dead := _is_target_dead(target)
+				target.call("take_damage", damage, point)
+				if not was_dead:
+					var killed := _is_target_dead(target)
+					var sfx_parent: Node = scene if (scene != null and is_instance_valid(scene) and scene.is_inside_tree()) else get_parent()
+					if sfx_parent != null and is_instance_valid(sfx_parent) and sfx_parent.is_inside_tree():
+						CombatSfxScript.play_hitmarker(sfx_parent, killed, 0.5 if killed else -0.5)
+						if sfx_parent.has_method("notify_weapon_hit"):
+							sfx_parent.call("notify_weapon_hit", killed)
+					elif scene != null and is_instance_valid(scene) and scene.has_method("notify_weapon_hit"):
 						scene.call("notify_weapon_hit", killed)
 			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 				ExplosionScript.spark_burst(scene, point)

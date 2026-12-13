@@ -8,7 +8,26 @@ extends RefCounted
 ## the CCIP pipper lands where the bomb actually goes.
 
 const G := 9.81
+const COMBAT_COLLISION_MASK := 0xFFFFFFFF
 const FRONTLINE_TERRAIN := preload("res://scripts/util/frontline_terrain.gd")
+
+
+static func _is_combat_area(area: Area3D) -> bool:
+	if area == null or not is_instance_valid(area):
+		return false
+	for grp in ["combat_target", "enemy_infantry", "enemy_kamikaze", "air_target"]:
+		if area.is_in_group(grp):
+			return true
+	if area.has_method("take_damage"):
+		return true
+	var p := area.get_parent()
+	if p != null and is_instance_valid(p):
+		for grp in ["combat_target", "enemy_infantry", "enemy_kamikaze", "air_target"]:
+			if p.is_in_group(grp):
+				return true
+		if p.has_method("take_damage"):
+			return true
+	return false
 
 ## Canonical release state shared by the CCIP sight and every physical dropper.
 ## The store leaves the hardpoint slightly below and ahead of the airframe
@@ -235,9 +254,12 @@ static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 		if world != null:
 			space = world.direct_space_state
 	var query: PhysicsRayQueryParameters3D = null
+	var base_exclude: Array[RID] = exclude_rids.duplicate()
 	if space != null:
-		query = PhysicsRayQueryParameters3D.create(origin, origin, 1, exclude_rids)
+		query = PhysicsRayQueryParameters3D.create(origin, origin, COMBAT_COLLISION_MASK, base_exclude)
 		query.hit_from_inside = false
+		query.collide_with_bodies = true
+		query.collide_with_areas = true
 	for i in range(700):
 		var prev_pos := pos
 		var rel := velocity - wind
@@ -249,7 +271,19 @@ static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 		if query != null:
 			query.from = prev_pos
 			query.to = pos
-			var hit: Dictionary = space.intersect_ray(query)
+			query.exclude = base_exclude
+			var hit: Dictionary = {}
+			for _attempt in range(4):
+				var cand: Dictionary = space.intersect_ray(query)
+				if cand.is_empty():
+					break
+				var col = cand.get("collider")
+				if col is Area3D and not _is_combat_area(col as Area3D):
+					base_exclude.append((col as Area3D).get_rid())
+					query.exclude = base_exclude
+					continue
+				hit = cand
+				break
 			if not hit.is_empty():
 				var hit_pos: Vector3 = hit.get("position", pos)
 				var seg_len := prev_pos.distance_to(pos)

@@ -3,7 +3,7 @@ class_name FPVCamera
 
 
 @export var fov_h := 150.0: set = _set_fov_h
-@export var clip_near := 0.012 # (float, 0.01, 1)
+@export var clip_near := 0.015 # (float, 0.01, 1)
 @export var clip_far := 2500.0 # (float, 10, 10000)
 
 var viewports := []
@@ -25,8 +25,8 @@ var mat: ShaderMaterial = null
 
 
 func _ready() -> void:
-	# 32-bit reversed-Z depth allows 0.012 m near plane so close props/warheads stay unclipped.
-	near = clampf(clip_near, 0.01, 0.05)
+	# 32-bit reversed-Z depth allows 0.015-0.025 m near plane (>= 0.01 for Metal) so close props/warheads stay unclipped.
+	near = clampf(clip_near, 0.015, 0.025)
 	far = minf(clip_far, 2500.0)
 	set_process(false)
 
@@ -118,10 +118,12 @@ func _on_fisheye_resolution_changed() -> void:
 
 func _on_fisheye_msaa_changed() -> void:
 	for viewport in viewports:
+		if viewport == null or not is_instance_valid(viewport):
+			continue
 		if Graphics.graphics_settings["fisheye_msaa"] == Graphics.FisheyeMSAA.SAME_AS_GAME:
-			viewport.msaa = Graphics.graphics_settings["msaa"]
+			viewport.msaa_3d = Graphics.graphics_settings["msaa"]
 		else:
-			viewport.msaa = Graphics.graphics_settings["fisheye_msaa"]
+			viewport.msaa_3d = Graphics.graphics_settings["fisheye_msaa"]
 
 
 func _exit_tree() -> void:

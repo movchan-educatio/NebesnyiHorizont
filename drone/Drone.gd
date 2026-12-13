@@ -356,7 +356,7 @@ func _process(delta: float) -> void:
 		DroneCatalog.animate_propellers(_drone_model, delta, _rpms)
 		var fpv_c := get_node_or_null("FPVCamera") as Camera3D
 		var is_fpv_view := fpv_c != null and fpv_c.current and not bool(fpv_c.get_meta("bomb_view_active", false))
-		DroneCatalog.DronePropellerSystem.update_fpv_prop_blur(_drone_model, _rpms, is_fpv_view)
+		_update_fpv_prop_blur_safe(_drone_model, _rpms, fpv_c, is_fpv_view)
 	
 	if b_debug and debug_geom != null and is_instance_valid(debug_geom):
 		for motor in motors:
@@ -1694,9 +1694,13 @@ func _on_quad_settings_updated() -> void:
 	var fpv := get_node_or_null("FPVCamera") as Camera3D
 	if fpv != null:
 		var p := DroneCatalog.preset(Global.drone_preset)
+		fpv.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.015, 0.025)
 		var cam_pos = p.get("fpv_cam_pos", null)
 		if cam_pos is Vector3:
-			fpv.position = cam_pos
+			var adj_pos: Vector3 = cam_pos
+			if bool(p.get("fpv_quad_ufds", false)):
+				adj_pos.y += 0.012
+			fpv.position = adj_pos
 		# Remember the authored offset: the FPV anti-clip code may pull the
 		# camera back from a wall but must never treat that as its home position.
 		fpv.set_meta("desired_local_pos", fpv.position)
@@ -1916,6 +1920,54 @@ func _notify_prop_damage(motor_idx: int, new_state: int, world_pos: Vector3) -> 
 	if _drone_model != null and is_instance_valid(_drone_model):
 		DroneCatalog.DronePropellerSystem.set_motor_prop_state(_drone_model, motor_idx, new_state)
 	propeller_damaged.emit(motor_idx, new_state, world_pos)
+
+
+func _update_fpv_prop_blur_safe(model: Node3D, rpms: Array, fpv_c: Camera3D, is_fpv_view: bool) -> void:
+	DroneCatalog.DronePropellerSystem.update_fpv_prop_blur(model, rpms, is_fpv_view)
+	if model == null or not is_instance_valid(model):
+		return
+	var pivots = model.get_meta("prop_pivots", null)
+	if not (pivots is Array):
+		return
+	var cam_ok := is_fpv_view and fpv_c != null and is_instance_valid(fpv_c) and fpv_c.is_inside_tree()
+	var cam_fwd := (-fpv_c.global_transform.basis.z).normalized() if cam_ok else Vector3.FORWARD
+	var near_lim := (fpv_c.near + 0.006) if cam_ok else 0.021
+	var half_w := (fpv_c.near * tan(deg_to_rad(clampf(fpv_c.fov, 60.0, 140.0) * 0.5)) * 2.2) if cam_ok else 0.05
+	for pv_raw in pivots:
+		var pv := pv_raw as Node3D
+		if pv == null or not is_instance_valid(pv):
+			continue
+		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
+		if disk == null or not is_instance_valid(disk):
+			continue
+		if not cam_ok:
+			disk.scale = Vector3.ONE
+			continue
+		if not disk.visible or not (disk.mesh is PlaneMesh):
+			continue
+		var local := fpv_c.to_local(disk.global_position)
+		var depth := -local.z
+		if depth <= fpv_c.near + 0.004:
+			disk.visible = false
+			disk.scale = Vector3.ONE
+			continue
+		var r := (disk.mesh as PlaneMesh).size.x * 0.5 * maxf(pv.global_transform.basis.x.length(), 0.01)
+		var disk_up := disk.global_transform.basis.y.normalized()
+		var extent_z := r * sqrt(maxf(0.0, 1.0 - pow(disk_up.dot(cam_fwd), 2.0)))
+		if depth - extent_z < near_lim:
+			var z_safe := (depth - near_lim) / maxf(extent_z, 0.001)
+			var x_safe := (absf(local.x) - half_w - 0.004) / maxf(r, 0.001)
+			var best_safe := maxf(z_safe, x_safe)
+			var s := clampf(best_safe, 0.65, 1.0)
+			disk.scale = Vector3(s, 1.0, s)
+			if best_safe < 0.65 and disk.material_override is StandardMaterial3D:
+				var sm := disk.material_override as StandardMaterial3D
+				var fade := clampf((best_safe - 0.35) / 0.30, 0.0, 1.0)
+				sm.albedo_color.a *= fade
+				if sm.albedo_color.a <= 0.02:
+					disk.visible = false
+		else:
+			disk.scale = Vector3.ONE
 
 
 func _exit_tree() -> void:
