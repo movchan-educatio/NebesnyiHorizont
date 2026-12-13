@@ -15,10 +15,10 @@ const SHORE_BUFFER_INF := 4.5
 const SHORE_BUFFER_VEH := 6.5
 const MAX_SLOPE_COS_INF := 0.78
 const MAX_SLOPE_COS_VEH := 0.87
-const ARENA_SAFE := 286.0
+const ARENA_SAFE := 840.0
 
-const GRID_STEP := 10.0
-const GRID_HALF := 290.0
+const GRID_STEP := 20.0
+const GRID_HALF := 860.0
 
 var _grid_n: int = 0
 var _heights: PackedFloat32Array = PackedFloat32Array()
@@ -61,7 +61,7 @@ static func _mask_cache_path() -> String:
 	var stamp := "%d_%d" % [m1, m2]
 	if m1 == 0 and m2 == 0:
 		stamp = str(ProjectSettings.get_setting("application/config/version", "0")).validate_filename()
-	return "%s/lis_water_mask_v1_%s.bin" % [CACHE_DIR, stamp]
+	return "%s/lis_water_mask_v2_%s.bin" % [CACHE_DIR, stamp]
 
 
 static func river_center_x(gz: float) -> float:
@@ -172,9 +172,9 @@ func build(level: Node3D, map_instance: Node3D) -> void:
 			h_max = maxf(h_max, ry)
 
 	ready_ok = true
-	# Precompute verified obstacle-free dry fallback spots on both banks.
-	for gz in range(-260, 261, 20):
-		for gx in range(-260, 261, 20):
+	# Precompute verified obstacle-free dry fallback spots on both banks across the 3x forest.
+	for gz in range(-780, 781, 60):
+		for gx in range(-780, 781, 60):
 			var fx := float(gx)
 			var fz := float(gz)
 			if is_spot_valid(fx, fz, true):

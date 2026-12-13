@@ -1492,6 +1492,19 @@ func _update_selection_ui() -> void:
 		# Make the destination map explicit: the mission buttons and the map
 		# picker are separate, and the old menu gave no clue which scene loads.
 		_launch_btn.text += "  ·  " + str(_selected_map).to_upper()
+	var mc_spec := MissionCatalog.get_spec(_selected_mode, _selected_mission, _selected_special, _selected_map, is_en, Global.difficulty)
+	if _map_obj_lbl != null and not mc_spec.is_empty():
+		var stages_arr: Array = mc_spec.get("stages", [])
+		var stage_str := " → ".join(PackedStringArray(stages_arr))
+		_map_obj_lbl.text = "%s\n%s\n%s: %s | %s: %s" % [
+			str(mc_spec.get("map_brief", "")),
+			stage_str,
+			"WIN" if is_en else "ПЕРЕМОГА", str(mc_spec.get("win_condition", "")),
+			"FAIL" if is_en else "ПОРАЗКА", str(mc_spec.get("fail_condition", "")),
+		]
+	if _map_stats_lbl != null and not mc_spec.is_empty():
+		_map_stats_lbl.text += ("  •  +%d CR · +%d XP" if is_en else "  •  +%d МОН. · +%d XP") % [
+			int(mc_spec.get("reward_coins", 0)), int(mc_spec.get("reward_xp", 0))]
 	if _daily_lbl != null:
 		var dc := Global.get_daily_challenge()
 		var dc_title := str(dc.get("title_en" if is_en else "title_ua", dc.get("title_uk", "")))

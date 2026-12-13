@@ -70,7 +70,7 @@ func apply_hud_customization() -> void:
 	var safe := MenuUI.mobile_notch_insets(vp)
 	var top_right := get_node_or_null("Root/TopRight") as Control
 	if top_right != null:
-		var def_rect := Rect2(vp.x - 250.0 - safe.z, 34.0 + safe.y, 232.0, 116.0)
+		var def_rect := Rect2(vp.x - 250.0 - safe.z, 136.0 + safe.y, 232.0, 108.0)
 		HudLayoutManagerScript.apply_to_control(top_right, "fpv_combat_stats", def_rect, vp, safe, Vector2(1.0, 0.0))
 	if message != null and (_message_tween == null or not _message_tween.is_valid()):
 		if message.modulate.a > 0.01:

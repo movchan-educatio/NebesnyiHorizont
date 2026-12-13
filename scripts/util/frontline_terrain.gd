@@ -46,19 +46,19 @@ const INNER_CELLS := 32          # 1.5 m inner cell (exact 1:2 subdivision)
 
 
 static func _outer_size(map_name: String) -> float:
-	return 768.0 if map_name == "promzona_plavni" else OUTER_SIZE
+	return 2304.0 if map_name == "promzona_plavni" else OUTER_SIZE
 
 
 static func _outer_half(map_name: String) -> float:
-	return 384.0 if map_name == "promzona_plavni" else OUTER_HALF
+	return 1152.0 if map_name == "promzona_plavni" else OUTER_HALF
 
 
 static func _inner_size(map_name: String) -> float:
-	return 192.0 if map_name == "promzona_plavni" else INNER_SIZE
+	return 384.0 if map_name == "promzona_plavni" else INNER_SIZE
 
 
 static func _safe_structure_bound(map_name: String) -> float:
-	return 335.0 if map_name == "promzona_plavni" else SAFE_STRUCTURE_BOUND
+	return 980.0 if map_name == "promzona_plavni" else SAFE_STRUCTURE_BOUND
 
 
 ## Authored hero interiors.  Every frontline map sits cleanly within ±162 m.
@@ -143,10 +143,26 @@ static var _reserved_zones: Array[Dictionary] = []
 ## Vehicle AI reads plain numbers here — no per-frame raycasts, so this stays
 ## affordable even with many air targets on low-spec iOS.
 static var _structure_exclusions: Array[Dictionary] = []
+static var _hard_surface_zones: Array[Dictionary] = []
 
 
 static func clear_structure_exclusions() -> void:
 	_structure_exclusions.clear()
+	_hard_surface_zones.clear()
+
+
+static func clear_hard_surface_zones() -> void:
+	_hard_surface_zones.clear()
+
+
+static func register_hard_surface_box(center: Vector2, half: Vector2,
+		yaw: float = 0.0) -> void:
+	_hard_surface_zones.append({
+		"center": center,
+		"half": half,
+		"cos_yaw": cos(-yaw),
+		"sin_yaw": sin(-yaw),
+	})
 
 
 static func register_structure_exclusion(center: Vector2, half: Vector2,
@@ -168,7 +184,7 @@ static var _prop_detail_cache: Dictionary = {}
 static var _qa_no_relief_cached := -1
 
 
-const TERRAIN_CACHE_VERSION := 2
+const TERRAIN_CACHE_VERSION := 3
 const TERRAIN_CACHE_DIR := "user://terrain_cache"
 static var _geo_mem_cache: Dictionary = {}   # cache_file_path -> Dictionary(key -> Dictionary of arrays)
 static var _geo_active_path := ""
@@ -380,7 +396,7 @@ static func try_reserve_structure(terrain_root: Node, map_name: String,
 			return false
 	var key := terrain_root.get_instance_id() if terrain_root != null else 0
 	var list: Array = _structure_registry.get(key, [])
-	var max_structures := 36 if map_name == "promzona_plavni" else MAX_KEY_STRUCTURES
+	var max_structures := 56 if map_name == "promzona_plavni" else MAX_KEY_STRUCTURES
 	if list.size() >= max_structures:
 		return false
 	for prev in list:
@@ -397,8 +413,8 @@ static func try_reserve_structure(terrain_root: Node, map_name: String,
 static func _reserve_near_site(terrain_root: Node, map_name: String,
 		base_xz: Vector2, footprint_radius: float,
 		min_corridor: float = 28.0, allow_on_road: bool = false) -> Vector2:
-	var clamp_bound := 325.0 if map_name == "promzona_plavni" else 152.0
-	var candidate_bound := 325.0 if map_name == "promzona_plavni" else 158.0
+	var clamp_bound := 960.0 if map_name == "promzona_plavni" else 152.0
+	var candidate_bound := 960.0 if map_name == "promzona_plavni" else 158.0
 	var clamped_base := Vector2(
 			clampf(base_xz.x, -clamp_bound, clamp_bound),
 			clampf(base_xz.y, -clamp_bound, clamp_bound))
@@ -1734,22 +1750,21 @@ static func _build_mountain_backdrop(root: Node3D, map_name: String) -> void:
 			col_high = Color(0.42, 0.47, 0.48)
 			col_haze = Color(0.58, 0.65, 0.68)
 
-	# Keep every mountain vertex strictly outside the 960 m square HorizonRing
-	# skirt (990 m on cardinal axes .. 1420 m at 45-degree corners) so rings
-	# never intersect the playable area or outer terrain skirt.
-	const SKIRT_HALF := 960.0
+	# Keep every mountain vertex strictly outside the HorizonRing skirt
+	# so distant rings never intersect the playable area or outer terrain collar.
+	var skirt_half := 2520.0 if map_name == "promzona_plavni" else 960.0
 	var rings := [
-		{"radius": 990.0, "edge_pad": 18.0, "base": -18.0, "h0": h_inner0 * 0.44, "h1": h_inner1 * 0.46,
+		{"radius": skirt_half + 30.0, "edge_pad": 18.0, "base": -18.0, "h0": h_inner0 * 0.44, "h1": h_inner1 * 0.46,
 			"bot": col_low.darkened(0.18).lerp(col_haze, 0.14),
 			"mid": col_low.lerp(col_high, 0.35).lerp(col_haze, 0.22),
 			"top": col_low.lerp(col_high, 0.65).lerp(col_haze, 0.28), "shift": -1.4, "snow": 9999.0,
 			"haze": 0.26},
-		{"radius": 1085.0, "edge_pad": 40.0, "base": -22.0, "h0": h_inner0, "h1": h_inner1,
+		{"radius": skirt_half + 125.0, "edge_pad": 40.0, "base": -22.0, "h0": h_inner0, "h1": h_inner1,
 			"bot": col_low.lerp(col_haze, 0.22),
 			"mid": col_low.lerp(col_high, 0.55).lerp(col_haze, 0.30),
 			"top": col_high.lerp(col_haze, 0.38), "shift": 0.0, "snow": 9999.0,
 			"haze": 0.40},
-		{"radius": 1215.0, "edge_pad": 72.0, "base": -28.0, "h0": h_outer0, "h1": h_outer1,
+		{"radius": skirt_half + 255.0, "edge_pad": 72.0, "base": -28.0, "h0": h_outer0, "h1": h_outer1,
 			"bot": col_low.lerp(col_haze, 0.36),
 			"mid": col_high.lerp(col_haze, 0.44),
 			"top": col_high.lerp(col_haze, 0.58), "shift": 1.7, "snow": 9999.0,
@@ -1772,8 +1787,8 @@ static func _build_mountain_backdrop(root: Node3D, map_name: String) -> void:
 			var a := TAU * float(i % segments) / float(segments)
 			var ca := cos(a)
 			var sa := sin(a)
-			var edge_r := SKIRT_HALF / maxf(absf(ca), absf(sa))
-			var rad := clampf(maxf(min_rad, edge_r + edge_pad), 980.0, 1440.0)
+			var edge_r := skirt_half / maxf(absf(ca), absf(sa))
+			var rad := clampf(maxf(min_rad, edge_r + edge_pad), skirt_half + 20.0, skirt_half * 1.50)
 			var x := ca * rad
 			var z := sa * rad
 			var ridge := 0.34 * absf(sin(a * 2.5 + ph[0] + float(ring["shift"])))
@@ -1781,7 +1796,7 @@ static func _build_mountain_backdrop(root: Node3D, map_name: String) -> void:
 			ridge += 0.22 * absf(sin(a * 12.0 + ph[2]))
 			ridge += 0.16 * absf(sin(a * 21.0 + ph[0] * 1.7 + 0.9))
 			var h: float = float(ring["h0"]) + float(ring["h1"]) * pow(ridge, 1.45)
-			h = maxf(10.0, h * (rad / 1000.0))
+			h = maxf(10.0, h * (rad / maxf(skirt_half, 1000.0)))
 			for k in range(rows):
 				var t: float = row_t[k]
 				var y: float = float(ring["base"]) + (h - float(ring["base"])) * t
@@ -4161,21 +4176,21 @@ static func _apply_cottage_materials(node: Node, style: int = 0) -> void:
 ## floating in the sky when viewed from the air.
 static func _build_horizon_ring(root: Node3D, map_name: String,
 		ground_mat: ShaderMaterial) -> void:
-	const EXTENT := 960.0
-	const STEP := 24.0
-	const COLLAR_DIVS := 8                # 24 m / 8 = 3.0 m exact TerrainChunk match
+	const COLLAR_DIVS := 8                # exact edge stitch match
 	var mobile := _is_mobile_platform()
 	var map_outer_half := _outer_half(map_name)
 	var map_outer_size := _outer_size(map_name)
-	var hole_grid := map_outer_half + STEP if mobile else map_outer_half - 4.0
-	var cells := int(EXTENT * 2.0 / STEP)
+	var horizon_extent := 2496.0 if map_outer_half > 900.0 else 960.0
+	var horizon_step := 64.0 if map_outer_half > 900.0 else 24.0
+	var hole_grid := map_outer_half + horizon_step if mobile else map_outer_half - 4.0
+	var cells := int(horizon_extent * 2.0 / horizon_step)
 	var stride := cells + 1
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
-	var base := -EXTENT
+	var base := -horizon_extent
 	var wl := water_level(map_name)
 	var haze_col := Color(0.38, 0.42, 0.35)
 	var grass := Color(0.24, 0.30, 0.14)
@@ -4270,25 +4285,25 @@ static func _build_horizon_ring(root: Node3D, map_name: String,
 			var edge_tint := grass.lerp(dry, 0.5)
 			col = col.lerp(edge_tint, edge_blend * 0.35)
 			var dist := Vector2(wx, wz).length()
-			var haze_start := 320.0 if mobile else 260.0
+			var haze_start := (760.0 if mobile else 640.0) if map_outer_half > 900.0 else (320.0 if mobile else 260.0)
 			var haze_strength := 0.28 if mobile else 0.72
-			var world_haze := smoothstep(haze_start, EXTENT * 0.92, dist) * haze_strength
+			var world_haze := smoothstep(haze_start, horizon_extent * 0.92, dist) * haze_strength
 			col = col.lerp(haze_col, world_haze)
 			colors.append(col.srgb_to_linear())
 			return vi
 
 		for j in range(stride):
-			var wz := base + float(j) * STEP
+			var wz := base + float(j) * horizon_step
 			for i in range(stride):
-				var wx := base + float(i) * STEP
-				append_horizon_vert.call(wx, wz, STEP)
+				var wx := base + float(i) * horizon_step
+				append_horizon_vert.call(wx, wz, horizon_step)
 
 		for j in range(cells):
 			for i in range(cells):
-				var x0 := base + float(i) * STEP
-				var z0 := base + float(j) * STEP
-				if x0 >= -hole_grid and x0 + STEP <= hole_grid \
-						and z0 >= -hole_grid and z0 + STEP <= hole_grid:
+				var x0 := base + float(i) * horizon_step
+				var z0 := base + float(j) * horizon_step
+				if x0 >= -hole_grid and x0 + horizon_step <= hole_grid \
+						and z0 >= -hole_grid and z0 + horizon_step <= hole_grid:
 					continue
 				var a := j * stride + i
 				var b := a + 1
@@ -4296,9 +4311,9 @@ static func _build_horizon_ring(root: Node3D, map_name: String,
 				var d := c + 1
 				indices.append_array([a, b, c, b, d, c])
 
-		# Four 24x24 outer corners just outside the playable terrain edge.
-		var c_low := int(round((-map_outer_half - base) / STEP)) - 1
-		var c_high := int(round((map_outer_half - base) / STEP))
+		# Four outer corners just outside the playable terrain edge.
+		var c_low := int(round((-map_outer_half - base) / horizon_step)) - 1
+		var c_high := int(round((map_outer_half - base) / horizon_step))
 		var corner_specs: Array = [[c_low, c_low], [c_high, c_low],
 				[c_low, c_high], [c_high, c_high]] if mobile else []
 		for corner in corner_specs:
@@ -4310,11 +4325,11 @@ static func _build_horizon_ring(root: Node3D, map_name: String,
 			var d := c + 1
 			indices.append_array([a, b, c, b, d, c])
 
-		# Watertight 3 m -> 24 m stitched collar along all four terrain sides.
-		var side_cells := int(round(map_outer_size / STEP))
-		var g_start := int(round((-map_outer_half - base) / STEP))
-		var g_end := int(round((map_outer_half - base) / STEP))
-		var c_step := STEP / float(COLLAR_DIVS)                     # 3.0 m
+		# Watertight stitched collar along all four terrain sides.
+		var side_cells := int(round(map_outer_size / horizon_step))
+		var g_start := int(round((-map_outer_half - base) / horizon_step))
+		var g_end := int(round((map_outer_half - base) / horizon_step))
+		var c_step := horizon_step / float(COLLAR_DIVS)
 		var in_count := side_cells * COLLAR_DIVS + 1
 		var collar_sides: Array = [0, 1, 2, 3] if mobile else []
 		for side in collar_sides:
@@ -4581,16 +4596,24 @@ static func _road_points(map_name: String) -> Array:
 			]
 		"promzona_plavni":
 			return [
-				PackedVector2Array([Vector2(-110, 310), Vector2(-110, 240),
-						Vector2(-110, 140), Vector2(-110, 40), Vector2(-110, -60),
-						Vector2(-110, -160), Vector2(-110, -260), Vector2(-110, -300)]),
-				PackedVector2Array([Vector2(110, 310), Vector2(110, 240),
-						Vector2(110, 140), Vector2(110, 40), Vector2(110, -60),
-						Vector2(110, -160), Vector2(110, -260), Vector2(110, -300)]),
-				PackedVector2Array([Vector2(-200, -140), Vector2(-80, -140),
-						Vector2(40, -140), Vector2(160, -140), Vector2(220, -140)]),
-				PackedVector2Array([Vector2(-200, -240), Vector2(-80, -240),
-						Vector2(40, -240), Vector2(160, -240), Vector2(200, -240)]),
+				PackedVector2Array([Vector2(-110, 880), Vector2(-110, 560), Vector2(-110, 310),
+						Vector2(-110, 240), Vector2(-110, 140), Vector2(-110, 40), Vector2(-110, -60),
+						Vector2(-110, -160), Vector2(-110, -260), Vector2(-110, -560), Vector2(-110, -880)]),
+				PackedVector2Array([Vector2(110, 880), Vector2(110, 560), Vector2(110, 310),
+						Vector2(110, 240), Vector2(110, 140), Vector2(110, 40), Vector2(110, -60),
+						Vector2(110, -160), Vector2(110, -260), Vector2(110, -560), Vector2(110, -880)]),
+				PackedVector2Array([Vector2(-860, -140), Vector2(-460, -140), Vector2(-200, -140),
+						Vector2(-80, -140), Vector2(40, -140), Vector2(160, -140), Vector2(460, -140), Vector2(860, -140)]),
+				PackedVector2Array([Vector2(-820, -240), Vector2(-420, -240), Vector2(-200, -240),
+						Vector2(-80, -240), Vector2(40, -240), Vector2(160, -240), Vector2(420, -240), Vector2(820, -240)]),
+				PackedVector2Array([Vector2(-820, -560), Vector2(-460, -560), Vector2(-110, -560),
+						Vector2(110, -560), Vector2(460, -560), Vector2(820, -560)]),
+				PackedVector2Array([Vector2(-680, 540), Vector2(-360, 540), Vector2(-110, 540),
+						Vector2(110, 540), Vector2(360, 540), Vector2(680, 540)]),
+				PackedVector2Array([Vector2(-620, -780), Vector2(-620, -560), Vector2(-620, -240),
+						Vector2(-620, -140)]),
+				PackedVector2Array([Vector2(620, -780), Vector2(620, -560), Vector2(620, -240),
+						Vector2(620, -140)]),
 				PackedVector2Array([Vector2(0, 275), Vector2(-110, 240)]),
 				PackedVector2Array([Vector2(0, 275), Vector2(110, 240)]),
 			]
@@ -5055,6 +5078,7 @@ static func _build_promzona_north(root: Node3D, map_name: String) -> void:
 					Vector3(tp.x, ty + 9.3, tp.y), 5.7, 0.35, rust, 0.0, true)
 			tank_ring.set_meta("qa_attached_subpart", true)
 		reserve_area(centre + Vector2(15.0, 0.0), 30.0)
+		register_hard_surface_box(centre + Vector2(15.0, 0.0), Vector2(26.0, 12.0), 0.0)
 	var stack_root := Node3D.new()
 	stack_root.name = "FactoryTower_Smokestack"
 	root.add_child(stack_root)
@@ -5062,6 +5086,7 @@ static func _build_promzona_north(root: Node3D, map_name: String) -> void:
 			Vector3(-150.0, _height(map_name, -150.0, -190.0) + 16.0, -190.0),
 			2.2, 32.0, brick, 0.0, true)
 	reserve_area(Vector2(-150.0, -190.0), 12.0)
+	register_hard_surface_box(Vector2(-150.0, -190.0), Vector2(8.0, 8.0), 0.0)
 	for band in range(3):
 		var band_node := _add_cylinder(stack_root,
 				Vector3(-150.0, _height(map_name, -150.0, -190.0) + 8.0
@@ -5094,6 +5119,81 @@ static func _build_promzona_north(root: Node3D, map_name: String) -> void:
 				Vector3(74.0, 0.35, 0.35), rust, 0.0, true)
 	reserve_area(Vector2(-40.0, -124.0), 22.0)
 	reserve_area(Vector2(-145.0, -70.0), 45.0)
+	register_hard_surface_box(Vector2(-33.0, -124.0), Vector2(16.0, 11.0), 0.0)
+	register_hard_surface_box(Vector2(-145.0, -70.0), Vector2(40.0, 6.0), 0.0)
+	_build_promzona_outer_sectors(root, map_name)
+
+
+static func _build_promzona_outer_sectors(root: Node3D, map_name: String) -> void:
+	var outer_root := Node3D.new()
+	outer_root.name = "PromzonaOuterSectors"
+	root.add_child(outer_root)
+	var specs := [
+		["res://Assets/handcrafted/forge/industrial_17_workshop_truss_roof.glb", Vector2(-560.0, -560.0), 0.15, Vector2(28.0, 20.0), 1.0],
+		["res://Assets/handcrafted/forge/industrial_23_hangar_rib_tunnel.glb", Vector2(560.0, -560.0), -0.25, Vector2(28.0, 20.0), 1.0],
+		["res://Assets/handcrafted/forge/industrial_13_cooling_tower_breached.glb", Vector2(-740.0, -360.0), 0.5, Vector2(22.0, 22.0), 1.0],
+		["res://Assets/handcrafted/forge/industrial_24_blast_furnace_shell.glb", Vector2(740.0, -360.0), -0.4, Vector2(22.0, 22.0), 1.0],
+		["res://Assets/handcrafted/forge/industrial_07_unfinished_workshop_3f.glb", Vector2(0.0, -680.0), 0.0, Vector2(24.0, 20.0), 1.0],
+		["res://Assets/handcrafted/forge/industrial_03_smokestack_breached_flue.glb", Vector2(-380.0, -760.0), 0.3, Vector2(14.0, 14.0), 1.0],
+		["res://Assets/handcrafted/forge/swamp_01_flooded_pumping_station.glb", Vector2(-560.0, 520.0), 0.2, Vector2(20.0, 20.0), 1.0],
+		["res://Assets/handcrafted/forge/swamp_22_marsh_boardwalk_tower.glb", Vector2(560.0, 520.0), -0.3, Vector2(18.0, 18.0), 1.0],
+		["res://Assets/handcrafted/forge/swamp_03_half_sunk_river_barge.glb", Vector2(-280.0, 720.0), 0.6, Vector2(20.0, 10.0), 1.0],
+		["res://Assets/handcrafted/forge/swamp_09_rotting_watchtower_marsh.glb", Vector2(320.0, 720.0), -0.4, Vector2(14.0, 14.0), 1.0],
+	]
+	for sp in specs:
+		var path := String(sp[0])
+		if not ResourceLoader.exists(path):
+			continue
+		var packed := load(path) as PackedScene
+		if packed == null:
+			continue
+		var inst := packed.instantiate() as Node3D
+		if inst == null:
+			continue
+		var pos2: Vector2 = sp[1]
+		var yaw := float(sp[2])
+		var half2: Vector2 = sp[3]
+		var scl := float(sp[4])
+		var gy := _height(map_name, pos2.x, pos2.y)
+		inst.position = Vector3(pos2.x, gy - 0.15, pos2.y)
+		inst.rotation.y = yaw
+		inst.scale = Vector3.ONE * scl
+		outer_root.add_child(inst)
+		for mi_node in inst.find_children("*", "MeshInstance3D", true, false):
+			var mi := mi_node as MeshInstance3D
+			if mi != null:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visibility_range_end = 580.0
+				mi.visibility_range_end_margin = 40.0
+		var col_body := StaticBody3D.new()
+		col_body.collision_layer = 1
+		col_body.collision_mask = 1
+		inst.add_child(col_body)
+		for mi_node in inst.find_children("*", "MeshInstance3D", true, false):
+			var mi := mi_node as MeshInstance3D
+			if mi != null and mi.mesh != null:
+				_add_mesh_collision(col_body, mi)
+		register_hard_surface_box(pos2, half2, yaw)
+		register_structure_exclusion(pos2, half2, gy + 24.0)
+		reserve_area(pos2, maxf(half2.x, half2.y) + 8.0)
+
+	# Outer concrete storage containers in one lightweight MultiMesh (1 draw call).
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = Vector3(6.4, 2.5, 2.6)
+	var cmat := _pbr("steel", Color(0.32, 0.38, 0.34), 0.28)
+	var xfs: Array = []
+	for yard in [Vector2(-560.0, -520.0), Vector2(560.0, -520.0), Vector2(0.0, -640.0)]:
+		var yc: Vector2 = yard
+		register_hard_surface_box(yc, Vector2(24.0, 14.0), 0.0)
+		for k in range(6):
+			var cx := yc.x - 10.0 + float(k % 3) * 8.5
+			var cz := yc.y - 4.0 + float(k / 3) * 4.5
+			var cy := _height(map_name, cx, cz) + 1.25
+			xfs.append(Transform3D(Basis(Vector3.UP, 0.05 * float(k)), Vector3(cx, cy, cz)))
+	var c_mmi := _multimesh(outer_root, "PromzonaOuterContainers", box_mesh, cmat, xfs, false)
+	if c_mmi != null:
+		c_mmi.visibility_range_end = 520.0
+		c_mmi.visibility_range_end_margin = 35.0
 
 
 # ===========================================================================
@@ -5305,6 +5405,8 @@ static func _build_promzona_bridges(root: Node3D, map_name: String) -> void:
 		reserve_area(Vector2(bx, cz), 30.0)
 		register_structure_exclusion(Vector2(bx, cz),
 				Vector2(deck_width * 0.5, deck_len * 0.5), deck_top + 1.6)
+		register_hard_surface_box(Vector2(bx, cz),
+				Vector2(deck_width * 0.5 + 2.5, deck_len * 0.5 + 4.5), 0.0)
 		add_contact_shadow_rect(root, map_name, Vector2(bx, cz),
 				Vector2(deck_width, deck_len), 0.0, 0.7)
 
@@ -6585,6 +6687,10 @@ static func _build_hall_sites(root: Node3D, map_name: String) -> void:
 	# AABB is a deliberate over-approximation for gameplay safety.
 	register_structure_exclusion(center, Vector2(site["half"]),
 			gy + float(site.get("roof_height", 20.0)))
+	register_hard_surface_box(center, Vector2(site["half"]) + Vector2(3.0, 3.0),
+			float(site["yaw"]))
+	var site_spawn := Vector2(site.get("spawn", center + Vector2(0.0, Vector2(site["half"]).y + 20.0)))
+	register_hard_surface_box(site_spawn, Vector2(16.0, 16.0), 0.0)
 	_apply_hall_materials(hall, theme)
 	add_contact_shadow(root, map_name, center, 44.0, "HeroHall_" + map_name)
 
@@ -7662,6 +7768,8 @@ static func _add_hall(root: Node3D, map_name: String, p: Vector2, w: float, h: f
 	var concrete_skirt := _pbr("concrete", Color(0.70, 0.68, 0.65), 0.35)
 	# 6.4m thick concrete foundation skirt below base so hall never floats on uneven ground
 	_add_box(root, base + Vector3(0.0, -3.2, 0.0), Vector3(w + 0.8, 6.4, d + 0.8), concrete_skirt, yaw, true)
+	register_hard_surface_box(p, Vector2(w * 0.5 + 2.5, d * 0.5 + 2.5), yaw)
+	register_structure_exclusion(p, Vector2(w * 0.5 + 1.5, d * 0.5 + 1.5), y + h + 1.5)
 	# Real openings.  The old hall was a solid box with painted-on windows,
 	# which is exactly what made a convincing facade feel like an invisible
 	# wall up close.
@@ -7903,6 +8011,40 @@ static func _tutorial_clear_zone(x: float, z: float) -> bool:
 	if absf(x + 48.0) < 42.0 and z > 20.0 and z < 176.0:
 		return true
 	return absf(x + 48.0) < 22.0 and z >= -70.0 and z <= 20.0
+
+
+## Returns true if (x, z) falls on a road/shoulder, concrete pad, bridge deck,
+## hall/building footprint, reserved structure, or underwater — ensuring grass
+## and reeds appear strictly on bare natural terrain.
+static func is_grass_forbidden(map_name: String, x: float, z: float,
+		road_margin_threshold: float = 0.06) -> bool:
+	if _road_factor(map_name, x, z) > road_margin_threshold:
+		return true
+	if map_name == "promzona_plavni" and _tutorial_clear_zone(x, z):
+		return true
+	if _hall_clear_zone(map_name, x, z) or _farm_clear_zone(map_name, x, z):
+		return true
+	for hs in _hard_surface_zones:
+		var c: Vector2 = hs["center"]
+		var h: Vector2 = hs["half"]
+		var dx := x - c.x
+		var dz := z - c.y
+		var cy := float(hs["cos_yaw"])
+		var sy := float(hs["sin_yaw"])
+		var lx := dx * cy - dz * sy
+		var lz := dx * sy + dz * cy
+		if absf(lx) < h.x + 1.5 and absf(lz) < h.y + 1.5:
+			return true
+	for se in _structure_exclusions:
+		var sc: Vector2 = se["center"]
+		var sh: Vector2 = se["half"]
+		if absf(x - sc.x) < sh.x + 2.0 and absf(z - sc.y) < sh.y + 2.0:
+			return true
+	if _structure_clear_zone(map_name, x, z, 1.5):
+		return true
+	if mesh_surface_height(map_name, x, z) < water_level(map_name) + 0.18:
+		return true
+	return false
 
 
 ## Keep every authored hall interior and apron free of scattered trees and
@@ -8534,8 +8676,8 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 	var rock_target := 220 if high_detail else (150 if detail_lvl > 0 else 100)
 	var flower_target := 420 if high_detail else (260 if detail_lvl > 0 else 160)
 	if map_name == "promzona_plavni":
-		rock_target = int(round(float(rock_target) * 1.9))
-		flower_target = int(round(float(flower_target) * 1.9))
+		rock_target = int(round(float(rock_target) * 1.45))
+		flower_target = int(round(float(flower_target) * 1.45))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(map_name) + 4242
 	var wl := water_level(map_name)
@@ -8548,14 +8690,12 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 	var tries := rock_target * 6
 	var rock_radius := 162.0 if high_detail else (148.0 if detail_lvl > 0 else 120.0)
 	if map_name == "promzona_plavni":
-		rock_radius = 325.0 if high_detail else (310.0 if detail_lvl > 0 else 288.0)
+		rock_radius = 680.0 if high_detail else (620.0 if detail_lvl > 0 else 560.0)
 	while rock_xf.size() < rock_target and tries > 0:
 		tries -= 1
 		var x := rng.randf_range(-rock_radius, rock_radius)
 		var z := rng.randf_range(-rock_radius, rock_radius)
-		if _road_factor(map_name, x, z) > 0.32 or _hall_clear_zone(map_name, x, z) \
-				or _structure_clear_zone(map_name, x, z) \
-				or (map_name == "promzona_plavni" and _tutorial_clear_zone(x, z)):
+		if is_grass_forbidden(map_name, x, z, 0.12):
 			continue
 		var y := mesh_surface_height(map_name, x, z)
 		if y < wl + 0.9:
@@ -8578,15 +8718,13 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 	var flower_col: Array = []
 	var flower_radius := 160.0 if high_detail else (144.0 if detail_lvl > 0 else 115.0)
 	if map_name == "promzona_plavni":
-		flower_radius = 325.0 if high_detail else (308.0 if detail_lvl > 0 else 286.0)
+		flower_radius = 640.0 if high_detail else (580.0 if detail_lvl > 0 else 520.0)
 	tries = flower_target * 5
 	while flower_xf.size() < flower_target and tries > 0:
 		tries -= 1
 		var x := rng.randf_range(-flower_radius, flower_radius)
 		var z := rng.randf_range(-flower_radius, flower_radius)
-		if _road_factor(map_name, x, z) > 0.28 or _hall_clear_zone(map_name, x, z) \
-				or _structure_clear_zone(map_name, x, z) \
-				or (map_name == "promzona_plavni" and _tutorial_clear_zone(x, z)):
+		if is_grass_forbidden(map_name, x, z, 0.06):
 			continue
 		var y := mesh_surface_height(map_name, x, z)
 		if y < wl + 0.30:
@@ -8607,8 +8745,8 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 	var bush_radius := (174.0 if high_detail else (164.0 if detail_lvl > 0 else 148.0)) if mobile \
 			else (162.0 if high_detail else (146.0 if detail_lvl > 0 else 108.0))
 	if map_name == "promzona_plavni":
-		bush_target = int(round(float(bush_target) * 1.8))
-		bush_radius = 326.0 if high_detail else (312.0 if detail_lvl > 0 else 290.0)
+		bush_target = int(round(float(bush_target) * 1.45))
+		bush_radius = 660.0 if high_detail else (600.0 if detail_lvl > 0 else 540.0)
 	var bush_mesh := FOLIAGE.make_canopy_mesh(5, 2, 0.42, 0.55, 0.65)
 	var bush_mat := FOLIAGE.make_wind_material(
 			Color(0.11, 0.16, 0.055) if map_name == "wetlands" \
@@ -8619,9 +8757,7 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 		tries_bush -= 1
 		var bx := rng.randf_range(-bush_radius, bush_radius)
 		var bz := rng.randf_range(-bush_radius, bush_radius)
-		if _road_factor(map_name, bx, bz) > 0.28 or _hall_clear_zone(map_name, bx, bz) \
-				or _structure_clear_zone(map_name, bx, bz) \
-				or (map_name == "promzona_plavni" and _tutorial_clear_zone(bx, bz)):
+		if is_grass_forbidden(map_name, bx, bz, 0.06):
 			continue
 		var by := mesh_surface_height(map_name, bx, bz)
 		if by < wl + 0.35:
@@ -8660,8 +8796,8 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 	var tuft_radius := (176.0 if high_detail else (172.0 if detail_lvl > 0 else 168.0)) if mobile \
 			else (166.0 if high_detail else (152.0 if detail_lvl > 0 else 132.0))
 	if map_name == "promzona_plavni":
-		tuft_target = int(round(float(tuft_target) * 1.9))
-		tuft_radius = 328.0 if high_detail else (316.0 if detail_lvl > 0 else 298.0)
+		tuft_target = int(round(float(tuft_target) * 1.45))
+		tuft_radius = 660.0 if high_detail else (600.0 if detail_lvl > 0 else 540.0)
 	var tuft_base := Color(0.15, 0.20, 0.08)
 	var tuft_tip := Color(0.36, 0.42, 0.18)
 	match map_name:
@@ -8691,9 +8827,7 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 	var add_tuft := func(tx: float, tz: float, max_rf: float) -> void:
 		if absf(tx) > tuft_radius or absf(tz) > tuft_radius:
 			return
-		if _road_factor(map_name, tx, tz) > max_rf:
-			return
-		if map_name == "promzona_plavni" and _tutorial_clear_zone(tx, tz):
+		if is_grass_forbidden(map_name, tx, tz, max_rf):
 			return
 		var ty := mesh_surface_height(map_name, tx, tz)
 		if ty < wl_tuft:
@@ -8709,10 +8843,10 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 				else Color(c_var * 0.92, c_var, c_var * 0.88))
 
 	if mobile:
-		var verge_target := int(tuft_target * 0.25)
+		var verge_target := int(tuft_target * 0.20)
 		var roads := _road_points(map_name)
 		if not roads.is_empty():
-			var verge_tries := verge_target * 4
+			var verge_tries := verge_target * 5
 			while tuft_xf.size() < verge_target and verge_tries > 0:
 				verge_tries -= 1
 				var pl: PackedVector2Array = roads[rng.randi() % roads.size()]
@@ -8725,22 +8859,21 @@ static func _build_ground_detail(root: Node3D, map_name: String) -> void:
 				var seg_dir := (seg_b - seg_a).normalized()
 				var side_n := Vector2(-seg_dir.y, seg_dir.x)
 				var side := -1.0 if rng.randf() < 0.5 else 1.0
-				var vp := pt + side_n * (side * rng.randf_range(2.6, 5.4))
-				add_tuft.call(vp.x, vp.y, 0.28)
+				var vp := pt + side_n * (side * rng.randf_range(15.5, 22.0))
+				add_tuft.call(vp.x, vp.y, 0.06)
 		tries = tuft_target * 4
 		while tuft_xf.size() < tuft_target and tries > 0:
 			tries -= 1
 			add_tuft.call(rng.randf_range(-tuft_radius, tuft_radius),
-					rng.randf_range(-tuft_radius, tuft_radius), 0.25)
+					rng.randf_range(-tuft_radius, tuft_radius), 0.06)
 	else:
-		# Desktop keeps its original random field scatter and tuft scale range.
+		# Desktop keeps field scatter strictly outside roads, concrete and buildings.
 		tries = tuft_target * 4
 		while tuft_xf.size() < tuft_target and tries > 0:
 			tries -= 1
 			var x := rng.randf_range(-tuft_radius, tuft_radius)
 			var z := rng.randf_range(-tuft_radius, tuft_radius)
-			if _road_factor(map_name, x, z) > 0.25 \
-					or (map_name == "promzona_plavni" and _tutorial_clear_zone(x, z)):
+			if is_grass_forbidden(map_name, x, z, 0.06):
 				continue
 			var y := mesh_surface_height(map_name, x, z)
 			if y < wl + 0.15:
@@ -10424,7 +10557,7 @@ static func _build_village_river_reeds(root: Node3D, map_name: String, wl: float
 		var rx := -140.0 + 18.0 * sin(z * 0.011)
 		var side := -1.0 if rng.randf() < 0.5 else 1.0
 		var x := rx + side * rng.randf_range(13.0, 34.0)
-		if _is_tutorial_corridor(x, z) or _road_factor(map_name, x, z) > 0.24:
+		if is_grass_forbidden(map_name, x, z, 0.06):
 			continue
 		var y := mesh_surface_height(map_name, x, z)
 		if y < wl - 0.50 or y > wl + 1.25:
@@ -10451,6 +10584,7 @@ static func clear_level_state() -> void:
 	_poi_positions.clear()
 	_reserved_zones.clear()
 	_structure_exclusions.clear()
+	_hard_surface_zones.clear()
 	_structure_registry.clear()
 	_contact_shadow_queues.clear()
 	_windbreak_positions.clear()
@@ -10475,6 +10609,7 @@ static func qa_clear_caches() -> void:
 	_poi_positions.clear()
 	_reserved_zones.clear()
 	_structure_exclusions.clear()
+	_hard_surface_zones.clear()
 	_structure_registry.clear()
 	_contact_shadow_tex_cache = null
 	_contact_shadow_mat_cache = null

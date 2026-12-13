@@ -1895,11 +1895,10 @@ func _load_map() -> void:
 	if _map_root == null:
 		return
 	if frontline_map == "promzona_plavni":
-		# Merged 768 m Promzona/Plavni battlefield: keep the full authored
-		# dike/canal/industrial layout inside the playable envelope.
-		MAP_FLIGHT_BOUND = 376.0
-		MAP_GROUND_SAFE = 328.0
-		MAP_AIR_SAFE = 362.0
+		# Expanded 3x Promzona/Plavni battlefield (2304x2304 m).
+		MAP_FLIGHT_BOUND = 1090.0
+		MAP_GROUND_SAFE = 960.0
+		MAP_AIR_SAFE = 1040.0
 	var path := _map_path()
 	if path == "":
 		# Frontline maps build their own procedural clipmap terrain.  This has
@@ -3402,18 +3401,21 @@ func _show_results(reason: String) -> void:
 		_results_title.add_theme_color_override("font_color",
 				VoltThemeScript.DANGER if _mission_failed else VoltThemeScript.YELLOW)
 	if _results_kicker != null:
+		var r_spec := MissionCatalog.get_spec(Global.play_mode, Global.combat_mission, Global.special_mission,
+				frontline_map, MenuUI.is_english(), Global.difficulty)
+		var r_reward := (" · +%d CR / +%d XP" % [int(r_spec.get("reward_coins", 0)), int(r_spec.get("reward_xp", 0))]) if not _mission_failed and not r_spec.is_empty() else ""
 		if Global.play_mode == Global.PlayMode.COMBAT and Global.special_mission == 0:
-			_results_kicker.text = _txt("МІСІЯ %d/4  //  ЗВІТ ВИЛЬОТУ" % Global.combat_mission,
-					"MISSION %d/4  //  SORTIE DEBRIEF" % Global.combat_mission)
+			_results_kicker.text = _txt("МІСІЯ %d/4  //  ЗВІТ ВИЛЬОТУ%s" % [Global.combat_mission, r_reward],
+					"MISSION %d/4  //  SORTIE DEBRIEF%s" % [Global.combat_mission, r_reward])
 		elif Global.play_mode == Global.PlayMode.COMBAT:
-			_results_kicker.text = _txt("СПЕЦОПЕРАЦІЯ  //  ЗВІТ ВИЛЬОТУ",
-					"SPECIAL OP  //  SORTIE DEBRIEF")
+			_results_kicker.text = _txt("СПЕЦОПЕРАЦІЯ  //  ЗВІТ ВИЛЬОТУ%s" % r_reward,
+					"SPECIAL OP  //  SORTIE DEBRIEF%s" % r_reward)
 		elif Global.play_mode == Global.PlayMode.TRAINING:
-			_results_kicker.text = _txt("ФРІСТАЙЛ  //  РЕЗУЛЬТАТ",
-					"FREESTYLE  //  RESULTS")
+			_results_kicker.text = _txt("ФРІСТАЙЛ  //  РЕЗУЛЬТАТ%s" % r_reward,
+					"FREESTYLE  //  RESULTS%s" % r_reward)
 		else:
-			_results_kicker.text = _txt("ШКОЛА ПІЛОТА  //  РЕЗУЛЬТАТ",
-					"FLIGHT SCHOOL  //  RESULTS")
+			_results_kicker.text = _txt("ШКОЛА ПІЛОТА  //  РЕЗУЛЬТАТ%s" % r_reward,
+					"FLIGHT SCHOOL  //  RESULTS%s" % r_reward)
 		_results_kicker.add_theme_color_override("font_color",
 				VoltThemeScript.DANGER if _mission_failed else VoltThemeScript.YELLOW)
 	var coins_before := Progress.coins if Progress != null else 0
@@ -6391,13 +6393,11 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 func _setup_special_escort() -> void:
 	var route: Array[Vector3] = []
 	if frontline_map == "airport":
-		# A hand-authored route across the middle of this map runs straight
-		# through hangars, wrecks and scattered props.  Sample the real
-		# colliders once and pick a corridor with an 11 m safety margin instead.
+		# Pick wide unobstructed DAP apron / runway corridors using live colliders.
 		var candidates := [
-			[Vector2(-240.0, 290.0), Vector2(160.0, -270.0)],
-			[Vector2(-330.0, 255.0), Vector2(330.0, 255.0)],
-			[Vector2(-300.0, -230.0), Vector2(300.0, -230.0)],
+			[Vector2(-340.0, -265.0), Vector2(210.0, -250.0)],
+			[Vector2(-520.0, -675.0), Vector2(520.0, -675.0)],
+			[Vector2(-350.0, -560.0), Vector2(-340.0, -140.0)],
 		]
 		for pair in candidates:
 			var a: Vector2 = pair[0]
@@ -6409,22 +6409,20 @@ func _setup_special_escort() -> void:
 				route = planned
 				break
 		if route.is_empty():
-			push_warning("[Airport] no clear convoy corridor found; using inner apron fallback")
+			push_warning("[Airport] no clear convoy corridor found; using central apron fallback")
 			route = [
-				_special_ground_point(-95.0, 122.0), _special_ground_point(-40.0, 96.0),
-				_special_ground_point(22.0, 42.0), _special_ground_point(56.0, -28.0),
-				_special_ground_point(64.0, -110.0),
+				_special_ground_point(-240.0, -255.0), _special_ground_point(-100.0, -250.0),
+				_special_ground_point(40.0, -245.0), _special_ground_point(160.0, -240.0),
 			]
 		_reserved_ground_route = route
 	else:
 		var raw_pts: Array = []
 		match frontline_map:
 			"promzona_plavni":
-				# West concrete bridge north, then the east timber bridge south:
-				# every leg stays on the two dry dikes or their bridge decks.
-				raw_pts = [Vector2(-110.0, 240.0), Vector2(-110.0, 10.0),
-					Vector2(-110.0, -140.0), Vector2(110.0, -140.0),
-					Vector2(110.0, 10.0), Vector2(110.0, 210.0)]
+				# Extended dikes across the 3x Promzona/Plavni arena.
+				raw_pts = [Vector2(-110.0, 520.0), Vector2(-110.0, 240.0), Vector2(-110.0, 10.0),
+					Vector2(-110.0, -560.0), Vector2(110.0, -560.0),
+					Vector2(110.0, 10.0), Vector2(110.0, 520.0)]
 			"village":
 				raw_pts = [Vector2(-115.0, -22.0), Vector2(-65.0, -17.0), Vector2(-20.0, -10.0), Vector2(45.0, -16.0), Vector2(115.0, -18.0)]
 			"industrial":
@@ -7141,8 +7139,8 @@ func _setup_special_dual_escort() -> void:
 	var route_b: Array[Vector3] = []
 	if frontline_map == "airport":
 		var candidates_b := [
-			[Vector2(-300.0, -230.0), Vector2(300.0, -230.0)],
-			[Vector2(-330.0, 255.0), Vector2(330.0, 255.0)],
+			[Vector2(-520.0, -675.0), Vector2(520.0, -675.0)],
+			[Vector2(210.0, -245.0), Vector2(-340.0, -255.0)],
 		]
 		for pair in candidates_b:
 			var a: Vector2 = pair[0]
@@ -8391,20 +8389,41 @@ func _setup_hud() -> void:
 	_diag.position = Vector2(26 + safe_l, 300 + safe_t)
 	_diag.visible = false
 	_hud.add_child(_diag)
+	var hud_card := PanelContainer.new()
+	hud_card.name = "MissionBadgeRow"
+	hud_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_card.position = Vector2(22 + safe_l, 86 + safe_t)
+	hud_card.custom_minimum_size = Vector2(316, 76)
+	var badge_sb := StyleBoxFlat.new()
+	badge_sb.bg_color = Color(0.04, 0.055, 0.072, 0.72)
+	badge_sb.border_color = Color(0.95, 0.78, 0.28, 0.75)
+	badge_sb.border_width_left = 3
+	badge_sb.border_width_top = 1
+	badge_sb.border_width_right = 1
+	badge_sb.border_width_bottom = 1
+	badge_sb.set_corner_radius_all(6)
+	badge_sb.content_margin_left = 8
+	badge_sb.content_margin_right = 8
+	badge_sb.content_margin_top = 5
+	badge_sb.content_margin_bottom = 5
+	hud_card.add_theme_stylebox_override("panel", badge_sb)
+	_hud.add_child(hud_card)
+
 	var hud_row := HBoxContainer.new()
-	hud_row.name = "MissionBadgeRow"
+	hud_row.name = "MissionBadgeInner"
 	hud_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_row.add_theme_constant_override("separation", 8)
-	hud_row.position = Vector2(22 + safe_l, 92 + safe_t)
-	_hud.add_child(hud_row)
-	var wing_icon := _make_hud_icon("icon_wing_emblem", Vector2(20, 20), Color(0.22, 0.91, 1.0, 0.92))
-	wing_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hud_row.add_theme_constant_override("separation", 7)
+	hud_card.add_child(hud_row)
+	var wing_icon := _make_hud_icon("icon_wing_emblem", Vector2(18, 18), Color(0.22, 0.91, 1.0, 0.92))
+	wing_icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	hud_row.add_child(wing_icon)
 	_hud_label = Label.new()
-	_hud_label.add_theme_font_size_override("font_size", 18)
+	_hud_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hud_label.add_theme_font_size_override("font_size", 14)
 	_hud_label.add_theme_color_override("font_color", Color(0.95, 0.99, 0.96, 0.98))
 	_hud_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
-	_hud_label.add_theme_constant_override("outline_size", 5)
+	_hud_label.add_theme_constant_override("outline_size", 4)
+	_hud_label.clip_text = true
 	_hud_label.visible = true
 	hud_row.add_child(_hud_label)
 	# Non-overlapping centered stack for flash banners, arm/nav cue, threat alert, and ELRS status.
@@ -8414,10 +8433,10 @@ func _setup_hud() -> void:
 	_top_banner_stack.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_top_banner_stack.add_theme_constant_override("separation", 4)
 	_top_banner_stack.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_top_banner_stack.offset_left = 180.0 + safe_l
-	_top_banner_stack.offset_right = -(180.0 + safe_r)
+	_top_banner_stack.offset_left = 360.0 + safe_l
+	_top_banner_stack.offset_right = -(310.0 + safe_r)
 	_top_banner_stack.offset_top = 10.0 + safe_t
-	_top_banner_stack.offset_bottom = 114.0 + safe_t
+	_top_banner_stack.offset_bottom = 104.0 + safe_t
 	_hud.add_child(_top_banner_stack)
 	_hud_message = Label.new()
 	_hud_message.add_theme_font_size_override("font_size", 22)
@@ -8561,8 +8580,8 @@ func _setup_reb() -> void:
 	match frontline_map:
 		"promzona_plavni":
 			domes = [
-				{"p": Vector2(-110, 165), "r": 195.0, "s": 0.88, "dir": false, "yaw": 0.0, "fov": 70.0},
-				{"p": Vector2(110, -130), "r": 185.0, "s": 0.86, "dir": true, "yaw": -155.0, "fov": 82.0},
+				{"p": Vector2(-280, 220), "r": 290.0, "s": 0.88, "dir": false, "yaw": 0.0, "fov": 70.0},
+				{"p": Vector2(280, -340), "r": 300.0, "s": 0.86, "dir": true, "yaw": -155.0, "fov": 82.0},
 			]
 		"lis_forest_freestyle":
 			domes = [
@@ -8571,8 +8590,8 @@ func _setup_reb() -> void:
 			]
 		"airport":
 			domes = [
-				{"p": Vector2(-165, -90), "r": 190.0, "s": 0.85, "dir": false, "yaw": 0.0, "fov": 75.0},
-				{"p": Vector2(180, -40), "r": 210.0, "s": 0.90, "dir": true, "yaw": -145.0, "fov": 80.0},
+				{"p": Vector2(-260, -420), "r": 255.0, "s": 0.85, "dir": false, "yaw": 0.0, "fov": 75.0},
+				{"p": Vector2(260, -160), "r": 270.0, "s": 0.90, "dir": true, "yaw": -145.0, "fov": 80.0},
 			]
 		"ruins":
 			domes = [
@@ -8818,7 +8837,7 @@ func apply_hud_customization() -> void:
 	if badge_row != null:
 		HudLayoutManagerScript.apply_to_control(
 			badge_row, "fpv_mission",
-			Rect2(22.0 + safe.x, 96.0 + safe.y, 260.0, 32.0),
+			Rect2(22.0 + safe.x, 86.0 + safe.y, 316.0, 92.0),
 			vp, safe, Vector2(0.0, 0.0)
 		)
 
@@ -8831,10 +8850,10 @@ func apply_hud_customization() -> void:
 		)
 
 	if _top_banner_stack != null and is_instance_valid(_top_banner_stack):
-		var banner_w := clampf(vp.x - safe.x - safe.z - 360.0, 260.0, 760.0)
+		var banner_w := clampf(vp.x - safe.x - safe.z - 690.0, 220.0, 560.0)
 		HudLayoutManagerScript.apply_to_control(
 			_top_banner_stack, "fpv_top_banner",
-			Rect2((vp.x - banner_w) * 0.5, 10.0 + safe.y, banner_w, 104.0),
+			Rect2((vp.x - banner_w) * 0.5, 10.0 + safe.y, banner_w, 94.0),
 			vp, safe, Vector2(0.5, 0.0)
 		)
 
@@ -11882,34 +11901,42 @@ func _update_hud() -> void:
 			var combat_time_limit: float = Global.get_difficulty_time_limit()
 			var time_left := maxf(0.0, combat_time_limit - _mission_time)
 			var time_str: String = _format_countdown(time_left) if _mission_started else ready_word
+			var spec := MissionCatalog.get_spec(Global.play_mode, Global.combat_mission, Global.special_mission,
+					frontline_map, MenuUI.is_english(), Global.difficulty)
+			var reward_cr := int(spec.get("reward_coins", 180))
 			if Global.special_mission > 0:
 				var sdetail := ""
+				var st_step := "1/2"
 				match Global.special_mission:
 					1:
 						sdetail = "%s %d/%d" % [
 							_txt("ЗОНИ", "ZONES"), _special_index, _special_zones.size()]
+						st_step = "%d/3" % clampi(_special_index + 1, 1, 3)
 					2:
 						sdetail = _txt("СУПРОВІД КОЛОНИ", "CONVOY ESCORT")
 					3:
 						sdetail = "%s %d/1 · %s %d/1" % [
 							_txt("ПІЛОТ", "PILOT"), 1 if _special_index > 0 else 0,
 							_txt("БАЗА", "BASE"), 1 if _special_index > 1 else 0]
+						st_step = "2/2" if _special_index > 0 else "1/2"
 					4:
 						sdetail = "%s %d/2" % [_txt("ВАНТАЖ", "CARGO"), _special_index]
+						st_step = "2/2" if _special_index > 0 else "1/2"
 					11:
-						sdetail = _txt("СУПРОВІД 2 КОЛОН", "DUAL CONVOY ESCORT")
+						sdetail = _txt("СУПРОВІД 2 КОЛОН", "DUAL CONVOY")
 					13:
 						sdetail = "%s %d/1 · %s %d/1" % [
 							_txt("ЕКІПАЖ", "CREW"), 1 if _special_index > 0 else 0,
 							_txt("БАЗА", "BASE"), 1 if _special_index > 1 else 0]
+						st_step = "2/2" if _special_index > 0 else "1/2"
 					_:
 						sdetail = "%s %d/%d" % [
 							_txt("ЦІЛІ", "TARGETS"), _mission_targets_destroyed, _mission_targets_total]
+						st_step = "2/2" if _special_extract_active else "1/2"
 				var craft_tag := (" · %s %d/%d" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]) if _airframes_limited() else ""
-				_hud_label.text = "%s · %s «%s»\n%s\n%s · %s%s" % [
-					short_name, _txt("СПЕЦОПЕРАЦІЯ", "SPEC OP"),
-					Global.get_special_mission_name(Global.special_mission),
-					sdetail, _txt("ОПЕРАЦІЯ", "OPERATION"), time_str, craft_tag]
+				_hud_label.text = "%s · %s %s\n%s\n%s%s · +%d CR" % [
+					str(spec.get("code", "OP")), _txt("ЕТАП", "STG"), st_step,
+					sdetail, time_str, craft_tag, reward_cr]
 				return
 			var detail := ""
 			match Global.combat_mission:
@@ -11926,15 +11953,14 @@ func _update_hud() -> void:
 						_txt("ЗРК", "SAM"), int(_kills.get(Vehicle.Kind.SAM, 0))]
 				4:
 					detail = "%s %d/2 · %s %d/2" % [
-						_txt("УДАРНИЙ БПЛА", "STRIKE UAV"), int(_kills.get(Vehicle.Kind.SHAHED, 0)),
+						_txt("БПЛА", "UAV"), int(_kills.get(Vehicle.Kind.SHAHED, 0)),
 						_txt("ППО", "ADA"), int(_kills.get(Vehicle.Kind.SAM, 0)) + int(_kills.get(Vehicle.Kind.BMP, 0))]
 				_:
 					detail = "%s %d/1" % [_txt("ГЕС", "HYDRO"), int(_kills.get("HYDRO_PLANT", 0))]
 			var craft_info := (" · %s %d/%d" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]) if _airframes_limited() else ""
-			_hud_label.text = "%s · TAC-0%d · %s\n%s\n%s: %s · %s · %d/%d%s" % [
-				short_name, Global.combat_mission, Global.get_difficulty_name(),
-				detail, _txt("ФАЗА", "PHASE"), _mission_phase_name(), time_str,
-				_mission_targets_destroyed, _mission_targets_total, craft_info]
+			_hud_label.text = "%s · %s · %s\n%s (%d/%d)\n%s%s · +%d CR" % [
+				str(spec.get("code", "TAC-0%d" % Global.combat_mission)), _mission_phase_name(), Global.get_difficulty_name(),
+				detail, _mission_targets_destroyed, _mission_targets_total, time_str, craft_info, reward_cr]
 
 
 func _input(event: InputEvent) -> void:

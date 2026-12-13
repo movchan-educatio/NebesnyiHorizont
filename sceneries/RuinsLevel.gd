@@ -87,6 +87,8 @@ static func clear_static_caches() -> void:
 var _map_instance: Node3D = null
 var _sky_fill_light: DirectionalLight3D = null
 var _fire_lights: Array[OmniLight3D] = []
+var _outer_building_exclusions: Array = []
+var _paved_road_exclusions: Array = []
 var _guard_probe_ms := 0
 var _guard_probe_xz := Vector2(1.0e20, 1.0e20)
 var _guard_probe_y := 0.0
@@ -105,9 +107,9 @@ func _scatter_legacy_map(_instance: Node3D) -> void:
 
 
 func _ready() -> void:
-	MAP_GROUND_SAFE = 240.0
-	MAP_FLIGHT_BOUND = 278.0
-	MAP_AIR_SAFE = 262.0
+	MAP_GROUND_SAFE = 720.0
+	MAP_FLIGHT_BOUND = 840.0
+	MAP_AIR_SAFE = 780.0
 	_ground_y = 0.0
 	set_meta("disable_procedural_grass", true)
 	skip_material_upgrade = true
@@ -129,7 +131,206 @@ func _load_map() -> void:
 		_setup_ruins_collisions(_map_instance)
 		_setup_ruins_animations(_map_instance)
 		_apply_ruins_materials(_map_instance)
+		_build_ruins_expanded_perimeter()
 		_setup_ruins_atmosphere_fx(_map_instance)
+
+
+func _build_ruins_expanded_perimeter() -> void:
+	if _map_instance == null:
+		return
+	_outer_building_exclusions.clear()
+	_paved_road_exclusions.clear()
+	var peri_root := Node3D.new()
+	peri_root.name = "RuinsExpandedPerimeter"
+	_map_instance.add_child(peri_root)
+
+	# 1. Outer dirt ground collar (238..860 m) — 1 draw call + concave collider.
+	var dirt_mat := StandardMaterial3D.new()
+	dirt_mat.albedo_color = Color(0.28, 0.25, 0.21)
+	dirt_mat.roughness = 0.96
+	dirt_mat.metallic = 0.0
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const OUTER_R := 880.0
+	const INNER_R := 238.0
+	var ring_quads := [
+		[-OUTER_R, -OUTER_R, OUTER_R, -INNER_R],
+		[-OUTER_R, INNER_R, OUTER_R, OUTER_R],
+		[-OUTER_R, -INNER_R, -INNER_R, INNER_R],
+		[INNER_R, -INNER_R, OUTER_R, INNER_R],
+	]
+	for q in ring_quads:
+		var x0 := float(q[0]); var z0 := float(q[1])
+		var x1 := float(q[2]); var z1 := float(q[3])
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(x0, z0) * 0.05); st.add_vertex(Vector3(x0, -0.04, z0))
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(x1, z0) * 0.05); st.add_vertex(Vector3(x1, -0.04, z0))
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(x1, z1) * 0.05); st.add_vertex(Vector3(x1, -0.04, z1))
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(x0, z0) * 0.05); st.add_vertex(Vector3(x0, -0.04, z0))
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(x1, z1) * 0.05); st.add_vertex(Vector3(x1, -0.04, z1))
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(x0, z1) * 0.05); st.add_vertex(Vector3(x0, -0.04, z1))
+	var ground_mesh := st.commit()
+	ground_mesh.surface_set_material(0, dirt_mat)
+	var gmi := MeshInstance3D.new()
+	gmi.name = "OuterRuinsGround"
+	gmi.mesh = ground_mesh
+	gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	peri_root.add_child(gmi)
+	var gbody := StaticBody3D.new()
+	gbody.collision_layer = 1
+	gbody.collision_mask = 1
+	var gcs := CollisionShape3D.new()
+	var gtri := ConcavePolygonShape3D.new()
+	gtri.set_faces(ground_mesh.get_faces())
+	gcs.shape = gtri
+	gbody.add_child(gcs)
+	peri_root.add_child(gbody)
+
+	# 2. Outer perimeter asphalt ring road + radial connectors (1 merged mesh + collider).
+	var road_mat := StandardMaterial3D.new()
+	road_mat.albedo_color = Color(0.24, 0.24, 0.25)
+	road_mat.roughness = 0.93
+	road_mat.metallic = 0.0
+	var road_boxes := [
+		Rect2(-510.0, -500.0, 1020.0, 20.0),   # North ring road (z = -490)
+		Rect2(-510.0, 480.0, 1020.0, 20.0),    # South ring road (z = +490)
+		Rect2(-510.0, -490.0, 20.0, 980.0),    # West ring road (x = -500)
+		Rect2(490.0, -490.0, 20.0, 980.0),     # East ring road (x = +500)
+		Rect2(15.0, -700.0, 20.0, 460.0),      # North Avenue extension
+		Rect2(15.0, 240.0, 20.0, 460.0),       # South Avenue extension
+		Rect2(-700.0, -40.0, 460.0, 20.0),     # West Cross Street extension
+		Rect2(240.0, -40.0, 460.0, 20.0),      # East Cross Street extension
+	]
+	var rst := SurfaceTool.new()
+	rst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box_m := BoxMesh.new()
+	box_m.size = Vector3.ONE
+	for rb in road_boxes:
+		var r: Rect2 = rb
+		_paved_road_exclusions.append(r.grow(5.0))
+		var c := r.get_center()
+		var xf := Transform3D(Basis().scaled(Vector3(r.size.x, 0.06, r.size.y)), Vector3(c.x, 0.01, c.y))
+		rst.append_from(box_m, 0, xf)
+	var road_mesh := rst.commit()
+	road_mesh.surface_set_material(0, road_mat)
+	var rmi := MeshInstance3D.new()
+	rmi.name = "OuterPerimeterRoads"
+	rmi.mesh = road_mesh
+	rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rmi.visibility_range_end = 780.0
+	peri_root.add_child(rmi)
+
+	# 3. 8 outer industrial ruin districts with concrete yards, trimesh collisions, & LODs.
+	var districts := [
+		["res://Assets/handcrafted/forge/industrial_07_unfinished_workshop_3f.glb", Vector2(-380.0, -340.0), 0.15, Vector2(28.0, 24.0)],
+		["res://Assets/handcrafted/forge/industrial_17_workshop_truss_roof.glb", Vector2(400.0, -340.0), -0.25, Vector2(30.0, 22.0)],
+		["res://Assets/handcrafted/forge/industrial_23_hangar_rib_tunnel.glb", Vector2(-390.0, 360.0), 0.40, Vector2(30.0, 22.0)],
+		["res://Assets/handcrafted/forge/industrial_04_gantry_crane_portal.glb", Vector2(410.0, 350.0), -0.30, Vector2(28.0, 22.0)],
+		["res://Assets/handcrafted/forge/industrial_13_cooling_tower_breached.glb", Vector2(-600.0, -140.0), 0.80, Vector2(24.0, 24.0)],
+		["res://Assets/frontline/factory_hall.glb", Vector2(610.0, 120.0), 0.0, Vector2(36.0, 26.0)],
+		["res://Assets/frontline/admin_building.glb", Vector2(-180.0, -610.0), 0.20, Vector2(26.0, 22.0)],
+		["res://Assets/frontline/hospital.glb", Vector2(220.0, 610.0), -0.15, Vector2(28.0, 24.0)],
+	]
+	var slab_mat := StandardMaterial3D.new()
+	slab_mat.albedo_color = Color(0.42, 0.41, 0.39)
+	slab_mat.roughness = 0.95
+	slab_mat.metallic = 0.0
+	for d in districts:
+		var gpath := String(d[0])
+		var pos2: Vector2 = d[1]
+		var yaw := float(d[2])
+		var half2: Vector2 = d[3]
+		var slab := MeshInstance3D.new()
+		var sb_mesh := BoxMesh.new()
+		sb_mesh.size = Vector3(half2.x * 2.1, 0.16, half2.y * 2.1)
+		slab.mesh = sb_mesh
+		slab.material_override = slab_mat
+		slab.position = Vector3(pos2.x, 0.0, pos2.y)
+		slab.rotation.y = yaw
+		slab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		slab.visibility_range_end = 560.0
+		peri_root.add_child(slab)
+		_outer_building_exclusions.append([pos2.x - half2.x - 4.0, pos2.y - half2.y - 4.0, pos2.x + half2.x + 4.0, pos2.y + half2.y + 4.0])
+		if not ResourceLoader.exists(gpath):
+			continue
+		var packed := load(gpath) as PackedScene
+		if packed == null:
+			continue
+		var inst := packed.instantiate() as Node3D
+		if inst == null:
+			continue
+		inst.position = Vector3(pos2.x, 0.08, pos2.y)
+		inst.rotation.y = yaw
+		peri_root.add_child(inst)
+		var col_body := StaticBody3D.new()
+		col_body.collision_layer = 1
+		col_body.collision_mask = 1
+		inst.add_child(col_body)
+		for mi_n in inst.find_children("*", "MeshInstance3D", true, false):
+			var mi := mi_n as MeshInstance3D
+			if mi != null and mi.mesh != null:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visibility_range_end = 460.0
+				var cs := CollisionShape3D.new()
+				var tri := mi.mesh.create_trimesh_shape()
+				if tri is ConcavePolygonShape3D:
+					(tri as ConcavePolygonShape3D).backface_collision = false
+				cs.shape = tri
+				cs.transform = mi.transform
+				col_body.add_child(cs)
+
+	# 4. Terrain-only weeds/grass on unpaved outer dirt lots (NEVER on concrete/asphalt/buildings).
+	var Veg := load("res://scripts/util/vegetation_assets.gd")
+	var tuft_mesh: ArrayMesh = Veg.tuft_mesh() if Veg != null else null
+	var gshader := load("res://Assets/grass_wind.gdshader") as Shader
+	if tuft_mesh != null and gshader != null:
+		var gmat := ShaderMaterial.new()
+		gmat.shader = gshader
+		gmat.set_shader_parameter("grass_base_color", Vector3(0.22, 0.21, 0.11))
+		gmat.set_shader_parameter("grass_tip_color", Vector3(0.46, 0.42, 0.20))
+		gmat.set_shader_parameter("wind_strength", 0.16)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 90917
+		var xfs: Array[Transform3D] = []
+		var tries := 0
+		while xfs.size() < 2600 and tries < 9000:
+			tries += 1
+			var gx := rng.randf_range(-740.0, 740.0)
+			var gz := rng.randf_range(-740.0, 740.0)
+			if absf(gx) < 245.0 and absf(gz) < 245.0:
+				continue
+			if _in_building_footprint(gx, gz, 5.0):
+				continue
+			var on_road := false
+			for rb in _paved_road_exclusions:
+				if (rb as Rect2).has_point(Vector2(gx, gz)):
+					on_road = true
+					break
+			if on_road:
+				continue
+			var s := rng.randf_range(0.85, 1.75)
+			xfs.push_back(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, rng.randf_range(0.85, 1.45), s)), Vector3(gx, -0.02, gz)))
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = tuft_mesh
+		mm.instance_count = xfs.size()
+		for i in range(xfs.size()):
+			mm.set_instance_transform(i, xfs[i])
+		var g_mmi := MultiMeshInstance3D.new()
+		g_mmi.name = "RuinsOuterLotGrass"
+		g_mmi.multimesh = mm
+		g_mmi.set_meta("qa_instance_transforms", xfs)
+		g_mmi.material_override = gmat
+		g_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		g_mmi.visibility_range_end = 210.0
+		g_mmi.visibility_range_end_margin = 24.0
+		g_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		peri_root.add_child(g_mmi)
 
 
 func _setup_fpv_camera_for_preset() -> void:
@@ -768,8 +969,12 @@ static func _in_train_corridor(x: float, z: float, margin: float = 8.0) -> bool:
 	return x >= -240.0 and x <= 42.0 and absf(z - 112.0) < margin
 
 
-static func _in_building_footprint(x: float, z: float, pad: float = 2.5) -> bool:
+func _in_building_footprint(x: float, z: float, pad: float = 2.5) -> bool:
 	for box in BUILDING_EXCLUSIONS:
+		if x >= float(box[0]) - pad and x <= float(box[2]) + pad \
+				and z >= float(box[1]) - pad and z <= float(box[3]) + pad:
+			return true
+	for box in _outer_building_exclusions:
 		if x >= float(box[0]) - pad and x <= float(box[2]) + pad \
 				and z >= float(box[1]) - pad and z <= float(box[3]) + pad:
 			return true
@@ -1391,8 +1596,8 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 func _spawn_missile_wave() -> void:
 	var count: int = MISSILE_WAVE_COUNTS[_intercept_wave]
 	var wave_no := _intercept_wave + 1
-	var edge_x := 250.0
-	var lane_half := 180.0
+	var edge_x := 680.0
+	var lane_half := 460.0
 	var lane_step := (lane_half * 2.0) / maxf(float(count) - 1.0, 1.0)
 	for i in range(count):
 		var lane := randf_range(-lane_half, lane_half) if count == 1 \

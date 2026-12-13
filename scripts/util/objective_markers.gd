@@ -31,39 +31,39 @@ func setup(level: Node) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for i in range(MAX_MARKERS):
 		var label := Label.new()
-		label.add_theme_font_size_override("font_size", 21)
-		label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.30))
+		label.add_theme_font_size_override("font_size", 15)
+		label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.34))
 		label.add_theme_color_override("font_outline_color", Color(0.01, 0.02, 0.02, 0.98))
-		label.add_theme_constant_override("outline_size", 6)
+		label.add_theme_constant_override("outline_size", 5)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		label.custom_minimum_size = Vector2(240, 32)
-		label.size = Vector2(240, 32)
+		label.custom_minimum_size = Vector2(204, 24)
+		label.size = Vector2(204, 24)
 		label.visible = false
 		add_child(label)
 		_labels.append(label)
 	for i in range(MAX_BOXES):
 		var box_label := Label.new()
-		box_label.add_theme_font_size_override("font_size", 18)
-		box_label.add_theme_color_override("font_color", Color(1.0, 0.36, 0.26))
+		box_label.add_theme_font_size_override("font_size", 14)
+		box_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.30))
 		box_label.add_theme_color_override("font_outline_color", Color(0.01, 0.02, 0.02, 0.98))
-		box_label.add_theme_constant_override("outline_size", 6)
+		box_label.add_theme_constant_override("outline_size", 5)
 		box_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		box_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		box_label.custom_minimum_size = Vector2(240, 26)
-		box_label.size = Vector2(240, 26)
+		box_label.custom_minimum_size = Vector2(196, 22)
+		box_label.size = Vector2(196, 22)
 		box_label.visible = false
 		add_child(box_label)
 		_box_labels.append(box_label)
 	_objective_label = Label.new()
-	_objective_label.add_theme_font_size_override("font_size", 25)
+	_objective_label.add_theme_font_size_override("font_size", 18)
 	_objective_label.add_theme_color_override("font_color", Color(0.35, 0.95, 0.75))
 	_objective_label.add_theme_color_override("font_outline_color", Color(0.01, 0.02, 0.02, 0.98))
-	_objective_label.add_theme_constant_override("outline_size", 7)
+	_objective_label.add_theme_constant_override("outline_size", 6)
 	_objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_objective_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_objective_label.custom_minimum_size = Vector2(520, 36)
-	_objective_label.size = Vector2(520, 36)
+	_objective_label.custom_minimum_size = Vector2(360, 28)
+	_objective_label.size = Vector2(360, 28)
 	_objective_label.visible = false
 	add_child(_objective_label)
 
@@ -231,6 +231,59 @@ func _project_with_edge_hint(cam: Camera3D, drone: Node3D, world: Vector3,
 	return {"pos": clamped, "arrow": arrow}
 
 
+func _hud_exclusion_rects(screen: Vector2, safe: Vector4) -> Array[Rect2]:
+	var center_rect := Rect2(screen * 0.5 - Vector2(76.0, 62.0), Vector2(152.0, 124.0))
+	var top_left := Rect2(0.0, 0.0, 356.0 + safe.x, 194.0 + safe.y)
+	var top_right := Rect2(screen.x - 284.0 - safe.z, 0.0, 284.0 + safe.z, 258.0 + safe.y)
+	var top_banner := Rect2(screen.x * 0.5 - 236.0, 0.0, 472.0, 118.0 + safe.y)
+	var bot_left := Rect2(0.0, screen.y - 128.0 - safe.w, 240.0 + safe.x, 128.0 + safe.w)
+	var bot_right := Rect2(screen.x - 240.0 - safe.z, screen.y - 128.0 - safe.w, 240.0 + safe.z, 128.0 + safe.w)
+	return [center_rect, top_left, top_right, top_banner, bot_left, bot_right]
+
+
+func _resolve_non_overlapping_pos(raw_pos: Vector2, box_sz: Vector2, screen: Vector2,
+		safe: Vector4, exclusions: Array[Rect2], placed: Array[Rect2], tgt_pt: Vector2) -> Dictionary:
+	var min_px := safe.x + 8.0
+	var max_px := maxf(screen.x - safe.z - box_sz.x - 8.0, min_px)
+	var min_py := safe.y + 8.0
+	var max_py := maxf(screen.y - safe.w - box_sz.y - 8.0, min_py)
+	var center_rect: Rect2 = exclusions[0]
+	var near_reticle := center_rect.has_point(tgt_pt)
+	var cand_base := Vector2(clampf(raw_pos.x, min_px, max_px), clampf(raw_pos.y, min_py, max_py))
+	var offsets := [
+		Vector2.ZERO,
+		Vector2(0.0, -box_sz.y - 46.0),
+		Vector2(0.0, box_sz.y + 46.0),
+		Vector2(-box_sz.x * 0.65, 0.0),
+		Vector2(box_sz.x * 0.65, 0.0),
+		Vector2(0.0, -78.0),
+		Vector2(0.0, 78.0),
+		Vector2(-box_sz.x, -42.0),
+		Vector2(box_sz.x, -42.0),
+	]
+	for off in offsets:
+		var p := Vector2(clampf(cand_base.x + (off as Vector2).x, min_px, max_px),
+				clampf(cand_base.y + (off as Vector2).y, min_py, max_py))
+		var r := Rect2(p, box_sz)
+		var bad := false
+		for ex in exclusions:
+			if r.intersects(ex):
+				bad = true
+				break
+		if not bad:
+			for prev_r in placed:
+				if r.intersects(prev_r):
+					bad = true
+					break
+		if not bad:
+			return {"pos": p, "alpha": 0.42 if near_reticle else 0.98}
+	# Push cleanly below top HUD / above reticle if clamped inside top corners.
+	var fallback := cand_base
+	if Rect2(fallback, box_sz).intersects(center_rect):
+		fallback.y = clampf(center_rect.position.y - box_sz.y - 8.0, min_py, max_py)
+	return {"pos": fallback, "alpha": 0.30 if near_reticle else 0.88}
+
+
 func _show_strike_markers(cam: Camera3D, drone: Node3D) -> void:
 	var d_pos := drone.global_position
 	var primaries := _collect_valid_targets("primary_combat_target", -1.0, d_pos)
@@ -239,12 +292,13 @@ func _show_strike_markers(cam: Camera3D, drone: Node3D) -> void:
 		primaries = _collect_valid_targets("combat_target", -1.0, d_pos)
 	var screen := get_viewport().get_visible_rect().size
 	var safe := _safe_margins()
+	var exclusions := _hud_exclusion_rects(screen, safe)
 	var min_x := 125.0 + safe.x
 	var max_x := maxf(screen.x - 125.0 - safe.z, min_x + 20.0)
 	var min_y := 112.0 + safe.y
-	var max_y := maxf(screen.y - 245.0 - safe.w, min_y + 20.0)
+	var max_y := maxf(screen.y - 165.0 - safe.w, min_y + 20.0)
 	var is_en := MenuUI.is_english()
-	var placed_positions: Array[Vector2] = []
+	var placed_rects: Array[Rect2] = []
 	var slot := 0
 	for entry in primaries:
 		if slot >= _labels.size():
@@ -260,22 +314,12 @@ func _show_strike_markers(cam: Camera3D, drone: Node3D) -> void:
 		var tname := _target_type_name(n3, is_en)
 		var lbl := _labels[slot]
 		lbl.text = ("◆ %s%s · %d m" if is_en else "◆ %s%s · %d м") % [tname, arrow, dist_m]
-		lbl.add_theme_color_override("font_color", Color(1.0, 0.34, 0.20, 0.98))
-		var lbl_pos := Vector2(
-				clampf(clamped.x - 120.0, safe.x + 8.0, screen.x - safe.z - 248.0),
-				clamped.y - 16.0)
-		for _step in range(8):
-			var collides := false
-			for prev in placed_positions:
-				if absf(lbl_pos.x - prev.x) < 185.0 and absf(lbl_pos.y - prev.y) < 30.0:
-					collides = true
-					break
-			if not collides:
-				break
-			lbl_pos.y += 32.0
-			if lbl_pos.y > max_y - 12.0:
-				lbl_pos.y = min_y - 12.0 + float(_step) * 32.0
-		placed_positions.append(lbl_pos)
+		var res := _resolve_non_overlapping_pos(Vector2(clamped.x - 102.0, clamped.y - 32.0),
+				lbl.size, screen, safe, exclusions, placed_rects, clamped)
+		var lbl_pos: Vector2 = res["pos"]
+		var alpha_val := float(res["alpha"])
+		lbl.add_theme_color_override("font_color", Color(1.0, 0.36, 0.22, alpha_val))
+		placed_rects.append(Rect2(lbl_pos, lbl.size))
 		lbl.position = lbl_pos
 		lbl.visible = true
 		slot += 1
@@ -292,22 +336,11 @@ func _show_strike_markers(cam: Camera3D, drone: Node3D) -> void:
 		var tname := _target_type_name(n3, is_en)
 		var lbl := _labels[slot]
 		lbl.text = ("◇ %s · %d m" if is_en else "◇ %s · %d м") % [tname, dist_m]
-		lbl.add_theme_color_override("font_color", Color(0.95, 0.86, 0.55, 0.72))
-		var lbl_pos := Vector2(
-				clampf(clamped.x - 120.0, safe.x + 8.0, screen.x - safe.z - 248.0),
-				clamped.y - 16.0)
-		for _step in range(8):
-			var collides := false
-			for prev in placed_positions:
-				if absf(lbl_pos.x - prev.x) < 185.0 and absf(lbl_pos.y - prev.y) < 30.0:
-					collides = true
-					break
-			if not collides:
-				break
-			lbl_pos.y += 32.0
-			if lbl_pos.y > max_y - 12.0:
-				lbl_pos.y = min_y - 12.0 + float(_step) * 32.0
-		placed_positions.append(lbl_pos)
+		var res := _resolve_non_overlapping_pos(Vector2(clamped.x - 102.0, clamped.y - 28.0),
+				lbl.size, screen, safe, exclusions, placed_rects, clamped)
+		var lbl_pos: Vector2 = res["pos"]
+		lbl.add_theme_color_override("font_color", Color(0.95, 0.86, 0.55, float(res["alpha"]) * 0.78))
+		placed_rects.append(Rect2(lbl_pos, lbl.size))
 		lbl.position = lbl_pos
 		lbl.visible = true
 		slot += 1
@@ -366,10 +399,12 @@ func _show_primary(cam: Camera3D, drone: Node3D, info: Dictionary) -> void:
 	var progress := int(clampf(float(info.get("progress", 0.0)), 0.0, 1.0) * 100.0)
 	_objective_label.text = ("◆ %s %s  %d m · %d%%" if MenuUI.is_english() else "◆ %s %s  %d м · %d%%") % [label_text, arrow, dist_m, progress]
 	var col: Color = info.get("color", Color(0.35, 0.95, 0.75))
-	_objective_label.add_theme_color_override("font_color", col)
-	var obj_x := clampf(clamped.x - 235.0, safe.x + 12.0,
-			maxf(screen.x - safe.z - 482.0, safe.x + 12.0))
-	_objective_label.position = Vector2(obj_x, clamped.y - 16.0)
+	var exclusions := _hud_exclusion_rects(screen, safe)
+	var empty_placed: Array[Rect2] = []
+	var res := _resolve_non_overlapping_pos(Vector2(clamped.x - 180.0, clamped.y - 34.0),
+			_objective_label.size, screen, safe, exclusions, empty_placed, clamped)
+	_objective_label.add_theme_color_override("font_color", Color(col.r, col.g, col.b, float(res["alpha"])))
+	_objective_label.position = res["pos"] as Vector2
 	_objective_label.visible = true
 
 
@@ -504,8 +539,10 @@ func _update_boxes(cam: Camera3D, drone: Node3D) -> void:
 	_draw_targets.clear()
 	_boxed_ids.clear()
 	var screen := get_viewport().get_visible_rect().size
+	var safe := _safe_margins()
+	var exclusions := _hud_exclusion_rects(screen, safe)
 	var is_en := MenuUI.is_english()
-	var placed_box_labels: Array[Vector2] = []
+	var placed_rects: Array[Rect2] = []
 	var slot := 0
 	for entry in _box_enemies:
 		var raw_node: Variant = entry.get("node")
@@ -522,29 +559,26 @@ func _update_boxes(cam: Camera3D, drone: Node3D) -> void:
 				or screen_pos.x > screen.x + 40.0 or screen_pos.y > screen.y + 40.0:
 			continue
 		var cam_dist := cam.global_position.distance_to(world)
-		var half := clampf(2600.0 / maxf(cam_dist, 1.0), 11.0, 36.0)
+		var half := clampf(2400.0 / maxf(cam_dist, 1.0), 10.0, 32.0)
 		var clear_los: bool = entry["los"]
-		_draw_targets.append({"pos": screen_pos, "half": half,
-				"color": BOX_CLEAR if clear_los else BOX_COVER})
+		var in_reticle := (exclusions[0] as Rect2).has_point(screen_pos)
+		var box_col := BOX_CLEAR if clear_los else BOX_COVER
+		if in_reticle:
+			box_col.a *= 0.28
+		_draw_targets.append({"pos": screen_pos, "half": half, "color": box_col})
 		_boxed_ids[n3.get_instance_id()] = true
 		if slot < _box_labels.size():
 			var label := _box_labels[slot]
 			var dist_m := int(round(drone.global_position.distance_to(n3.global_position)))
 			label.text = ("%s · %d m" if is_en else "%s · %d м") % [
 					_enemy_class_name(n3, is_en), dist_m]
-			label.add_theme_color_override("font_color",
-					Color(1.0, 0.36, 0.26, 0.98 if clear_los else 0.55))
-			var bpos := Vector2(screen_pos.x - 120.0, screen_pos.y + half + 4.0)
-			for _st in range(6):
-				var hit := false
-				for prev in placed_box_labels:
-					if absf(bpos.x - prev.x) < 130.0 and absf(bpos.y - prev.y) < 22.0:
-						hit = true
-						break
-				if not hit:
-					break
-				bpos.y += 22.0
-			placed_box_labels.append(bpos)
+			var res := _resolve_non_overlapping_pos(
+					Vector2(screen_pos.x - 98.0, screen_pos.y - half - 26.0),
+					label.size, screen, safe, exclusions, placed_rects, screen_pos)
+			var bpos: Vector2 = res["pos"]
+			var l_alpha := float(res["alpha"]) * (1.0 if clear_los else 0.62)
+			label.add_theme_color_override("font_color", Color(1.0, 0.36, 0.26, l_alpha))
+			placed_rects.append(Rect2(bpos, label.size))
 			label.position = bpos
 			label.visible = true
 			slot += 1
@@ -565,3 +599,9 @@ func _draw() -> void:
 				var corner := pos + Vector2(sx * half, sy * half)
 				draw_line(corner, corner + Vector2(-sx * arm, 0.0), col, 2.2)
 				draw_line(corner, corner + Vector2(0.0, -sy * arm), col, 2.2)
+		var diamond := PackedVector2Array([
+			pos + Vector2(0.0, -5.0), pos + Vector2(5.0, 0.0),
+			pos + Vector2(0.0, 5.0), pos + Vector2(-5.0, 0.0),
+			pos + Vector2(0.0, -5.0),
+		])
+		draw_polyline(diamond, Color(col.r, col.g, col.b, col.a * 0.65), 1.4)

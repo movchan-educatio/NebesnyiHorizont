@@ -17,6 +17,11 @@ const COURSE_WAYPOINTS := [
 
 var _map_instance: Node3D = null
 var _water_mask: LisWaterMask = null
+var _lis_outpost_exclusions: Array[Rect2] = []
+var _lis_edge_xp: PackedFloat32Array = PackedFloat32Array()
+var _lis_edge_xm: PackedFloat32Array = PackedFloat32Array()
+var _lis_edge_zp: PackedFloat32Array = PackedFloat32Array()
+var _lis_edge_zm: PackedFloat32Array = PackedFloat32Array()
 var _dry_ground_accum := 0.0
 var _guard_probe_ms := 0
 var _guard_probe_xz := Vector2(1.0e20, 1.0e20)
@@ -36,9 +41,9 @@ func _scatter_legacy_map(_instance: Node3D) -> void:
 
 
 func _ready() -> void:
-	MAP_GROUND_SAFE = 286.0
-	MAP_FLIGHT_BOUND = 340.0
-	MAP_AIR_SAFE = 315.0
+	MAP_GROUND_SAFE = 840.0
+	MAP_FLIGHT_BOUND = 960.0
+	MAP_AIR_SAFE = 900.0
 	_ground_y = 8.0
 	set_meta("disable_procedural_grass", true)
 	skip_material_upgrade = true
@@ -59,8 +64,219 @@ func _load_map() -> void:
 	if _map_instance != null and _map_instance.has_method("_build"):
 		_map_instance.call("_build")
 	_neutralize_map_extras()
+	_build_lis_expanded_ring()
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
+
+
+func _sample_lis_border_y(edge_arr: PackedFloat32Array, coord: float) -> float:
+	if edge_arr.is_empty():
+		return 6.0
+	var t := clampf((coord + 300.0) / 600.0, 0.0, 1.0) * float(edge_arr.size() - 1)
+	var i0 := mini(int(floor(t)), edge_arr.size() - 2)
+	return lerpf(edge_arr[i0], edge_arr[i0 + 1], t - float(i0))
+
+
+func _lis_outer_height(x: float, z: float) -> float:
+	var ax := absf(x)
+	var az := absf(z)
+	var border_h := 7.0
+	if ax >= az:
+		border_h = _sample_lis_border_y(_lis_edge_xp if x >= 0.0 else _lis_edge_xm, z)
+	else:
+		border_h = _sample_lis_border_y(_lis_edge_zp if z >= 0.0 else _lis_edge_zm, x)
+	var rx := LisWaterMaskScript.river_center_x(z)
+	var rhw := LisWaterMaskScript.river_half_width(z)
+	var river_d := absf(x - rx)
+	var base_outer := 6.5 + 8.5 * sin(x * 0.0045 + z * 0.0038) + 4.2 * cos(z * 0.008 - x * 0.005)
+	base_outer += 3.0 * sin(x * 0.017) * cos(z * 0.016)
+	var channel_t := 1.0 - smoothstep(rhw * 0.65, rhw + 38.0, river_d)
+	base_outer = lerpf(base_outer, -16.0, channel_t)
+	var dist_edge := maxf(ax - 300.0, az - 300.0)
+	if dist_edge <= 0.0:
+		return border_h
+	var blend := smoothstep(0.0, 95.0, dist_edge)
+	return lerpf(border_h, base_outer, blend)
+
+
+func _build_lis_expanded_ring() -> void:
+	if _map_instance == null:
+		return
+	var tp := _map_instance.find_child("terrain_playable", true, false) as MeshInstance3D
+	var rw := _map_instance.find_child("river_water", true, false) as MeshInstance3D
+	const N_BORDER := 101
+	_lis_edge_xp.resize(N_BORDER)
+	_lis_edge_xm.resize(N_BORDER)
+	_lis_edge_zp.resize(N_BORDER)
+	_lis_edge_zm.resize(N_BORDER)
+	_lis_edge_xp.fill(6.0); _lis_edge_xm.fill(6.0); _lis_edge_zp.fill(6.0); _lis_edge_zm.fill(6.0)
+	if tp != null and tp.mesh != null and tp.mesh.get_surface_count() > 0:
+		var arr := tp.mesh.surface_get_arrays(0)
+		var t_verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX] if arr.size() > Mesh.ARRAY_VERTEX else PackedVector3Array()
+		var t_xf := tp.global_transform
+		for v in t_verts:
+			var wp := t_xf * v
+			if absf(wp.x - 300.0) < 4.5:
+				_lis_edge_xp[clampi(roundi((wp.z + 300.0) / 6.0), 0, N_BORDER - 1)] = wp.y
+			elif absf(wp.x + 300.0) < 4.5:
+				_lis_edge_xm[clampi(roundi((wp.z + 300.0) / 6.0), 0, N_BORDER - 1)] = wp.y
+			if absf(wp.z - 300.0) < 4.5:
+				_lis_edge_zp[clampi(roundi((wp.x + 300.0) / 6.0), 0, N_BORDER - 1)] = wp.y
+			elif absf(wp.z + 300.0) < 4.5:
+				_lis_edge_zm[clampi(roundi((wp.x + 300.0) / 6.0), 0, N_BORDER - 1)] = wp.y
+
+	var ring_root := Node3D.new()
+	ring_root.name = "LisExpandedRing"
+	_map_instance.add_child(ring_root)
+
+	# 1. Single-draw-call seamless outer terrain mesh (300..920 m) + concave collider.
+	const EXT_HALF := 928.0
+	const STEP := 32.0
+	const HOLE_HALF := 288.0
+	var cells := int(EXT_HALF * 2.0 / STEP)
+	var stride := cells + 1
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var idxs := PackedInt32Array()
+	for j in range(stride):
+		var wz := -EXT_HALF + float(j) * STEP
+		for i in range(stride):
+			var wx := -EXT_HALF + float(i) * STEP
+			var wy := _lis_outer_height(wx, wz)
+			verts.append(Vector3(wx, wy, wz))
+			var dx := _lis_outer_height(wx + STEP, wz) - _lis_outer_height(wx - STEP, wz)
+			var dz := _lis_outer_height(wx, wz + STEP) - _lis_outer_height(wx, wz - STEP)
+			norms.append(Vector3(-dx, 2.0 * STEP, -dz).normalized())
+			uvs.append(Vector2(wx, wz) * 0.04)
+	for j in range(cells):
+		for i in range(cells):
+			var x0 := -EXT_HALF + float(i) * STEP
+			var z0 := -EXT_HALF + float(j) * STEP
+			if x0 >= -HOLE_HALF and x0 + STEP <= HOLE_HALF and z0 >= -HOLE_HALF and z0 + STEP <= HOLE_HALF:
+				continue
+			var a := j * stride + i
+			var b := a + 1
+			var c := a + stride
+			var d := c + 1
+			idxs.append_array([a, b, c, b, d, c])
+	var t_arrays := []
+	t_arrays.resize(Mesh.ARRAY_MAX)
+	t_arrays[Mesh.ARRAY_VERTEX] = verts
+	t_arrays[Mesh.ARRAY_NORMAL] = norms
+	t_arrays[Mesh.ARRAY_TEX_UV] = uvs
+	t_arrays[Mesh.ARRAY_INDEX] = idxs
+	var outer_mesh := ArrayMesh.new()
+	outer_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, t_arrays)
+	var terrain_mat: Material = tp.get_active_material(0) if tp != null else null
+	if terrain_mat == null:
+		var fallback_mat := StandardMaterial3D.new()
+		fallback_mat.albedo_color = Color(0.22, 0.27, 0.14)
+		fallback_mat.roughness = 0.96
+		fallback_mat.metallic = 0.0
+		terrain_mat = fallback_mat
+	outer_mesh.surface_set_material(0, terrain_mat)
+	var outer_mi := MeshInstance3D.new()
+	outer_mi.name = "OuterForestTerrain"
+	outer_mi.mesh = outer_mesh
+	outer_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring_root.add_child(outer_mi)
+	var terrain_parent := _map_instance.get_node_or_null("Terrain")
+	var col_body := StaticBody3D.new()
+	col_body.name = "OuterForestTerrainCollision"
+	col_body.collision_layer = 1
+	col_body.collision_mask = 1
+	var col_shape := CollisionShape3D.new()
+	var concave := ConcavePolygonShape3D.new()
+	concave.set_faces(outer_mesh.get_faces())
+	col_shape.shape = concave
+	col_body.add_child(col_shape)
+	if terrain_parent != null:
+		terrain_parent.add_child(col_body)
+	else:
+		ring_root.add_child(col_body)
+
+	# 2. River surface extensions (north & south of +/-300 m) using river_water material.
+	var river_mat: Material = rw.get_active_material(0) if rw != null else null
+	if river_mat == null:
+		var wm := StandardMaterial3D.new()
+		wm.albedo_color = Color(0.05, 0.14, 0.18, 0.92)
+		wm.roughness = 0.12
+		river_mat = wm
+	for span in [[-920.0, -300.0, "RiverExt_N"], [300.0, 920.0, "RiverExt_S"]]:
+		var z0 := float(span[0])
+		var z1 := float(span[1])
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(220.0, absf(z1 - z0))
+		var rmi := MeshInstance3D.new()
+		rmi.name = String(span[2])
+		rmi.mesh = plane
+		rmi.material_override = river_mat
+		var mid_z := (z0 + z1) * 0.5
+		rmi.position = Vector3(LisWaterMaskScript.river_center_x(mid_z), LisWaterMaskScript.WATER_LEVEL, mid_z)
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring_root.add_child(rmi)
+
+	# 3. 6 outer forest clearings/outposts with rigid colliders + concrete pad exclusions (zero grass).
+	_lis_outpost_exclusions.clear()
+	var outposts := [
+		["res://Assets/frontline/bunker.glb", Vector2(-560.0, -520.0), 0.3, Vector2(16.0, 14.0)],
+		["res://Assets/frontline/observation_post.glb", Vector2(560.0, -480.0), -0.4, Vector2(14.0, 14.0)],
+		["res://Assets/handcrafted/forge/steppe_15_watchtower_steppe.glb", Vector2(-620.0, 140.0), 0.6, Vector2(14.0, 14.0)],
+		["res://Assets/handcrafted/forge/village_04_kolkhoz_hangar_holed.glb", Vector2(580.0, 220.0), -0.2, Vector2(26.0, 18.0)],
+		["res://Assets/frontline/bunker.glb", Vector2(-520.0, 560.0), 1.2, Vector2(16.0, 14.0)],
+		["res://Assets/frontline/observation_post.glb", Vector2(540.0, 620.0), -0.8, Vector2(14.0, 14.0)],
+	]
+	var pad_mat := StandardMaterial3D.new()
+	pad_mat.albedo_color = Color(0.45, 0.44, 0.41)
+	pad_mat.roughness = 0.94
+	pad_mat.metallic = 0.0
+	for op in outposts:
+		var p2: Vector2 = op[1]
+		var half2: Vector2 = op[3]
+		var rx := LisWaterMaskScript.river_center_x(p2.y)
+		if absf(p2.x - rx) < 110.0:
+			p2.x = rx + (-140.0 if p2.x < rx else 140.0)
+		var gy := _lis_outer_height(p2.x, p2.y)
+		var pad := MeshInstance3D.new()
+		var pb := BoxMesh.new()
+		pb.size = Vector3(half2.x * 2.0, 0.8, half2.y * 2.0)
+		pad.mesh = pb
+		pad.material_override = pad_mat
+		pad.position = Vector3(p2.x, gy - 0.15, p2.y)
+		pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pad.visibility_range_end = 420.0
+		ring_root.add_child(pad)
+		_lis_outpost_exclusions.append(Rect2(p2 - half2 - Vector2(4.0, 4.0), (half2 + Vector2(4.0, 4.0)) * 2.0))
+		var gpath := String(op[0])
+		if ResourceLoader.exists(gpath):
+			var packed := load(gpath) as PackedScene
+			if packed != null:
+				var inst := packed.instantiate() as Node3D
+				if inst != null:
+					inst.position = Vector3(p2.x, gy + 0.15, p2.y)
+					inst.rotation.y = float(op[2])
+					ring_root.add_child(inst)
+					var obody := StaticBody3D.new()
+					obody.collision_layer = 1
+					obody.collision_mask = 1
+					inst.add_child(obody)
+					for mi_n in inst.find_children("*", "MeshInstance3D", true, false):
+						var mi := mi_n as MeshInstance3D
+						if mi != null and mi.mesh != null:
+							mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+							mi.visibility_range_end = 480.0
+							var cs := CollisionShape3D.new()
+							cs.shape = mi.mesh.create_trimesh_shape()
+							cs.transform = mi.transform
+							obody.add_child(cs)
+
+	var scatter := _map_instance.get_node_or_null("Scatter")
+	if scatter != null and scatter.has_method("build_expanded_ring"):
+		scatter.call("build_expanded_ring", _lis_outpost_exclusions,
+				Callable(self, "_lis_outer_height"),
+				Callable(LisWaterMaskScript, "river_center_x"),
+				Callable(LisWaterMaskScript, "river_half_width"))
 
 
 func _neutralize_map_extras() -> void:
@@ -1014,8 +1230,8 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 func _spawn_missile_wave() -> void:
 	var count: int = MISSILE_WAVE_COUNTS[_intercept_wave]
 	var wave_no := _intercept_wave + 1
-	var edge_x := 270.0
-	var lane_half := 190.0
+	var edge_x := 760.0
+	var lane_half := 520.0
 	var lane_step := (lane_half * 2.0) / maxf(float(count) - 1.0, 1.0)
 	for i in range(count):
 		var lane := randf_range(-lane_half, lane_half) if count == 1 \

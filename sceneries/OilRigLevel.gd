@@ -61,9 +61,9 @@ func _scatter_legacy_map(_instance: Node3D) -> void:
 
 
 func _ready() -> void:
-	MAP_GROUND_SAFE = 420.0
-	MAP_FLIGHT_BOUND = 560.0
-	MAP_AIR_SAFE = 500.0
+	MAP_GROUND_SAFE = 1260.0
+	MAP_FLIGHT_BOUND = 1680.0
+	MAP_AIR_SAFE = 1500.0
 	_ground_y = 0.0
 	set_meta("disable_procedural_grass", true)
 	skip_material_upgrade = true
@@ -83,19 +83,93 @@ func _load_map() -> void:
 		_map_instance.position = Vector3.ZERO
 		var ocean := _map_instance.find_child("Ocean", true, false) as Node3D
 		if ocean != null:
-			ocean.scale = Vector3.ONE / RIG_SCALE
+			ocean.scale = Vector3(4.5, 1.0, 4.5) / RIG_SCALE
 	_neutralize_map_extras()
 	# BigLevel's fallback ground plane (3600x3600, brown) is far below a 400 m
 	# offshore deck and was rendering over/through the authored ocean shader.
 	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
 	if fallback_ground != null:
 		fallback_ground.visible = false
+	_build_expanded_offshore_ring()
 	_attach_atlas_materials()
 	_nudge_clear_hangar_gates()
 	_build_steel_colliders()
 	_setup_oilrig_lods_and_occluders()
 	_connect_water_kill()
 	_setup_oilrig_gate_triggers()
+
+
+func _build_expanded_offshore_ring() -> void:
+	if _map_instance == null:
+		return
+	if _map_instance.get_node_or_null("ExpandedOffshoreRing") != null:
+		return
+	var ring := Node3D.new()
+	ring.name = "ExpandedOffshoreRing"
+	_map_instance.add_child(ring)
+	var glbs := {
+		"core": load("res://maps/oil_rig/assets/platform_core.glb") as PackedScene,
+		"helipad": load("res://maps/oil_rig/assets/helipad.glb") as PackedScene,
+		"crane": load("res://maps/oil_rig/assets/crane.glb") as PackedScene,
+		"derrick": load("res://maps/oil_rig/assets/derrick.glb") as PackedScene,
+		"tanker": load("res://maps/oil_rig/assets/tanker.glb") as PackedScene,
+	}
+	var platforms := [
+		[Vector3(760.0, 0.0, -540.0), 0.35, true],
+		[Vector3(-820.0, 0.0, -480.0), -0.45, false],
+		[Vector3(680.0, 0.0, 720.0), 1.20, false],
+		[Vector3(-740.0, 0.0, 680.0), -1.10, true],
+	]
+	for pi in range(platforms.size()):
+		var spec: Array = platforms[pi]
+		var world_p: Vector3 = spec[0]
+		var yaw := float(spec[1])
+		var with_derrick := bool(spec[2])
+		var plat := Node3D.new()
+		plat.name = "SatelliteRig_%d" % pi
+		plat.position = world_p / RIG_SCALE
+		plat.rotation.y = yaw
+		ring.add_child(plat)
+		for pair in [
+			["core", Vector3.ZERO],
+			["helipad", Vector3(68.0, 88.0, 0.0)],
+			["derrick" if with_derrick else "crane", Vector3(0.0, 88.0, 0.0)],
+		]:
+			var ps: PackedScene = glbs.get(pair[0])
+			if ps == null:
+				continue
+			var inst := ps.instantiate() as Node3D
+			if inst == null:
+				continue
+			inst.position = pair[1]
+			plat.add_child(inst)
+			for mi_n in inst.find_children("*", "MeshInstance3D", true, false):
+				var mi := mi_n as MeshInstance3D
+				if mi != null:
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					mi.visibility_range_end = 1100.0 if pair[0] == "core" else 880.0
+
+	var tankers := [
+		[Vector3(0.0, 0.0, -980.0), 0.18],
+		[Vector3(1020.0, 0.0, 140.0), 1.42],
+		[Vector3(-960.0, 0.0, -180.0), -1.25],
+	]
+	var tanker_ps: PackedScene = glbs.get("tanker")
+	if tanker_ps != null:
+		for ti in range(tankers.size()):
+			var tp: Array = tankers[ti]
+			var ship := tanker_ps.instantiate() as Node3D
+			if ship == null:
+				continue
+			ship.name = "OffshoreTanker_%d" % ti
+			ship.position = (tp[0] as Vector3) / RIG_SCALE
+			ship.rotation.y = float(tp[1])
+			ring.add_child(ship)
+			for mi_n in ship.find_children("*", "MeshInstance3D", true, false):
+				var mi := mi_n as MeshInstance3D
+				if mi != null:
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					mi.visibility_range_end = 1200.0
 
 
 func _nudge_clear_hangar_gates() -> void:
@@ -231,8 +305,13 @@ func _connect_water_kill() -> void:
 	if _map_instance == null:
 		return
 	_water_zone = _map_instance.find_child("WaterKillZone", true, false) as Area3D
-	if _water_zone != null and not _water_zone.body_entered.is_connected(_on_oilrig_water_body):
-		_water_zone.body_entered.connect(_on_oilrig_water_body)
+	if _water_zone != null:
+		for ch in _water_zone.get_children():
+			if ch is CollisionShape3D and (ch as CollisionShape3D).shape is BoxShape3D:
+				var bs := (ch as CollisionShape3D).shape as BoxShape3D
+				bs.size = Vector3(16000.0, bs.size.y, 16000.0)
+		if not _water_zone.body_entered.is_connected(_on_oilrig_water_body):
+			_water_zone.body_entered.connect(_on_oilrig_water_body)
 
 
 func _physics_process(delta: float) -> void:
@@ -488,7 +567,7 @@ func _build_steel_colliders() -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/OilRigLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/oilrig_steel_v1_%s.bin" % stamp
+		cache_path = "user://terrain_cache/oilrig_steel_v2_%s.bin" % stamp
 		if not _rig_steel_faces_cache.is_empty():
 			cached_entries = _rig_steel_faces_cache
 		elif FileAccess.file_exists(cache_path):

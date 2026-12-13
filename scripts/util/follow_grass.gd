@@ -12,7 +12,7 @@ const FT := preload("res://scripts/util/frontline_terrain.gd")
 
 const GRID_SIDE := 4
 const ARENA_HALF := 160.0
-const PROMZONA_ARENA_HALF := 345.0
+const PROMZONA_ARENA_HALF := 960.0
 const CHUNK_SIZE := (ARENA_HALF * 2.0) / float(GRID_SIDE)
 const GROUND_GRID_STEP := 8.0
 const GROUND_MISSING := -1000.0
@@ -20,6 +20,7 @@ const GROUND_MISSING := -1000.0
 var map_name := ""
 var radius := 160.0
 var _arena_half := ARENA_HALF
+var _grid_side := GRID_SIDE
 var _chunk_size := CHUNK_SIZE
 var count := 0
 var base_color := Color(0.08, 0.10, 0.035)
@@ -149,7 +150,8 @@ func setup(p_map: String, quality: int) -> void:
 	_quality = quality
 	_rng.seed = hash(map_name) + 90210
 	_arena_half = PROMZONA_ARENA_HALF if map_name == "promzona_plavni" else ARENA_HALF
-	_chunk_size = (_arena_half * 2.0) / float(GRID_SIDE)
+	_grid_side = 8 if map_name == "promzona_plavni" else GRID_SIDE
+	_chunk_size = (_arena_half * 2.0) / float(_grid_side)
 	radius = _arena_half
 	if map_name == "steppe":
 		base_color = Color(0.052, 0.078, 0.024)
@@ -220,6 +222,8 @@ func _populate_all_chunks() -> void:
 		max_vis_near = 130.0
 		max_vis_mid = 160.0
 		max_vis_far = 190.0
+	if _grid_side > GRID_SIDE:
+		base_chunk_count = maxi(56, int(round(float(base_chunk_count) * 0.55)))
 
 	var focus_xz := Vector2(_clear_center.x, _clear_center.z)
 	var half_chunk := _chunk_size * 0.5
@@ -228,8 +232,8 @@ func _populate_all_chunks() -> void:
 	# previously added chunk and put its blades on the wrong terrain height.
 	var root_rx := -1
 	var root_rz := -1
-	for rz in range(GRID_SIDE):
-		for rx in range(GRID_SIDE):
+	for rz in range(_grid_side):
+		for rx in range(_grid_side):
 			var rcx := -_arena_half + (float(rx) + 0.5) * _chunk_size
 			var rcz := -_arena_half + (float(rz) + 0.5) * _chunk_size
 			if Vector2(rcx, rcz).distance_to(focus_xz) < 75.0:
@@ -247,8 +251,8 @@ func _populate_all_chunks() -> void:
 	var root_assigned := false
 	var total_instances := 0
 
-	for rz in range(GRID_SIDE):
-		for rx in range(GRID_SIDE):
+	for rz in range(_grid_side):
+		for rx in range(_grid_side):
 			var cx := -_arena_half + (float(rx) + 0.5) * _chunk_size
 			var cz := -_arena_half + (float(rz) + 0.5) * _chunk_size
 			var dist_focus := Vector2(cx, cz).distance_to(focus_xz)
@@ -275,7 +279,7 @@ func _populate_all_chunks() -> void:
 				var wz := cz + lz
 				if _clear_radius > 0.01 and Vector2(wx, wz).distance_to(focus_xz) < _clear_radius:
 					continue
-				if is_frontline and FT._hall_clear_zone(map_name, wx, wz):
+				if is_frontline and FT.is_grass_forbidden(map_name, wx, wz):
 					continue
 				var wy := _sample_arena_grid(grid, side, cells, step, wx, wz)
 				if is_frontline:
@@ -332,6 +336,7 @@ func _populate_all_chunks() -> void:
 				add_child(target_node)
 				target_node.global_position = Vector3(cx, 0.0, cz)
 			target_node.multimesh = mm
+			target_node.set_meta("qa_chunk_buffer", buf)
 			target_node.visibility_range_end = vis_end
 			target_node.visibility_range_end_margin = 16.0
 			target_node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF

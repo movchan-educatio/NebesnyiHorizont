@@ -212,6 +212,8 @@ static func spawn_dense_grass(parent: Node, center: Vector3 = Vector3.ZERO, radi
 			continue
 
 		if terrain != null:
+			if terrain.is_grass_forbidden(map_name, px, pz):
+				continue
 			var th := float(terrain.height_at(map_name, px, pz))
 			if th < float(terrain.water_level(map_name)) + 0.12:
 				continue
@@ -283,6 +285,8 @@ static func spawn_meadow_grass(parent: Node, centers: Array, count_per_center: i
 			var pz := c.z + sin(a) * r
 			var py := c.y
 			if terrain != null:
+				if terrain.is_grass_forbidden(map_name, px, pz):
+					continue
 				py = float(terrain.height_at(map_name, px, pz))
 				if py < float(terrain.water_level(map_name)) + 0.12:
 					continue

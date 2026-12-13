@@ -1,156 +1,1280 @@
 extends "res://sceneries/BigLevel.gd"
-## Покинутий аеропорт — ПОВНА паритетність з іншими картами.
-## Успадковуємо весь BigLevel (місії, бойову систему, БЧ, льотну школу,
-## РЕБ, погоду, HUD, треки, якість) і підміняємо лише географію карти.
+## Donetsk Airport (2100x2100 m real-geo DAP) — replaces the legacy airport.
+## Inherits BigLevel flight physics, weapons, FPV camera, HUD, audio and
+## mission systems while supplying authored architecture, matte PBR surfaces,
+## crisp runway 08/26 markings, MultiMesh vegetation/props and hollow trimesh
+## collisions for fly-through hangars, terminal halls and overpass spans.
 
-const AIRPORT_GLB := "res://Assets/maps/abandoned_airport.glb"
-const AIRPORT_LANDMARKS_GLB := "res://Assets/maps/airport_landmarks.glb"
-const GATE_BIG := "res://tracks/gates/Gate_7x6_Simple.tscn"
-const GATE_SMALL := "res://tracks/gates/Gate_5x5_Simple.tscn"
-const TREE_OAK := "res://Assets/frontline/oak.glb"
-const TREE_PINE := "res://Assets/frontline/pine.glb"
+const MAP_MODELS := "res://maps/airport_new/models/"
+const MAP_TEX := "res://maps/airport_new/textures/"
+const MAP_DATA := "res://maps/airport_new/data/"
+const LOWPOLY_PROPS := "res://Assets/handcrafted/props_lowpoly/"
+const FRONTLINE_DIR := "res://Assets/frontline/"
+
 const VegAssetsScript := preload("res://scripts/util/vegetation_assets.gd")
+const GRASS_SHADER := preload("res://Assets/grass_wind.gdshader")
+const FreecourseScript := preload("res://scripts/util/freestyle_course.gd")
 
-const HIDDEN_DEC := ["DEC__M_Green", "DEC__M_Ground", "DEC__M_Hill",
-	"DEC__M_Corrugated", "DEC__M_Rust", "DEC__M_Steel", "DEC__M_Concrete", "DEC__M_Rubber",
-	"DEC__M_Yellow", "COL__M_Yellow", "DEC__M_Marking"]
+const DEFAULT_SPAWN_POS := Vector3(0.0, 2.8, -175.0)
+const DEFAULT_SPAWN_YAW := PI
 
+const HM_TLAT := 48.0690
+const HM_TLON := 37.7415
+
+## Building and hangar clear boxes [x0, z0, x1, z1] in Godot world coords.
+const BUILDING_EXCLUSIONS := [
+	[-32.0, 44.0, 120.0, 110.0],     # NewTerminal + HeroFacade
+	[196.0, -24.0, 240.0, 18.0],     # ControlTower shaft & base
+	[244.0, -108.0, 276.0, -52.0],   # FuelTanks
+	[282.0, -98.0, 318.0, -62.0],    # RadarStation
+	[314.0, -214.0, 366.0, -156.0],  # Hangar_A
+	[596.0, 10.0, 654.0, 70.0],     # Hangar_B (clear east pad)
+	[-528.0, -70.0, -472.0, -10.0],  # Hangar_C
+	[-608.0, -168.0, -552.0, -112.0],# CollapsedHangar
+	[352.0, 372.0, 442.0, 456.0],    # OldTerminalRuins
+	[-235.0, 116.0, 235.0, 162.0],   # DepartureOverpass corridor
+	[595.0, -195.0, 645.0, -145.0],  # AircraftWreck_A
+	[-545.0, -60.0, -495.0, -10.0],  # AircraftWreck_B
+	[405.0, 515.0, 455.0, 565.0],    # AirlinerWreck2
+]
+
+## Authored open hangar fly-through axes [center, yaw_rad].
+const HANGAR_CORRIDORS := [
+	[Vector3(340.0, 0.0, -185.0), 0.35],
+	[Vector3(625.0, 0.0, 40.0), -0.20],
+	[Vector3(-500.0, 0.0, -40.0), 0.90],
+]
+
+static var _cached_hm_grid: Array = []
+static var _cached_hm_med := 0.0
+static var _cached_hm_bounds := Vector4(-1000.0, 1000.0, -1000.0, 1000.0)
+static var _cached_apron_polys: Array = []
+static var _cached_taxi_polys: Array = []
+
+var _mats: Dictionary = {}
+var _hm_grid: Array = []
+var _hm_med := 0.0
+var _hm_x0 := -1000.0
+var _hm_x1 := 1000.0
+var _hm_y0 := -1000.0
+var _hm_y1 := 1000.0
+var _apron_polys: Array = []
+var _taxi_polys: Array = []
+var _airport_world_built := false
+var _airport_rng := RandomNumberGenerator.new()
 var _grass_hide_attempts := 0
-var _landmark_meshes_cache: Dictionary = {}
 
 
+static func clear_static_caches() -> void:
+	_cached_hm_grid.clear()
+	_cached_apron_polys.clear()
+	_cached_taxi_polys.clear()
 
 
 func _map_path() -> String:
-	return AIRPORT_GLB
+	return ""
 
 
-## Оновлюємо процедурні Voronoi-матеріали карти на повноцінні 2K Triplanar PBR
-## (бетон, злітний асфальтобетон перону, гофрований метал ангарів, іржа, фарбована штукатурка).
-func _apply_map_materials(node: Node) -> void:
-	if node == null:
-		return
-	var tarmac_mat := (FrontlineTerrainScript._pbr("hall_concrete", Color(0.65, 0.64, 0.61), 0.06) as StandardMaterial3D).duplicate() as StandardMaterial3D
-	tarmac_mat.uv1_triplanar = true
-	tarmac_mat.uv1_world_triplanar = true
-	tarmac_mat.uv1_scale = Vector3(0.06, 0.06, 0.06)
-	tarmac_mat.roughness = 0.88
-	var pbr_by_mesh := {
-		"COL__M_Concrete": FrontlineTerrainScript._pbr("hall_concrete", Color(0.76, 0.74, 0.70), 0.16),
-		"DEC__M_FarConc": FrontlineTerrainScript._pbr("hall_concrete", Color(0.72, 0.70, 0.66), 0.14),
-		"COL__M_Tarmac": tarmac_mat,
-		"DEC__M_Tarmac": tarmac_mat,
-		"COL__M_Ground": tarmac_mat,
-		"COL__M_Corrugated": FrontlineTerrainScript._pbr("steel", Color(0.64, 0.66, 0.68), 0.24),
-		"COL__M_Rust": FrontlineTerrainScript._pbr("hall_rust", Color(0.70, 0.50, 0.38), 0.28),
-		"COL__M_Steel": FrontlineTerrainScript._pbr("hall_metal", Color(0.62, 0.65, 0.68), 0.26),
-		"COL__M_Paint": FrontlineTerrainScript._pbr("plaster", Color(0.74, 0.71, 0.65), 0.22),
-		"DEC__M_Paint": FrontlineTerrainScript._pbr("plaster", Color(0.72, 0.69, 0.63), 0.22),
-		"COL__M_Brick": FrontlineTerrainScript._pbr("brick", Color(0.68, 0.44, 0.36), 0.38),
-		"DEC__M_Brick": FrontlineTerrainScript._pbr("brick", Color(0.68, 0.44, 0.36), 0.38),
-		"COL__M_Wood": FrontlineTerrainScript._pbr("wood", Color(0.62, 0.48, 0.34), 0.32),
-		"DEC__M_Wood": FrontlineTerrainScript._pbr("wood", Color(0.62, 0.48, 0.34), 0.32),
-	}
-	var all_meshes: Array[MeshInstance3D] = []
-	_collect_meshes(node, all_meshes)
-	for mi in all_meshes:
-		if mi.name in HIDDEN_DEC:
-			mi.visible = false
-			continue
-		if pbr_by_mesh.has(mi.name):
-			var pmat := pbr_by_mesh[mi.name] as Material
-			if pmat != null:
-				mi.material_override = pmat
-				if mi.name in ["COL__M_Tarmac", "DEC__M_Tarmac", "COL__M_Ground"]:
-					mi.set_meta("no_batch", true)
+func _apply_map_materials(_node: Node) -> void:
+	pass
 
 
 func _scatter_legacy_map(_instance: Node3D) -> void:
 	pass
 
 
-var _airport_props_built := false
-
-
-func _ensure_airport_props_built() -> void:
-	if _airport_props_built:
-		return
-	_airport_props_built = true
-	_hide_procedural_grass()
-	_replace_trees()
-	_spawn_detailed_props()
-	_build_airport_historical_landmarks()
-	_build_airport_freestyle_zones()
-	# Props/landmarks/freestyle builders create trimeshes and box bodies after
-	# _build_airport_collision(); harden them too so glass, walls, towers,
-	# hangars, helipads and apron slabs are all solid on the flight layer.
-	_harden_solid_colliders(self)
-	_apply_airport_minor_prop_lods()
-
-
-## Small props that carry no visibility range yet fade out beyond 480 m.  The
-## airport GLB merges walls per material (no separable hangar/terminal volumes),
-## so no occluders are added: a box inside a hollow shell could hide aircraft
-## or interiors seen through doors and glass.
-func _apply_airport_minor_prop_lods() -> void:
-	var stack: Array[Node] = [self]
-	var changed := 0
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		var lname := String(n.name).to_lower()
-		if n is Drone or n is CanvasLayer or lname.contains("gate") or lname.contains("ring") \
-				or lname.contains("spawn") or lname.contains("marker"):
-			continue
-		if n is MeshInstance3D:
-			var mi := n as MeshInstance3D
-			if mi.mesh != null and mi.visibility_range_end <= 0.0:
-				var size := mi.mesh.get_aabb().size * mi.global_transform.basis.get_scale().abs()
-				if maxf(size.x, maxf(size.y, size.z)) < 8.0:
-					mi.visibility_range_end = 480.0
-					mi.visibility_range_end_margin = 40.0
-					mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-					changed += 1
-		for c in n.get_children():
-			stack.append(c)
-	print("[Airport] minor prop LODs applied: %d" % changed)
-
-
 func _ready() -> void:
-	# Карта 900×900 м — стандартні межі BigLevel (152/182 м) занадто тісні.
-	MAP_GROUND_SAFE = 430.0
-	MAP_FLIGHT_BOUND = 470.0
-	MAP_AIR_SAFE = 450.0
-	_ground_y = 0.12
+	MAP_GROUND_SAFE = 960.0
+	MAP_FLIGHT_BOUND = 1040.0
+	MAP_AIR_SAFE = 1000.0
+	_ground_y = 0.35
 	set_meta("disable_procedural_grass", true)
-	_defer_loading_dismiss = true
-	_defer_training_rings = true
+	skip_material_upgrade = true
 	super._ready()
 	_force_touch_mode()
 	var radio := get_node_or_null("RadioController")
 	if radio != null:
 		radio.set("hover_assist", false)
 		radio.set("test_throttle", -1.0)
-	await get_tree().physics_frame
-	await get_tree().physics_frame
-	_connect_horizon_assist()
-	_ensure_airport_props_built()
-	await get_tree().physics_frame
-	await get_tree().physics_frame
-	if Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training \
-			and not _mission_finished:
-		_spawn_training_rings()
-	call_deferred("_dismiss_global_loading_overlay")
+	_hide_legacy_grass()
 
 
-## Стартовий баррель BigLevel стоїть біля початку координат і ставить дрон
-## нижче рівня нашого GLB-ґрунту. Для аеропорту використовуємо власну безпечну
-## точку в повітрі над льотним полем.
+func _load_map() -> void:
+	_prepare_bedrock_floor()
+	_build_heightfield()
+	_build_airport_materials()
+	_build_airport_world()
+	_build_runway_markings()
+	_build_airport_props_multimesh()
+	_build_airport_trees()
+	_build_airport_steppe_grass()
+	_apply_airport_grade()
+
+
+func _tune_map_environment() -> void:
+	super._tune_map_environment()
+	_apply_airport_grade()
+
+
+func _apply_airport_grade() -> void:
+	var mobile := QualityManagerScript.is_mobile_renderer()
+	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if we != null and we.environment != null:
+		var env := we.environment
+		env.background_mode = Environment.BG_SKY
+		var sky := Sky.new()
+		var sm := ProceduralSkyMaterial.new()
+		sm.sky_top_color = Color(0.24, 0.44, 0.68)
+		sm.sky_horizon_color = Color(0.92, 0.78, 0.59)
+		sm.sky_curve = 0.14
+		sm.sky_energy_multiplier = 1.02
+		sm.ground_bottom_color = Color(0.32, 0.29, 0.22)
+		sm.ground_horizon_color = Color(0.86, 0.74, 0.56)
+		sm.ground_curve = 0.10
+		sm.sun_angle_max = 6.0
+		sm.sun_curve = 0.05
+		sky.sky_material = sm
+		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+		env.sky = sky
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_energy = 0.52
+		env.ambient_light_sky_contribution = 0.72
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+		env.background_energy_multiplier = 0.92
+
+		# Mobile-safe exponential atmospheric fog + gentle ground mist.
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_light_color = Color(0.85, 0.77, 0.65, 1.0)
+		env.fog_light_energy = 0.85
+		env.fog_sun_scatter = 0.44
+		env.fog_density = 0.00056
+		env.fog_aerial_perspective = 0.45
+		env.fog_sky_affect = 0.34
+		env.fog_height = 5.0
+		env.fog_height_density = 0.0055
+
+		env.volumetric_fog_enabled = false
+		env.volumetric_fog_density = 0.0
+		env.sdfgi_enabled = false
+		env.ssao_enabled = false
+		env.ssil_enabled = false
+		env.ssr_enabled = false
+		if mobile:
+			env.glow_enabled = false
+		else:
+			env.glow_enabled = QualityManagerScript.get_active_level() > QualityManagerScript.Level.LOW
+			env.glow_intensity = 0.28
+			env.glow_strength = 0.65
+			env.glow_bloom = 0.04
+
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_white = 5.5
+		env.tonemap_exposure = 1.04
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.0
+		env.adjustment_contrast = 1.05
+		env.adjustment_saturation = 1.06
+
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun != null:
+		sun.rotation_degrees = Vector3(-21.0, -56.0, 0.0)
+		sun.light_color = Color(1.0, 0.80, 0.58, 1.0)
+		sun.light_energy = 2.65
+		sun.light_volumetric_fog_energy = 0.0
+		QualityManagerScript.apply_sun(sun)
+		if we != null and we.environment != null:
+			QualityManagerScript.align_sky_to_sun(we.environment, sun)
+	var fill := get_node_or_null("FillLight") as DirectionalLight3D
+	if fill != null:
+		fill.queue_free()
+
+
+func _hide_legacy_grass() -> void:
+	_grass_hide_attempts += 1
+	for n in ["DenseGrassFoliage", "DenseGrassFar", "FollowGrass"]:
+		var node := get_node_or_null(n)
+		if node != null:
+			node.visible = false
+	if _grass_hide_attempts < 4:
+		call_deferred("_hide_legacy_grass")
+
+
+func _force_touch_mode() -> void:
+	var touch := get_node_or_null("/root/TouchControls")
+	if touch == null or not bool(touch.get("enabled")):
+		return
+	var wifi := get_node_or_null("/root/ElrsWifiInput")
+	var elrs_ok := wifi != null and (bool(wifi.get("valid"))
+			or bool(wifi.call("was_recently_active", 20000)))
+	if elrs_ok:
+		if bool(touch.get("touch_mode")):
+			touch.call("set_controller_only", true)
+		return
+	if OS.get_name() == "iOS" or OS.has_environment("TOUCH_CONTROLS"):
+		touch.call("set_controller_only", false)
+
+
+# ------------------------------------------------------------------ heightfield
+func _build_heightfield() -> void:
+	if not _cached_hm_grid.is_empty():
+		_hm_grid = _cached_hm_grid
+		_hm_med = _cached_hm_med
+		_hm_x0 = _cached_hm_bounds.x
+		_hm_x1 = _cached_hm_bounds.y
+		_hm_y0 = _cached_hm_bounds.z
+		_hm_y1 = _cached_hm_bounds.w
+		_apron_polys = _cached_apron_polys
+		_taxi_polys = _cached_taxi_polys
+		return
+
+	var f := FileAccess.open(MAP_DATA + "dem_wide.json", FileAccess.READ)
+	if f != null:
+		var dem: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if dem is Dictionary:
+			var n: int = int(dem["n"])
+			var lat_r: Array = dem["lat_range"]
+			var lon_r: Array = dem["lon_range"]
+			_hm_y0 = deg_to_rad(float(lat_r[0]) - HM_TLAT) * 6371000.0
+			_hm_y1 = deg_to_rad(float(lat_r[1]) - HM_TLAT) * 6371000.0
+			var kx := cos(deg_to_rad(HM_TLAT))
+			_hm_x0 = deg_to_rad(float(lon_r[0]) - HM_TLON) * 6371000.0 * kx
+			_hm_x1 = deg_to_rad(float(lon_r[1]) - HM_TLON) * 6371000.0 * kx
+			var g: Array = []
+			for row_v in dem["grid_south_to_north"]:
+				var r := PackedFloat32Array()
+				for v in row_v:
+					r.append(float(v))
+				g.append(r)
+			for _it in 8:
+				var ng: Array = []
+				for i in n:
+					var nr := PackedFloat32Array()
+					for j in n:
+						var s := 0.0
+						var c := 0
+						for di in [-1, 0, 1]:
+							for dj in [-1, 0, 1]:
+								var ii: int = i + di
+								var jj: int = j + dj
+								if ii >= 0 and ii < n and jj >= 0 and jj < n:
+									s += float((g[ii] as PackedFloat32Array)[jj])
+									c += 1
+						nr.append(s / float(c))
+					ng.append(nr)
+				g = ng
+			_hm_grid = g
+			var flat: Array = []
+			for row_v in g:
+				for v in row_v:
+					flat.append(float(v))
+			flat.sort()
+			_hm_med = float(flat[flat.size() / 2])
+
+	var gf := FileAccess.open(MAP_DATA + "geo_wide.json", FileAccess.READ)
+	if gf != null:
+		var geo: Variant = JSON.parse_string(gf.get_as_text())
+		gf.close()
+		if geo is Dictionary:
+			for feat_v in geo["features"]:
+				var feat: Dictionary = feat_v
+				var tags: Dictionary = feat["tags"]
+				var aeroway := String(tags.get("aeroway", ""))
+				if aeroway != "apron" and aeroway != "taxiway" and aeroway != "taxilane":
+					continue
+				var pts: Array = feat["pts"]
+				if pts.size() < 3:
+					continue
+				var poly := PackedVector2Array()
+				for p_v in pts:
+					var pp: Array = p_v
+					poly.append(Vector2(float(pp[0]), float(pp[1])))
+				if poly.size() > 1 and poly[0] == poly[poly.size() - 1]:
+					poly.remove_at(poly.size() - 1)
+				var mnx := 1e9
+				var mxx := -1e9
+				var mny := 1e9
+				var mxy := -1e9
+				for p2 in poly:
+					mnx = minf(mnx, p2.x); mxx = maxf(mxx, p2.x)
+					mny = minf(mny, p2.y); mxy = maxf(mxy, p2.y)
+				var area := (mxx - mnx) * (mxy - mny)
+				var nm := String(tags.get("name", ""))
+				if aeroway == "apron":
+					if nm == "Apron K" or nm == "Apron L" or (area > 800.0 and absf(mnx) <= 1080.0 and absf(mny) <= 1080.0):
+						_apron_polys.append(poly)
+				else:
+					if area > 900.0 and absf(mnx) <= 1080.0 and absf(mny) <= 1080.0:
+						_taxi_polys.append(poly)
+
+	_cached_hm_grid = _hm_grid
+	_cached_hm_med = _hm_med
+	_cached_hm_bounds = Vector4(_hm_x0, _hm_x1, _hm_y0, _hm_y1)
+	_cached_apron_polys = _apron_polys
+	_cached_taxi_polys = _taxi_polys
+
+
+func _terrain_h(x: float, z_godot: float) -> float:
+	if _hm_grid.is_empty():
+		return -0.2
+	var ny := -z_godot
+	var n: int = _hm_grid.size()
+	var gx := clampf((x - _hm_x0) / maxf(_hm_x1 - _hm_x0, 1.0) * float(n - 1), 0.0, float(n - 1))
+	var gy := clampf((ny - _hm_y0) / maxf(_hm_y1 - _hm_y0, 1.0) * float(n - 1), 0.0, float(n - 1))
+	var x0i := int(floor(gx))
+	var y0i := int(floor(gy))
+	var x1i := mini(x0i + 1, n - 1)
+	var y1i := mini(y0i + 1, n - 1)
+	var fx := gx - float(x0i)
+	var fy := gy - float(y0i)
+	var g00: float = (_hm_grid[y0i] as PackedFloat32Array)[x0i]
+	var g10: float = (_hm_grid[y0i] as PackedFloat32Array)[x1i]
+	var g01: float = (_hm_grid[y1i] as PackedFloat32Array)[x0i]
+	var g11: float = (_hm_grid[y1i] as PackedFloat32Array)[x1i]
+	var hraw := lerpf(lerpf(g00, g10, fx), lerpf(g01, g11, fx), fy)
+	var h := clampf(hraw - _hm_med, -1.2, 1.2)
+	var pt := Vector2(x, ny)
+	if pt.distance_to(Vector2(-40.0, 189.0)) < 520.0 or pt.distance_to(Vector2(545.0, 187.0)) < 470.0:
+		h = -0.15
+	if pt.distance_to(Vector2(44.0, -41.0)) < 240.0:
+		h = -0.15
+	if absf(ny - 675.0) < 110.0:
+		h = minf(h, -0.05)
+	return h - 0.2
+
+
+func _in_poly_xy(px: float, py: float, poly: PackedVector2Array) -> bool:
+	var inside := false
+	var j: int = poly.size() - 1
+	for i in poly.size():
+		var xi: float = poly[i].x
+		var yi: float = poly[i].y
+		var xj: float = poly[j].x
+		var yj: float = poly[j].y
+		if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi + 1e-9) + xi):
+			inside = not inside
+		j = i
+	return inside
+
+
+func _surface_h(x: float, z_godot: float) -> float:
+	var t := _terrain_h(x, z_godot)
+	var ny := -z_godot
+	for poly_v in _apron_polys:
+		if _in_poly_xy(x, ny, poly_v):
+			t = maxf(t, 0.35)
+			break
+	for poly_v in _taxi_polys:
+		if _in_poly_xy(x, ny, poly_v):
+			t = maxf(t, 0.30)
+			break
+	if absf(z_godot + 675.0) < 32.0 and absf(x) < 1078.0:
+		t = maxf(t, 0.14)
+	if x >= -25.0 and x <= 113.0 and z_godot >= 53.0 and z_godot <= 102.0:
+		t = maxf(t, 0.45)
+	return t
+
+
+func _find_ground_y(x: float, z: float) -> float:
+	return _surface_h(x, z)
+
+
+func _is_on_paved_surface(x: float, z_godot: float, margin: float = 0.0) -> bool:
+	var ny := -z_godot
+	for poly_v in _apron_polys:
+		if _in_poly_xy(x, ny, poly_v):
+			return true
+	for poly_v in _taxi_polys:
+		if _in_poly_xy(x, ny, poly_v):
+			return true
+	if margin > 0.1:
+		for off in [Vector2(margin, 0), Vector2(-margin, 0), Vector2(0, margin), Vector2(0, -margin)]:
+			for poly_v in _apron_polys:
+				if _in_poly_xy(x + off.x, ny + off.y, poly_v):
+					return true
+			for poly_v in _taxi_polys:
+				if _in_poly_xy(x + off.x, ny + off.y, poly_v):
+					return true
+	# Runway 08/26 strip (incl. shoulder buffer)
+	var rwy_ang := deg_to_rad(0.8)
+	var rwy_z := -675.0 - x * sin(rwy_ang)
+	if absf(z_godot - rwy_z) < 34.0 + margin and absf(x) < 1085.0 + margin:
+		return true
+	# South landside road + parking strip
+	if z_godot >= 178.0 - margin and z_godot <= 272.0 + margin and absf(x) <= 530.0:
+		return true
+	# East access road near tower & fuel depot
+	if x >= 220.0 - margin and x <= 440.0 + margin and z_godot >= -230.0 and z_godot <= 210.0:
+		if absf((z_godot - 60.0) + (x - 264.0) * 0.36) < 12.0 + margin:
+			return true
+	return false
+
+
+func _is_inside_building_or_hangar(x: float, z_godot: float, pad: float = 0.0) -> bool:
+	for b in BUILDING_EXCLUSIONS:
+		if x >= float(b[0]) - pad and x <= float(b[2]) + pad \
+				and z_godot >= float(b[1]) - pad and z_godot <= float(b[3]) + pad:
+			return true
+	return false
+
+
+func _is_in_hangar_corridor(x: float, z_godot: float, pad: float = 16.0) -> bool:
+	for h in HANGAR_CORRIDORS:
+		var hc: Vector3 = h[0]
+		var yaw: float = float(h[1])
+		var rel := Vector3(x - hc.x, 0.0, z_godot - hc.z).rotated(Vector3.UP, -yaw)
+		if absf(rel.x) < 21.0 + pad and absf(rel.z) < 14.0 + pad * 0.4:
+			return true
+	return false
+
+
+func _is_ground_spot_clear(x: float, z: float) -> bool:
+	if absf(x) > MAP_GROUND_SAFE or absf(z) > MAP_GROUND_SAFE:
+		return false
+	return not _is_inside_building_or_hangar(x, z, 3.0) and not _is_in_hangar_corridor(x, z, 10.0)
+
+
+func _special_ground_point(x: float, z: float) -> Vector3:
+	var px := clampf(x, -MAP_GROUND_SAFE, MAP_GROUND_SAFE)
+	var pz := clampf(z, -MAP_GROUND_SAFE, MAP_GROUND_SAFE)
+	if not _is_ground_spot_clear(px, pz):
+		for r in [24.0, 48.0, 76.0]:
+			for a_i in range(8):
+				var ang := TAU * float(a_i) / 8.0
+				var cx := clampf(px + cos(ang) * r, -MAP_GROUND_SAFE, MAP_GROUND_SAFE)
+				var cz := clampf(pz + sin(ang) * r, -MAP_GROUND_SAFE, MAP_GROUND_SAFE)
+				if _is_ground_spot_clear(cx, cz):
+					return Vector3(cx, _surface_h(cx, cz) + 0.05, cz)
+	return Vector3(px, _surface_h(px, pz) + 0.05, pz)
+
+
+# ------------------------------------------------------------------ materials
+func _pbr_mat(mat_name: String, set_name: String, tint: Color, world_scale: float,
+		rough: float = 0.94, specular: float = 0.14, metal: float = 0.0,
+		normal_scale: float = 0.72) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.resource_name = mat_name
+	m.albedo_texture = load(MAP_TEX + set_name + "_albedo.png")
+	m.albedo_color = tint
+	var orm := load(MAP_TEX + set_name + "_orm.png") as Texture2D
+	if orm != null:
+		m.ao_texture = orm
+		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.roughness_texture = orm
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+		if metal > 0.01:
+			m.metallic_texture = orm
+			m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	m.normal_texture = load(MAP_TEX + set_name + "_normal.png")
+	m.normal_enabled = (m.normal_texture != null)
+	m.normal_scale = normal_scale
+	m.roughness = rough
+	m.metallic = metal
+	m.metallic_specular = specular
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3(world_scale, world_scale, world_scale)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return m
+
+
+func _flat_mat(mat_name: String, col: Color, rough: float = 0.92, metal: float = 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.resource_name = mat_name
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	m.metallic_specular = 0.12
+	return m
+
+
+func _build_airport_materials() -> void:
+	# Strictly matte concrete/asphalt/steppe: metallic=0, specular=0.10..0.11, roughness>=0.93
+	_mats["Concrete"] = _pbr_mat("PBR_Concrete", "concrete", Color(0.84, 0.82, 0.78), 0.38, 0.94, 0.11, 0.0, 0.68)
+	_mats["ConcreteDark"] = _pbr_mat("PBR_ConcreteDark", "concrete", Color(0.66, 0.64, 0.61), 0.36, 0.95, 0.10, 0.0, 0.72)
+	_mats["ConcreteSlab"] = _pbr_mat("PBR_ConcreteSlab", "concrete", Color(0.82, 0.81, 0.77), 0.11, 0.95, 0.11, 0.0, 0.76)
+	_mats["ConcreteLight"] = _pbr_mat("PBR_ConcreteLight", "concrete", Color(0.88, 0.86, 0.82), 0.38, 0.93, 0.11, 0.0, 0.65)
+	_mats["ApronSlab"] = _pbr_mat("PBR_ApronSlab", "concrete", Color(0.84, 0.83, 0.79), 0.075, 0.95, 0.10, 0.0, 0.78)
+	_mats["Asphalt"] = _pbr_mat("PBR_Asphalt", "asphalt", Color(0.56, 0.57, 0.59), 0.042, 0.93, 0.11, 0.0, 0.72)
+	_mats["Steppe"] = _pbr_mat("PBR_Steppe", "steppe", Color(0.70, 0.69, 0.54), 0.032, 0.98, 0.06, 0.0, 0.62)
+	_mats["RustSteel"] = _pbr_mat("PBR_RustSteel", "rustmetal", Color(0.76, 0.68, 0.62), 0.42, 0.78, 0.32, 0.45, 0.45)
+	_mats["CorrugatedRust"] = _pbr_mat("PBR_CorrugatedRust", "rustmetal", Color(0.82, 0.75, 0.68), 0.28, 0.82, 0.26, 0.35, 0.48)
+	_mats["DarkSteel"] = _pbr_mat("PBR_DarkSteel", "rustmetal", Color(0.42, 0.41, 0.41), 0.45, 0.74, 0.35, 0.50, 0.42)
+	_mats["MarkingWhite"] = _flat_mat("MarkingWhite", Color(0.92, 0.91, 0.87), 0.92, 0.0)
+	_mats["MarkingYellow"] = _flat_mat("MarkingYellow", Color(0.92, 0.72, 0.14), 0.92, 0.0)
+	var glass := StandardMaterial3D.new()
+	glass.resource_name = "PBR_BrokenGlass"
+	glass.albedo_color = Color(0.56, 0.68, 0.76, 0.48)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.metallic = 0.75
+	glass.roughness = 0.18
+	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mats["BrokenGlass"] = glass
+
+
+# ------------------------------------------------------------------ world build
+func _build_airport_world() -> void:
+	if _airport_world_built:
+		return
+	_airport_world_built = true
+	_airport_rng.seed = 480736
+
+	# Deep world plane safety net under DEM terrain
+	var gb := StaticBody3D.new()
+	gb.name = "AirportBasePlane"
+	gb.collision_layer = 1
+	gb.collision_mask = 1
+	var gs := CollisionShape3D.new()
+	gs.shape = WorldBoundaryShape3D.new()
+	gb.add_child(gs)
+	gb.position = Vector3(0.0, -1.5, 0.0)
+	add_child(gb)
+
+	# Distant steppe disc out to 3400 m horizon
+	var disc := MeshInstance3D.new()
+	disc.name = "SteppeHorizonDisc"
+	var dm := CylinderMesh.new()
+	dm.top_radius = 3400.0
+	dm.bottom_radius = 3400.0
+	dm.height = 0.4
+	dm.radial_segments = 48
+	disc.mesh = dm
+	disc.position = Vector3(0.0, -0.62, 0.0)
+	disc.material_override = _mats["Steppe"]
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(disc)
+
+	# Ground + Apron + Runway (exact trimesh floor collision so drone & vehicles sit flush)
+	_load_airport_model("ApronAndRunway.glb", Vector3.ZERO, 0.0, true, "ApronAndRunway", 1.0, false, true)
+
+	# Core architectural landmarks (hollow trimesh collisions, fly-through interiors/openings preserved)
+	_load_airport_model("NewTerminal.glb", Vector3(0.0, -0.3, 0.0), 0.0, true, "NewTerminal")
+	_load_airport_model("ControlTower.glb", Vector3(0.0, -0.3, 0.0), 0.0, true, "ControlTower")
+	_load_airport_model("DepartureOverpass.glb", Vector3(0.0, -0.6, 0.0), 0.0, true, "DepartureOverpass")
+	_load_airport_model("ContextBlocks.glb", Vector3(0.0, -0.4, 0.0), 0.0, true, "ContextBlocks")
+	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, -0.4, 0.0), 0.0, true, "OldTerminalRuins")
+	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade")
+	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, true, "HeroFacadeNorth")
+	_load_airport_model("HeroCab.glb", Vector3(216.0, 40.35, -4.0), 0.3, true, "HeroCab")
+
+	# Wrecks, industrial structures & open-ended hangars
+	_load_airport_model("AircraftWreck.glb", Vector3(620.0, _surface_h(620.0, -170.0), -170.0), 0.7, true, "AircraftWreck_A")
+	_load_airport_model("AircraftWreck.glb", Vector3(-520.0, _surface_h(-520.0, -35.0), -35.0), -0.5, true, "AircraftWreck_B", 0.8)
+	_load_airport_model("AirlinerWreck2.glb", Vector3(430.0, _surface_h(430.0, 540.0) - 0.2, 540.0), 1.5, true, "AirlinerWreck2")
+	_load_airport_model("FighterWreck.glb", Vector3(520.0, _surface_h(520.0, -260.0) - 0.35, -260.0), 2.2, true, "FighterWreck", 1.0, true)
+	_load_airport_model("HeliWreck.glb", Vector3(-480.0, _surface_h(-480.0, -15.0) - 0.25, -15.0), 0.8, true, "HeliWreck", 1.0, true)
+	_load_airport_model("RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, true, "RadarStation", 1.0, true)
+	_load_airport_model("FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, true, "FuelTanks", 1.0, true)
+	_load_airport_model("Crane.glb", Vector3(118.0, _surface_h(118.0, 78.0), 78.0), -0.5, true, "Crane", 1.0, true)
+	_load_airport_model("Scaffold.glb", Vector3(112.0, _surface_h(112.0, 95.0), 95.0), 0.2, true, "Scaffold_Hall", 1.0, true)
+	_load_airport_model("Scaffold.glb", Vector3(240.0, _surface_h(240.0, 30.0), 30.0), -0.3, true, "Scaffold_Tower", 1.0, true)
+	_load_airport_model("Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, true, "Substation", 1.0, true)
+	_load_airport_model("WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, true, "WaterTower", 1.0, true)
+	_load_airport_model("CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, true, "CollapsedHangar", 1.0, true)
+
+	# Clean fly-through Hangars A, B, C (fixed Blender gable roof, full 21x6m open bore)
+	_load_airport_model("Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, true, "Hangar_A")
+	_load_airport_model("Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, true, "Hangar_B")
+	_load_airport_model("Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, true, "Hangar_C")
+
+	_load_airport_model("PHGantryCrane.glb", Vector3(35.0, 12.0, 77.0), PI * 0.5, true, "PHGantryCrane", 1.0, true)
+
+	var watch_spots := [
+		[-1005.0, -1005.0, 0.78, "WatchTower_NW"],
+		[1005.0, -1005.0, -0.78, "WatchTower_NE"],
+		[0.0, -1010.0, 0.0, "WatchTower_N"],
+		[0.0, 1010.0, PI, "WatchTower_S"],
+	]
+	for ws in watch_spots:
+		_load_airport_model("WatchTower.glb", Vector3(ws[0], _surface_h(ws[0], ws[1]), ws[1]), ws[2], true, ws[3], 1.0, true)
+
+	var canopy_pos := [
+		Vector3(-130.0, 0.0, 215.0), Vector3(-40.0, 0.0, 220.0),
+		Vector3(60.0, 0.0, 215.0), Vector3(140.0, 0.0, 225.0),
+		Vector3(-90.0, 0.0, 255.0), Vector3(90.0, 0.0, 260.0),
+	]
+	for ci in range(canopy_pos.size()):
+		var cp: Vector3 = canopy_pos[ci]
+		_load_airport_model("Canopy.glb", Vector3(cp.x, _surface_h(cp.x, cp.z), cp.z),
+				_airport_rng.randf_range(-0.3, 0.3), true, "Canopy_%d" % ci, 1.0, true)
+
+	var mast_pos := [
+		Vector3(-255.0, 0.0, -355.0), Vector3(165.0, 0.0, -350.0),
+		Vector3(-255.0, 0.0, -30.0), Vector3(165.0, 0.0, -20.0),
+		Vector3(260.0, 0.0, -120.0), Vector3(-285.0, 0.0, -190.0),
+		Vector3(40.0, 0.0, -372.0), Vector3(-120.0, 0.0, 95.0),
+		Vector3(-800.0, 0.0, -640.0), Vector3(800.0, 0.0, -640.0),
+		Vector3(-800.0, 0.0, -712.0), Vector3(800.0, 0.0, -712.0),
+	]
+	for mi_idx in range(mast_pos.size()):
+		var mp: Vector3 = mast_pos[mi_idx]
+		_load_airport_model("LightMast.glb", Vector3(mp.x, _surface_h(mp.x, mp.z), mp.z),
+				_airport_rng.randf_range(0.0, TAU), true, "LightMast_%d" % mi_idx, 1.0, true)
+
+
+func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_colliders: bool,
+		node_name: String, scl := 1.0, minor_prop: bool = false, ground_floor_only: bool = false) -> void:
+	var path := MAP_MODELS + file
+	if not ResourceLoader.exists(path):
+		push_warning("[Airport] missing model: " + path)
+		return
+	var packed := load(path) as PackedScene
+	if packed == null:
+		return
+	var inst := packed.instantiate() as Node3D
+	if inst == null:
+		return
+	inst.position = pos
+	inst.rotation.y = rot_y
+	inst.scale = Vector3.ONE * scl
+	add_child(inst)
+
+	var parts: Array[MeshInstance3D] = []
+	var stack: Array[Node] = [inst]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for ch in n.get_children():
+			stack.append(ch)
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			parts.append(n as MeshInstance3D)
+
+	var groups := {}
+	var root_inv := global_transform.affine_inverse()
+	for mi in parts:
+		var gt: Transform3D = root_inv * mi.global_transform
+		var m_lower := String(mi.name).to_lower()
+		for s in range(mi.mesh.get_surface_count()):
+			var sm := mi.mesh.surface_get_material(s)
+			var key := String(sm.resource_name) if sm != null else ""
+			if ground_floor_only and (key == "MarkingWhite" or key == "MarkingYellow" or m_lower.contains("crater") or m_lower.contains("lifted")):
+				# Keep GLB's own crater/lifted slab geometry out of the crisp asphalt runway surface;
+				# markings will be rendered cleanly by _build_runway_markings().
+				if m_lower.contains("crater") or m_lower.contains("lifted"):
+					continue
+			if not groups.has(key):
+				groups[key] = {
+					"v": PackedVector3Array(), "n": PackedVector3Array(),
+					"uv": PackedVector2Array(), "idx": PackedInt32Array(), "mat": sm,
+				}
+			var g: Dictionary = groups[key]
+			var arrays := mi.mesh.surface_get_arrays(s)
+			if arrays.is_empty():
+				continue
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var gv: PackedVector3Array = g["v"]
+			var gn: PackedVector3Array = g["n"]
+			var guv: PackedVector2Array = g["uv"]
+			var gidx: PackedInt32Array = g["idx"]
+			var base := gv.size()
+			for v in verts:
+				gv.append(gt * v)
+			if arrays.size() > Mesh.ARRAY_NORMAL and arrays[Mesh.ARRAY_NORMAL] != null:
+				for nv in arrays[Mesh.ARRAY_NORMAL]:
+					gn.append((gt.basis * nv).normalized())
+			else:
+				for _v in verts:
+					gn.append(Vector3.UP)
+			if arrays.size() > Mesh.ARRAY_TEX_UV and arrays[Mesh.ARRAY_TEX_UV] != null:
+				for uv in arrays[Mesh.ARRAY_TEX_UV]:
+					guv.append(uv)
+			else:
+				for _v in verts:
+					guv.append(Vector2.ZERO)
+			if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null:
+				for ix in arrays[Mesh.ARRAY_INDEX]:
+					gidx.append(base + int(ix))
+			else:
+				for vi in range(verts.size()):
+					gidx.append(base + vi)
+			g["v"] = gv
+			g["n"] = gn
+			g["uv"] = guv
+			g["idx"] = gidx
+
+	var no_col_mats := ["MarkingWhite", "MarkingYellow", "BrokenGlass"]
+	for key in groups.keys():
+		var g2: Dictionary = groups[key]
+		if (g2["v"] as PackedVector3Array).is_empty():
+			continue
+		var arr: Array = []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = g2["v"]
+		arr[Mesh.ARRAY_NORMAL] = g2["n"]
+		arr[Mesh.ARRAY_TEX_UV] = g2["uv"]
+		arr[Mesh.ARRAY_INDEX] = g2["idx"]
+		var merged := ArrayMesh.new()
+		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var mi2 := MeshInstance3D.new()
+		mi2.name = "%s_%s" % [node_name, String(key) if key != "" else "Mat"]
+		mi2.mesh = merged
+		if g2["mat"] != null:
+			merged.surface_set_material(0, g2["mat"])
+		if not node_name.begins_with("PH"):
+			mi2.set_surface_override_material(0, _mats.get(key, _mats["Concrete"]))
+		if ground_floor_only:
+			mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi2.visibility_range_end = 2600.0
+		elif minor_prop:
+			mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi2.visibility_range_end = 780.0
+			mi2.visibility_range_end_margin = 60.0
+		else:
+			mi2.visibility_range_end = 2200.0
+		add_child(mi2)
+		if with_colliders and not no_col_mats.has(String(key)):
+			if not ground_floor_only or String(key) in ["Steppe", "ApronSlab", "Asphalt"]:
+				var faces := merged.get_faces()
+				if not faces.is_empty():
+					var shape := ConcavePolygonShape3D.new()
+					shape.backface_collision = false if ground_floor_only else true
+					shape.set_faces(faces)
+					var sb := StaticBody3D.new()
+					sb.name = mi2.name + "_Col"
+					sb.collision_layer = 1
+					sb.collision_mask = 1
+					var cs := CollisionShape3D.new()
+					cs.shape = shape
+					sb.add_child(cs)
+					mi2.add_child(sb)
+	inst.queue_free()
+
+
+# ------------------------------------------------------------------ runway & apron markings
+func _build_runway_markings() -> void:
+	var rwy_ang := deg_to_rad(0.8)
+	var st_white := SurfaceTool.new()
+	st_white.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_yellow := SurfaceTool.new()
+	st_yellow.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = Vector3.ONE
+
+	var add_mark := func(st: SurfaceTool, center: Vector3, size: Vector3, yaw: float) -> void:
+		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(size), center)
+		st.append_from(box_mesh, 0, xf)
+
+	# Runway 08/26 surface is centered at (0, -675), length 2150 m, width 59 m.
+	var rwy_y := 0.21
+	# Crisp edge stripes + centerline dashes
+	for s in [-28.2, 28.2]:
+		var sv := float(s)
+		var ex := sin(rwy_ang) * sv
+		var ez := -675.0 + cos(rwy_ang) * sv
+		add_mark.call(st_white, Vector3(ex, rwy_y, ez), Vector3(2130.0, 0.03, 0.95), rwy_ang)
+	for lx in range(-900, 901, 40):
+		var cx := float(lx) * cos(rwy_ang)
+		var cz := -675.0 - float(lx) * sin(rwy_ang)
+		add_mark.call(st_white, Vector3(cx, rwy_y, cz), Vector3(22.0, 0.03, 1.15), rwy_ang)
+
+	# Threshold piano keys (both ends: 08 west, 26 east)
+	for side_x in [-1010.0, 1010.0]:
+		var sxv := float(side_x)
+		for k in range(10):
+			var off := -22.5 + float(k) * 5.0
+			var px := sxv * cos(rwy_ang) + sin(rwy_ang) * off
+			var pz := -675.0 - sxv * sin(rwy_ang) + cos(rwy_ang) * off
+			add_mark.call(st_white, Vector3(px, rwy_y, pz), Vector3(32.0, 0.03, 2.2), rwy_ang)
+
+	# Touchdown zone paired markings & aiming point bars
+	for sgn in [-1.0, 1.0]:
+		var sgnv := float(sgn)
+		for aim_s in [-12.0, 12.0]:
+			var asv := float(aim_s)
+			var ax := (sgnv * 740.0) * cos(rwy_ang) + sin(rwy_ang) * asv
+			var az := -675.0 - (sgnv * 740.0) * sin(rwy_ang) + cos(rwy_ang) * asv
+			add_mark.call(st_white, Vector3(ax, rwy_y, az), Vector3(44.0, 0.03, 6.2), rwy_ang)
+		for tdz_x in [860.0, 800.0, 660.0, 600.0]:
+			for tdz_s in [-11.5, 11.5]:
+				var tsv := float(tdz_s)
+				var tx := (sgnv * float(tdz_x)) * cos(rwy_ang) + sin(rwy_ang) * tsv
+				var tz := -675.0 - (sgnv * float(tdz_x)) * sin(rwy_ang) + cos(rwy_ang) * tsv
+				add_mark.call(st_white, Vector3(tx, rwy_y, tz), Vector3(22.0, 0.03, 2.6), rwy_ang)
+
+	# Runway designation numbers: "08" on west end (-940), "26" on east end (+940)
+	_append_runway_number(st_white, box_mesh, -945.0, -675.0, rwy_y, rwy_ang, "08", 1.0)
+	_append_runway_number(st_white, box_mesh, 945.0, -675.0, rwy_y, rwy_ang, "26", -1.0)
+
+	# Yellow apron taxi guidelines & parking stands on Apron K
+	var apron_y := 0.45
+	for gz in [-120.0, -189.0, -258.0]:
+		add_mark.call(st_yellow, Vector3(-40.0, apron_y, gz), Vector3(410.0, 0.03, 0.75), 0.0)
+	for sx in range(-180, 141, 64):
+		for sz in [-120.0, -189.0, -258.0]:
+			add_mark.call(st_yellow, Vector3(float(sx), apron_y, sz), Vector3(1.2, 0.03, 14.0), 0.0)
+			add_mark.call(st_yellow, Vector3(float(sx), apron_y, sz + 8.5), Vector3(7.0, 0.03, 0.9), 0.0)
+
+	# Hold-short lines along Apron L -> runway taxiway axis
+	add_mark.call(st_yellow, Vector3(40.0, 0.36, -540.0), Vector3(68.0, 0.03, 0.9), 0.0)
+	add_mark.call(st_yellow, Vector3(40.0, 0.36, -542.4), Vector3(68.0, 0.03, 0.9), 0.0)
+
+	for pair in [[st_white, _mats["MarkingWhite"], "RunwayMarkingsWhite"],
+			[st_yellow, _mats["MarkingYellow"], "RunwayMarkingsYellow"]]:
+		var m := (pair[0] as SurfaceTool).commit()
+		if m != null:
+			m.surface_set_material(0, pair[1] as Material)
+			var mi := MeshInstance3D.new()
+			mi.name = String(pair[2])
+			mi.mesh = m
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = 2400.0
+			add_child(mi)
+
+
+func _append_runway_number(st: SurfaceTool, box_mesh: BoxMesh, cx: float, cz: float,
+		y: float, rwy_ang: float, digits: String, dir_sign: float) -> void:
+	# 7-segment rectangular runway numerals (each digit ~18 m long x 10 m wide)
+	var seg_map := {
+		"0": [1, 1, 1, 1, 1, 1, 0],
+		"2": [1, 1, 0, 1, 1, 0, 1],
+		"6": [1, 0, 1, 1, 1, 1, 1],
+		"8": [1, 1, 1, 1, 1, 1, 1],
+	}
+	var basis_rwy := Basis(Vector3.UP, rwy_ang + (0.0 if dir_sign > 0.0 else PI))
+	var origin := Vector3(cx, y, cz)
+	var L := 16.0
+	var W := 8.4
+	var T := 2.1
+	# Local frame: +X along runway reading direction, +Z across runway
+	var segs := [
+		[Vector3(L * 0.5, 0, 0), Vector3(T, 0.03, W)],          # 0: top
+		[Vector3(L * 0.25, 0, W * 0.5), Vector3(L * 0.5, 0.03, T)], # 1: top-right
+		[Vector3(-L * 0.25, 0, W * 0.5), Vector3(L * 0.5, 0.03, T)],# 2: bot-right
+		[Vector3(-L * 0.5, 0, 0), Vector3(T, 0.03, W)],         # 3: bottom
+		[Vector3(-L * 0.25, 0, -W * 0.5), Vector3(L * 0.5, 0.03, T)],# 4: bot-left
+		[Vector3(L * 0.25, 0, -W * 0.5), Vector3(L * 0.5, 0.03, T)], # 5: top-left
+		[Vector3(0, 0, 0), Vector3(T, 0.03, W)],                # 6: middle
+	]
+	for di in range(digits.length()):
+		var ch := digits.substr(di, 1)
+		var mask: Array = seg_map.get(ch, [])
+		var lat_off := (float(di) - 0.5) * (W + 3.4)
+		for si in range(mask.size()):
+			if int(mask[si]) == 0:
+				continue
+			var lp: Vector3 = segs[si][0] + Vector3(0.0, 0.0, lat_off)
+			var sz: Vector3 = segs[si][1]
+			var xf := Transform3D(basis_rwy.scaled(sz), origin + basis_rwy * lp)
+			st.append_from(box_mesh, 0, xf)
+
+
+# ------------------------------------------------------------------ neat MultiMesh props
+func _extract_first_mesh_from_glb(path: String) -> Dictionary:
+	if not ResourceLoader.exists(path):
+		return {}
+	var packed := load(path) as PackedScene
+	if packed == null:
+		return {}
+	var root := packed.instantiate()
+	var found_mi: MeshInstance3D = null
+	var stack: Array[Node] = [root]
+	while not stack.is_empty() and found_mi == null:
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			found_mi = n as MeshInstance3D
+			break
+		for c in n.get_children():
+			stack.append(c)
+	var out := {}
+	if found_mi != null:
+		var m := found_mi.mesh.duplicate() as Mesh
+		for s in range(m.get_surface_count()):
+			var sm := found_mi.get_surface_override_material(s)
+			if sm != null:
+				m.surface_set_material(s, sm)
+		out["mesh"] = m
+		out["aabb"] = m.get_aabb()
+	root.free()
+	return out
+
+
+func _spawn_mm_batch(batch_name: String, mesh: Mesh, xforms: Array[Transform3D],
+		mat_override: Material = null, vis_end: float = 520.0, cast_shadows: bool = false) -> MultiMeshInstance3D:
+	if mesh == null or xforms.is_empty():
+		return null
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = batch_name
+	mmi.multimesh = mm
+	mmi.set_meta("qa_instance_transforms", xforms)
+	if mat_override != null:
+		mmi.material_override = mat_override
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = vis_end
+	mmi.visibility_range_end_margin = 40.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(mmi)
+	return mmi
+
+
+func _build_airport_props_multimesh() -> void:
+	# 1. Neat scanned vehicles (PHCar) along south terminal parking & access road (NO primitive WreckCar or stretched buses!)
+	var car_info := _extract_first_mesh_from_glb(MAP_MODELS + "PHCar.glb")
+	if not car_info.is_empty():
+		var car_xfs: Array[Transform3D] = []
+		var car_y_off: float = -float((car_info["aabb"] as AABB).position.y)
+		for gx in range(-150, 151, 14):
+			for gz in [206.0, 224.0, 254.0]:
+				if _airport_rng.randf() < 0.35:
+					continue
+				var sx: float = float(gx) + _airport_rng.randf_range(-1.2, 1.2)
+				var sz: float = float(gz) + _airport_rng.randf_range(-1.2, 1.2)
+				var yaw := _airport_rng.randf_range(-0.18, 0.18)
+				car_xfs.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(sx, _surface_h(sx, sz) + car_y_off - 0.04, sz)))
+		for i in range(12):
+			var rx := _airport_rng.randf_range(-240.0, 240.0)
+			var rz := _airport_rng.randf_range(176.0, 198.0)
+			car_xfs.append(Transform3D(Basis(Vector3.UP, _airport_rng.randf_range(0.0, TAU)),
+					Vector3(rx, _surface_h(rx, rz) + car_y_off - 0.04, rz)))
+		_spawn_mm_batch("AirportCars_MM", car_info["mesh"] as Mesh, car_xfs, null, 580.0, false)
+
+	# 2. Low-poly Truck & APC wrecks (replaces primitive trailers/cars)
+	for wreck_spec in [
+		[LOWPOLY_PROPS + "truck_wreck.glb", "AirportTruckWrecks_MM", [
+			[605.0, -150.0, 0.9], [32.0, -78.0, 0.25], [268.0, -285.0, -0.4],
+			[405.0, -155.0, 1.65], [-86.0, 184.0, 0.1], [-455.0, -68.0, -0.8],
+		]],
+		[LOWPOLY_PROPS + "apc_wreck.glb", "AirportApcWrecks_MM", [
+			[-135.0, 178.0, 0.5], [148.0, 174.0, -0.6], [375.0, -95.0, 2.2],
+			[-260.0, -45.0, 1.1], [235.0, 38.0, -1.4],
+		]],
+	]:
+		var info := _extract_first_mesh_from_glb(String(wreck_spec[0]))
+		if not info.is_empty():
+			var xfs: Array[Transform3D] = []
+			var yoff: float = -float((info["aabb"] as AABB).position.y)
+			for pt in wreck_spec[2]:
+				var wx: float = float(pt[0])
+				var wz: float = float(pt[1])
+				if _is_in_hangar_corridor(wx, wz, 14.0):
+					continue
+				xfs.append(Transform3D(Basis(Vector3.UP, float(pt[2])).scaled(Vector3.ONE * 1.15),
+						Vector3(wx, _surface_h(wx, wz) + yoff - 0.05, wz)))
+			_spawn_mm_batch(String(wreck_spec[1]), info["mesh"] as Mesh, xfs, null, 640.0, false)
+
+	# 3. Neat low-poly Container Stacks (replaces BoxMesh containers)
+	var cont_info := _extract_first_mesh_from_glb(LOWPOLY_PROPS + "container_stack.glb")
+	if not cont_info.is_empty():
+		var cxfs: Array[Transform3D] = []
+		var cyoff: float = -float((cont_info["aabb"] as AABB).position.y)
+		for gx in range(-90, 131, 18):
+			for gz in [275.0, 305.0, 335.0]:
+				if _airport_rng.randf() < 0.25:
+					continue
+				var cx: float = float(gx) + _airport_rng.randf_range(-2.0, 2.0)
+				var cz: float = float(gz) + _airport_rng.randf_range(-2.0, 2.0)
+				var sc := _airport_rng.randf_range(0.95, 1.15)
+				cxfs.append(Transform3D(Basis(Vector3.UP, _airport_rng.randf_range(-0.18, 0.18)).scaled(Vector3.ONE * sc),
+						Vector3(cx, _surface_h(cx, cz) + cyoff * sc - 0.05, cz)))
+		for extra in [[295.0, -305.0, 0.3], [315.0, -290.0, 1.2], [442.0, -145.0, -0.4], [462.0, -165.0, 0.8]]:
+			var ex: float = float(extra[0])
+			var ez: float = float(extra[1])
+			if _is_in_hangar_corridor(ex, ez, 14.0):
+				continue
+			cxfs.append(Transform3D(Basis(Vector3.UP, float(extra[2])),
+					Vector3(ex, _surface_h(ex, ez) + cyoff - 0.05, ez)))
+		_spawn_mm_batch("AirportContainers_MM", cont_info["mesh"] as Mesh, cxfs, null, 680.0, true)
+
+	# 4. Concrete Jersey Barriers, Sandbag Nests, Ammo Crates, Checkpoint Booths, Power Poles, Barrels
+	var prop_batches := [
+		[LOWPOLY_PROPS + "jersey_barriers.glb", "AirportJerseyBarriers_MM", 480.0, false],
+		[LOWPOLY_PROPS + "sandbag_nest.glb", "AirportSandbags_MM", 420.0, false],
+		[LOWPOLY_PROPS + "ammo_crates.glb", "AirportCrates_MM", 360.0, false],
+		[LOWPOLY_PROPS + "checkpoint_booth.glb", "AirportBooths_MM", 560.0, false],
+		[LOWPOLY_PROPS + "power_pole.glb", "AirportPoles_MM", 640.0, false],
+		[LOWPOLY_PROPS + "billboard_ruined.glb", "AirportBillboards_MM", 620.0, false],
+		[MAP_MODELS + "PHBarrel.glb", "AirportBarrels_MM", 360.0, false],
+		[MAP_MODELS + "PHChainlink.glb", "AirportChainlink_MM", 460.0, false],
+		[FRONTLINE_DIR + "rocks.glb", "AirportRubbleRocks_MM", 440.0, false],
+	]
+	var coords_by_batch := {
+		"AirportJerseyBarriers_MM": [],
+		"AirportSandbags_MM": [],
+		"AirportCrates_MM": [],
+		"AirportBooths_MM": [],
+		"AirportPoles_MM": [],
+		"AirportBillboards_MM": [],
+		"AirportBarrels_MM": [],
+		"AirportChainlink_MM": [],
+		"AirportRubbleRocks_MM": [],
+	}
+	var bx := -170.0
+	while bx <= 170.0:
+		(coords_by_batch["AirportJerseyBarriers_MM"] as Array).append([bx, 168.0, 0.0, 1.0])
+		bx += 8.0
+	bx = -220.0
+	var bi := 0
+	while bx <= 160.0:
+		if bi % 3 != 2:
+			(coords_by_batch["AirportJerseyBarriers_MM"] as Array).append([bx, 2.0, 0.0, 1.0])
+		bx += 10.0
+		bi += 1
+	for sx in range(200, 325, 16):
+		(coords_by_batch["AirportSandbags_MM"] as Array).append([float(sx), 48.0, 0.0, 1.05])
+	for sx2 in range(-45, 46, 15):
+		(coords_by_batch["AirportSandbags_MM"] as Array).append([float(sx2), 174.0, 0.15, 1.05])
+	for z_cr in [Vector2(30.0, -70.0), Vector2(400.0, -145.0), Vector2(260.0, -290.0), Vector2(-460.0, -15.0)]:
+		for _i in range(4):
+			var crx: float = z_cr.x + _airport_rng.randf_range(-10.0, 10.0)
+			var crz: float = z_cr.y + _airport_rng.randf_range(-8.0, 8.0)
+			if not _is_in_hangar_corridor(crx, crz, 12.0):
+				(coords_by_batch["AirportCrates_MM"] as Array).append([crx, crz, _airport_rng.randf_range(0.0, TAU), 1.1])
+	for bp in [[-10.0, 168.0, 0.0], [10.0, 168.0, PI], [0.0, 998.0, 0.0], [998.0, 0.0, PI * 0.5], [-998.0, 0.0, -PI * 0.5]]:
+		(coords_by_batch["AirportBooths_MM"] as Array).append([bp[0], bp[1], bp[2], 1.1])
+	var pxp := -480.0
+	while pxp <= 480.0:
+		(coords_by_batch["AirportPoles_MM"] as Array).append([pxp, 208.0, 0.0, 1.25])
+		pxp += 55.0
+	for bxx in [-260.0, -90.0, 120.0, 300.0]:
+		(coords_by_batch["AirportBillboards_MM"] as Array).append([bxx, 212.0, PI, 1.35])
+	for zone in [Vector2(250.0, -285.0), Vector2(395.0, -145.0), Vector2(230.0, -55.0)]:
+		for _i in range(8):
+			var brx: float = zone.x + _airport_rng.randf_range(-14.0, 14.0)
+			var brz: float = zone.y + _airport_rng.randf_range(-12.0, 12.0)
+			if not _is_in_hangar_corridor(brx, brz, 12.0):
+				(coords_by_batch["AirportBarrels_MM"] as Array).append([brx, brz, _airport_rng.randf_range(0.0, TAU), 1.0])
+	for fz in [[-28.0, 195.0, 0.04], [-20.0, 195.0, -0.04], [20.0, 195.0, 0.03], [28.0, 195.0, -0.03]]:
+		(coords_by_batch["AirportChainlink_MM"] as Array).append([fz[0], fz[1], fz[2], 1.0])
+	for rzone in [Vector2(44.0, 46.0), Vector2(395.0, 415.0), Vector2(216.0, -18.0), Vector2(-40.0, 132.0), Vector2(-580.0, -140.0)]:
+		for _i in range(6):
+			var rrx: float = rzone.x + _airport_rng.randf_range(-24.0, 24.0)
+			var rrz: float = rzone.y + _airport_rng.randf_range(-20.0, 20.0)
+			var rsc := _airport_rng.randf_range(0.45, 0.95)
+			(coords_by_batch["AirportRubbleRocks_MM"] as Array).append([rrx, rrz, _airport_rng.randf_range(0.0, TAU), rsc])
+
+	for spec in prop_batches:
+		var bname := String(spec[1])
+		var info := _extract_first_mesh_from_glb(String(spec[0]))
+		if info.is_empty():
+			continue
+		var yoff: float = -float((info["aabb"] as AABB).position.y)
+		var xfs: Array[Transform3D] = []
+		for item in coords_by_batch[bname]:
+			var ix: float = float(item[0])
+			var iz: float = float(item[1])
+			var iyaw: float = float(item[2])
+			var isc: float = float(item[3])
+			xfs.append(Transform3D(Basis(Vector3.UP, iyaw).scaled(Vector3.ONE * isc),
+					Vector3(ix, _surface_h(ix, iz) + yoff * isc - 0.04, iz)))
+		_spawn_mm_batch(bname, info["mesh"] as Mesh, xfs, null, float(spec[2]), bool(spec[3]))
+
+	# 5. Neat perimeter fence (concrete wall segments around +-1020 m perimeter, open at runway 08/26 ends)
+	var fence_info := _extract_first_mesh_from_glb(LOWPOLY_PROPS + "fence_section.glb")
+	if not fence_info.is_empty():
+		var fxfs: Array[Transform3D] = []
+		var fyoff: float = -float((fence_info["aabb"] as AABB).position.y)
+		var fx_pos := -1010.0
+		while fx_pos <= 1010.0:
+			fxfs.append(Transform3D(Basis(Vector3.UP, 0.0).scaled(Vector3(1.5, 1.15, 1.15)),
+					Vector3(fx_pos, _surface_h(fx_pos, -1020.0) + fyoff - 0.04, -1020.0)))
+			fxfs.append(Transform3D(Basis(Vector3.UP, 0.0).scaled(Vector3(1.5, 1.15, 1.15)),
+					Vector3(fx_pos, _surface_h(fx_pos, 1020.0) + fyoff - 0.04, 1020.0)))
+			fx_pos += 14.0
+		var fz_pos := -1010.0
+		while fz_pos <= 1010.0:
+			if absf(fz_pos + 675.0) >= 48.0:
+				fxfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.5, 1.15, 1.15)),
+						Vector3(-1020.0, _surface_h(-1020.0, fz_pos) + fyoff - 0.04, fz_pos)))
+				fxfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.5, 1.15, 1.15)),
+						Vector3(1020.0, _surface_h(1020.0, fz_pos) + fyoff - 0.04, fz_pos)))
+			fz_pos += 14.0
+		_spawn_mm_batch("AirportPerimeterFence_MM", fence_info["mesh"] as Mesh, fxfs, null, 720.0, false)
+
+
+# ------------------------------------------------------------------ real MultiMesh trees (NO yellow cones!)
+func _is_tree_spot_valid(x: float, z: float) -> bool:
+	if _is_on_paved_surface(x, z, 6.0):
+		return false
+	if _is_inside_building_or_hangar(x, z, 20.0):
+		return false
+	if _is_in_hangar_corridor(x, z, 22.0):
+		return false
+	if Vector2(x, z).distance_to(Vector2(0.0, -175.0)) < 36.0:
+		return false
+	return true
+
+
+func _build_airport_trees() -> void:
+	var veg_trees: Array[Dictionary] = VegAssetsScript.trees()
+	if veg_trees.is_empty():
+		return
+	var q := QualityManagerScript.get_active_level()
+	var veg_range := float(QualityManagerScript.get_value("veg_range", 620.0))
+	var cast_shadows := (q >= QualityManagerScript.Level.HIGH)
+	var per_cluster_skip := 2 if q == QualityManagerScript.Level.LOW else 1
+
+	var tree_buckets: Array[Dictionary] = []
+	for _ti in range(veg_trees.size()):
+		tree_buckets.append({}) # Vector2i chunk -> Array[Transform3D]
+
+	var add_tree := func(wx: float, wz: float, scale_mult: float = 1.0) -> void:
+		if not _is_tree_spot_valid(wx, wz):
+			return
+		var variant_idx := _airport_rng.randi() % veg_trees.size()
+		var s := _airport_rng.randf_range(0.95, 1.45) * scale_mult
+		var yaw := _airport_rng.randf_range(0.0, TAU)
+		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(s, s, s)),
+				Vector3(wx, _surface_h(wx, wz) - 0.08, wz))
+		var cell := Vector2i(floori(wx / 260.0), floori(wz / 260.0))
+		var b: Dictionary = tree_buckets[variant_idx]
+		if not b.has(cell):
+			b[cell] = [] as Array[Transform3D]
+		(b[cell] as Array[Transform3D]).append(xf)
+
+	# Perimeter shelter belts
+	var step := 22 * per_cluster_skip
+	for x in range(-1035, 1036, step):
+		for z in [-1035.0, 1035.0]:
+			add_tree.call(float(x) + _airport_rng.randf_range(-4.0, 4.0), z + _airport_rng.randf_range(-5.0, 5.0), 1.15)
+	for z in range(-1035, 1036, step):
+		if absf(float(z) + 675.0) < 62.0:
+			continue
+		for x in [-1035.0, 1035.0]:
+			add_tree.call(x + _airport_rng.randf_range(-5.0, 5.0), float(z) + _airport_rng.randf_range(-4.0, 4.0), 1.15)
+
+	# Landside avenue trees along south road, SW terminal grove & steppe clusters
+	var ave_step := 24 * per_cluster_skip
+	for tx in range(-520, 521, ave_step):
+		add_tree.call(float(tx) + _airport_rng.randf_range(-3.0, 3.0), 212.0 + _airport_rng.randf_range(-3.0, 3.0), 1.0)
+	for gp in [
+		Vector2(-275.0, 290.0), Vector2(-252.0, 296.0), Vector2(-230.0, 288.0),
+		Vector2(-206.0, 294.0), Vector2(-184.0, 289.0), Vector2(-160.0, 296.0),
+		Vector2(-136.0, 292.0), Vector2(-262.0, 316.0), Vector2(-238.0, 322.0),
+		Vector2(-212.0, 314.0), Vector2(-188.0, 320.0), Vector2(-162.0, 315.0),
+		Vector2(-225.0, 336.0), Vector2(-178.0, 338.0),
+	]:
+		add_tree.call(gp.x, gp.y, _airport_rng.randf_range(1.12, 1.42))
+	var scatter_n := 190 if q == QualityManagerScript.Level.LOW else (320 if q == QualityManagerScript.Level.MEDIUM else 420)
+	for _i in range(scatter_n):
+		var px := _airport_rng.randf_range(-980.0, 980.0)
+		var pz := _airport_rng.randf_range(-980.0, 980.0)
+		add_tree.call(px, pz, _airport_rng.randf_range(0.9, 1.3))
+
+	var total_trees := 0
+	var col_cells: Dictionary = {}
+	for vi in range(veg_trees.size()):
+		var entry: Dictionary = veg_trees[vi]
+		var trunk := entry.get("trunk") as Mesh
+		var leaves := entry.get("leaves") as Mesh
+		var b: Dictionary = tree_buckets[vi]
+		for cell in b.keys():
+			var xfs: Array[Transform3D] = b[cell]
+			if xfs.is_empty():
+				continue
+			total_trees += xfs.size()
+			_spawn_mm_batch("AirportTree_%s_T_%d_%d" % [String(entry["name"]), cell.x, cell.y],
+					trunk, xfs, null, veg_range, cast_shadows)
+			_spawn_mm_batch("AirportTree_%s_L_%d_%d" % [String(entry["name"]), cell.x, cell.y],
+					leaves, xfs, null, veg_range, false)
+			for xf in xfs:
+				var ckey := Vector2i(floori(xf.origin.x / 180.0), floori(xf.origin.z / 180.0))
+				if not col_cells.has(ckey):
+					col_cells[ckey] = [] as Array[Transform3D]
+				(col_cells[ckey] as Array[Transform3D]).append(xf)
+
+	# Lightweight trunk cylinder colliders in playable area
+	var trunk_cyl := CylinderShape3D.new()
+	trunk_cyl.radius = 0.42
+	trunk_cyl.height = 5.2
+	for ckey in col_cells.keys():
+		var sb := StaticBody3D.new()
+		sb.name = "AirportTreeCol_%d_%d" % [ckey.x, ckey.y]
+		sb.collision_layer = 1
+		sb.collision_mask = 1
+		for xf in col_cells[ckey]:
+			var s := (xf as Transform3D).basis.get_scale().y
+			var cs := CollisionShape3D.new()
+			cs.shape = trunk_cyl
+			cs.position = (xf as Transform3D).origin + Vector3(0.0, 2.5 * s, 0.0)
+			sb.add_child(cs)
+		add_child(sb)
+	print("[Airport] real MultiMesh trees placed: %d" % total_trees)
+
+
+# ------------------------------------------------------------------ terrain-only steppe grass
+func _is_terrain_grass_allowed(x: float, z: float) -> bool:
+	if absf(x) > 960.0 or absf(z) > 960.0:
+		return false
+	if _is_on_paved_surface(x, z, 3.5):
+		return false
+	if _is_inside_building_or_hangar(x, z, 4.0):
+		return false
+	if _is_in_hangar_corridor(x, z, 10.0):
+		return false
+	return true
+
+
+func _build_airport_steppe_grass() -> void:
+	var tuft := VegAssetsScript.tuft_mesh()
+	if tuft == null:
+		return
+	var q := QualityManagerScript.get_active_level()
+	var per_chunk := 150 if q == QualityManagerScript.Level.LOW else (230 if q == QualityManagerScript.Level.MEDIUM else 300)
+	var vis_end := 95.0 if q == QualityManagerScript.Level.LOW else (120.0 if q == QualityManagerScript.Level.MEDIUM else 145.0)
+	var grass_mat := ShaderMaterial.new()
+	grass_mat.shader = GRASS_SHADER
+	grass_mat.set_shader_parameter("grass_base_color", Vector3(0.095, 0.085, 0.038))
+	grass_mat.set_shader_parameter("grass_tip_color", Vector3(0.245, 0.210, 0.088))
+	grass_mat.set_shader_parameter("wind_strength", 0.14)
+
+	var chunk_sz := 240.0
+	var placed := 0
+	for gz in range(-4, 4):
+		for gx in range(-4, 4):
+			var cx0 := float(gx) * chunk_sz
+			var cz0 := float(gz) * chunk_sz
+			var c_center := Vector3(cx0 + chunk_sz * 0.5, 0.0, cz0 + chunk_sz * 0.5)
+			var local_xfs: Array[Transform3D] = []
+			for _i in range(per_chunk):
+				var wx := cx0 + _airport_rng.randf_range(0.0, chunk_sz)
+				var wz := cz0 + _airport_rng.randf_range(0.0, chunk_sz)
+				if not _is_terrain_grass_allowed(wx, wz):
+					continue
+				var wy := _surface_h(wx, wz)
+				var s := _airport_rng.randf_range(0.85, 1.55)
+				var b := Basis(Vector3.UP, _airport_rng.randf_range(0.0, TAU)).scaled(
+						Vector3(s, _airport_rng.randf_range(0.80, 1.35), s))
+				local_xfs.append(Transform3D(b, Vector3(wx - c_center.x, wy + 0.01, wz - c_center.z)))
+			if local_xfs.is_empty():
+				continue
+			placed += local_xfs.size()
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = tuft
+			mm.instance_count = local_xfs.size()
+			for idx in range(local_xfs.size()):
+				mm.set_instance_transform(idx, local_xfs[idx])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = "AirportSteppeGrass_%d_%d" % [gx, gz]
+			mmi.multimesh = mm
+			mmi.set_meta("qa_instance_transforms", local_xfs)
+			mmi.material_override = grass_mat
+			mmi.position = c_center
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = vis_end
+			mmi.visibility_range_end_margin = 16.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			mmi.custom_aabb = AABB(Vector3(-chunk_sz * 0.5, -8.0, -chunk_sz * 0.5),
+					Vector3(chunk_sz, 16.0, chunk_sz))
+			add_child(mmi)
+	print("[Airport] terrain-only steppe grass instances: %d" % placed)
+
+
+# ------------------------------------------------------------------ spawn & missions
 func _place_drone_over_ground() -> void:
-	_ground_y = 0.12
+	_ground_y = _surface_h(DEFAULT_SPAWN_POS.x, DEFAULT_SPAWN_POS.z)
 	var d := get_node_or_null("Drone") as Drone
 	if d == null:
 		return
-	var spawn_xform := Transform3D(Basis(), Vector3(0.0, 62.0, 255.0))
+	var spawn_xform := Transform3D(Basis(Vector3.UP, DEFAULT_SPAWN_YAW),
+			Vector3(DEFAULT_SPAWN_POS.x, _ground_y + 2.4, DEFAULT_SPAWN_POS.z))
 	var respawn := get_node_or_null("Respawn") as Node3D
 	if respawn != null:
 		respawn.global_transform = spawn_xform
@@ -170,8 +1294,6 @@ func _place_drone_over_ground() -> void:
 		DroneCatalog.apply_to_drone(d, Global.drone_preset)
 	else:
 		_sync_fpv_drone_model(false, false, true)
-	# Ми перевизначили _place_drone_over_ground, тому батьківський обробник ARM/respawn
-	# підключаємо тут самі, інакше дрон лишається замороженим і респавн не скидає БК/ліміти.
 	var fc = d.flight_controller
 	if fc != null:
 		if not fc.armed.is_connected(_on_airport_armed):
@@ -180,19 +1302,6 @@ func _place_drone_over_ground() -> void:
 			fc.arm_failed.connect(_on_arm_failed)
 	if not d.respawned.is_connected(_on_respawned):
 		d.respawned.connect(_on_respawned)
-
-
-## Обробник ARM без примусової зміни режиму: BigLevel викликає
-## restore_preferred_flight_mode(), який перезаписує вибір кнопкою режиму
-## (HORIZON не зберігається як preferred). Тут просто знімаємо freeze,
-## запускаємо місію й лишаємо режим, обраний пілотом.
-func _connect_horizon_assist() -> void:
-	var d := get_node_or_null("Drone")
-	if d == null or d.flight_controller == null:
-		return
-	var armed = d.flight_controller.armed
-	if not armed.is_connected(_on_airport_armed):
-		armed.connect(_on_airport_armed)
 
 
 func _on_airport_armed(_mode: int) -> void:
@@ -207,464 +1316,36 @@ func _on_airport_armed(_mode: int) -> void:
 		_start_mission()
 
 
-## Трава BigLevel розрахована на процедурний height_field і на нашій карті
-## висіла в повітрі — вимикаємо її повністю.
-func _hide_procedural_grass() -> void:
-	_grass_hide_attempts += 1
-	for n in ["DenseGrassFoliage", "DenseGrassFar", "FollowGrass"]:
-		var node := get_node_or_null(n)
-		if node != null:
-			node.visible = false
-	# BigLevel створює частину трави відкладено — перестраховуємося кількома кадрами.
-	if _grass_hide_attempts < 6:
-		call_deferred("_hide_procedural_grass")
-
-
-var _airport_drone: RigidBody3D = null
-var _airport_radio: Node = null
-
-
-func _process(delta: float) -> void:
-	super._process(delta)
-	if _airport_drone == null or not is_instance_valid(_airport_drone):
-		_airport_drone = get_node_or_null("Drone") as RigidBody3D
-	if _airport_radio == null or not is_instance_valid(_airport_radio):
-		_airport_radio = get_node_or_null("RadioController")
-	var d := _airport_drone
-	var radio := _airport_radio
-	if d == null or radio == null or d.freeze:
-		return
-	var inp: Array = radio.get("input")
-	if inp.is_empty():
-		return
-	var throttle: float = float(inp[0])  # input[0] = газ, [1]=йав, [2]=рол, [3]=пігч
-	var fc = d.get("flight_controller")
-	var armed := fc != null and bool(fc.get("state_armed"))
-	# Газ 0 або двигуни вимкнені — гальмуємо ковзання біля землі.
-	if (throttle <= 0.05 or not armed) and d.global_position.y < 15.0:
-		var v := d.linear_velocity
-		var flat := Vector2(v.x, v.z)
-		if flat.length() > 0.05:
-			var damped := flat * 0.80
-			d.linear_velocity = Vector3(damped.x, v.y, damped.y)
-		if d.global_position.y < 2.0 and flat.length() < 1.5:
-			d.linear_velocity = Vector3(0.0, v.y, 0.0)
-
-
-## На телефоні стіки мають працювати завжди, якщо немає активного ELRS-пульту.
-func _force_touch_mode() -> void:
-	var touch := get_node_or_null("/root/TouchControls")
-	if touch == null or not bool(touch.get("enabled")):
-		return
-	# Якщо пульт (ELRS Wi-Fi) активний — НЕ перемикаємо на сенсор, інакше
-	# TouchControls перехоплює ввід і пульт «відвалюється».
-	var wifi := get_node_or_null("/root/ElrsWifiInput")
-	var elrs_ok := wifi != null and (bool(wifi.get("valid"))
-			or bool(wifi.call("was_recently_active", 20000)))
-	if elrs_ok:
-		if bool(touch.get("touch_mode")):
-			touch.call("set_controller_only", true)
-		return
-	if OS.get_name() == "iOS" or OS.has_environment("TOUCH_CONTROLS"):
-		touch.call("set_controller_only", false)
-
-
-# Наш GLB має власну плоску поверхню y≈0.1; процедурний height_at для
-# "airport" повертає хибні висоти — через це техніка й піхота були під/над ґрунтом.
-func _find_ground_y(_x: float, _z: float) -> float:
-	return 0.12
-
-
-func _is_ground_spot_clear(x: float, z: float) -> bool:
-	return absf(x) <= MAP_GROUND_SAFE and absf(z) <= MAP_GROUND_SAFE
-
-
-func _special_ground_point(x: float, z: float) -> Vector3:
-	return Vector3(clampf(x, -MAP_GROUND_SAFE, MAP_GROUND_SAFE), 0.14,
-			clampf(z, -MAP_GROUND_SAFE, MAP_GROUND_SAFE))
-
-
-func _replace_trees() -> void:
-	var found: Array[MeshInstance3D] = []
-	var root := get_node_or_null("MapRoot")
-	if root != null:
-		_find_dec_mesh(root, found)
-	for m in found:
-		if m.name == "COL__M_Ground":
-			# Беремо той самий PBR матеріал, що й у льотного поля, — межі не буде видно.
-			var tarmac := _find_named_mesh(get_node_or_null("MapRoot"), "COL__M_Tarmac")
-			var mat: Material = null
-			if tarmac != null:
-				mat = tarmac.material_override
-				if mat == null and tarmac.mesh != null and tarmac.mesh.get_surface_count() > 0:
-					mat = tarmac.mesh.surface_get_material(0)
-			if mat != null:
-				m.material_override = mat
-			continue
-		# DEC__M_Ground — схил із «травою», DEC__M_Green — конус-дерева,
-		# DEC__M_Hill — штучна темна смуга на обрії.
-		m.visible = false
-	var oak := load(TREE_OAK) as PackedScene
-	var pine := load(TREE_PINE) as PackedScene
-	if oak == null and pine == null:
-		return
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4242
-	var oak_xforms: Array[Transform3D] = []
-	var pine_xforms: Array[Transform3D] = []
-	var q := QualityManagerScript.get_active_level()
-	var tree_count := 48 if q == QualityManagerScript.Level.LOW else (110 if q == QualityManagerScript.Level.MEDIUM else 150)
-	for i in range(tree_count):
-		var use_pine := ((i % 3 != 0) if q == QualityManagerScript.Level.LOW else (i % 3 == 0)) and pine != null
-		if oak == null:
-			use_pine = pine != null
-		var a := rng.randf_range(0.0, TAU)
-		var r := rng.randf_range(220.0, 560.0)
-		var x := cos(a) * r
-		var z := sin(a) * r
-		var yaw := rng.randf_range(0.0, TAU)
-		var s := rng.randf_range(0.85, 1.35)
-		if _is_in_reserved_corridor(x, z):
-			continue
-		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(s, s, s)), Vector3(x, 0.05, z))
-		if use_pine:
-			pine_xforms.append(xf)
-		else:
-			oak_xforms.append(xf)
-	var veg_range := float(QualityManagerScript.get_value("veg_range", 560.0))
-	var tree_shadows := QualityManagerScript.get_active_level() >= QualityManagerScript.Level.HIGH
-	var veg_trees: Array[Dictionary] = VegAssetsScript.trees()
-	var oak_entry: Dictionary = {}
-	var pine_entry: Dictionary = {}
-	for t_entry in veg_trees:
-		if bool(t_entry.get("pine", false)):
-			if pine_entry.is_empty():
-				pine_entry = t_entry
-		else:
-			if oak_entry.is_empty():
-				oak_entry = t_entry
-	if not oak_entry.is_empty() and not pine_entry.is_empty():
-		_batch_veg_tree_entry(oak_entry, "AirportOak", oak_xforms, tree_shadows, veg_range)
-		_batch_veg_tree_entry(pine_entry, "AirportPine", pine_xforms, tree_shadows, veg_range)
-	else:
-		_batch_tree_group(oak, "AirportOak", oak_xforms, tree_shadows, veg_range)
-		_batch_tree_group(pine, "AirportPine", pine_xforms, tree_shadows, veg_range)
-	var all_trees: Array[Transform3D] = []
-	all_trees.append_array(oak_xforms)
-	all_trees.append_array(pine_xforms)
-	_add_airport_tree_colliders(all_trees)
-
-
-func _batch_veg_tree_entry(entry: Dictionary, label: String,
-		xforms: Array[Transform3D], cast_shadows: bool, veg_range: float) -> void:
-	if xforms.is_empty():
-		return
-	var part_keys := ["trunk", "leaves"]
-	for p_idx in range(part_keys.size()):
-		var mesh := entry.get(part_keys[p_idx]) as Mesh
-		if mesh == null:
-			continue
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
-		mm.instance_count = xforms.size()
-		for i in range(xforms.size()):
-			mm.set_instance_transform(i, xforms[i])
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "%s_MM_%d" % [label, p_idx]
-		mmi.multimesh = mm
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows \
-				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = veg_range
-		mmi.visibility_range_end_margin = 60.0
-		add_child(mmi)
-
-
-func _batch_tree_group(packed: PackedScene, label: String,
-		xforms: Array[Transform3D], cast_shadows: bool, veg_range: float) -> void:
-	if packed == null or xforms.is_empty():
-		return
-	var tmpl := packed.instantiate() as Node3D
-	if tmpl == null:
-		return
-	var parts: Array[Dictionary] = []
-	_collect_tree_visual_parts(tmpl, Transform3D.IDENTITY, parts)
-	for p_idx in range(parts.size()):
-		var part: Dictionary = parts[p_idx]
-		var mesh := part["mesh"] as Mesh
-		var rel_xf: Transform3D = part["rel_xf"]
-		var mat := part.get("mat") as Material
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
-		mm.instance_count = xforms.size()
-		for i in range(xforms.size()):
-			mm.set_instance_transform(i, xforms[i] * rel_xf)
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "%s_MM_%d" % [label, p_idx]
-		mmi.multimesh = mm
-		if mat != null:
-			mmi.material_override = mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows \
-				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = veg_range
-		mmi.visibility_range_end_margin = 60.0
-		add_child(mmi)
-	tmpl.free()
-
-
-func _collect_tree_visual_parts(node: Node, parent_xf: Transform3D,
-		out: Array[Dictionary]) -> void:
-	if node == null or node is StaticBody3D:
-		return
-	var cur_xf := parent_xf * (node as Node3D).transform if node is Node3D else parent_xf
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		var lname := String(mi.name).to_lower()
-		if mi.mesh != null and not lname.contains("-col") and not lname.contains("-convcol"):
-			var mesh_copy := mi.mesh.duplicate() as Mesh
-			for s in range(mi.mesh.get_surface_count()):
-				var surf_mat := mi.get_surface_override_material(s)
-				if surf_mat != null:
-					mesh_copy.surface_set_material(s, surf_mat)
-			out.append({
-				"mesh": mesh_copy,
-				"rel_xf": cur_xf,
-				"mat": mi.material_override,
-			})
-	for c in node.get_children():
-		_collect_tree_visual_parts(c, cur_xf, out)
-
-
-func _add_airport_tree_colliders(xforms: Array[Transform3D]) -> void:
-	var cells: Dictionary = {}
-	for xf in xforms:
-		var s := xf.basis.get_scale().x
-		var cell := Vector2i(int(floor(xf.origin.x / 128.0)), int(floor(xf.origin.z / 128.0)))
-		if not cells.has(cell):
-			cells[cell] = [] as Array[Vector3]
-		var faces: Array[Vector3] = cells[cell]
-		var centre := xf.origin + Vector3(0.0, 2.5 * s, 0.0)
-		var half := Vector3(0.38 * s, 2.5 * s, 0.38 * s)
-		_append_box_faces(faces, centre, half)
-	for cell in cells.keys():
-		var faces: Array[Vector3] = cells[cell]
-		if faces.is_empty():
-			continue
-		var shape := ConcavePolygonShape3D.new()
-		shape.backface_collision = false
-		shape.set_faces(PackedVector3Array(faces))
-		var body := StaticBody3D.new()
-		body.name = "AirportTreeCol_%d_%d" % [cell.x, cell.y]
-		body.collision_layer = 1
-		body.collision_mask = 1
-		var cs := CollisionShape3D.new()
-		cs.shape = shape
-		body.add_child(cs)
-		add_child(body)
-
-
-func _append_box_faces(faces: Array[Vector3], centre: Vector3, half: Vector3) -> void:
-	var p := [
-		centre + Vector3(-half.x, -half.y, -half.z),
-		centre + Vector3(half.x, -half.y, -half.z),
-		centre + Vector3(half.x, half.y, -half.z),
-		centre + Vector3(-half.x, half.y, -half.z),
-		centre + Vector3(-half.x, -half.y, half.z),
-		centre + Vector3(half.x, -half.y, half.z),
-		centre + Vector3(half.x, half.y, half.z),
-		centre + Vector3(-half.x, half.y, half.z),
+func _authored_freestyle_waypoints() -> Array:
+	return [
+		Vector3(0.0, 5.5, -135.0),
+		Vector3(24.0, 7.5, -55.0),
+		Vector3(38.0, 9.5, 42.0),
+		Vector3(44.0, 9.5, 96.0),
+		Vector3(10.0, 3.2, 134.0),
+		Vector3(180.0, 12.0, 75.0),
+		Vector3(245.0, 26.0, 12.0),
+		Vector3(322.0, 3.8, -191.0),
+		Vector3(358.0, 3.8, -179.0),
+		Vector3(605.4, 3.8, 36.0),
+		Vector3(644.6, 3.8, 44.0),
+		Vector3(580.0, 16.0, -200.0),
+		Vector3(420.0, 18.0, -520.0),
+		Vector3(200.0, 14.0, -675.0),
+		Vector3(-250.0, 12.0, -675.0),
+		Vector3(-620.0, 18.0, -520.0),
+		Vector3(-512.0, 3.8, -55.0),
+		Vector3(-488.0, 3.8, -25.0),
+		Vector3(-260.0, 12.0, -90.0),
+		Vector3(-90.0, 8.0, -175.0),
 	]
-	for tri in [
-		[0, 1, 2], [0, 2, 3], [5, 4, 7], [5, 7, 6],
-		[4, 0, 3], [4, 3, 7], [1, 5, 6], [1, 6, 2],
-		[3, 2, 6], [3, 6, 7], [4, 5, 1], [4, 1, 0],
-	]:
-		faces.append(p[tri[0]])
-		faces.append(p[tri[1]])
-		faces.append(p[tri[2]])
 
 
-## Деталізовані пропси з бібліотеки основного проєкту замість наших
-## примітивних коробок. spawn_prop сам дає кожному пропсу колізію.
-func _spawn_detailed_props() -> void:
-	var assets = load("res://scripts/util/frontline_assets.gd")
-	if assets == null:
-		return
-	var names := ["prop_barrel", "prop_crate", "prop_pallet", "prop_tires",
-		"prop_fuel_tank", "prop_barrier", "prop_generator", "prop_pipe",
-		"prop_sandbags", "prop_sign", "prop_antenna", "prop_car_wreck"]
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7777
-	var spawned := 0
-	var spawned_props: Array[Node3D] = []
-	var prop_count := 44 if QualityManagerScript.get_active_level() == QualityManagerScript.Level.LOW else 96
-	for i in range(prop_count):
-		var nm: String = str(names[i % names.size()])
-		var a := rng.randf_range(0.0, TAU)
-		var r := rng.randf_range(25.0, 390.0)
-		var x := cos(a) * r
-		var z := sin(a) * r
-		if Vector2(x, z).distance_to(Vector2(0.0, 255.0)) < 45.0:
-			continue
-		if _is_in_reserved_corridor(x, z, 4.0):
-			continue
-		var prop = assets.spawn_prop(self, nm, Vector3(x, 0.12, z),
-				rng.randf_range(0.0, TAU), rng.randf_range(0.85, 1.25))
-		if prop != null:
-			prop.name = "DetailedProp%d" % i
-			# spawn_prop дає convex-hull колізію — у тонких антен/знаків вона
-			# затовста, тому замінюємо її на вузький BoxShape3D замість видалення.
-			if nm == "prop_antenna" or nm == "prop_sign":
-				for c in prop.get_children():
-					if c is StaticBody3D:
-						for cs in c.get_children():
-							if cs is CollisionShape3D:
-								var box_s := BoxShape3D.new()
-								var h := 2.2
-								var cen := Vector3(0.0, 1.1, 0.0)
-								if prop is MeshInstance3D and (prop as MeshInstance3D).mesh != null:
-									var ab := (prop as MeshInstance3D).mesh.get_aabb()
-									h = maxf(ab.size.y * 0.92, 1.6)
-									cen = ab.get_center()
-								box_s.size = Vector3(0.45, h, 0.45)
-								(cs as CollisionShape3D).shape = box_s
-								(cs as CollisionShape3D).position = cen
-			spawned_props.append(prop)
-			spawned += 1
-	var batch_count := _batch_detailed_prop_meshes(spawned_props)
-	print("[Airport] detailed props: ", spawned, " batches=", batch_count)
-
-
-## Consolidate identical prop visuals into MultiMeshInstance3D batches while
-## preserving every DetailedProp* node and its StaticBody3D colliders in place.
-func _batch_detailed_prop_meshes(props: Array[Node3D]) -> int:
-	if props.is_empty():
-		return 0
-	var groups: Dictionary = {}
-	var root_inv := global_transform.affine_inverse()
-	for prop in props:
-		if prop == null or not is_instance_valid(prop):
-			continue
-		var visual_mis: Array[MeshInstance3D] = []
-		if prop is MeshInstance3D:
-			visual_mis.append(prop as MeshInstance3D)
-		for child in prop.find_children("*", "MeshInstance3D", true, false):
-			if child is MeshInstance3D:
-				visual_mis.append(child as MeshInstance3D)
-		for mi in visual_mis:
-			if mi.mesh == null or not mi.visible:
-				continue
-			var parts := PackedStringArray()
-			parts.append("O:%d" % (mi.material_override.get_instance_id() if mi.material_override != null else 0))
-			var surf_cnt := mi.mesh.get_surface_count()
-			for s in range(surf_cnt):
-				var sm := mi.get_surface_override_material(s)
-				parts.append(str(sm.get_instance_id()) if sm != null else "-")
-			var key := "%d|%s|%d" % [mi.mesh.get_instance_id(), "|".join(parts), int(mi.cast_shadow)]
-			if not groups.has(key):
-				groups[key] = {
-					"sample": mi,
-					"xforms": [],
-					"mis": [],
-				}
-			var g: Dictionary = groups[key]
-			(g["xforms"] as Array).append(root_inv * mi.global_transform)
-			(g["mis"] as Array).append(mi)
-	var batch_idx := 0
-	for g in groups.values():
-		var xforms: Array = g["xforms"]
-		if xforms.size() < 2:
-			continue
-		var sample := g["sample"] as MeshInstance3D
-		var mis: Array = g["mis"]
-		var src_mesh := sample.mesh
-		var baked_mesh := src_mesh
-		var has_surf_override := false
-		for s in range(src_mesh.get_surface_count()):
-			if sample.get_surface_override_material(s) != null:
-				has_surf_override = true
-				break
-		if has_surf_override:
-			baked_mesh = src_mesh.duplicate() as Mesh
-			for s in range(baked_mesh.get_surface_count()):
-				var sm := sample.get_surface_override_material(s)
-				if sm != null:
-					baked_mesh.surface_set_material(s, sm)
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = baked_mesh
-		mm.instance_count = xforms.size()
-		for idx in range(xforms.size()):
-			mm.set_instance_transform(idx, xforms[idx] as Transform3D)
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "AirportPropBatch_%d" % batch_idx
-		mmi.multimesh = mm
-		mmi.cast_shadow = sample.cast_shadow
-		if sample.material_override != null:
-			mmi.material_override = sample.material_override
-		add_child(mmi)
-		for mi_node in mis:
-			(mi_node as MeshInstance3D).mesh = null
-		batch_idx += 1
-	return batch_idx
-
-
-## Mission props and trees are spawned *after* the escort route is planned,
-## so they must honour the same reserved corridor the planner used.
-func _is_in_reserved_corridor(x: float, z: float, pad: float = 0.0) -> bool:
-	var route: Array[Vector3] = get("_reserved_ground_route")
-	if route.size() < 2:
-		return false
-	var p := Vector2(x, z)
-	var need := RESERVED_ROUTE_CLEARANCE + pad
-	for i in range(route.size() - 1):
-		var a := Vector2(route[i].x, route[i].z)
-		var ab := Vector2(route[i + 1].x, route[i + 1].z) - a
-		if ab.length_squared() < 0.01:
-			continue
-		var u := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-		if p.distance_to(a + ab * u) <= need:
-			return true
-	return false
-
-
-func _find_named_mesh(node: Node, target: String) -> MeshInstance3D:
-	if node == null:
-		return null
-	if node is MeshInstance3D and node.name == target:
-		return node
-	for c in node.get_children():
-		var found := _find_named_mesh(c, target)
-		if found != null:
-			return found
-	return null
-
-
-func _find_dec_mesh(node: Node, out: Array[MeshInstance3D]) -> void:
-	if node is MeshInstance3D and (node.name in HIDDEN_DEC or node.name == "COL__M_Ground"):
-		out.append(node)
-	for c in node.get_children():
-		_find_dec_mesh(c, out)
-
-
-func _load_map() -> void:
-	super._load_map()
-	_build_airport_collision()
-	_spawn_airport_gates()
-	_apply_airport_grade()
-
-
-## Замість процедурної фронтової/local_procedural карти — наш GLB уже містить
-## усі будівлі, техніку й перешкоди. Але місії/тренування/школа лишаються.
 func _build_frontline_props() -> void:
 	var d := get_node_or_null("Drone") as Drone
 	if Global.play_mode == Global.PlayMode.COMBAT:
 		_spawn_special_or_campaign()
 		_start_reinforcements()
-		_ensure_airport_props_built()
-	else:
-		_ensure_airport_props_built()
 	if Global.play_mode == Global.PlayMode.TRAINING:
 		if Global.combat_training:
 			_combat_training = CombatTrainingScript.new()
@@ -678,669 +1359,245 @@ func _build_frontline_props() -> void:
 		_flight_school.initialize(self, d, _ground_y)
 
 
-func _tune_map_environment() -> void:
-	super._tune_map_environment()
-	_apply_airport_grade()
+func _spawn_combat_mission(mission_id: int) -> void:
+	_mission_targets_total = 0
+	_mission_targets_destroyed = 0
+	_kills.clear()
+	randomize()
+	_offset_targets = false
+	_mission_offset = Vector3(randf_range(-12.0, 12.0), 0.0, randf_range(-12.0, 12.0))
+
+	match mission_id:
+		1:
+			var centers := [
+				Vector3(-120.0, 0.0, -45.0),
+				Vector3(145.0, 0.0, 195.0),
+				Vector3(385.0, 0.0, -135.0),
+			]
+			var base_center := (centers[randi() % centers.size()] as Vector3) + _mission_offset
+			var inf_count := 6
+			if Global.difficulty == Global.Difficulty.RECRUIT:
+				inf_count = 4
+			elif Global.difficulty == Global.Difficulty.ACE:
+				inf_count = 8
+			for i in range(inf_count):
+				var angle := (float(i) / float(inf_count)) * TAU + randf_range(-0.2, 0.2)
+				var dist := randf_range(10.0, 22.0)
+				var p := _special_ground_point(base_center.x + cos(angle) * dist, base_center.z + sin(angle) * dist)
+				var pang := randf() * TAU
+				var ivar: String = ["assault", "heavy", "sniper"][i % 3]
+				if Global.difficulty == Global.Difficulty.ACE and i >= 6:
+					ivar = "spetsnaz"
+				_add_mission_infantry(p, Vector3(cos(pang), 0.0, sin(pang)), randf_range(8.0, 13.0), randf_range(1.05, 1.35), true, ivar)
+		2:
+			var tank_box := [
+				Vector3(-180.0, 0.0, -320.0), Vector3(140.0, 0.0, -320.0),
+				Vector3(140.0, 0.0, -220.0), Vector3(-180.0, 0.0, -220.0),
+			]
+			var apc_box := [
+				Vector3(-240.0, 0.0, 192.0), Vector3(240.0, 0.0, 192.0),
+				Vector3(240.0, 0.0, 212.0), Vector3(-240.0, 0.0, 212.0),
+			]
+			_add_vehicle(Vehicle.Kind.TANK, tank_box, randf_range(5.4, 6.4), true, true)
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.APC, apc_box, randf_range(9.8, 11.2), true, true)
+			_mission_targets_total += 1
+			if Global.difficulty != Global.Difficulty.RECRUIT:
+				_add_vehicle(Vehicle.Kind.TRUCK, [
+					Vector3(-320.0, 0.0, -675.0), Vector3(320.0, 0.0, -675.0),
+				], 6.8, true, false, 0.0, true, "mlrs")
+				_mission_targets_total += 1
+			if Global.difficulty == Global.Difficulty.ACE:
+				_add_vehicle(Vehicle.Kind.BMP, [
+					Vector3(265.0, 0.0, -240.0), Vector3(265.0, 0.0, 35.0),
+				], 8.6, true, true)
+				_mission_targets_total += 1
+			_add_mission_infantry(_special_ground_point(-110.0, -85.0), Vector3(1.0, 0.0, 0.0), 14.0, 1.65, false)
+			_add_aa_gun(_special_ground_point(165.0, -140.0), false)
+		3:
+			var heli_pts := _loop_waypoints(40.0, -260.0, 220.0, 8, 0.25)
+			_add_vehicle(Vehicle.Kind.HELI, heli_pts, randf_range(12.0, 14.5), true, true, randf_range(54.0, 72.0))
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.SAM, [
+				Vector3(265.0, 0.0, -240.0), Vector3(390.0, 0.0, -240.0),
+				Vector3(390.0, 0.0, -120.0), Vector3(265.0, 0.0, -120.0),
+			], 4.4, true, true)
+			_mission_targets_total += 1
+			if Global.difficulty != Global.Difficulty.RECRUIT:
+				_add_vehicle(Vehicle.Kind.SAM, [
+					Vector3(-280.0, 0.0, -340.0), Vector3(-160.0, 0.0, -340.0),
+				], 4.6, true, true, 0.0, true, "spaag")
+				_mission_targets_total += 1
+			_add_aa_gun(_special_ground_point(-220.0, -90.0), false)
+			_add_aa_gun(_special_ground_point(255.0, -50.0), false)
+		4:
+			var p1 := [
+				Vector3(-420.0, 0.0, -675.0), Vector3(420.0, 0.0, -675.0),
+				Vector3(420.0, 0.0, -120.0), Vector3(-420.0, 0.0, -120.0),
+			]
+			var p2 := [
+				Vector3(380.0, 0.0, -560.0), Vector3(-380.0, 0.0, -560.0),
+				Vector3(-380.0, 0.0, 180.0), Vector3(380.0, 0.0, 180.0),
+			]
+			_add_vehicle(Vehicle.Kind.SHAHED, p1, randf_range(19.0, 23.0), true, false, randf_range(58.0, 76.0))
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.SHAHED, p2, randf_range(19.0, 23.0), true, false, randf_range(66.0, 84.0))
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.SAM, [
+				Vector3(-220.0, 0.0, -360.0), Vector3(-60.0, 0.0, -360.0),
+			], 4.6, true, true)
+			_mission_targets_total += 1
+			if Global.difficulty != Global.Difficulty.RECRUIT:
+				_add_vehicle(Vehicle.Kind.SHAHED, [
+					Vector3(-360.0, 0.0, -400.0), Vector3(360.0, 0.0, -400.0),
+				], Vehicle.RECON_ORBIT_SPEED, true, false, 88.0, true, "recon_uav")
+				_mission_targets_total += 1
+			_add_aa_gun(_special_ground_point(180.0, -280.0), false)
+			_add_aa_gun(_special_ground_point(-240.0, 175.0), false)
+
+	if mission_id != 1:
+		_add_mission_infantry(_special_ground_point(-160.0, -90.0), Vector3(1.0, 0.0, 0.0), 12.0, 1.65, false)
+		_add_mission_infantry(_special_ground_point(270.0, 15.0), Vector3(0.0, 0.0, 1.0), 12.0, 1.65, false)
+	print("[Airport] spawned Combat Mission %d/4 with %d required targets" % [mission_id, _mission_targets_total])
 
 
-func _apply_airport_grade() -> void:
-	var mobile := RenderingServer.get_current_rendering_method() == "mobile" \
-			or MenuUI.is_mobile_ui() or OS.has_feature("mobile") \
-			or OS.get_name() == "iOS"
-	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
-	if we != null and we.environment != null:
-		var env := we.environment
-		if mobile:
-			# The Mobile renderer has none of these passes; leaving stale flags
-			# on the tarmac material only produces warnings and shadow acne.
-			env.sdfgi_enabled = false
-			env.volumetric_fog_enabled = false
-			env.ssao_enabled = false
-			env.ssil_enabled = false
-			env.ssr_enabled = false
-		env.fog_enabled = true
-		env.fog_light_color = Color(0.74, 0.67, 0.57, 1.0)
-		env.fog_density = 0.00055
-		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_white = 6.0
-		env.tonemap_exposure = 1.02
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_energy = 0.50
-		env.ambient_light_sky_contribution = 0.65
-		env.background_energy_multiplier = 1.0
-		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.06
-	var sun := get_node_or_null("Sun") as DirectionalLight3D
-	if sun != null:
-		sun.rotation_degrees = Vector3(-38.0, -28.0, 0.0)
-		sun.light_color = Color(1.0, 0.86, 0.72, 1.0)
-		sun.light_energy = 3.05
-		QualityManagerScript.apply_sun(sun)
-		if we != null and we.environment != null:
-			QualityManagerScript.align_sky_to_sun(we.environment, sun)
-	var fill := get_node_or_null("FillLight") as DirectionalLight3D
-	if fill != null:
-		fill.queue_free()
+func _spawn_special_mission(mission_id: int) -> void:
+	_mission_targets_total = 0
+	_mission_targets_destroyed = 0
+	_kills.clear()
+	_special_index = 0
+	_special_hold = 0.0
+	_special_zones.clear()
+	_special_beacons.clear()
+	_special_convoy = null
+	_special_convoy_far_timer = 0.0
+	_special_convoy_warned = false
+	_special_convoy_stall_anchor = Vector3.ZERO
+	_special_convoy_stall = 0.0
+	_special_convoy_recoveries = 0
+	_special_convoy_b = null
+	_special_convoy_b_dest = Vector3.ZERO
+	_special_convoy_b_start = Vector3.ZERO
+	_special_convoy_b_stall_anchor = Vector3.ZERO
+	_special_convoy_b_stall = 0.0
+	_special_convoy_b_recoveries = 0
+	_dawn_defense_pos = Vector3.ZERO
+	_dawn_defense_beacon = null
+	_reserved_ground_route.clear()
+	_special_extract_active = false
+	_special_extract_hold = 0.0
+	_special_extract_point = _special_ground_point(-80.0, -210.0)
+	_special_extract_beacon = null
+	_special_pickup_prop = null
+	_offset_targets = false
+	_intercept_wave = 0
+	_intercept_timer = 0.0
+	_intercept_warned = false
+	_intercept_leaks = 0
+	_intercept_missiles.clear()
 
+	match mission_id:
+		1:
+			_add_special_zone(Vector3(30.0, 0.0, -30.0), 38.0, 2.0, "РОЗВІДКА 1/3")
+			_add_special_zone(Vector3(245.0, 0.0, -260.0), 42.0, 2.0, "РОЗВІДКА 2/3")
+			_add_special_zone(Vector3(0.0, 0.0, -675.0), 46.0, 2.0, "РОЗВІДКА 3/3")
+			_spawn_special_guards([
+				Vector3(-35.0, 0.0, -20.0), Vector3(260.0, 0.0, -240.0), Vector3(60.0, 0.0, -630.0),
+			])
+		2:
+			_setup_special_escort()
+		3:
+			_add_special_zone(Vector3(380.0, 0.0, 390.0), 36.0, 3.0, "ЕВАКУАЦІЯ · ПІЛОТ")
+			_add_special_zone(Vector3(-80.0, 0.0, -210.0), 44.0, 3.0, "ЕВАКУАЦІЯ · БАЗА")
+			_special_pickup_prop = _spawn_special_pickup_marker(_special_zones[0]["pos"], true)
+			_spawn_special_guards([
+				Vector3(350.0, 0.0, 360.0), Vector3(410.0, 0.0, 420.0),
+			])
+		4:
+			_add_special_zone(Vector3(-190.0, 0.0, -260.0), 36.0, 2.0, "ВАНТАЖ · ЗАБРАТИ")
+			_add_special_zone(Vector3(460.0, 0.0, -140.0), 38.0, 2.0, "ВАНТАЖ · ДОСТАВИТИ")
+			_special_pickup_prop = _spawn_special_pickup_marker(_special_zones[0]["pos"], false)
+			_spawn_special_guards([
+				Vector3(-140.0, 0.0, -220.0), Vector3(410.0, 0.0, -135.0),
+			])
+		5, 6:
+			var ew: bool = (mission_id == 6)
+			_add_vehicle(Vehicle.Kind.SAM, [
+				Vector3(265.0, 0.0, -245.0), Vector3(365.0, 0.0, -245.0),
+			], 4.5, true, true)
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.BMP, [
+				Vector3(-220.0, 0.0, -260.0), Vector3(60.0, 0.0, -260.0),
+			], 8.8, true, true)
+			_mission_targets_total += 1
+			_spawn_special_guards([
+				Vector3(-140.0, 0.0, -180.0), Vector3(265.0, 0.0, -120.0),
+			], false, "spetsnaz" if ew else "")
+			_add_aa_gun(_special_ground_point(175.0, -25.0), false)
+		7:
+			_add_vehicle(Vehicle.Kind.APC, [
+				Vector3(-420.0, 0.0, -675.0), Vector3(420.0, 0.0, -675.0),
+			], 9.2, true, true, 0.0, true, "btr8")
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.APC, [
+				Vector3(-280.0, 0.0, 192.0), Vector3(280.0, 0.0, 192.0),
+			], 7.0, true, true, 0.0, true, "mtsm")
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.TRUCK, [
+				Vector3(265.0, 0.0, -220.0), Vector3(265.0, 0.0, 150.0),
+			], 7.6, true, false, 0.0, true, "ural")
+			_mission_targets_total += 1
+			_spawn_special_guards([
+				Vector3(-120.0, 0.0, -640.0), Vector3(140.0, 0.0, 185.0),
+			], true, "spetsnaz")
+		8, 9:
+			var deep := (mission_id == 9)
+			_add_vehicle(Vehicle.Kind.SAM, [
+				Vector3(380.0, 0.0, -675.0), Vector3(640.0, 0.0, -675.0),
+			], 3.5, true, true, 0.0, true, "oreshnik")
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.APC, [
+				Vector3(265.0, 0.0, -340.0), Vector3(480.0, 0.0, -340.0),
+			], 8.8, true, true, 0.0, true, "btr8")
+			_mission_targets_total += 1
+			if deep:
+				_add_vehicle(Vehicle.Kind.SAM, [
+					Vector3(-340.0, 0.0, -675.0), Vector3(-120.0, 0.0, -675.0),
+				], 4.5, true, true)
+				_mission_targets_total += 1
+			_add_aa_gun(_special_ground_point(440.0, -560.0), false)
+		10:
+			_spawn_special_missile_intercept()
+		11:
+			_setup_special_dual_escort()
+		12:
+			_dawn_defense_pos = _special_ground_point(0.0, -140.0)
+			_dawn_defense_beacon = _spawn_special_beacon(_dawn_defense_pos,
+					"ОПОРНИЙ ПУНКТ", Color(0.95, 0.76, 0.28))
+			_add_vehicle(Vehicle.Kind.BMP, [
+				_special_ground_point(-220.0, -340.0), _special_ground_point(-40.0, -170.0),
+			], 7.6, true, true)
+			_mission_targets_total += 1
+			_add_vehicle(Vehicle.Kind.APC, [
+				_special_ground_point(220.0, -340.0), _special_ground_point(40.0, -170.0),
+			], 8.2, true, true, 0.0, true, "btr8")
+			_mission_targets_total += 1
+			_spawn_special_guards([
+				Vector3(-120.0, 0.0, -240.0), Vector3(120.0, 0.0, -240.0),
+			], true, "spetsnaz")
+			_add_aa_gun(_special_ground_point(160.0, -260.0), false)
+		13:
+			_add_special_zone(Vector3(595.0, 0.0, -165.0), 38.0, 2.5, "РЯТУВАЛЬНА ЗОНА · ПОСАДКА")
+			_add_special_zone(Vector3(-80.0, 0.0, -210.0), 42.0, 2.5, "БАЗА · ПОСАДКА")
+			_special_pickup_prop = _spawn_special_pickup_marker(_special_zones[0]["pos"], true)
+			_spawn_special_guards([
+				Vector3(550.0, 0.0, -150.0), Vector3(520.0, 0.0, -210.0),
+			], false)
 
-func _build_airport_collision() -> void:
-	var t0 := Time.get_ticks_usec()
-	var meshes: Array[MeshInstance3D] = []
-	_collect_meshes(get_node_or_null("MapRoot"), meshes)
-	var flat_dec := ["DEC__M_Marking", "DEC__M_Oil", "DEC__M_Yellow",
-		"DEC__M_Glass", "DEC__M_Paint", "DEC__M_FarConc"]
-	var flat_floor_names := ["COL__M_Ground", "COL__M_Tarmac", "DEC__M_Tarmac"]
-	var flat_surface_names := ["COL__M_Paint"]
-	var solid_cells: Dictionary = {}
-	var flat_cells: Dictionary = {}
-	var has_floor := false
-	for mi in meshes:
-		# COL__M_Glass is no longer skipped: terminal glass panes and exterior
-		# walls must be solid, otherwise the drone clips through the terminal.
-		if mi.name in HIDDEN_DEC:
-			continue
-		if mi.name in ["DEC__M_Hill", "DEC__M_FarHill", "DEC__M_FarConc",
-			"DEC__M_Green", "DEC__M_Ground"]:
-			mi.cast_shadow = MeshInstance3D.SHADOW_CASTING_SETTING_OFF
-		if mi.name.begins_with("DEC__") and (mi.name in HIDDEN_DEC or mi.name in flat_dec):
-			continue
-		if not mi.name.begins_with("COL__") and not mi.name.begins_with("DEC__"):
-			continue
-		if mi.name in flat_floor_names:
-			has_floor = true
-			continue
-		var mesh: Mesh = mi.mesh
-		if mesh == null:
-			continue
-		var faces := mesh.get_faces()
-		if faces.is_empty():
-			continue
-		var xf := mi.global_transform
-		var is_flat_mesh: bool = mi.name in flat_surface_names
-		var tri_count := faces.size() / 3
-		for t in range(tri_count):
-			var idx := t * 3
-			var v0 := xf * faces[idx]
-			var v1 := xf * faces[idx + 1]
-			var v2 := xf * faces[idx + 2]
-			var cx := (v0.x + v1.x + v2.x) / 3.0
-			var cz := (v0.z + v1.z + v2.z) / 3.0
-			var target_cells := solid_cells
-			if is_flat_mesh:
-				# Only low, near-horizontal paint surfaces stay single-sided;
-				# vertical walls and roof cells are two-sided structures.
-				var tri_n := (v1 - v0).cross(v2 - v0).normalized()
-				var cy := (v0.y + v1.y + v2.y) / 3.0
-				if absf(tri_n.y) >= 0.6 and cy < 3.0:
-					target_cells = flat_cells
-			var cell := Vector2i(int(floor(cx / 128.0)), int(floor(cz / 128.0)))
-			if not target_cells.has(cell):
-				target_cells[cell] = []
-			var bucket: Array = target_cells[cell]
-			bucket.append(v0)
-			bucket.append(v1)
-			bucket.append(v2)
-	var built := 0
-	if has_floor:
-		var floor_body := StaticBody3D.new()
-		floor_body.name = "Collision_COL__M_Tarmac"
-		floor_body.collision_layer = 1
-		floor_body.collision_mask = 1
-		var box := BoxShape3D.new()
-		box.size = Vector3(2200.0, 2.0, 2200.0)
-		var fcs := CollisionShape3D.new()
-		fcs.shape = box
-		floor_body.add_child(fcs)
-		add_child(floor_body)
-		floor_body.global_position = Vector3(0.0, -0.88, 0.0)
-		built += 1
-	built += _emit_collision_cells(solid_cells, "Collision_AirportCell")
-	built += _emit_collision_cells(flat_cells, "Collision_COL__M_Paint_Cell")
-	_harden_solid_colliders(self)
-	print("[Airport] collision bodies: ", built, " (",
-			"%.1f ms)" % [(Time.get_ticks_usec() - t0) / 1000.0])
-
-
-func _emit_collision_cells(cells: Dictionary, prefix: String) -> int:
-	var count := 0
-	for cell in cells.keys():
-		var faces := PackedVector3Array(cells[cell] as Array)
-		if faces.is_empty():
-			continue
-		var shape := ConcavePolygonShape3D.new()
-		shape.backface_collision = not prefix.contains("Paint")
-		shape.set_faces(faces)
-		var body := StaticBody3D.new()
-		body.name = "%s_%d_%d" % [prefix, cell.x, cell.y]
-		body.collision_layer = 1
-		body.collision_mask = 1
-		var cs := CollisionShape3D.new()
-		cs.shape = shape
-		body.add_child(cs)
-		add_child(body)
-		count += 1
-	return count
-
-
-## Every solid body created by the airport (GLB walls, landmark trimeshes,
-## spawned props, freestyle structures) must be on the flight collision layer
-## and every concave trimesh must collide from both sides so thin glass and
-## hangar shells cannot be clipped through.
-func _harden_solid_colliders(node: Node) -> void:
-	if node == null:
-		return
-	if node is StaticBody3D:
-		var body := node as StaticBody3D
-		body.collision_layer = 1
-		body.collision_mask = 1
-		var nm := String(body.name).to_lower()
-		var is_flat := nm.contains("paint") or nm.contains("tarmac") \
-				or nm.contains("ground") or nm.contains("terrain")
-		for cs_node in body.get_children():
-			if cs_node is CollisionShape3D:
-				var shape: Shape3D = (cs_node as CollisionShape3D).shape
-				if shape is ConcavePolygonShape3D:
-					var tri := shape as ConcavePolygonShape3D
-					var want_bf := not is_flat
-					if tri.backface_collision != want_bf:
-						tri.backface_collision = want_bf
-	for child in node.get_children():
-		_harden_solid_colliders(child)
-
-
-func _collect_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
-	if node == null:
-		return
-	if node is MeshInstance3D:
-		out.append(node)
-	for child in node.get_children():
-		_collect_meshes(child, out)
-
-
-func _spawn_airport_gates() -> void:
-	# Old decorative FreestyleGate nodes are removed in freestyle: BigLevel now
-	# builds real neon checkpoints at the hangar arches and landmark facades.
-	if Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training:
-		return
-	var gates := [
-		[Vector3(-150, 6, 90), 0.0], [Vector3(-90, 9, 40), 0.2],
-		[Vector3(-30, 7, -20), -0.3], [Vector3(30, 10, -70), 0.35],
-		[Vector3(90, 8, -120), -0.2], [Vector3(150, 12, -170), 0.5],
-		[Vector3(210, 7, -215), 0.1], [Vector3(-200, 9, -150), 0.7],
-		[Vector3(-120, 8, -220), -0.4], [Vector3(60, 11, 150), 0.25],
-		[Vector3(250, 10, 60), -0.6], [Vector3(-260, 7, 30), 0.15],
-	]
-	for i in gates.size():
-		var path := GATE_BIG if i % 3 == 0 else GATE_SMALL
-		var packed := load(path) as PackedScene
-		if packed == null:
-			continue
-		var gate := packed.instantiate()
-		gate.name = "FreestyleGate%d" % i
-		add_child(gate)
-		gate.global_position = gates[i][0]
-		gate.global_rotation.y = float(gates[i][1])
-
-
-var _landmark_box_mesh: BoxMesh = null
-var _landmark_cyl_mesh: CylinderMesh = null
-
-
-func _get_landmark_box_mesh() -> BoxMesh:
-	if _landmark_box_mesh == null:
-		_landmark_box_mesh = BoxMesh.new()
-		_landmark_box_mesh.size = Vector3.ONE
-	return _landmark_box_mesh
-
-
-func _get_landmark_cyl_mesh() -> CylinderMesh:
-	if _landmark_cyl_mesh == null:
-		_landmark_cyl_mesh = CylinderMesh.new()
-		_landmark_cyl_mesh.top_radius = 1.0
-		_landmark_cyl_mesh.bottom_radius = 1.0
-		_landmark_cyl_mesh.height = 1.0
-		_landmark_cyl_mesh.radial_segments = 12
-		_landmark_cyl_mesh.rings = 1
-	return _landmark_cyl_mesh
-
-
-func _append_box_to_st(st: SurfaceTool, center: Vector3, size: Vector3,
-		rot: Vector3 = Vector3.ZERO) -> void:
-	var xf := Transform3D(Basis.from_euler(rot).scaled(size), center)
-	st.append_from(_get_landmark_box_mesh(), 0, xf)
-
-
-func _append_cyl_to_st(st: SurfaceTool, center: Vector3, radius: float,
-		height: float, rot: Vector3 = Vector3.ZERO) -> void:
-	var xf := Transform3D(Basis.from_euler(rot).scaled(Vector3(radius, height, radius)), center)
-	st.append_from(_get_landmark_cyl_mesh(), 0, xf)
-
-
-func _commit_st_mesh(parent: Node3D, node_name: String, st: SurfaceTool,
-		mat: Material, cast_shadows: bool = true) -> MeshInstance3D:
-	var mesh := st.commit()
-	if mesh == null:
-		return null
-	mesh.surface_set_material(0, mat)
-	var mi := MeshInstance3D.new()
-	mi.name = node_name
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows \
-			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 1100.0
-	mi.visibility_range_end_margin = 80.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	parent.add_child(mi)
-	return mi
-
-
-func _tag_airport_landmark(node: Node3D, id: String) -> void:
-	if node == null:
-		return
-	node.add_to_group("map_signature_landmark")
-	node.set_meta("landmark_id", id)
-
-
-func _pick_clear_airport_landmark_pos(base: Vector2, radius: float) -> Vector3:
-	var space := get_world_3d().direct_space_state if get_world_3d() != null else null
-	var units: Array[Vector2] = []
-	for gname in ["enemies", "friendly_convoy"]:
-		for u in get_tree().get_nodes_in_group(gname):
-			if u is Node3D:
-				var up := (u as Node3D).global_position
-				units.append(Vector2(up.x, up.z))
-	for ring in range(0, 8):
-		var r := float(ring) * 26.0
-		var steps := 1 if ring == 0 else 12
-		for i in range(steps):
-			var ang := TAU * float(i) / float(steps) + float(ring) * 0.35
-			var cand := base + Vector2(cos(ang), sin(ang)) * r
-			if absf(cand.x) > 375.0 or absf(cand.y) > 345.0:
-				continue
-			if cand.distance_to(Vector2(0.0, 255.0)) < 54.0:
-				continue
-			if _is_in_reserved_corridor(cand.x, cand.y, radius + 8.0):
-				continue
-			var unit_conflict := false
-			for up2 in units:
-				if cand.distance_to(up2) < radius + 16.0:
-					unit_conflict = true
-					break
-			if unit_conflict:
-				continue
-			if space != null:
-				var q := PhysicsRayQueryParameters3D.create(
-						Vector3(cand.x, 45.0, cand.y), Vector3(cand.x, 0.8, cand.y))
-				q.collision_mask = 1
-				var hit := space.intersect_ray(q)
-				if not hit.is_empty():
-					continue
-			return Vector3(cand.x, _ground_y, cand.y)
-	return Vector3(base.x, _ground_y, base.y)
-
-
-func _get_airport_landmark_mesh(mesh_name: String) -> Mesh:
-	if _landmark_meshes_cache.is_empty():
-		var packed := load(AIRPORT_LANDMARKS_GLB) as PackedScene
-		if packed != null:
-			var inst := packed.instantiate()
-			if inst != null:
-				var found_mi: Array[MeshInstance3D] = []
-				_collect_meshes(inst, found_mi)
-				for mi in found_mi:
-					if mi.mesh != null:
-						_landmark_meshes_cache[String(mi.name)] = mi.mesh.duplicate()
-				inst.free()
-	return _landmark_meshes_cache.get(mesh_name) as Mesh
-
-
-func _make_airport_mat(albedo: Color, rough: float = 0.86,
-		metal: float = 0.08, unshaded: bool = false,
-		pbr_kind: String = "hall_concrete", use_vcol: bool = false) -> StandardMaterial3D:
-	if not unshaded:
-		var base_pbr := FrontlineTerrainScript._pbr(pbr_kind, albedo, 0.24)
-		if base_pbr != null:
-			var pm := base_pbr.duplicate() as StandardMaterial3D
-			pm.uv1_triplanar = true
-			pm.uv1_world_triplanar = true
-			if use_vcol:
-				# Keep PBR normal/roughness/AO relief while letting baked vertex colors + AO drive albedo cleanly.
-				pm.albedo_texture = null
-				pm.albedo_color = Color(1.04, 1.03, 1.01) if albedo == Color.WHITE or (albedo.r > 0.99 and albedo.g > 0.99 and albedo.b > 0.99) else albedo
-			else:
-				pm.albedo_color = albedo
-			pm.roughness = rough
-			pm.metallic = metal
-			pm.metallic_specular = 0.28
-			pm.vertex_color_use_as_albedo = use_vcol
-			return pm
-	var m := StandardMaterial3D.new()
-	m.albedo_color = albedo
-	m.roughness = rough
-	m.metallic = metal
-	m.metallic_specular = 0.25
-	m.vertex_color_use_as_albedo = use_vcol
-	if unshaded:
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	return m
-
-
-func _add_sculpted_landmark_mesh(parent: Node3D, node_name: String,
-		mesh: Mesh, mat: Material, cast_shadows: bool = true) -> MeshInstance3D:
-	if mesh == null:
-		return null
-	var mi := MeshInstance3D.new()
-	mi.name = node_name
-	mi.mesh = mesh
-	if mat != null:
-		mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows \
-			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 1100.0
-	mi.visibility_range_end_margin = 80.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	parent.add_child(mi)
-	return mi
-
-
-## 5 фірмових історичних орієнтирів аеропорту (ЗПС з розміткою, руїни диспетчерської
-## вежі, паливний термінал, вантажний контейнерний двір, зруйнований ангар з літаками).
-## Використовує деталізовані Blender-меші з airport_landmarks.glb + 2K Triplanar PBR.
-func _build_airport_historical_landmarks() -> void:
-	if get_node_or_null("AirportLandmark_RunwayStrip") != null:
-		return
-	var mat_white := _make_airport_mat(Color(0.86, 0.85, 0.80), 0.92, 0.0, false, "hall_concrete", false)
-	var mat_yellow := _make_airport_mat(Color(0.86, 0.68, 0.18), 0.90, 0.0, false, "hall_concrete", false)
-	var mat_concrete := _make_airport_mat(Color(0.72, 0.70, 0.66), 0.90, 0.04, false, "hall_concrete", false)
-	var mat_tower_vcol := _make_airport_mat(Color(1.06, 1.05, 1.02), 0.86, 0.08, false, "hall_concrete", true)
-	var mat_depot_vcol := _make_airport_mat(Color(1.06, 1.05, 1.02), 0.76, 0.24, false, "hall_metal", true)
-	var mat_hangar_vcol := _make_airport_mat(Color(1.06, 1.06, 1.08), 0.74, 0.34, false, "hall_metal", true)
-	var mat_aircraft_vcol := _make_airport_mat(Color(1.08, 1.10, 1.12), 0.70, 0.30, false, "hall_metal", true)
-	var mat_edge_vcol := _make_airport_mat(Color(1.10, 1.06, 0.90), 0.65, 0.20, false, "hall_metal", true)
-
-	# 1. Злітно-посадкова смуга 09/27 + руліжні доріжки + вертолітні майданчики перону
-	var runway := Node3D.new()
-	runway.name = "AirportLandmark_RunwayStrip"
-	runway.position = Vector3(0.0, _ground_y + 0.025, -180.0)
-	add_child(runway)
-	_tag_airport_landmark(runway, "airport_runway_strip")
-
-	var st_white := SurfaceTool.new()
-	st_white.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for side in [-1.0, 1.0]:
-		var tx: float = side * 325.0
-		for b in range(-4, 4):
-			var tz := (float(b) + 0.5) * 3.4
-			_append_box_to_st(st_white, Vector3(tx, 0.01, tz), Vector3(22.0, 0.02, 1.6))
-		for aim_s in [-1.0, 1.0]:
-			_append_box_to_st(st_white, Vector3(side * 245.0, 0.01, aim_s * 8.5),
-					Vector3(34.0, 0.02, 4.0))
-	for d in range(-10, 11):
-		_append_box_to_st(st_white, Vector3(float(d) * 20.0, 0.01, 0.0),
-				Vector3(11.0, 0.02, 0.85))
-	_commit_st_mesh(runway, "RunwayMarkingsWhite", st_white, mat_white, false)
-
-	var st_yellow := SurfaceTool.new()
-	st_yellow.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_append_box_to_st(st_yellow, Vector3(0.0, 0.010, 82.0), Vector3(520.0, 0.02, 0.45))
-	for turn_x in [-180.0, 0.0, 180.0]:
-		_append_box_to_st(st_yellow, Vector3(turn_x, 0.015, 41.0),
-				Vector3(0.45, 0.02, 82.0), Vector3(0.0, 0.22, 0.0))
-	for h_x in [-130.0, 0.0, 130.0]:
-		var hz := 118.0
-		_append_box_to_st(st_yellow, Vector3(h_x - 3.2, 0.010, hz), Vector3(0.9, 0.02, 7.6))
-		_append_box_to_st(st_yellow, Vector3(h_x + 3.2, 0.010, hz), Vector3(0.9, 0.02, 7.6))
-		_append_box_to_st(st_yellow, Vector3(h_x, 0.010, hz), Vector3(5.4, 0.02, 0.9))
-	_commit_st_mesh(runway, "TaxiwayApronYellow", st_yellow, mat_yellow, false)
-
-	var edge_mm := MultiMesh.new()
-	edge_mm.transform_format = MultiMesh.TRANSFORM_3D
-	var edge_mesh := _get_airport_landmark_mesh("RunwayEdgeLight")
-	if edge_mesh == null:
-		var light_box := BoxMesh.new()
-		light_box.size = Vector3(0.35, 0.42, 0.35)
-		edge_mesh = light_box
-	edge_mm.mesh = edge_mesh
-	var light_xfs: Array[Transform3D] = []
-	for side_z in [-21.0, 21.0]:
-		for i in range(-9, 10):
-			light_xfs.append(Transform3D(Basis.IDENTITY,
-					Vector3(float(i) * 34.0, 0.0, side_z)))
-	edge_mm.instance_count = light_xfs.size()
-	for i in range(light_xfs.size()):
-		edge_mm.set_instance_transform(i, light_xfs[i])
-	var edge_mmi := MultiMeshInstance3D.new()
-	edge_mmi.name = "RunwayEdgeLights_MM"
-	edge_mmi.multimesh = edge_mm
-	edge_mmi.material_override = mat_edge_vcol
-	edge_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	edge_mmi.visibility_range_end = 700.0
-	runway.add_child(edge_mmi)
-
-	# 2. Руїни диспетчерської вежі (Control Tower Ruins)
-	var tower_pos := _pick_clear_airport_landmark_pos(Vector2(-285.0, 175.0), 14.0)
-	var tower := Node3D.new()
-	tower.name = "AirportLandmark_ControlTowerRuins"
-	tower.position = tower_pos
-	add_child(tower)
-	_tag_airport_landmark(tower, "airport_control_tower_ruins")
-
-	var tower_mesh := _get_airport_landmark_mesh("ControlTowerRuins")
-	if tower_mesh != null:
-		_add_sculpted_landmark_mesh(tower, "TowerConcrete", tower_mesh, mat_tower_vcol, true)
-	# Segmented colliders so the octagonal ATC cab (y = 19.8..23.4 m) has open fly-through windows on all 8 faces
-	_add_airport_landmark_collider(tower, Vector3(0.0, 3.85, 0.0), Vector3(9.6, 7.7, 9.6))
-	_add_airport_landmark_collider(tower, Vector3(0.0, 13.7, 0.0), Vector3(6.8, 12.1, 6.8))
-	_add_airport_landmark_collider(tower, Vector3(0.0, 19.35, 0.0), Vector3(10.4, 0.85, 10.4))
-	_add_airport_landmark_collider(tower, Vector3(0.0, 26.0, 0.0), Vector3(10.4, 5.2, 10.4))
-	for mi in range(8):
-		var mang := float(mi) * TAU / 8.0
-		_add_airport_landmark_collider(tower, Vector3(cos(mang) * 4.65, 21.55, -sin(mang) * 4.65),
-				Vector3(0.32, 3.85, 0.32))
-	FrontlineTerrainScript.register_structure_exclusion(
-			Vector2(tower_pos.x, tower_pos.z), Vector2(6.5, 6.5), 29.0)
-
-	# 3. Паливний термінал ПММ (Aviation Fuel Depot)
-	var depot_pos := _pick_clear_airport_landmark_pos(Vector2(295.0, 165.0), 16.0)
-	var depot := Node3D.new()
-	depot.name = "AirportLandmark_FuelDepot"
-	depot.position = depot_pos
-	add_child(depot)
-	_tag_airport_landmark(depot, "airport_fuel_depot")
-
-	var depot_mesh := _get_airport_landmark_mesh("FuelDepot")
-	if depot_mesh != null:
-		var depot_mi := _add_sculpted_landmark_mesh(depot, "FuelDepotCisterns",
-				depot_mesh, mat_depot_vcol, true)
-		# An exact trimesh keeps the passages between / above the cisterns open.
-		_add_trimesh_collider_to_mesh(depot_mi)
-	FrontlineTerrainScript.register_structure_exclusion(
-			Vector2(depot_pos.x, depot_pos.z), Vector2(13.0, 9.0), 6.0)
-
-	# 4. Вантажний контейнерний двір (Cargo Container Yard з каньйоном для прольоту)
-	var yard_pos := _pick_clear_airport_landmark_pos(Vector2(-290.0, -145.0), 18.0)
-	var yard := Node3D.new()
-	yard.name = "AirportLandmark_CargoContainerYard"
-	yard.position = yard_pos
-	add_child(yard)
-	_tag_airport_landmark(yard, "airport_cargo_containers")
-
-	var st_yd_pad := SurfaceTool.new()
-	st_yd_pad.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_append_box_to_st(st_yd_pad, Vector3(0.0, 0.16, 0.0), Vector3(26.0, 0.32, 22.0))
-	_commit_st_mesh(yard, "ContainerYardPad", st_yd_pad, mat_concrete, false)
-	# Solid apron slab: prevents the drone from clipping under the yard pad.
-	_add_airport_landmark_collider(yard, Vector3(0.0, 0.16, 0.0), Vector3(26.0, 0.32, 22.0))
-
-	var cont_mesh := _get_airport_landmark_mesh("CargoContainer")
-	if cont_mesh == null:
-		var cont_box := BoxMesh.new()
-		cont_box.size = Vector3(6.2, 2.6, 2.5)
-		cont_mesh = cont_box
-	var cont_mat := _make_airport_mat(Color.WHITE, 0.78, 0.26, false, "steel", true)
-	var palette: Array[Color] = [
-		Color(0.32, 0.40, 0.28),
-		Color(0.58, 0.26, 0.19),
-		Color(0.24, 0.38, 0.52),
-		Color(0.62, 0.50, 0.24),
-	]
-	var cont_xfs: Array[Transform3D] = []
-	var cont_cols: Array[Color] = []
-	for side_z in [-6.5, 6.5]:
-		for slot_x in [-6.8, 0.0, 6.8]:
-			var tiers := 2 if absf(slot_x) < 1.0 or side_z < 0.0 else 1
-			for tier in range(tiers):
-				var yaw := 0.04 * float(tier) * signf(side_z)
-				var pos := Vector3(slot_x, 0.32 + 1.3 + float(tier) * 2.62, side_z)
-				cont_xfs.append(Transform3D(Basis(Vector3.UP, yaw), pos))
-				cont_cols.append(palette[(cont_xfs.size() + tier) % palette.size()])
-	var cont_mm := MultiMesh.new()
-	cont_mm.transform_format = MultiMesh.TRANSFORM_3D
-	cont_mm.use_colors = true
-	cont_mm.mesh = cont_mesh
-	cont_mm.instance_count = cont_xfs.size()
-	for i in range(cont_xfs.size()):
-		cont_mm.set_instance_transform(i, cont_xfs[i])
-		cont_mm.set_instance_color(i, cont_cols[i])
-	var cont_mmi := MultiMeshInstance3D.new()
-	cont_mmi.name = "CargoContainers_MM"
-	cont_mmi.multimesh = cont_mm
-	cont_mmi.material_override = cont_mat
-	cont_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	cont_mmi.visibility_range_end = 950.0
-	yard.add_child(cont_mmi)
-	_add_airport_landmark_collider(yard, Vector3(0.0, 2.8, -6.5), Vector3(20.5, 5.4, 3.0))
-	_add_airport_landmark_collider(yard, Vector3(0.0, 2.8, 6.5), Vector3(20.5, 5.4, 3.0))
-	FrontlineTerrainScript.register_structure_exclusion(
-			Vector2(yard_pos.x, yard_pos.z), Vector2(12.5, 10.0), 6.0)
-
-	# 5. Зруйнований ангар та остови транспортних літаків (Hangar & Aircraft Wrecks)
-	var wrecks_pos := _pick_clear_airport_landmark_pos(Vector2(285.0, -145.0), 22.0)
-	var wrecks := Node3D.new()
-	wrecks.name = "AirportLandmark_HangarAircraftWrecks"
-	wrecks.position = wrecks_pos
-	add_child(wrecks)
-	_tag_airport_landmark(wrecks, "airport_hangar_aircraft_wrecks")
-
-	var hangar_mesh := _get_airport_landmark_mesh("RuinedHangarFrame")
-	if hangar_mesh != null:
-		var hangar_mi := _add_sculpted_landmark_mesh(wrecks, "RuinedHangarFrame",
-				hangar_mesh, mat_hangar_vcol, true)
-		_add_trimesh_collider_to_mesh(hangar_mi)
-
-	var aircraft_mesh := _get_airport_landmark_mesh("AircraftWreck")
-	if aircraft_mesh != null:
-		var st_planes := SurfaceTool.new()
-		st_planes.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for p_spec in [
-			[Vector3(-5.5, 0.0, -3.5), 0.18],
-			[Vector3(6.2, 0.0, 4.5), -0.28],
-		]:
-			var p_off: Vector3 = p_spec[0]
-			var yaw: float = float(p_spec[1])
-			var xf := Transform3D(Basis(Vector3.UP, yaw), p_off)
-			st_planes.append_from(aircraft_mesh, 0, xf)
-		var bodies_mi := _commit_st_mesh(wrecks, "RuinedAircraftBodies",
-				st_planes, mat_aircraft_vcol, true)
-		_add_trimesh_collider_to_mesh(bodies_mi)
-	FrontlineTerrainScript.register_structure_exclusion(
-			Vector2(wrecks_pos.x, wrecks_pos.z), Vector2(15.5, 13.5), 12.5)
-
-
-## Aviation / airfield-themed freestyle flow zones across the open apron and
-## field sectors.  Each site is verified by _pick_clear_airport_landmark_pos
-## (spawn, runway corridor, units and existing colliders) and anchored at
-## _ground_y - 0.15 so foundations sit flush in the tarmac.  Exclusions keep
-## later world-detail passes from growing through the fly-through structures.
-func _build_airport_freestyle_zones() -> void:
-	if get_node_or_null("AirportFreestyleZones") != null:
-		return
-	var ms = load("res://scripts/util/military_structures.gd")
-	if ms == null:
-		return
-	var zones := Node3D.new()
-	zones.name = "AirportFreestyleZones"
-	add_child(zones)
-
-	var specs: Array = [
-		# [anchor, footprint radius, builder name, id]
-		[Vector2(-165.0, -75.0), 16.0, "build_fpv_slalom_gate_course", "slalom"],
-		[Vector2(165.0, -75.0), 18.0, "build_fortified_helipad_hangar", "helipad"],
-		[Vector2(-165.0, 90.0), 16.0, "build_pipeline_powerloop_arch", "powerloop"],
-		[Vector2(165.0, 95.0), 16.0, "build_concrete_pipe_culvert_course", "culverts"],
-		[Vector2(-90.0, 170.0), 18.0, "build_heavy_radar_gci_complex", "radar_dive"],
-		[Vector2(110.0, 175.0), 16.0, "build_damaged_hangar_arch", "hangar_arch"],
-		[Vector2(0.0, 75.0), 16.0, "build_scaffolding_freestyle_cube", "scaffold_cube"],
-	]
-	for spec in specs:
-		var anchor: Vector2 = spec[0]
-		var radius: float = float(spec[1])
-		var builder: String = String(spec[2])
-		var id: String = String(spec[3])
-		var site := _pick_clear_airport_landmark_pos(anchor, radius)
-		var pos := Vector3(site.x, _ground_y - 0.15, site.z)
-		var zone := Node3D.new()
-		zone.name = "AirportFreestyle_" + id
-		zone.position = pos
-		zones.add_child(zone)
-		zone.rotation.y = atan2(anchor.x, anchor.y)
-		ms.call(builder, zone, Vector3.ZERO, 0.0)
-		FrontlineTerrainScript.register_structure_exclusion(
-				Vector2(pos.x, pos.z), Vector2(radius, radius), 34.0)
-	return
-
-
-## Exact hollow collision for the sculpted landmark meshes: a single convex /
-## AABB hull used to seal the gaps between fuel cisterns and the whole interior
-## bay of the ruined hangar.  All surfaces are merged so multi-material GLBs
-## keep every opening, and the shape lives under the mesh it describes.
-func _add_trimesh_collider_to_mesh(mi: MeshInstance3D) -> void:
-	if mi == null or mi.mesh == null or not mi.is_inside_tree():
-		return
-	if mi.find_child("LandmarkTrimeshCol", true, false) != null:
-		return
-	mi.force_update_transform()
-	var mesh := mi.mesh
-	var shape: ConcavePolygonShape3D = null
-	if mesh.get_surface_count() <= 1:
-		shape = mesh.create_trimesh_shape() as ConcavePolygonShape3D
-		if shape != null and not shape.backface_collision:
-			shape.backface_collision = true
-	else:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for s in range(mesh.get_surface_count()):
-			st.append_from(mesh, s, Transform3D.IDENTITY)
-		var merged := st.commit()
-		if merged != null:
-			var m_faces := merged.get_faces()
-			if not m_faces.is_empty():
-				shape = ConcavePolygonShape3D.new()
-				shape.backface_collision = true
-				shape.set_faces(m_faces)
-	if shape == null:
-		return
-	var body := StaticBody3D.new()
-	body.name = "LandmarkTrimeshCol"
-	body.collision_layer = 1
-	body.collision_mask = 1
-	var cs := CollisionShape3D.new()
-	cs.shape = shape
-	body.add_child(cs)
-	mi.add_child(body)
-
-
-func _add_airport_landmark_collider(parent: Node3D, local_pos: Vector3,
-		box_size: Vector3) -> void:
-	var body := StaticBody3D.new()
-	body.name = "LandmarkCol"
-	body.position = local_pos
-	body.collision_layer = 1
-	body.collision_mask = 1
-	var cs := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = box_size
-	cs.shape = shape
-	body.add_child(cs)
-	parent.add_child(body)
+	if mission_id >= 5 and mission_id <= 10:
+		_special_extract_beacon = _spawn_special_beacon(_special_extract_point,
+				_txt("ВИХІД · БАЗА", "EXFIL · BASE"), Color(0.35, 0.95, 0.75))
+		_special_extract_beacon.visible = false
+	print("[Airport] spawned Special Operation %d (%s), targets=%d" % [
+		mission_id, Global.get_special_mission_name(mission_id), _mission_targets_total
+	])

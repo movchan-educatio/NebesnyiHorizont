@@ -75,12 +75,12 @@ func _build_desktop_reset_button() -> void:
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	btn.anchor_left = 1.0
 	btn.anchor_right = 1.0
-	btn.anchor_top = 0.0
-	btn.anchor_bottom = 0.0
-	btn.offset_left = -272.0
-	btn.offset_right = -142.0
-	btn.offset_top = 18.0
-	btn.offset_bottom = 54.0
+	btn.anchor_top = 1.0
+	btn.anchor_bottom = 1.0
+	btn.offset_left = -148.0
+	btn.offset_right = -20.0
+	btn.offset_top = -54.0
+	btn.offset_bottom = -18.0
 	var is_en := MenuUI.is_english() if MenuUI != null else false
 	btn.text = "RESET [R]" if is_en else "РЕСЕТ [R]"
 	btn.add_theme_font_override("font", VoltThemeScript.font_ui_bold())

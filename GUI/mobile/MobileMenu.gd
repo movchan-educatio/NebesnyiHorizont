@@ -41,7 +41,7 @@ const MAP_META := [
 	{"id": "oilrig", "name": "НАФТОВА ПЛАТФОРМА", "name_en": "OIL RIG", "tag": "ФРІСТАЙЛ", "tag_en": "FREESTYLE", "diff": "ЛЕГКА", "diff_en": "EASY", "col": "79a58a"},
 	{"id": "lis_forest_freestyle", "name": "ЛІС", "name_en": "FOREST", "tag": "ВСІ МІСІЇ", "tag_en": "ALL MISSIONS", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "79a58a"},
 	{"id": "promzona_plavni", "name": "ПРОМЗОНА + ПЛАВНІ", "name_en": "INDUSTRIAL & WETLANDS", "tag": "РУЇНИ + ПЛАВНІ", "tag_en": "RUINS + MARSHES", "diff": "СКЛАДНА", "diff_en": "HARD", "col": "c96f67"},
-	{"id": "airport", "name": "АЕРОПОРТ", "name_en": "AIRPORT", "tag": "ФРІСТАЙЛ", "tag_en": "FREESTYLE", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "e2c276"},
+	{"id": "airport", "name": "АЕРОПОРТ", "name_en": "AIRPORT", "tag": "ВСІ МІСІЇ", "tag_en": "ALL MISSIONS", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "e2c276"},
 	{"id": "ruins", "name": "РУЇНИ", "name_en": "RUINS", "tag": "ФРІСТАЙЛ + БОЙОВІ", "tag_en": "FREESTYLE + COMBAT", "diff": "СКЛАДНА", "diff_en": "HARD", "col": "e29a52"},
 ]
 const FREESTYLE_ONLY_MAPS := ["oilrig"]
@@ -139,6 +139,11 @@ var _kropyva_canvas: Control = null
 var _briefing_fiber_btn: Button = null
 var _briefing_flank_btn: Button = null
 var _play_caption: Label
+var _mission_intel_panel: PanelContainer = null
+var _mission_intel_title: Label = null
+var _mission_intel_stages: Label = null
+var _mission_intel_rules: Label = null
+var _mission_intel_reward: Label = null
 var _play_daily_lbl: Label = null
 var _loading_layer: CanvasLayer = null
 var _prefetch_timer: Timer = null
@@ -3280,10 +3285,10 @@ func _build_play() -> void:
 	var screen := _make_screen("play")
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	v.add_theme_constant_override("separation", _gap(8))
+	v.add_theme_constant_override("separation", _gap(5))
 	screen.add_child(v)
 
-	v.add_child(_label("ВИБІР ВИЛЬОТУ ТА РЕЖИМУ", 22, VoltThemeScript.TEXT, VoltThemeScript.font_display()))
+	v.add_child(_label("ВИБІР ВИЛЬОТУ ТА РЕЖИМУ", 20, VoltThemeScript.TEXT, VoltThemeScript.font_display()))
 
 	# Mode tabs (strictly: Tutorial -> Training -> Combat)
 	var modes_row := HBoxContainer.new()
@@ -3420,7 +3425,7 @@ func _build_play() -> void:
 			img_rect.texture = map_tex
 			img_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			img_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-			img_rect.custom_minimum_size = Vector2(0, _fs(118))
+			img_rect.custom_minimum_size = Vector2(0, _fs(86))
 			img_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			img_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			img_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3473,22 +3478,66 @@ func _build_play() -> void:
 
 	_update_map_cards(_maps_row)
 
+	# Structured Mission Intel Panel (stages, win/fail rules, coin/XP rewards)
+	_mission_intel_panel = PanelContainer.new()
+	_mission_intel_panel.custom_minimum_size = Vector2(0, _fs(64))
+	_mission_intel_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var ip_sb := StyleBoxFlat.new()
+	ip_sb.bg_color = Color(0.055, 0.065, 0.078, 0.94)
+	ip_sb.border_color = Color(0.88, 0.72, 0.24, 0.55)
+	ip_sb.border_width_left = 3
+	ip_sb.border_width_top = 1
+	ip_sb.border_width_right = 1
+	ip_sb.border_width_bottom = 1
+	ip_sb.set_corner_radius_all(8)
+	ip_sb.content_margin_left = _gap(10)
+	ip_sb.content_margin_right = _gap(10)
+	ip_sb.content_margin_top = _gap(5)
+	ip_sb.content_margin_bottom = _gap(5)
+	_mission_intel_panel.add_theme_stylebox_override("panel", ip_sb)
+	v.add_child(_mission_intel_panel)
+
+	var intel_v := VBoxContainer.new()
+	intel_v.add_theme_constant_override("separation", _gap(2))
+	_mission_intel_panel.add_child(intel_v)
+
+	var intel_hdr := HBoxContainer.new()
+	intel_hdr.add_theme_constant_override("separation", _gap(8))
+	intel_v.add_child(intel_hdr)
+	_mission_intel_title = _label("", 13, VoltThemeScript.TEXT, VoltThemeScript.font_display())
+	_mission_intel_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mission_intel_title.clip_text = true
+	_mission_intel_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	intel_hdr.add_child(_mission_intel_title)
+	_mission_intel_reward = _label("", 12, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	intel_hdr.add_child(_mission_intel_reward)
+
+	_mission_intel_stages = _label("", 11, Color(0.45, 0.88, 0.98), VoltThemeScript.font_mono())
+	_mission_intel_stages.clip_text = true
+	_mission_intel_stages.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	intel_v.add_child(_mission_intel_stages)
+
+	_mission_intel_rules = _label("", 11, VoltThemeScript.STONE_DIM)
+	_mission_intel_rules.clip_text = true
+	_mission_intel_rules.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	intel_v.add_child(_mission_intel_rules)
+
 	# Centered Bottom Bar (Finger-friendly Launch Button at Bottom Center)
 	var bottom_center := VBoxContainer.new()
 	bottom_center.alignment = BoxContainer.ALIGNMENT_CENTER
-	bottom_center.add_theme_constant_override("separation", _gap(6))
+	bottom_center.add_theme_constant_override("separation", _gap(4))
 	v.add_child(bottom_center)
 
-	_play_caption = _label("", 14, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+	_play_caption = _label("", 13, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
 	_play_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bottom_center.add_child(_play_caption)
 	_update_play_caption()
 	bottom_center.add_child(_build_weapon_row("flight"))
 
-	var start_mission_btn := _button("ПОЧАТИ ВИЛІТ", 56, true)
-	start_mission_btn.icon = MenuIcons.icon_play(VoltThemeScript.TEXT_DARK, 20)
-	start_mission_btn.add_theme_constant_override("h_separation", _gap(10))
-	start_mission_btn.custom_minimum_size = Vector2(_fs(420), _fs(56))
+	var start_mission_btn := _button("ПОЧАТИ ВИЛІТ", 46, true)
+	start_mission_btn.icon = MenuIcons.icon_play(VoltThemeScript.TEXT_DARK, 18)
+	start_mission_btn.add_theme_constant_override("h_separation", _gap(8))
+	start_mission_btn.custom_minimum_size = Vector2(_fs(400), _fs(46))
 	start_mission_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	start_mission_btn.pressed.connect(_launch)
 	bottom_center.add_child(start_mission_btn)
@@ -3964,6 +4013,25 @@ func _open_mobile_briefing() -> void:
 			"AIRFRAMES" if is_en else "БОРТІВ НА ВИЛІТ", craft_cap])
 		lines.append("%s: %s" % ["RECOMMENDED" if is_en else "РЕКОМЕНДОВАНО", str(content.get("drone", b.get("drone", "")))])
 	_briefing_body.text = "\n".join(lines)
+	var m_spec := MissionCatalog.get_spec(_selected_mode, _selected_mission, _selected_special, _selected_map, is_en, Global.difficulty)
+	if not m_spec.is_empty():
+		var st_arr: Array = m_spec.get("stages", [])
+		var extra: PackedStringArray = [
+			"%s: %s" % ["SECTOR" if is_en else "СЕКТОР", str(m_spec.get("map_brief", ""))],
+			"",
+			"STAGES:" if is_en else "ЕТАПИ ОПЕРАЦІЇ:",
+		]
+		for st_line in st_arr:
+			extra.append("  > " + str(st_line))
+		extra.append("")
+		extra.append("%s: %s" % ["WIN" if is_en else "ПЕРЕМОГА", str(m_spec.get("win_condition", ""))])
+		extra.append("%s: %s" % ["FAIL" if is_en else "ПОРАЗКА", str(m_spec.get("fail_condition", ""))])
+		extra.append("%s: +%d CR · +%d XP" % [
+			"REWARD" if is_en else "НАГОРОДА",
+			int(m_spec.get("reward_coins", 0)),
+			int(m_spec.get("reward_xp", 0)),
+		])
+		_briefing_body.text = _briefing_body.text + "\n\n" + "\n".join(extra)
 	if _kropyva_panel != null:
 		_kropyva_panel.visible = true
 	if _briefing_fiber_btn != null:
@@ -4004,6 +4072,30 @@ func _update_play_caption() -> void:
 		_play_caption.text = "SELECTED: %s // %s%s // CRAFT: %s" % [map_name, mode_name, mission_tag, dname]
 	else:
 		_play_caption.text = "ОБРАНО: %s // %s%s // ДРОН: %s" % [map_name, mode_name, mission_tag, dname]
+	var spec := MissionCatalog.get_spec(_selected_mode, _selected_mission, _selected_special, _selected_map, is_en, Global.difficulty)
+	if _mission_intel_title != null and is_instance_valid(_mission_intel_title):
+		_mission_intel_title.text = "[%s] %s  ·  %s" % [
+			str(spec.get("code", "")),
+			str(spec.get("title", "")),
+			str(spec.get("map_brief", "")),
+		]
+	if _mission_intel_reward != null and is_instance_valid(_mission_intel_reward):
+		_mission_intel_reward.text = ("+%d CR · +%d XP" if is_en else "+%d МОН. · +%d XP") % [
+			int(spec.get("reward_coins", 0)),
+			int(spec.get("reward_xp", 0)),
+		]
+	if _mission_intel_stages != null and is_instance_valid(_mission_intel_stages):
+		var st_parts: PackedStringArray = []
+		for s_item in spec.get("stages", []):
+			st_parts.append(str(s_item))
+		_mission_intel_stages.text = ("STAGES: " if is_en else "ЕТАПИ: ") + "  →  ".join(st_parts)
+	if _mission_intel_rules != null and is_instance_valid(_mission_intel_rules):
+		_mission_intel_rules.text = ("%s: %s   |   %s: %s" % [
+			"WIN" if is_en else "ПЕРЕМОГА",
+			str(spec.get("win_condition", "")),
+			"FAIL" if is_en else "ПОРАЗКА",
+			str(spec.get("fail_condition", "")),
+		])
 
 
 func _update_play_modes(row: HBoxContainer) -> void:

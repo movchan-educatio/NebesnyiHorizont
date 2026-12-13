@@ -46,6 +46,7 @@ static var _s_terr_heights: PackedFloat32Array = PackedFloat32Array()
 var chunk_count: int = 0
 var instance_count: int = 0
 var fixes_applied: int = 0
+var _expanded_built := false
 
 
 static func clear_static_caches() -> void:
@@ -209,6 +210,8 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 		if not buckets.has(key):
 			buckets[key] = []
 		var basis := Basis().rotated(Vector3.UP, -rz).scaled(Vector3(s, s, s))
+		if (mid == "grass_medium_01" or mid == "grass_medium_02") and p.y <= -11.4:
+			continue
 		buckets[key].push_back(Transform3D(basis, p))
 
 	var range_end: float = float(VIS_RANGE.get(mid, 300.0))
@@ -295,3 +298,132 @@ func _sample_terrain_grid(x: float, z: float) -> float:
 	if h00 < -900.0 or h10 < -900.0 or h01 < -900.0 or h11 < -900.0:
 		return -999.0
 	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
+
+
+func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Callable, river_hw_fn: Callable) -> void:
+	if _expanded_built:
+		return
+	_expanded_built = true
+	var tree_meshes := _meshes_for("fir_dense")
+	var rock_meshes := _meshes_for("boulder_01")
+	var grass_meshes := _meshes_for("grass_medium_01")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20260319
+	var is_excluded := func(wx: float, wz: float, pad: float) -> bool:
+		var rx := float(river_x_fn.call(wz))
+		var rhw := float(river_hw_fn.call(wz))
+		if absf(wx - rx) < rhw + pad + 8.0:
+			return true
+		for r_val in exclusions:
+			var rect: Rect2 = r_val
+			if rect.grow(pad).has_point(Vector2(wx, wz)):
+				return true
+		return false
+
+	var tree_buckets: Dictionary = {}
+	var rock_xfs: Array[Transform3D] = []
+	var grass_buckets: Dictionary = {}
+	var tries := 0
+	var tree_total := 0
+	while tree_total < 960 and tries < 4200:
+		tries += 1
+		var wx := rng.randf_range(-880.0, 880.0)
+		var wz := rng.randf_range(-880.0, 880.0)
+		if absf(wx) <= 304.0 and absf(wz) <= 304.0:
+			continue
+		if is_excluded.call(wx, wz, 8.0):
+			continue
+		var wy := float(height_fn.call(wx, wz))
+		if wy <= -11.0:
+			continue
+		var s := rng.randf_range(0.85, 1.38)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * s), Vector3(wx, wy - 0.12, wz))
+		var key := Vector2i(floori(wx / 170.0), floori(wz / 170.0))
+		if not tree_buckets.has(key):
+			tree_buckets[key] = []
+		tree_buckets[key].push_back(xf)
+		tree_total += 1
+
+	for _r in range(180):
+		var wx := rng.randf_range(-860.0, 860.0)
+		var wz := rng.randf_range(-860.0, 860.0)
+		if absf(wx) <= 304.0 and absf(wz) <= 304.0:
+			continue
+		if is_excluded.call(wx, wz, 5.0):
+			continue
+		var wy := float(height_fn.call(wx, wz))
+		if wy <= -11.2:
+			continue
+		var s := rng.randf_range(0.7, 1.8)
+		rock_xfs.push_back(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * 0.78, s)), Vector3(wx, wy - 0.18, wz)))
+
+	var grass_tries := 0
+	var grass_total := 0
+	while grass_total < 3200 and grass_tries < 9600:
+		grass_tries += 1
+		var wx := rng.randf_range(-860.0, 860.0)
+		var wz := rng.randf_range(-860.0, 860.0)
+		if absf(wx) <= 304.0 and absf(wz) <= 304.0:
+			continue
+		if is_excluded.call(wx, wz, 4.0):
+			continue
+		var wy := float(height_fn.call(wx, wz))
+		if wy <= -10.8:
+			continue
+		var s := rng.randf_range(0.95, 1.65)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, rng.randf_range(0.85, 1.35), s)), Vector3(wx, wy - 0.04, wz))
+		var key := Vector2i(floori(wx / 170.0), floori(wz / 170.0))
+		if not grass_buckets.has(key):
+			grass_buckets[key] = []
+		grass_buckets[key].push_back(xf)
+		grass_total += 1
+
+	var spawn_bucket_mm := func(prefix: String, meshes: Array[Mesh], buckets: Dictionary, range_end: float) -> void:
+		if meshes.is_empty():
+			return
+		for key in buckets.keys():
+			var list: Array = buckets[key]
+			if list.is_empty():
+				continue
+			var center := Vector3.ZERO
+			for xf_item in list:
+				center += (xf_item as Transform3D).origin
+			center /= float(list.size())
+			for mi in range(meshes.size()):
+				var mmi := MultiMeshInstance3D.new()
+				mmi.name = "mm_ext_%s_%d_%d_p%d" % [prefix, key.x, key.y, mi]
+				var mm := MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.mesh = meshes[mi]
+				mm.instance_count = list.size()
+				for i in range(list.size()):
+					var xf := list[i] as Transform3D
+					mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - center))
+				mmi.multimesh = mm
+				mmi.set_meta("qa_instance_transforms", list)
+				mmi.position = center
+				mmi.visibility_range_end = range_end
+				mmi.visibility_range_end_margin = 25.0
+				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(mmi)
+				chunk_count += 1
+				instance_count += list.size()
+
+	spawn_bucket_mm.call("fir", tree_meshes, tree_buckets, 460.0)
+	spawn_bucket_mm.call("grass", grass_meshes, grass_buckets, 155.0)
+	if not rock_meshes.is_empty() and not rock_xfs.is_empty():
+		var mmi_r := MultiMeshInstance3D.new()
+		mmi_r.name = "mm_ext_boulders"
+		var mm_r := MultiMesh.new()
+		mm_r.transform_format = MultiMesh.TRANSFORM_3D
+		mm_r.mesh = rock_meshes[0]
+		mm_r.instance_count = rock_xfs.size()
+		for i in range(rock_xfs.size()):
+			mm_r.set_instance_transform(i, rock_xfs[i])
+		mmi_r.multimesh = mm_r
+		mmi_r.visibility_range_end = 280.0
+		mmi_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi_r)
+		chunk_count += 1
+		instance_count += rock_xfs.size()
