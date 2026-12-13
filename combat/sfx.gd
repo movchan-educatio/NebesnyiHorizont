@@ -2619,6 +2619,12 @@ static func weapon_reload_stream(weapon_id: String) -> AudioStreamWAV:
 	var key := weapon_id.strip_edges().to_lower()
 	if _weapon_reload_streams.has(key):
 		return _weapon_reload_streams[key] as AudioStreamWAV
+	# Prefer the recorded reload take (normalized to -1 dBFS); the
+	# synthesized layers below are only a fallback if the file is missing.
+	var real_wav := _cached_asset("weapon_reload", _weapon_sfx_streams, "weapon_reload")
+	if real_wav != null:
+		_weapon_reload_streams[key] = real_wav
+		return real_wav
 	var rate := 22050
 	var dur := 0.88 if key == "shotgun" else (0.95 if key == "mg" else (1.05 if key == "launcher" else 0.45))
 	var count := int(rate * dur)

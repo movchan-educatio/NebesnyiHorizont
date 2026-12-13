@@ -1907,7 +1907,7 @@ func _build_3d_hero() -> Control:
 			VoltThemeScript.SURFACE_SOLID, VoltThemeScript.BORDER_STRONG, _gap(10), _gap(6)))
 	cycle_row.add_child(idx_pill)
 
-	_hero_index_lbl = _label("01 / 13", 13, VoltThemeScript.STONE, VoltThemeScript.font_mono())
+	_hero_index_lbl = _label("01 / %02d" % maxi(DroneCatalog.count(), 1), 13, VoltThemeScript.STONE, VoltThemeScript.font_mono())
 	_hero_index_lbl.add_theme_font_size_override("font_size", _fs_small(13))
 	_hero_index_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hero_index_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -2255,9 +2255,11 @@ func _update_hero_drone_info(preset_idx: int) -> void:
 		else:
 			_hero_drone_specs.text = "МАСА %dГ  //  ТЯГА %.1f:1  //  %d KV" % [mass, twr, kv]
 	if _hero_index_lbl != null and is_instance_valid(_hero_index_lbl):
-		var list := DroneCatalog.allowed_for_map(_selected_map)
-		var tot := maxi(list.size(), 1)
-		var pos := maxi(list.find(preset_idx), 0)
+		# Same denominator everywhere (hangar list numbers presets 1..count):
+		# the old allowed_for_map total showed "/13" while the hangar listed
+		# all 16 airframes.
+		var tot := maxi(DroneCatalog.count(), 1)
+		var pos := clampi(preset_idx, 0, tot - 1)
 		_hero_index_lbl.text = "%02d / %02d" % [pos + 1, tot]
 	_update_perf_bars(_hero_perf_bars, p)
 	_refresh_tilt_row("hero")
@@ -2394,7 +2396,8 @@ func _select_prev_drone() -> void:
 	_uman_cycle_hero(-1)
 
 
-## Карусель на головному екрані показує всі 13 дронів; для фрістайлових перемикає режим на Фрістайл.
+## Карусель на головному екрані циклить лише доступні на карті дрони (лічильник
+## при цьому синхронізований з повним каталогом); для фрістайлових перемикає режим.
 func _uman_cycle_hero(dir: int) -> void:
 	var list := DroneCatalog.allowed_for_map(_selected_map)
 	if list.is_empty():
@@ -4969,6 +4972,10 @@ func _update_hangar_info(preset_idx: int) -> void:
 			if _pending_unlock_id == duid:
 				_hangar_select_btn.text = ("CONFIRM UNLOCK · %d?" if is_en else "ПІДТВЕРДИТИ · %d?") % dcost
 			elif Progress.coins < dcost:
+				# Not enough coins: high-contrast solid-gold variant so the
+				# price stays readable against the 3D hangar backdrop.
+				VoltThemeScript.apply_button_variant(_hangar_select_btn, "locked_gold", 10)
+				_hangar_select_btn.icon = MenuIcons.icon_lock(VoltThemeScript.TEXT_DARK, 18)
 				_hangar_select_btn.text = ("NEED %d COINS" if is_en else "ПОТРІБНО %d МОН.") % dcost
 			else:
 				_hangar_select_btn.text = ("UNLOCK FOR %d" if is_en else "ВІДКРИТИ ЗА %d") % dcost

@@ -556,13 +556,13 @@ func _ready() -> void:
 		_selected_mission = mini(_selected_mission, Global.campaign_unlocked_mission())
 	_selected_mission = clampi(_selected_mission, 1, 4)
 	# Умань або фрістайл-дрони — тільки режим фрістайлу (без бою та туторіалу).
+	# Runtime only: do not overwrite the persisted menu selection here, or a
+	# later save would clobber the player's chosen mode with TRAINING.
 	if _is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.play_mode = Global.PlayMode.TRAINING
-		Global.menu_settings["selected_mode"] = Global.PlayMode.TRAINING
 		_selected_special = 0
 		Global.special_mission = 0
-		Global.menu_settings["selected_special"] = 0
 	_build()
 	_update_selection_ui()
 	MenuUI.localize_tree(self)
@@ -1824,6 +1824,15 @@ func _update_diff_buttons() -> void:
 
 
 func _launch_current_selection(combat_training: bool = false) -> void:
+	# Snapshot the player's own menu selection: combat training overrides
+	# map/mode/preset for this sortie only and must not persist them into
+	# Menu.cfg (the save-until-now path below wrote promzona/TRAINING/preset 1
+	# over the player's settings).
+	var saved_map := _selected_map
+	var saved_mode := _selected_mode
+	var saved_mission := _selected_mission
+	var saved_special := _selected_special
+	var saved_preset := Global.drone_preset
 	Global.combat_training = combat_training
 	if combat_training:
 		# Three-step first-strike training: unified proving ground, combat-ready
@@ -1866,6 +1875,14 @@ func _launch_current_selection(combat_training: bool = false) -> void:
 	Global.menu_settings["selected_mission"] = _selected_mission
 	Global.menu_settings["selected_special"] = _selected_special
 	Global.menu_settings["drone_preset"] = Global.drone_preset
+	if combat_training:
+		# Restore the player's selection in the persisted settings; the
+		# runtime globals above keep the training sortie configuration.
+		Global.menu_settings["selected_map"] = saved_map
+		Global.menu_settings["selected_mode"] = saved_mode
+		Global.menu_settings["selected_mission"] = saved_mission
+		Global.menu_settings["selected_special"] = saved_special
+		Global.menu_settings["drone_preset"] = saved_preset
 	Global.save_menu_settings()
 	_begin_loading(scene_path)
 

@@ -174,20 +174,22 @@ static func _get_shared_visuals(color: Color, width: float, friendly: bool = fal
 		var core_d := (0.013 if pellet else 0.015) * w_scale
 		core_mesh.size = Vector3(core_d, core_d, 1.0)
 	else:
-		core_mesh.size = Vector3(0.055, 0.055, 1.5) * width
+		# Enemy tracers used to be ~4 m orange bars; keep them in the same
+		# ~0.7-1.1 m / ~0.025-0.04 m envelope as friendly rounds.
+		core_mesh.size = Vector3(0.032, 0.032, 0.85) * w_scale
 	var core_mat := StandardMaterial3D.new()
 	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	core_mat.albedo_color = color.lerp(Color(1.0, 0.99, 0.92), 0.55) if friendly else color
 	core_mat.emission_enabled = true
 	core_mat.emission = color.lerp(Color(1.0, 0.97, 0.85), 0.45) if friendly else color
-	core_mat.emission_energy_multiplier = (6.0 if pellet else 7.2) if friendly else 6.0
+	core_mat.emission_energy_multiplier = (6.0 if pellet else 7.2) if friendly else 3.6
 
 	var glow_mesh := BoxMesh.new()
 	if friendly:
 		var glow_d := (0.025 if pellet else 0.030) * w_scale
 		glow_mesh.size = Vector3(glow_d, glow_d, 1.18)
 	else:
-		glow_mesh.size = Vector3(0.10, 0.10, 1.9) * width
+		glow_mesh.size = Vector3(0.055, 0.055, 0.95) * w_scale
 	var glow_mat := StandardMaterial3D.new()
 	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -195,7 +197,7 @@ static func _get_shared_visuals(color: Color, width: float, friendly: bool = fal
 	glow_mat.albedo_color = Color(color.r, color.g * 0.78, color.b * 0.35, 0.18 if friendly else 0.14)
 	glow_mat.emission_enabled = true
 	glow_mat.emission = color
-	glow_mat.emission_energy_multiplier = 2.6 if friendly else 2.0
+	glow_mat.emission_energy_multiplier = 2.6 if friendly else 1.4
 
 	var entry := {
 		"core_mesh": core_mesh,

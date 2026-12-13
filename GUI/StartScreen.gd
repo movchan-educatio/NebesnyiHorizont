@@ -594,7 +594,10 @@ func _refresh_home_language() -> void:
 	if _daily_badge_lbl != null:
 		var dc := Global.get_daily_challenge()
 		var dc_done := "[DONE] " if bool(dc.get("completed", false)) else ""
-		var dc_title := str(dc.get("title_en" if is_en else "title_uk", ""))
+		# Daily-challenge templates use title_ua (see Global.get_daily_challenge);
+		# the old title_uk key never existed and rendered an empty UA title.
+		var dc_title := str(dc.get("title_en" if is_en else "title_ua",
+				dc.get("title", dc.get("title_en", ""))))
 		_daily_badge_lbl.text = ("★ DAILY CHALLENGE: %s%s (+%d PTS)" if is_en else "★ ЩОДЕННИЙ ВИКЛИК: %s%s (+%d ОЧКІВ)") % [
 			dc_done, dc_title, int(dc.get("bonus_score", 500))]
 	var news_lines_uk := [

@@ -399,18 +399,29 @@ func _record_entry(sec: String, score: int, time_taken: float, diff: int) -> Dic
 		"highest_diff": 0
 	})
 	var stars: int = 1
-	if diff == Difficulty.ACE or time_taken <= 300.0:
+	# A missing/non-positive time must never earn a time-based star bonus
+	# (time_taken <= 0 used to satisfy every threshold and award 3 stars).
+	var has_valid_time := time_taken > 0.0
+	if diff == Difficulty.ACE or (has_valid_time and time_taken <= 300.0):
 		stars = 3
-	elif diff == Difficulty.OPERATOR or time_taken <= 540.0:
+	elif diff == Difficulty.OPERATOR or (has_valid_time and time_taken <= 540.0):
 		stars = 2
+	var prev_best_time := float(prev.get("best_time", 9999.0))
+	var new_best_time := prev_best_time
+	if has_valid_time:
+		new_best_time = minf(time_taken, prev_best_time) \
+				if prev_best_time > 0.0 else time_taken
 
 	var rec := {
 		"completed": true,
 		"best_score": maxi(score, int(prev.get("best_score", 0))),
-		"best_time": minf(time_taken, float(prev.get("best_time", 9999.0))),
+		"best_time": new_best_time,
 		"stars": maxi(stars, int(prev.get("stars", 0))),
 		"highest_diff": maxi(diff, int(prev.get("highest_diff", 0)))
 	}
+	# Hard cap: no 3-star record may exist without a valid best time.
+	if float(rec["best_time"]) <= 0.0:
+		rec["stars"] = mini(int(rec["stars"]), 2)
 	campaign_records[sec] = rec
 	save_campaign_records()
 	return rec
@@ -616,6 +627,24 @@ func record_training_result(map_id: String, time_s: float, passed: int,
 	return out
 
 
+## Whole days between two YYYY-MM-DD keys (1024 on any parse failure).
+## Noon-based unix times keep DST transitions from skewing the gap.
+func _daily_date_gap_days(from_key: String, to_key: String) -> int:
+	var parse_key := func(k: String) -> int:
+		var parts := k.split("-")
+		if parts.size() != 3:
+			return -1
+		return int(Time.get_unix_time_from_datetime_dict({
+			"year": int(parts[0]), "month": int(parts[1]), "day": int(parts[2]),
+			"hour": 12, "minute": 0, "second": 0,
+		}))
+	var from_unix: int = parse_key.call(from_key)
+	var to_unix: int = parse_key.call(to_key)
+	if from_unix < 0 or to_unix < 0:
+		return 1024
+	return int(roundf(float(to_unix - from_unix) / 86400.0))
+
+
 func get_daily_challenge() -> Dictionary:
 	var d := Time.get_date_dict_from_system()
 	var y := int(d.get("year", 2026))
@@ -662,7 +691,11 @@ func get_daily_challenge() -> Dictionary:
 	var rec: Dictionary = campaign_records.get("daily_challenge", {})
 	tpl["date"] = date_key
 	tpl["completed"] = (str(rec.get("last_completed_date", "")) == date_key)
-	tpl["streak"] = int(rec.get("streak", 0))
+	# A missed day breaks the streak: only a completion today or yesterday
+	# keeps the stored streak alive.
+	var last_done := str(rec.get("last_completed_date", ""))
+	var gap := _daily_date_gap_days(last_done, date_key) if not last_done.is_empty() else 1024
+	tpl["streak"] = int(rec.get("streak", 0)) if gap <= 1 else 0
 	return tpl
 
 
@@ -674,8 +707,14 @@ func mark_daily_challenge_completed() -> void:
 	var rec: Dictionary = campaign_records.get("daily_challenge", {})
 	if str(rec.get("last_completed_date", "")) == date_key:
 		return
+	# Consecutive day extends the streak; any gap (missed day) restarts at 1
+	# instead of growing a stale streak forever.  Read the previous date
+	# before overwriting it below.
+	var prev_done := str(rec.get("last_completed_date", ""))
+	var streak_gap := _daily_date_gap_days(prev_done, date_key) \
+			if not prev_done.is_empty() else 1024
 	rec["last_completed_date"] = date_key
-	rec["streak"] = int(rec.get("streak", 0)) + 1
+	rec["streak"] = int(rec.get("streak", 0)) + 1 if streak_gap == 1 else 1
 	rec["total_completed"] = int(rec.get("total_completed", 0)) + 1
 	rec["bonus_total"] = int(rec.get("bonus_total", 0)) + int(ch.get("bonus_score", 300))
 	campaign_records["daily_challenge"] = rec
@@ -764,7 +803,7 @@ func get_leaderboard_summary(is_en: bool = false) -> String:
 	var stars := campaign_stars_total()
 	for m_id in range(1, 5):
 		best_score = maxi(best_score, int(get_mission_record(m_id).get("best_score", 0)))
-	for map_id in ["uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins"]:
+	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins"]:
 		best_score = maxi(best_score, int(get_training_record(map_id).get("best_score", 0)))
 	var daily_streak := int(campaign_records.get("daily_challenge", {}).get("streak", 0))
 	if is_en:
@@ -821,7 +860,7 @@ func get_records_report(is_en: bool = false) -> String:
 		lines.append("  • —")
 	lines.append("")
 	lines.append("TRAINING & TIME TRIAL:" if is_en else "ТРЕНУВАННЯ ТА ПОЛІТ НА ЧАС:")
-	for map_id in ["course", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins"]:
+	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins"]:
 		var trec := get_training_record(map_id)
 		if bool(trec.get("completed", false)):
 			lines.append("  • %s: %.1fs · %s [%s] · %d" % [

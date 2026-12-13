@@ -1699,7 +1699,10 @@ func _move_along_route(delta: float) -> void:
 	if _frontline_map() == "airport":
 		_update_predictive_corridor(delta, desired_yaw, move_speed,
 				flat.normalized(), is_escort)
-		desired_yaw = _corridor_yaw
+		# Blend toward the corridor heading instead of overwriting it:
+		# the separation/avoidance yaw computed above must survive, or
+		# vehicles at the airport ignore each other and drive through.
+		desired_yaw = lerp_angle(desired_yaw, _corridor_yaw, 0.45)
 	if _water_detour_left > 0.0:
 		_water_detour_left = maxf(0.0, _water_detour_left - delta)
 		desired_yaw = lerp_angle(desired_yaw, _water_detour_yaw,
@@ -2359,9 +2362,9 @@ func _corridor_exclusions() -> Array[RID]:
 	_shared_excl.append(get_rid())
 	if _drone is CollisionObject3D:
 		_shared_excl.append((_drone as CollisionObject3D).get_rid())
-	for node in _cached_group("vehicle"):
-		if is_instance_valid(node) and node is CollisionObject3D and node != self:
-			_shared_excl.append((node as CollisionObject3D).get_rid())
+	# Other vehicles are NOT excluded: corridor/path probes must see them
+	# as obstacles so units steer around each other instead of driving
+	# straight through one another.
 	return _shared_excl
 
 
@@ -2999,7 +3002,7 @@ func _fire_at(target: Vector3) -> void:
 		burst_cnt = 2
 	var per_dmg := tracer_damage / float(burst_cnt)
 	var t_color := Color(1.0, 0.48, 0.14) if kind == Kind.TANK else (Color(1.0, 0.78, 0.22) if kind == Kind.TRUCK else Color(1.0, 0.66, 0.18))
-	var t_width := 1.95 if kind == Kind.TANK else 1.55
+	var t_width := 1.25 if kind == Kind.TANK else 1.05
 	var tracer_parent := get_parent()
 	for i in range(burst_cnt):
 		var dir := (base_dir + Vector3(randf_range(-sp, sp), randf_range(-sp, sp),

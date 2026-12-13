@@ -129,21 +129,21 @@ func _load_map_async() -> void:
 				_map_instance = c as Node3D
 				break
 	if _map_instance != null:
-		await _yield_load_frame(84.0,
+		await _yield_load_frame(56.0,
 				"RUINS COLLIDERS…" if en else "КОЛІЗІЇ РУЇН…")
 		_setup_ruins_collisions(_map_instance)
-		await _yield_load_frame(88.0,
+		await _yield_load_frame(63.0,
 				"RUINS PBR MATERIALS…" if en else "МАТЕРІАЛИ РУЇН…")
 		_setup_ruins_animations(_map_instance)
 		_apply_ruins_materials(_map_instance)
-		await _yield_load_frame(91.0,
+		await _yield_load_frame(70.0,
 				"INDUSTRIAL DISTRICTS…" if en else "ПРОМИСЛОВІ РАЙОНИ…")
 		var peri_root := _build_ruins_expanded_perimeter(false)
 		await get_tree().physics_frame
-		await _yield_load_frame(95.0,
+		await _yield_load_frame(76.0,
 				"RUINS PROPS…" if en else "ДЕТАЛІ РУЇН…")
 		_build_ruins_cc0_props(peri_root)
-		await _yield_load_frame(97.0,
+		await _yield_load_frame(82.0,
 				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
 		_setup_ruins_atmosphere_fx(_map_instance)
 

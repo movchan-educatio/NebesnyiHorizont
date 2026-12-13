@@ -639,15 +639,21 @@ func _build_airport_world_core() -> void:
 	# Ground + Apron + Runway (exact trimesh floor collision so drone & vehicles sit flush)
 	_load_airport_model("ApronAndRunway.glb", Vector3.ZERO, 0.0, true, "ApronAndRunway", 1.0, false, true)
 
-	# Core architectural landmarks (hollow trimesh collisions, fly-through interiors/openings preserved)
-	_load_airport_model("NewTerminal.glb", Vector3(0.0, -0.3, 0.0), 0.0, true, "NewTerminal")
-	_load_airport_model("ControlTower.glb", Vector3(0.0, -0.3, 0.0), 0.0, true, "ControlTower")
-	_load_airport_model("DepartureOverpass.glb", Vector3(0.0, -0.6, 0.0), 0.0, true, "DepartureOverpass")
-	_load_airport_model("ContextBlocks.glb", Vector3(0.0, -0.4, 0.0), 0.0, true, "ContextBlocks")
-	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, -0.4, 0.0), 0.0, true, "OldTerminalRuins")
+	# Core architectural landmarks (hollow trimesh collisions, fly-through interiors/openings preserved).
+	# These GLBs are authored in world coordinates around the apron plane, so
+	# their sink depth is relative to the measured apron surface height here
+	# instead of a magic absolute Y (-0.3 sat 0.65 m under the 0.35 m apron).
+	var apron_y := _surface_h(0.0, 0.0)
+	_load_airport_model("NewTerminal.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "NewTerminal")
+	_load_airport_model("ControlTower.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "ControlTower")
+	_load_airport_model("DepartureOverpass.glb", Vector3(0.0, apron_y - 0.95, 0.0), 0.0, true, "DepartureOverpass")
+	_load_airport_model("ContextBlocks.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "ContextBlocks")
+	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "OldTerminalRuins")
 	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade")
 	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, true, "HeroFacadeNorth")
-	_load_airport_model("HeroCab.glb", Vector3(216.0, 40.35, -4.0), 0.3, true, "HeroCab", 1.0, false, false, true)
+	# The cab rides 40.35 m above the local surface (tower-top landmark):
+	# anchor that offset to the terrain/apron height at its footprint.
+	_load_airport_model("HeroCab.glb", Vector3(216.0, _surface_h(216.0, -4.0) + 40.35, -4.0), 0.3, true, "HeroCab", 1.0, false, false, true)
 
 	# Wrecks, industrial structures & open-ended hangars
 func _build_airport_world_structures() -> void:
@@ -673,7 +679,9 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, true, "Hangar_ApronWest")
 	_load_airport_model("Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, true, "Hangar_ApronNorth")
 
-	_load_airport_model("PHGantryCrane.glb", Vector3(35.0, 12.0, 77.0), PI * 0.5, true, "PHGantryCrane", 1.0, true)
+	# Gantry crane hangs 12 m above the measured surface at its footprint
+	# (was a hard-coded absolute y = 12.0 that floated/sank with DEM changes).
+	_load_airport_model("PHGantryCrane.glb", Vector3(35.0, _surface_h(35.0, 77.0) + 12.0, 77.0), PI * 0.5, true, "PHGantryCrane", 1.0, true)
 
 	var watch_spots := [
 		[-1005.0, -1005.0, 0.78, "WatchTower_NW"],

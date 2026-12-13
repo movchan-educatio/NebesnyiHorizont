@@ -427,7 +427,9 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_7.glb",
 		"model_size": 0.31, "model_fit": false,
 		"fpv_cam_near": 0.015,
-		"fpv_cam_pos": Vector3(0.0, 0.056, -0.044), "fpv_cam_pitch": 14.0,
+		# Lens sits ahead of the battery block (front edge ~-0.09); the old
+		# z=-0.044 put the camera inside the battery/body volume.
+		"fpv_cam_pos": Vector3(0.0, 0.058, -0.118), "fpv_cam_pitch": 14.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},

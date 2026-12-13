@@ -4724,7 +4724,10 @@ static func _build_water(root: Node3D, map_name: String) -> void:
 				if wet_corners == 1:
 					var cx := -outer_half + (float(i) + 0.5) * step
 					var cz := wz0 + 0.5 * step
-					if mesh_surface_height(map_name, cx, cz) >= level + 0.02:
+					# Keep shoreline quads whose centre is anywhere near the
+					# waterline; culling at level+0.02 left jagged holes and
+					# visible seams along the Promzona banks.
+					if mesh_surface_height(map_name, cx, cz) >= level + 0.30:
 						continue
 				var quad_indices: Array[int] = [a, b, c, b, d, c]
 				for idx in quad_indices:
@@ -10624,18 +10627,20 @@ static func _structure_footprint_ao(hall_site: Dictionary, struct_circles: Array
 		var dx := maxf(absf(wx - hc.x) - (hhalf.x + 2.5), 0.0)
 		var dz := maxf(absf(wz - hc.y) - (hhalf.y + 2.5), 0.0)
 		var d := sqrt(dx * dx + dz * dz)
-		if d < 9.0:
-			ao = maxf(ao, (1.0 - smoothstep(0.0, 9.0, d)) * 0.05)
+		if d < 14.0:
+			ao = maxf(ao, (1.0 - smoothstep(0.0, 14.0, d)) * 0.05)
 	for entry in struct_circles:
 		var c: Vector3 = entry
 		var dx := wx - c.x
 		var dz := wz - c.y
 		var r := c.z
-		var r_max := r + 9.0
+		# Wider, gentler falloff: the old r+9 edge sampled on coarse terrain
+		# vertices rendered as a hard dark ring ("circle artifact").
+		var r_max := r + 18.0
 		var d2 := dx * dx + dz * dz
 		if d2 < r_max * r_max:
 			var d := sqrt(d2)
-			ao = maxf(ao, (1.0 - smoothstep(r * 0.45, r_max, d)) * 0.04)
+			ao = maxf(ao, (1.0 - smoothstep(r * 0.65, r_max, d)) * 0.032)
 	return ao
 
 

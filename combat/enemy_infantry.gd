@@ -781,9 +781,12 @@ func set_patrol(origin: Vector3, axis: Vector3, distance: float, speed: float) -
 	if flat.length_squared() < 0.0001:
 		flat = Vector3.FORWARD
 	_patrol_axis = flat.normalized()
-	_patrol_range = maxf(0.5, distance)
+	# Per-soldier variation so coincident patrol assignments do not march
+	# the whole squad in lockstep along one identical line.
+	var lane_seed := absi(int(get_instance_id()))
+	_patrol_range = maxf(0.5, distance) * (0.85 + 0.075 * float(lane_seed % 5))
 	_patrol_speed = speed
-	_patrol_dir = 1.0
+	_patrol_dir = -1.0 if lane_seed % 2 == 1 else 1.0
 
 
 func _can_step(move_dir: Vector3, step_len: float) -> bool:
@@ -974,9 +977,11 @@ func _apply_squad_separation(delta: float) -> void:
 		var diff := global_position - (other as Node3D).global_position
 		diff.y = 0.0
 		var d2 := diff.length_squared()
-		if d2 > 0.001 and d2 < 6.76:
+		# 2.6 m let a whole squad stack onto one spot (e.g. the runway);
+		# a ~5.5 m separation radius keeps riflemen spread out.
+		if d2 > 0.001 and d2 < 30.25:
 			var d := sqrt(d2)
-			push += (diff / d) * (2.6 - d)
+			push += (diff / d) * (5.5 - d)
 	if push.length_squared() > 0.0001:
 		var sep_dir := push.normalized()
 		var sep_step := minf(push.length() * 1.4 * delta, 2.2 * delta)
@@ -1465,11 +1470,11 @@ func _fire() -> void:
 	dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
 			randf_range(-1.0, 1.0)) * spread).normalized()
 	var speed := tracer_speed
-	var width := 2.25 if variant == "heavy" else (2.05 if variant == "sniper" else 1.95)
+	var width := 1.15 if variant == "heavy" else (1.05 if variant == "sniper" else 0.95)
 	var color := Color(1.0, 0.36, 0.12) if variant == "heavy" else (Color(1.0, 0.92, 0.42) if variant == "sniper" else Color(1.0, 0.62, 0.14))
 	if _demo_visual:
 		speed = 55.0
-		width = 2.05
+		width = 1.0
 		color = Color(1.0, 0.88, 0.45)
 	var tracer_parent := get_parent()
 	if tracer_parent != null:

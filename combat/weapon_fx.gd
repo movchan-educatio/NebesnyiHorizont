@@ -474,6 +474,7 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
 		anchor.add_child(blast)
 	blast.position = Vector3.ZERO
 	blast.scale = Vector3.ONE * clampf(flash_scale, 0.75, 1.5)
+	blast.emitting = false
 
 	var heat_smoke := _acquire_heat_smoke_particles()
 	if heat_smoke.get_parent() != null:
@@ -482,6 +483,8 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
 		anchor.add_child(heat_smoke)
 	heat_smoke.position = Vector3.ZERO
 	heat_smoke.scale = Vector3.ONE * clampf(flash_scale, 0.85, 1.35)
+	heat_smoke.emitting = false
+	heat_smoke.amount_ratio = 0.0
 
 	var flash_mat := StandardMaterial3D.new()
 	flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -535,6 +538,16 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
 	light.shadow_enabled = false
 	light.visible = false
 	anchor.add_child(light)
+
+	# A freshly built rig must be fully dark: flash/core meshes hidden,
+	# particles not emitting, light off.  trigger_muzzle_fx() is the only
+	# path that turns a rig on, and only for a real shot pulse.
+	blast.emitting = false
+	heat_smoke.emitting = false
+	flash.visible = false
+	core.visible = false
+	light.visible = false
+	light.light_energy = 0.0
 
 	return {
 		"blast": blast,

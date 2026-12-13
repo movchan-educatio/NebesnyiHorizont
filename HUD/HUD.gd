@@ -182,10 +182,18 @@ func apply_hud_customization() -> void:
 	if status != null:
 		var status_show := bool(_comp_visible.get(Component.STATUS, true))
 		status.visible = status_show
-		if status_show:
+		if status_show and HudLayoutManagerScript.has_custom_pos("fpv_status"):
+			# The editor saved a custom spot for the status label: place it
+			# absolutely (anchors reset by apply_to_control) instead of the
+			# authored centered layout, defaulting to its current rect.
+			var status_default := Rect2(status.get_global_rect().position,
+					status.size if status.size.x > 1.0 else Vector2(168.0, 123.0))
+			HudLayoutManagerScript.apply_to_control(
+					status, "fpv_status", status_default, vp, safe, Vector2(0.5, 0.5))
+		elif status_show:
 			status.modulate.a = g_op
-		status.pivot_offset = status.size * 0.5
-		status.scale = Vector2.ONE * g_sc
+			status.pivot_offset = status.size * 0.5
+			status.scale = Vector2.ONE * g_sc
 	if rpm_table != null:
 		rpm_table.visible = false
 	var mc := get_node_or_null("MarginContainer") as Control

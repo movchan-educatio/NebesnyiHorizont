@@ -89,24 +89,24 @@ func _load_map_async() -> void:
 	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
 	if fallback_ground != null:
 		fallback_ground.visible = false
-	await _yield_load_frame(84.0,
+	await _yield_load_frame(56.0,
 			"OFFSHORE SATELLITES & VESSELS…" if en else "МОРСЬКІ ПЛАТФОРМИ Й СУДНА…")
 	_build_expanded_offshore_ring()
-	await _yield_load_frame(88.0,
+	await _yield_load_frame(63.0,
 			"PLATFORM ATLAS MATERIALS…" if en else "МАТЕРІАЛИ ПЛАТФОРМИ…")
 	_attach_atlas_materials()
 	_nudge_clear_hangar_gates()
-	await _yield_load_frame(91.0,
+	await _yield_load_frame(70.0,
 			"STEEL COLLIDERS & LODS…" if en else "СТАЛЕВІ КОЛІЗІЇ Й LOD…")
 	_build_steel_colliders()
 	_setup_oilrig_lods_and_occluders()
 	_connect_water_kill()
 	_setup_oilrig_gate_triggers()
-	await _yield_load_frame(95.0,
+	await _yield_load_frame(76.0,
 			"DECK PROPS & BUOYS…" if en else "ОБЛАДНАННЯ ПАЛУБИ…")
 	await get_tree().physics_frame
 	await _build_oilrig_cc0_deck_props_async()
-	await _yield_load_frame(97.0,
+	await _yield_load_frame(82.0,
 			"FINALIZING RIG…" if en else "ФІНАЛІЗАЦІЯ ПЛАТФОРМИ…")
 
 

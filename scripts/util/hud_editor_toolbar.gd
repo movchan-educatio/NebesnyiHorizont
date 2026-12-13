@@ -50,6 +50,12 @@ func _tx(ua: String, en: String) -> String:
 	return en if MenuUI.is_english() else ua
 
 
+func _ready() -> void:
+	# The game is paused while editing: every node in the toolbar (buttons,
+	# sliders, labels) must keep processing so taps register during pause.
+	_force_process_mode_always(self)
+
+
 func _init() -> void:
 	name = "TouchLayoutToolbar"
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -255,9 +261,17 @@ func _build_ui() -> void:
 	done_button.pressed.connect(func(): done_pressed.emit())
 	action_row.add_child(done_button)
 
-	gui_input.connect(_on_panel_gui_input)
 	refresh_labels()
 	sync_state("", true)
+	_force_process_mode_always(self)
+
+
+func _force_process_mode_always(node: Node) -> void:
+	if node == null:
+		return
+	node.process_mode = Node.PROCESS_MODE_ALWAYS
+	for child in node.get_children():
+		_force_process_mode_always(child)
 
 
 func _make_step_btn(txt: String, cb: Callable) -> Button:
@@ -469,42 +483,66 @@ func _on_opacity_drag_ended(changed: bool) -> void:
 		opacity_committed.emit()
 
 
-func _on_panel_gui_input(event: InputEvent) -> void:
+## Dragging is handled in _input(): on iOS gui_input never receives
+## InputEventScreenTouch/ScreenDrag, so touch drags must be seen here.
+## Presses that land on an interactive child (buttons/sliders) are left
+## alone so those controls keep receiving their own input.
+func _point_on_interactive_child(screen_pos: Vector2) -> bool:
+	for node in find_children("*", "BaseButton", true, false):
+		var ctrl := node as Control
+		if ctrl != null and ctrl.is_visible_in_tree() \
+				and ctrl.get_global_rect().has_point(screen_pos):
+			return true
+	for node in find_children("*", "HSlider", true, false):
+		var ctrl := node as Control
+		if ctrl != null and ctrl.is_visible_in_tree() \
+				and ctrl.get_global_rect().grow(4.0).has_point(screen_pos):
+			return true
+	return false
+
+
+func _input(event: InputEvent) -> void:
+	if not visible:
+		return
 	var vp_rect := get_viewport_rect()
 	var vp := vp_rect.size if vp_rect.size.x > 10.0 else Vector2(1280.0, 720.0)
 	var safe := HudLayoutManagerScript.get_safe_insets(vp)
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed and not _dragging:
+			if not get_global_rect().has_point(st.position) \
+					or _point_on_interactive_child(st.position):
+				return
 			_dragging = true
 			_drag_pointer = st.index
-			_drag_offset = position - (position + st.position)
-			accept_event()
+			_drag_offset = global_position - st.position
+			get_viewport().set_input_as_handled()
 		elif not st.pressed and _dragging and st.index == _drag_pointer:
 			_dragging = false
 			_drag_pointer = -999
-			accept_event()
+			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
 		if _dragging and sd.index == _drag_pointer:
 			_user_moved = true
 			position += sd.relative
 			_clamp_position(vp, safe)
-			accept_event()
+			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed and not _dragging:
+				if not get_global_rect().has_point(mb.position) \
+						or _point_on_interactive_child(mb.position):
+					return
 				_dragging = true
 				_drag_pointer = -1
-				accept_event()
+				_drag_offset = global_position - mb.position
 			elif not mb.pressed and _dragging and _drag_pointer == -1:
 				_dragging = false
 				_drag_pointer = -999
-				accept_event()
 	elif event is InputEventMouseMotion and _dragging and _drag_pointer == -1:
 		var mm := event as InputEventMouseMotion
 		_user_moved = true
 		position += mm.relative
 		_clamp_position(vp, safe)
-		accept_event()

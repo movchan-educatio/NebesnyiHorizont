@@ -1361,10 +1361,12 @@ func _tune_map_environment() -> void:
 		env.volumetric_fog_enabled = false
 		if sun != null:
 			sun.shadow_bias = 0.02
-			sun.shadow_normal_bias = 0.75
+			sun.shadow_normal_bias = 0.30
 	if sun != null:
 		sun.shadow_bias = clampf(sun.shadow_bias, 0.015, 0.025)
-		sun.shadow_normal_bias = clampf(sun.shadow_normal_bias, 0.6, 0.9)
+		# A large normal bias detaches shadows from small street props on the
+		# flat Promzona/Airport ground; keep it in the tight 0.2-0.35 band.
+		sun.shadow_normal_bias = clampf(sun.shadow_normal_bias, 0.2, 0.35)
 	if QualityManager.get_active_level() != QualityManager.Level.LOW:
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
@@ -5390,6 +5392,13 @@ func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: floa
 		_low_bonus_infantry_count += 1
 	if _offset_targets:
 		pos += _mission_offset
+	# Spread coincident spawns into parallel lanes perpendicular to the
+	# patrol axis so a 15-20 strong squad does not stack into one clump.
+	var lane_idx := _infantry_units.size() % 5 - 2
+	if lane_idx != 0 and patrol_axis.length_squared() > 0.001:
+		var pat_flat := Vector3(patrol_axis.x, 0.0, patrol_axis.z).normalized()
+		var lane_perp := Vector3(-pat_flat.z, 0.0, pat_flat.x)
+		pos += lane_perp * float(lane_idx) * 2.8
 	pos = _clamp_ground_vec3(pos)
 	if not frontline_map.is_empty():
 		if not _is_ground_spot_clear(pos.x, pos.z):
@@ -9100,8 +9109,8 @@ func _on_viewport_size_changed() -> void:
 		_wind_row.offset_top = -(46.0 + safe_b)
 		_wind_row.offset_right = 380.0 + safe_l
 		_wind_row.offset_bottom = -(18.0 + safe_b)
-	if TouchControls != null and TouchControls.has_method("_layout_controls"):
-		TouchControls.call("_layout_controls")
+	if TouchControls != null and TouchControls.has_method("reapply_layout"):
+		TouchControls.call("reapply_layout")
 	apply_hud_customization()
 
 
@@ -9251,7 +9260,9 @@ func get_customizable_hud_elements() -> Array[Dictionary]:
 		if ctrl == null or not is_instance_valid(ctrl) or not ctrl.visible:
 			continue
 		var eff_s := HudLayoutManagerScript.get_effective_scale(cid)
-		var r := Rect2(ctrl.position, ctrl.size * eff_s)
+		# Editor hit-testing works in viewport coordinates: a container-managed
+		# child's local position is meaningless there, so use the global rect.
+		var r := Rect2(ctrl.get_global_rect().position, ctrl.size * eff_s)
 		r.size = Vector2(
 			clampf(r.size.x, 80.0, vp.x * 0.82),
 			clampf(r.size.y, 28.0, vp.y * 0.28)

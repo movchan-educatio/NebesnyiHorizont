@@ -78,22 +78,22 @@ func _load_map_async() -> void:
 				_map_instance = c
 				break
 	if _map_instance != null and _map_instance.has_method("_build"):
-		await _yield_load_frame(84.0,
+		await _yield_load_frame(56.0,
 				"FOREST SCATTER & COLLISIONS…" if en else "ЛІСОВИЙ МАСИВ ТА КОЛІЗІЇ…")
 		_map_instance.call("_build")
 	_neutralize_map_extras()
-	await _yield_load_frame(88.0,
+	await _yield_load_frame(63.0,
 			"OUTER FOREST PERIMETER…" if en else "РОЗШИРЕНИЙ ПЕРИМЕТР ЛІСУ…")
 	_build_lis_expanded_ring(false)
 	await get_tree().physics_frame
-	await _yield_load_frame(91.0,
+	await _yield_load_frame(70.0,
 			"FOREST CAMP PROPS…" if en else "ТАБІРНІ ОБ'ЄКТИ ЛІСУ…")
 	_build_lis_cc0_camp_props()
-	await _yield_load_frame(95.0,
+	await _yield_load_frame(76.0,
 			"RIVER MASK & HYDROPHYSICS…" if en else "РІЧКОВА МАСКА Й ГІДРОФІЗИКА…")
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
-	await _yield_load_frame(97.0,
+	await _yield_load_frame(82.0,
 			"FINALIZING FOREST…" if en else "ФІНАЛІЗАЦІЯ ЛІСУ…")
 
 

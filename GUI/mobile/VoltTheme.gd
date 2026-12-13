@@ -260,6 +260,17 @@ static func apply_button_variant(btn: Button, variant: String = "secondary", rad
 			fg_hov = YELLOW_HOVER
 			fg_prs = TEXT_DARK
 			btn.add_theme_font_override("font", font_ui_bold())
+		"locked_gold":
+			# Insufficient-coins call to action: "active_soft" (0.16 alpha
+			# tint + yellow text) is unreadable over the 3D hangar backdrop.
+			# Solid gold fill at 0.85 alpha with a clear frame + dark text.
+			norm = button_box(Color(1.0, 0.882, 0.0, 0.85), YELLOW_BORDER, 2, radius, pad_h, pad_v, Color(0.0, 0.0, 0.0, 0.45), 6)
+			hov = button_box(Color(1.0, 0.882, 0.0, 0.92), YELLOW, 2, radius, pad_h, pad_v, Color(0.0, 0.0, 0.0, 0.45), 8)
+			prs = button_box(YELLOW_PRESSED, YELLOW, 2, radius, pad_h, pad_v)
+			fg = TEXT_DARK
+			fg_hov = TEXT_DARK
+			fg_prs = TEXT_DARK
+			btn.add_theme_font_override("font", font_ui_bold())
 		"danger":
 			norm = danger_button_box(radius, pad_h, pad_v)
 			hov = button_box(Color(0.941, 0.365, 0.369, 0.24), DANGER, 1, radius, pad_h, pad_v)

@@ -31,6 +31,7 @@ var _rockets: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 var _rocket_mesh: CapsuleMesh = null
 var _rocket_mat: StandardMaterial3D = null
+var _rocket_smoke_mat: StandardMaterial3D = null
 
 var _barrel_heat := 0.0
 var _flash_timer := 0.0
@@ -711,12 +712,19 @@ func _launch_rocket(muzzle_world: Vector3, forward: Vector3, aim_point: Vector3)
 	mesh.rotation_degrees.x = 90.0
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.add_child(mesh)
+	if _rocket_smoke_mat == null:
+		_rocket_smoke_mat = StandardMaterial3D.new()
+		_rocket_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_rocket_smoke_mat.albedo_color = Color(0.78, 0.75, 0.70, 0.26)
+		_rocket_smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var trail := MeshInstance3D.new()
 	trail.mesh = _rocket_mesh
-	trail.material_override = _rocket_mat
-	trail.position = Vector3(0.0, 0.0, 0.32)
+	# Thin translucent smoke trail, not the thick orange emissive capsule
+	# that read as a solid "laser line" behind the 40 mm grenade.
+	trail.material_override = _rocket_smoke_mat
+	trail.position = Vector3(0.0, 0.0, 0.22)
 	trail.rotation_degrees.x = 90.0
-	trail.scale = Vector3(0.6, 1.9, 0.6)
+	trail.scale = Vector3(0.45, 1.25, 0.45)
 	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.add_child(trail)
 	level.add_child(node)

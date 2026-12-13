@@ -1128,7 +1128,11 @@ func _on_layout_reset_pressed() -> void:
 				"DEFAULT LAYOUT RESTORED"))
 
 
-func _on_toolbar_target_mode_changed(_is_global: bool) -> void:
+func _on_toolbar_target_mode_changed(is_global: bool) -> void:
+	# "ALL HUD" mode edits global scale/opacity only: a stale per-element
+	# selection would silently redirect later slider changes to that item.
+	if is_global:
+		_layout_selected_id = ""
 	if _drawer != null:
 		_drawer.queue_redraw()
 
@@ -2000,11 +2004,21 @@ func _sync_payload_buttons() -> void:
 		return
 	_sync_fire_button()
 	if _layout_editing:
-		_drop_button.visible = true
-		_drop_button.text = _tx("СКИД", "DROP")
-		if _drop_button_right != null:
-			_drop_button_right.visible = true
-			_drop_button_right.text = _tx("БЧ", "WH")
+		# In the editor the right-hand button is only a real second control
+		# on dual-payload drones; everywhere else showing both duplicates
+		# the same БЧ/СКИД action and confuses layout hit-testing.
+		if _is_dual_payload():
+			_drop_button.visible = true
+			_drop_button.text = _tx("СКИД", "DROP")
+			if _drop_button_right != null:
+				_drop_button_right.visible = true
+				_drop_button_right.text = _tx("БЧ", "WH")
+		else:
+			var edit_action := _touch_payload_action()
+			_drop_button.visible = true
+			_drop_button.text = _tx("БЧ", "WH") if edit_action == "activate_payload" else _tx("СКИД", "DROP")
+			if _drop_button_right != null:
+				_drop_button_right.visible = false
 		if _drop_cam_button != null:
 			_drop_cam_button.visible = true
 		if _drop_zoom_button != null:
@@ -2495,6 +2509,21 @@ func _handle_layout_input(event: InputEvent) -> bool:
 			_on_layout_done_pressed()
 			return true
 		return false
+	# Touches landing on the editor toolbar belong to the toolbar itself:
+	# never start/select/drag a layout item (or swallow the event) for them,
+	# unless a layout-item drag is already in progress with this pointer.
+	if _layout_drag_id.is_empty():
+		var toolbar_pos := Vector2.INF
+		if event is InputEventScreenTouch:
+			toolbar_pos = (event as InputEventScreenTouch).position
+		elif event is InputEventScreenDrag:
+			toolbar_pos = (event as InputEventScreenDrag).position
+		elif event is InputEventMouseButton:
+			toolbar_pos = (event as InputEventMouseButton).position
+		elif event is InputEventMouseMotion:
+			toolbar_pos = (event as InputEventMouseMotion).position
+		if toolbar_pos != Vector2.INF and _is_point_on_layout_toolbar(toolbar_pos):
+			return false
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		var on_toolbar := _is_point_on_layout_toolbar(touch.position)

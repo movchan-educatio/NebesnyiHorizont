@@ -223,13 +223,23 @@ func poll_now() -> void:
 	var latest_packet := PackedByteArray()
 	var beacon_ip := ""
 	var guard := 0
-	while _udp.get_available_packet_count() > 0 and guard < 512:
-		guard += 1
+	while _udp.get_available_packet_count() > 0:
 		var ip := _udp.get_packet_ip()
 		var packet := _udp.get_packet()
+		guard += 1
+		if guard > 512:
+			# Socket flood: keep draining (bounded) so the OS receive buffer
+			# cannot grow without limit, but do not spend CPU parsing junk.
+			if guard > 4096:
+				break
+			continue
 		if packet.size() >= 2 and packet[0] == 1:
 			latest_ip = ip
 			latest_packet = packet
+			continue
+		# Beacons are short text datagrams; never UTF-8-decode arbitrary
+		# binary payloads of up to 64 KiB just to look for a marker.
+		if packet.size() > 512:
 			continue
 		var text := packet.get_string_from_utf8()
 		if text.find("ELRS") >= 0 or text.find("VELOCIDRONE") >= 0:
@@ -251,6 +261,10 @@ func _poll_udp() -> void:
 
 
 func _parse_channels(packet: PackedByteArray, ip: String) -> void:
+	# Validate before indexing anything: packet[1] on a 0/1-byte datagram
+	# (or a non-frame packet routed here) must be a safe no-op.
+	if packet.size() < 2 or packet[0] != 1:
+		return
 	var count := int(packet[1])
 	if count < 4 or count > CHANNEL_COUNT:
 		return
@@ -266,7 +280,12 @@ func _parse_channels(packet: PackedByteArray, ip: String) -> void:
 	_last_frame_ms = now
 	module_ip = ip
 	var fresh := PackedFloat32Array()
-	fresh.resize(count)
+	# Always publish a full CHANNEL_COUNT frame: a short (e.g. 4-channel)
+	# packet previously shrank `channels`, breaking every later fixed-index
+	# reader.  Channels past the packet keep their previous values.
+	fresh.resize(CHANNEL_COUNT)
+	for i in range(CHANNEL_COUNT):
+		fresh[i] = channels[i] if i < channels.size() else CENTER
 	var data_channels := 0
 	for i in range(count):
 		var value := int(packet[2 + i * 2]) | (int(packet[3 + i * 2]) << 8)
