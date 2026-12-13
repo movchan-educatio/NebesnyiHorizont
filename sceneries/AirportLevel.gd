@@ -679,8 +679,12 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, true, "Hangar_ApronWest")
 	_load_airport_model("Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, true, "Hangar_ApronNorth")
 
-	# Gantry crane hangs 12 m above the measured surface at its footprint
-	# (was a hard-coded absolute y = 12.0 that floated/sank with DEM changes).
+	# PHGantryCrane is an overhead bridge crane (no ground legs; the model
+	# origin is the hook tip at its bottom, beam ~5 m above). It rides on
+	# the terminal frame's runway beams inside the skeleton at (35, 77), so
+	# the hook bottom hangs 12 m above the measured surface at its footprint
+	# (clearance verified in qa_opencode_pass; was a hard-coded absolute
+	# y = 12.0 that floated/sank with DEM changes).
 	_load_airport_model("PHGantryCrane.glb", Vector3(35.0, _surface_h(35.0, 77.0) + 12.0, 77.0), PI * 0.5, true, "PHGantryCrane", 1.0, true)
 
 	var watch_spots := [

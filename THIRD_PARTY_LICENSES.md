@@ -63,4 +63,24 @@ The three weapon pods are project-original Blender 5.2 models
 `shotgun_pod.glb` — `MuzzlePoint`, `Barrel_Assembly`, `Shell_Red_0..3`;
 `mg_pod.glb` — `MuzzlePoint`, `Barrel_Assembly`, `Ammo_Belt`;
 `gl40_pod.glb` — `MuzzlePoint`, `Barrel_Assembly`, `Cylinder_Drum`,
-`Recoil_Buffer`, `Grenade_0..3`. No external model was downloaded.
+`Recoil_Buffer`, `Grenade_0..3`. No external model was downloaded in that pass.
+
+## CC0 Weapon Pods (Poly Pizza pass, feature/opencode-work)
+
+The mounted drone pods now use free CC0 GLB models downloaded directly
+from Poly Pizza (`static.poly.pizza`), cleaned with
+`tools/build_cc0_weapons.py` (barrel rotated to Godot -Z, authored length
+matched to the legacy pods, `MuzzlePoint` baked at the barrel tip,
+scale/origin normalised). No textures are shipped except the GL40
+palette JPG; materials are opaque base-colour factors only (3-5 material
+slots per gun), which keeps draw calls and iOS Mobile Renderer cost low.
+
+| Asset | Author | Source URL | License | Local Path |
+| :--- | :--- | :--- | :--- | :--- |
+| Shotgun Short Stock (`weapon_shotgun.glb`) | Quaternius | https://poly.pizza/m/MHv3uOV6ja (Ultimate Guns Pack: https://poly.pizza/bundle/Ultimate-Guns-Pack-cpgUfI4t2F) | CC0 1.0 Universal | `res://Assets/Models/Weapons/weapon_shotgun.glb` |
+| Assault Rifle (`weapon_mg.glb`) | Quaternius | https://poly.pizza/m/Bgvuu4CUMV (Ultimate Guns Pack: https://poly.pizza/bundle/Ultimate-Guns-Pack-cpgUfI4t2F) | CC0 1.0 Universal | `res://Assets/Models/Weapons/weapon_mg.glb` |
+| Grenade Launcher (`weapon_gl40.glb`) | CreativeTrio | https://poly.pizza/m/phmPZCnGOA | CC0 1.0 Universal | `res://Assets/Models/Weapons/weapon_gl40.glb` |
+
+Poly Pizza serves the models as CC0 and credits Quaternius / CreativeTrio
+on each model page. The legacy project-original pods under
+`res://Assets/weapons/` are no longer mounted by `DroneWeapons` specs.

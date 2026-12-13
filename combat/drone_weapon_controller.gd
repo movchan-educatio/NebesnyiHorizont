@@ -153,10 +153,12 @@ func _bind_weapon_visual(vis: Node3D) -> void:
 		_weapon_anim.playback_default_blend_time = 0.05
 	var found_muzzle := WeaponFxScript.find_muzzle_node(vis)
 	if found_muzzle == null:
+		# Cleaned CC0 pods ship a baked MuzzlePoint at the barrel tip; this
+		# per-weapon spec offset is only the fallback if a pod lacks one.
 		found_muzzle = Node3D.new()
 		found_muzzle.name = "MuzzlePoint"
 		vis.add_child(found_muzzle)
-		found_muzzle.position = Vector3(0.0, 0.0, -0.45)
+		found_muzzle.position = spec.get("muzzle", Vector3(0.0, 0.0, -0.45)) as Vector3
 	_muzzle_node = found_muzzle
 	_heat_mats = WeaponFxScript.attach_barrel_heat(vis, found_muzzle)
 	var fscale := float(spec.get("flash_scale", 1.25 if weapon_id == "launcher" else (1.20 if weapon_id == "shotgun" else 0.85)))

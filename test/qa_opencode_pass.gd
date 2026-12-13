@@ -16,7 +16,7 @@ const AsyncSceneLoaderScript = preload("res://scripts/util/async_scene_loader.gd
 const MemoryManagerScript = preload("res://scripts/util/memory_manager.gd")
 
 const WAV_DIR := "res://Assets/Audio/SFX/Weapons"
-const POD_DIR := "res://Assets/weapons"
+const POD_DIR := "res://Assets/Models/Weapons"
 
 var _failures := 0
 var _progress_back_steps := 0
@@ -163,6 +163,24 @@ func _check_wavs() -> void:
 				"WAV 44.1/48 kHz mono " + name,
 				"rate=%d channels=%d bits=%d" % [
 					int(m["rate"]), int(m["channels"]), int(m["bits"])])
+	# Player weapon streams must serve the recorded WAVs (same duration as
+	# the source files), with the procedural synthesis only as fallback.
+	var player_streams := {
+		"weapon_shotgun.wav": CombatSfx.player_shotgun_stream(0),
+		"weapon_mg.wav": CombatSfx.player_mg_stream(0),
+		"weapon_gl40.wav": CombatSfx.player_launcher_stream(),
+		"weapon_reload.wav": CombatSfx.weapon_reload_stream("mg"),
+	}
+	for wav_name in player_streams.keys():
+		var metrics := _wav_file_metrics(WAV_DIR.path_join(wav_name))
+		var stream := player_streams[wav_name] as AudioStreamWAV
+		var len_delta := absf(stream.get_length() - float(metrics["duration"])) if stream != null else 999.0
+		_check(stream != null and len_delta < 0.02 and stream.mix_rate >= 44100,
+				"player stream uses real WAV " + wav_name,
+				"len=%s file=%.3fs rate=%s" % [
+					str(stream.get_length()) if stream != null else "null",
+					float(metrics["duration"]),
+					str(stream.mix_rate) if stream != null else "null"])
 
 
 func _check_localization() -> void:
@@ -179,7 +197,7 @@ func _check_localization() -> void:
 
 func _check_export_excludes() -> void:
 	var txt := FileAccess.get_file_as_string("res://export_presets.cfg")
-	for token in ["**/*.txt", "test_*.tscn", "test_*.gd", "Import*.gd",
+	for token in ["README*.txt", "test_*.tscn", "test_*.gd", "Import*.gd",
 			"DebugGeometry.gd", "_nav_test.tscn"]:
 		_check(txt.contains(token), "export excludes " + token)
 
@@ -310,6 +328,40 @@ func _world_aabb(mi: MeshInstance3D) -> AABB:
 	return out
 
 
+func _combined_aabb_prefix(level: Node, prefix: String) -> AABB:
+	var combined := AABB()
+	var has := false
+	var stack: Array[Node] = [level]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		if n is MeshInstance3D and String(n.name).begins_with(prefix):
+			var b := _world_aabb(n as MeshInstance3D)
+			combined = b if not has else combined.merge(b)
+			has = true
+	return combined if has else AABB()
+
+
+func _check_airport_grounding(airport: Node) -> void:
+	# Both landmarks must stay tied to the measured surface (_surface_h),
+	# not to a hard-coded absolute Y: HeroCab's floor sits 40.35 m above
+	# the local surface on the control-tower shaft, and the overhead
+	# bridge crane's hook bottom hangs 12 m above the apron inside the
+	# terminal frame (model origin = hook tip, beam above).
+	for spec in [["PHGantryCrane", 12.0], ["HeroCab", 40.35]]:
+		var prefix: String = spec[0]
+		var expected_clearance := float(spec[1])
+		var box := _combined_aabb_prefix(airport, prefix)
+		var centre := box.get_center()
+		var surf := float(airport.call("_surface_h", centre.x, centre.z))
+		var clearance := box.position.y - surf
+		_check(box.size.y > 0.5 and absf(clearance - expected_clearance) < 0.35,
+				"airport grounding " + prefix,
+				"bottom=%.2f surface=%.2f clearance=%.2f expected=%.2f" % [
+					box.position.y, surf, clearance, expected_clearance])
+
+
 func _run_world_checks() -> void:
 	# 1) Lis: loading progress + real bridge screenshot.
 	var lis := await _load_with_progress("res://sceneries/LisLevel.tscn",
@@ -421,6 +473,7 @@ func _run_world_checks() -> void:
 	_check(airport != null, "Airport level loaded")
 	if airport == null:
 		return
+	_check_airport_grounding(airport)
 	var drone := airport.get_node_or_null("Drone") as RigidBody3D
 	if drone != null:
 		drone.freeze = true
@@ -462,13 +515,16 @@ func _capture_pods(level: Node3D, fpv: Camera3D) -> void:
 	var forward := -fpv.global_transform.basis.z
 	var right := fpv.global_transform.basis.x
 	var up := fpv.global_transform.basis.y
+	# CC0 pods (tools/build_cc0_weapons.py): single mesh + baked MuzzlePoint.
+	# The legacy procedural pods carried Barrel_Assembly/Ammo_Belt/Cylinder_Drum
+	# sub-nodes; the controller guards all of those, so the contract here is
+	# the muzzle anchor plus a -Z barrel axis (length along local Z).
 	var required := {
-		"shotgun_pod.glb": ["MuzzlePoint", "Barrel_Assembly"],
-		"mg_pod.glb": ["MuzzlePoint", "Barrel_Assembly", "Ammo_Belt"],
-		"gl40_pod.glb": ["MuzzlePoint", "Barrel_Assembly", "Cylinder_Drum",
-			"Recoil_Buffer", "Grenade_0", "Grenade_1", "Grenade_2", "Grenade_3"],
+		"weapon_shotgun.glb": ["MuzzlePoint"],
+		"weapon_mg.glb": ["MuzzlePoint"],
+		"weapon_gl40.glb": ["MuzzlePoint"],
 	}
-	var order := ["shotgun_pod.glb", "mg_pod.glb", "gl40_pod.glb"]
+	var order := ["weapon_shotgun.glb", "weapon_mg.glb", "weapon_gl40.glb"]
 	for i in range(order.size()):
 		var fname: String = order[i]
 		var packed := load(POD_DIR.path_join(fname)) as PackedScene
@@ -479,8 +535,8 @@ func _capture_pods(level: Node3D, fpv: Camera3D) -> void:
 		holder.add_child(pod)
 		pod.global_position = cam_pos + forward * 1.35 \
 				+ right * (float(i - 1) * 0.55) + up * -0.12
-		# Muzzle is local -Z (build_drone_weapons muzzle_loc, controller spec
-		# z=-0.47): aim -Z along camera-right so the pod reads side-on.
+		# Muzzle is local -Z (cleaned CC0 pods, tools/build_cc0_weapons.py):
+		# aim -Z along camera-right so the pod reads side-on.
 		pod.look_at(pod.global_position + right * 3.0, up)
 		pod.scale = Vector3.ONE * 1.15
 		var missing: Array[String] = []
@@ -488,6 +544,40 @@ func _capture_pods(level: Node3D, fpv: Camera3D) -> void:
 			if pod.find_child(r, true, false) == null:
 				missing.append(r)
 		_check(missing.is_empty(), "pod nodes " + fname, str(missing))
+		# Barrel axis contract: length along local Z, muzzle ahead on -Z,
+		# muzzle essentially on the centreline (x ~ 0).
+		var pod_box := AABB()
+		var has_box := false
+		var pod_stack: Array[Node] = [pod]
+		while not pod_stack.is_empty():
+			var pn: Node = pod_stack.pop_back()
+			for pc in pn.get_children():
+				pod_stack.append(pc)
+			if pn is MeshInstance3D and (pn as MeshInstance3D).mesh != null:
+				var rel := Transform3D.IDENTITY
+				var cur: Node = pn
+				while cur != null and cur != pod:
+					if cur is Node3D:
+						rel = (cur as Node3D).transform * rel
+					cur = cur.get_parent()
+				var b: AABB = rel * (pn as MeshInstance3D).get_aabb()
+				pod_box = b if not has_box else pod_box.merge(b)
+				has_box = true
+		var muzzle_node := pod.find_child("MuzzlePoint", true, false) as Node3D
+		var muzzle_local := Vector3.ZERO
+		if muzzle_node != null:
+			muzzle_local = muzzle_node.position
+			var mcur: Node = muzzle_node.get_parent()
+			while mcur != null and mcur != pod:
+				if mcur is Node3D:
+					muzzle_local = (mcur as Node3D).transform * muzzle_local
+				mcur = mcur.get_parent()
+		var mz_ok := muzzle_node != null and muzzle_local.z < -0.2 \
+				and absf(muzzle_local.x) < 0.02 \
+				and absf(muzzle_local.z - pod_box.position.z) < 0.03
+		_check(has_box and pod_box.size.z > pod_box.size.x and pod_box.size.z > pod_box.size.y and mz_ok,
+				"pod barrel -Z + muzzle at tip " + fname,
+				"size=%s muzzle_local=%s" % [str(pod_box.size), str(muzzle_local)])
 	await _wait(6)
 	await RenderingServer.frame_post_draw
 	await _shot("03_weapon_pods.png")

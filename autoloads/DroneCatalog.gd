@@ -1490,7 +1490,10 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 		if not (cur is MeshInstance3D):
 			continue
 		var m := cur as MeshInstance3D
-		if m.name == "VolumetricMuzzleFlash":
+		if m.name == "VolumetricMuzzleFlash" or m.name == "MuzzleFlashCore":
+			# Muzzle-flash rig meshes are visibility-driven by
+			# WeaponFxScript.decay_muzzle_fx(); forcing them visible here
+			# left a permanent flash core on the barrel before the first shot.
 			continue
 		if _is_under_mounted_weapon(m, model):
 			m.visible = true
