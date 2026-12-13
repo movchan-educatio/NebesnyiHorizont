@@ -322,6 +322,7 @@ static func _get_blast_proc_material() -> ParticleProcessMaterial:
 	bproc.gravity = Vector3(0.0, 1.35, 0.0)
 	bproc.damping_min = 4.5
 	bproc.damping_max = 7.5
+	bproc.lifetime_randomness = 0.22
 	bproc.scale_min = 0.45
 	bproc.scale_max = 1.10
 	var sc_curve := Curve.new()
@@ -397,7 +398,6 @@ static func _acquire_blast_particles() -> GPUParticles3D:
 		# Fixed capacity avoids iOS Metal buffer reallocation stalls on rapid MG bursts.
 		blast.amount = 8 if _is_mobile_perf() else 12
 		blast.lifetime = 0.33
-		blast.lifetime_randomness = 0.22
 		blast.one_shot = true
 		blast.explosiveness = 0.92
 		blast.local_coords = false
@@ -815,7 +815,7 @@ static func spawn_impact_fx(parent: Node, world_pos: Vector3, normal: Vector3, i
 			break
 		var mi: MeshInstance3D = null
 		while not _impact_pool.is_empty() and mi == null:
-			var cand := _impact_pool.pop_back()
+			var cand: MeshInstance3D = _impact_pool.pop_back() as MeshInstance3D
 			if cand != null and is_instance_valid(cand) and not cand.is_queued_for_deletion():
 				mi = cand
 		if mi == null:

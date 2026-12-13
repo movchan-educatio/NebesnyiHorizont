@@ -4726,13 +4726,14 @@ static func _build_water(root: Node3D, map_name: String) -> void:
 					var cz := wz0 + 0.5 * step
 					if mesh_surface_height(map_name, cx, cz) >= level + 0.02:
 						continue
-				for idx in [a, b, c, b, d, c]:
+				var quad_indices: Array[int] = [a, b, c, b, d, c]
+				for idx in quad_indices:
 					var out_idx := remap[idx]
 					if out_idx < 0:
 						out_idx = verts.size()
 						remap[idx] = out_idx
-						var gi := idx % stride
-						var gj := idx / stride
+						var gi: int = idx % stride
+						var gj: int = idx / stride
 						var wx := -outer_half + float(gi) * step
 						var wz := -outer_half + float(gj) * step
 						var bed_h := bed_hs[idx]
