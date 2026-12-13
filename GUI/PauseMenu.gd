@@ -579,7 +579,11 @@ func _on_main_menu_pressed() -> void:
 		emit_signal("menu")
 	else:
 		var target_menu := "res://GUI/mobile/MobileMenu.tscn" if MenuUI.is_mobile_ui() else MAIN_MENU
-		get_tree().change_scene_to_file(target_menu)
+		var async_loader := load("res://scripts/util/async_scene_loader.gd")
+		if async_loader != null and get_tree() != null:
+			async_loader.call("load_menu_async", get_tree(), target_menu)
+		else:
+			get_tree().change_scene_to_file(target_menu)
 
 
 func _on_quit_pressed() -> void:

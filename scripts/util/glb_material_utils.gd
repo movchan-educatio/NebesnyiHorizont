@@ -39,6 +39,10 @@ const EMISSIVE_WORDS := [
 static var _cache := {}
 
 
+static func clear_caches() -> void:
+	_cache.clear()
+
+
 static func ensure_pbr(root: Node) -> int:
 	if root == null:
 		return 0

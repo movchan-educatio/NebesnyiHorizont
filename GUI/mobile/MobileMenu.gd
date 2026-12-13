@@ -1769,6 +1769,17 @@ func _build_3d_hero() -> Control:
 	)
 	quick_row.add_child(ct_btn)
 
+	var hud_quick_btn := _button("HUD", 44, false, "ghost")
+	hud_quick_btn.name = "HomeHudEditorButton"
+	hud_quick_btn.icon = MenuIcons.icon_sliders(VoltThemeScript.YELLOW, 18)
+	hud_quick_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	hud_quick_btn.expand_icon = false
+	hud_quick_btn.add_theme_constant_override("h_separation", _gap(5))
+	hud_quick_btn.add_theme_font_size_override("font_size", _fs_small(13))
+	hud_quick_btn.tooltip_text = "Customize HUD & Safe Area" if is_en else "Редактор HUD та Safe Area"
+	hud_quick_btn.pressed.connect(_open_touch_layout_settings)
+	quick_row.add_child(hud_quick_btn)
+
 	var orbit_pill := PanelContainer.new()
 	orbit_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	orbit_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -4209,28 +4220,26 @@ func _launch(combat_training: bool = false) -> void:
 	_sync_profile_to_quad(active_tab)
 
 	# Stop menu ambient / music and release showroom GLBs before loading level.
-	# prepare_for_map_load() also mutes the combat buses until the level reports
-	# ready, so prewarm SFX never leak into the loading screen.
 	Audio.prepare_for_map_load()
 	DroneCatalog.flush_prefetch()
-
-	# Tactical Mission Loading Screen (as in PC version)
+	_async_load_active = false
+	_async_load_path = ""
+	_handing_off_loading = true
+	var async_loader := load("res://scripts/util/async_scene_loader.gd")
+	if async_loader != null:
+		async_loader.call("load_level_async", get_tree(), path, launch_map,
+				_selected_mode, _selected_mission, Global.get_difficulty_name(), false)
+		return
 	var overlay: Dictionary = LoadingScreen.build(_selected_mode, _selected_mission,
 			launch_map, Global.get_difficulty_name(), true)
 	_loading_layer = overlay.get("layer") as CanvasLayer
 	_async_loading_bar = overlay.get("bar") as ProgressBar
 	if _loading_layer != null:
 		get_tree().root.add_child(_loading_layer)
-	if _async_loading_bar != null:
-		_async_loading_bar.value = 45.0
 	LoadingScreen.set_progress(get_tree(), 45.0)
-	_async_load_active = false
-	_async_load_path = ""
-	# Synchronous scene switch avoids Godot 4's threaded cyclic-preload crash on water.gdshader
 	await get_tree().process_frame
 	if not is_inside_tree():
 		return
-	_handing_off_loading = true
 	get_tree().call_deferred("change_scene_to_file", path)
 	return
 
@@ -6594,6 +6603,8 @@ func _exit_tree() -> void:
 	if is_instance_valid(Global) and Global.has_signal("hud_layout_changed") \
 			and Global.is_connected("hud_layout_changed", Callable(self, "_sync_hud_sliders")):
 		Global.disconnect("hud_layout_changed", Callable(self, "_sync_hud_sliders"))
+	if is_instance_valid(Progress) and Progress.coins_changed.is_connected(_on_mobile_coins_changed):
+		Progress.coins_changed.disconnect(_on_mobile_coins_changed)
 	if _prefetch_timer != null and is_instance_valid(_prefetch_timer):
 		_prefetch_timer.stop()
 		_prefetch_timer.queue_free()

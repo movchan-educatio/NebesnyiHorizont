@@ -84,6 +84,11 @@ func _build_ui() -> void:
 	_bind_button(btn_audio, _open_screen.bind(OTHER_SCREEN))
 	vbox.add_child(btn_audio)
 
+	var btn_hud_edit := MenuUI.button("РЕДАКТОР HUD / SAFE AREA", 38)
+	btn_hud_edit.name = "OptionsHudEditorButton"
+	_bind_button(btn_hud_edit, _open_hud_editor)
+	vbox.add_child(btn_hud_edit)
+
 	var btn_help := MenuUI.button("ДОВІДКА Й КЕРУВАННЯ", 38)
 	_bind_button(btn_help, _open_screen.bind(HELP_SCREEN))
 	vbox.add_child(btn_help)
@@ -126,6 +131,24 @@ func _on_visibility_changed() -> void:
 	if visible and _center_container != null and _center_container.visible:
 		if _first_btn != null and is_instance_valid(_first_btn):
 			_first_btn.grab_focus()
+
+
+func _open_hud_editor() -> void:
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc == null or not tc.has_method("open_layout_editor"):
+		return
+	var cur := get_tree().current_scene if get_tree() != null else null
+	var in_flight := cur != null and cur.has_method("get_customizable_hud_elements")
+	if _center_container != null:
+		_center_container.visible = false
+	tc.call("open_layout_editor", not in_flight, Callable(self, "_on_hud_editor_closed"))
+
+
+func _on_hud_editor_closed() -> void:
+	if _center_container != null:
+		_center_container.visible = true
+	if _first_btn != null and is_instance_valid(_first_btn):
+		_first_btn.grab_focus()
 
 
 func _open_screen(scene_path: String) -> void:

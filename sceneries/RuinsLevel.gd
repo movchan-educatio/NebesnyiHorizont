@@ -116,6 +116,34 @@ func _ready() -> void:
 	super._ready()
 
 
+func _load_map_async() -> void:
+	var en := MenuUI.is_english()
+	await super._load_map_async()
+	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
+	if fallback_ground != null:
+		fallback_ground.visible = false
+	var root := get_node_or_null("MapRoot")
+	if root != null and root.get_child_count() > 0:
+		for c in root.get_children():
+			if c is Node3D:
+				_map_instance = c as Node3D
+				break
+	if _map_instance != null:
+		await _maybe_yield_load(68.0,
+				"RUINS COLLIDERS…" if en else "КОЛІЗІЇ РУЇН…")
+		_setup_ruins_collisions(_map_instance)
+		await _maybe_yield_load(76.0,
+				"RUINS PBR MATERIALS…" if en else "МАТЕРІАЛИ РУЇН…")
+		_setup_ruins_animations(_map_instance)
+		_apply_ruins_materials(_map_instance)
+		await _maybe_yield_load(84.0,
+				"INDUSTRIAL DISTRICTS…" if en else "ПРОМИСЛОВІ РАЙОНИ…")
+		_build_ruins_expanded_perimeter()
+		await _maybe_yield_load(94.0,
+				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
+		_setup_ruins_atmosphere_fx(_map_instance)
+
+
 func _load_map() -> void:
 	super._load_map()
 	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D

@@ -1,0 +1,114 @@
+class_name MemoryManager
+extends RefCounted
+
+## Central Anti-OOM memory lifecycle coordinator for map switches,
+## mission retries, and menu transitions.
+## Uses ResourceLoader.has_cached() so we never force-load unused map scripts.
+
+static var _active_map_id: String = ""
+static var _switch_count: int = 0
+
+const ALL_MAP_IDS: Array[String] = [
+	"airport",
+	"ruins",
+	"oilrig",
+	"lis_forest_freestyle",
+	"promzona_plavni",
+]
+
+
+static func _call_if_cached(res_path: String, method_name: String) -> void:
+	if not ResourceLoader.has_cached(res_path):
+		return
+	var script_res := ResourceLoader.load(res_path)
+	if script_res != null and script_res.has_method(method_name):
+		script_res.call(method_name)
+
+
+static func on_level_exit(_map_id: String = "") -> void:
+	# Flush per-level VFX pools, static counters, and transient builder refs.
+	for entry in [
+		["res://combat/explosion.gd", "clear_level_pools"],
+		["res://combat/tracer.gd", "clear_level_pools"],
+		["res://combat/hit_fx.gd", "clear_level_pools"],
+		["res://combat/destruction_fx.gd", "reset_level_counters"],
+		["res://combat/weapon_fx.gd", "reset_level_counters"],
+		["res://combat/sfx.gd", "reset_level_counters"],
+		["res://scripts/util/object_kit.gd", "clear_level_state"],
+		["res://scripts/util/world_detail.gd", "clear_level_state"],
+		["res://scripts/util/military_structures.gd", "clear_level_state"],
+		["res://scripts/util/frontline_terrain.gd", "clear_level_state"],
+	]:
+		_call_if_cached(str(entry[0]), str(entry[1]))
+
+
+static func _purge_map_caches(map_id: String) -> void:
+	match map_id:
+		"airport":
+			_call_if_cached("res://sceneries/AirportLevel.gd", "clear_static_caches")
+		"ruins":
+			_call_if_cached("res://sceneries/RuinsLevel.gd", "clear_static_caches")
+		"oilrig":
+			_call_if_cached("res://sceneries/OilRigLevel.gd", "clear_static_caches")
+		"lis_forest_freestyle":
+			_call_if_cached("res://maps/lis_forest_freestyle/scripts/setup_collisions.gd", "clear_static_caches")
+			_call_if_cached("res://maps/lis_forest_freestyle/scripts/scatter_multimesh.gd", "clear_static_caches")
+			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd", "clear_static_caches")
+			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_freestyle_rings.gd", "clear_static_caches")
+		"promzona_plavni":
+			_call_if_cached("res://scripts/util/frontline_terrain.gd", "clear_caches")
+			_call_if_cached("res://scripts/util/frontline_assets.gd", "clear_static_caches")
+			_call_if_cached("res://scripts/util/mobile_prop_pack.gd", "clear_caches")
+
+
+static func _purge_shared_caches(include_diorama: bool = true) -> void:
+	_call_if_cached("res://scripts/util/material_upgrader.gd", "clear_caches")
+	_call_if_cached("res://scripts/util/glb_material_utils.gd", "clear_caches")
+	_call_if_cached("res://sceneries/BigLevel.gd", "clear_shared_sky_cache")
+	if include_diorama:
+		_call_if_cached("res://scripts/util/MenuDioramaStage.gd", "clear_caches")
+
+
+static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = false) -> void:
+	on_level_exit(_active_map_id)
+	var entering_flight := not next_map_id.is_empty() and next_map_id != "menu"
+	if entering_flight:
+		_call_if_cached("res://scripts/util/MenuDioramaStage.gd", "clear_caches")
+		var ml := Engine.get_main_loop()
+		if ml is SceneTree:
+			var dc := (ml as SceneTree).root.get_node_or_null("DroneCatalog")
+			if dc != null and dc.has_method("trim_model_cache"):
+				dc.call("trim_model_cache", 2)
+	if force_purge_all:
+		for m in ALL_MAP_IDS:
+			_purge_map_caches(m)
+		_purge_shared_caches(true)
+	elif not _active_map_id.is_empty() and _active_map_id != next_map_id:
+		_purge_map_caches(_active_map_id)
+		_purge_shared_caches(false)
+	_active_map_id = next_map_id
+	_switch_count += 1
+
+
+static func set_active_map_id(map_id: String) -> void:
+	_active_map_id = map_id
+
+
+static func get_active_map_id() -> String:
+	return _active_map_id
+
+
+static func get_switch_count() -> int:
+	return _switch_count
+
+
+static func get_memory_snapshot() -> Dictionary:
+	return {
+		"static_mb": Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
+		"orphan_nodes": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+		"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
+		"video_mem_mb": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+		"active_map": _active_map_id,
+		"switch_count": _switch_count,
+	}

@@ -15,11 +15,16 @@ signal opacity_committed()
 signal reset_element_pressed()
 signal reset_all_pressed()
 signal done_pressed()
+signal profile_selected(profile_id: String)
+signal safe_area_toggled(enabled: bool)
 
 var title_label: Label = null
 var hint_label: Label = null
 var elem_mode_button: Button = null
 var global_mode_button: Button = null
+var profile_label: Label = null
+var profile_buttons: Dictionary = {}
+var safe_area_button: Button = null
 var scale_label: Label = null
 var scale_slider: HSlider = null
 var opacity_label: Label = null
@@ -125,6 +130,46 @@ func _build_ui() -> void:
 	global_mode_button.add_theme_font_size_override("font_size", 12)
 	global_mode_button.pressed.connect(func(): _set_global_mode(true))
 	mode_row.add_child(global_mode_button)
+
+	var profile_safe_row := HBoxContainer.new()
+	profile_safe_row.name = "ProfileSafeRow"
+	profile_safe_row.add_theme_constant_override("separation", 5)
+	vb.add_child(profile_safe_row)
+
+	profile_label = Label.new()
+	profile_label.name = "ProfileLabel"
+	profile_label.custom_minimum_size.x = 68.0
+	profile_label.add_theme_font_override("font", VoltTheme.font_mono())
+	profile_label.add_theme_font_size_override("font_size", 11)
+	profile_label.add_theme_color_override("font_color", VoltTheme.STONE)
+	profile_safe_row.add_child(profile_label)
+
+	profile_buttons.clear()
+	for pid in HudLayoutManagerScript.get_profile_ids():
+		var pb := Button.new()
+		pb.name = "ProfileBtn_" + pid
+		pb.focus_mode = Control.FOCUS_NONE
+		pb.custom_minimum_size = Vector2(38.0, 28.0)
+		pb.add_theme_font_override("font", VoltTheme.font_mono())
+		pb.add_theme_font_size_override("font_size", 11)
+		pb.pressed.connect(_on_profile_btn_pressed.bind(pid))
+		profile_safe_row.add_child(pb)
+		profile_buttons[pid] = pb
+
+	var pspacer := Control.new()
+	pspacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pspacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	profile_safe_row.add_child(pspacer)
+
+	safe_area_button = Button.new()
+	safe_area_button.name = "SafeAreaToggleButton"
+	safe_area_button.focus_mode = Control.FOCUS_NONE
+	safe_area_button.toggle_mode = true
+	safe_area_button.custom_minimum_size = Vector2(168.0, 28.0)
+	safe_area_button.add_theme_font_override("font", VoltTheme.font_mono())
+	safe_area_button.add_theme_font_size_override("font_size", 11)
+	safe_area_button.toggled.connect(_on_safe_area_toggled)
+	profile_safe_row.add_child(safe_area_button)
 
 	# Size slider row
 	var scale_row := HBoxContainer.new()
@@ -261,8 +306,42 @@ func refresh_labels() -> void:
 		reset_button.text = _tx("СКИНУТИ ВСЕ", "RESET ALL")
 	if done_button != null:
 		done_button.text = _tx("ГОТОВО", "DONE")
+	if profile_label != null:
+		profile_label.text = _tx("ПРОФІЛЬ:", "PROFILE:")
 	_refresh_mode_buttons()
+	refresh_profile_and_safe_area()
 	_refresh_value_labels()
+
+
+func refresh_profile_and_safe_area() -> void:
+	var active_pid := HudLayoutManagerScript.get_active_profile()
+	for pid in profile_buttons.keys():
+		var pb := profile_buttons[pid] as Button
+		if pb == null:
+			continue
+		pb.text = HudLayoutManagerScript.get_profile_label(str(pid))
+		VoltTheme.apply_button_variant(pb,
+				"active_soft" if str(pid) == active_pid else "ghost", 6, 6, 3)
+	if safe_area_button != null:
+		var sa_on := HudLayoutManagerScript.is_safe_area_frame_enabled()
+		safe_area_button.set_pressed_no_signal(sa_on)
+		safe_area_button.text = _tx(
+				"iPHONE SAFE AREA: ВКЛ" if sa_on else "iPHONE SAFE AREA: ВИКЛ",
+				"iPHONE SAFE AREA: ON" if sa_on else "iPHONE SAFE AREA: OFF")
+		VoltTheme.apply_button_variant(safe_area_button,
+				"active_soft" if sa_on else "ghost", 6, 8, 3)
+
+
+func _on_profile_btn_pressed(pid: String) -> void:
+	HudLayoutManagerScript.switch_profile(pid, false)
+	profile_selected.emit(pid)
+	sync_state(_selected_id, _is_global)
+
+
+func _on_safe_area_toggled(enabled_flag: bool) -> void:
+	HudLayoutManagerScript.set_safe_area_frame_enabled(enabled_flag, false)
+	refresh_profile_and_safe_area()
+	safe_area_toggled.emit(enabled_flag)
 
 
 func sync_state(selected_id: String, force_global: bool = false) -> void:
@@ -286,6 +365,7 @@ func sync_state(selected_id: String, force_global: bool = false) -> void:
 		opacity_slider.set_value_no_signal(op_val)
 	if reset_elem_button != null:
 		reset_elem_button.disabled = _selected_id.is_empty()
+	refresh_profile_and_safe_area()
 	_refresh_value_labels()
 
 
@@ -304,12 +384,14 @@ func reset_toolbar_placement() -> void:
 
 
 func fit_to_viewport(vp: Vector2, safe: Vector4) -> void:
-	var w := minf(490.0, maxf(300.0, vp.x - safe.x - safe.z - 24.0))
+	var w := minf(496.0, maxf(310.0, vp.x - safe.x - safe.z - 24.0))
 	var min_sz := get_combined_minimum_size()
-	var h := maxf(min_sz.y, 178.0)
+	var h := maxf(min_sz.y, 206.0)
 	size = Vector2(w, h)
 	if not _user_moved:
-		position = Vector2((vp.x - w) * 0.5, safe.y + 12.0)
+		var min_y := safe.y + 108.0
+		var max_y := maxf(min_y, vp.y - safe.w - h - 92.0)
+		position = Vector2((vp.x - w) * 0.5, clampf(vp.y * 0.35, min_y, max_y))
 	_clamp_position(vp, safe)
 
 
@@ -390,7 +472,7 @@ func _on_opacity_drag_ended(changed: bool) -> void:
 func _on_panel_gui_input(event: InputEvent) -> void:
 	var vp_rect := get_viewport_rect()
 	var vp := vp_rect.size if vp_rect.size.x > 10.0 else Vector2(1280.0, 720.0)
-	var safe := MenuUI.mobile_notch_insets(vp)
+	var safe := HudLayoutManagerScript.get_safe_insets(vp)
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed and not _dragging:

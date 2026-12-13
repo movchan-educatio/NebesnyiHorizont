@@ -34,6 +34,10 @@ enum ShellState {
 
 static var _scene_cache: Dictionary = {}
 
+
+static func clear_caches() -> void:
+	_scene_cache.clear()
+
 var _top_y: float = -0.2045
 var _pedestal_radius: float = 0.50
 var _scale_k: float = 1.0

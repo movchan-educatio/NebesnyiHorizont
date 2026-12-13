@@ -431,3 +431,7 @@ static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
 	tween.tween_property(casing, "global_position", end_pos, 0.48).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tween.tween_property(casing, "rotation", spin, 0.48)
 	tween.chain().tween_callback(casing.queue_free)
+
+
+static func reset_level_counters() -> void:
+	_active_casings = 0

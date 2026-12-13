@@ -57,6 +57,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(apply_hud_customization):
+		vp.size_changed.disconnect(apply_hud_customization)
 	if is_instance_valid(Global) and Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.disconnect(apply_hud_customization)
 
@@ -67,11 +70,13 @@ func apply_hud_customization() -> void:
 	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1920.0, 1080.0)
 	if vp.x < 10.0 or vp.y < 10.0:
 		return
-	var safe := MenuUI.mobile_notch_insets(vp)
+	var safe := HudLayoutManagerScript.get_safe_insets(vp)
 	var top_right := get_node_or_null("Root/TopRight") as Control
 	if top_right != null:
-		var def_rect := Rect2(vp.x - 250.0 - safe.z, 136.0 + safe.y, 232.0, 108.0)
-		HudLayoutManagerScript.apply_to_control(top_right, "fpv_combat_stats", def_rect, vp, safe, Vector2(1.0, 0.0))
+		var spec := HudLayoutManagerScript.get_default_osd_spec("fpv_combat_stats", vp, safe)
+		var def_rect: Rect2 = spec.get("rect", Rect2(vp.x - 246.0 - safe.z, 126.0 + safe.y, 228.0, 98.0)) as Rect2
+		var pivot: Vector2 = spec.get("pivot", Vector2(1.0, 0.0)) as Vector2
+		HudLayoutManagerScript.apply_to_control(top_right, "fpv_combat_stats", def_rect, vp, safe, pivot)
 	if message != null and (_message_tween == null or not _message_tween.is_valid()):
 		if message.modulate.a > 0.01:
 			message.modulate.a = HudLayoutManagerScript.get_global_opacity()

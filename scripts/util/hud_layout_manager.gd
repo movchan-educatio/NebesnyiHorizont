@@ -1,8 +1,8 @@
 class_name HudLayoutManager
 extends RefCounted
 
-## Unified persistence & geometry helper for game-wide HUD customization
-## (FPV flight HUD, touch sticks/buttons and CombatHUD).
+## Unified persistence, profiles, iPhone Safe Area & geometry helper for game-wide
+## HUD customization (FPV flight HUD, touch sticks/buttons, CombatHUD, stick viz).
 
 const MIN_GLOBAL_SCALE := 0.65
 const MAX_GLOBAL_SCALE := 1.50
@@ -10,6 +10,9 @@ const MIN_ELEM_SCALE := 0.55
 const MAX_ELEM_SCALE := 1.80
 const MIN_OPACITY := 0.15
 const MAX_OPACITY := 1.00
+
+const SAFE_AREA_KEY := "safe_area_frame"
+const PROFILE_IDS: Array[String] = ["profile_1", "profile_2", "profile_3"]
 
 const TOUCH_LEGACY_KEYS := [
 	"left", "right", "menu", "drone", "options", "reset",
@@ -20,7 +23,8 @@ const FPV_ELEMENT_IDS: Array[String] = [
 	"left", "right", "menu", "drone", "options", "reset",
 	"arm", "drop", "drop_right", "fire", "drop_cam", "drop_zoom",
 	"fpv_telem_left", "fpv_mission", "fpv_telem_right",
-	"fpv_top_banner", "fpv_wind", "fpv_radio", "fpv_combat_stats"
+	"fpv_top_banner", "fpv_wind", "fpv_radio", "fpv_combat_stats",
+	"fpv_flight_mode", "fpv_rpm", "fpv_stick_viz", "fpv_desktop_reset"
 ]
 
 
@@ -31,10 +35,81 @@ static func _global() -> Node:
 	return null
 
 
+static func _emit_hud_changed(save_now: bool) -> void:
+	var g := _global()
+	if g == null:
+		return
+	if save_now and g.has_method("save_menu_settings"):
+		g.call("save_menu_settings")
+	if g.has_signal("hud_layout_changed"):
+		g.emit_signal("hud_layout_changed")
+
+
+static func _clone_elements(src: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if not (src is Dictionary):
+		return out
+	for k in (src as Dictionary).keys():
+		var raw: Variant = (src as Dictionary)[k]
+		if raw is Dictionary:
+			var d := (raw as Dictionary).duplicate(true)
+			var clean := {
+				"scale": clampf(float(d.get("scale", 1.0)), MIN_ELEM_SCALE, MAX_ELEM_SCALE),
+				"opacity": clampf(float(d.get("opacity", 1.0)), MIN_OPACITY, MAX_OPACITY),
+			}
+			var pos: Variant = d.get("pos", null)
+			if pos is Vector2 and is_finite((pos as Vector2).x) and is_finite((pos as Vector2).y):
+				var v := pos as Vector2
+				clean["pos"] = Vector2(clampf(v.x, 0.0, 1.0), clampf(v.y, 0.0, 1.0))
+			out[str(k)] = clean
+	return out
+
+
+static func _sync_active_profile_snapshot() -> void:
+	var g := _global()
+	if g == null or not (g.get("menu_settings") is Dictionary):
+		return
+	var ms: Dictionary = g.get("menu_settings")
+	var store: Variant = ms.get("hud_custom_layout", null)
+	if not (store is Dictionary):
+		return
+	var sdict := store as Dictionary
+	var pid := str(sdict.get("active_profile", PROFILE_IDS[0]))
+	if not (pid in PROFILE_IDS):
+		pid = PROFILE_IDS[0]
+		sdict["active_profile"] = pid
+	if not (sdict.get("profiles", null) is Dictionary):
+		sdict["profiles"] = {}
+	var profiles: Dictionary = sdict["profiles"]
+	var gscale := clampf(float(sdict.get("global_scale", 1.0)), MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
+	var gop := clampf(float(sdict.get("global_opacity", 1.0)), MIN_OPACITY, MAX_OPACITY)
+	var elems := _clone_elements(sdict.get("elements", {}))
+	profiles[pid] = {
+		"global_scale": gscale,
+		"global_opacity": gop,
+		"elements": elems,
+		"touch_scale": clampf(gscale, 0.7, 1.4),
+	}
+	# Keep legacy TouchControls keys synced with the active profile.
+	var lp: Dictionary = {}
+	for k in TOUCH_LEGACY_KEYS:
+		var raw: Variant = elems.get(k, null)
+		if raw is Dictionary and (raw as Dictionary).get("pos", null) is Vector2:
+			lp[k] = (raw as Dictionary)["pos"]
+	ms["touch_layout_positions"] = lp
+	ms["touch_layout_scale"] = clampf(gscale, 0.7, 1.4)
+
+
 static func ensure_store() -> Dictionary:
 	var g := _global()
 	if g == null or not (g.get("menu_settings") is Dictionary):
-		return {"global_scale": 1.0, "global_opacity": 1.0, "elements": {}}
+		return {
+			"global_scale": 1.0,
+			"global_opacity": 1.0,
+			"elements": {},
+			"active_profile": PROFILE_IDS[0],
+			"profiles": {},
+		}
 	var ms: Dictionary = g.get("menu_settings")
 	var raw_store: Variant = ms.get("hud_custom_layout", {})
 	var store: Dictionary = raw_store if raw_store is Dictionary else {}
@@ -64,8 +139,123 @@ static func ensure_store() -> Dictionary:
 						"scale": 1.0,
 						"opacity": 1.0,
 					}
+	if not (str(store.get("active_profile", "")) in PROFILE_IDS):
+		store["active_profile"] = PROFILE_IDS[0]
+	if not (store.get("profiles", null) is Dictionary):
+		store["profiles"] = {}
+	var profiles: Dictionary = store["profiles"]
+	var active_pid := str(store["active_profile"])
+	for pid in PROFILE_IDS:
+		if not (profiles.get(pid, null) is Dictionary):
+			if pid == active_pid:
+				profiles[pid] = {
+					"global_scale": float(store["global_scale"]),
+					"global_opacity": float(store["global_opacity"]),
+					"elements": _clone_elements(elements),
+					"touch_scale": clampf(float(store["global_scale"]), 0.7, 1.4),
+				}
+			else:
+				profiles[pid] = {
+					"global_scale": 1.0,
+					"global_opacity": 1.0,
+					"elements": {},
+					"touch_scale": 1.0,
+				}
 	ms["hud_custom_layout"] = store
 	return store
+
+
+static func is_safe_area_frame_enabled() -> bool:
+	var store := ensure_store()
+	var default_val := OS.get_name() == "iOS" or OS.has_feature("mobile") \
+			or OS.has_environment("IPHONE_SAFE_AREA") or OS.has_environment("SIMULATE_IOS")
+	return bool(store.get(SAFE_AREA_KEY, default_val))
+
+
+static func set_safe_area_frame_enabled(enabled: bool, save_now: bool = true) -> void:
+	var store := ensure_store()
+	store[SAFE_AREA_KEY] = enabled
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save_now)
+
+
+static func is_iphone_safe_area_simulated() -> bool:
+	return is_safe_area_frame_enabled() or OS.get_name() == "iOS" \
+			or OS.has_environment("IPHONE_SAFE_AREA") or OS.has_environment("SIMULATE_IOS")
+
+
+static func get_safe_insets(vp: Vector2) -> Vector4:
+	var safe := DisplayServer.get_display_safe_area()
+	var win := Vector2(DisplayServer.window_get_size())
+	var sx := vp.x / win.x if win.x > 0.0 else 1.0
+	var sy := vp.y / win.y if win.y > 0.0 else 1.0
+	var real_l := 0.0
+	var real_t := 0.0
+	var real_r := 0.0
+	var real_b := 0.0
+	if win.x > 0.0 and win.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
+		real_l = maxf(0.0, float(safe.position.x) * sx)
+		real_t = maxf(0.0, float(safe.position.y) * sy)
+		real_r = maxf(0.0, float(win.x - safe.end.x) * sx)
+		real_b = maxf(0.0, float(win.y - safe.end.y) * sy)
+	if not is_iphone_safe_area_simulated():
+		return Vector4(real_l, real_t, real_r, real_b)
+	if vp.x >= vp.y:
+		var left := maxf(real_l, clampf(roundf(vp.x * 0.068), 54.0, 168.0))
+		var right := maxf(real_r, clampf(roundf(vp.x * 0.048), 40.0, 118.0))
+		var top := maxf(real_t, clampf(roundf(vp.y * 0.020), 10.0, 24.0))
+		var bottom := maxf(real_b, clampf(roundf(vp.y * 0.056), 28.0, 64.0))
+		return Vector4(left, top, right, bottom)
+	var p_top := maxf(real_t, clampf(roundf(vp.y * 0.065), 48.0, 72.0))
+	var p_bottom := maxf(real_b, clampf(roundf(vp.y * 0.042), 28.0, 40.0))
+	var p_left := maxf(real_l, 14.0)
+	var p_right := maxf(real_r, 14.0)
+	return Vector4(p_left, p_top, p_right, p_bottom)
+
+
+static func get_profile_ids() -> Array[String]:
+	return PROFILE_IDS.duplicate()
+
+
+static func get_active_profile() -> String:
+	var store := ensure_store()
+	var pid := str(store.get("active_profile", PROFILE_IDS[0]))
+	return pid if (pid in PROFILE_IDS) else PROFILE_IDS[0]
+
+
+static func get_profile_label(pid: String) -> String:
+	var en := MenuUI.is_english()
+	match pid:
+		"profile_1": return "P1" if en else "П1"
+		"profile_2": return "P2" if en else "П2"
+		"profile_3": return "P3" if en else "П3"
+	return pid.to_upper()
+
+
+static func switch_profile(pid: String, save_now: bool = true) -> void:
+	if not (pid in PROFILE_IDS):
+		return
+	var store := ensure_store()
+	var current_pid := get_active_profile()
+	_sync_active_profile_snapshot()
+	if current_pid == pid:
+		if save_now:
+			save_and_notify()
+		return
+	store["active_profile"] = pid
+	var profiles: Dictionary = store.get("profiles", {})
+	var target: Dictionary = profiles.get(pid, {}) if profiles.get(pid, null) is Dictionary else {}
+	store["global_scale"] = clampf(float(target.get("global_scale", 1.0)), MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
+	store["global_opacity"] = clampf(float(target.get("global_opacity", 1.0)), MIN_OPACITY, MAX_OPACITY)
+	store["elements"] = _clone_elements(target.get("elements", {}))
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save_now)
+
+
+static func save_active_profile() -> void:
+	ensure_store()
+	_sync_active_profile_snapshot()
+	save_and_notify()
 
 
 static func _elem_entry(id: String, create: bool = false) -> Dictionary:
@@ -107,13 +297,8 @@ static func set_global_scale(val: float, save: bool = true) -> void:
 	var store := ensure_store()
 	var clamped := clampf(val, MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
 	store["global_scale"] = clamped
-	var g := _global()
-	if g != null and g.get("menu_settings") is Dictionary:
-		(g.get("menu_settings") as Dictionary)["touch_layout_scale"] = clampf(clamped, 0.7, 1.4)
-	if save:
-		save_and_notify()
-	elif g != null and g.has_signal("hud_layout_changed"):
-		g.emit_signal("hud_layout_changed")
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save)
 
 
 static func get_global_opacity() -> float:
@@ -124,12 +309,8 @@ static func get_global_opacity() -> float:
 static func set_global_opacity(val: float, save: bool = true) -> void:
 	var store := ensure_store()
 	store["global_opacity"] = clampf(val, MIN_OPACITY, MAX_OPACITY)
-	if save:
-		save_and_notify()
-	else:
-		var g := _global()
-		if g != null and g.has_signal("hud_layout_changed"):
-			g.emit_signal("hud_layout_changed")
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save)
 
 
 static func has_custom_pos(id: String) -> bool:
@@ -155,15 +336,7 @@ static func set_pos_norm(id: String, norm_pos: Vector2, save: bool = false) -> v
 	var clean := Vector2(clampf(norm_pos.x, 0.0, 1.0), clampf(norm_pos.y, 0.0, 1.0))
 	var entry := _elem_entry(id, true)
 	entry["pos"] = clean
-	if id in TOUCH_LEGACY_KEYS:
-		var g := _global()
-		if g != null and g.get("menu_settings") is Dictionary:
-			var ms: Dictionary = g.get("menu_settings")
-			var lp: Variant = ms.get("touch_layout_positions", {})
-			if not (lp is Dictionary):
-				lp = {}
-				ms["touch_layout_positions"] = lp
-			(lp as Dictionary)[id] = clean
+	_sync_active_profile_snapshot()
 	if save:
 		save_and_notify()
 
@@ -178,12 +351,8 @@ static func set_element_scale(id: String, val: float, save: bool = false) -> voi
 	var entry := _elem_entry(id, true)
 	entry["scale"] = clamped
 	_cleanup_elem_if_default(id)
-	if save:
-		save_and_notify()
-	else:
-		var g := _global()
-		if g != null and g.has_signal("hud_layout_changed"):
-			g.emit_signal("hud_layout_changed")
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save)
 
 
 static func get_effective_scale(id: String) -> float:
@@ -200,12 +369,8 @@ static func set_element_opacity(id: String, val: float, save: bool = false) -> v
 	var entry := _elem_entry(id, true)
 	entry["opacity"] = clamped
 	_cleanup_elem_if_default(id)
-	if save:
-		save_and_notify()
-	else:
-		var g := _global()
-		if g != null and g.has_signal("hud_layout_changed"):
-			g.emit_signal("hud_layout_changed")
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save)
 
 
 static func get_effective_opacity(id: String) -> float:
@@ -216,33 +381,20 @@ static func reset_element(id: String, save: bool = true) -> void:
 	var store := ensure_store()
 	var elements: Dictionary = store["elements"]
 	elements.erase(id)
-	if id in TOUCH_LEGACY_KEYS:
-		var g := _global()
-		if g != null and g.get("menu_settings") is Dictionary:
-			var lp: Variant = (g.get("menu_settings") as Dictionary).get("touch_layout_positions", {})
-			if lp is Dictionary:
-				(lp as Dictionary).erase(id)
-	if save:
-		save_and_notify()
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save)
 
 
 static func reset_elements(ids: Array, reset_globals: bool = false, save: bool = true) -> void:
 	var store := ensure_store()
 	var elements: Dictionary = store["elements"]
-	var g := _global()
-	var lp: Variant = (g.get("menu_settings") as Dictionary).get("touch_layout_positions", {}) if g != null and g.get("menu_settings") is Dictionary else null
 	for raw_id in ids:
-		var id := str(raw_id)
-		elements.erase(id)
-		if lp is Dictionary:
-			(lp as Dictionary).erase(id)
+		elements.erase(str(raw_id))
 	if reset_globals:
 		store["global_scale"] = 1.0
 		store["global_opacity"] = 1.0
-		if g != null and g.get("menu_settings") is Dictionary:
-			(g.get("menu_settings") as Dictionary)["touch_layout_scale"] = 1.0
-	if save:
-		save_and_notify()
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save)
 
 
 static func reset_all(save: bool = true) -> void:
@@ -250,40 +402,97 @@ static func reset_all(save: bool = true) -> void:
 	(store["elements"] as Dictionary).clear()
 	store["global_scale"] = 1.0
 	store["global_opacity"] = 1.0
-	var g := _global()
-	if g != null and g.get("menu_settings") is Dictionary:
-		var ms: Dictionary = g.get("menu_settings")
-		var lp: Variant = ms.get("touch_layout_positions", {})
-		if lp is Dictionary:
-			(lp as Dictionary).clear()
-		ms["touch_layout_scale"] = 1.0
-	if save:
-		save_and_notify()
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(save)
 
 
 static func save_and_notify() -> void:
-	var g := _global()
-	if g == null:
-		return
-	if g.has_method("save_menu_settings"):
-		g.call("save_menu_settings")
-	if g.has_signal("hud_layout_changed"):
-		g.emit_signal("hud_layout_changed")
+	ensure_store()
+	_sync_active_profile_snapshot()
+	_emit_hud_changed(true)
+
+
+static func get_default_osd_spec(id: String, vp: Vector2, safe: Vector4) -> Dictionary:
+	var safe_w := maxf(240.0, vp.x - safe.x - safe.z)
+	match id:
+		"fpv_telem_left":
+			return {
+				"rect": Rect2(safe.x + 18.0, safe.y + 14.0, 250.0, 52.0),
+				"pivot": Vector2(0.0, 0.0),
+			}
+		"fpv_mission":
+			return {
+				"rect": Rect2(safe.x + 18.0, safe.y + 96.0, clampf(safe_w * 0.25, 224.0, 316.0), 82.0),
+				"pivot": Vector2(0.0, 0.0),
+			}
+		"fpv_telem_right":
+			return {
+				"rect": Rect2(vp.x - safe.z - 262.0, safe.y + 14.0, 244.0, 52.0),
+				"pivot": Vector2(1.0, 0.0),
+			}
+		"fpv_top_banner":
+			var bw := clampf(safe_w - 540.0, 220.0, 520.0)
+			return {
+				"rect": Rect2((vp.x - bw) * 0.5, safe.y + 10.0, bw, 84.0),
+				"pivot": Vector2(0.5, 0.0),
+			}
+		"fpv_combat_stats":
+			return {
+				"rect": Rect2(vp.x - safe.z - 246.0, safe.y + 126.0, 228.0, 98.0),
+				"pivot": Vector2(1.0, 0.0),
+			}
+		"fpv_wind":
+			return {
+				"rect": Rect2(safe.x + 18.0, vp.y - safe.w - 38.0, 240.0, 28.0),
+				"pivot": Vector2(0.0, 1.0),
+			}
+		"fpv_radio":
+			var rw := clampf(safe_w - 80.0, 320.0, 540.0)
+			return {
+				"rect": Rect2((vp.x - rw) * 0.5, safe.y + 104.0, rw, 42.0),
+				"pivot": Vector2(0.5, 0.0),
+			}
+		"fpv_flight_mode":
+			return {
+				"rect": Rect2(vp.x - safe.z - 154.0, safe.y + 72.0, 136.0, 28.0),
+				"pivot": Vector2(1.0, 0.0),
+			}
+		"fpv_rpm":
+			return {
+				"rect": Rect2(vp.x - safe.z - 196.0, vp.y - safe.w - 134.0, 178.0, 82.0),
+				"pivot": Vector2(1.0, 1.0),
+			}
+		"fpv_stick_viz":
+			return {
+				"rect": Rect2((vp.x - 220.0) * 0.5, vp.y - safe.w - 92.0, 220.0, 78.0),
+				"pivot": Vector2(0.5, 1.0),
+			}
+		"fpv_desktop_reset":
+			return {
+				"rect": Rect2(vp.x - safe.z - 148.0, vp.y - safe.w - 42.0, 130.0, 28.0),
+				"pivot": Vector2(1.0, 1.0),
+			}
+	return {
+		"rect": Rect2(safe.x + 24.0, safe.y + 24.0, 160.0, 44.0),
+		"pivot": Vector2(0.0, 0.0),
+	}
 
 
 static func clamp_center_in_safe_area(center: Vector2, visual_size: Vector2,
 		vp: Vector2, safe: Vector4) -> Vector2:
 	var half := visual_size * 0.5
-	var min_x := safe.x + half.x + 6.0
-	var max_x := vp.x - safe.z - half.x - 6.0
-	var min_y := safe.y + half.y + 6.0
-	var max_y := vp.y - safe.w - half.y - 6.0
+	var min_x := safe.x + half.x + 4.0
+	var max_x := vp.x - safe.z - half.x - 4.0
+	var min_y := safe.y + half.y + 4.0
+	var max_y := vp.y - safe.w - half.y - 4.0
 	if max_x < min_x:
-		min_x = vp.x * 0.5
-		max_x = min_x
+		var safe_mid_x := (safe.x + (vp.x - safe.z)) * 0.5
+		min_x = safe_mid_x
+		max_x = safe_mid_x
 	if max_y < min_y:
-		min_y = vp.y * 0.5
-		max_y = min_y
+		var safe_mid_y := (safe.y + (vp.y - safe.w)) * 0.5
+		min_y = safe_mid_y
+		max_y = safe_mid_y
 	return Vector2(clampf(center.x, min_x, max_x), clampf(center.y, min_y, max_y))
 
 
@@ -304,11 +513,13 @@ static func apply_to_control(ctrl: Control, id: String, default_rect: Rect2,
 	# height against the actual target width instead of a degenerate 0-px box.
 	ctrl.size = default_rect.size
 	var min_sz := ctrl.get_combined_minimum_size()
-	var max_w := maxf(default_rect.size.x, vp.x * 0.72)
-	var max_h := minf(vp.y * 0.22, maxf(default_rect.size.y * 2.0, 120.0))
+	var safe_avail_w := maxf(80.0, vp.x - safe.x - safe.z - 8.0)
+	var safe_avail_h := maxf(28.0, vp.y - safe.y - safe.w - 8.0)
+	var max_w := minf(safe_avail_w / maxf(eff_scale, 0.45), maxf(default_rect.size.x, vp.x * 0.72))
+	var max_h := minf(safe_avail_h / maxf(eff_scale, 0.45), minf(vp.y * 0.24, maxf(default_rect.size.y * 2.0, 120.0)))
 	var base_sz := Vector2(
-		clampf(maxf(default_rect.size.x, min_sz.x), default_rect.size.x, max_w),
-		clampf(maxf(default_rect.size.y, min_sz.y), default_rect.size.y, max_h)
+		clampf(maxf(default_rect.size.x, min_sz.x), minf(default_rect.size.x, max_w), max_w),
+		clampf(maxf(default_rect.size.y, min_sz.y), minf(default_rect.size.y, max_h), max_h)
 	)
 	var vis_sz := base_sz * eff_scale
 
@@ -351,4 +562,8 @@ static func get_element_display_name(id: String) -> String:
 		"fpv_wind": return "WIND INDICATOR" if en else "ІНДИКАТОР ВІТРУ"
 		"fpv_radio": return "RADIO SUBTITLES" if en else "РАДІО-СУБТИТРИ"
 		"fpv_combat_stats": return "COMBAT STATS" if en else "БОЙОВИЙ ЛІЧИЛЬНИК"
+		"fpv_flight_mode": return "FLIGHT MODE" if en else "РЕЖИМ ПОЛЬОТУ"
+		"fpv_rpm": return "MOTOR RPM" if en else "ОБЕРТИ МОТОРІВ"
+		"fpv_stick_viz": return "STICK OVERLAY" if en else "ІНДИКАТОР СТІКІВ"
+		"fpv_desktop_reset": return "RESET FLIGHT BTN" if en else "СКИНУТИ ПОЛІТ"
 	return id.to_upper()

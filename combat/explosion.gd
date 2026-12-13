@@ -389,7 +389,7 @@ static var _radial_tex_cache: GradientTexture2D = null
 static var _soft_tex_cache: GradientTexture2D = null
 
 
-static func clear_caches() -> void:
+static func clear_level_pools() -> void:
 	for node in _explosion_pool:
 		if node != null and is_instance_valid(node):
 			(node as Node).queue_free()
@@ -399,6 +399,10 @@ static func clear_caches() -> void:
 			(node as Node).queue_free()
 	_spark_pool.clear()
 	_pool_root_ref = null
+
+
+static func clear_caches() -> void:
+	clear_level_pools()
 	_particle_quad_cache.clear()
 	_crater_texture = null
 	_crater_clod_mat = null

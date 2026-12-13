@@ -786,6 +786,10 @@ static func _add_box_collider(node: Node3D, box: AABB) -> void:
 
 
 ## QA-only: release cached scenes/materials at the end of a multi-map test.
+static func clear_caches() -> void:
+	qa_clear_caches()
+
+
 static func qa_clear_caches() -> void:
 	_scenes.clear()
 	_materials.clear()

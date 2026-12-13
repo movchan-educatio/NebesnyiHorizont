@@ -66,6 +66,11 @@ static func _on_burn_exiting() -> void:
 	_active_burns = maxi(0, _active_burns - 1)
 
 
+static func reset_level_counters() -> void:
+	_active_burns = 0
+	_active_particle_systems = 0
+
+
 static func clear_caches() -> void:
 	_char_mat = null
 	_spark_tex = null

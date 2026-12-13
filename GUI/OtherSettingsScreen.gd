@@ -237,6 +237,10 @@ func _build() -> void:
 	var tilt_row := _build_camera_tilt_row(false)
 	box.add_child(tilt_row)
 
+	var hud_edit_btn := MenuUI.button("РЕДАКТОР HUD (ПОЗИЦІЯ / РОЗМІР / SAFE AREA)", 40)
+	hud_edit_btn.pressed.connect(_open_hud_editor)
+	box.add_child(hud_edit_btn)
+
 	box.add_child(MenuUI.spacer(4))
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 12)
@@ -402,6 +406,9 @@ func _build_mobile() -> void:
 		toggle.toggled.connect(_on_hud_toggled.bind(key))
 		hud_box.add_child(toggle)
 	hud_box.add_child(_build_camera_tilt_row(true))
+	var hud_edit_mob := MenuUI.button("РЕДАКТОР HUD (ПОЗИЦІЯ / РОЗМІР / SAFE AREA)", 46)
+	hud_edit_mob.pressed.connect(_open_hud_editor)
+	hud_box.add_child(hud_edit_mob)
 	# Room for the soft fade, so the last HUD row can scroll fully into view.
 	content.add_child(MenuUI.spacer(48))
 
@@ -419,6 +426,18 @@ func _build_mobile() -> void:
 
 	_refresh_sim_controls()
 	back.grab_focus()
+
+
+func _open_hud_editor() -> void:
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc == null or not tc.has_method("open_layout_editor"):
+		return
+	var cur := get_tree().current_scene if get_tree() != null else null
+	var in_flight := cur != null and cur.has_method("get_customizable_hud_elements")
+	visible = false
+	tc.call("open_layout_editor", not in_flight, func() -> void:
+		visible = true
+	)
 
 
 func _mobile_card(parent: VBoxContainer) -> PanelContainer:

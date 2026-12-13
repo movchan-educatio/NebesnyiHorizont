@@ -132,6 +132,7 @@ var _layout_was_touch_mode := false
 var _layout_paused_tree := false
 var _layout_prev_process_mode: Node.ProcessMode = Node.PROCESS_MODE_INHERIT
 var _layout_last_touch_ms: int = -10000
+var _layout_preview_bg: Control = null
 var _layout_preview_osd_root: Control = null
 var _layout_preview_osd_nodes: Dictionary = {}
 var _layout_preview_forced_buttons: Array = []
@@ -409,13 +410,15 @@ func set_menu_preview(on: bool) -> void:
 
 ## Open the full layout editor from the Controls/HUD settings screen or
 ## from the in-flight pause/quick-options drawer.
-func open_layout_editor(close_preview_after: bool = false, on_closed: Callable = Callable()) -> void:
+func open_layout_editor(close_preview_after: bool = false, on_closed: Callable = Callable(), force_safe_area: Variant = null) -> void:
 	_layout_close_preview_after = close_preview_after
 	_layout_on_closed = on_closed
 	_layout_was_enabled = enabled
 	_layout_was_preview = _preview
 	_layout_was_touch_mode = touch_mode
 	_layout_prev_process_mode = process_mode
+	if force_safe_area is bool:
+		HudLayoutManagerScript.set_safe_area_frame_enabled(bool(force_safe_area), false)
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process_input(true)
 	visible = true
@@ -436,7 +439,16 @@ func open_layout_editor(close_preview_after: bool = false, on_closed: Callable =
 				button.visible = false
 		if _more_panel != null:
 			_more_panel.visible = false
+	elif _preview:
+		enabled = true
+		touch_mode = true
+		_layout()
+		_reset_sticks()
 	_on_layout_edit_pressed()
+
+
+func get_layout_toolbar() -> Control:
+	return _layout_toolbar
 
 
 func _should_enable() -> bool:
@@ -774,6 +786,13 @@ func _build_layout_editor() -> void:
 	_layout_editor_root.visible = false
 	_root.add_child(_layout_editor_root)
 
+	_layout_preview_bg = Control.new()
+	_layout_preview_bg.name = "PreviewBackdrop"
+	_layout_preview_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layout_preview_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_layout_preview_bg.draw.connect(_on_preview_backdrop_draw)
+	_layout_editor_root.add_child(_layout_preview_bg)
+
 	_layout_preview_osd_root = Control.new()
 	_layout_preview_osd_root.name = "PreviewOsdRoot"
 	_layout_preview_osd_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -799,7 +818,28 @@ func _build_layout_editor() -> void:
 	tb.reset_element_pressed.connect(_on_layout_reset_element_pressed)
 	tb.reset_all_pressed.connect(_on_layout_reset_pressed)
 	tb.done_pressed.connect(_on_layout_done_pressed)
+	tb.profile_selected.connect(_on_toolbar_profile_selected)
+	tb.safe_area_toggled.connect(_on_toolbar_safe_area_toggled)
 	_update_layout_scale_label()
+
+
+func _on_preview_backdrop_draw() -> void:
+	if _layout_preview_bg == null or not _layout_editing:
+		return
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	var has_live := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
+	var sz := _layout_preview_bg.size
+	if has_live:
+		_layout_preview_bg.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.01, 0.015, 0.02, 0.22), true)
+		return
+	_layout_preview_bg.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.025, 0.038, 0.055, 0.90), true)
+	var mid := sz * 0.5
+	var horizon_col := Color(0.32, 0.85, 1.0, 0.16)
+	_layout_preview_bg.draw_line(Vector2(mid.x - 160.0, mid.y), Vector2(mid.x - 26.0, mid.y), horizon_col, 1.5, true)
+	_layout_preview_bg.draw_line(Vector2(mid.x + 26.0, mid.y), Vector2(mid.x + 160.0, mid.y), horizon_col, 1.5, true)
+	_layout_preview_bg.draw_line(Vector2(mid.x, mid.y - 54.0), Vector2(mid.x, mid.y - 16.0), horizon_col, 1.5, true)
+	_layout_preview_bg.draw_line(Vector2(mid.x, mid.y + 16.0), Vector2(mid.x, mid.y + 54.0), horizon_col, 1.5, true)
+	_layout_preview_bg.draw_arc(mid, 14.0, 0.0, TAU, 32, Color(1.0, 0.88, 0.25, 0.26), 1.5, true)
 
 
 func _build_preview_osd_mocks() -> void:
@@ -807,13 +847,16 @@ func _build_preview_osd_mocks() -> void:
 		return
 	_layout_preview_osd_nodes.clear()
 	var specs := [
-		["fpv_telem_left", "120 FPS · ACRO\nГРІМ-7 · FPV", Vector2(240.0, 52.0)],
-		["fpv_mission", "СЕКТОР · 0/4 ЦІЛІ", Vector2(220.0, 32.0)],
-		["fpv_telem_right", "24.6V · 4.10V\nLQ 100% · 420 м", Vector2(236.0, 52.0)],
-		["fpv_top_banner", "СТАТУС / ПІДКАЗКА ПОЛЬОТУ", Vector2(360.0, 44.0)],
+		["fpv_telem_left", "60 FPS · ACRO\nГРІМ-7 · FPV", Vector2(236.0, 50.0)],
+		["fpv_mission", "СЕКТОР · 0/4 ЦІЛІ\nПРОГРЕС: 25%", Vector2(232.0, 74.0)],
+		["fpv_telem_right", "24.6V · 4.10V\nLQ 100% · 420 м", Vector2(236.0, 50.0)],
+		["fpv_top_banner", "СТАТУС / ПІДКАЗКА ПОЛЬОТУ", Vector2(320.0, 44.0)],
 		["fpv_wind", "ВІТЕР: 4 м/с · ПН-ЗХ", Vector2(220.0, 28.0)],
-		["fpv_radio", "РАДІОЕФІР // КОМАНДА", Vector2(340.0, 36.0)],
-		["fpv_combat_stats", "TGT 4/6 · DROP 2/2\nSCR 0350 · HP 100", Vector2(210.0, 62.0)],
+		["fpv_radio", "РАДІОЕФІР // КОМАНДНИЙ КАНАЛ", Vector2(340.0, 38.0)],
+		["fpv_combat_stats", "TGT 4/6 · DROP 2/2\nSCR 0350 · HP 100", Vector2(210.0, 82.0)],
+		["fpv_flight_mode", "MODE: ACRO", Vector2(126.0, 28.0)],
+		["fpv_rpm", "M1 18k · M2 18k\nM3 18k · M4 18k", Vector2(168.0, 68.0)],
+		["fpv_stick_viz", "STICK VIZ // OSD", Vector2(210.0, 66.0)],
 	]
 	for spec in specs:
 		var id: String = spec[0]
@@ -824,8 +867,8 @@ func _build_preview_osd_mocks() -> void:
 		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		p.custom_minimum_size = min_sz
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.05, 0.06, 0.07, 0.72)
-		sb.border_color = Color(0.45, 0.85, 0.95, 0.50)
+		sb.bg_color = Color(0.05, 0.06, 0.07, 0.78)
+		sb.border_color = Color(0.45, 0.85, 0.95, 0.55)
 		sb.set_border_width_all(1)
 		sb.set_corner_radius_all(6)
 		sb.content_margin_left = 10
@@ -838,7 +881,7 @@ func _build_preview_osd_mocks() -> void:
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
-		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_font_size_override("font_size", 12)
 		lbl.add_theme_color_override("font_color", VoltThemeScript.STONE)
 		p.add_child(lbl)
 		_layout_preview_osd_root.add_child(p)
@@ -851,27 +894,24 @@ func _layout_preview_osd() -> void:
 	var cur_scene := get_tree().current_scene if get_tree() != null else null
 	var has_live := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
 	_layout_preview_osd_root.visible = _layout_editing and not has_live
+	if _layout_preview_bg != null:
+		_layout_preview_bg.visible = _layout_editing
+		_layout_preview_bg.queue_redraw()
 	if not _layout_preview_osd_root.visible:
 		return
-	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1920.0, 1080.0)
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1280.0, 590.0)
 	if vp.x < 10.0 or vp.y < 10.0:
 		return
 	var safe := _hud_safe_vector(vp)
-	var banner_w := clampf(vp.x - safe.x - safe.z - 360.0, 260.0, 420.0)
-	var radio_w := minf(420.0, vp.x - safe.x - safe.z - 40.0)
-	var defs := {
-		"fpv_telem_left": [Rect2(22.0 + safe.x, 22.0 + safe.y, 240.0, 52.0), Vector2(0.0, 0.0)],
-		"fpv_mission": [Rect2(22.0 + safe.x, 96.0 + safe.y, 220.0, 32.0), Vector2(0.0, 0.0)],
-		"fpv_telem_right": [Rect2(vp.x - 258.0 - safe.z, 22.0 + safe.y, 236.0, 52.0), Vector2(1.0, 0.0)],
-		"fpv_top_banner": [Rect2((vp.x - banner_w) * 0.5, 10.0 + safe.y, banner_w, 44.0), Vector2(0.5, 0.0)],
-		"fpv_wind": [Rect2(22.0 + safe.x, vp.y - 46.0 - safe.w, 220.0, 28.0), Vector2(0.0, 1.0)],
-		"fpv_radio": [Rect2((vp.x - radio_w) * 0.5, safe.y + 114.0, radio_w, 36.0), Vector2(0.5, 0.0)],
-		"fpv_combat_stats": [Rect2(vp.x - 232.0 - safe.z, 86.0 + safe.y, 210.0, 62.0), Vector2(1.0, 0.0)],
-	}
 	for id in _layout_preview_osd_nodes.keys():
 		var ctrl := _layout_preview_osd_nodes[id] as Control
-		var d: Array = defs.get(id, [Rect2(100, 100, 200, 40), Vector2(0.0, 0.0)])
-		HudLayoutManagerScript.apply_to_control(ctrl, id, d[0] as Rect2, vp, safe, d[1] as Vector2)
+		var spec := HudLayoutManagerScript.get_default_osd_spec(id, vp, safe)
+		HudLayoutManagerScript.apply_to_control(
+			ctrl, id,
+			spec.get("rect", Rect2(100, 100, 200, 40)) as Rect2,
+			vp, safe,
+			spec.get("pivot", Vector2.ZERO) as Vector2
+		)
 
 
 func _on_layout_edit_pressed() -> void:
@@ -896,7 +936,7 @@ func _on_layout_edit_pressed() -> void:
 	else:
 		_layout_paused_tree = false
 	_layout_preview_forced_buttons.clear()
-	for btn in [_pause_button, _more_button, _arm_button, _drop_button, _fire_button, _drop_cam_button, _drop_zoom_button]:
+	for btn in [_pause_button, _more_button, _drone_button, _reset_button, _arm_button, _drop_button, _drop_button_right, _fire_button, _drop_cam_button, _drop_zoom_button]:
 		if btn != null and not btn.visible:
 			_layout_preview_forced_buttons.append(btn)
 			btn.visible = true
@@ -904,6 +944,7 @@ func _on_layout_edit_pressed() -> void:
 	if cur_scene != null and cur_scene.has_method("set_hud_edit_preview"):
 		cur_scene.call("set_hud_edit_preview", true)
 	_apply_top_bar_visibility()
+	_sync_payload_buttons()
 	if _layout_editor_root != null:
 		_layout_editor_root.visible = true
 	if _layout_toolbar != null:
@@ -916,6 +957,31 @@ func _on_layout_edit_pressed() -> void:
 	if _drawer != null:
 		_drawer.queue_redraw()
 	_show_toast(_tx("ПЕРЕТЯГНІТЬ СТІКИ, КНОПКИ АБО OSD", "DRAG STICKS, BUTTONS OR OSD"))
+
+
+func _on_toolbar_profile_selected(pid: String) -> void:
+	refresh_touch_settings()
+	_layout()
+	_layout_preview_osd()
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+		cur_scene.call("apply_hud_customization")
+	if _drawer != null:
+		_drawer.queue_redraw()
+	_show_toast(_tx("ПРОФІЛЬ: %s" % HudLayoutManagerScript.get_profile_label(pid),
+			"PROFILE: %s" % HudLayoutManagerScript.get_profile_label(pid)))
+
+
+func _on_toolbar_safe_area_toggled(enabled_flag: bool) -> void:
+	_layout()
+	_layout_preview_osd()
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+		cur_scene.call("apply_hud_customization")
+	if _drawer != null:
+		_drawer.queue_redraw()
+	_show_toast(_tx("iPHONE SAFE AREA: %s" % ("ВКЛ" if enabled_flag else "ВИКЛ"),
+			"iPHONE SAFE AREA: %s" % ("ON" if enabled_flag else "OFF")))
 
 
 func _on_layout_done_pressed() -> void:
@@ -945,6 +1011,9 @@ func _on_layout_done_pressed() -> void:
 	_reset_sticks()
 	_apply_top_bar_visibility()
 	_layout()
+	_sync_payload_buttons()
+	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+		cur_scene.call("apply_hud_customization")
 	if _drawer != null:
 		_drawer.queue_redraw()
 	_show_toast(_tx("РОЗКЛАДКУ HUD ЗБЕРЕЖЕНО", "HUD LAYOUT SAVED"))
@@ -1175,7 +1244,7 @@ func _apply_top_bar_visibility() -> void:
 		_pause_button.visible = live
 	if _drone_button != null:
 		var cur_scene := get_tree().current_scene if get_tree() != null else null
-		_drone_button.visible = live and cur_scene != null and cur_scene.has_method("open_drone_switcher")
+		_drone_button.visible = live and (_layout_editing or (cur_scene != null and cur_scene.has_method("open_drone_switcher")))
 	if _more_button != null:
 		_more_button.visible = live
 	if _reset_button != null:
@@ -1191,14 +1260,7 @@ func _apply_top_bar_visibility() -> void:
 
 
 func _hud_safe_vector(vs: Vector2) -> Vector4:
-	var safe_dict := MenuUI.get_safe_margins(vs)
-	var notch := MenuUI.mobile_notch_insets(vs)
-	return Vector4(
-		maxf(float(safe_dict.get("left", 0.0)), notch.x),
-		maxf(float(safe_dict.get("top", 0.0)), notch.y),
-		maxf(float(safe_dict.get("right", 0.0)), notch.z),
-		maxf(float(safe_dict.get("bottom", 0.0)), notch.w)
-	)
+	return HudLayoutManagerScript.get_safe_insets(vs)
 
 
 func _stick_radius(left: bool) -> float:
@@ -1218,7 +1280,7 @@ func _layout() -> void:
 	var notch := _hud_safe_vector(vs)
 	var scale := HudLayoutManagerScript.get_global_scale()
 	_touch_ui_scale = scale
-	if _preview:
+	if _preview and not _layout_editing:
 		_radius = clampf(minf(vs.x, vs.y) * 0.145 * scale, 64.0, 225.0)
 		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 56.0, 280.0)
 		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 56.0, 280.0)
@@ -1233,7 +1295,7 @@ func _layout() -> void:
 		_radius = clampf(minf(vs.x, vs.y) * 0.20 * scale, 68.0, 360.0)
 		_left_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("left"), 60.0, 420.0)
 		_right_radius = clampf(_radius * HudLayoutManagerScript.get_element_scale("right"), 60.0, 420.0)
-		var bottom := vs.y - maxf(36.0, notch.w + 14.0)
+		var bottom := vs.y - maxf(32.0, notch.w + 10.0)
 		var left_default := Vector2(maxf(vs.x * 0.22, _left_radius + notch.x + 14.0),
 				bottom - _left_radius)
 		var right_default := Vector2(minf(vs.x * 0.78,
@@ -1251,47 +1313,53 @@ func _layout() -> void:
 	var menu_scale := HudLayoutManagerScript.get_effective_scale("menu")
 	var opt_scale := HudLayoutManagerScript.get_effective_scale("options")
 	var drone_scale := HudLayoutManagerScript.get_effective_scale("drone")
-	var menu_w := 132.0 * menu_scale
-	var menu_h := 54.0 * menu_scale
-	var more_w := 132.0 * opt_scale
-	var more_h := 48.0 * opt_scale
-	var min_side_y := notch.y + 192.0 * scale
-	var max_side_y := maxf(min_side_y, _left_anchor.y - _left_radius - menu_h - more_h - 14.0)
-	var side_y := clampf(min_side_y, min_side_y, max_side_y)
+	var compact_h := vs.y <= 640.0
+	var base_top_h := 40.0 if compact_h else 54.0
+	var base_sub_h := 36.0 if compact_h else 48.0
+	var base_top_w := 118.0 if compact_h else 132.0
+	var menu_w := base_top_w * menu_scale
+	var menu_h := base_top_h * menu_scale
+	var more_w := base_top_w * opt_scale
+	var more_h := base_sub_h * opt_scale
+	var stick_clearance_y := _left_anchor.y - _left_radius - menu_h - more_h - 14.0
+	var min_side_y := notch.y + ((188.0 if compact_h else 196.0) * scale)
+	var safe_top_y := notch.y + 8.0
+	var max_side_y := maxf(safe_top_y, stick_clearance_y)
+	var side_y := clampf(min_side_y, safe_top_y, max_side_y)
 	if _pause_button != null and _more_button != null:
 		_pause_button.size = Vector2(menu_w, menu_h)
 		_more_button.size = Vector2(more_w, more_h)
 		var menu_center_default := Vector2(side_x + menu_w * 0.5, side_y + menu_h * 0.5)
 		var more_center_default := Vector2(side_x + more_w * 0.5,
-				side_y + menu_h + 8.0 * scale + more_h * 0.5)
+				side_y + menu_h + 6.0 * scale + more_h * 0.5)
 		var menu_center := _clamp_layout_button_center(
 				_saved_layout_center("menu", menu_center_default, vs), _pause_button.size, vs, notch)
 		var more_center := _clamp_layout_button_center(
 				_saved_layout_center("options", more_center_default, vs), _more_button.size, vs, notch)
 		_pause_button.position = menu_center - _pause_button.size * 0.5
 		_more_button.position = more_center - _more_button.size * 0.5
-		_pause_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(22.0 * menu_scale))))
-		_more_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(22.0 * opt_scale))))
+		_pause_button.add_theme_font_size_override("font_size", maxi(10, int(roundf((18.0 if compact_h else 22.0) * menu_scale))))
+		_more_button.add_theme_font_size_override("font_size", maxi(10, int(roundf((18.0 if compact_h else 22.0) * opt_scale))))
 		_pause_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("menu")
 		_more_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("options")
 	if _drone_button != null:
-		_drone_button.size = Vector2(132.0 * drone_scale, 54.0 * drone_scale)
+		_drone_button.size = Vector2(base_top_w * drone_scale, base_top_h * drone_scale)
 		var drone_center_default := Vector2(side_x + menu_w + 10.0 * scale + _drone_button.size.x * 0.5,
 				side_y + _drone_button.size.y * 0.5)
 		var drone_center := _clamp_layout_button_center(
 				_saved_layout_center("drone", drone_center_default, vs), _drone_button.size, vs, notch)
 		_drone_button.position = drone_center - _drone_button.size * 0.5
-		_drone_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(20.0 * drone_scale))))
+		_drone_button.add_theme_font_size_override("font_size", maxi(10, int(roundf((17.0 if compact_h else 20.0) * drone_scale))))
 		_drone_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("drone")
 	if _reset_button != null:
 		var reset_scale := HudLayoutManagerScript.get_effective_scale("reset")
-		_reset_button.size = Vector2(132.0 * reset_scale, 48.0 * reset_scale)
+		_reset_button.size = Vector2(base_top_w * reset_scale, base_sub_h * reset_scale)
 		var reset_center_default := Vector2(side_x + more_w + 10.0 * scale + _reset_button.size.x * 0.5,
-				side_y + menu_h + 8.0 * scale + _reset_button.size.y * 0.5)
+				side_y + menu_h + 6.0 * scale + _reset_button.size.y * 0.5)
 		var reset_center := _clamp_layout_button_center(
 				_saved_layout_center("reset", reset_center_default, vs), _reset_button.size, vs, notch)
 		_reset_button.position = reset_center - _reset_button.size * 0.5
-		_reset_button.add_theme_font_size_override("font_size", maxi(10, int(roundf(18.0 * reset_scale))))
+		_reset_button.add_theme_font_size_override("font_size", maxi(10, int(roundf((16.0 if compact_h else 18.0) * reset_scale))))
 		_reset_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("reset")
 	if _more_panel != null:
 		var panel_w := clampf(352.0 * scale, 250.0, maxf(250.0, vs.x - notch.x - notch.z - 24.0))
@@ -1356,8 +1424,8 @@ func _layout() -> void:
 	if _drop_button_right != null:
 		var dr_size := clampf(base_drop_sz * HudLayoutManagerScript.get_element_scale("drop_right"), 44.0, 180.0)
 		var dr_ctrl_size := Vector2.ONE * dr_size
-		var drop_r_default := Vector2(_right_anchor.x - _right_radius - 24.0 * scale - dr_size * 0.5,
-				_right_anchor.y - dr_size * 0.65)
+		var drop_r_default := Vector2(_right_anchor.x - _right_radius - 20.0 * scale - dr_size * 0.5,
+				_right_anchor.y + 12.0)
 		var drop_r_center := _clamp_layout_button_center(
 				_saved_layout_center("drop_right", drop_r_default, vs), dr_ctrl_size, vs, notch)
 		_drop_button_right.position = drop_r_center - dr_ctrl_size * 0.5
@@ -1371,14 +1439,15 @@ func _layout() -> void:
 		_drop_button_right.add_theme_stylebox_override("hover", dr_style)
 		_drop_button_right.add_theme_stylebox_override("pressed", dr_pressed)
 		_drop_button_right.add_theme_color_override("font_color",
-				VoltThemeScript.DANGER if _is_dual_payload() else VoltThemeScript.STONE)
+				VoltThemeScript.DANGER if (_is_dual_payload() or _layout_editing) else VoltThemeScript.STONE)
 		_drop_button_right.modulate.a = HudLayoutManagerScript.get_effective_opacity("drop_right")
 
 	if _fire_button != null:
-		var f_dim := clampf(base_drop_sz * 1.08 * HudLayoutManagerScript.get_element_scale("fire"), 48.0, 185.0)
+		var f_dim := clampf(base_drop_sz * 1.04 * HudLayoutManagerScript.get_element_scale("fire"), 48.0, 185.0)
 		var fire_size := Vector2.ONE * f_dim
-		var fire_default := Vector2(_right_anchor.x - _right_radius - 24.0 * scale - fire_size.x * 0.5,
-				_right_anchor.y - fire_size.y * 0.65)
+		var dr_h := _drop_button_right.size.y if _drop_button_right != null else base_drop_sz
+		var fire_default := Vector2(_right_anchor.x - _right_radius - 20.0 * scale - fire_size.x * 0.5,
+				_right_anchor.y - dr_h * 0.5 - fire_size.y * 0.5 - 12.0)
 		var fire_center := _clamp_layout_button_center(
 				_saved_layout_center("fire", fire_default, vs), fire_size, vs, notch)
 		_fire_button.position = fire_center - fire_size * 0.5
@@ -1707,7 +1776,7 @@ func _sync_fire_button() -> void:
 	if _fire_button == null:
 		return
 	var show_fire := enabled and (touch_mode or _layout_editing) \
-			and (not _preview or _layout_editing) and _weapon_equipped()
+			and ((not _preview and _weapon_equipped()) or _layout_editing)
 	_fire_button.visible = show_fire
 	if not show_fire:
 		_fire_pressed = false
@@ -1780,11 +1849,22 @@ func _sync_payload_buttons() -> void:
 	if _drop_button == null:
 		return
 	_sync_fire_button()
-	var base_show := enabled and (touch_mode or _layout_editing) \
-			and (not _preview or _layout_editing)
+	if _layout_editing:
+		_drop_button.visible = true
+		_drop_button.text = _tx("СКИД", "DROP")
+		if _drop_button_right != null:
+			_drop_button_right.visible = true
+			_drop_button_right.text = _tx("БЧ", "WH")
+		if _drop_cam_button != null:
+			_drop_cam_button.visible = true
+		if _drop_zoom_button != null:
+			_drop_zoom_button.visible = true
+		_sync_drop_camera_button_state()
+		return
+	var base_show := enabled and touch_mode and not _preview
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
-	var bomb_show := enabled and (touch_mode or _layout_editing) and has_drop \
-			and (not _preview or _layout_editing) and not _has_mounted_weapon()
+	var bomb_show := enabled and touch_mode and has_drop \
+			and not _preview and not _has_mounted_weapon()
 	if _drop_cam_button != null:
 		_drop_cam_button.visible = bomb_show
 	if _drop_zoom_button != null:
@@ -2778,6 +2858,111 @@ func _on_drawer_draw() -> void:
 				var tpos := Vector2(orect.position.x, maxf(18.0, orect.position.y - 6.0))
 				_drawer.draw_string_outline(font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, 4, label_shadow)
 				_drawer.draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, VoltThemeScript.YELLOW)
+
+		if HudLayoutManagerScript.is_safe_area_frame_enabled():
+			_draw_iphone_safe_area_overlay(_drawer.size, _hud_safe_vector(_drawer.size))
+
+
+func _draw_iphone_safe_area_overlay(vs: Vector2, safe: Vector4) -> void:
+	if _drawer == null or vs.x < 40.0 or vs.y < 40.0:
+		return
+	var safe_rect := Rect2(
+		safe.x,
+		safe.y,
+		maxf(10.0, vs.x - safe.x - safe.z),
+		maxf(10.0, vs.y - safe.y - safe.w)
+	)
+	var unsafe_fill := Color(0.95, 0.25, 0.20, 0.16)
+	var hatch_col := Color(0.98, 0.36, 0.28, 0.24)
+	if safe.x > 0.5:
+		_drawer.draw_rect(Rect2(0.0, 0.0, safe.x, vs.y), unsafe_fill, true)
+	if safe.z > 0.5:
+		_drawer.draw_rect(Rect2(vs.x - safe.z, 0.0, safe.z, vs.y), unsafe_fill, true)
+	if safe.y > 0.5:
+		_drawer.draw_rect(Rect2(safe.x, 0.0, safe_rect.size.x, safe.y), unsafe_fill, true)
+	if safe.w > 0.5:
+		_drawer.draw_rect(Rect2(safe.x, vs.y - safe.w, safe_rect.size.x, safe.w), unsafe_fill, true)
+	var step := 18.0
+	var y_h := -safe.x
+	while y_h < vs.y + safe.x:
+		if safe.x > 12.0:
+			_drawer.draw_line(Vector2(0.0, y_h), Vector2(safe.x, y_h + safe.x * 0.6), hatch_col, 1.0)
+		if safe.z > 12.0:
+			_drawer.draw_line(Vector2(vs.x - safe.z, y_h), Vector2(vs.x, y_h + safe.z * 0.6), hatch_col, 1.0)
+		y_h += step
+	var border_col := Color(0.24, 0.94, 1.0, 0.88)
+	var x0 := safe_rect.position.x
+	var y0 := safe_rect.position.y
+	var x1 := safe_rect.end.x
+	var y1 := safe_rect.end.y
+	var dash := 14.0
+	var gap := 8.0
+	var cx := x0
+	while cx < x1:
+		var nx := minf(cx + dash, x1)
+		_drawer.draw_line(Vector2(cx, y0), Vector2(nx, y0), border_col, 2.0)
+		_drawer.draw_line(Vector2(cx, y1), Vector2(nx, y1), border_col, 2.0)
+		cx += dash + gap
+	var cy := y0
+	while cy < y1:
+		var ny := minf(cy + dash, y1)
+		_drawer.draw_line(Vector2(x0, cy), Vector2(x0, ny), border_col, 2.0)
+		_drawer.draw_line(Vector2(x1, cy), Vector2(x1, ny), border_col, 2.0)
+		cy += dash + gap
+	var ui_k := clampf(vs.y / 590.0, 1.0, 2.0)
+	var brk := 18.0 * ui_k
+	for corner in [
+		[Vector2(x0, y0), Vector2(brk, 0.0), Vector2(0.0, brk)],
+		[Vector2(x1, y0), Vector2(-brk, 0.0), Vector2(0.0, brk)],
+		[Vector2(x0, y1), Vector2(brk, 0.0), Vector2(0.0, -brk)],
+		[Vector2(x1, y1), Vector2(-brk, 0.0), Vector2(0.0, -brk)],
+	]:
+		var p0: Vector2 = corner[0]
+		_drawer.draw_line(p0, p0 + (corner[1] as Vector2), VoltThemeScript.YELLOW, 2.5 * ui_k)
+		_drawer.draw_line(p0, p0 + (corner[2] as Vector2), VoltThemeScript.YELLOW, 2.5 * ui_k)
+
+	var font := VoltThemeScript.font_mono()
+	var badge := "iPHONE SAFE AREA // %dx%d  L:%d R:%d B:%d" % [
+		int(roundf(safe_rect.size.x)), int(roundf(safe_rect.size.y)),
+		int(roundf(safe.x)), int(roundf(safe.z)), int(roundf(safe.w))
+	]
+	var badge_sz := maxi(10, int(roundf(10.0 * ui_k)))
+	var badge_pos := Vector2(x0 + 6.0 * ui_k, minf(vs.y - 8.0 * ui_k, y1 + 26.0 * ui_k))
+	_drawer.draw_string_outline(font, badge_pos, badge, HORIZONTAL_ALIGNMENT_LEFT, -1.0, badge_sz, maxi(3, int(roundf(3.0 * ui_k))), Color(0.0, 0.0, 0.0, 0.92))
+	_drawer.draw_string(font, badge_pos, badge, HORIZONTAL_ALIGNMENT_LEFT, -1.0, badge_sz, border_col)
+
+	var lbl_sz := maxi(9, int(roundf(9.0 * ui_k)))
+	if vs.x >= vs.y:
+		var di_w := clampf(safe.x * 0.36, 16.0 * ui_k, 32.0 * ui_k)
+		var di_h := clampf(vs.y * 0.24, 92.0 * ui_k, 165.0 * ui_k)
+		var di_rect := Rect2(maxf(8.0 * ui_k, (safe.x - di_w) * 0.42), (vs.y - di_h) * 0.5, di_w, di_h)
+		_drawer.draw_rect(di_rect, Color(0.03, 0.035, 0.045, 0.96), true)
+		_drawer.draw_rect(di_rect, Color(0.32, 0.38, 0.44, 0.90), false, 1.5 * ui_k)
+		var lens_c := Vector2(di_rect.get_center().x, di_rect.end.y - 16.0 * ui_k)
+		_drawer.draw_circle(lens_c, 5.0 * ui_k, Color(0.10, 0.16, 0.26, 1.0))
+		_drawer.draw_circle(lens_c, 2.2 * ui_k, Color(0.34, 0.70, 0.96, 0.95))
+		var di_lbl := "DYNAMIC ISLAND"
+		var di_pos := Vector2(maxf(4.0, di_rect.position.x - 4.0 * ui_k), di_rect.position.y - 8.0 * ui_k)
+		_drawer.draw_string_outline(font, di_pos, di_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1.0, lbl_sz, maxi(3, int(roundf(3.0 * ui_k))), Color(0, 0, 0, 0.92))
+		_drawer.draw_string(font, di_pos, di_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1.0, lbl_sz, Color(1.0, 0.62, 0.46, 0.95))
+	else:
+		var di_w := clampf(vs.x * 0.32, 108.0 * ui_k, 180.0 * ui_k)
+		var di_h := minf(26.0 * ui_k, maxf(16.0 * ui_k, safe.y * 0.48))
+		var di_rect := Rect2((vs.x - di_w) * 0.5, 10.0 * ui_k, di_w, di_h)
+		_drawer.draw_rect(di_rect, Color(0.03, 0.035, 0.045, 0.96), true)
+		_drawer.draw_rect(di_rect, Color(0.32, 0.38, 0.44, 0.90), false, 1.5 * ui_k)
+
+	var hi_w := clampf(vs.x * 0.22, 130.0 * ui_k, 380.0)
+	var hi_h := 5.0 * ui_k
+	var hi_y := vs.y - maxf(9.0 * ui_k, safe.w * 0.32)
+	var hi_rect := Rect2((vs.x - hi_w) * 0.5, hi_y, hi_w, hi_h)
+	_drawer.draw_rect(hi_rect, Color(0.95, 0.97, 1.0, 0.85), true)
+	var hi_lbl := "HOME INDICATOR"
+	var hi_lbl_w := 140.0 * ui_k
+	_drawer.draw_string_outline(font, Vector2((vs.x - hi_lbl_w) * 0.5, hi_y - 4.0 * ui_k), hi_lbl,
+			HORIZONTAL_ALIGNMENT_CENTER, hi_lbl_w, lbl_sz, maxi(3, int(roundf(3.0 * ui_k))), Color(0, 0, 0, 0.92))
+	_drawer.draw_string(font, Vector2((vs.x - hi_lbl_w) * 0.5, hi_y - 4.0 * ui_k), hi_lbl,
+			HORIZONTAL_ALIGNMENT_CENTER, hi_lbl_w, lbl_sz, Color(0.92, 0.96, 1.0, 0.85))
 
 
 func _draw_stick(c: Control, center: Vector2, knob: Vector2, alpha: float,

@@ -58,13 +58,16 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_layout):
+		vp.size_changed.disconnect(_layout)
 	if is_instance_valid(Global) and Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.disconnect(apply_hud_customization)
 
 
 func apply_hud_customization() -> void:
-	modulate.a = HudLayoutManagerScript.get_global_opacity()
-	var eff_sc := clampf(0.68 * HudLayoutManagerScript.get_global_scale(), 0.40, 1.25)
+	modulate.a = HudLayoutManagerScript.get_effective_opacity("fpv_stick_viz")
+	var eff_sc := clampf(0.68 * HudLayoutManagerScript.get_effective_scale("fpv_stick_viz"), 0.40, 1.25)
 	widget_scale = eff_sc
 	if _left_widget != null:
 		_left_widget.scale = Vector2.ONE * eff_sc
@@ -159,22 +162,34 @@ func _layout() -> void:
 	var vp := get_viewport_rect().size
 	if vp.x < 1.0 or vp.y < 1.0:
 		vp = size
+	var safe := HudLayoutManagerScript.get_safe_insets(vp)
 	var half := WIDGET_SIZE * 0.5
 	var visual_half := half * widget_scale
-	var center_y := vp.y - bottom_margin - visual_half
+	var safe_bottom := maxf(bottom_margin, safe.w + 10.0)
+	var center_y := vp.y - safe_bottom - visual_half
+	var left_x := clampf(vp.x * left_screen_ratio, safe.x + visual_half + 6.0, vp.x * 0.48 - visual_half)
+	var right_x := clampf(vp.x * right_screen_ratio, vp.x * 0.52 + visual_half, vp.x - safe.z - visual_half - 6.0)
+	var custom_pos: Variant = HudLayoutManagerScript.get_pos_norm("fpv_stick_viz")
+	if custom_pos is Vector2:
+		var norm := custom_pos as Vector2
+		var pair_center := HudLayoutManagerScript.clamp_center_in_safe_area(
+			Vector2(norm.x * vp.x, norm.y * vp.y),
+			Vector2((right_x - left_x) + visual_half * 2.0, visual_half * 2.0),
+			vp, safe
+		)
+		var half_span := maxf(visual_half + 8.0, (right_x - left_x) * 0.5)
+		left_x = pair_center.x - half_span
+		right_x = pair_center.x + half_span
+		center_y = pair_center.y
 	if _left_widget != null:
-		_left_widget.position = Vector2(vp.x * left_screen_ratio - half,
-				center_y - half)
+		_left_widget.position = Vector2(left_x - half, center_y - half)
 	if _right_widget != null:
-		_right_widget.position = Vector2(vp.x * right_screen_ratio - half,
-				center_y - half)
+		_right_widget.position = Vector2(right_x - half, center_y - half)
 	if _left_cap != null:
-		_left_cap.position = Vector2(vp.x * left_screen_ratio - 105.0,
-				center_y + visual_half + 2.0)
+		_left_cap.position = Vector2(left_x - 105.0, center_y + visual_half + 2.0)
 		_left_cap.size = Vector2(210, 14)
 	if _right_cap != null:
-		_right_cap.position = Vector2(vp.x * right_screen_ratio - 105.0,
-				center_y + visual_half + 2.0)
+		_right_cap.position = Vector2(right_x - 105.0, center_y + visual_half + 2.0)
 		_right_cap.size = Vector2(210, 14)
 
 

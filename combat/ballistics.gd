@@ -123,6 +123,8 @@ static func kind_for_mass(mass_kg: float) -> String:
 static func ground_at(level: Node, map_name: String, x: float, z: float) -> float:
 	if level == null:
 		return -100.0
+	if map_name == "airport" and level.has_method("_surface_h"):
+		return float(level.call("_surface_h", x, z))
 	if map_name == "airport" or map_name == "lis_forest_freestyle" or map_name == "oilrig" or map_name == "ruins":
 		if level.has_method("_find_ground_y"):
 			return float(level.call("_find_ground_y", x, z))

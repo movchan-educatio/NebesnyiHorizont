@@ -776,6 +776,172 @@ static func build_terrain(level: Node3D, map_name: String, base_y: float) -> voi
 			get_reserved_structures(root).size(), ")")
 
 
+static func _yield_step(yield_cb: Callable, pct: float, stage: String) -> void:
+	if yield_cb.is_valid():
+		await yield_cb.call(pct, stage)
+
+
+static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
+		yield_cb: Callable = Callable()) -> void:
+	if map_name == "":
+		return
+	var en := MenuUI.is_english()
+	_current_map = map_name
+	_geo_cache_begin(map_name)
+	_ensure_height_grids(map_name)
+	_hero_tree_slots["oak"].clear()
+	_hero_tree_slots["pine"].clear()
+	_placed_tree_positions.clear()
+	_reserved_zones.clear()
+	_poi_positions.clear()
+	clear_structure_exclusions()
+	var root := Node3D.new()
+	root.name = "FrontlineTerrain"
+	level.add_child(root)
+	root.position = Vector3(0.0, base_y, 0.0)
+	reset_structure_registry(root)
+	_contact_shadow_queues[root.get_instance_id()] = []
+	if _is_tutorial_mode():
+		if map_name == "promzona_plavni":
+			for rz in [200.0, 140.0, 80.0, 20.0, -40.0, -100.0, -155.0]:
+				reserve_area(Vector2(-225.0, float(rz)), 34.0)
+		else:
+			for rz in [120.0, 80.0, 40.0, 0.0, -15.0, -38.0]:
+				reserve_area(Vector2(-48.0, float(rz)), 28.0)
+
+	var ground_mat := _ground_material(map_name)
+	var outer_size := _outer_size(map_name)
+	var outer_half := _outer_half(map_name)
+	var inner_size := _inner_size(map_name)
+	var inner_chunks := 4 if map_name == "promzona_plavni" else INNER_CHUNKS
+	var outer_cells := 32 if map_name == "promzona_plavni" \
+			else maxi(16, OUTER_CELLS / 2)
+
+	await _yield_step(yield_cb, 54.0,
+			"STREAMS TERRAIN CHUNKS…" if en else "ПОБУДОВА ЧАНКІВ РЕЛЬЄФУ…")
+	var outer_chunk := outer_size / float(OUTER_CHUNKS)
+	var outer_meshes: Array = []
+	for cz in range(OUTER_CHUNKS):
+		for cx in range(OUTER_CHUNKS):
+			if cx >= 3 and cx <= 4 and cz >= 3 and cz <= 4:
+				continue
+			var ox := -outer_size * 0.5 + float(cx) * outer_chunk
+			var oz := -outer_size * 0.5 + float(cz) * outer_chunk
+			outer_meshes.append(_build_chunk(root, map_name, ox, oz, outer_chunk,
+					outer_cells, ground_mat))
+		await _yield_step(yield_cb, 55.0 + float(cz) * 1.2,
+				"BUILDING TERRAIN…" if en else "ГЕНЕРАЦІЯ РЕЛЬЄФУ…")
+
+	var inner_chunk := inner_size / float(inner_chunks)
+	var inner_meshes: Array = []
+	for cz in range(inner_chunks):
+		for cx in range(inner_chunks):
+			var ox := -inner_size * 0.5 + float(cx) * inner_chunk
+			var oz := -inner_size * 0.5 + float(cz) * inner_chunk
+			inner_meshes.append(_build_chunk(root, map_name, ox, oz, inner_chunk,
+					INNER_CELLS, ground_mat))
+		await _yield_step(yield_cb, 65.0 + float(cz) * 1.2,
+				"TERRAIN COLLIDERS…" if en else "КОЛІЗІЇ РЕЛЬЄФУ…")
+
+	_merge_visual_chunks(root, outer_meshes, ground_mat)
+	_merge_visual_chunks(root, inner_meshes, ground_mat)
+	await _yield_step(yield_cb, 70.0,
+			"WATER, ROADS & TRENCHES…" if en else "ВОДА, ДОРОГИ Й ОКОПИ…")
+
+	_build_horizon_ring(root, map_name, ground_mat)
+	_build_mountain_backdrop(root, map_name)
+	_build_themed_horizon_props(root, map_name)
+	_build_water(root, map_name)
+	_build_roads(root, map_name)
+	_build_trenches(root, map_name)
+	_build_crater_marks(root, map_name)
+	await _yield_step(yield_cb, 75.0,
+			"PLACING BUILDINGS & LANDMARKS…" if en else "РОЗМІЩЕННЯ БУДІВЕЛЬ…")
+
+	_build_hall_sites(root, map_name)
+	if not OS.has_environment("QA_NO_OCCLUDERS"):
+		_build_hall_occluders(root, map_name)
+	_spawn_handcrafted_assets(root, map_name)
+	_build_unique_pois(root, map_name)
+	_build_mobile_hero_landmarks(root, map_name)
+	await _yield_step(yield_cb, 80.0,
+			"LANDMARKS & FORTIFICATIONS…" if en else "УКРІПЛЕННЯ Й ОРІЄНТИРИ…")
+
+	_build_landmarks(root, map_name)
+	_build_blender_landmarks(root, map_name)
+	_add_war_wear(root, map_name)
+	if (OS.get_name() == "iOS" or OS.has_feature("mobile") \
+			or OS.has_environment("MOBILE_UI")) \
+			and not OS.has_environment("QA_NO_MOBILE_BEACONS"):
+		_build_mobile_beacons(root, map_name)
+	if map_name == "industrial":
+		_build_industrial_river(root)
+	else:
+		_build_freight_train(root, map_name)
+	_build_crop_fields(root, map_name)
+	_dress_handcrafted_sites(root, map_name)
+	_add_wall_decals(root, map_name)
+	_add_map_mist(root, map_name)
+	await _yield_step(yield_cb, 85.0,
+			"SCATTERING PROPS & VEGETATION…" if en else "РОСЛИННІСТЬ І ДЕТАЛІ…")
+
+	if _is_mobile_platform() and not OS.has_environment("QA_NO_MOBILE_PATCHES"):
+		_add_mobile_ground_patches(root, map_name)
+	if _is_mobile_platform() \
+			and not OS.has_environment("QA_NO_MOBILE_PACK"):
+		var pack = load("res://scripts/util/mobile_prop_pack.gd")
+		if pack != null:
+			pack.build(root, map_name)
+	if not OS.has_environment("QA_NO_ENRICH"):
+		var enricher = load("res://scripts/util/map_enricher.gd")
+		if enricher != null:
+			enricher.build(root, map_name, QualityManager.get_active_level())
+	_build_debris(root, map_name)
+	if not OS.has_environment("QA_NO_PROPS"):
+		_build_props(root, map_name)
+	if not OS.has_environment("QA_NO_WORLD_DETAIL"):
+		var detail = load("res://scripts/util/world_detail.gd")
+		if detail != null:
+			detail.build(root, map_name, 0.0)
+	await _yield_step(yield_cb, 90.0,
+			"TREELINES & BATCHING…" if en else "ЛІСОСМУГИ Й БАТЧІНГ…")
+
+	_build_far_impostors(root, map_name)
+	_flush_library_trees(root)
+	_build_treelines(root, map_name)
+	_build_ground_detail(root, map_name)
+	_trim_small_shadow_casters(root)
+	if OS.has_environment("DRONE_QA_SCAN") or OS.has_environment("QA_STRICT") \
+			or OS.has_environment("DRONE_FLOAT_AUDIT"):
+		var qa_scanner = load("res://scripts/qa/qa_floating_scanner.gd")
+		if qa_scanner != null:
+			qa_scanner.scan(root, map_name,
+					OS.has_environment("QA_STRICT") or OS.has_environment("DRONE_FLOAT_AUDIT"))
+	if not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
+		var upgrader = load("res://scripts/util/material_upgrader.gd")
+		if upgrader != null:
+			upgrader.upgrade(root, map_name, QualityManager.get_active_level())
+		_fix_untextured_white(root)
+	_batch_static_props(root)
+	if not OS.has_environment("QA_NO_STATIC_MERGE"):
+		_batch_static_meshes(root)
+		_batch_multisurface_meshes(root)
+	_texture_flat_large_meshes(root)
+	if not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
+		var arch_upgrader = load("res://scripts/util/material_upgrader.gd")
+		if arch_upgrader != null:
+			arch_upgrader.apply_arch_weathering(root, map_name,
+					height_map_tex(map_name), outer_half, base_y, true)
+		_apply_prop_detail_weathering(root, map_name, base_y)
+	_add_smoke_plumes(root, map_name, base_y)
+	flush_contact_shadows(root)
+	_geo_cache_end()
+	await _yield_step(yield_cb, 94.0,
+			"FINALIZING TERRAIN…" if en else "ФІНАЛІЗАЦІЯ ЛАНДШАФТУ…")
+	print("[FrontlineTerrain] built async ", map_name, " (", outer_size, " m clipmap, reserved=",
+			get_reserved_structures(root).size(), ")")
+
+
 ## Props that can be placed after the drone has been positioned on the ground.
 static func build(level: Node3D, map_name: String, _base_y: float) -> void:
 	if map_name == "" or level == null:

@@ -1861,3 +1861,13 @@ static func spawn_map_military_objects(root: Node3D, map_name: String) -> void:
 			38: build_park_split_s_frames(root, pos3, yaw)
 
 	print("[MilitaryStructures] Spawned %d non-overlapping freestyle military structures on %s" % [picked.size(), map_name])
+
+
+static func clear_level_state() -> void:
+	spawned_positions.clear()
+
+
+static func clear_caches() -> void:
+	clear_level_state()
+	_mat_cache.clear()
+	_hazard_tex = null

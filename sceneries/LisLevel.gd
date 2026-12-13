@@ -50,6 +50,34 @@ func _ready() -> void:
 	super._ready()
 
 
+func _load_map_async() -> void:
+	var en := MenuUI.is_english()
+	await super._load_map_async()
+	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
+	if fallback_ground != null:
+		fallback_ground.visible = false
+	var root := get_node_or_null("MapRoot")
+	if root != null:
+		for c in root.get_children():
+			if c is Node3D and c.name == "LisFreestyleMap":
+				_map_instance = c
+				break
+	if _map_instance != null and _map_instance.has_method("_build"):
+		await _maybe_yield_load(68.0,
+				"FOREST SCATTER & COLLISIONS…" if en else "ЛІСОВИЙ МАСИВ ТА КОЛІЗІЇ…")
+		_map_instance.call("_build")
+	_neutralize_map_extras()
+	await _maybe_yield_load(80.0,
+			"OUTER FOREST PERIMETER…" if en else "РОЗШИРЕНИЙ ПЕРИМЕТР ЛІСУ…")
+	_build_lis_expanded_ring()
+	await _maybe_yield_load(90.0,
+			"RIVER MASK & HYDROPHYSICS…" if en else "РІЧКОВА МАСКА Й ГІДРОФІЗИКА…")
+	_water_mask = LisWaterMaskScript.new()
+	_water_mask.build(self, _map_instance)
+	await _maybe_yield_load(95.0,
+			"FINALIZING FOREST…" if en else "ФІНАЛІЗАЦІЯ ЛІСУ…")
+
+
 func _load_map() -> void:
 	super._load_map()
 	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D

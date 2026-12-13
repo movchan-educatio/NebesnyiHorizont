@@ -1,0 +1,295 @@
+class_name AsyncSceneLoader
+extends Node
+
+## Smooth asynchronous level & menu streaming coordinator for iOS 60 FPS and Anti-OOM.
+## - Pre-warms shared .gdshader files on main thread once to avoid Godot's
+##   threaded cyclic preload errors.
+## - Streams level .tscn and heavy per-map assets with use_sub_threads = false
+##   in bounded batches, reporting live progress (10% -> 48%) before swap.
+## - Integrates with MemoryManager so outgoing map caches are released cleanly
+##   and temporary preload references are dropped immediately once built.
+
+const LoadingScreenScript = preload("res://scripts/util/loading_screen.gd")
+const MemoryManagerScript = preload("res://scripts/util/memory_manager.gd")
+
+const SHARED_SHADERS: Array[String] = [
+	"res://Assets/water.gdshader",
+	"res://Assets/grass_wind.gdshader",
+	"res://Assets/tree_wind.gdshader",
+	"res://Assets/bark_pbr.gdshader",
+	"res://shaders/god_ray.gdshader",
+	"res://shaders/prop_detail.gdshader",
+	"res://shaders/arch_weathering.gdshader",
+	"res://shaders/cinematic_overlay.gdshader",
+	"res://shaders/terrain_pbr.gdshader",
+	"res://shaders/terrain_pbr_lite.gdshader",
+	"res://shaders/terrain_flat.gdshader",
+	"res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader",
+	"res://maps/lis_forest_freestyle/shaders/lis_river.gdshader",
+	"res://maps/oil_rig/shaders/ocean_water.gdshader",
+]
+
+static var _shaders_prewarmed := false
+static var _warm_shader_refs: Array = []
+static var _is_loading := false
+static var _last_load_metrics: Dictionary = {}
+
+
+static func is_loading() -> bool:
+	return _is_loading
+
+
+static func get_last_load_metrics() -> Dictionary:
+	return _last_load_metrics.duplicate(true)
+
+
+static func _prewarm_shared_shaders() -> void:
+	if _shaders_prewarmed:
+		return
+	_shaders_prewarmed = true
+	for spath in SHARED_SHADERS:
+		if ResourceLoader.exists(spath):
+			var sh := ResourceLoader.load(spath)
+			if sh != null:
+				_warm_shader_refs.append(sh)
+
+
+static func get_preload_manifest(map_id: String) -> PackedStringArray:
+	var candidates: Array[String] = []
+	match map_id.strip_edges().to_lower():
+		"airport":
+			candidates = [
+				"res://maps/airport_new/models/ApronAndRunway.glb",
+				"res://maps/airport_new/models/NewTerminal.glb",
+				"res://maps/airport_new/models/ControlTower.glb",
+				"res://maps/airport_new/models/DepartureOverpass.glb",
+				"res://maps/airport_new/models/OldTerminalRuins.glb",
+				"res://maps/airport_new/models/PHGantryCrane.glb",
+				"res://maps/airport_new/models/Hangar.glb",
+			]
+		"ruins":
+			candidates = [
+				"res://maps/ruins/FPV_Ruins_Map.glb",
+				"res://Assets/handcrafted/forge/industrial_07_unfinished_workshop_3f.glb",
+				"res://Assets/handcrafted/forge/industrial_17_workshop_truss_roof.glb",
+				"res://Assets/frontline/factory_hall.glb",
+			]
+		"oilrig":
+			candidates = [
+				"res://maps/oil_rig/assets/platform_core.glb",
+				"res://maps/oil_rig/assets/helipad.glb",
+				"res://maps/oil_rig/assets/derrick.glb",
+				"res://maps/oil_rig/assets/crane.glb",
+				"res://maps/oil_rig/assets/tanker.glb",
+			]
+		"lis_forest_freestyle":
+			candidates = [
+				"res://maps/lis_forest_freestyle/lis_freestyle_map.tscn",
+				"res://maps/lis_forest_freestyle/meshes/freestyle_protos.glb",
+				"res://maps/lis_forest_freestyle/meshes/structures.glb",
+				"res://maps/lis_forest_freestyle/meshes/terrain.glb",
+			]
+		"promzona_plavni":
+			candidates = [
+				"res://Assets/frontline/factory_hall.glb",
+				"res://Assets/frontline/industrial_hall.glb",
+				"res://Assets/frontline/hospital.glb",
+				"res://Assets/frontline/admin_building.glb",
+			]
+	var out := PackedStringArray()
+	for p in candidates:
+		if ResourceLoader.exists(p):
+			out.append(p)
+	return out
+
+
+static func _tx(ua: String, en: String) -> String:
+	return en if MenuUI.is_english() else ua
+
+
+static func load_level_async(tree: SceneTree, scene_path: String, map_id: String,
+		mode: int, mission_id: int, difficulty: String = "",
+		_is_retry: bool = false) -> void:
+	if tree == null or tree.root == null:
+		return
+	if _is_loading:
+		return
+	_is_loading = true
+	var t_start_ms := Time.get_ticks_msec()
+	var progress_frames := 0
+
+	var ml_root := tree.root
+	var audio_node := ml_root.get_node_or_null("Audio")
+	if audio_node != null and audio_node.has_method("prepare_for_map_load"):
+		audio_node.call("prepare_for_map_load")
+	var dc_node := ml_root.get_node_or_null("DroneCatalog")
+	if dc_node != null and dc_node.has_method("flush_prefetch"):
+		dc_node.call("flush_prefetch")
+
+	var overlay := ml_root.get_node_or_null("GlobalLoadingOverlay") as CanvasLayer
+	if overlay == null or not is_instance_valid(overlay):
+		var built := LoadingScreenScript.build(mode, mission_id, map_id, difficulty, true)
+		overlay = built.get("layer") as CanvasLayer
+		if overlay != null:
+			ml_root.add_child(overlay)
+	if overlay != null and is_instance_valid(overlay):
+		overlay.set_meta("managed_by_async_loader", true)
+
+	LoadingScreenScript.set_progress(tree, 5.0,
+			_tx("ОЧИЩЕННЯ ПАМ'ЯТІ ПЕРЕД СТАРТОМ…", "PURGING PREVIOUS MAP CACHES…"))
+	progress_frames += 1
+	await tree.process_frame
+
+	MemoryManagerScript.prepare_for_map_switch(map_id, false)
+	LoadingScreenScript.set_progress(tree, 9.0,
+			_tx("КОМПІЛЯЦІЯ БАЗОВИХ ШЕЙДЕРІВ…", "PREWARMING SHARED SHADERS…"))
+	progress_frames += 1
+	await tree.process_frame
+
+	_prewarm_shared_shaders()
+
+	var queue: Array[String] = []
+	for p in get_preload_manifest(map_id):
+		if not queue.has(p) and p != scene_path:
+			queue.append(p)
+	queue.append(scene_path)
+
+	var total_items := maxi(1, queue.size())
+	var held_refs: Array = []
+	var target_scene_packed: PackedScene = null
+	const CHUNK_SIZE := 3
+
+	var idx := 0
+	while idx < queue.size():
+		var batch: Array[String] = []
+		var end_idx := mini(queue.size(), idx + CHUNK_SIZE)
+		for bi in range(idx, end_idx):
+			var req_path := queue[bi]
+			var err := ResourceLoader.load_threaded_request(req_path, "", false)
+			if err == OK:
+				batch.append(req_path)
+			else:
+				var fallback := ResourceLoader.load(req_path)
+				if fallback != null:
+					held_refs.append(fallback)
+					if req_path == scene_path and fallback is PackedScene:
+						target_scene_packed = fallback as PackedScene
+
+		var pending := batch.duplicate()
+		var guard_frames := 0
+		while not pending.is_empty() and guard_frames < 1200:
+			var next_pending: Array[String] = []
+			var partial := 0.0
+			for p in pending:
+				var prog_arr: Array = []
+				var st := ResourceLoader.load_threaded_get_status(p, prog_arr)
+				if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+					next_pending.append(p)
+					partial += float(prog_arr[0]) if not prog_arr.is_empty() else 0.25
+				elif st == ResourceLoader.THREAD_LOAD_LOADED:
+					var res := ResourceLoader.load_threaded_get(p)
+					if res != null:
+						held_refs.append(res)
+						if p == scene_path and res is PackedScene:
+							target_scene_packed = res as PackedScene
+				else:
+					var sync_res := ResourceLoader.load(p)
+					if sync_res != null:
+						held_refs.append(sync_res)
+						if p == scene_path and sync_res is PackedScene:
+							target_scene_packed = sync_res as PackedScene
+			var done_count := float(idx + (batch.size() - next_pending.size())) + partial
+			var pct := 12.0 + clampf(done_count / float(total_items), 0.0, 1.0) * 36.0
+			LoadingScreenScript.set_progress(tree, pct,
+					_tx("АСИНХРОННИЙ СТРІМІНГ РЕСУРСІВ КАРТИ…", "STREAMING MAP ASSETS ASYNCHRONOUSLY…"))
+			progress_frames += 1
+			pending = next_pending
+			if not pending.is_empty():
+				await tree.process_frame
+			guard_frames += 1
+		idx = end_idx
+		await tree.process_frame
+
+	LoadingScreenScript.set_progress(tree, 50.0,
+			_tx("ІНІЦІАЛІЗАЦІЯ СЦЕНИ ТА ГЕОМЕТРІЇ…", "INSTANTIATING LEVEL SCENE…"))
+	progress_frames += 1
+	await tree.process_frame
+
+	var prev_scene := tree.current_scene
+	if target_scene_packed != null:
+		tree.change_scene_to_packed(target_scene_packed)
+	else:
+		tree.change_scene_to_file(scene_path)
+
+	# Wait for the new scene to become active.
+	var swap_wait := 0
+	while swap_wait < 60 and (tree.current_scene == null or tree.current_scene == prev_scene):
+		await tree.process_frame
+		swap_wait += 1
+
+	var new_scene := tree.current_scene
+	if new_scene != null and is_instance_valid(new_scene):
+		var ready_wait := 0
+		while ready_wait < 2400 and is_instance_valid(new_scene) \
+				and ("is_level_ready" in new_scene) and not bool(new_scene.get("is_level_ready")):
+			await tree.process_frame
+			ready_wait += 1
+			if ready_wait % 4 == 0:
+				progress_frames += 1
+
+	# Anti-OOM: drop strong preload refs once scene objects hold what they need.
+	held_refs.clear()
+	target_scene_packed = null
+
+	LoadingScreenScript.set_progress(tree, 100.0,
+			_tx("СИСТЕМИ ГОТОВІ · ЗАПУСК ПОЛЬОТУ", "SYSTEMS READY · LAUNCHING SORTIE"))
+	progress_frames += 1
+	await tree.process_frame
+	await tree.process_frame
+
+	if audio_node != null and is_instance_valid(audio_node) and audio_node.has_method("finish_map_load"):
+		audio_node.call("finish_map_load", 0.35)
+	LoadingScreenScript.fade_out_and_free(tree, 0.20)
+
+	_last_load_metrics = {
+		"map_id": map_id,
+		"duration_ms": Time.get_ticks_msec() - t_start_ms,
+		"progress_frames": progress_frames,
+		"level_ready": new_scene != null and is_instance_valid(new_scene) \
+				and (bool(new_scene.get("is_level_ready")) if "is_level_ready" in new_scene else true),
+	}
+	_is_loading = false
+
+
+static func load_menu_async(tree: SceneTree, menu_scene_path: String) -> void:
+	if tree == null or tree.root == null:
+		return
+	if _is_loading:
+		return
+	_is_loading = true
+	tree.paused = false
+	var audio_node := tree.root.get_node_or_null("Audio")
+	if audio_node != null and audio_node.has_method("stop_radio"):
+		audio_node.call("stop_radio")
+	MemoryManagerScript.prepare_for_map_switch("menu", true)
+	await tree.process_frame
+	ResourceLoader.load_threaded_request(menu_scene_path, "", false)
+	var packed: PackedScene = null
+	var guard := 0
+	while guard < 600:
+		var st := ResourceLoader.load_threaded_get_status(menu_scene_path)
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
+			var res := ResourceLoader.load_threaded_get(menu_scene_path)
+			if res is PackedScene:
+				packed = res as PackedScene
+			break
+		elif st != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			break
+		await tree.process_frame
+		guard += 1
+	if packed != null:
+		tree.change_scene_to_packed(packed)
+	else:
+		tree.change_scene_to_file(menu_scene_path)
+	await tree.process_frame
+	_is_loading = false

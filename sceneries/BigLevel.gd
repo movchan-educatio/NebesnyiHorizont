@@ -30,6 +30,8 @@ const MaterialUpgraderScript = preload("res://scripts/util/material_upgrader.gd"
 const FlightSchool = preload("res://scripts/util/flight_school.gd")
 const CombatTrainingScript = preload("res://scripts/util/combat_training.gd")
 const HudLayoutManagerScript = preload("res://scripts/util/hud_layout_manager.gd")
+const MemoryManagerScript = preload("res://scripts/util/memory_manager.gd")
+const AsyncSceneLoaderScript = preload("res://scripts/util/async_scene_loader.gd")
 const LocScript = preload("res://scripts/util/localization_manager.gd")
 const FpvIconsScript = preload("res://scripts/util/fpv_icons.gd")
 const DronePropellerSystemScript = preload("res://scripts/util/DronePropellerSystem.gd")
@@ -61,6 +63,12 @@ const MIN_ENEMY_SPAWN_DIST_AIR := 130.0
 ## needs its own override; keep one material per resolution to avoid rebuilding
 ## it on every quality change.
 static var _forest_sky_materials := {}
+
+
+static func clear_shared_sky_cache() -> void:
+	_forest_sky_materials.clear()
+	_weather_dust_tex_cache = null
+	_weather_rain_tex_cache = null
 
 ## Air-target engagement envelope for campaign missions 3 and 4.
 ## Both sorties are kinetic-intercept missions flown with a stock strike quad,
@@ -305,6 +313,10 @@ var _kamikaze_wave_count := 0
 var _airframe_fail_timer: Timer = null
 var _kamikaze_respawn_timer: Timer = null
 var _training_auto_restart_timer: Timer = null
+signal level_load_completed
+
+var is_level_ready: bool = false
+var _load_slice_start_us: int = 0
 var _water_crash_timer: float = 0.0
 var _victory_timer: Timer = null
 var _weapon_reticle: Control = null
@@ -485,17 +497,47 @@ func _route_last_sfx_bus(bus_name: StringName) -> void:
 		last.set("bus", bus_name)
 
 
+func _get_current_map_id() -> String:
+	if not frontline_map.is_empty():
+		return frontline_map
+	var sp := scene_file_path.to_lower()
+	if sp.contains("airport"):
+		return "airport"
+	if sp.contains("ruins"):
+		return "ruins"
+	if sp.contains("oilrig"):
+		return "oilrig"
+	if sp.contains("lis"):
+		return "lis_forest_freestyle"
+	if sp.contains("promzona"):
+		return "promzona_plavni"
+	return "promzona_plavni"
+
+
 func _exit_tree() -> void:
 	if _kill_cam != null and is_instance_valid(_kill_cam):
 		_kill_cam.cancel()
-	# The weather refresh is a signal from an autoload, so it outlives this
-	# level: drop it explicitly or a reload would keep calling the freed node.
-	if is_instance_valid(GameSettings) \
-			and GameSettings.hud_config_updated.is_connected(_on_weather_hud_config_updated):
-		GameSettings.hud_config_updated.disconnect(_on_weather_hud_config_updated)
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_on_viewport_size_changed):
+		vp.size_changed.disconnect(_on_viewport_size_changed)
+	var joy_cb := Callable(self, "_on_joy_connection_changed")
+	if Input.joy_connection_changed.is_connected(joy_cb):
+		Input.joy_connection_changed.disconnect(joy_cb)
+	if _touch_controls != null and is_instance_valid(_touch_controls):
+		var mode_cb := Callable(self, "_on_touch_mode_changed")
+		if _touch_controls.is_connected("mode_changed", mode_cb):
+			_touch_controls.disconnect("mode_changed", mode_cb)
+	if is_instance_valid(GameSettings):
+		if GameSettings.hud_config_updated.is_connected(_on_weather_hud_config_updated):
+			GameSettings.hud_config_updated.disconnect(_on_weather_hud_config_updated)
+		if GameSettings.hud_config_updated.is_connected(_apply_stick_overlay):
+			GameSettings.hud_config_updated.disconnect(_apply_stick_overlay)
+		if GameSettings.hud_config_updated.is_connected(_on_hud_config_rig_updated):
+			GameSettings.hud_config_updated.disconnect(_on_hud_config_rig_updated)
 	if is_instance_valid(Global) \
 			and Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.disconnect(apply_hud_customization)
+	MemoryManagerScript.on_level_exit(_get_current_map_id())
 	_ghost_record_samples.clear()
 	super._exit_tree()
 
@@ -568,9 +610,10 @@ func _ready() -> void:
 
 	_map_root = get_node_or_null("MapRoot") as Node3D
 	_triggers = get_node_or_null("Triggers") as Node3D
-	LoadingScreen.set_progress(get_tree(), 50.0,
+	MemoryManagerScript.set_active_map_id(_get_current_map_id())
+	LoadingScreen.set_progress(get_tree(), 52.0,
 			"ЗАВАНТАЖЕННЯ РЕЛЬЄФУ…" if not MenuUI.is_english() else "LOADING TERRAIN…")
-	_load_map()
+	await _load_map_async()
 	# Let the freshly instantiated map register its collision before probing it.
 	await get_tree().physics_frame
 	if _is_authored_glb_map():
@@ -754,6 +797,8 @@ func _ready() -> void:
 
 	print("[BigLevel] ready complete mode=", Global.play_mode,
 			" flytest=", OS.has_environment("DRONE_FLYTEST"))
+	is_level_ready = true
+	level_load_completed.emit()
 	if OS.has_environment("DRONE_HIDE_NODE"):
 		var hide_path := OS.get_environment("DRONE_HIDE_NODE")
 		var hide_node := get_node_or_null(hide_path)
@@ -1889,6 +1934,82 @@ func _map_path() -> String:
 			return "res://Assets/maps/map_training.glb"
 		_:
 			return "res://Assets/maps/map_combat.glb"
+
+
+func _should_yield_loading() -> bool:
+	if not is_inside_tree():
+		return false
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	return tree.root.get_node_or_null("GlobalLoadingOverlay") != null \
+			or OS.has_environment("DRONE_ASYNC_LOAD")
+
+
+func _update_load_progress(pct: float, stage: String = "") -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	if tree.root.get_node_or_null("GlobalLoadingOverlay") != null:
+		LoadingScreen.set_progress(tree, pct, stage)
+
+
+func _maybe_yield_load(pct: float = -1.0, stage: String = "", budget_ms: float = 12.0) -> void:
+	if pct >= 0.0:
+		_update_load_progress(pct, stage)
+	if not _should_yield_loading():
+		return
+	var now_us := Time.get_ticks_usec()
+	if _load_slice_start_us == 0:
+		_load_slice_start_us = now_us
+		return
+	if float(now_us - _load_slice_start_us) >= budget_ms * 1000.0:
+		await get_tree().process_frame
+		_load_slice_start_us = Time.get_ticks_usec()
+
+
+func _load_map_async() -> void:
+	if _map_root == null:
+		return
+	if frontline_map == "promzona_plavni":
+		MAP_FLIGHT_BOUND = 1090.0
+		MAP_GROUND_SAFE = 960.0
+		MAP_AIR_SAFE = 1040.0
+	var path := _map_path()
+	if path == "":
+		var builder = load("res://scripts/util/frontline_terrain.gd")
+		if builder == null:
+			push_error("[BigLevel] frontline_terrain.gd missing")
+		elif _should_yield_loading():
+			await builder.build_terrain_async(self, frontline_map, 0.0, Callable(self, "_maybe_yield_load"))
+		else:
+			builder.build_terrain(self, frontline_map, 0.0)
+		_prepare_bedrock_floor()
+		return
+	if not ResourceLoader.exists(path):
+		print("[BigLevel] map not found: ", path)
+		return
+	await _maybe_yield_load(55.0,
+			"ІНСТАНЦІЮВАННЯ СЦЕНИ КАРТИ…" if not MenuUI.is_english() else "INSTANTIATING MAP SCENE…")
+	var packed := ResourceLoader.load(path) as PackedScene
+	if packed == null:
+		print("[BigLevel] map is not a scene: ", path)
+		return
+	var instance := packed.instantiate()
+	_map_root.add_child(instance)
+	await _maybe_yield_load(62.0)
+	_apply_map_materials(instance)
+	if not skip_material_upgrade and not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
+		var upgrader = load("res://scripts/util/material_upgrader.gd")
+		if upgrader != null:
+			upgrader.upgrade(instance, "legacy", QualityManagerScript.get_active_level())
+			upgrader.apply_arch_weathering(instance, "legacy", null, 400.0, 0.0, false)
+	if not OS.has_environment("QA_NO_LEGACY_DETAIL"):
+		call_deferred("_scatter_legacy_map", instance)
+	_prepare_bedrock_floor()
+	print("[BigLevel] loaded async ", path, " (mode ", Global.play_mode, ")")
 
 
 func _load_map() -> void:
@@ -3695,8 +3816,12 @@ func _on_next_mission_pressed() -> void:
 	Global.chain_briefing_pending = true
 	if _results != null:
 		_results.visible = false
-	_show_loading_card(Global.combat_mission)
-	get_tree().reload_current_scene()
+	if not scene_file_path.is_empty():
+		AsyncSceneLoaderScript.load_level_async(get_tree(), scene_file_path, _get_current_map_id(),
+				Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), true)
+	else:
+		_show_loading_card(Global.combat_mission)
+		get_tree().reload_current_scene()
 
 
 func _on_retry_pressed() -> void:
@@ -3706,8 +3831,12 @@ func _on_retry_pressed() -> void:
 	get_tree().paused = false
 	if _results != null:
 		_results.visible = false
-	_show_loading_card(Global.combat_mission)
-	get_tree().reload_current_scene()
+	if not scene_file_path.is_empty():
+		AsyncSceneLoaderScript.load_level_async(get_tree(), scene_file_path, _get_current_map_id(),
+				Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), true)
+	else:
+		_show_loading_card(Global.combat_mission)
+		get_tree().reload_current_scene()
 
 
 func _show_loading_card(mission_id: int) -> void:
@@ -8325,23 +8454,26 @@ func _register_kill_streak() -> void:
 
 # ------------------------------------------------------------------ HUD
 func _get_hud_safe_insets() -> Dictionary:
-	var insets := {"left": 0.0, "right": 0.0, "top": 0.0, "bottom": 0.0}
+	var vp_size := _hud_viewport_size()
+	var unified := HudLayoutManagerScript.get_safe_insets(vp_size)
+	var insets := {
+		"left": unified.x,
+		"top": unified.y,
+		"right": unified.z,
+		"bottom": unified.w,
+	}
 	if DisplayServer.get_name() == "headless":
 		return insets
 	var safe: Rect2i = DisplayServer.get_display_safe_area()
 	var win: Vector2i = DisplayServer.window_get_size()
-	var vp := get_viewport()
-	if win.x <= 0 or win.y <= 0 or vp == null:
-		return insets
-	var vp_size := vp.get_visible_rect().size
-	if vp_size.x <= 0.0 or vp_size.y <= 0.0 or safe.size.x <= 0 or safe.size.y <= 0:
+	if win.x <= 0 or win.y <= 0 or vp_size.x <= 0.0 or vp_size.y <= 0.0 or safe.size.x <= 0 or safe.size.y <= 0:
 		return insets
 	var sx := vp_size.x / float(win.x)
 	var sy := vp_size.y / float(win.y)
-	insets["left"] = clampf(float(safe.position.x) * sx, 0.0, 96.0)
-	insets["top"] = clampf(float(safe.position.y) * sy, 0.0, 96.0)
-	insets["right"] = clampf(float(win.x - safe.end.x) * sx, 0.0, 96.0)
-	insets["bottom"] = clampf(float(win.y - safe.end.y) * sy, 0.0, 96.0)
+	insets["left"] = maxf(unified.x, clampf(float(safe.position.x) * sx, 0.0, 96.0))
+	insets["top"] = maxf(unified.y, clampf(float(safe.position.y) * sy, 0.0, 96.0))
+	insets["right"] = maxf(unified.z, clampf(float(win.x - safe.end.x) * sx, 0.0, 96.0))
+	insets["bottom"] = maxf(unified.w, clampf(float(win.y - safe.end.y) * sy, 0.0, 96.0))
 	return insets
 
 
@@ -8801,12 +8933,12 @@ func _on_viewport_size_changed() -> void:
 
 func _hud_safe_rect(vp: Vector2) -> Vector4:
 	var safe := _get_hud_safe_insets()
-	var notch := MenuUI.mobile_notch_insets(vp)
+	var unified := HudLayoutManagerScript.get_safe_insets(vp)
 	return Vector4(
-		maxf(float(safe.get("left", 0.0)), notch.x),
-		maxf(float(safe.get("top", 0.0)), notch.y),
-		maxf(float(safe.get("right", 0.0)), notch.z),
-		maxf(float(safe.get("bottom", 0.0)), notch.w)
+		maxf(float(safe.get("left", 0.0)), unified.x),
+		maxf(float(safe.get("top", 0.0)), unified.y),
+		maxf(float(safe.get("right", 0.0)), unified.z),
+		maxf(float(safe.get("bottom", 0.0)), unified.w)
 	)
 
 
@@ -8825,52 +8957,25 @@ func apply_hud_customization() -> void:
 	var vp := _hud_viewport_size()
 	var safe := _hud_safe_rect(vp)
 
-	var left_row := _hud.get_node_or_null("TelemetryLeftRow") as Control
-	if left_row != null:
-		HudLayoutManagerScript.apply_to_control(
-			left_row, "fpv_telem_left",
-			Rect2(22.0 + safe.x, 22.0 + safe.y, 260.0, 56.0),
-			vp, safe, Vector2(0.0, 0.0)
-		)
-
-	var badge_row := _hud.get_node_or_null("MissionBadgeRow") as Control
-	if badge_row != null:
-		HudLayoutManagerScript.apply_to_control(
-			badge_row, "fpv_mission",
-			Rect2(22.0 + safe.x, 86.0 + safe.y, 316.0, 92.0),
-			vp, safe, Vector2(0.0, 0.0)
-		)
-
-	var right_row := _hud.get_node_or_null("TelemetryRightRow") as Control
-	if right_row != null:
-		HudLayoutManagerScript.apply_to_control(
-			right_row, "fpv_telem_right",
-			Rect2(vp.x - 290.0 - safe.z, 22.0 + safe.y, 268.0, 56.0),
-			vp, safe, Vector2(1.0, 0.0)
-		)
-
-	if _top_banner_stack != null and is_instance_valid(_top_banner_stack):
-		var banner_w := clampf(vp.x - safe.x - safe.z - 690.0, 220.0, 560.0)
-		HudLayoutManagerScript.apply_to_control(
-			_top_banner_stack, "fpv_top_banner",
-			Rect2((vp.x - banner_w) * 0.5, 10.0 + safe.y, banner_w, 94.0),
-			vp, safe, Vector2(0.5, 0.0)
-		)
-
-	if _wind_row != null and is_instance_valid(_wind_row):
-		HudLayoutManagerScript.apply_to_control(
-			_wind_row, "fpv_wind",
-			Rect2(22.0 + safe.x, vp.y - 46.0 - safe.w, 260.0, 28.0),
-			vp, safe, Vector2(0.0, 1.0)
-		)
-
-	if _radio_subtitle_panel != null and is_instance_valid(_radio_subtitle_panel):
-		var radio_w := clampf(vp.x - safe.x - safe.z - 80.0, 360.0, 560.0)
-		HudLayoutManagerScript.apply_to_control(
-			_radio_subtitle_panel, "fpv_radio",
-			Rect2((vp.x - radio_w) * 0.5, safe.y + 114.0, radio_w, 44.0),
-			vp, safe, Vector2(0.5, 0.0)
-		)
+	var items: Array = [
+		["fpv_telem_left", _hud.get_node_or_null("TelemetryLeftRow") as Control],
+		["fpv_mission", _hud.get_node_or_null("MissionBadgeRow") as Control],
+		["fpv_telem_right", _hud.get_node_or_null("TelemetryRightRow") as Control],
+		["fpv_top_banner", _top_banner_stack],
+		["fpv_wind", _wind_row],
+		["fpv_radio", _radio_subtitle_panel],
+	]
+	for entry in items:
+		var cid: String = str(entry[0])
+		var ctrl := entry[1] as Control
+		if ctrl != null and is_instance_valid(ctrl):
+			var spec := HudLayoutManagerScript.get_default_osd_spec(cid, vp, safe)
+			HudLayoutManagerScript.apply_to_control(
+				ctrl, cid,
+				spec.get("rect", Rect2(20, 20, 220, 48)) as Rect2,
+				vp, safe,
+				spec.get("pivot", Vector2.ZERO) as Vector2
+			)
 
 	var combat_hud := get_node_or_null("CombatHUD")
 	if combat_hud != null and combat_hud.has_method("apply_hud_customization"):
@@ -8955,6 +9060,16 @@ func get_customizable_hud_elements() -> Array[Dictionary]:
 		var tr := combat_hud.get_node_or_null("Root/TopRight") as Control
 		if tr != null and tr.visible:
 			mapping.append(["fpv_combat_stats", tr])
+	var drone_node := get_node_or_null("Drone")
+	if drone_node != null:
+		var dhud := drone_node.get("hud") as Control
+		if dhud != null and is_instance_valid(dhud) and dhud.visible:
+			var mc := dhud.get_node_or_null("MarginContainer") as Control
+			if mc != null and mc.visible and mc.modulate.a > 0.02:
+				mapping.append(["fpv_flight_mode", mc])
+			var rpm := dhud.get_node_or_null("HUDRPM") as Control
+			if rpm != null and rpm.visible and rpm.modulate.a > 0.02:
+				mapping.append(["fpv_rpm", rpm])
 	var vp := _hud_viewport_size()
 	for item in mapping:
 		var cid: String = item[0]
@@ -9165,6 +9280,15 @@ func _update_telemetry(delta: float) -> void:
 	_telem_right.text = "%d FPS  [%s]\n%.2f V  |  %.1f V%s\n%d mAh  |  %.1f A%s\n%.0f km/h   %.0f m" % [
 			fps_val, q_short, cell_v, _battery, batt_tag, int(_mah), current, lq_line,
 			speed_kmh, altitude]
+	if OS.has_environment("SHOW_FPS_OVERLAY") or OS.has_environment("QA_FPS_HUD"):
+		var frame_ms := maxf(0.1, delta * 1000.0)
+		var fps_live := maxf(1.0, float(Engine.get_frames_per_second()))
+		var st_ms := clampf(1000.0 / fps_live, 1.0, 250.0)
+		var dc_cnt := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		var mem_mb := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
+		_telem_right.text = "%d FPS (%.1f ms) · %d DC · %.0f MB [%s]\n%.2f V  |  %.1f V%s\n%d mAh  |  %.1f A%s\n%.0f km/h   %.0f m" % [
+			int(round(fps_live)), minf(frame_ms, st_ms), dc_cnt, mem_mb, q_short,
+			cell_v, _battery, batt_tag, int(_mah), current, lq_line, speed_kmh, altitude]
 
 
 func _update_wind_indicator() -> void:
@@ -9886,6 +10010,8 @@ func _dismiss_global_loading_overlay() -> void:
 		await _prewarm_scene_rendering()
 		if not is_inside_tree() or not is_instance_valid(self):
 			return
+	if is_instance_valid(overlay) and bool(overlay.get_meta("managed_by_async_loader", false)):
+		return
 	LoadingScreen.set_progress(tree, 100.0,
 			"ГОТОВО ДО ВИЛЬОТУ" if not MenuUI.is_english() else "READY FOR TAKEOFF")
 	await tree.process_frame

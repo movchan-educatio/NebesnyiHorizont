@@ -2750,11 +2750,23 @@ func _build_top_telemetry_bar() -> Control:
 	_lang_btn.pressed.connect(_on_toggle_language)
 	hbox.add_child(_lang_btn)
 
+	var hud_btn := MenuUI.feel_button(_ui_text("🎛 HUD", "🎛 HUD"), 34, false)
+	hud_btn.name = "MainMenuHudEditorButton"
+	hud_btn.custom_minimum_size.x = 92
+	hud_btn.pressed.connect(_open_hud_editor)
+	hbox.add_child(hud_btn)
+
 	var settings_btn := MenuUI.feel_button(_ui_text("⚙ Налаштування", "⚙ Settings"), 34, false)
 	settings_btn.custom_minimum_size.x = 126
 	settings_btn.pressed.connect(_open_settings_overlay)
 	hbox.add_child(settings_btn)
 	return bar
+
+
+func _open_hud_editor() -> void:
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc != null and tc.has_method("open_layout_editor"):
+		tc.call("open_layout_editor", true)
 
 
 func _on_toggle_language() -> void:
@@ -2922,34 +2934,23 @@ func _begin_loading(path: String) -> void:
 		return
 	_loading_target = path
 	_loading_elapsed = 0.0
-	_loading_done = false
+	_loading_done = true
+	var map_id := str(Global.menu_settings.get("selected_map", "oilrig"))
+	var async_loader := load("res://scripts/util/async_scene_loader.gd")
+	if async_loader != null:
+		async_loader.call("load_level_async", get_tree(), path, map_id,
+				_selected_mode, _selected_mission, Global.get_difficulty_name(), false)
+		return
 	Audio.prepare_for_map_load()
 	var overlay: Dictionary = LoadingScreen.build(_selected_mode, _selected_mission,
-			str(Global.menu_settings.get("selected_map", "oilrig")),
-			Global.get_difficulty_name(), true)
+			map_id, Global.get_difficulty_name(), true)
 	_loading_layer = overlay["layer"] as CanvasLayer
 	_loading_bar = overlay["bar"] as ProgressBar
-	# Reparent to the tree root: the overlay must survive the scene swap, not
-	# die with the menu (that was the "old map flashes for a second" bug).
-	# Add it synchronously so LoadingScreen.set_progress() can find it at once.
 	get_tree().root.add_child(_loading_layer)
-	LoadingScreen.set_progress(get_tree(), 10.0)
-	await get_tree().process_frame
-
-	# Threaded loading of this project's scenes is not reliable: BigLevel has
-	# cyclic scene dependencies that GDScript cannot resolve on a loader thread
-	# (the level fails with "Could not preload res://Assets/water.gdshader").
-	# Keep the persistent overlay on the tree root, switch synchronously, and
-	# let the new level dismiss it after its terrain is ready — that removes
-	# the old-map flash without breaking resource loads.
-	if not is_instance_valid(_loading_bar):
-		return
-	_loading_bar.value = 35.0
 	LoadingScreen.set_progress(get_tree(), 35.0)
 	await get_tree().process_frame
 	if not is_inside_tree():
 		return
-	_loading_done = true
 	get_tree().change_scene_to_file(path)
 
 
@@ -2958,6 +2959,8 @@ func _process_loading(_delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	if is_instance_valid(Progress) and Progress.coins_changed.is_connected(_on_coins_changed):
+		Progress.coins_changed.disconnect(_on_coins_changed)
 	if _model_holder != null and is_instance_valid(_model_holder):
 		for c in _model_holder.get_children():
 			if is_instance_valid(c):

@@ -50,6 +50,8 @@ static var _cached_hm_med := 0.0
 static var _cached_hm_bounds := Vector4(-1000.0, 1000.0, -1000.0, 1000.0)
 static var _cached_apron_polys: Array = []
 static var _cached_taxi_polys: Array = []
+static var _cached_apron_bounds: Array[Rect2] = []
+static var _cached_taxi_bounds: Array[Rect2] = []
 
 var _mats: Dictionary = {}
 var _hm_grid: Array = []
@@ -60,6 +62,8 @@ var _hm_y0 := -1000.0
 var _hm_y1 := 1000.0
 var _apron_polys: Array = []
 var _taxi_polys: Array = []
+var _apron_bounds: Array[Rect2] = []
+var _taxi_bounds: Array[Rect2] = []
 var _airport_world_built := false
 var _airport_rng := RandomNumberGenerator.new()
 var _grass_hide_attempts := 0
@@ -69,6 +73,10 @@ static func clear_static_caches() -> void:
 	_cached_hm_grid.clear()
 	_cached_apron_polys.clear()
 	_cached_taxi_polys.clear()
+	_cached_apron_bounds.clear()
+	_cached_taxi_bounds.clear()
+	_cached_hm_med = 0.0
+	_cached_hm_bounds = Vector4(-1000.0, 1000.0, -1000.0, 1000.0)
 
 
 func _map_path() -> String:
@@ -97,6 +105,42 @@ func _ready() -> void:
 		radio.set("hover_assist", false)
 		radio.set("test_throttle", -1.0)
 	_hide_legacy_grass()
+
+
+func _load_map_async() -> void:
+	var en := MenuUI.is_english()
+	_prepare_bedrock_floor()
+	await _maybe_yield_load(55.0,
+			"HEIGHTFIELD & DEM…" if en else "ПОБУДОВА РЕЛЬЄФУ АЕРОПОРТУ…")
+	_build_heightfield()
+	await _maybe_yield_load(60.0,
+			"AIRPORT PBR MATERIALS…" if en else "МАТЕРІАЛИ АЕРОПОРТУ…")
+	_build_airport_materials()
+	await _maybe_yield_load(64.0,
+			"TERMINAL & RUNWAY…" if en else "ТЕРМІНАЛ ТА ЗЛІТНА СМУГА…")
+	if _airport_world_built:
+		return
+	_airport_world_built = true
+	_airport_rng.seed = 480736
+	_build_airport_world_core()
+	await _maybe_yield_load(74.0,
+			"HANGARS & INFRASTRUCTURE…" if en else "АНГАРИ ТА ІНФРАСТРУКТУРА…")
+	_build_airport_world_structures()
+	await _maybe_yield_load(80.0,
+			"RUNWAY MARKINGS…" if en else "РОЗМІТКА ЗПС ТА ПЕРОНУ…")
+	_build_runway_markings()
+	await _maybe_yield_load(84.0,
+			"AIRPORT PROPS…" if en else "ОБ'ЄКТИ АЕРОПОРТУ…")
+	_build_airport_props_multimesh()
+	await _maybe_yield_load(89.0,
+			"VEGETATION & TREES…" if en else "РОСЛИННІСТЬ ТА ДЕРЕВА…")
+	_build_airport_trees()
+	await _maybe_yield_load(93.0,
+			"STEPPE GRASS…" if en else "СТЕПОВА ТРАВА…")
+	_build_airport_steppe_grass()
+	_apply_airport_grade()
+	await _maybe_yield_load(96.0,
+			"FINALIZING AIRPORT…" if en else "ФІНАЛІЗАЦІЯ АЕРОПОРТУ…")
 
 
 func _load_map() -> void:
@@ -226,6 +270,8 @@ func _build_heightfield() -> void:
 		_hm_y1 = _cached_hm_bounds.w
 		_apron_polys = _cached_apron_polys
 		_taxi_polys = _cached_taxi_polys
+		_apron_bounds = _cached_apron_bounds
+		_taxi_bounds = _cached_taxi_bounds
 		return
 
 	var f := FileAccess.open(MAP_DATA + "dem_wide.json", FileAccess.READ)
@@ -299,20 +345,25 @@ func _build_heightfield() -> void:
 				for p2 in poly:
 					mnx = minf(mnx, p2.x); mxx = maxf(mxx, p2.x)
 					mny = minf(mny, p2.y); mxy = maxf(mxy, p2.y)
-				var area := (mxx - mnx) * (mxy - mny)
+				var rect := Rect2(mnx, mny, mxx - mnx, mxy - mny)
+				var area := rect.size.x * rect.size.y
 				var nm := String(tags.get("name", ""))
 				if aeroway == "apron":
 					if nm == "Apron K" or nm == "Apron L" or (area > 800.0 and absf(mnx) <= 1080.0 and absf(mny) <= 1080.0):
 						_apron_polys.append(poly)
+						_apron_bounds.append(rect)
 				else:
 					if area > 900.0 and absf(mnx) <= 1080.0 and absf(mny) <= 1080.0:
 						_taxi_polys.append(poly)
+						_taxi_bounds.append(rect)
 
 	_cached_hm_grid = _hm_grid
 	_cached_hm_med = _hm_med
 	_cached_hm_bounds = Vector4(_hm_x0, _hm_x1, _hm_y0, _hm_y1)
 	_cached_apron_polys = _apron_polys
 	_cached_taxi_polys = _taxi_polys
+	_cached_apron_bounds = _apron_bounds
+	_cached_taxi_bounds = _taxi_bounds
 
 
 func _terrain_h(x: float, z_godot: float) -> float:
@@ -361,12 +412,20 @@ func _in_poly_xy(px: float, py: float, poly: PackedVector2Array) -> bool:
 func _surface_h(x: float, z_godot: float) -> float:
 	var t := _terrain_h(x, z_godot)
 	var ny := -z_godot
-	for poly_v in _apron_polys:
-		if _in_poly_xy(x, ny, poly_v):
+	for idx in range(_apron_polys.size()):
+		if idx < _apron_bounds.size():
+			var b := _apron_bounds[idx]
+			if x < b.position.x or x > b.end.x or ny < b.position.y or ny > b.end.y:
+				continue
+		if _in_poly_xy(x, ny, _apron_polys[idx]):
 			t = maxf(t, 0.35)
 			break
-	for poly_v in _taxi_polys:
-		if _in_poly_xy(x, ny, poly_v):
+	for idx in range(_taxi_polys.size()):
+		if idx < _taxi_bounds.size():
+			var b := _taxi_bounds[idx]
+			if x < b.position.x or x > b.end.x or ny < b.position.y or ny > b.end.y:
+				continue
+		if _in_poly_xy(x, ny, _taxi_polys[idx]):
 			t = maxf(t, 0.30)
 			break
 	if absf(z_godot + 675.0) < 32.0 and absf(x) < 1078.0:
@@ -382,19 +441,37 @@ func _find_ground_y(x: float, z: float) -> float:
 
 func _is_on_paved_surface(x: float, z_godot: float, margin: float = 0.0) -> bool:
 	var ny := -z_godot
-	for poly_v in _apron_polys:
-		if _in_poly_xy(x, ny, poly_v):
+	for idx in range(_apron_polys.size()):
+		if idx < _apron_bounds.size():
+			var b := _apron_bounds[idx]
+			if x < b.position.x or x > b.end.x or ny < b.position.y or ny > b.end.y:
+				continue
+		if _in_poly_xy(x, ny, _apron_polys[idx]):
 			return true
-	for poly_v in _taxi_polys:
-		if _in_poly_xy(x, ny, poly_v):
+	for idx in range(_taxi_polys.size()):
+		if idx < _taxi_bounds.size():
+			var b := _taxi_bounds[idx]
+			if x < b.position.x or x > b.end.x or ny < b.position.y or ny > b.end.y:
+				continue
+		if _in_poly_xy(x, ny, _taxi_polys[idx]):
 			return true
 	if margin > 0.1:
 		for off in [Vector2(margin, 0), Vector2(-margin, 0), Vector2(0, margin), Vector2(0, -margin)]:
-			for poly_v in _apron_polys:
-				if _in_poly_xy(x + off.x, ny + off.y, poly_v):
+			var px: float = x + off.x
+			var py: float = ny + off.y
+			for idx in range(_apron_polys.size()):
+				if idx < _apron_bounds.size():
+					var b := _apron_bounds[idx]
+					if px < b.position.x or px > b.end.x or py < b.position.y or py > b.end.y:
+						continue
+				if _in_poly_xy(px, py, _apron_polys[idx]):
 					return true
-			for poly_v in _taxi_polys:
-				if _in_poly_xy(x + off.x, ny + off.y, poly_v):
+			for idx in range(_taxi_polys.size()):
+				if idx < _taxi_bounds.size():
+					var b := _taxi_bounds[idx]
+					if px < b.position.x or px > b.end.x or py < b.position.y or py > b.end.y:
+						continue
+				if _in_poly_xy(px, py, _taxi_polys[idx]):
 					return true
 	# Runway 08/26 strip (incl. shoulder buffer)
 	var rwy_ang := deg_to_rad(0.8)
@@ -519,6 +596,11 @@ func _build_airport_world() -> void:
 		return
 	_airport_world_built = true
 	_airport_rng.seed = 480736
+	_build_airport_world_core()
+	_build_airport_world_structures()
+
+
+func _build_airport_world_core() -> void:
 
 	# Deep world plane safety net under DEM terrain
 	var gb := StaticBody3D.new()
@@ -559,6 +641,7 @@ func _build_airport_world() -> void:
 	_load_airport_model("HeroCab.glb", Vector3(216.0, 40.35, -4.0), 0.3, true, "HeroCab")
 
 	# Wrecks, industrial structures & open-ended hangars
+func _build_airport_world_structures() -> void:
 	_load_airport_model("AircraftWreck.glb", Vector3(620.0, _surface_h(620.0, -170.0), -170.0), 0.7, true, "AircraftWreck_A")
 	_load_airport_model("AircraftWreck.glb", Vector3(-520.0, _surface_h(-520.0, -35.0), -35.0), -0.5, true, "AircraftWreck_B", 0.8)
 	_load_airport_model("AirlinerWreck2.glb", Vector3(430.0, _surface_h(430.0, 540.0) - 0.2, 540.0), 1.5, true, "AirlinerWreck2")
@@ -737,7 +820,9 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 					cs.shape = shape
 					sb.add_child(cs)
 					mi2.add_child(sb)
-	inst.queue_free()
+	if inst.get_parent() != null:
+		inst.get_parent().remove_child(inst)
+	inst.free()
 
 
 # ------------------------------------------------------------------ runway & apron markings
@@ -1216,8 +1301,8 @@ func _build_airport_steppe_grass() -> void:
 	if tuft == null:
 		return
 	var q := QualityManagerScript.get_active_level()
-	var per_chunk := 150 if q == QualityManagerScript.Level.LOW else (230 if q == QualityManagerScript.Level.MEDIUM else 300)
-	var vis_end := 95.0 if q == QualityManagerScript.Level.LOW else (120.0 if q == QualityManagerScript.Level.MEDIUM else 145.0)
+	var per_chunk := 82 if q == QualityManagerScript.Level.LOW else (180 if q == QualityManagerScript.Level.MEDIUM else 260)
+	var vis_end := 85.0 if q == QualityManagerScript.Level.LOW else (115.0 if q == QualityManagerScript.Level.MEDIUM else 145.0)
 	var grass_mat := ShaderMaterial.new()
 	grass_mat.shader = GRASS_SHADER
 	grass_mat.set_shader_parameter("grass_base_color", Vector3(0.095, 0.085, 0.038))

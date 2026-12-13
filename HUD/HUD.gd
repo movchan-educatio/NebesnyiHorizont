@@ -62,6 +62,9 @@ func _ready() -> void:
 	_sync_cinematic_for_quality(QualityManager.get_active_level())
 	if is_instance_valid(Global) and not Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.connect(apply_hud_customization)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(apply_hud_customization):
+		vp.size_changed.connect(apply_hud_customization)
 	_build_desktop_reset_button()
 	call_deferred("apply_hud_customization")
 
@@ -140,30 +143,58 @@ func _exit_tree() -> void:
 		gfx.disconnect("quality_changed", Callable(self, "_sync_cinematic_for_quality"))
 	if is_instance_valid(Global) and Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.disconnect(apply_hud_customization)
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(apply_hud_customization):
+		vp.size_changed.disconnect(apply_hud_customization)
 
 
 func apply_hud_customization() -> void:
 	if not is_inside_tree():
 		return
+	var vp := get_viewport_rect().size
+	if vp.x < 10.0 or vp.y < 10.0:
+		vp = Vector2(1280.0, 720.0)
+	var safe := HudLayoutManagerScript.get_safe_insets(vp)
 	var g_op := HudLayoutManagerScript.get_global_opacity()
 	var g_sc := HudLayoutManagerScript.get_global_scale()
 	var vbox := get_node_or_null("VBoxContainer") as Control
 	if vbox != null:
 		vbox.modulate.a = g_op
+		vbox.offset_left = safe.x
+		vbox.offset_top = safe.y + 4.0
+		vbox.offset_right = -safe.z
+		vbox.offset_bottom = -safe.w
 	if status != null:
 		status.modulate.a = g_op if bool(_comp_visible.get(Component.STATUS, true)) else 0.0
 		status.pivot_offset = status.size * 0.5
 		status.scale = Vector2.ONE * g_sc
 	if rpm_table != null:
-		rpm_table.modulate.a = g_op if bool(_comp_visible.get(Component.RPM, false)) else 0.0
-		rpm_table.pivot_offset = rpm_table.size * 0.5
-		rpm_table.scale = Vector2.ONE * g_sc
+		var rpm_spec := HudLayoutManagerScript.get_default_osd_spec("fpv_rpm", vp, safe)
+		HudLayoutManagerScript.apply_to_control(
+			rpm_table, "fpv_rpm",
+			rpm_spec.get("rect", Rect2(vp.x - safe.z - 196.0, vp.y - safe.w - 134.0, 178.0, 82.0)) as Rect2,
+			vp, safe, rpm_spec.get("pivot", Vector2(1.0, 1.0)) as Vector2
+		)
+		rpm_table.modulate.a = HudLayoutManagerScript.get_effective_opacity("fpv_rpm") \
+				if bool(_comp_visible.get(Component.RPM, false)) else 0.0
 	var mc := get_node_or_null("MarginContainer") as Control
 	if mc != null:
-		mc.modulate.a = g_op if bool(_comp_visible.get(Component.STATUS, true)) else 0.0
-		mc.pivot_offset = Vector2(mc.size.x, 0.0)
-		mc.scale = Vector2.ONE * g_sc
+		var fm_spec := HudLayoutManagerScript.get_default_osd_spec("fpv_flight_mode", vp, safe)
+		HudLayoutManagerScript.apply_to_control(
+			mc, "fpv_flight_mode",
+			fm_spec.get("rect", Rect2(vp.x - safe.z - 154.0, safe.y + 72.0, 136.0, 28.0)) as Rect2,
+			vp, safe, fm_spec.get("pivot", Vector2(1.0, 0.0)) as Vector2
+		)
+		mc.modulate.a = HudLayoutManagerScript.get_effective_opacity("fpv_flight_mode") \
+				if bool(_comp_visible.get(Component.STATUS, true)) else 0.0
 	_sync_desktop_reset_visibility()
+	if _desktop_reset_btn != null and is_instance_valid(_desktop_reset_btn) and _desktop_reset_btn.visible:
+		var rst_spec := HudLayoutManagerScript.get_default_osd_spec("fpv_desktop_reset", vp, safe)
+		HudLayoutManagerScript.apply_to_control(
+			_desktop_reset_btn, "fpv_desktop_reset",
+			rst_spec.get("rect", Rect2(vp.x - safe.z - 148.0, vp.y - safe.w - 42.0, 130.0, 28.0)) as Rect2,
+			vp, safe, rst_spec.get("pivot", Vector2(1.0, 1.0)) as Vector2
+		)
 
 
 func _sync_cinematic_for_quality(lvl: int) -> void:

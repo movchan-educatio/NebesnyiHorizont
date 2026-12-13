@@ -80,6 +80,15 @@ static func build(root: Node3D, map_name: String, factor: float,
 	root.set_meta("gfx_object_kit_colliders", _colliders.size())
 	print("[ObjectKit] placed ", mini(total, spots.size()), " unique props on ",
 			map_name, " (", _colliders.size(), " colliders)")
+	clear_level_state()
+
+
+static func clear_level_state() -> void:
+	_root = null
+	_colliders.clear()
+	_current_parts.clear()
+	_theme.clear()
+	_map = ""
 
 
 static func _map_bound() -> float:

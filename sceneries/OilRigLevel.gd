@@ -70,6 +70,42 @@ func _ready() -> void:
 	super._ready()
 
 
+func _load_map_async() -> void:
+	var en := MenuUI.is_english()
+	await super._load_map_async()
+	var root := get_node_or_null("MapRoot")
+	if root != null:
+		for c in root.get_children():
+			if c is Node3D and c.name == "OilRigMap":
+				_map_instance = c
+				break
+	if _map_instance != null:
+		_map_instance.scale = Vector3.ONE * RIG_SCALE
+		_map_instance.position = Vector3.ZERO
+		var ocean := _map_instance.find_child("Ocean", true, false) as Node3D
+		if ocean != null:
+			ocean.scale = Vector3(4.5, 1.0, 4.5) / RIG_SCALE
+	_neutralize_map_extras()
+	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
+	if fallback_ground != null:
+		fallback_ground.visible = false
+	await _maybe_yield_load(68.0,
+			"OFFSHORE SATELLITES & VESSELS…" if en else "МОРСЬКІ ПЛАТФОРМИ Й СУДНА…")
+	_build_expanded_offshore_ring()
+	await _maybe_yield_load(78.0,
+			"PLATFORM ATLAS MATERIALS…" if en else "МАТЕРІАЛИ ПЛАТФОРМИ…")
+	_attach_atlas_materials()
+	_nudge_clear_hangar_gates()
+	await _maybe_yield_load(88.0,
+			"STEEL COLLIDERS & LODS…" if en else "СТАЛЕВІ КОЛІЗІЇ Й LOD…")
+	_build_steel_colliders()
+	_setup_oilrig_lods_and_occluders()
+	_connect_water_kill()
+	_setup_oilrig_gate_triggers()
+	await _maybe_yield_load(95.0,
+			"FINALIZING RIG…" if en else "ФІНАЛІЗАЦІЯ ПЛАТФОРМИ…")
+
+
 func _load_map() -> void:
 	super._load_map()
 	var root := get_node_or_null("MapRoot")

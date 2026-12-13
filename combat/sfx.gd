@@ -2524,6 +2524,10 @@ static func play_player_turret(parent: Node, volume_db: float = -4.5) -> void:
 	_make_player_weapon_2d(parent, player_turret_stream(randi() % 2), volume_db, randf_range(0.95, 1.05))
 
 
+static func reset_level_counters() -> void:
+	_active_3d_voices = 0
+
+
 static func clear_caches() -> void:
 	_boom_stream = null
 	_boom_heavy_stream = null

@@ -311,3 +311,15 @@ func _physics_process(delta: float) -> void:
 		global_position = from + dir_n * 0.36
 	else:
 		global_position = to
+
+
+static func clear_level_pools() -> void:
+	for n in _pool:
+		if n != null and is_instance_valid(n):
+			(n as Node).queue_free()
+	_pool.clear()
+
+
+static func clear_caches() -> void:
+	clear_level_pools()
+	_shared_visuals.clear()

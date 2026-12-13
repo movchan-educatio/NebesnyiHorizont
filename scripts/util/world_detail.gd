@@ -106,6 +106,21 @@ static func build(root: Node3D, map_name: String, _base_y: float) -> void:
 	root.set_meta("gfx_world_detail", true)
 	root.set_meta("gfx_world_detail_factor", snappedf(factor, 0.01))
 	print("[WorldDetail] dressed ", map_name, " (factor ", snappedf(factor, 0.01), ")")
+	clear_level_state()
+
+
+static func clear_level_state() -> void:
+	_p_chunks.clear()
+	_p_chunk_cols.clear()
+	_p_bricks.clear()
+	_p_brick_cols.clear()
+	_p_planks.clear()
+	_p_plank_cols.clear()
+	_p_rebar.clear()
+	_p_weeds.clear()
+	_p_props.clear()
+	_used_sites.clear()
+	_map = ""
 
 
 # ===========================================================================

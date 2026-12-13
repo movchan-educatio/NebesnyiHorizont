@@ -29,7 +29,7 @@ static var _burst_quad_add: Dictionary = {}
 static var _burst_quad_mix: Dictionary = {}
 
 
-static func clear_caches() -> void:
+static func clear_level_pools() -> void:
 	for arr in _pool.values():
 		if arr is Array:
 			for n in (arr as Array):
@@ -37,6 +37,10 @@ static func clear_caches() -> void:
 					(n as Node).queue_free()
 	_pool.clear()
 	_active_list.clear()
+
+
+static func clear_caches() -> void:
+	clear_level_pools()
 	_process_cache.clear()
 	_spark_texture = null
 	_smoke_texture = null

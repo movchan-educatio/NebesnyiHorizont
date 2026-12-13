@@ -1252,14 +1252,28 @@ static func get_safe_margins(viewport_size: Vector2 = Vector2.ZERO) -> Dictionar
 ## Camera notch / rounded-corner insets, converted from screen pixels into the
 ## current viewport.  In sensor-landscape the notch can end up on either side.
 static func mobile_notch_insets(viewport_size: Vector2) -> Vector4:
-	if not is_mobile_ui():
+	var sim_ios := OS.get_name() == "iOS" or OS.has_environment("IPHONE_SAFE_AREA") \
+			or OS.has_environment("SIMULATE_IOS")
+	if not is_mobile_ui() and not sim_ios:
 		return Vector4.ZERO
 	var safe := get_safe_margins(viewport_size)
-	return Vector4(
+	var out := Vector4(
 		float(safe["left"]),
 		float(safe["top"]),
 		float(safe["right"]),
 		float(safe["bottom"]))
+	if sim_ios and viewport_size.x > 10.0 and viewport_size.y > 10.0:
+		if viewport_size.x >= viewport_size.y:
+			out.x = maxf(out.x, clampf(roundf(viewport_size.x * 0.068), 54.0, 168.0))
+			out.z = maxf(out.z, clampf(roundf(viewport_size.x * 0.048), 40.0, 118.0))
+			out.y = maxf(out.y, clampf(roundf(viewport_size.y * 0.020), 10.0, 24.0))
+			out.w = maxf(out.w, clampf(roundf(viewport_size.y * 0.056), 28.0, 64.0))
+		else:
+			out.y = maxf(out.y, clampf(roundf(viewport_size.y * 0.065), 48.0, 72.0))
+			out.w = maxf(out.w, clampf(roundf(viewport_size.y * 0.042), 28.0, 40.0))
+			out.x = maxf(out.x, 14.0)
+			out.z = maxf(out.z, 14.0)
+	return out
 
 
 ## Base breathing room plus the notch/home-indicator safe area.

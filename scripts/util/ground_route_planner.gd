@@ -16,6 +16,7 @@ const SAMPLE_STEP := 6.0
 const FLAT_SURFACES := [
 	"COL__M_Ground", "COL__M_Tarmac", "DEC__M_Tarmac", "DEC__M_FarConc",
 	"COL__M_Paint", "DEC__M_Paint", "COL__M_Yellow", "COL__M_Glass",
+	"ApronAndRunway", "AirportBasePlane", "BedrockFloor",
 ]
 
 var _space: PhysicsDirectSpaceState3D
@@ -87,7 +88,10 @@ func _plan(level: Node, from: Vector3, to: Vector3,
 		gy = float(level.call("_find_ground_y", from.x, from.z))
 	for cell in smoothed:
 		var p := _cell_pos(cell)
-		result.append(Vector3(p.x, gy, p.y))
+		var cell_gy := gy
+		if level.has_method("_surface_h"):
+			cell_gy = float(level.call("_surface_h", p.x, p.y))
+		result.append(Vector3(p.x, cell_gy, p.y))
 	# Exact endpoints keep the spawn/destination metadata truthful.
 	if not result.is_empty():
 		result[0] = Vector3(from.x, gy, from.z)
@@ -100,9 +104,11 @@ func _plan(level: Node, from: Vector3, to: Vector3,
 func _is_flat(collider: Object) -> bool:
 	if collider == null or not (collider is CollisionObject3D):
 		return false
-	var name := String((collider as Node).name) if collider is Node else ""
+	var cnode := collider as Node
+	var cname := String(cnode.name) if cnode != null else ""
+	var pname := String(cnode.get_parent().name) if (cnode != null and cnode.get_parent() != null) else ""
 	for suffix in FLAT_SURFACES:
-		if name.contains(suffix):
+		if cname.contains(suffix) or pname.contains(suffix):
 			return true
 	return false
 

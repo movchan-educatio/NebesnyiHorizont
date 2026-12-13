@@ -699,6 +699,7 @@ func _exit_tree() -> void:
 		["res://scripts/util/frontline_terrain.gd", "clear_caches"],
 		["res://scripts/util/frontline_assets.gd", "clear_static_caches"],
 		["res://scripts/util/material_upgrader.gd", "clear_caches"],
+		["res://sceneries/AirportLevel.gd", "clear_static_caches"],
 		["res://sceneries/RuinsLevel.gd", "clear_static_caches"],
 		["res://sceneries/OilRigLevel.gd", "clear_static_caches"],
 		["res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd", "clear_static_caches"],
@@ -713,6 +714,9 @@ func _exit_tree() -> void:
 		var method_name: String = String(cache_entry[1])
 		if cached_script != null and cached_script.has_method(method_name):
 			cached_script.call(method_name)
+	var mm := load("res://scripts/util/memory_manager.gd")
+	if mm != null and mm.has_method("prepare_for_map_switch"):
+		mm.call("prepare_for_map_switch", "", true)
 
 
 ## Restore the cockpit mix before a new level or the menu theme after a sortie.
