@@ -51,11 +51,13 @@ var _weapon_rest_xf := Transform3D.IDENTITY
 var _muzzle_node: Node3D = null
 var _heat_mats: Array[ShaderMaterial] = []
 var _muzzle_rig: Dictionary = {}
+var _touch_controls: Node = null
 
 
 func setup(p_drone: Node3D, p_level: Node) -> void:
 	drone = p_drone
 	level = p_level
+	_touch_controls = get_node_or_null("/root/TouchControls")
 	_rng.randomize()
 	var wanted := Global.get_drone_weapon()
 	if Global.play_mode == Global.PlayMode.TUTORIAL or not DroneCatalog.weapon_allowed(Global.drone_preset):
@@ -227,9 +229,10 @@ func _step_weapon_fx(delta: float) -> void:
 
 
 func _touch_fire_pressed() -> bool:
-	var touch := get_node_or_null("/root/TouchControls")
-	return touch != null and touch.has_method("is_fire_pressed") \
-			and bool(touch.call("is_fire_pressed"))
+	if _touch_controls == null or not is_instance_valid(_touch_controls):
+		_touch_controls = get_node_or_null("/root/TouchControls")
+	return _touch_controls != null and _touch_controls.has_method("is_fire_pressed") \
+			and bool(_touch_controls.call("is_fire_pressed"))
 
 
 func _fpv_camera() -> Camera3D:
@@ -301,7 +304,8 @@ func _resolve_aim_point(cam: Camera3D, fallback_origin: Vector3, fallback_fwd: V
 func fire_once() -> bool:
 	if weapon_id == "none" or _ammo <= 0 or _cooldown > 0.0:
 		return false
-	if drone == null or not is_instance_valid(drone) or level == null:
+	if drone == null or not is_instance_valid(drone) or not drone.is_inside_tree() \
+			or level == null or not is_instance_valid(level) or not level.is_inside_tree():
 		return false
 	if _weapon_visual == null or not is_instance_valid(_weapon_visual):
 		var m := drone.get_node_or_null("DroneModel") as Node3D
@@ -497,16 +501,15 @@ func _check_rocket_air_proximity(from: Vector3, to: Vector3) -> Vector3:
 	var tree := get_tree()
 	if tree == null:
 		return Vector3.INF
-	for grp in ["enemy_kamikaze", "air_target"]:
-		for raw in tree.get_nodes_in_group(grp):
-			var n := raw as Node3D
-			if n == null or not is_instance_valid(n) or not n.is_inside_tree():
-				continue
-			if n.get("is_destroyed") == true or n.get("phase") == 5 or n.get("phase") == 6:
-				continue
-			var closest := Geometry3D.get_closest_point_to_segment(n.global_position, from, to)
-			if closest.distance_squared_to(n.global_position) <= 2.6 * 2.6:
-				return closest
+	for raw in TracerScript.get_cached_air_targets(tree):
+		var n := raw as Node3D
+		if n == null or not is_instance_valid(n) or not n.is_inside_tree():
+			continue
+		if n.get("is_destroyed") == true or n.get("phase") == 5 or n.get("phase") == 6:
+			continue
+		var closest := Geometry3D.get_closest_point_to_segment(n.global_position, from, to)
+		if closest.distance_squared_to(n.global_position) <= 2.6 * 2.6:
+			return closest
 	return Vector3.INF
 
 

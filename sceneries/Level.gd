@@ -122,6 +122,45 @@ func _sync_level_rain_lens() -> void:
 	_level_rain_lens.set_weather_state(w, fx_on)
 
 
+func _is_true_mobile_or_qa_pause() -> bool:
+	return OS.has_feature("ios") or OS.get_name() == "iOS" \
+			or OS.has_feature("mobile") or OS.get_environment("QA_TEST_IOS_PAUSE") == "1"
+
+
+func handle_app_backgrounded(is_paused_notif: bool = true) -> void:
+	var tree := get_tree()
+	if tree != null and is_inside_tree() and not tree.paused:
+		tree.paused = true
+		if drone != null and is_instance_valid(drone) and drone is RigidBody3D:
+			(drone as RigidBody3D).freeze = true
+		if pause_menu != null and is_instance_valid(pause_menu) and pause_menu.has_method("show_menu"):
+			pause_menu.call("show_menu", true)
+		if DisplayServer.get_name() != "headless":
+			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	if Audio != null and is_instance_valid(Audio) and Audio.has_method("on_app_backgrounded"):
+		Audio.call("on_app_backgrounded")
+	if Graphics != null and is_instance_valid(Graphics) and Graphics.has_method("on_app_backgrounded"):
+		Graphics.call("on_app_backgrounded", is_paused_notif)
+
+
+func handle_app_resumed() -> void:
+	if Audio != null and is_instance_valid(Audio) and Audio.has_method("on_app_resumed"):
+		Audio.call("on_app_resumed")
+	if Graphics != null and is_instance_valid(Graphics) and Graphics.has_method("on_app_resumed"):
+		Graphics.call("on_app_resumed")
+
+
+func _notification(what: int) -> void:
+	if not _is_true_mobile_or_qa_pause():
+		return
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		handle_app_backgrounded(true)
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		handle_app_backgrounded(false)
+	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		handle_app_resumed()
+
+
 func _exit_tree() -> void:
 	if GameSettings != null and GameSettings.hud_config_updated.is_connected(_on_level_hud_config_updated):
 		GameSettings.hud_config_updated.disconnect(_on_level_hud_config_updated)

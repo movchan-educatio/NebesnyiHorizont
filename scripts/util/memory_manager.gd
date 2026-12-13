@@ -29,10 +29,13 @@ static func on_level_exit(_map_id: String = "") -> void:
 	# Flush per-level VFX pools, static counters, and transient builder refs.
 	for entry in [
 		["res://combat/explosion.gd", "clear_level_pools"],
+		["res://combat/payload.gd", "clear_level_pools"],
 		["res://combat/tracer.gd", "clear_level_pools"],
 		["res://combat/hit_fx.gd", "clear_level_pools"],
 		["res://combat/destruction_fx.gd", "reset_level_counters"],
-		["res://combat/weapon_fx.gd", "reset_level_counters"],
+		["res://combat/destructible_building.gd", "reset_level_counters"],
+		["res://combat/destructible_landmark.gd", "reset_level_counters"],
+		["res://combat/weapon_fx.gd", "clear_level_pools"],
 		["res://combat/sfx.gd", "reset_level_counters"],
 		["res://scripts/util/object_kit.gd", "clear_level_state"],
 		["res://scripts/util/world_detail.gd", "clear_level_state"],

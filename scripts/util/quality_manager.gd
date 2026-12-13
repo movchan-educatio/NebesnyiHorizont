@@ -129,6 +129,20 @@ static func is_mobile_renderer() -> bool:
 			or OS.get_name() == "iOS"
 
 
+static func is_eco_mode() -> bool:
+	if OS.get_environment("DRONE_ECO_MODE") == "1":
+		return true
+	var g := Engine.get_main_loop() as SceneTree
+	if g != null and g.root.has_node("Graphics"):
+		var gfx := g.root.get_node("Graphics")
+		if gfx.has_method("is_eco_mode"):
+			return bool(gfx.call("is_eco_mode"))
+		var raw_settings = gfx.get("graphics_settings")
+		if raw_settings is Dictionary:
+			return bool((raw_settings as Dictionary).get("eco_mode", false))
+	return false
+
+
 static func level_name_ua(lvl: int) -> String:
 	return NAMES[clampi(lvl, 0, NAMES.size() - 1)]
 
@@ -179,6 +193,43 @@ static func params() -> Dictionary:
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": true, "fxaa": false}, true)
+	if is_eco_mode():
+		var eco_scale := 0.75
+		var eco_min := 0.60
+		var eco_max := 0.75
+		match level():
+			Level.MEDIUM:
+				eco_scale = 0.78
+				eco_min = 0.65
+				eco_max = 0.80
+			Level.HIGH:
+				eco_scale = 0.82
+				eco_min = 0.70
+				eco_max = 0.85
+		p.merge({
+			"eco_mode": true,
+			"scale_3d": eco_scale,
+			"min_scale": eco_min,
+			"max_scale": eco_max,
+			"adaptive": mobile,
+			"target_fps": 60.0,
+			"msaa": Viewport.MSAA_DISABLED,
+			"fxaa": false,
+			"ssao": false,
+			"ssil": false,
+			"volumetric_fog": false,
+			"glow": false,
+			"motion_blur": 0.0,
+			"shadow_splits": 2,
+			"shadow_atlas": 1024,
+			"shadow_distance": minf(float(p.get("shadow_distance", 90.0)), 80.0),
+			"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW,
+			"grass_count": int(float(p.get("grass_count", 1400)) * 0.65),
+			"grass_range": float(p.get("grass_range", 20.0)) * 0.80,
+			"veg_range": float(p.get("veg_range", 600.0)) * 0.80,
+			"mesh_lod": float(p.get("mesh_lod", 1.0)) + 0.35,
+			"world_detail_factor": float(p.get("world_detail_factor", 0.35)) * 0.75,
+		}, true)
 	# QA switches used by the FPS benchmark to isolate expensive passes.
 	if OS.has_environment("QA_NO_FOG"):
 		p = p.duplicate(true)
@@ -380,9 +431,10 @@ static func apply_environment(env: Environment) -> void:
 	# Cover the real Mobile renderer, the forced mobile UI skin and iOS itself:
 	# none of them implements the screen-space stack or volumetric fog.
 	var mobile := is_mobile_renderer()
-	if mobile:
-		# The Mobile renderer has no screen-space stack/volumetric fog; force
-		# them off even if a HIGH preset is selected.
+	var eco := is_eco_mode()
+	if mobile or eco:
+		# The Mobile renderer (and Eco mode) keeps the screen-space stack and
+		# volumetric fog disabled to save GPU bandwidth and prevent throttling.
 		p["ssao"] = false
 		p["ssil"] = false
 		p["volumetric_fog"] = false
@@ -398,7 +450,7 @@ static func apply_environment(env: Environment) -> void:
 		_apply_static_sky(env)
 	else:
 		_restore_sky(env)
-	if not mobile:
+	if not mobile and not eco:
 		env.ssao_enabled = p["ssao"]
 		env.ssao_radius = float(p.get("ssao_radius", 1.35))
 		env.ssao_intensity = float(p.get("ssao_intensity", 1.45))
@@ -416,11 +468,9 @@ static func apply_environment(env: Environment) -> void:
 	env.adjustment_contrast = 1.05
 	env.adjustment_saturation = 1.07
 	env.adjustment_brightness = 1.0
-	if mobile:
-		# Subtle mobile bloom only on MEDIUM/HIGH: never LOW. Opt-in from the
-		# preset, and the tight threshold keeps the fill-rate cost on the few
-		# hot highlights (sun glints, flares) instead of the whole frame.
-		env.glow_enabled = bool(p["glow"]) and get_active_level() != Level.LOW
+	if mobile or eco:
+		# Subtle mobile bloom only on MEDIUM/HIGH when Eco mode is off.
+		env.glow_enabled = (not eco) and bool(p["glow"]) and get_active_level() != Level.LOW
 		if env.glow_enabled:
 			env.glow_normalized = true
 			env.glow_bloom = 0.04
@@ -504,15 +554,15 @@ static func apply_sun(sun: DirectionalLight3D) -> void:
 			sun.directional_shadow_split_3 = clampf(120.0 / maxf(d, 1.0), 0.56, 0.85)
 	# FPV cascade profile: 0-28 m near flight/obstacles/trees, mid range trenches
 	# and structures, outer falloff covered by contact shadows and height fog.
-	var is_mobile_sun := is_mobile_renderer()
-	if cur_lvl == Level.HIGH:
+	var is_mobile_sun := is_mobile_renderer() or is_eco_mode()
+	if cur_lvl == Level.HIGH and not is_eco_mode():
 		sun.directional_shadow_blend_splits = not is_mobile_sun
 		sun.shadow_blur = 1.15
 		sun.directional_shadow_fade_start = 0.85
 	else:
 		sun.directional_shadow_blend_splits = (cur_lvl == Level.MEDIUM and not is_mobile_sun)
 		sun.directional_shadow_fade_start = 0.82
-		sun.shadow_blur = 1.15
+		sun.shadow_blur = 0.85 if is_eco_mode() else 1.15
 
 
 ## Applies everything to a running 3D level.
@@ -573,7 +623,7 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 	# map to the same global atmosphere.
 	if scene_root.has_method("on_quality_applied"):
 		scene_root.call("on_quality_applied")
-	print("[Quality] preset=", NAMES[level()], " scale3d=", p["scale_3d"])
+	print("[Quality] preset=", NAMES[level()], " eco=", is_eco_mode(), " scale3d=", p["scale_3d"])
 
 
 ## QA-only: drop the static sky material cache before a headless test exits.

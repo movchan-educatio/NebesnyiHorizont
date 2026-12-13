@@ -101,6 +101,7 @@ var _prev_throttle_cmd: float = 0.0
 ## control loop.  Weak-PC presets may lower this (QA: QA_FC_SUBSTEPS).
 var _fc_substeps := 8
 
+var _fpv_camera_cached: Camera3D = null
 var target_max_twr: float = 8.5
 ## True static thrust-to-weight at full RPM on a fresh battery, measured from
 ## the blade-element model.  The throttle curve is normalised against this so
@@ -354,8 +355,9 @@ func _process(delta: float) -> void:
 		for i in range(motors.size()):
 			_rpms[i] = float(motors[i].rpm)
 		DroneCatalog.animate_propellers(_drone_model, delta, _rpms)
-		var fpv_c := get_node_or_null("FPVCamera") as Camera3D
-		var is_fpv_view := fpv_c != null and fpv_c.current and not bool(fpv_c.get_meta("bomb_view_active", false))
+		if _fpv_camera_cached == null or not is_instance_valid(_fpv_camera_cached) or _fpv_camera_cached.get_parent() != self:
+			_fpv_camera_cached = get_node_or_null("FPVCamera") as Camera3D
+		var is_fpv_view := _fpv_camera_cached != null and _fpv_camera_cached.current and not bool(_fpv_camera_cached.get_meta("bomb_view_active", false))
 		DroneCatalog.DronePropellerSystem.update_fpv_prop_blur(_drone_model, _rpms, is_fpv_view)
 	
 	if b_debug and debug_geom != null and is_instance_valid(debug_geom):
@@ -1926,3 +1928,11 @@ func _exit_tree() -> void:
 		QuadSettings.settings_updated.disconnect(_on_quad_settings_updated)
 	if GameSettings != null and GameSettings.hud_config_updated.is_connected(_on_hud_config_updated):
 		GameSettings.hud_config_updated.disconnect(_on_hud_config_updated)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		if control_profile != null and is_instance_valid(control_profile) and control_profile.get_parent() == null:
+			control_profile.free()
+		if hud != null and is_instance_valid(hud) and hud.get_parent() == null:
+			hud.free()

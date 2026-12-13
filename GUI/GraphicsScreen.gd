@@ -4,7 +4,7 @@ extends Control
 
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 
-const QUALITY_ITEMS := ["Низька (120+ FPS)", "Середня (баланс)", "Висока (максимум якості)"]
+const QUALITY_ITEMS := ["Низька (60 FPS)", "Середня (баланс)", "Висока (максимум якості)"]
 const MOBILE_QUALITY_ITEMS_UA := ["Низька (авто FPS)", "Середня (адаптивна)", "Висока (деталі)"]
 const MOBILE_QUALITY_ITEMS_EN := ["LOW (adaptive FPS)", "MEDIUM (adaptive)", "HIGH (detail)"]
 const FPV_MODE_ITEMS := ["Аналог 5.8 GHz", "Цифровий HD", "Тепловізор White-Hot", "Тепловізор Black-Hot"]
@@ -24,6 +24,7 @@ var embedded := false
 
 var _quality_option: OptionButton
 var _quality_buttons: Array[Button] = []
+var _eco_toggle: CheckButton
 var _fpv_mode_option: OptionButton
 var _resolution_option: OptionButton
 var _msaa_option: OptionButton
@@ -107,6 +108,14 @@ func _build() -> void:
 	var q_hint := MenuUI.body(q_hint_text, 12, MenuUI.MUTED)
 	q_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(q_hint)
+
+	_eco_toggle = CheckButton.new()
+	_eco_toggle.name = "EcoModeCheckButton"
+	_eco_toggle.text = "Anti-Heat / Eco Mode (75–82% 3D scale, light shadows, heavy post-FX off)" if MenuUI.is_english() \
+			else "Антинагрів / Еко-режим (масштаб 3D 75–82%, легкі тіні, без важких пост-ефектів)"
+	_eco_toggle.button_pressed = Graphics.is_eco_mode()
+	_eco_toggle.toggled.connect(_on_eco_mode_toggled)
+	box.add_child(_eco_toggle)
 
 	var scroll := ScrollContainer.new()
 	var scroll_height := viewport_size.y - (330.0 if MenuUI.is_mobile_ui() else 260.0)
@@ -210,6 +219,20 @@ func _update_fisheye_enabled() -> void:
 		_fisheye_msaa_option.disabled = off
 
 
+func _on_eco_mode_toggled(pressed: bool) -> void:
+	Graphics.set_eco_mode(pressed, true)
+	if _msaa_option != null:
+		_msaa_option.select(int(Graphics.graphics_settings["msaa"]))
+	if _shadows_option != null:
+		_shadows_option.select(int(Graphics.graphics_settings["shadows"]))
+	if _vsync_toggle != null:
+		_vsync_toggle.set_pressed_no_signal(bool(Graphics.graphics_settings["vsync"]))
+	if _fps_option != null:
+		var fps_idx := FPS_VALUES.find(int(Graphics.graphics_settings["fps_limit"]))
+		if fps_idx >= 0:
+			_fps_option.select(fps_idx)
+
+
 func _on_quality_changed(index: int) -> void:
 	Graphics.apply_quality_preset(index)
 	Graphics.save_graphics_settings()
@@ -299,31 +322,7 @@ func _on_fps_changed(index: int) -> void:
 
 
 func _on_reset_pressed() -> void:
-	Graphics.graphics_settings["quality"] = Graphics.QualityPreset.LOW
-	Graphics.graphics_settings["window_mode"] = Graphics.WindowMode.FULLSCREEN
-	Graphics.graphics_settings["resolution"] = 100
-	Graphics.graphics_settings["msaa"] = Graphics.GameMSAA.OFF
-	Graphics.graphics_settings["af"] = Graphics.GameAF.X2
-	Graphics.graphics_settings["shadows"] = Graphics.Shadows.LOW
-	Graphics.graphics_settings["fisheye_mode"] = Graphics.FisheyeMode.OFF
-	Graphics.graphics_settings["fisheye_resolution"] = Graphics.FisheyeResolution.FISHEYE_720P
-	Graphics.graphics_settings["fisheye_msaa"] = Graphics.FisheyeMSAA.OFF
-	Graphics.graphics_settings["vsync"] = false
-	Graphics.graphics_settings["fps_limit"] = 120
-	Graphics.graphics_settings["fpv_video_mode"] = Graphics.FpvVideoMode.ANALOG_58
-	Graphics.update_window_mode()
-	Graphics.update_resolution()
-	Graphics.update_msaa()
-	Graphics.update_af()
-	Graphics.update_shadows()
-	Graphics.update_fisheye_mode()
-	Graphics.update_fisheye_resolution()
-	Graphics.update_fisheye_msaa()
-	Graphics.update_vsync()
-	Graphics.update_fps_limit()
-	Graphics.update_quality()
-	Graphics.update_fpv_video_mode()
-	Graphics.save_graphics_settings()
+	Graphics.reset_to_defaults()
 	get_tree().reload_current_scene()
 
 

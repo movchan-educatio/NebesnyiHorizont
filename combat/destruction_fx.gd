@@ -36,18 +36,32 @@ static var _last_multi_pos: Vector3 = Vector3(1e9, 1e9, 1e9)
 static var _last_multi_ms: int = -10000
 static var _debris_chunk_mat: StandardMaterial3D = null
 static var _smoke_plume_quad: QuadMesh = null
+static var _debris_mats: Array[StandardMaterial3D] = []
 
 
+const MAX_ACTIVE_BURNS_LOW := 5
+const MAX_ACTIVE_BURNS_MED := 8
 const MAX_ACTIVE_BURNS := 10
-const MAX_LOW_PARTICLE_SYSTEMS := 36
+const MAX_LOW_PARTICLE_SYSTEMS := 24
+const MAX_MED_PARTICLE_SYSTEMS := 40
+const MAX_HIGH_PARTICLE_SYSTEMS := 56
+const MAX_ACTIVE_DEBRIS_LOW := 8
+const MAX_ACTIVE_DEBRIS_HIGH := 16
 static var _active_burns := 0
 static var _active_particle_systems := 0
+static var _active_debris_bodies := 0
+
+
+static func _max_particle_systems_cap() -> int:
+	if _low_quality():
+		return MAX_LOW_PARTICLE_SYSTEMS
+	if QualityManager.get_active_level() == QualityManager.Level.MEDIUM:
+		return MAX_MED_PARTICLE_SYSTEMS
+	return MAX_HIGH_PARTICLE_SYSTEMS
 
 
 static func _can_spawn_particles(needed: int = 1) -> bool:
-	if not _low_quality():
-		return true
-	return _active_particle_systems + needed <= MAX_LOW_PARTICLE_SYSTEMS
+	return _active_particle_systems + needed <= _max_particle_systems_cap()
 
 
 static func _track_particle_system(node: Node) -> void:
@@ -69,6 +83,7 @@ static func _on_burn_exiting() -> void:
 static func reset_level_counters() -> void:
 	_active_burns = 0
 	_active_particle_systems = 0
+	_active_debris_bodies = 0
 
 
 static func clear_caches() -> void:
@@ -85,10 +100,12 @@ static func clear_caches() -> void:
 	_flame_atlas = null
 	_debris_chunk_mat = null
 	_smoke_plume_quad = null
+	_debris_mats.clear()
 	_last_multi_ms = -10000
 	_fx_cleanup_wired = false
 	_active_burns = 0
 	_active_particle_systems = 0
+	_active_debris_bodies = 0
 
 
 static func prewarm(parent: Node = null, pos: Vector3 = Vector3.ZERO) -> void:
@@ -882,7 +899,7 @@ static func _resolve_ground_y(parent: Node, pos: Vector3) -> float:
 
 
 static func _low_quality() -> bool:
-	return QualityManager.get_active_level() == QualityManager.Level.LOW
+	return QualityManager.get_active_level() == QualityManager.Level.LOW or QualityManager.is_eco_mode()
 
 
 static func _char_material() -> StandardMaterial3D:
@@ -1312,7 +1329,8 @@ static func burn(unit: Node3D, pos: Vector3, kind: String, duration: float,
 		ground_y: float = 0.0) -> void:
 	if unit == null or not is_instance_valid(unit):
 		return
-	if _active_burns >= MAX_ACTIVE_BURNS:
+	var burn_cap := MAX_ACTIVE_BURNS_LOW if _low_quality() else (MAX_ACTIVE_BURNS_MED if QualityManager.get_active_level() == QualityManager.Level.MEDIUM else MAX_ACTIVE_BURNS)
+	if _active_burns >= burn_cap:
 		return
 	_active_burns += 1
 	# Infantry: a small smoke wisp next to the body, not a bonfire that hides
@@ -1615,18 +1633,33 @@ static func _shockwave(parent: Node, pos: Vector3, radius: float) -> void:
 
 
 ## ------------------------------- debris ------------------------------------
+static func _on_debris_body_exiting() -> void:
+	_active_debris_bodies = maxi(0, _active_debris_bodies - 1)
+
+
+static func _get_debris_mats() -> Array[StandardMaterial3D]:
+	if _debris_mats.is_empty():
+		var olive := StandardMaterial3D.new()
+		olive.albedo_color = Color(0.24, 0.27, 0.17)
+		olive.roughness = 0.85
+		var dark := StandardMaterial3D.new()
+		dark.albedo_color = Color(0.09, 0.09, 0.08)
+		dark.roughness = 0.9
+		var rust := StandardMaterial3D.new()
+		rust.albedo_color = Color(0.40, 0.24, 0.14)
+		rust.roughness = 0.9
+		_debris_mats = [olive, dark, rust]
+	return _debris_mats
+
+
 static func _spawn_debris(parent: Node, pos: Vector3, kind: String) -> void:
-	var mats: Array[StandardMaterial3D] = []
-	var olive := StandardMaterial3D.new()
-	olive.albedo_color = Color(0.24, 0.27, 0.17)
-	olive.roughness = 0.85
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = Color(0.09, 0.09, 0.08)
-	dark.roughness = 0.9
-	var rust := StandardMaterial3D.new()
-	rust.albedo_color = Color(0.40, 0.24, 0.14)
-	rust.roughness = 0.9
-	mats = [olive, dark, rust]
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var debris_cap := MAX_ACTIVE_DEBRIS_LOW if _low_quality() else MAX_ACTIVE_DEBRIS_HIGH
+	var remaining := debris_cap - _active_debris_bodies
+	if remaining <= 0:
+		return
+	var mats := _get_debris_mats()
 	var count := 9
 	if kind == "tank":
 		count = 15
@@ -1638,6 +1671,7 @@ static func _spawn_debris(parent: Node, pos: Vector3, kind: String) -> void:
 		count = 3
 	if _low_quality():
 		count = maxi(3, int(float(count) * 0.5))
+	count = mini(count, remaining)
 	for i in range(count):
 		var piece := RigidBody3D.new()
 		piece.mass = 3.0
@@ -1655,6 +1689,8 @@ static func _spawn_debris(parent: Node, pos: Vector3, kind: String) -> void:
 		cs.shape = bs
 		piece.add_child(cs)
 		parent.add_child(piece)
+		_active_debris_bodies += 1
+		piece.tree_exiting.connect(_on_debris_body_exiting, CONNECT_ONE_SHOT)
 		piece.global_position = pos + Vector3(randf_range(-0.7, 0.7),
 				randf_range(0.0, 0.9), randf_range(-0.7, 0.7))
 		piece.apply_central_impulse(Vector3(randf_range(-6.0, 6.0),

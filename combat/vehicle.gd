@@ -3115,8 +3115,10 @@ func _armor_mitigation(hit_position: Vector3, weak_mult: float) -> float:
 
 
 func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
-	if is_destroyed:
+	if is_destroyed or not is_inside_tree() or not is_instance_valid(self):
 		return
+	var parent := get_parent()
+	var valid_parent := parent != null and is_instance_valid(parent) and parent.is_inside_tree()
 	var multiplier := _weak_spot_multiplier(hit_position)
 	var armor_scale := _armor_mitigation(hit_position, multiplier)
 	var applied := amount * multiplier * armor_scale
@@ -3128,23 +3130,23 @@ func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 			_damage_speed_mult = 0.0
 			set_meta("mobility_killed", true)
 			var lvl := _find_level_scene()
-			if lvl != null and lvl.has_method("_on_vehicle_mobility_kill"):
+			if lvl != null and is_instance_valid(lvl) and lvl.has_method("_on_vehicle_mobility_kill"):
 				lvl.call("_on_vehicle_mobility_kill", self)
 		else:
 			_damage_speed_mult = 0.72
-		if get_parent() != null:
-			ExplosionScript.smoke_column(get_parent(), global_position + Vector3.UP * 1.4, 14.0)
+		if valid_parent:
+			ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 1.4, 14.0)
 	if hp_ratio < 0.30 and hp_ratio > 0.0 and not _fire_started:
 		_fire_started = true
 		if not bool(get_meta("mobility_killed", false)):
 			_damage_speed_mult = 0.45
-		if get_parent() != null:
-			ExplosionScript.fire_column(get_parent(), global_position + Vector3.UP * 1.1, 8.0)
-	if hit_position != Vector3.ZERO and health > 0.0:
-		ExplosionScript.spark_burst(get_parent(), hit_position)
-		DestructionFxScript.hit(get_parent(), self, hit_position, _fx_kind(),
+		if valid_parent:
+			ExplosionScript.fire_column(parent, global_position + Vector3.UP * 1.1, 8.0)
+	if hit_position != Vector3.ZERO and health > 0.0 and valid_parent:
+		ExplosionScript.spark_burst(parent, hit_position)
+		DestructionFxScript.hit(parent, self, hit_position, _fx_kind(),
 				clampf(applied / 70.0, 0.28, 1.0))
-		CombatSfxScript.play_target_hit(get_parent(), hit_position, false,
+		CombatSfxScript.play_target_hit(parent, hit_position, false,
 				kind in [Kind.TANK, Kind.BMP, Kind.APC, Kind.SAM])
 	if health <= 0.0:
 		if multiplier >= 1.22:
@@ -3232,8 +3234,10 @@ func _all_meshes() -> Array[MeshInstance3D]:
 
 
 func _destroy() -> void:
+	if is_destroyed or not is_instance_valid(self):
+		return
 	is_destroyed = true
-	if _dust != null:
+	if _dust != null and is_instance_valid(_dust):
 		_dust.emitting = false
 	remove_from_group("combat_target")
 	remove_from_group("primary_combat_target")
@@ -3251,7 +3255,7 @@ func _destroy() -> void:
 	var parent := get_parent()
 	var aerial := kind == Kind.HELI or kind == Kind.SHAHED
 	var gy := _ground_y(global_position.x, global_position.z)
-	if parent != null:
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		# Approved DestructionFx look.  The live Vehicle keeps its own char
 		# timing and its physics crash fall, so the presentation layer only
 		# supplies the blast, debris and fire.

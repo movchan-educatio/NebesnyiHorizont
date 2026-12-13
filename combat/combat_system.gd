@@ -46,6 +46,7 @@ var inf_destroyed := 0
 var drone_health := 100.0
 
 var _drone: Drone = null
+var _flight_controller: FlightController = null
 var _range: Node = null
 var _hud: Node = null
 var _last_speed := 0.0
@@ -56,6 +57,9 @@ var _elapsed := 0.0
 var _timer_started := false
 var _timer_running := false
 var _hud_accum := 0.0
+var _near_miss_accum := 0.0
+var _kamikaze_target_cache: Array[Node3D] = []
+var _kamikaze_target_cache_ms := -1000
 var _results_shown := false
 var _critical_warned := false
 var _near_miss_tracers: Dictionary = {}
@@ -74,6 +78,7 @@ func _ready() -> void:
 			(combat_hud as CanvasLayer).visible = false
 		return
 	_drone = p_parent.get_node_or_null("Drone") as Drone if p_parent != null else null
+	_flight_controller = _drone.get_node_or_null("FlightController") as FlightController if _drone != null else null
 	_range = p_parent.get_node_or_null("CombatRange") if p_parent != null else null
 	_hud = p_parent.get_node_or_null("CombatHUD") if p_parent != null else null
 	var parent_lvl := p_parent
@@ -460,30 +465,40 @@ func _ground_targets() -> Array[Node3D]:
 	return out
 
 
+func _get_flight_controller() -> FlightController:
+	if _flight_controller != null and is_instance_valid(_flight_controller):
+		return _flight_controller
+	if _drone != null and is_instance_valid(_drone):
+		_flight_controller = _drone.get_node_or_null("FlightController") as FlightController
+		return _flight_controller
+	return null
+
+
 func _physics_process(delta: float) -> void:
 	_grace_timer = maxf(_grace_timer - delta, 0.0)
 	if _near_miss_cooldown > 0.0:
 		_near_miss_cooldown = maxf(_near_miss_cooldown - delta, 0.0)
+	var fc := _get_flight_controller()
+	var armed_now := fc != null and fc.state_armed
 	if _drone != null and is_instance_valid(_drone):
-		var fc := _drone.get_node_or_null("FlightController") as FlightController
-		var armed_now := fc != null and fc.state_armed
 		if armed_now and not _grace_was_armed:
 			_grace_timer = SPAWN_FIRE_GRACE
 		_grace_was_armed = armed_now
 		_last_speed = _drone.linear_velocity.length()
 		_check_aerial_and_moving_kamikaze()
-		_check_tracer_near_miss()
+		_near_miss_accum += delta
+		if _near_miss_accum >= 0.05:
+			_near_miss_accum = 0.0
+			_check_tracer_near_miss()
 
-	if not _timer_started and not _range_cleared and _drone != null and is_instance_valid(_drone):
-		var controller := _drone.get_node_or_null("FlightController") as FlightController
-		if controller != null and controller.state_armed:
-			_timer_started = true
-			_timer_running = true
+	if not _timer_started and not _range_cleared and armed_now:
+		_timer_started = true
+		_timer_running = true
 
 	if _timer_running and not _range_cleared:
 		_elapsed += delta
 		_hud_accum += delta
-		if _hud_accum >= 0.1:
+		if _hud_accum >= 0.066:
 			_hud_accum = 0.0
 			_update_hud()
 
@@ -504,13 +519,10 @@ func _has_bomb_sight() -> bool:
 func _check_tracer_near_miss() -> void:
 	if _lost or _range_cleared or _results_shown or _near_miss_cooldown > 0.0:
 		return
-	var controller := _drone.get_node_or_null("FlightController") as FlightController
+	var controller := _get_flight_controller()
 	if controller == null or not controller.state_armed:
 		return
-	var tree := get_tree()
-	if tree == null:
-		return
-	var tracers := tree.get_nodes_in_group("aa_tracer")
+	var tracers := AATracer.get_active_tracers()
 	if tracers.is_empty():
 		return
 	if _near_miss_tracers.size() > 64:
@@ -519,10 +531,11 @@ func _check_tracer_near_miss() -> void:
 	for node in tracers:
 		if not (node is Node3D) or not is_instance_valid(node):
 			continue
-		var id := node.get_instance_id()
+		var n3d := node as Node3D
+		var id: int = n3d.get_instance_id()
 		if _near_miss_tracers.has(id):
 			continue
-		var dist_sq := (node as Node3D).global_position.distance_squared_to(d_pos)
+		var dist_sq := n3d.global_position.distance_squared_to(d_pos)
 		if dist_sq <= 30.25 and dist_sq >= 0.16:
 			_near_miss_tracers[id] = true
 			_near_miss_cooldown = 0.14
@@ -575,20 +588,20 @@ func drop_payload() -> bool:
 	var forward := -_drone.global_transform.basis.z
 	var unit_mass := _payload_unit_mass(p)
 	var state := Ballistics.release_state(_drone)
-	var payload = PayloadScript.new()
-	payload.kind = Ballistics.kind_for_mass(unit_mass)
-	payload.mass_override = unit_mass
-	payload.damage = payload_damage
-	payload.blast_radius = payload_radius
-	payload.exploded.connect(_on_payload_exploded)
 	var parent := get_parent()
-	if parent == null:
+	if parent == null or not is_instance_valid(parent):
 		return false
-	parent.add_child(payload)
-	payload.global_position = state.get("origin", _drone.global_position \
-			+ Vector3.DOWN * 0.35 + forward * 0.2)
-	payload.linear_velocity = state.get("velocity", _drone.linear_velocity \
-			+ forward * 2.0 + Vector3.DOWN * 1.0)
+	var drop_origin: Vector3 = state.get("origin", _drone.global_position + Vector3.DOWN * 0.35 + forward * 0.2)
+	var drop_vel: Vector3 = state.get("velocity", _drone.linear_velocity + forward * 2.0 + Vector3.DOWN * 1.0)
+	var payload = PayloadScript.acquire(parent, drop_origin, drop_vel, {
+		"kind": Ballistics.kind_for_mass(unit_mass),
+		"mass_override": unit_mass,
+		"damage": payload_damage,
+		"blast_radius": payload_radius,
+	})
+	if payload == null:
+		return false
+	payload.exploded.connect(_on_payload_exploded)
 	payload.angular_velocity = Vector3(randf_range(-3.0, 3.0), randf_range(-3.0, 3.0),
 			randf_range(-3.0, 3.0))
 	payload.add_collision_exception_with(_drone)
@@ -731,7 +744,7 @@ func _check_aerial_and_moving_kamikaze() -> void:
 	var preset := DroneCatalog.preset(Global.drone_preset)
 	if bool(preset.get("has_drop", false)) and ammo <= 0:
 		return
-	var controller := _drone.get_node_or_null("FlightController") as FlightController
+	var controller := _get_flight_controller()
 	if controller == null or not controller.state_armed:
 		return
 	var speed := maxf(_last_speed, _drone.linear_velocity.length())
@@ -741,8 +754,15 @@ func _check_aerial_and_moving_kamikaze() -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	for node in tree.get_nodes_in_group("combat_target"):
-		if not (node is Node3D) or not is_instance_valid(node) or not node.has_method("take_damage"):
+	var now_ms := Time.get_ticks_msec()
+	if now_ms - _kamikaze_target_cache_ms >= 100 or _kamikaze_target_cache.is_empty():
+		_kamikaze_target_cache_ms = now_ms
+		_kamikaze_target_cache.clear()
+		for g_node in tree.get_nodes_in_group("combat_target"):
+			if g_node is Node3D and is_instance_valid(g_node) and g_node.has_method("take_damage"):
+				_kamikaze_target_cache.append(g_node as Node3D)
+	for node in _kamikaze_target_cache:
+		if node == null or not is_instance_valid(node) or not node.is_inside_tree() or not node.has_method("take_damage"):
 			continue
 		var n3 := node as Node3D
 		if n3.is_in_group("enemy_kamikaze") and not bool(preset.get("kamikaze", false)):
@@ -1120,21 +1140,19 @@ func _combat_autotest() -> void:
 	print("[COMBAT-AUTOTEST] explosion kill: ", explosion_kill, " destroyed: ", targets_destroyed,
 			" mission: ", mission_before, " -> ", mission_after, " score: ", score)
 
-	var payload = PayloadScript.new()
-	payload.damage = payload_damage
-	payload.blast_radius = payload_radius
-	payload.exploded.connect(_on_payload_exploded)
 	var parent := get_parent()
 	if parent == null:
 		tree.quit()
 		return
-	parent.add_child(payload)
 	if _drone == null or not is_instance_valid(_drone):
 		tree.quit()
 		return
 	var origin := _drone.global_position + Vector3(4.0, 20.0, 0.0)
-	payload.global_position = origin
-	payload.linear_velocity = Vector3.ZERO
+	var payload = PayloadScript.acquire(parent, origin, Vector3.ZERO, {
+		"damage": payload_damage,
+		"blast_radius": payload_radius,
+	})
+	payload.exploded.connect(_on_payload_exploded)
 	var explosions_before := explosions
 	await tree.create_timer(4.0).timeout
 	if not is_inside_tree() or not is_instance_valid(self):

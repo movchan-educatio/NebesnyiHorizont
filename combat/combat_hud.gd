@@ -27,6 +27,14 @@ var _message_tween: Tween
 var _damage_tween: Tween
 var _restart_sent := false
 static var _restart_test_used := false
+var _last_targets_txt := ""
+var _last_ammo_txt := ""
+var _last_score_txt := ""
+var _last_health_txt := ""
+var _last_timer_txt := ""
+var _last_targets_state := -1
+var _last_ammo_state := -1
+var _last_health_state := -1
 
 
 func _is_mobile() -> bool:
@@ -123,34 +131,56 @@ func _make_vignette() -> GradientTexture2D:
 
 func set_stats(remaining: int, total: int, ammo: int, ammo_max: int, score: int,
 		health: float, health_max: float, time_text: String) -> void:
-	targets_label.text = "TGT %d/%d" % [remaining, total]
+	var t_txt := "TGT %d/%d" % [remaining, total]
+	if t_txt != _last_targets_txt:
+		_last_targets_txt = t_txt
+		targets_label.text = t_txt
+	var a_txt: String
 	if ammo_max <= 0:
-		ammo_label.text = _tx("СКИД: ВІДСУТНІЙ", "PAYLOAD: NONE")
+		a_txt = _tx("СКИД: ВІДСУТНІЙ", "PAYLOAD: NONE")
 	else:
-		ammo_label.text = _tx("СКИД %d/%d" % [ammo, ammo_max],
-				"DROP %d/%d" % [ammo, ammo_max])
-	score_label.text = "SCR %04d" % score
-	health_label.text = "HP %03d" % int(round(maxf(health, 0.0)))
-	timer_label.text = _tx("ЧАС %s" % time_text, "TIME %s" % time_text)
+		a_txt = _tx("СКИД %d/%d" % [ammo, ammo_max], "DROP %d/%d" % [ammo, ammo_max])
+	if a_txt != _last_ammo_txt:
+		_last_ammo_txt = a_txt
+		ammo_label.text = a_txt
+	var s_txt := "SCR %04d" % score
+	if s_txt != _last_score_txt:
+		_last_score_txt = s_txt
+		score_label.text = s_txt
+	var h_txt := "HP %03d" % int(round(maxf(health, 0.0)))
+	if h_txt != _last_health_txt:
+		_last_health_txt = h_txt
+		health_label.text = h_txt
+	var tm_txt := _tx("ЧАС %s" % time_text, "TIME %s" % time_text)
+	if tm_txt != _last_timer_txt:
+		_last_timer_txt = tm_txt
+		timer_label.text = tm_txt
 
-	if remaining <= 0:
-		targets_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
-	else:
-		targets_label.add_theme_color_override("font_color", Color(0.62, 1.0, 0.62))
-	if ammo_max <= 0:
-		ammo_label.add_theme_color_override("font_color", Color(0.60, 0.65, 0.60))
-	elif ammo <= 0:
-		ammo_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.25))
-	else:
-		ammo_label.add_theme_color_override("font_color", Color(0.62, 1.0, 0.62))
+	var t_state := 1 if remaining <= 0 else 0
+	if t_state != _last_targets_state:
+		_last_targets_state = t_state
+		targets_label.add_theme_color_override("font_color",
+				Color(1.0, 0.85, 0.35) if t_state == 1 else Color(0.62, 1.0, 0.62))
+	var a_state := 0 if ammo_max <= 0 else (1 if ammo <= 0 else 2)
+	if a_state != _last_ammo_state:
+		_last_ammo_state = a_state
+		if a_state == 0:
+			ammo_label.add_theme_color_override("font_color", Color(0.60, 0.65, 0.60))
+		elif a_state == 1:
+			ammo_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.25))
+		else:
+			ammo_label.add_theme_color_override("font_color", Color(0.62, 1.0, 0.62))
 
 	var ratio := health / maxf(health_max, 1.0)
-	if ratio <= 0.30:
-		health_label.add_theme_color_override("font_color", Color(1.0, 0.30, 0.22))
-	elif ratio <= 0.60:
-		health_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.28))
-	else:
-		health_label.add_theme_color_override("font_color", Color(0.62, 1.0, 0.62))
+	var h_state := 0 if ratio <= 0.30 else (1 if ratio <= 0.60 else 2)
+	if h_state != _last_health_state:
+		_last_health_state = h_state
+		if h_state == 0:
+			health_label.add_theme_color_override("font_color", Color(1.0, 0.30, 0.22))
+		elif h_state == 1:
+			health_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.28))
+		else:
+			health_label.add_theme_color_override("font_color", Color(0.62, 1.0, 0.62))
 
 
 func flash_damage() -> void:

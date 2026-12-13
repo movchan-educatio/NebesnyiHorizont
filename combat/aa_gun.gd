@@ -334,9 +334,9 @@ func _destroy() -> void:
 	collision_layer = 0
 	collision_mask = 0
 	_burst_left = 0
-	if _label != null:
+	if _label != null and is_instance_valid(_label):
 		_label.visible = false
-	if _warning_light != null:
+	if _warning_light != null and is_instance_valid(_warning_light):
 		_warning_light.visible = false
 	if _burnt_material == null:
 		_burnt_material = StandardMaterial3D.new()
@@ -346,12 +346,12 @@ func _destroy() -> void:
 		if is_instance_valid(mesh):
 			mesh.material_overlay = null
 			mesh.material_override = _burnt_material
-	if _barrels != null:
+	if _barrels != null and is_instance_valid(_barrels):
 		_barrels.rotation.x = -0.55
-	if _turret != null:
+	if _turret != null and is_instance_valid(_turret):
 		_turret.rotation.z = deg_to_rad(-8.0)
 	var parent := get_parent()
-	if parent != null:
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		ExplosionScript.spawn(parent, global_position + Vector3.UP * 1.35, 7.0, 0.0)
 		ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 1.8, 32.0)
 		ExplosionScript.fire_column(parent, global_position + Vector3.UP * 0.8, 9.0)

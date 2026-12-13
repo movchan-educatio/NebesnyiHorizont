@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://nibbr7j4iwje"
-path="res://.godot/imported/FPV_Ruins_Map_covered_car_nor_gl_1k.webp-7ce894c81f7ce11563b502f145971307.ctex"
+path.s3tc="res://.godot/imported/FPV_Ruins_Map_covered_car_nor_gl_1k.webp-7ce894c81f7ce11563b502f145971307.s3tc.ctex"
+path.etc2="res://.godot/imported/FPV_Ruins_Map_covered_car_nor_gl_1k.webp-7ce894c81f7ce11563b502f145971307.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "7c3e298789b09316517136a7900aae5e"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://maps/ruins/FPV_Ruins_Map_covered_car_nor_gl_1k.webp"
-dest_files=["res://.godot/imported/FPV_Ruins_Map_covered_car_nor_gl_1k.webp-7ce894c81f7ce11563b502f145971307.ctex"]
+dest_files=["res://.godot/imported/FPV_Ruins_Map_covered_car_nor_gl_1k.webp-7ce894c81f7ce11563b502f145971307.s3tc.ctex", "res://.godot/imported/FPV_Ruins_Map_covered_car_nor_gl_1k.webp-7ce894c81f7ce11563b502f145971307.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -39,5 +41,5 @@ process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=0
+process/size_limit=1024
 detect_3d/compress_to=1

@@ -426,6 +426,7 @@ func _input(event: InputEvent) -> void:
 func show_menu(show_flag: bool) -> void:
 	visible = show_flag
 	if visible:
+		Graphics.set_power_state(Graphics.PowerState.PAUSE)
 		_sync_touch_sticks_button()
 		_sync_weather_button()
 		_set_flight_hud_suppressed(true)
@@ -482,6 +483,7 @@ func _on_resume_pressed() -> void:
 	_set_flight_hud_suppressed(false)
 	get_tree().paused = false
 	_set_drone_frozen(false)
+	Graphics.set_power_state(Graphics.PowerState.FLIGHT)
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	emit_signal("resumed")
@@ -541,6 +543,7 @@ func _on_switch_drone_pressed() -> void:
 	_set_flight_hud_suppressed(false)
 	get_tree().paused = false
 	_set_drone_frozen(false)
+	Graphics.set_power_state(Graphics.PowerState.FLIGHT)
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("open_drone_switcher"):
 		scene.call("open_drone_switcher")
@@ -573,6 +576,7 @@ func _on_options_pressed() -> void:
 func _on_main_menu_pressed() -> void:
 	_set_flight_hud_suppressed(false)
 	get_tree().paused = false
+	Graphics.set_power_state(Graphics.PowerState.MENU)
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	if get_signal_connection_list("menu").size() > 0:

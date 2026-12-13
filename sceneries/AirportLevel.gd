@@ -666,22 +666,22 @@ func _build_airport_world_core() -> void:
 	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, -0.4, 0.0), 0.0, true, "OldTerminalRuins")
 	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade")
 	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, true, "HeroFacadeNorth")
-	_load_airport_model("HeroCab.glb", Vector3(216.0, 40.35, -4.0), 0.3, true, "HeroCab")
+	_load_airport_model("HeroCab.glb", Vector3(216.0, 40.35, -4.0), 0.3, true, "HeroCab", 1.0, false, false, true)
 
 	# Wrecks, industrial structures & open-ended hangars
 func _build_airport_world_structures() -> void:
-	_load_airport_model("AircraftWreck.glb", Vector3(620.0, _surface_h(620.0, -170.0), -170.0), 0.7, true, "AircraftWreck_A")
-	_load_airport_model("AircraftWreck.glb", Vector3(-520.0, _surface_h(-520.0, -35.0), -35.0), -0.5, true, "AircraftWreck_B", 0.8)
-	_load_airport_model("AirlinerWreck2.glb", Vector3(430.0, _surface_h(430.0, 540.0) - 0.2, 540.0), 1.5, true, "AirlinerWreck2")
-	_load_airport_model("FighterWreck.glb", Vector3(520.0, _surface_h(520.0, -260.0) - 0.35, -260.0), 2.2, true, "FighterWreck", 1.0, true)
-	_load_airport_model("HeliWreck.glb", Vector3(-480.0, _surface_h(-480.0, -15.0) - 0.25, -15.0), 0.8, true, "HeliWreck", 1.0, true)
-	_load_airport_model("RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, true, "RadarStation", 1.0, true)
-	_load_airport_model("FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, true, "FuelTanks", 1.0, true)
+	_load_airport_model("AircraftWreck.glb", Vector3(620.0, _surface_h(620.0, -170.0), -170.0), 0.7, true, "AircraftWreck_A", 1.0, false, false, true)
+	_load_airport_model("AircraftWreck.glb", Vector3(-520.0, _surface_h(-520.0, -35.0), -35.0), -0.5, true, "AircraftWreck_B", 0.8, false, false, true)
+	_load_airport_model("AirlinerWreck2.glb", Vector3(430.0, _surface_h(430.0, 540.0) - 0.2, 540.0), 1.5, true, "AirlinerWreck2", 1.0, false, false, true)
+	_load_airport_model("FighterWreck.glb", Vector3(520.0, _surface_h(520.0, -260.0) - 0.35, -260.0), 2.2, true, "FighterWreck", 1.0, true, false, true)
+	_load_airport_model("HeliWreck.glb", Vector3(-480.0, _surface_h(-480.0, -15.0) - 0.25, -15.0), 0.8, true, "HeliWreck", 1.0, true, false, true)
+	_load_airport_model("RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, true, "RadarStation", 1.0, true, false, true)
+	_load_airport_model("FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, true, "FuelTanks", 1.0, true, false, true)
 	_load_airport_model("Crane.glb", Vector3(118.0, _surface_h(118.0, 78.0), 78.0), -0.5, true, "Crane", 1.0, true)
 	_load_airport_model("Scaffold.glb", Vector3(112.0, _surface_h(112.0, 95.0), 95.0), 0.2, true, "Scaffold_Hall", 1.0, true)
 	_load_airport_model("Scaffold.glb", Vector3(240.0, _surface_h(240.0, 30.0), 30.0), -0.3, true, "Scaffold_Tower", 1.0, true)
-	_load_airport_model("Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, true, "Substation", 1.0, true)
-	_load_airport_model("WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, true, "WaterTower", 1.0, true)
+	_load_airport_model("Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, true, "Substation", 1.0, true, false, true)
+	_load_airport_model("WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, true, "WaterTower", 1.0, true, false, true)
 	_load_airport_model("CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, true, "CollapsedHangar", 1.0, true)
 
 	# Clean fly-through Hangars A, B, C (fixed Blender gable roof, full 21x6m open bore)
@@ -711,7 +711,7 @@ func _build_airport_world_structures() -> void:
 		_load_airport_model("Canopy.glb", Vector3(cp.x, _surface_h(cp.x, cp.z), cp.z),
 				cyaw, true, "Canopy_%d" % ci, 1.0, true)
 
-	var mast_pos := [
+	var mast_spots := [
 		Vector3(-255.0, 0.0, -355.0), Vector3(165.0, 0.0, -350.0),
 		Vector3(-255.0, 0.0, -30.0), Vector3(165.0, 0.0, -20.0),
 		Vector3(260.0, 0.0, -120.0), Vector3(-285.0, 0.0, -190.0),
@@ -719,14 +719,18 @@ func _build_airport_world_structures() -> void:
 		Vector3(-800.0, 0.0, -640.0), Vector3(800.0, 0.0, -640.0),
 		Vector3(-800.0, 0.0, -712.0), Vector3(800.0, 0.0, -712.0),
 	]
-	for mi_idx in range(mast_pos.size()):
-		var mp: Vector3 = mast_pos[mi_idx]
-		_load_airport_model("LightMast.glb", Vector3(mp.x, _surface_h(mp.x, mp.z), mp.z),
-				_airport_rng.randf_range(0.0, TAU), true, "LightMast_%d" % mi_idx, 1.0, true)
+	var mast_xfs: Array[Transform3D] = []
+	for mp in mast_spots:
+		var wy := _surface_h(mp.x, mp.z)
+		var yaw := _airport_rng.randf_range(0.0, TAU)
+		mast_xfs.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(mp.x, wy, mp.z)))
+	_spawn_airport_glb_multimesh("LightMast.glb", mast_xfs, "LightMast", 780.0, false, true)
+	_build_airport_occluders()
 
 
 func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_colliders: bool,
-		node_name: String, scl := 1.0, minor_prop: bool = false, ground_floor_only: bool = false) -> void:
+		node_name: String, scl := 1.0, minor_prop: bool = false, ground_floor_only: bool = false,
+		primitive_collider: bool = false) -> void:
 	var path := MAP_MODELS + file
 	if not ResourceLoader.exists(path):
 		push_warning("[Airport] missing model: " + path)
@@ -835,7 +839,26 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 			mi2.visibility_range_end = 2200.0
 		add_child(mi2)
 		if with_colliders and not no_col_mats.has(String(key)):
-			if not ground_floor_only or String(key) in ["Steppe", "ApronSlab", "Asphalt"]:
+			if primitive_collider:
+				var aabb := merged.get_aabb()
+				var sb := StaticBody3D.new()
+				sb.name = mi2.name + "_Col"
+				sb.collision_layer = 1
+				sb.collision_mask = 1
+				var cs := CollisionShape3D.new()
+				if node_name.begins_with("LightMast") or node_name == "WaterTower" or node_name == "FuelTanks":
+					var cyl := CylinderShape3D.new()
+					cyl.radius = clampf(maxf(aabb.size.x, aabb.size.z) * 0.45, 0.25, 24.0)
+					cyl.height = maxf(aabb.size.y, 0.5)
+					cs.shape = cyl
+				else:
+					var bs := BoxShape3D.new()
+					bs.size = Vector3(maxf(aabb.size.x, 0.3), maxf(aabb.size.y, 0.3), maxf(aabb.size.z, 0.3))
+					cs.shape = bs
+				cs.position = aabb.get_center()
+				sb.add_child(cs)
+				mi2.add_child(sb)
+			elif not ground_floor_only or String(key) in ["Steppe", "ApronSlab", "Asphalt"]:
 				var faces := merged.get_faces()
 				if not faces.is_empty():
 					var shape := ConcavePolygonShape3D.new()
@@ -852,6 +875,161 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 	if inst.get_parent() != null:
 		inst.get_parent().remove_child(inst)
 	inst.free()
+
+
+func _spawn_airport_glb_multimesh(file: String, xfs: Array[Transform3D], node_name: String,
+		vis_range: float, cast_shadow: bool, primitive_col: bool) -> void:
+	if xfs.is_empty():
+		return
+	var path := MAP_MODELS + file
+	if not ResourceLoader.exists(path):
+		push_warning("[Airport] missing model: " + path)
+		return
+	var packed := load(path) as PackedScene
+	if packed == null:
+		return
+	var inst := packed.instantiate() as Node3D
+	if inst == null:
+		return
+
+	var parts: Array[MeshInstance3D] = []
+	var stack: Array[Node] = [inst]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for ch in n.get_children():
+			stack.append(ch)
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			parts.append(n as MeshInstance3D)
+
+	var groups := {}
+	for mi in parts:
+		var gt: Transform3D = mi.transform
+		var pnode: Node = mi.get_parent()
+		while pnode != null and pnode != inst:
+			if pnode is Node3D:
+				gt = (pnode as Node3D).transform * gt
+			pnode = pnode.get_parent()
+		for s in range(mi.mesh.get_surface_count()):
+			var sm := mi.mesh.surface_get_material(s)
+			var key := String(sm.resource_name) if sm != null else ""
+			if not groups.has(key):
+				groups[key] = {
+					"v": PackedVector3Array(), "n": PackedVector3Array(),
+					"uv": PackedVector2Array(), "idx": PackedInt32Array(), "mat": sm,
+				}
+			var g: Dictionary = groups[key]
+			var arrays := mi.mesh.surface_get_arrays(s)
+			if arrays.is_empty():
+				continue
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var gv: PackedVector3Array = g["v"]
+			var gn: PackedVector3Array = g["n"]
+			var guv: PackedVector2Array = g["uv"]
+			var gidx: PackedInt32Array = g["idx"]
+			var base := gv.size()
+			for v in verts:
+				gv.append(gt * v)
+			if arrays.size() > Mesh.ARRAY_NORMAL and arrays[Mesh.ARRAY_NORMAL] != null:
+				for nv in arrays[Mesh.ARRAY_NORMAL]:
+					gn.append((gt.basis * nv).normalized())
+			else:
+				for _v in verts:
+					gn.append(Vector3.UP)
+			if arrays.size() > Mesh.ARRAY_TEX_UV and arrays[Mesh.ARRAY_TEX_UV] != null:
+				for uv in arrays[Mesh.ARRAY_TEX_UV]:
+					guv.append(uv)
+			else:
+				for _v in verts:
+					guv.append(Vector2.ZERO)
+			if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null:
+				for ix in arrays[Mesh.ARRAY_INDEX]:
+					gidx.append(base + int(ix))
+			else:
+				for vi in range(verts.size()):
+					gidx.append(base + vi)
+			g["v"] = gv
+			g["n"] = gn
+			g["uv"] = guv
+			g["idx"] = gidx
+
+	var combined_aabb := AABB()
+	var has_aabb := false
+	for key in groups.keys():
+		var g2: Dictionary = groups[key]
+		if (g2["v"] as PackedVector3Array).is_empty():
+			continue
+		var arr: Array = []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = g2["v"]
+		arr[Mesh.ARRAY_NORMAL] = g2["n"]
+		arr[Mesh.ARRAY_TEX_UV] = g2["uv"]
+		arr[Mesh.ARRAY_INDEX] = g2["idx"]
+		var merged := ArrayMesh.new()
+		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var maabb := merged.get_aabb()
+		combined_aabb = maabb if not has_aabb else combined_aabb.merge(maabb)
+		has_aabb = true
+		var mat: Material = _mats.get(key, _mats["Concrete"])
+		_spawn_mm_batch("%s_%s_MM" % [node_name, String(key) if key != "" else "Mat"],
+				merged, xfs, mat, vis_range, cast_shadow)
+
+	if primitive_col and has_aabb:
+		var sb := StaticBody3D.new()
+		sb.name = node_name + "_Col"
+		sb.collision_layer = 1
+		sb.collision_mask = 1
+		var local_ctr := combined_aabb.get_center()
+		var col_shape: Shape3D
+		if node_name.begins_with("LightMast"):
+			var cyl := CylinderShape3D.new()
+			cyl.radius = clampf(maxf(combined_aabb.size.x, combined_aabb.size.z) * 0.25, 0.28, 3.0)
+			cyl.height = maxf(combined_aabb.size.y, 1.0)
+			col_shape = cyl
+		else:
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(maxf(combined_aabb.size.x, 0.3), maxf(combined_aabb.size.y, 0.3), maxf(combined_aabb.size.z, 0.3))
+			col_shape = bs
+		for xf in xfs:
+			var cs := CollisionShape3D.new()
+			cs.shape = col_shape
+			cs.transform = Transform3D(xf.basis, xf * local_ctr)
+			sb.add_child(cs)
+		add_child(sb)
+	inst.free()
+
+
+func _build_airport_occluders() -> void:
+	var occ_root := Node3D.new()
+	occ_root.name = "AirportOccluders"
+	add_child(occ_root)
+	var add_occ := func(oname: String, pos: Vector3, size: Vector3, yaw: float = 0.0) -> void:
+		var box := BoxOccluder3D.new()
+		box.size = size
+		var oi := OccluderInstance3D.new()
+		oi.name = oname
+		oi.occluder = box
+		oi.position = pos
+		oi.rotation.y = yaw
+		occ_root.add_child(oi)
+	# Solid non-hollow structures (inset so exteriors never cull prematurely)
+	add_occ.call("Occ_ControlTower", Vector3(216.0, 18.0, -4.0), Vector3(6.5, 32.0, 6.5), 0.3)
+	add_occ.call("Occ_FuelTanks", Vector3(250.0, _surface_h(250.0, -300.0) + 3.5, -300.0), Vector3(12.0, 6.0, 12.0), 0.3)
+	add_occ.call("Occ_Substation", Vector3(-350.0, _surface_h(-350.0, 120.0) + 2.6, 120.0), Vector3(12.0, 4.5, 8.5), 0.4)
+	# Hangar side walls only (leave 21x6m central fly-through bores 100% open)
+	for hspec in [
+		["A", Vector2(340.0, -185.0), 0.35],
+		["B", Vector2(625.0, 40.0), -0.20],
+		["C", Vector2(-500.0, -40.0), 0.90],
+	]:
+		var htag: String = hspec[0]
+		var hc: Vector2 = hspec[1]
+		var hyaw: float = float(hspec[2])
+		var hy := _surface_h(hc.x, hc.y) + 3.0
+		var hbasis := Basis(Vector3.UP, hyaw)
+		for side_idx in [-1.0, 1.0]:
+			var off := hbasis * Vector3(11.2 * float(side_idx), 0.0, 0.0)
+			add_occ.call("Occ_Hangar_%s_%s" % [htag, "L" if side_idx < 0.0 else "R"],
+					Vector3(hc.x, hy, hc.y) + off, Vector3(1.0, 5.0, 25.0), hyaw)
 
 
 # ------------------------------------------------------------------ runway & apron markings
@@ -1196,8 +1374,9 @@ func _build_airport_props_multimesh() -> void:
 					Vector3(ix, _surface_h(ix, iz) + bby * isc - 0.04, iz)))
 		_spawn_mm_batch("AirportBillboards_MM", bb_info["mesh"] as Mesh, bbxfs, wreck_mat, 620.0, false)
 
-	# 5. Chunked CC0 chainlink perimeter fence (3.0 m step, open at runway 08/26 ends)
-	if CC0PropLibrary.has_prop("modular_chainlink_fence"):
+	# 5. Lightweight procedural MultiMesh perimeter fence (9.0 m segment = ~32 tris, open at runway 08/26 ends)
+	var fence_mesh := _build_perimeter_fence_mesh()
+	if fence_mesh != null:
 		var fence_chunks: Dictionary = {}
 		var add_fence := func(fx: float, fz: float, fyaw: float) -> void:
 			var ckey := "%d_%d" % [floori(fx / 512.0), floori(fz / 512.0)]
@@ -1210,24 +1389,86 @@ func _build_airport_props_multimesh() -> void:
 		while fx_pos <= 1010.0:
 			add_fence.call(fx_pos, -1020.0, 0.0)
 			add_fence.call(fx_pos, 1020.0, 0.0)
-			fx_pos += 3.0
+			fx_pos += 9.0
 		var fz_pos := -1010.0
 		while fz_pos <= 1010.0:
 			if absf(fz_pos + 675.0) >= 48.0:
 				add_fence.call(-1020.0, fz_pos, PI * 0.5)
 				add_fence.call(1020.0, fz_pos, PI * 0.5)
-			fz_pos += 3.0
+			fz_pos += 9.0
 		for ckey in fence_chunks.keys():
-			CC0PropLibrary.spawn_multimesh(self, "AirportPerimeterFence_" + String(ckey) + "_MM",
-					"modular_chainlink_fence", fence_chunks[ckey], 520.0, false)
+			_spawn_mm_batch("AirportPerimeterFence_" + String(ckey) + "_MM",
+					fence_mesh, fence_chunks[ckey], null, 520.0, false)
 
 	_build_airport_freestyle_obstacles()
+
+
+func _build_perimeter_fence_mesh() -> ArrayMesh:
+	var st_frame := SurfaceTool.new()
+	st_frame.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	# Two thin steel posts + top & bottom rails across a 9.0 m bay (24 box tris total)
+	st_frame.append_from(box, 0, Transform3D(Basis().scaled(Vector3(0.09, 2.6, 0.09)), Vector3(-4.5, 1.3, 0.0)))
+	st_frame.append_from(box, 0, Transform3D(Basis().scaled(Vector3(0.09, 2.6, 0.09)), Vector3(4.5, 1.3, 0.0)))
+	st_frame.append_from(box, 0, Transform3D(Basis().scaled(Vector3(9.0, 0.06, 0.06)), Vector3(0.0, 2.48, 0.0)))
+	st_frame.append_from(box, 0, Transform3D(Basis().scaled(Vector3(9.0, 0.06, 0.06)), Vector3(0.0, 0.12, 0.0)))
+	var mesh := st_frame.commit()
+
+	var frame_mat := StandardMaterial3D.new()
+	frame_mat.albedo_color = Color(0.42, 0.44, 0.45)
+	frame_mat.metallic = 0.45
+	frame_mat.roughness = 0.68
+	mesh.surface_set_material(0, frame_mat)
+
+	# Wire mesh diamond panel (2 triangles)
+	var st_wire := SurfaceTool.new()
+	st_wire.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_wire.set_normal(Vector3(0.0, 0.0, 1.0))
+	st_wire.set_uv(Vector2(0.0, 0.0))
+	st_wire.add_vertex(Vector3(-4.48, 2.46, 0.0))
+	st_wire.set_uv(Vector2(18.0, 0.0))
+	st_wire.add_vertex(Vector3(4.48, 2.46, 0.0))
+	st_wire.set_uv(Vector2(18.0, 5.0))
+	st_wire.add_vertex(Vector3(4.48, 0.12, 0.0))
+	st_wire.set_uv(Vector2(0.0, 0.0))
+	st_wire.add_vertex(Vector3(-4.48, 2.46, 0.0))
+	st_wire.set_uv(Vector2(18.0, 5.0))
+	st_wire.add_vertex(Vector3(4.48, 0.12, 0.0))
+	st_wire.set_uv(Vector2(0.0, 5.0))
+	st_wire.add_vertex(Vector3(-4.48, 0.12, 0.0))
+	st_wire.commit(mesh)
+
+	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for y in range(32):
+		for x in range(32):
+			if ((x + y) % 16) < 2 or ((x - y + 32) % 16) < 2:
+				img.set_pixel(x, y, Color(0.46, 0.48, 0.50, 0.92))
+	var wire_tex := ImageTexture.create_from_image(img)
+	var wire_mat := StandardMaterial3D.new()
+	wire_mat.albedo_texture = wire_tex
+	wire_mat.albedo_color = Color(0.75, 0.77, 0.79, 1.0)
+	wire_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	wire_mat.alpha_scissor_threshold = 0.35
+	wire_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	wire_mat.roughness = 0.72
+	mesh.surface_set_material(1, wire_mat)
+	return mesh
 
 
 func _build_airport_freestyle_obstacles() -> void:
 	var obs_root := Node3D.new()
 	obs_root.name = "AirportFreestyleObstacles"
 	add_child(obs_root)
+	var col_body := StaticBody3D.new()
+	col_body.name = "AirportFreestyleObstaclesCol"
+	col_body.collision_layer = 1
+	col_body.collision_mask = 1
+	obs_root.add_child(col_body)
+
+	var obs_buckets: Dictionary = {}
+	var col_shapes: Dictionary = {}
 
 	var place_cc0 := func(prop_id: String, x: float, z: float, tier_y: float,
 			yaw: float, sc: float, shadow: bool = false) -> void:
@@ -1235,8 +1476,36 @@ func _build_airport_freestyle_obstacles() -> void:
 			return
 		var aabb := CC0PropLibrary.get_aabb(prop_id)
 		var base_y := _surface_h(x, z) - aabb.position.y * sc + tier_y - 0.02
-		CC0PropLibrary.instantiate_prop(obs_root, prop_id, Vector3(x, base_y, z),
-				yaw, sc, true, 480.0, shadow)
+		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(x, base_y, z))
+		var bkey := "%s|%s" % [prop_id, "1" if shadow else "0"]
+		if not obs_buckets.has(bkey):
+			obs_buckets[bkey] = {
+				"slug": prop_id,
+				"shadow": shadow,
+				"xfs": [] as Array[Transform3D],
+			}
+		((obs_buckets[bkey] as Dictionary)["xfs"] as Array[Transform3D]).append(xf)
+
+		var ckey := "%s|%.2f" % [prop_id, sc]
+		if not col_shapes.has(ckey):
+			var cshape: Shape3D
+			if prop_id == "barrel_01":
+				var cyl := CylinderShape3D.new()
+				cyl.radius = clampf(maxf(aabb.size.x, aabb.size.z) * 0.44 * sc, 0.18, 4.0)
+				cyl.height = maxf(aabb.size.y * sc, 0.25)
+				cshape = cyl
+			else:
+				var bs := BoxShape3D.new()
+				bs.size = Vector3(
+						maxf(aabb.size.x * sc, 0.25),
+						maxf(aabb.size.y * sc, 0.25),
+						maxf(aabb.size.z * sc, 0.25))
+				cshape = bs
+			col_shapes[ckey] = cshape
+		var cs := CollisionShape3D.new()
+		cs.shape = col_shapes[ckey]
+		cs.transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(x, base_y, z) + Basis(Vector3.UP, yaw) * (aabb.get_center() * sc))
+		col_body.add_child(cs)
 
 	# Zone 1: North Apron Crate & Container Chicane framing Gate 2 (-14, -24, dir=+Z)
 	place_cc0.call("shipping_container_cc0", -19.2, -24.0, 0.0, PI * 0.5, 1.0, true)
@@ -1300,6 +1569,12 @@ func _build_airport_freestyle_obstacles() -> void:
 		var jb_pt := g24_center + g24_right * (3.6 * float(side_sgn)) + g24_dir * 3.0
 		place_cc0.call("concrete_road_barrier", jb_pt.x, jb_pt.y, 0.0, g24_yaw + PI * 0.5, 1.35, false)
 
+	for bkey in obs_buckets.keys():
+		var entry: Dictionary = obs_buckets[bkey]
+		CC0PropLibrary.spawn_multimesh(obs_root,
+				"FreestyleObs_%s_MM" % String(bkey).replace("|", "_"),
+				String(entry["slug"]), entry["xfs"], 480.0, bool(entry["shadow"]))
+
 
 # ------------------------------------------------------------------ real MultiMesh trees (NO yellow cones!)
 func _is_tree_spot_valid(x: float, z: float) -> bool:
@@ -1321,9 +1596,11 @@ func _build_airport_trees() -> void:
 	if veg_trees.is_empty():
 		return
 	var q := QualityManagerScript.get_active_level()
+	var eco := QualityManagerScript.is_eco_mode()
+	var low_or_eco := (q == QualityManagerScript.Level.LOW) or eco
 	var veg_range := float(QualityManagerScript.get_value("veg_range", 620.0))
-	var cast_shadows := (q >= QualityManagerScript.Level.HIGH)
-	var per_cluster_skip := 2 if q == QualityManagerScript.Level.LOW else 1
+	var cast_shadows := (q >= QualityManagerScript.Level.HIGH) and not eco
+	var per_cluster_skip := 2 if low_or_eco else 1
 
 	var tree_buckets: Array[Dictionary] = []
 	for _ti in range(veg_trees.size()):
@@ -1366,7 +1643,7 @@ func _build_airport_trees() -> void:
 		Vector2(-225.0, 336.0), Vector2(-178.0, 338.0),
 	]:
 		add_tree.call(gp.x, gp.y, _airport_rng.randf_range(1.12, 1.42))
-	var scatter_n := 190 if q == QualityManagerScript.Level.LOW else (320 if q == QualityManagerScript.Level.MEDIUM else 420)
+	var scatter_n := 190 if low_or_eco else (320 if q == QualityManagerScript.Level.MEDIUM else 420)
 	for _i in range(scatter_n):
 		var px := _airport_rng.randf_range(-980.0, 980.0)
 		var pz := _airport_rng.randf_range(-980.0, 980.0)

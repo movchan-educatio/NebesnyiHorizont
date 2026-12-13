@@ -357,7 +357,6 @@ func _build_hud() -> void:
 	loss_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
 	loss_lbl.add_theme_constant_override("outline_size", 5)
 	loss_panel.add_child(loss_lbl)
-
 	_refresh_telemetry_label()
 
 
@@ -441,7 +440,14 @@ func _process(delta: float) -> void:
 		var jolt_amt := exp(-_jolt_age * 5.0) if (_jolt_age >= 0.0 and _jolt_age < 0.7) else 0.0
 		_rf_mat.set_shader_parameter("jolt", jolt_amt)
 
-	_refresh_telemetry_label()
+	_telem_accum += delta
+	if _telem_accum >= 0.066:
+		_telem_accum = 0.0
+		_refresh_telemetry_label()
+
+
+var _telem_accum := 0.0
+var _last_telem_txt := ""
 
 
 func _update_camera_pose(delta: float) -> void:
@@ -483,14 +489,18 @@ func _refresh_telemetry_label() -> void:
 	var gx := int(round(500.0 + _impact_pos.x))
 	var gz := int(round(500.0 + _impact_pos.z))
 	var is_en := Loc.get_language() == Loc.Language.EN
+	var next_t: String
 	if is_en:
-		_telemetry_lbl.text = "GRID %04dE %04dN\nALT %dm  DIST %dm  ZOOM %.1fx" % [
+		next_t = "GRID %04dE %04dN\nALT %dm  DIST %dm  ZOOM %.1fx" % [
 			gx, gz, int(round(alt)), int(round(slant)), zoom_x
 		]
 	else:
-		_telemetry_lbl.text = "СІТКА %04dE %04dN\nВИС %dм  ВІДСТ %dм  ЗУМ %.1fx" % [
+		next_t = "СІТКА %04dE %04dN\nВИС %dм  ВІДСТ %dм  ЗУМ %.1fx" % [
 			gx, gz, int(round(alt)), int(round(slant)), zoom_x
 		]
+	if next_t != _last_telem_txt:
+		_last_telem_txt = next_t
+		_telemetry_lbl.text = next_t
 
 
 func _input(event: InputEvent) -> void:

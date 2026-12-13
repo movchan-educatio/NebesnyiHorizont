@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://shn4lkcfox70"
-path="res://.godot/imported/FPV_Ruins_Map_wood_planks_dirt_diff_2k.webp-e41207c169a20ad298757559beeef551.ctex"
+path.s3tc="res://.godot/imported/FPV_Ruins_Map_wood_planks_dirt_diff_2k.webp-e41207c169a20ad298757559beeef551.s3tc.ctex"
+path.etc2="res://.godot/imported/FPV_Ruins_Map_wood_planks_dirt_diff_2k.webp-e41207c169a20ad298757559beeef551.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "80374685479d94325ae0494d2a81e897"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://maps/ruins/FPV_Ruins_Map_wood_planks_dirt_diff_2k.webp"
-dest_files=["res://.godot/imported/FPV_Ruins_Map_wood_planks_dirt_diff_2k.webp-e41207c169a20ad298757559beeef551.ctex"]
+dest_files=["res://.godot/imported/FPV_Ruins_Map_wood_planks_dirt_diff_2k.webp-e41207c169a20ad298757559beeef551.s3tc.ctex", "res://.godot/imported/FPV_Ruins_Map_wood_planks_dirt_diff_2k.webp-e41207c169a20ad298757559beeef551.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -39,5 +41,5 @@ process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=0
+process/size_limit=1024
 detect_3d/compress_to=1

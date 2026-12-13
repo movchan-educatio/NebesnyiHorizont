@@ -225,34 +225,39 @@ static func instantiate_prop(parent: Node3D, prop_id: String, pos: Vector3,
 	parent.add_child(mi)
 
 	if with_collision:
-		var use_trimesh := prop_id in [
-			"modular_chainlink_fence",
-			"modular_industrial_pipes_01",
+		var use_cyl := prop_id in [
 			"street_lamp_02",
-			"steel_frame_shelves_01",
-			"industrial_storage_cart",
-			"covered_car",
+			"tree_stump_01",
+			"tree_stump_02",
+			"barrel_01",
+			"barrel_02",
+			"barrel_03",
+			"barrel_stove",
+		]
+		var use_convex := prop_id in [
 			"boulder_01",
 			"rock_07",
-			"tree_stump_01",
+			"covered_car",
 		]
-		var shape_key := "%s|%s" % [prop_id, "tri" if use_trimesh else "box"]
+		var shape_kind := "cyl" if use_cyl else ("cvx" if use_convex else "box")
+		var shape_key := "%s|%s" % [prop_id, shape_kind]
 		var shape: Shape3D = _shape_cache.get(shape_key, null) as Shape3D
+		var aabb := mesh.get_aabb()
 		if shape == null:
-			if use_trimesh:
-				var faces := mesh.get_faces()
-				if not faces.is_empty():
-					var tri := ConcavePolygonShape3D.new()
-					tri.backface_collision = false
-					tri.set_faces(faces)
-					shape = tri
-			else:
-				var box := mesh.get_aabb()
+			if use_cyl:
+				var cs_cyl := CylinderShape3D.new()
+				cs_cyl.radius = clampf(maxf(aabb.size.x, aabb.size.z) * 0.45, 0.12, 4.0)
+				cs_cyl.height = maxf(aabb.size.y, 0.25)
+				shape = cs_cyl
+			elif use_convex:
+				var cvx := mesh.create_convex_shape(true, true)
+				if cvx != null:
+					shape = cvx
+			if shape == null:
 				var bs := BoxShape3D.new()
-				bs.size = Vector3(maxf(box.size.x, 0.2), maxf(box.size.y, 0.2), maxf(box.size.z, 0.2))
+				bs.size = Vector3(maxf(aabb.size.x, 0.2), maxf(aabb.size.y, 0.2), maxf(aabb.size.z, 0.2))
 				shape = bs
-			if shape != null:
-				_shape_cache[shape_key] = shape
+			_shape_cache[shape_key] = shape
 		if shape != null:
 			var sb := StaticBody3D.new()
 			sb.name = prop_id + "_Col"
@@ -260,8 +265,8 @@ static func instantiate_prop(parent: Node3D, prop_id: String, pos: Vector3,
 			sb.collision_mask = 1
 			var cs := CollisionShape3D.new()
 			cs.shape = shape
-			if not use_trimesh:
-				cs.position = mesh.get_aabb().get_center()
+			if not (shape is ConvexPolygonShape3D):
+				cs.position = aabb.get_center()
 			sb.add_child(cs)
 			mi.add_child(sb)
 	return mi

@@ -19,7 +19,7 @@ enum Component {CROSSHAIR, STATUS, HEADING, SPEED, ALTITUDE, LADDER, STICKS, RPM
 @onready var status := $HUDStatus
 
 # Flight data
-var hud_timer := 0.1
+var hud_timer := 0.06
 var hud_delta := 0.0
 var hud_position := Vector3.ZERO
 var hud_angles := Vector3.ZERO
@@ -36,6 +36,9 @@ var _last_s3d := -1.0
 var _last_res := Vector2(-1.0, -1.0)
 var _comp_visible := {}
 var _desktop_reset_btn: Button = null
+var _cached_scene: Node = null
+var _cached_fpv_overlay: CanvasLayer = null
+var _last_flight_mode_text: String = ""
 
 
 func _ready() -> void:
@@ -199,7 +202,9 @@ func apply_hud_customization() -> void:
 
 func _sync_cinematic_for_quality(lvl: int) -> void:
 	if _cinematic_rect != null and is_instance_valid(_cinematic_rect):
-		_cinematic_rect.visible = (lvl > QualityManager.Level.LOW)
+		var gfx := get_node_or_null("/root/Graphics")
+		var eco_on := gfx != null and gfx.has_method("is_eco_mode") and bool(gfx.call("is_eco_mode"))
+		_cinematic_rect.visible = (lvl > QualityManager.Level.LOW) and not eco_on
 		if _cinematic_rect.visible:
 			_sync_cinematic_rcas()
 
@@ -224,15 +229,20 @@ func _process(_delta: float) -> void:
 	if _cinematic_rect != null and is_instance_valid(_cinematic_rect):
 		var tree := get_tree()
 		var sc := tree.current_scene if tree != null else null
+		if sc != _cached_scene:
+			_cached_scene = sc
+			_cached_fpv_overlay = sc.get_node_or_null("FPVOverlay") as CanvasLayer if sc != null else null
 		var tac_on := false
 		if sc != null:
 			var vo: Variant = sc.get("_vision_overlay")
 			if vo is CanvasItem and (vo as CanvasItem).visible:
 				tac_on = true
-			var fpv_ov := sc.get_node_or_null("FPVOverlay") as CanvasLayer
-			if fpv_ov != null and fpv_ov.visible and fpv_ov.has_method("is_user_visible") and bool(fpv_ov.call("is_user_visible")):
+			if _cached_fpv_overlay != null and is_instance_valid(_cached_fpv_overlay) and _cached_fpv_overlay.visible \
+					and _cached_fpv_overlay.has_method("is_user_visible") and bool(_cached_fpv_overlay.call("is_user_visible")):
 				tac_on = true
-		var want_cinematic := (QualityManager.get_active_level() > QualityManager.Level.LOW) and not tac_on
+		var gfx := get_node_or_null("/root/Graphics")
+		var eco_on := gfx != null and gfx.has_method("is_eco_mode") and bool(gfx.call("is_eco_mode"))
+		var want_cinematic := (QualityManager.get_active_level() > QualityManager.Level.LOW) and not eco_on and not tac_on
 		if _cinematic_rect.visible != want_cinematic:
 			_cinematic_rect.visible = want_cinematic
 		if _cinematic_rect.visible:
@@ -324,7 +334,10 @@ func update_data(dt: float, position: Vector3, angles: Vector3, velocity: Vector
 
 
 func update_flight_mode(mode: int) -> void:
-	$MarginContainer/FlightMode.text = FlightController.mode_name(mode)
+	var next := FlightController.mode_name(mode)
+	if next != _last_flight_mode_text:
+		_last_flight_mode_text = next
+		$MarginContainer/FlightMode.text = next
 
 
 func reset_data() -> void:

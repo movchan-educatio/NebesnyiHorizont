@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dorox4ngy8lkg"
-path="res://.godot/imported/FPV_Ruins_Map_wild_rooibos_bush_arm_1k.webp-5dd0c405f13061f0a45031e0da2e31bb.ctex"
+path.s3tc="res://.godot/imported/FPV_Ruins_Map_wild_rooibos_bush_arm_1k.webp-5dd0c405f13061f0a45031e0da2e31bb.s3tc.ctex"
+path.etc2="res://.godot/imported/FPV_Ruins_Map_wild_rooibos_bush_arm_1k.webp-5dd0c405f13061f0a45031e0da2e31bb.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "bfb885557d5bf148c1f4a64c32da1b73"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://maps/ruins/FPV_Ruins_Map_wild_rooibos_bush_arm_1k.webp"
-dest_files=["res://.godot/imported/FPV_Ruins_Map_wild_rooibos_bush_arm_1k.webp-5dd0c405f13061f0a45031e0da2e31bb.ctex"]
+dest_files=["res://.godot/imported/FPV_Ruins_Map_wild_rooibos_bush_arm_1k.webp-5dd0c405f13061f0a45031e0da2e31bb.s3tc.ctex", "res://.godot/imported/FPV_Ruins_Map_wild_rooibos_bush_arm_1k.webp-5dd0c405f13061f0a45031e0da2e31bb.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -39,5 +41,5 @@ process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=0
+process/size_limit=512
 detect_3d/compress_to=1

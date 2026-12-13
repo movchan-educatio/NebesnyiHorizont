@@ -411,6 +411,9 @@ func set_menu_preview(on: bool) -> void:
 ## Open the full layout editor from the Controls/HUD settings screen or
 ## from the in-flight pause/quick-options drawer.
 func open_layout_editor(close_preview_after: bool = false, on_closed: Callable = Callable(), force_safe_area: Variant = null) -> void:
+	var gfx := get_node_or_null("/root/Graphics")
+	if gfx != null and gfx.has_method("set_power_state"):
+		gfx.call("set_power_state", 3) # PowerState.HUD_EDITOR
 	_layout_close_preview_after = close_preview_after
 	_layout_on_closed = on_closed
 	_layout_was_enabled = enabled
@@ -1030,6 +1033,15 @@ func _on_layout_done_pressed() -> void:
 	else:
 		process_mode = _layout_prev_process_mode
 	layout_editor_closed.emit()
+	var gfx_done := get_node_or_null("/root/Graphics")
+	if gfx_done != null and gfx_done.has_method("set_power_state"):
+		var in_flight := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
+		if tree != null and tree.paused:
+			gfx_done.call("set_power_state", 2) # PowerState.PAUSE
+		elif in_flight:
+			gfx_done.call("set_power_state", 0) # PowerState.FLIGHT
+		else:
+			gfx_done.call("set_power_state", 1) # PowerState.MENU
 	if on_closed.is_valid():
 		on_closed.call()
 

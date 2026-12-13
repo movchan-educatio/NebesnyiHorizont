@@ -685,17 +685,17 @@ func _impact() -> void:
 	phase = Phase.DEAD
 	set_deferred("collision_layer", 0)
 	set_deferred("collision_mask", 0)
-	if _target != null and is_instance_valid(_target):
+	if _target != null and is_instance_valid(_target) and _target.is_inside_tree():
 		var level := _find_level()
 		var combat: Node = null
-		if level != null:
+		if level != null and is_instance_valid(level):
 			combat = level.get_node_or_null("CombatSystem")
 		var dmg := impact_damage
 		if Global.difficulty == Global.Difficulty.RECRUIT:
 			dmg *= 0.72
 		elif Global.difficulty == Global.Difficulty.ACE:
 			dmg *= 1.25
-		if combat != null and combat.has_method("damage_drone"):
+		if combat != null and is_instance_valid(combat) and combat.has_method("damage_drone"):
 			combat.call("damage_drone", dmg, _target.global_position, global_position)
 		elif _target.has_method("take_damage"):
 			_target.call("take_damage", dmg)

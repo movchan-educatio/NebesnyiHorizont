@@ -5,6 +5,8 @@ class_name WeaponFx
 extends RefCounted
 
 const MAX_ACTIVE_CASINGS := 12
+const CASING_POOL_CAP := 16
+const ExplosionPoolRef = preload("res://combat/explosion.gd")
 
 static var _heat_shader: Shader = null
 static var _smoke_tex: ImageTexture = null
@@ -15,6 +17,7 @@ static var _shell_brass_mesh: CylinderMesh = null
 static var _shell_shotgun_hull_mesh: CylinderMesh = null
 static var _shell_brass_mat: StandardMaterial3D = null
 static var _shell_red_mat: StandardMaterial3D = null
+static var _casing_pool: Array = []
 static var _active_casings: int = 0
 
 
@@ -378,18 +381,7 @@ static func decay_muzzle_fx(rig: Dictionary, flash_timer: float) -> void:
 			light.light_energy = k * 5.6
 
 
-static func _on_casing_exited() -> void:
-	_active_casings = maxi(0, _active_casings - 1)
-
-
-static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
-		is_shotgun: bool = false, inherit_vel: Vector3 = Vector3.ZERO) -> void:
-	if DisplayServer.get_name() == "headless":
-		return
-	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
-		return
-	if _active_casings >= MAX_ACTIVE_CASINGS:
-		return
+static func _ensure_shell_resources() -> void:
 	if _shell_brass_mesh == null:
 		_shell_brass_mesh = CylinderMesh.new()
 		_shell_brass_mesh.top_radius = 0.008
@@ -410,18 +402,83 @@ static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
 		_shell_red_mat.albedo_color = Color(0.76, 0.11, 0.09)
 		_shell_red_mat.roughness = 0.45
 
-	var casing := Node3D.new()
-	casing.name = "ShellCasing"
-	var body := MeshInstance3D.new()
-	body.mesh = _shell_shotgun_hull_mesh if is_shotgun else _shell_brass_mesh
-	body.material_override = _shell_red_mat if is_shotgun else _shell_brass_mat
-	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	body.rotation_degrees.x = 90.0
-	casing.add_child(body)
-	parent.add_child(casing)
+
+static func prewarm(parent: Node = null) -> void:
+	_ensure_shell_resources()
+	if DisplayServer.get_name() == "headless":
+		return
+	var root := ExplosionPoolRef.vfx_pool_root(parent)
+	if root == null:
+		return
+	_casing_pool = _casing_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	while _casing_pool.size() < 4:
+		var casing := Node3D.new()
+		casing.name = "ShellCasing"
+		var body := MeshInstance3D.new()
+		body.mesh = _shell_brass_mesh
+		body.material_override = _shell_brass_mat
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.rotation_degrees.x = 90.0
+		casing.add_child(body)
+		casing.visible = false
+		root.add_child(casing)
+		_casing_pool.append(casing)
+
+
+static func _release_casing(casing: Node3D) -> void:
+	_active_casings = maxi(0, _active_casings - 1)
+	if casing == null or not is_instance_valid(casing) or casing.is_queued_for_deletion():
+		return
+	casing.visible = false
+	var root := ExplosionPoolRef.vfx_pool_root(casing)
+	if root == null or not is_instance_valid(root):
+		casing.queue_free()
+		return
+	_casing_pool = _casing_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	if _casing_pool.size() >= CASING_POOL_CAP:
+		casing.queue_free()
+		return
+	if casing.get_parent() != root:
+		casing.call_deferred("reparent", root, false)
+	_casing_pool.append(casing)
+
+
+static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
+		is_shotgun: bool = false, inherit_vel: Vector3 = Vector3.ZERO) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	if _active_casings >= MAX_ACTIVE_CASINGS:
+		return
+	_ensure_shell_resources()
+
+	var casing: Node3D = null
+	var body: MeshInstance3D = null
+	while not _casing_pool.is_empty() and casing == null:
+		var cand = _casing_pool.pop_back()
+		if cand != null and is_instance_valid(cand) and not (cand as Node).is_queued_for_deletion():
+			casing = cand as Node3D
+	if casing == null:
+		casing = Node3D.new()
+		casing.name = "ShellCasing"
+		body = MeshInstance3D.new()
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.rotation_degrees.x = 90.0
+		casing.add_child(body)
+		parent.add_child(casing)
+	else:
+		if casing.get_child_count() > 0:
+			body = casing.get_child(0) as MeshInstance3D
+		if casing.get_parent() != parent:
+			casing.reparent(parent, false)
+	if body != null:
+		body.mesh = _shell_shotgun_hull_mesh if is_shotgun else _shell_brass_mesh
+		body.material_override = _shell_red_mat if is_shotgun else _shell_brass_mat
+	casing.visible = true
 	casing.global_position = world_pos
+	casing.rotation = Vector3.ZERO
 	_active_casings += 1
-	casing.tree_exiting.connect(_on_casing_exited, CONNECT_ONE_SHOT)
 
 	var eject_vel := inherit_vel + basis.x * randf_range(1.6, 2.5) + basis.y * randf_range(0.7, 1.4) + basis.z * randf_range(0.3, 0.8)
 	var spin := Vector3(randf_range(10.0, 22.0), randf_range(-16.0, 16.0), randf_range(12.0, 24.0))
@@ -430,7 +487,15 @@ static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
 	var end_pos := world_pos + eject_vel * 0.45 + Vector3(0.0, -1.65, 0.0)
 	tween.tween_property(casing, "global_position", end_pos, 0.48).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tween.tween_property(casing, "rotation", spin, 0.48)
-	tween.chain().tween_callback(casing.queue_free)
+	tween.chain().tween_callback(Callable(WeaponFx, "_release_casing").bind(casing))
+
+
+static func clear_level_pools() -> void:
+	for c in _casing_pool:
+		if c != null and is_instance_valid(c):
+			(c as Node).queue_free()
+	_casing_pool.clear()
+	_active_casings = 0
 
 
 static func reset_level_counters() -> void:

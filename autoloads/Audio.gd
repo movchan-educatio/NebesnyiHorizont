@@ -156,32 +156,55 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
 
-func _notification(what: int) -> void:
-	if not (OS.has_feature("ios") or OS.get_name() == "iOS" \
-			or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI")):
+func _is_true_mobile_or_qa_pause() -> bool:
+	return OS.has_feature("ios") or OS.get_name() == "iOS" \
+			or OS.has_feature("mobile") or OS.get_environment("QA_TEST_IOS_PAUSE") == "1"
+
+
+func on_app_backgrounded() -> void:
+	if _application_suspended:
 		return
-	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
-		# iOS may send focus-out and pause for the same interruption. Preserve
-		# the original user mute state rather than recording an OS mute twice.
-		if not _application_suspended:
-			_application_suspended = true
-			_resume_bus_mutes.clear()
-			for i in range(AudioServer.bus_count):
-				_resume_bus_mutes.append(AudioServer.is_bus_mute(i))
+	_application_suspended = true
+	_resume_bus_mutes.clear()
+	for i in range(AudioServer.bus_count):
+		_resume_bus_mutes.append(AudioServer.is_bus_mute(i))
+	if AudioServer.bus_count > 0:
+		AudioServer.set_bus_mute(0, true)
+	for p in [_music, _radio_player, _static_player]:
+		if p != null and is_instance_valid(p) and p.playing:
+			p.stream_paused = true
+
+
+func on_app_resumed() -> void:
+	if not _application_suspended:
+		return
+	_application_suspended = false
+	_restore_after_audio_interruption()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		if _is_true_mobile_or_qa_pause():
+			on_app_backgrounded()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if _is_true_mobile_or_qa_pause():
+			on_app_backgrounded()
 	elif _application_suspended and (what == NOTIFICATION_APPLICATION_RESUMED \
 			or what == NOTIFICATION_APPLICATION_FOCUS_IN):
-		_application_suspended = false
-		call_deferred("_restore_after_audio_interruption")
+		on_app_resumed()
 
 
 func _restore_after_audio_interruption() -> void:
 	if not is_inside_tree():
 		return
-	# Do not leave a stale OS-interruption mute behind.  Reapply the user's
+	# Do not leave a stale OS-interruption mute behind. Reapply the user's
 	# master/music/SFX levels; the active level then recomputes its ducking mix.
 	for i in range(mini(AudioServer.bus_count, _resume_bus_mutes.size())):
 		AudioServer.set_bus_mute(i, _resume_bus_mutes[i])
 	_resume_bus_mutes.clear()
+	for p in [_music, _radio_player, _static_player]:
+		if p != null and is_instance_valid(p) and p.stream_paused:
+			p.stream_paused = false
 	update_master_volume()
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("_on_audio_resumed"):

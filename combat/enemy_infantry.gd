@@ -1488,22 +1488,25 @@ func _muzzle_flash(position: Vector3) -> void:
 
 
 func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
-	if is_destroyed:
+	if is_destroyed or not is_inside_tree() or not is_instance_valid(self):
 		return
+	var parent := get_parent()
+	var valid_parent := parent != null and is_instance_valid(parent) and parent.is_inside_tree()
 	health -= amount
-	if hit_position != Vector3.ZERO and health > 0.0:
-		ExplosionScript.spark_burst(get_parent(), hit_position)
+	if hit_position != Vector3.ZERO and health > 0.0 and valid_parent:
+		ExplosionScript.spark_burst(parent, hit_position)
 	var now := Time.get_ticks_msec()
 	if now - _last_hit_fx_ms > 110:
 		_last_hit_fx_ms = now
 		var fx_pos := hit_position if hit_position != Vector3.ZERO \
 				else global_position + Vector3.UP * 1.15
-		DestructionFxScript.hit(get_parent(), self, fx_pos, "infantry", 1.0)
-		CombatSfxScript.play_infantry_hit(get_parent(), fx_pos, -4.0)
-		if health > 0.0:
-			CombatSfxScript.play_hitmarker(get_parent(), false, -2.5)
+		if valid_parent:
+			DestructionFxScript.hit(parent, self, fx_pos, "infantry", 1.0)
+			CombatSfxScript.play_infantry_hit(parent, fx_pos, -4.0)
+			if health > 0.0:
+				CombatSfxScript.play_hitmarker(parent, false, -2.5)
 	_suppress_timer = 2.6
-	if _detailed_rig != null:
+	if _detailed_rig != null and is_instance_valid(_detailed_rig):
 		_detailed_rig.hit_react(amount >= 20.0)
 	_flash()
 	_alert_group(global_position)
@@ -1593,19 +1596,19 @@ func _destroy() -> void:
 	collision_layer = 0
 	collision_mask = 0
 	_burst_left = 0
-	if _label != null:
+	if _label != null and is_instance_valid(_label):
 		_label.visible = false
 	for mesh in _meshes:
 		if is_instance_valid(mesh):
 			mesh.material_overlay = null
 	var parent := get_parent()
-	if parent != null:
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		ExplosionScript.spark_burst(parent, global_position + Vector3.UP * 1.1)
 		ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 0.3, 8.0)
 		CombatSfxScript.play_soldier_death(parent,
 				global_position + Vector3.UP * 1.0, -3.5)
-	if _detailed_rig != null:
-		if _using_proxy and _distance < 150.0 and _lod_proxy != null and _model != null:
+	if _detailed_rig != null and is_instance_valid(_detailed_rig):
+		if _using_proxy and _distance < 150.0 and _lod_proxy != null and is_instance_valid(_lod_proxy) and _model != null and is_instance_valid(_model):
 			_using_proxy = false
 			_lod_proxy.visible = false
 			_model.visible = true

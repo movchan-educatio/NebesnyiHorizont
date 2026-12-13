@@ -33,10 +33,22 @@ var _light_tween: Tween = null
 const POOL_ROOT_NAME := "_VfxPoolRoot"
 const EXPLOSION_POOL_CAP := 16
 const SPARK_POOL_CAP := 16
+const MAX_ACTIVE_EXPLOSIONS_LOW := 6
+const MAX_ACTIVE_EXPLOSIONS_HIGH := 10
+const MAX_ACTIVE_COLUMNS_LOW := 6
+const MAX_ACTIVE_COLUMNS_HIGH := 10
 static var _explosion_pool: Array = []
 static var _spark_pool: Array = []
+static var _active_explosion_count := 0
+static var _active_smoke_list: Array = []
+static var _active_fire_list: Array = []
 static var _pool_root_ref: Node3D = null
 static var _particle_quad_cache: Dictionary = {}
+var _counted_active := false
+
+
+static func _is_low_or_eco() -> bool:
+	return QualityManager.get_active_level() == QualityManager.Level.LOW or QualityManager.is_eco_mode()
 
 
 ## Hidden, process-disabled holder for pooled VFX. It lives inside the current
@@ -151,6 +163,9 @@ func _release_to_pool() -> void:
 	if _pooled:
 		return
 	_pooled = true
+	if _counted_active:
+		_counted_active = false
+		_active_explosion_count = maxi(0, _active_explosion_count - 1)
 	set_physics_process(false)
 	for tw in [_flash_tween, _light_tween]:
 		if tw != null and tw.is_valid():
@@ -298,9 +313,21 @@ func _route_last_sfx_bus(parent: Node, bus_name: StringName) -> void:
 		p.set("bus", bus_name)
 
 
+func _exit_tree() -> void:
+	if _counted_active:
+		_counted_active = false
+		_active_explosion_count = maxi(0, _active_explosion_count - 1)
+
+
 func _build_vfx() -> void:
 	if not is_inside_tree():
 		return
+	var low_or_eco := _is_low_or_eco()
+	var max_active := MAX_ACTIVE_EXPLOSIONS_LOW if low_or_eco else MAX_ACTIVE_EXPLOSIONS_HIGH
+	var allow_vfx := (_active_explosion_count < max_active)
+	if allow_vfx and not _counted_active:
+		_counted_active = true
+		_active_explosion_count += 1
 	var tree := get_tree()
 	var scene := tree.current_scene if tree != null else get_parent()
 	if scene != null and is_instance_valid(scene):
@@ -326,6 +353,8 @@ func _build_vfx() -> void:
 				is_real_blast,
 				is_heavy_blast if is_real_blast else false)
 		_route_last_sfx_bus(p, &"Combat")
+	if not allow_vfx:
+		return
 	if damage > 0.0:
 		# A delayed, quieter tail makes the blast read as a real pressure wave
 		# rather than a single dry sample.  Ambient explosions skip it to keep
@@ -354,9 +383,11 @@ func _build_vfx() -> void:
 				global_position.y if is_aerial else true_ground_y, is_aerial)
 	else:
 		_spawn_flash()
-		_spawn_light()
+		if not low_or_eco:
+			_spawn_light()
 	_spawn_flash()
-	_spawn_light()
+	if not low_or_eco:
+		_spawn_light()
 	_spawn_crater()
 
 
@@ -398,6 +429,9 @@ static func clear_level_pools() -> void:
 		if node != null and is_instance_valid(node):
 			(node as Node).queue_free()
 	_spark_pool.clear()
+	_active_smoke_list.clear()
+	_active_fire_list.clear()
+	_active_explosion_count = 0
 	_pool_root_ref = null
 
 
@@ -533,7 +567,7 @@ func _spawn_crater() -> void:
 	clods_root.name = "CraterClods"
 	parent_node.add_child(clods_root)
 	clods_root.global_position = Vector3.ZERO
-	var low_q := QualityManager.get_active_level() == QualityManager.Level.LOW
+	var low_q := _is_low_or_eco()
 	var clod_count := 3 if low_q else 7
 	for i in range(clod_count):
 		var a := TAU * float(i) / float(clod_count) + randf() * 0.4
@@ -714,10 +748,16 @@ func _spawn_light() -> void:
 
 ## Persistent smoke column for a destroyed target / burning wreck.
 static func smoke_column(parent: Node, world_position: Vector3, duration: float = 26.0) -> void:
-	if DisplayServer.get_name() == "headless" or parent == null:
+	if DisplayServer.get_name() == "headless" or parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
 		return
+	_active_smoke_list = _active_smoke_list.filter(func(n) -> bool: return is_instance_valid(n) and not (n as Node).is_queued_for_deletion())
+	var col_cap := MAX_ACTIVE_COLUMNS_LOW if _is_low_or_eco() else MAX_ACTIVE_COLUMNS_HIGH
+	while _active_smoke_list.size() >= col_cap:
+		var oldest := _active_smoke_list.pop_front() as Node
+		if oldest != null and is_instance_valid(oldest):
+			oldest.queue_free()
 	var smoke := GPUParticles3D.new()
-	smoke.amount = 20
+	smoke.amount = 14 if _is_low_or_eco() else 20
 	smoke.lifetime = 3.8
 	smoke.emitting = true
 	smoke.visibility_aabb = AABB(Vector3(-35, -5, -35), Vector3(70, 65, 70))
@@ -741,15 +781,22 @@ static func smoke_column(parent: Node, world_position: Vector3, duration: float 
 	smoke.draw_pass_1 = _particle_quad(1.8, Color(0.5, 0.5, 0.5), false)
 	parent.add_child(smoke)
 	smoke.global_position = world_position
+	_active_smoke_list.append(smoke)
 	_free_after(smoke, duration)
 
 
 ## Short flames on a wreck, removed after `duration` seconds.
 static func fire_column(parent: Node, world_position: Vector3, duration: float = 7.0) -> void:
-	if DisplayServer.get_name() == "headless" or parent == null:
+	if DisplayServer.get_name() == "headless" or parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
 		return
+	_active_fire_list = _active_fire_list.filter(func(n) -> bool: return is_instance_valid(n) and not (n as Node).is_queued_for_deletion())
+	var col_cap := MAX_ACTIVE_COLUMNS_LOW if _is_low_or_eco() else MAX_ACTIVE_COLUMNS_HIGH
+	while _active_fire_list.size() >= col_cap:
+		var oldest := _active_fire_list.pop_front() as Node
+		if oldest != null and is_instance_valid(oldest):
+			oldest.queue_free()
 	var fire := GPUParticles3D.new()
-	fire.amount = 14
+	fire.amount = 10 if _is_low_or_eco() else 14
 	fire.lifetime = 1.0
 	fire.emitting = true
 	fire.visibility_aabb = AABB(Vector3(-10, -5, -10), Vector3(20, 20, 20))
@@ -771,6 +818,7 @@ static func fire_column(parent: Node, world_position: Vector3, duration: float =
 	fire.draw_pass_1 = _particle_quad(0.9, Color(1.0, 0.5, 0.12), true)
 	parent.add_child(fire)
 	fire.global_position = world_position
+	_active_fire_list.append(fire)
 	_free_after(fire, duration)
 
 

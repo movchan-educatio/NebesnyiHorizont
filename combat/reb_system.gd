@@ -143,11 +143,14 @@ func _build_mast(pos: Vector3, directional: bool) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	var tree := get_tree()
+	if tree == null or not is_inside_tree():
+		return
 	if _drone == null or not is_instance_valid(_drone):
-		_drone = get_tree().get_first_node_in_group("player_drone")
-		if _drone == null and get_tree().current_scene != null:
-			_drone = get_tree().current_scene.get_node_or_null("Drone") as Node3D
-		if _drone == null:
+		_drone = tree.get_first_node_in_group("player_drone")
+		if _drone == null and tree.current_scene != null:
+			_drone = tree.current_scene.get_node_or_null("Drone") as Node3D
+		if _drone == null or not is_instance_valid(_drone):
 			return
 	var drone_pos := _drone.global_position
 	distance_m = drone_pos.distance_to(home_position)
@@ -195,7 +198,7 @@ func _physics_process(delta: float) -> void:
 			if not failsafe:
 				failsafe = true
 				failsafe_changed.emit(true)
-			if _radio != null:
+			if _radio != null and is_instance_valid(_radio):
 				_radio.set("input_latency_frames", 28)
 			emit_signal("link_updated", 0.0)
 			return

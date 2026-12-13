@@ -93,6 +93,10 @@ var _virtual_invert_touch: CheckBox = null
 var _latency_label: Label
 ## Timestamp of the last joypad event, used to measure input-to-frame latency.
 var _motion_stamp_usec := -1
+var _ui_text_accum := 0.0
+var _last_live_txt := ""
+var _last_latency_txt := ""
+var _last_status_txt := ""
 var _input_latency_ms := 0.0
 var _has_motion_sample := false
 
@@ -1441,36 +1445,56 @@ func _process(_delta: float) -> void:
 		_radio.set_pitch_stick(values["pitch"])
 		_radio.set_roll_stick(values["roll"])
 
+	var update_texts := false
+	_ui_text_accum += _delta
+	if _ui_text_accum >= 0.066:
+		_ui_text_accum = 0.0
+		update_texts = true
+
 	for i in range(_channel_bars.size()):
 		var value: float = values[CHANNELS[i]]
 		_channel_bars[i].value = value
-		_channel_values[i].text = "0.00" if absf(value) < 0.005 else "%+.2f" % value
+		if update_texts:
+			var next_ct := "0.00" if absf(value) < 0.005 else "%+.2f" % value
+			if _channel_values[i].text != next_ct:
+				_channel_values[i].text = next_ct
 
 	if _is_virtual():
 		for i in range(_axis_bars.size()):
 			var raw := MobileInput.axis(i) if i < 4 else 0.0
 			_axis_bars[i].value = raw
-			_axis_values[i].text = "0.00" if absf(raw) < 0.005 else "%+.2f" % raw
+			if update_texts:
+				var next_at := "0.00" if absf(raw) < 0.005 else "%+.2f" % raw
+				if _axis_values[i].text != next_at:
+					_axis_values[i].text = next_at
 	elif Controls.active_device >= 0:
 		for i in range(_axis_bars.size()):
 			var raw := Input.get_joy_axis(Controls.active_device, i)
 			_axis_bars[i].value = raw
-			_axis_values[i].text = "0.00" if absf(raw) < 0.005 else "%+.2f" % raw
+			if update_texts:
+				var next_at := "0.00" if absf(raw) < 0.005 else "%+.2f" % raw
+				if _axis_values[i].text != next_at:
+					_axis_values[i].text = next_at
 	else:
 		for i in range(_axis_bars.size()):
 			_axis_bars[i].value = 0.0
-			_axis_values[i].text = "0.00"
+			if update_texts and _axis_values[i].text != "0.00":
+				_axis_values[i].text = "0.00"
+
+	if not update_texts:
+		return
 
 	if _live_label != null:
-		_live_label.text = _ui_text("ГАЗ %s   РИСК %s   ТАНГАЖ %s   КРЕН %s", "THR %s   YAW %s   PIT %s   ROL %s") % [
+		var next_live := _ui_text("ГАЗ %s   РИСК %s   ТАНГАЖ %s   КРЕН %s", "THR %s   YAW %s   PIT %s   ROL %s") % [
 				_sign_text(values["throttle"], "↑", "↓"),
 				_sign_text(values["yaw"], "→", "←"),
 				_sign_text(values["pitch"], "↑", "↓"),
 				_sign_text(values["roll"], "→", "←")]
+		if next_live != _last_live_txt:
+			_last_live_txt = next_live
+			_live_label.text = next_live
 
 	# Input-to-frame latency: time from the last joypad event to this frame.
-	# At 120 FPS it should sit around one frame (~8 ms); anything much larger
-	# means the app is bogged down or the controller polls slowly.
 	if _latency_label != null:
 		if _motion_stamp_usec >= 0:
 			_input_latency_ms = float(Time.get_ticks_usec() - _motion_stamp_usec) / 1000.0
@@ -1481,20 +1505,27 @@ func _process(_delta: float) -> void:
 		if _is_virtual():
 			source = MobileInput.source_name()
 		var latency_text := "%.1f" % _input_latency_ms if _has_motion_sample else "—"
-		_latency_label.text = _ui_text(
+		var next_lat := _ui_text(
 				"Відгук: %s мс • джерело: %s • %d FPS",
 				"Response: %s ms • source: %s • %d FPS") % [
 					latency_text, source, int(Engine.get_frames_per_second())]
+		if next_lat != _last_latency_txt:
+			_last_latency_txt = next_lat
+			_latency_label.text = next_lat
 
 	if _status_label != null:
+		var next_stat := ""
 		if _is_virtual():
-			_status_label.text = _ui_text("Джерело: %s", "Source: %s") % MobileInput.source_name()
+			next_stat = _ui_text("Джерело: %s", "Source: %s") % MobileInput.source_name()
 		elif not Controls.stick_conflicts.is_empty():
-			_status_label.text = _ui_text("⚠ Конфлікт осей: %s — перекалібруйте стіки.", "⚠ Axis conflict: %s — recalibrate sticks.") % ", ".join(PackedStringArray(Controls.stick_conflicts))
+			next_stat = _ui_text("⚠ Конфлікт осей: %s — перекалібруйте стіки.", "⚠ Axis conflict: %s — recalibrate sticks.") % ", ".join(PackedStringArray(Controls.stick_conflicts))
 		elif Controls.active_device >= 0:
-			_status_label.text = _ui_text("Активний пульт: %s", "Active controller: %s") % Input.get_joy_name(Controls.active_device)
+			next_stat = _ui_text("Активний пульт: %s", "Active controller: %s") % Input.get_joy_name(Controls.active_device)
 		elif _connected.is_empty():
-			_status_label.text = _ui_text("Без пульта працюють клавіатура та мишка.", "Keyboard and mouse are available without a controller.")
+			next_stat = _ui_text("Без пульта працюють клавіатура та мишка.", "Keyboard and mouse are available without a controller.")
+		if not next_stat.is_empty() and next_stat != _last_status_txt:
+			_last_status_txt = next_stat
+			_status_label.text = next_stat
 
 
 func _channel_value(channel: String) -> float:

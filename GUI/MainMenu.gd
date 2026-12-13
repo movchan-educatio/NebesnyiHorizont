@@ -510,6 +510,7 @@ func _ready() -> void:
 	theme = MenuUI.theme()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	get_tree().paused = false
+	Graphics.set_power_state(Graphics.PowerState.MENU)
 	# The flight-prep checkboxes must show the persisted aids, not just the
 	# in-memory defaults, even before a drone scene has loaded the config.
 	GameSettings.load_hud_config()
@@ -2333,6 +2334,7 @@ func _build_3d_drone_card() -> Control:
 
 	_sub_viewport = SubViewport.new()
 	_sub_viewport.own_world_3d = true
+	_sub_viewport.scaling_3d_scale = 0.75 if (Graphics.is_eco_mode() or MenuUI.is_mobile_ui()) else 1.0
 	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
 	# The preview is a separate viewport: it does NOT inherit the root
 	# viewport's MSAA. 2x MSAA keeps edges crisp without driver stalls.
@@ -2673,6 +2675,8 @@ func _update_cam_transform() -> void:
 
 
 func _process(delta: float) -> void:
+	if _settings_overlay != null and is_instance_valid(_settings_overlay) and _settings_overlay.visible:
+		return
 	# Gentle tactical auto-orbit when the user is not actively dragging and auto-orbit is enabled
 	if _auto_orbit and not _is_dragging:
 		_cam_yaw += delta * 0.32
@@ -2789,12 +2793,16 @@ func _open_settings_overlay() -> void:
 	if _settings_overlay.has_signal("back"):
 		_settings_overlay.connect("back", Callable(self, "_close_settings_overlay"))
 	add_child(_settings_overlay)
+	if _sub_viewport != null and is_instance_valid(_sub_viewport):
+		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
 func _close_settings_overlay() -> void:
 	if _settings_overlay != null and is_instance_valid(_settings_overlay):
 		_settings_overlay.queue_free()
 	_settings_overlay = null
+	if _sub_viewport != null and is_instance_valid(_sub_viewport):
+		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
 
 
 func _build_ufds_ribbon() -> Control:

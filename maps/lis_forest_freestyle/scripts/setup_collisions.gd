@@ -462,9 +462,9 @@ func _walk(node: Node) -> void:
 			elif (is_freestyle or is_colonly) and child.mesh != null:
 				var concave_struct: bool = ("bridge" in n or "trestle" in n or "sawmill" in n \
 						or "watchtower" in n or "ruins" in n or "treehouse" in n \
-						or "cliff" in nl or "rock" in nl or "boulder" in nl \
+						or "cliff" in nl \
 						or "pier" in nl or "dock" in nl or "bank" in nl \
-						or "trunk" in nl or "terrain" in nl)
+						or "terrain" in nl)
 				_make_body(child as MeshInstance3D, is_freestyle or concave_struct, false)
 		_walk(child)
 

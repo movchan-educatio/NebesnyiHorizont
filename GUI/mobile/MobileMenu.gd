@@ -230,6 +230,8 @@ var _hud_global_opacity_slider: HSlider = null
 var _hud_global_opacity_lbl: Label = null
 var _settings_tilt_slider: HSlider = null
 var _settings_tilt_lbl: Label = null
+var _stick_readout_accum: float = 0.0
+var _last_stick_readout_text: String = ""
 
 
 # ---------------------------------------------------------------- UI Controls
@@ -353,9 +355,11 @@ class RateCurve extends Control:
 	func _init() -> void:
 		custom_minimum_size = Vector2(0, 150)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _cp != null and is_instance_valid(_cp) and _cp.get_parent() == null:
+			add_child(_cp)
 
 	func _notification(what: int) -> void:
-		if what == NOTIFICATION_PREDELETE and _cp != null and is_instance_valid(_cp):
+		if what == NOTIFICATION_PREDELETE and _cp != null and is_instance_valid(_cp) and _cp.get_parent() == null:
 			_cp.free()
 
 	func set_profile(value: Dictionary, p_touch_expo: float = -1.0) -> void:
@@ -489,6 +493,8 @@ func _ready() -> void:
 		_selected_special = 0
 		Global.special_mission = 0
 		Global.menu_settings["selected_special"] = 0
+	if not embedded:
+		Graphics.set_power_state(Graphics.PowerState.MENU)
 	if not Progress.coins_changed.is_connected(_on_mobile_coins_changed):
 		Progress.coins_changed.connect(_on_mobile_coins_changed)
 	if not Global.is_mission_unlocked(_selected_mission):
@@ -637,14 +643,19 @@ func _process(delta: float) -> void:
 			rol = float(touch.get("roll"))
 
 		var thr_disp: float = clampf(thr, 0.0, 1.0)
-		if _stick_readout != null and is_instance_valid(_stick_readout):
-			var thr_pct := int(round(thr_disp * 100.0))
-			var yaw_pct := int(round(yaw * 100.0))
-			var pit_pct := int(round(-pit * 100.0))
-			var rol_pct := int(round(rol * 100.0))
-			_stick_readout.text = ("THROTTLE: %d%%  •  YAW: %+d%%  •  PITCH: %+d%%  •  ROLL: %+d%%" \
-				if MenuUI.is_english() else "ГАЗ: %d%%  •  РИСКАННЯ: %+d%%  •  ТАНГАЖ: %+d%%  •  КРЕН: %+d%%") \
-				% [thr_pct, yaw_pct, pit_pct, rol_pct]
+		_stick_readout_accum += delta
+		if _stick_readout_accum >= 0.066:
+			_stick_readout_accum = 0.0
+			if _stick_readout != null and is_instance_valid(_stick_readout):
+				var thr_pct := int(round(thr_disp * 100.0))
+				var yaw_pct := int(round(yaw * 100.0))
+				var pit_pct := int(round(-pit * 100.0))
+				var rol_pct := int(round(rol * 100.0))
+				var next_stick_txt := ("THROTTLE: %d%%  •  YAW: %+d%%  •  PITCH: %+d%%  •  ROLL: %+d%%" \
+					if MenuUI.is_english() else "ГАЗ: %d%%  •  РИСКАННЯ: %+d%%  •  ТАНГАЖ: %+d%%  •  КРЕН: %+d%%") \
+					% [thr_pct, yaw_pct, pit_pct, rol_pct]
+				if _stick_readout.text != next_stick_txt:
+					_stick_readout.text = next_stick_txt
 
 		# RadioMaster TX12 3D stick deflections:
 		# In Mode 2, Throttle ranges 0.0 (idle/bottom) to 1.0 (full/top).
@@ -1355,6 +1366,8 @@ func _set_viewport_3d_active(vp: SubViewport, active: bool) -> void:
 	if vp == null or not is_instance_valid(vp):
 		return
 	vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if active else SubViewport.UPDATE_DISABLED
+	if active:
+		vp.scaling_3d_scale = 0.72 if (Graphics.is_eco_mode() or MenuUI.is_mobile_ui()) else 1.0
 	for child in vp.get_children():
 		if child is Node3D:
 			(child as Node3D).visible = active
@@ -5733,9 +5746,9 @@ func _build_settings_tab_gfx() -> void:
 		q_row = q_hbox
 	var cur_q := clampi(int(Graphics.graphics_settings.get("quality", 0)), 0, 2)
 	var q_labels := [
-		("LOW" if is_en else "НИЗЬКА") if compact else "1. НИЗЬКА (120+ FPS)",
-		("MEDIUM" if is_en else "СЕРЕДНЯ") if compact else "2. СЕРЕДНЯ (БАЛАНС)",
-		("HIGH" if is_en else "ВИСОКА") if compact else "3. ВИСОКА (МАКСИМУМ)",
+		("LOW" if is_en else "НИЗЬКА") if compact else ("1. LOW (60 FPS)" if is_en else "1. НИЗЬКА (60 FPS)"),
+		("MEDIUM" if is_en else "СЕРЕДНЯ") if compact else ("2. MEDIUM (BALANCE)" if is_en else "2. СЕРЕДНЯ (БАЛАНС)"),
+		("HIGH" if is_en else "ВИСОКА") if compact else ("3. HIGH (DETAIL)" if is_en else "3. ВИСОКА (ДЕТАЛІ)"),
 	]
 	var q_btns: Array[Button] = []
 	for q_i in range(3):
@@ -5750,6 +5763,55 @@ func _build_settings_tab_gfx() -> void:
 		q_row.add_child(q_btn)
 		q_btns.append(q_btn)
 	sv.add_child(q_row)
+
+	# Prominent Anti-Heat / Eco Mode Card
+	var eco_on := Graphics.is_eco_mode()
+	var eco_card := _panel(
+		Color(0.08, 0.16, 0.10, 0.94) if eco_on else Color(0.05, 0.06, 0.07, 0.92),
+		VoltThemeScript.YELLOW if eco_on else VoltThemeScript.BORDER_STRONG,
+		2 if eco_on else 1,
+		10
+	)
+	eco_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var eco_hbox := HBoxContainer.new()
+	eco_hbox.add_theme_constant_override("separation", _gap(12))
+	eco_card.add_child(eco_hbox)
+	var eco_text_col := VBoxContainer.new()
+	eco_text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	eco_text_col.add_theme_constant_override("separation", 2)
+	var eco_title := _label(
+		("ANTI-HEAT / ECO MODE" if is_en else "АНТИНАГРІВ / ЕКО-РЕЖИМ") + ("  [ACTIVE]" if (eco_on and is_en) else ("  [АКТИВНИЙ]" if eco_on else "")),
+		16 if compact else 17,
+		VoltThemeScript.YELLOW if eco_on else VoltThemeScript.TEXT,
+		VoltThemeScript.font_mono()
+	)
+	eco_text_col.add_child(eco_title)
+	var eco_desc := _label(
+		"3D scale 75–82%, lighter shadows, heavy post-FX & MSAA off, cool iPhone chassis" if is_en
+		else "Масштаб 3D 75–82%, легші тіні, без важких пост-ефектів та MSAA — холодний корпус",
+		12 if compact else 13,
+		VoltThemeScript.STONE_DIM
+	)
+	eco_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	eco_text_col.add_child(eco_desc)
+	eco_hbox.add_child(eco_text_col)
+	var eco_sw := ToggleSwitch.new(eco_on)
+	eco_sw.name = "EcoModeToggle"
+	eco_sw.toggled.connect(func(on: bool):
+		Graphics.set_eco_mode(on, true)
+		_refresh_gfx_tab()
+	)
+	eco_hbox.add_child(eco_sw)
+	sv.add_child(eco_card)
+
+	var thermal_badge := _label(
+		("FLIGHT: 60 FPS + VSYNC · MENU/PAUSE: 30 FPS · ECO: %s" % ("ON" if eco_on else "OFF")) if is_en
+		else ("ПОЛІТ: 60 FPS + VSYNC · МЕНЮ/ПАУЗА: 30 FPS · ЕКО: %s" % ("УВІМК" if eco_on else "ВИМК")),
+		11 if compact else 12,
+		Color(0.38, 0.86, 0.45) if eco_on else VoltThemeScript.STONE_DIM,
+		VoltThemeScript.font_mono()
+	)
+	sv.add_child(thermal_badge)
 
 	var grid := GridContainer.new()
 	grid.columns = 1 if compact else 2
@@ -5859,6 +5921,7 @@ func _build_settings_tab_gfx() -> void:
 	fish_opt.selected = clampi(int(Graphics.graphics_settings.get("fisheye_mode", 0)), 0, 2)
 	fish_opt.item_selected.connect(func(idx: int):
 		Graphics.graphics_settings["fisheye_mode"] = idx
+		Graphics.update_fisheye_mode()
 		Graphics.save_graphics_settings()
 	)
 	fish_row.add_child(fish_opt)
@@ -5883,7 +5946,7 @@ func _build_settings_tab_gfx() -> void:
 	fps_lim_opt.selected = fps_lim_idx if fps_lim_idx >= 0 else 2
 	fps_lim_opt.item_selected.connect(func(idx: int):
 		Graphics.graphics_settings["fps_limit"] = fps_lim_vals[idx]
-		Engine.max_fps = fps_lim_vals[idx]
+		Graphics.update_fps_limit()
 		Graphics.save_graphics_settings()
 	)
 	fps_lim_row.add_child(fps_lim_opt)
@@ -5898,6 +5961,7 @@ func _build_settings_tab_gfx() -> void:
 	var vsync_sw := ToggleSwitch.new(bool(Graphics.graphics_settings.get("vsync", true)))
 	vsync_sw.toggled.connect(func(on: bool):
 		Graphics.graphics_settings["vsync"] = on
+		Graphics.update_vsync()
 		Graphics.save_graphics_settings()
 	)
 	vsync_row.add_child(vsync_sw)

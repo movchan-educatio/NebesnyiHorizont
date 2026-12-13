@@ -84,6 +84,13 @@ func _ready() -> void:
 	_ready_done = true
 
 
+func _exit_tree() -> void:
+	var gfx := get_node_or_null("/root/Graphics")
+	if gfx != null and gfx.has_signal("fpv_video_mode_changed") \
+			and gfx.is_connected("fpv_video_mode_changed", _on_video_mode_changed):
+		gfx.disconnect("fpv_video_mode_changed", _on_video_mode_changed)
+
+
 func _sync_fisheye_barrel() -> void:
 	if _material == null:
 		return
@@ -108,6 +115,9 @@ func _needs_clean_sharpen() -> bool:
 	if _no_sharpen:
 		return false
 	if QualityManager.get_active_level() == QualityManager.Level.LOW:
+		return false
+	var gfx := get_node_or_null("/root/Graphics")
+	if gfx != null and gfx.has_method("is_eco_mode") and bool(gfx.call("is_eco_mode")):
 		return false
 	if _has_visible_cinematic_overlay():
 		return false

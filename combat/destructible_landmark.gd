@@ -114,11 +114,29 @@ func _destroy() -> void:
 	destroyed.emit(points)
 
 
+const MAX_ACTIVE_RUBBLE_LOW := 8
+const MAX_ACTIVE_RUBBLE_HIGH := 16
+static var _active_rubble: int = 0
+
+
+static func reset_level_counters() -> void:
+	_active_rubble = 0
+
+
+static func _on_rubble_exiting() -> void:
+	_active_rubble = maxi(0, _active_rubble - 1)
+
+
 func _spawn_rubble(parent: Node, centre: Vector3) -> void:
 	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
 		return
 	var tree := get_tree()
 	if tree == null:
+		return
+	var low_or_eco := QualityManager.get_active_level() == QualityManager.Level.LOW or QualityManager.is_eco_mode()
+	var rubble_cap := MAX_ACTIVE_RUBBLE_LOW if low_or_eco else MAX_ACTIVE_RUBBLE_HIGH
+	var remaining := rubble_cap - _active_rubble
+	if remaining <= 0:
 		return
 	if _rubble_material == null:
 		_rubble_material = StandardMaterial3D.new()
@@ -127,7 +145,8 @@ func _spawn_rubble(parent: Node, centre: Vector3) -> void:
 	var rng := RandomNumberGenerator.new()
 	var t_name := String(target.name) if is_instance_valid(target) else "landmark"
 	rng.seed = hash(t_name) + 17
-	for i in range(14):
+	var count := mini(8 if low_or_eco else 14, remaining)
+	for i in range(count):
 		var chunk := RigidBody3D.new()
 		var size := Vector3(rng.randf_range(0.4, 1.8), rng.randf_range(0.25, 0.9),
 				rng.randf_range(0.4, 1.8))
@@ -145,6 +164,8 @@ func _spawn_rubble(parent: Node, centre: Vector3) -> void:
 		shape.shape = box_shape
 		chunk.add_child(shape)
 		parent.add_child(chunk)
+		_active_rubble += 1
+		chunk.tree_exiting.connect(_on_rubble_exiting, CONNECT_ONE_SHOT)
 		chunk.global_position = centre + Vector3(
 				rng.randf_range(-5.0, 5.0), rng.randf_range(0.4, 4.0),
 				rng.randf_range(-5.0, 5.0))

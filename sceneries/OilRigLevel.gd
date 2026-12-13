@@ -1269,7 +1269,7 @@ func _process(delta: float) -> void:
 		if vr != null and vr.has_meta("gate_face_mat"):
 			var fmat := vr.get_meta("gate_face_mat") as StandardMaterial3D
 			FreestyleCourseScript.apply_gate_blink(fmat, null, 0.0, 2, 0)
-			_rig_static_mat_synced = true
+		_rig_static_mat_synced = true
 	if _rig_active_face_mat != null:
 		FreestyleCourseScript.apply_gate_blink(_rig_active_face_mat, null, _rig_pulse, 0, 0)
 	if _rig_active_halo_mat != null:

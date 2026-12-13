@@ -293,15 +293,32 @@ func _build_lis_expanded_ring() -> void:
 					obody.collision_layer = 1
 					obody.collision_mask = 1
 					inst.add_child(obody)
+					var full_aabb := AABB()
+					var has_full_aabb := false
 					for mi_n in inst.find_children("*", "MeshInstance3D", true, false):
 						var mi := mi_n as MeshInstance3D
 						if mi != null and mi.mesh != null:
 							mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 							mi.visibility_range_end = 480.0
+							var maabb := mi.mesh.get_aabb()
+							var t_aabb := mi.transform * maabb
+							full_aabb = t_aabb if not has_full_aabb else full_aabb.merge(t_aabb)
+							has_full_aabb = true
 							var cs := CollisionShape3D.new()
-							cs.shape = mi.mesh.create_trimesh_shape()
-							cs.transform = mi.transform
+							var bs := BoxShape3D.new()
+							bs.size = Vector3(maxf(maabb.size.x, 0.4), maxf(maabb.size.y, 0.4), maxf(maabb.size.z, 0.4))
+							cs.shape = bs
+							cs.transform = Transform3D(mi.transform.basis, mi.transform * maabb.get_center())
 							obody.add_child(cs)
+					if has_full_aabb and not OS.has_environment("QA_NO_OCCLUDERS"):
+						if full_aabb.size.x >= 5.0 and full_aabb.size.y >= 3.0 and full_aabb.size.z >= 5.0:
+							var box_occ := BoxOccluder3D.new()
+							box_occ.size = full_aabb.size * 0.72
+							var occ_i := OccluderInstance3D.new()
+							occ_i.name = "OutpostOcc"
+							occ_i.occluder = box_occ
+							occ_i.position = full_aabb.get_center()
+							inst.add_child(occ_i)
 
 	var scatter := _map_instance.get_node_or_null("Scatter")
 	if scatter != null and scatter.has_method("build_expanded_ring"):

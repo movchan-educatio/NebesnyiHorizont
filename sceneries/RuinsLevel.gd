@@ -719,6 +719,7 @@ const NON_SHADOW_MATS := {
 
 func _apply_ruins_materials(map_root: Node3D) -> void:
 	var qlevel := QualityManager.get_active_level()
+	var eco_or_low := (qlevel == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
 	var upgraded := {}
 	for node in map_root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
@@ -731,7 +732,7 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 		var dist := Vector2(ctr.x, ctr.z).length()
 		var is_clutter := aabb.size.length() < 90.0 and aabb.size.y < 10.0
 
-		var shadow_dist := 135.0 if qlevel == QualityManager.Level.LOW else 220.0
+		var shadow_dist := 125.0 if eco_or_low else 220.0
 		var all_non_shadow := is_effect or dist > shadow_dist
 		if not all_non_shadow:
 			all_non_shadow = true
@@ -744,16 +745,16 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 		if all_non_shadow:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if nname.contains("grass") or nname.contains("fern") or nname.contains("bush"):
-			mi.visibility_range_end = 125.0 if qlevel == QualityManager.Level.LOW else 260.0
-			mi.visibility_range_end_margin = 18.0
+			mi.visibility_range_end = 120.0 if eco_or_low else 240.0
+			mi.visibility_range_end_margin = 16.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		elif (is_clutter and dist > 110.0) or (qlevel == QualityManager.Level.LOW and nname.contains("quiver_tree")):
-			mi.visibility_range_end = 195.0 if qlevel == QualityManager.Level.LOW else 420.0
-			mi.visibility_range_end_margin = 22.0
+		elif (is_clutter and dist > 105.0) or (eco_or_low and nname.contains("quiver_tree")):
+			mi.visibility_range_end = 185.0 if eco_or_low else 400.0
+			mi.visibility_range_end_margin = 20.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		elif qlevel == QualityManager.Level.LOW and dist > 480.0:
-			mi.visibility_range_end = 880.0
-			mi.visibility_range_end_margin = 80.0
+		elif eco_or_low and dist > 460.0:
+			mi.visibility_range_end = 850.0
+			mi.visibility_range_end_margin = 70.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 		# Raise puddle surface slightly (+1.2 cm) so shallow blobs never z-fight with asphalt.
@@ -774,6 +775,43 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 			mi.set_surface_override_material(s, upgraded[mname] as StandardMaterial3D)
 		if has_puddle and mi.mesh.get_surface_count() == 1:
 			mi.position.y += 0.014
+	if not OS.has_environment("QA_NO_OCCLUDERS"):
+		_build_ruins_occluders(map_root)
+
+
+func _build_ruins_occluders(map_root: Node3D) -> void:
+	if map_root.get_node_or_null("RuinsOccluders") != null:
+		return
+	var occ_root := Node3D.new()
+	occ_root.name = "RuinsOccluders"
+	map_root.add_child(occ_root)
+	var placed := 0
+	for node in map_root.find_children("*", "MeshInstance3D", true, false):
+		if placed >= 24:
+			break
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null or not mi.is_inside_tree():
+			continue
+		var nl := String(mi.name).to_lower()
+		if nl.contains("hollow") or nl.contains("arch") or nl.contains("tunnel") \
+				or nl.contains("gate") or nl.contains("ruin_open") or nl.contains("bridge") \
+				or nl.contains("hangar") or nl.contains("road") or nl.contains("ground") \
+				or nl.contains("terrain") or nl.contains("asphalt") or nl.contains("smoke"):
+			continue
+		var aabb := mi.mesh.get_aabb()
+		var scl := mi.global_transform.basis.get_scale()
+		var wsize := Vector3(aabb.size.x * absf(scl.x), aabb.size.y * absf(scl.y), aabb.size.z * absf(scl.z))
+		if wsize.x < 14.0 or wsize.y < 8.0 or wsize.z < 14.0:
+			continue
+		var box := BoxOccluder3D.new()
+		box.size = wsize * 0.72
+		var oi := OccluderInstance3D.new()
+		oi.name = "Occ_" + String(mi.name)
+		oi.occluder = box
+		occ_root.add_child(oi)
+		oi.global_position = mi.global_transform * aabb.get_center()
+		oi.global_rotation = Vector3(0.0, mi.global_rotation.y, 0.0)
+		placed += 1
 
 
 func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int) -> void:

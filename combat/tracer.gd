@@ -20,6 +20,9 @@ var _ray_query := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 static var _last_whiz_ms: int = 0
 static var _shared_visuals: Dictionary = {}
 static var _pool: Array = []
+static var _active_tracers: Array = []
+static var _air_targets_cache: Array = []
+static var _air_targets_cache_ms: int = -1000
 const POOL_CAP := 64
 ## When true the tracer belongs to the player: it ignores the Drone and
 ## damages anything with take_damage() instead.
@@ -72,8 +75,35 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 		tracer.add_to_group(g_str)
 	tracer.visible = true
 	tracer.set_physics_process(true)
+	if not _active_tracers.has(tracer):
+		_active_tracers.append(tracer)
 	tracer.setup(origin, direction, speed, hit_damage, from_shooter, inherit_vel)
 	return tracer
+
+
+static func get_active_tracers() -> Array:
+	return _active_tracers
+
+
+static func get_cached_air_targets(tree: SceneTree) -> Array:
+	if tree == null:
+		return []
+	var now := Time.get_ticks_msec()
+	if now - _air_targets_cache_ms >= 90 or _air_targets_cache.is_empty():
+		_air_targets_cache_ms = now
+		_air_targets_cache.clear()
+		var seen: Dictionary = {}
+		for group_name in ["enemy_kamikaze", "air_target"]:
+			for raw in tree.get_nodes_in_group(group_name):
+				var n := raw as Node3D
+				if n == null or not is_instance_valid(n) or not n.is_inside_tree():
+					continue
+				var nid := n.get_instance_id()
+				if seen.has(nid):
+					continue
+				seen[nid] = true
+				_air_targets_cache.append(n)
+	return _air_targets_cache
 
 
 static func prewarm(parent: Node, count: int = 16) -> void:
@@ -95,6 +125,7 @@ static func prewarm(parent: Node, count: int = 16) -> void:
 
 
 func release_to_pool() -> void:
+	_active_tracers.erase(self)
 	if _pooled:
 		return
 	for g in _extra_groups:
@@ -204,29 +235,23 @@ func _find_air_target_segment_hit(from: Vector3, to: Vector3) -> Dictionary:
 	var best_node: Node3D = null
 	var best_dist_sq := INF
 	var best_point := to
-	var seen: Dictionary = {}
-	for group_name in ["enemy_kamikaze", "air_target"]:
-		for raw in tree.get_nodes_in_group(group_name):
-			var n := raw as Node3D
-			if n == null or not is_instance_valid(n) or not n.is_inside_tree():
-				continue
-			if n == shooter or not n.has_method("take_damage"):
-				continue
-			if n.get("is_destroyed") == true or n.get("phase") == 5 or n.get("phase") == 6:
-				continue
-			var nid := n.get_instance_id()
-			if seen.has(nid):
-				continue
-			seen[nid] = true
-			var center := n.global_position
-			var hit_r := 1.95 if n.is_in_group("enemy_kamikaze") else 2.35
-			var closest := Geometry3D.get_closest_point_to_segment(center, from, to)
-			if closest.distance_squared_to(center) <= hit_r * hit_r:
-				var d2 := from.distance_squared_to(closest)
-				if d2 < best_dist_sq:
-					best_dist_sq = d2
-					best_node = n
-					best_point = closest
+	for raw in get_cached_air_targets(tree):
+		var n := raw as Node3D
+		if n == null or not is_instance_valid(n) or not n.is_inside_tree():
+			continue
+		if n == shooter or not n.has_method("take_damage"):
+			continue
+		if n.get("is_destroyed") == true or n.get("phase") == 5 or n.get("phase") == 6:
+			continue
+		var center := n.global_position
+		var hit_r := 1.95 if n.is_in_group("enemy_kamikaze") else 2.35
+		var closest := Geometry3D.get_closest_point_to_segment(center, from, to)
+		if closest.distance_squared_to(center) <= hit_r * hit_r:
+			var d2 := from.distance_squared_to(closest)
+			if d2 < best_dist_sq:
+				best_dist_sq = d2
+				best_node = n
+				best_point = closest
 	if best_node != null:
 		return {"collider": best_node, "position": best_point}
 	return {}
@@ -318,6 +343,9 @@ static func clear_level_pools() -> void:
 		if n != null and is_instance_valid(n):
 			(n as Node).queue_free()
 	_pool.clear()
+	_active_tracers.clear()
+	_air_targets_cache.clear()
+	_air_targets_cache_ms = -1000
 
 
 static func clear_caches() -> void:

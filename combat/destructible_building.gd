@@ -206,16 +206,38 @@ func _destroy() -> void:
 	destroyed.emit(points)
 
 
+const MAX_ACTIVE_RUBBLE_LOW := 8
+const MAX_ACTIVE_RUBBLE_HIGH := 16
+static var _active_rubble: int = 0
+
+
+static func reset_level_counters() -> void:
+	_active_rubble = 0
+
+
+static func _on_rubble_exiting() -> void:
+	_active_rubble = maxi(0, _active_rubble - 1)
+
+
 func _spawn_chunks(parent: Node) -> void:
-	if parent == null:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
 		return
 	var tree := get_tree()
 	if tree == null:
 		return
+	var low_or_eco := QualityManager.get_active_level() == QualityManager.Level.LOW or QualityManager.is_eco_mode()
+	var rubble_cap := MAX_ACTIVE_RUBBLE_LOW if low_or_eco else MAX_ACTIVE_RUBBLE_HIGH
+	if _active_rubble >= rubble_cap:
+		return
 	var chunk_material := _body_material
-	var per_floor := 4
+	var per_floor := 2 if low_or_eco else 4
+	var spawned := 0
+	var max_spawn := rubble_cap - _active_rubble
 	for i in range(floors):
 		for j in range(per_floor):
+			if spawned >= max_spawn:
+				return
+			spawned += 1
 			var chunk := RigidBody3D.new()
 			var size := Vector3(
 					footprint.x / 2.6,
@@ -233,6 +255,8 @@ func _spawn_chunks(parent: Node) -> void:
 			col.shape = shape
 			chunk.add_child(col)
 			parent.add_child(chunk)
+			_active_rubble += 1
+			chunk.tree_exiting.connect(_on_rubble_exiting, CONNECT_ONE_SHOT)
 			var y := 8.5 * (i + 0.5)
 			chunk.global_position = global_position + Vector3(
 					randf_range(-footprint.x * 0.3, footprint.x * 0.3), y,

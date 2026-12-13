@@ -281,6 +281,10 @@ func _run_all() -> void:
 	var menu_snap := MemoryManagerScript.get_memory_snapshot()
 	print("[PASS3_AUDIT] Menu after full purge: static=%.1f MB orphans=%d" % [
 		float(menu_snap["static_mb"]), int(menu_snap["orphan_nodes"])])
+	if int(menu_snap["orphan_nodes"]) > 0:
+		print_orphan_nodes()
+	_check(int(menu_snap["orphan_nodes"]) == 0,
+			"Zero orphan nodes after full menu purge (orphans=%d)" % int(menu_snap["orphan_nodes"]))
 	_check(float(QualityManager.get_value("target_fps", 60.0)) == 60.0,
 			"QualityManager target FPS configured")
 	if had_q:

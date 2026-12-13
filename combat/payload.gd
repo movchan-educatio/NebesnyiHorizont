@@ -8,6 +8,16 @@ signal exploded
 
 const ExplosionScript = preload("res://combat/explosion.gd")
 const Ballistics = preload("res://combat/ballistics.gd")
+const TracerScript = preload("res://combat/tracer.gd")
+
+const PAYLOAD_POOL_CAP := 16
+const MAX_ACTIVE_PAYLOADS := 12
+static var _payload_pool: Array = []
+static var _active_payloads: Array = []
+static var _shared_meshes: Dictionary = {}
+static var _shared_mats: Dictionary = {}
+static var _shared_trail_quad: QuadMesh = null
+static var _shared_trail_ramp: GradientTexture1D = null
 
 var damage := 480.0
 var blast_radius := 9.0
@@ -24,26 +34,143 @@ var mass_override := 0.0
 
 var _age := 0.0
 var _exploded := false
+var _pooled := false
+var _built_kind := ""
+var _trail: GPUParticles3D = null
+
+
+static func prewarm(parent: Node = null) -> void:
+	_ensure_trail_resources()
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	if DisplayServer.get_name() == "headless":
+		return
+	var root := ExplosionScript.vfx_pool_root(parent)
+	if root == null:
+		return
+	_payload_pool = _payload_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	while _payload_pool.size() < 2:
+		var p := Payload.new()
+		p.kind = "vog"
+		p._pooled = true
+		p.visible = false
+		p.freeze = true
+		p.sleeping = true
+		p.set_physics_process(false)
+		root.add_child(p)
+		_payload_pool.append(p)
+
+
+static func acquire(parent: Node, world_pos: Vector3 = Vector3.ZERO,
+		init_vel: Vector3 = Vector3.ZERO, cfg: Dictionary = {}) -> Payload:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return null
+	_active_payloads = _active_payloads.filter(func(n) -> bool: return is_instance_valid(n) and not (n as Node).is_queued_for_deletion())
+	while _active_payloads.size() >= MAX_ACTIVE_PAYLOADS:
+		var oldest := _active_payloads.pop_front() as Payload
+		if oldest != null and is_instance_valid(oldest):
+			oldest.release_to_pool()
+	var payload: Payload = null
+	while not _payload_pool.is_empty() and payload == null:
+		var cand = _payload_pool.pop_back()
+		if cand != null and is_instance_valid(cand) and not (cand as Node).is_queued_for_deletion() and (cand as Node).is_inside_tree():
+			payload = cand as Payload
+	var desired_kind := str(cfg.get("kind", "vog"))
+	if payload == null:
+		payload = Payload.new()
+		payload._apply_cfg(cfg)
+		parent.add_child(payload)
+	else:
+		payload._pooled = false
+		payload._exploded = false
+		payload._age = 0.0
+		for sig_conn in payload.exploded.get_connections():
+			payload.exploded.disconnect(sig_conn["callable"])
+		for exc in payload.get_collision_exceptions():
+			if exc != null and is_instance_valid(exc):
+				payload.remove_collision_exception_with(exc)
+		payload._apply_cfg(cfg)
+		if payload.get_parent() != parent:
+			payload.reparent(parent, false)
+		if payload._built_kind != desired_kind:
+			payload._clear_built_children()
+			payload._build()
+		payload._reset_runtime_body()
+	payload.global_position = world_pos
+	payload.linear_velocity = init_vel
+	if not _active_payloads.has(payload):
+		_active_payloads.append(payload)
+	return payload
+
+
+static func clear_level_pools() -> void:
+	for node in _payload_pool:
+		if node != null and is_instance_valid(node):
+			(node as Node).queue_free()
+	_payload_pool.clear()
+	_active_payloads.clear()
+
+
+static func clear_caches() -> void:
+	clear_level_pools()
+	_shared_meshes.clear()
+	_shared_mats.clear()
+	_shared_trail_quad = null
+	_shared_trail_ramp = null
+
+
+func _apply_cfg(cfg: Dictionary) -> void:
+	kind = str(cfg.get("kind", kind))
+	mass_override = float(cfg.get("mass_override", 0.0))
+	damage = float(cfg.get("damage", 480.0))
+	blast_radius = float(cfg.get("blast_radius", 9.0))
+	arm_time = float(cfg.get("arm_time", 0.35))
+	wind = cfg.get("wind", Vector3.ZERO) as Vector3
+
+
+func _reset_runtime_body() -> void:
+	mass = mass_override if mass_override > 0.0 else Ballistics.mass_for(kind)
+	freeze = false
+	sleeping = false
+	can_sleep = false
+	angular_velocity = Vector3.ZERO
+	linear_velocity = Vector3.ZERO
+	visible = true
+	set_physics_process(true)
+	if _trail != null and is_instance_valid(_trail):
+		_trail.visible = true
+		_trail.restart()
+		_trail.emitting = true
 
 
 func _ready() -> void:
 	mass = mass_override if mass_override > 0.0 else Ballistics.mass_for(kind)
 	gravity_scale = 1.0
-	# A freshly released store must simulate on the very next physics tick.
-	# Without an explicit wake-up a rigid body that was created at rest can
-	# spend one or more ticks asleep, which read as input/release lag.
-	sleeping = false
-	can_sleep = false
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 4
 	linear_damp = 0.01
 	angular_damp = 0.15
-	_build()
-	body_entered.connect(_on_body_entered)
+	if _built_kind != kind:
+		_clear_built_children()
+		_build()
+	if not body_entered.is_connected(_on_body_entered):
+		body_entered.connect(_on_body_entered)
+	if _pooled:
+		freeze = true
+		sleeping = true
+		visible = false
+		set_physics_process(false)
+		if _trail != null and is_instance_valid(_trail):
+			_trail.emitting = false
+	else:
+		sleeping = false
+		can_sleep = false
 
 
 func _physics_process(delta: float) -> void:
+	if _pooled:
+		return
 	_age += delta
 	if _exploded:
 		return
@@ -55,7 +182,7 @@ func _physics_process(delta: float) -> void:
 		wind = scene.get("_current_wind_vector")
 	Ballistics.apply_drag(self, wind, kind)
 	if _age > 60.0 or global_position.y < -40.0:
-		queue_free()
+		release_to_pool()
 		return
 	if _age > arm_time:
 		if _air_proximity_fuse():
@@ -72,7 +199,7 @@ func _air_proximity_fuse() -> bool:
 	var tree := get_tree()
 	if tree == null:
 		return false
-	for target in tree.get_nodes_in_group("air_target"):
+	for target in TracerScript.get_cached_air_targets(tree):
 		if target == null or not is_instance_valid(target) or not (target is Node3D):
 			continue
 		if bool(target.get("is_destroyed")):
@@ -99,13 +226,50 @@ func explode() -> void:
 	_exploded = true
 	var parent := get_parent()
 	var at := global_position + Vector3.UP * 0.6
-	if parent != null:
+	if parent != null and is_instance_valid(parent):
 		ExplosionScript.spawn(parent, at, blast_radius, damage)
 	exploded.emit()
-	queue_free()
+	release_to_pool()
+
+
+func release_to_pool() -> void:
+	if _pooled:
+		return
+	_pooled = true
+	_active_payloads.erase(self)
+	set_physics_process(false)
+	freeze = true
+	sleeping = true
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	visible = false
+	if _trail != null and is_instance_valid(_trail):
+		_trail.emitting = false
+	for sig_conn in exploded.get_connections():
+		exploded.disconnect(sig_conn["callable"])
+	var root := ExplosionScript.vfx_pool_root(self)
+	if root == null or not is_instance_valid(root):
+		queue_free()
+		return
+	_payload_pool = _payload_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	if _payload_pool.size() >= PAYLOAD_POOL_CAP:
+		queue_free()
+		return
+	if get_parent() != root:
+		call_deferred("reparent", root, false)
+	_payload_pool.append(self)
+
+
+func _clear_built_children() -> void:
+	for ch in get_children():
+		remove_child(ch)
+		ch.queue_free()
+	_trail = null
+	_built_kind = ""
 
 
 func _build() -> void:
+	_built_kind = kind
 	var dark := Color(0.18, 0.19, 0.15)
 	var metal := Color(0.30, 0.31, 0.26)
 	var olive := Color(0.12, 0.14, 0.055)
@@ -119,6 +283,29 @@ func _build() -> void:
 	_build_trail()
 
 
+static func _shared_box(sz: Vector3) -> BoxMesh:
+	var key := "b|%.3f|%.3f|%.3f" % [sz.x, sz.y, sz.z]
+	if _shared_meshes.has(key):
+		return _shared_meshes[key] as BoxMesh
+	var bm := BoxMesh.new()
+	bm.size = sz
+	_shared_meshes[key] = bm
+	return bm
+
+
+static func _shared_cyl(radius: float, height: float, is_cone: bool = false) -> CylinderMesh:
+	var key := "%s|%.4f|%.4f" % ["cone" if is_cone else "cyl", radius, height]
+	if _shared_meshes.has(key):
+		return _shared_meshes[key] as CylinderMesh
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = 0.0 if is_cone else radius
+	mesh.height = height
+	mesh.radial_segments = 16
+	_shared_meshes[key] = mesh
+	return mesh
+
+
 func _build_82mm(radius: float, length: float, nose: float, body_color: Color,
 		metal: Color) -> void:
 	# mortar mine body, rounded/ogive nose and tail fins
@@ -130,10 +317,8 @@ func _build_82mm(radius: float, length: float, nose: float, body_color: Color,
 	_add_cylinder(radius * 0.55, 0.055, Vector3(0.0, length * 0.52, 0.0), metal)
 	for i in range(4):
 		var ang := TAU * float(i) / 4.0
-		var fin := BoxMesh.new()
-		fin.size = Vector3(radius * 0.7, 0.075, 0.008)
 		var mi := MeshInstance3D.new()
-		mi.mesh = fin
+		mi.mesh = _shared_box(Vector3(radius * 0.7, 0.075, 0.008))
 		mi.position = Vector3(cos(ang) * radius * 0.9, length * 0.60,
 				sin(ang) * radius * 0.9)
 		mi.rotation.y = ang
@@ -156,10 +341,8 @@ func _build_tm62(olive: Color, dark: Color, metal: Color) -> void:
 	_add_cylinder(0.052, 0.025, Vector3(0.0, 0.065, 0.0), dark)
 	_add_cylinder(0.036, 0.012, Vector3(0.0, 0.080, 0.0), metal)
 	for sx in [-1, 1]:
-		var strap := BoxMesh.new()
-		strap.size = Vector3(0.035, 0.085, 0.34)
 		var mi := MeshInstance3D.new()
-		mi.mesh = strap
+		mi.mesh = _shared_box(Vector3(0.035, 0.085, 0.34))
 		mi.position = Vector3(sx * 0.10, 0.0, 0.0)
 		mi.material_override = _mat(dark)
 		add_child(mi)
@@ -172,13 +355,8 @@ func _build_tm62(olive: Color, dark: Color, metal: Color) -> void:
 
 
 func _add_cylinder(radius: float, height: float, pos: Vector3, color: Color) -> MeshInstance3D:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = radius
-	mesh.bottom_radius = radius
-	mesh.height = height
-	mesh.radial_segments = 16
 	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
+	mi.mesh = _shared_cyl(radius, height, false)
 	mi.position = pos
 	mi.material_override = _mat(color)
 	add_child(mi)
@@ -186,13 +364,8 @@ func _add_cylinder(radius: float, height: float, pos: Vector3, color: Color) -> 
 
 
 func _add_cone(radius: float, height: float, pos: Vector3, color: Color) -> MeshInstance3D:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = radius
-	mesh.bottom_radius = 0.0
-	mesh.height = height
-	mesh.radial_segments = 16
 	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
+	mi.mesh = _shared_cyl(radius, height, true)
 	mi.position = pos
 	mi.material_override = _mat(color)
 	add_child(mi)
@@ -200,15 +373,57 @@ func _add_cone(radius: float, height: float, pos: Vector3, color: Color) -> Mesh
 
 
 func _mat(color: Color) -> StandardMaterial3D:
+	var key := "%.3f|%.3f|%.3f" % [color.r, color.g, color.b]
+	if _shared_mats.has(key):
+		return _shared_mats[key] as StandardMaterial3D
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
 	m.roughness = 0.72
+	_shared_mats[key] = m
 	return m
+
+
+static func _ensure_trail_resources() -> void:
+	if _shared_trail_ramp == null:
+		var gradient := Gradient.new()
+		gradient.colors = PackedColorArray([
+			Color(0.55, 0.55, 0.55, 0.35),
+			Color(0.35, 0.35, 0.35, 0.15),
+			Color(0.25, 0.25, 0.25, 0.0),
+		])
+		gradient.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+		_shared_trail_ramp = GradientTexture1D.new()
+		_shared_trail_ramp.gradient = gradient
+	if _shared_trail_quad == null:
+		var quad := QuadMesh.new()
+		quad.size = Vector2(0.45, 0.45)
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		material.billboard_keep_scale = true
+		material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		material.vertex_color_use_as_albedo = true
+		var pg := Gradient.new()
+		pg.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
+		pg.colors = PackedColorArray([Color(1, 1, 1, 0.85), Color(1, 1, 1, 0.35), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
+		var ptex := GradientTexture2D.new()
+		ptex.width = 32
+		ptex.height = 32
+		ptex.fill = GradientTexture2D.FILL_RADIAL
+		ptex.fill_from = Vector2(0.5, 0.5)
+		ptex.fill_to = Vector2(0.95, 0.5)
+		ptex.gradient = pg
+		material.albedo_texture = ptex
+		material.albedo_color = Color(0.6, 0.6, 0.6)
+		quad.material = material
+		_shared_trail_quad = quad
 
 
 func _build_trail() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	_ensure_trail_resources()
 	var trail := GPUParticles3D.new()
 	trail.amount = 10
 	trail.lifetime = 0.6
@@ -223,32 +438,11 @@ func _build_trail() -> void:
 	process.gravity = Vector3(0.0, 0.2, 0.0)
 	process.scale_min = 0.2
 	process.scale_max = 0.45
-	process.color_ramp = _ramp()
+	process.color_ramp = _shared_trail_ramp
 	trail.process_material = process
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.45, 0.45)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	material.billboard_keep_scale = true
-	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	material.vertex_color_use_as_albedo = true
-	var pg := Gradient.new()
-	pg.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
-	pg.colors = PackedColorArray([Color(1, 1, 1, 0.85), Color(1, 1, 1, 0.35), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
-	var ptex := GradientTexture2D.new()
-	ptex.width = 32
-	ptex.height = 32
-	ptex.fill = GradientTexture2D.FILL_RADIAL
-	ptex.fill_from = Vector2(0.5, 0.5)
-	ptex.fill_to = Vector2(0.95, 0.5)
-	ptex.gradient = pg
-	material.albedo_texture = ptex
-	material.albedo_color = Color(0.6, 0.6, 0.6)
-	quad.material = material
-	trail.draw_pass_1 = quad
+	trail.draw_pass_1 = _shared_trail_quad
 	add_child(trail)
+	_trail = trail
 
 
 func _ramp() -> GradientTexture1D:

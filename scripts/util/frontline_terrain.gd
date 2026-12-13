@@ -6597,24 +6597,32 @@ static func _build_hall_occluders(root: Node3D, map_name: String) -> void:
 ## Small clutter, grass, decorative bushes, debris and distant thin fences cast
 ## shadows that eat directional texels without visual payoff at FPV speed.
 static func _trim_small_shadow_casters(root: Node3D) -> void:
-	var is_high := QualityManager.get_active_level() == QualityManager.Level.HIGH
-	var size_thresh := 1.25 if is_high else 1.65
+	var qlevel := QualityManager.get_active_level()
+	var eco_or_low := (qlevel == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
+	var size_thresh := 2.2 if eco_or_low else (1.25 if qlevel == QualityManager.Level.HIGH else 1.65)
 	var trimmed := 0
+	var ranged := 0
 	for node in root.find_children("*", "GeometryInstance3D", true, false):
 		var gi := node as GeometryInstance3D
-		if gi == null or gi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
-			continue
-		if _is_batch_excluded(gi):
+		if gi == null or _is_batch_excluded(gi):
 			continue
 		var nm := gi.name.to_lower()
 		var pname := gi.get_parent().name.to_lower() if gi.get_parent() != null else ""
 		var combined := nm + " " + pname
-		var force_off := combined.contains("scrub") or combined.contains("bush") \
+		var is_clutter_name := combined.contains("scrub") or combined.contains("bush") \
 				or combined.contains("shrub") or combined.contains("grass") \
 				or combined.contains("weed") or combined.contains("tuft") \
 				or combined.contains("flower") or combined.contains("debris") \
 				or combined.contains("rebar") or combined.contains("plank") \
 				or combined.contains("reed") or combined.contains("moss")
+		if eco_or_low and is_clutter_name and gi.visibility_range_end <= 0.0:
+			gi.visibility_range_end = 150.0 if (combined.contains("grass") or combined.contains("reed") or combined.contains("weed")) else 240.0
+			gi.visibility_range_end_margin = 20.0
+			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			ranged += 1
+		if gi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			continue
+		var force_off := is_clutter_name
 		if not force_off and gi is MeshInstance3D:
 			var mi := gi as MeshInstance3D
 			if mi.mesh != null:
@@ -6629,8 +6637,8 @@ static func _trim_small_shadow_casters(root: Node3D) -> void:
 		if force_off:
 			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			trimmed += 1
-	if trimmed > 0:
-		print("[FrontlineTerrain] shadow casters trimmed: ", trimmed)
+	if trimmed > 0 or ranged > 0:
+		print("[FrontlineTerrain] shadow casters trimmed=%d clutter_lod=%d" % [trimmed, ranged])
 
 
 ## One authored ruined concrete hall per map.  Geometry is authored in Blender

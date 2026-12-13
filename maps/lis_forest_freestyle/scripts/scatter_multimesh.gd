@@ -214,7 +214,9 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 			continue
 		buckets[key].push_back(Transform3D(basis, p))
 
-	var range_end: float = float(VIS_RANGE.get(mid, 300.0))
+	var q := QualityManager.get_active_level()
+	var eco_or_low := (q == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
+	var range_end: float = float(VIS_RANGE.get(mid, 300.0)) * (0.78 if eco_or_low else 1.0)
 	for key in buckets.keys():
 		var list: Array = buckets[key]
 		if list.is_empty():
@@ -243,7 +245,7 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 			# from chunk centroid, and cropping trunks earlier left floating crowns).
 			mmi.visibility_range_end = range_end
 			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-			var keep_shadow := CONIFERS.has(mid) and mi == 0
+			var keep_shadow := CONIFERS.has(mid) and mi == 0 and not eco_or_low
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if keep_shadow \
 					else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mmi.set_meta("instance_transforms", local_list.duplicate())
@@ -410,8 +412,10 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 				chunk_count += 1
 				instance_count += list.size()
 
-	spawn_bucket_mm.call("fir", tree_meshes, tree_buckets, 460.0)
-	spawn_bucket_mm.call("grass", grass_meshes, grass_buckets, 155.0)
+	var q_ext := QualityManager.get_active_level()
+	var eco_or_low_ext := (q_ext == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
+	spawn_bucket_mm.call("fir", tree_meshes, tree_buckets, 360.0 if eco_or_low_ext else 460.0)
+	spawn_bucket_mm.call("grass", grass_meshes, grass_buckets, 120.0 if eco_or_low_ext else 155.0)
 	if not rock_meshes.is_empty() and not rock_xfs.is_empty():
 		var mmi_r := MultiMeshInstance3D.new()
 		mmi_r.name = "mm_ext_boulders"
@@ -422,7 +426,7 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 		for i in range(rock_xfs.size()):
 			mm_r.set_instance_transform(i, rock_xfs[i])
 		mmi_r.multimesh = mm_r
-		mmi_r.visibility_range_end = 280.0
+		mmi_r.visibility_range_end = 220.0 if eco_or_low_ext else 280.0
 		mmi_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi_r)
 		chunk_count += 1

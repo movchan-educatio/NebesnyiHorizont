@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://xgncp3j211ki"
-path="res://.godot/imported/FPV_Ruins_Map_concrete_block_wall_02_nor_2k.webp-5935d1312f7859f917db9b510fd96c12.ctex"
+path.s3tc="res://.godot/imported/FPV_Ruins_Map_concrete_block_wall_02_nor_2k.webp-5935d1312f7859f917db9b510fd96c12.s3tc.ctex"
+path.etc2="res://.godot/imported/FPV_Ruins_Map_concrete_block_wall_02_nor_2k.webp-5935d1312f7859f917db9b510fd96c12.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "83518eb7c35594007e4536f0c2e66623"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://maps/ruins/FPV_Ruins_Map_concrete_block_wall_02_nor_2k.webp"
-dest_files=["res://.godot/imported/FPV_Ruins_Map_concrete_block_wall_02_nor_2k.webp-5935d1312f7859f917db9b510fd96c12.ctex"]
+dest_files=["res://.godot/imported/FPV_Ruins_Map_concrete_block_wall_02_nor_2k.webp-5935d1312f7859f917db9b510fd96c12.s3tc.ctex", "res://.godot/imported/FPV_Ruins_Map_concrete_block_wall_02_nor_2k.webp-5935d1312f7859f917db9b510fd96c12.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -39,5 +41,5 @@ process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=0
+process/size_limit=1024
 detect_3d/compress_to=1

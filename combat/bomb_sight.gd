@@ -35,6 +35,8 @@ var _locked := false
 var _blast_radius := 8.0
 var _wind := Vector3.ZERO
 var _map_name := ""
+var _enemy_cache: Array[Node3D] = []
+var _enemy_cache_ms: int = -1000
 
 
 func _ready() -> void:
@@ -192,23 +194,30 @@ func _has_target_in_blast(center: Vector3, radius: float) -> bool:
 	var tree := get_tree()
 	if tree == null:
 		return false
-	var seen := {}
-	for group_name in ENEMY_GROUPS:
-		for node in tree.get_nodes_in_group(group_name):
-			if node == null or not is_instance_valid(node) or node == drone:
-				continue
-			if seen.has(node):
-				continue
-			seen[node] = true
-			var target := node as Node3D
-			if target == null or not _is_live_enemy(target):
-				continue
-			var delta := target.global_position - center
-			# Blast lethality is radial around the impact; a roof hit still
-			# catches enemies on the ground below it.
-			if Vector2(delta.x, delta.z).length() <= radius \
-					and absf(delta.y) <= radius * 2.0:
-				return true
+	var now := Time.get_ticks_msec()
+	if now - _enemy_cache_ms >= 100 or _enemy_cache.is_empty():
+		_enemy_cache_ms = now
+		_enemy_cache.clear()
+		var seen := {}
+		for group_name in ENEMY_GROUPS:
+			for node in tree.get_nodes_in_group(group_name):
+				if node == null or not is_instance_valid(node) or node == drone:
+					continue
+				if seen.has(node):
+					continue
+				seen[node] = true
+				var target := node as Node3D
+				if target != null:
+					_enemy_cache.append(target)
+	for target in _enemy_cache:
+		if target == null or not is_instance_valid(target) or not _is_live_enemy(target):
+			continue
+		var delta := target.global_position - center
+		# Blast lethality is radial around the impact; a roof hit still
+		# catches enemies on the ground below it.
+		if Vector2(delta.x, delta.z).length() <= radius \
+				and absf(delta.y) <= radius * 2.0:
+			return true
 	# Some levels expose the same enemy sets as plain arrays/dictionaries
 	# instead of groups; scan those too so the lock never misses a valid target.
 	if level != null and is_instance_valid(level):

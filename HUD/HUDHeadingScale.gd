@@ -6,6 +6,7 @@ extends Control
 
 var heading := 0.0
 var heading_prev := 0.0
+var _last_hdg_text := ""
 
 
 func update_heading(hdg: float, dt: float) -> void:
@@ -14,7 +15,10 @@ func update_heading(hdg: float, dt: float) -> void:
 	var polar_hdg := -heading * 180 / PI
 	if polar_hdg < 0:
 		polar_hdg += 360
-	heading_label.text = "%03d" % polar_hdg
+	var next_hdg := "%03d" % polar_hdg
+	if next_hdg != _last_hdg_text:
+		_last_hdg_text = next_hdg
+		heading_label.text = next_hdg
 	
 	var heading_delta := 0.0
 	if dt != 0:

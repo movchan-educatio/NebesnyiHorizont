@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bt34h14kwn3rh"
-path="res://.godot/imported/FPV_Ruins_Map_asphalt_02_diff_2k.webp-6484115bd2333947fb35a6e7486afb9b.ctex"
+path.s3tc="res://.godot/imported/FPV_Ruins_Map_asphalt_02_diff_2k.webp-6484115bd2333947fb35a6e7486afb9b.s3tc.ctex"
+path.etc2="res://.godot/imported/FPV_Ruins_Map_asphalt_02_diff_2k.webp-6484115bd2333947fb35a6e7486afb9b.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "47fae7dcdc8ee2d933a6a05cd2b91c5b"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://maps/ruins/FPV_Ruins_Map_asphalt_02_diff_2k.webp"
-dest_files=["res://.godot/imported/FPV_Ruins_Map_asphalt_02_diff_2k.webp-6484115bd2333947fb35a6e7486afb9b.ctex"]
+dest_files=["res://.godot/imported/FPV_Ruins_Map_asphalt_02_diff_2k.webp-6484115bd2333947fb35a6e7486afb9b.s3tc.ctex", "res://.godot/imported/FPV_Ruins_Map_asphalt_02_diff_2k.webp-6484115bd2333947fb35a6e7486afb9b.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -39,5 +41,5 @@ process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=0
+process/size_limit=1024
 detect_3d/compress_to=1

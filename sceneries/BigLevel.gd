@@ -364,6 +364,17 @@ var _fiber_has_prev_tip := false
 var _fiber_prev_tip := Vector3.ZERO
 var _fiber_prev_speed := 0.0
 var _fiber_trail_pts := PackedVector3Array()
+var _fiber_rebuild_accum := 0.0
+var _fiber_pts_buf := PackedVector3Array()
+var _fiber_verts_buf := PackedVector3Array()
+var _last_telem_left_text := ""
+var _last_telem_right_text := ""
+var _last_telem_warn_state := -1
+var _diag_accum := 0.0
+var _last_diag_text := ""
+var _perf_debug_panel: PanelContainer = null
+var _perf_debug_label: Label = null
+var _last_perf_debug_text := ""
 var _last_strike_pos := Vector3.ZERO
 var _crash_cam: Camera3D = null
 var _crash_cam_active := false
@@ -1275,12 +1286,10 @@ func _explosion_demo() -> void:
 		v_node.global_position = Vector3(0.0, _ground_y, 0.0)
 
 	await get_tree().create_timer(0.4).timeout
-	var payload := PayloadScript.new()
-	payload.damage = 500.0
-	payload.blast_radius = 10.0
-	add_child(payload)
-	payload.global_position = Vector3(0.0, _ground_y + 5.5, 1.2)
-	payload.linear_velocity = Vector3(0.0, -11.0, -2.0)
+	var payload: Payload = PayloadScript.acquire(self, Vector3(0.0, _ground_y + 5.5, 1.2),
+			Vector3(0.0, -11.0, -2.0), {"damage": 500.0, "blast_radius": 10.0})
+	if payload == null:
+		return
 
 
 # ------------------------------------------------------------------ visuals
@@ -8512,6 +8521,36 @@ func _setup_hud() -> void:
 	_diag.position = Vector2(26 + safe_l, 300 + safe_t)
 	_diag.visible = false
 	_hud.add_child(_diag)
+	_perf_debug_panel = PanelContainer.new()
+	_perf_debug_panel.name = "PerfDebugOverlay"
+	_perf_debug_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_perf_debug_panel.anchor_left = 0.5
+	_perf_debug_panel.anchor_right = 0.5
+	_perf_debug_panel.anchor_top = 1.0
+	_perf_debug_panel.anchor_bottom = 1.0
+	_perf_debug_panel.offset_left = -310.0
+	_perf_debug_panel.offset_right = 310.0
+	_perf_debug_panel.offset_top = -(38.0 + safe_b)
+	_perf_debug_panel.offset_bottom = -(8.0 + safe_b)
+	var dbg_sb := StyleBoxFlat.new()
+	dbg_sb.bg_color = Color(0.02, 0.035, 0.03, 0.84)
+	dbg_sb.border_color = Color(0.28, 0.92, 0.55, 0.85)
+	dbg_sb.set_border_width_all(1)
+	dbg_sb.set_corner_radius_all(6)
+	dbg_sb.content_margin_left = 10
+	dbg_sb.content_margin_right = 10
+	dbg_sb.content_margin_top = 3
+	dbg_sb.content_margin_bottom = 3
+	_perf_debug_panel.add_theme_stylebox_override("panel", dbg_sb)
+	_perf_debug_panel.visible = _is_perf_debug_overlay_enabled()
+	_perf_debug_label = Label.new()
+	_perf_debug_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_perf_debug_label.add_theme_font_size_override("font_size", 12)
+	_perf_debug_label.add_theme_color_override("font_color", Color(0.68, 1.0, 0.78, 0.98))
+	_perf_debug_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+	_perf_debug_label.add_theme_constant_override("outline_size", 2)
+	_perf_debug_panel.add_child(_perf_debug_label)
+	_hud.add_child(_perf_debug_panel)
 	var hud_card := PanelContainer.new()
 	hud_card.name = "MissionBadgeRow"
 	hud_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -9077,6 +9116,13 @@ func get_customizable_hud_elements() -> Array[Dictionary]:
 	return out
 
 
+func _is_perf_debug_overlay_enabled() -> bool:
+	if OS.has_environment("SHOW_FPS_OVERLAY") or OS.has_environment("QA_FPS_HUD"):
+		return true
+	var gfx := get_node_or_null("/root/Graphics")
+	return gfx != null and bool(gfx.get("debug_metrics_overlay"))
+
+
 func _update_telemetry(delta: float) -> void:
 	if _telem_left == null:
 		return
@@ -9105,15 +9151,14 @@ func _update_telemetry(delta: float) -> void:
 		cell_v = _battery / 6.0
 	_mah += current * delta / 3.6
 	# Pack integration stays per-frame; every readout below is recomputed and
-	# shaped at 12 Hz.  The old code did all of this work every frame and only
-	# skipped the final Label assignment, which still burned CPU on the UHD.
+	# shaped at ~16.7 Hz to keep text shaping off the per-frame budget.
 	_telemetry_tick -= delta
 	_telemetry_accum += delta
 	if _telemetry_tick > 0.0:
 		return
 	delta = _telemetry_accum
 	_telemetry_accum = 0.0
-	_telemetry_tick = 0.083
+	_telemetry_tick = 0.060
 
 	var speed_kmh := drone.linear_velocity.length() * 3.6
 	var altitude := drone.global_position.y - _ground_y
@@ -9255,31 +9300,55 @@ func _update_telemetry(delta: float) -> void:
 	if _weapon_controller != null and is_instance_valid(_weapon_controller) \
 			and _weapon_controller.get_weapon_id() != "none":
 		weapon_tag = "  |  " + _weapon_controller.get_ammo_text(MenuUI.is_english())
-	_telem_left.text = "%s\n%s%s   GAS %d%%%s%s" % [
+	var next_left := "%s\n%s%s   GAS %d%%%s%s" % [
 			_txt("ДВИГУНИ УВІМКНЕНО" if armed else "ДВИГУНИ ВИМКНЕНО",
 				"MOTORS ARMED" if armed else "MOTORS DISARMED"),
 			ammo_line, mode_str, int(throttle * 100.0), weapon_tag, _prop_hud_status()]
+	if next_left != _last_telem_left_text:
+		_last_telem_left_text = next_left
+		_telem_left.text = next_left
 	var fiber_warn := fiber_mode and (_fiber_snapped or (FIBER_SPOOL_LIMIT_M - _fiber_spool_used_m) <= 250.0)
 	var warning := low_voltage or jamming or fiber_warn \
 			or (_reb != null and (_reb.failsafe or _reb.link_quality < 0.32))
-	if warning:
-		var warn_color := Color(1.0, 0.22, 0.18, 0.98) if warn_phase \
-				else Color(0.55, 0.04, 0.03, 0.95)
-		_telem_right.add_theme_color_override("font_color", warn_color)
-	else:
-		_telem_right.add_theme_color_override("font_color", Color(1, 1, 1, 0.94))
-	_telem_right.text = "%d FPS  [%s]\n%.2f V  |  %.1f V%s\n%d mAh  |  %.1f A%s\n%.0f km/h   %.0f m" % [
+	var warn_state := (2 if warn_phase else 1) if warning else 0
+	if warn_state != _last_telem_warn_state:
+		_last_telem_warn_state = warn_state
+		if warn_state == 0:
+			_telem_right.add_theme_color_override("font_color", Color(1, 1, 1, 0.94))
+		else:
+			var warn_color := Color(1.0, 0.22, 0.18, 0.98) if warn_state == 2 \
+					else Color(0.55, 0.04, 0.03, 0.95)
+			_telem_right.add_theme_color_override("font_color", warn_color)
+	var next_right := "%d FPS  [%s]\n%.2f V  |  %.1f V%s\n%d mAh  |  %.1f A%s\n%.0f km/h   %.0f m" % [
 			fps_val, q_short, cell_v, _battery, batt_tag, int(_mah), current, lq_line,
 			speed_kmh, altitude]
-	if OS.has_environment("SHOW_FPS_OVERLAY") or OS.has_environment("QA_FPS_HUD"):
-		var frame_ms := maxf(0.1, delta * 1000.0)
+	if _is_perf_debug_overlay_enabled():
 		var fps_live := maxf(1.0, float(Engine.get_frames_per_second()))
-		var st_ms := clampf(1000.0 / fps_live, 1.0, 250.0)
+		var st_ms := clampf(1000.0 / fps_live, 0.1, 250.0)
 		var dc_cnt := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		var prims := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		var vram_mb := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
 		var mem_mb := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
-		_telem_right.text = "%d FPS (%.1f ms) · %d DC · %.0f MB [%s]\n%.2f V  |  %.1f V%s\n%d mAh  |  %.1f A%s\n%.0f km/h   %.0f m" % [
-			int(round(fps_live)), minf(frame_ms, st_ms), dc_cnt, mem_mb, q_short,
+		var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+		var vp_dbg := get_viewport()
+		var s3d := vp_dbg.scaling_3d_scale if vp_dbg != null else 1.0
+		var eco_tag := "ECO" if QualityManagerScript.is_eco_mode() else "STD"
+		next_right = "%d FPS (%.1f ms) · %d DC · %.0f MB [%s]\n%.2f V  |  %.1f V%s\n%d mAh  |  %.1f A%s\n%.0f km/h   %.0f m" % [
+			int(round(fps_live)), st_ms, dc_cnt, vram_mb, q_short,
 			cell_v, _battery, batt_tag, int(_mah), current, lq_line, speed_kmh, altitude]
+		if _perf_debug_panel != null and is_instance_valid(_perf_debug_panel):
+			_perf_debug_panel.visible = true
+			var dbg_line := "%d FPS (%.1fms) | DC %d | TRIS %dk | VRAM %.0fMB | RAM %.0fMB | ORPHAN %d | %s/%s s=%.2f" % [
+				int(round(fps_live)), st_ms, dc_cnt, prims / 1000, vram_mb, mem_mb, orphans, q_short, eco_tag, s3d
+			]
+			if _perf_debug_label != null and dbg_line != _last_perf_debug_text:
+				_last_perf_debug_text = dbg_line
+				_perf_debug_label.text = dbg_line
+	elif _perf_debug_panel != null and is_instance_valid(_perf_debug_panel):
+		_perf_debug_panel.visible = false
+	if next_right != _last_telem_right_text:
+		_last_telem_right_text = next_right
+		_telem_right.text = next_right
 
 
 func _update_wind_indicator() -> void:
@@ -9568,14 +9637,14 @@ func _fiber_cable_material(core: bool) -> StandardMaterial3D:
 
 
 func _fiber_cable_path(anchor: Vector3, tip: Vector3) -> PackedVector3Array:
-	var pts := PackedVector3Array()
+	_fiber_pts_buf.clear()
 	var use_trail := _fiber_trail_pts.size() >= 2 and anchor.distance_squared_to(_fiber_anchor) < 0.25
 	if use_trail:
-		pts.append(anchor)
+		_fiber_pts_buf.append(anchor)
 		for i in range(1, _fiber_trail_pts.size()):
-			pts.append(_fiber_trail_pts[i])
-		var tail_start := pts[pts.size() - 1]
-		var tail_segs := maxi(8, FIBER_CABLE_SEGMENTS + 2 - pts.size())
+			_fiber_pts_buf.append(_fiber_trail_pts[i])
+		var tail_start := _fiber_pts_buf[_fiber_pts_buf.size() - 1]
+		var tail_segs := maxi(8, FIBER_CABLE_SEGMENTS + 2 - _fiber_pts_buf.size())
 		var seg_horiz := Vector2(tip.x - tail_start.x, tip.z - tail_start.z).length()
 		var seg_sag := minf(seg_horiz * 0.025, 1.4)
 		for j in range(1, tail_segs + 1):
@@ -9583,10 +9652,10 @@ func _fiber_cable_path(anchor: Vector3, tip: Vector3) -> PackedVector3Array:
 			var p := tail_start.lerp(tip, t)
 			p.y -= seg_sag * 4.0 * t * (1.0 - t)
 			p.y = maxf(p.y, anchor.y + 0.018)
-			pts.append(p)
-		pts[0] = anchor
-		pts[pts.size() - 1] = tip
-		return pts
+			_fiber_pts_buf.append(p)
+		_fiber_pts_buf[0] = anchor
+		_fiber_pts_buf[_fiber_pts_buf.size() - 1] = tip
+		return _fiber_pts_buf
 	var horizontal := Vector2(tip.x - anchor.x, tip.z - anchor.z).length()
 	var height := maxf(tip.y - anchor.y, 0.0)
 	var sag := minf(horizontal * 0.012, 0.32 + height * 0.055)
@@ -9598,14 +9667,14 @@ func _fiber_cable_path(anchor: Vector3, tip: Vector3) -> PackedVector3Array:
 		# A cable cannot sink through the launch apron even while slack.
 		if i > 0:
 			p.y = maxf(p.y, anchor.y + 0.018)
-		pts.append(p)
-	pts[pts.size() - 1] = tip
-	return pts
+		_fiber_pts_buf.append(p)
+	_fiber_pts_buf[_fiber_pts_buf.size() - 1] = tip
+	return _fiber_pts_buf
 
 
 func _fiber_ribbon_vertices(points: PackedVector3Array, cam_pos: Vector3,
 		core: bool) -> PackedVector3Array:
-	var verts := PackedVector3Array()
+	_fiber_verts_buf.clear()
 	for i in range(points.size() - 1):
 		var a := points[i]
 		var b := points[i + 1]
@@ -9627,13 +9696,13 @@ func _fiber_ribbon_vertices(points: PackedVector3Array, cam_pos: Vector3,
 		if not core:
 			half = 0.060 + minf(cam_dist * 0.0034, 0.46)
 		side = side.normalized() * half
-		verts.append(a - side)
-		verts.append(a + side)
-		verts.append(b + side)
-		verts.append(a - side)
-		verts.append(b + side)
-		verts.append(b - side)
-	return verts
+		_fiber_verts_buf.append(a - side)
+		_fiber_verts_buf.append(a + side)
+		_fiber_verts_buf.append(b + side)
+		_fiber_verts_buf.append(a - side)
+		_fiber_verts_buf.append(b + side)
+		_fiber_verts_buf.append(b - side)
+	return _fiber_verts_buf
 
 
 func _rebuild_fiber_cable(tip: Vector3, cam_pos: Vector3) -> void:
@@ -9738,7 +9807,11 @@ func _update_fiber_cable(drone: Node3D, cam: Camera3D, fiber_mode: bool) -> void
 			_fiber_trail_pts = thinned
 	var cam_pos := cam.global_position if cam != null and is_instance_valid(cam) \
 			else drone.global_position + Vector3.UP * 0.15
-	_rebuild_fiber_cable(tip, cam_pos)
+	_fiber_rebuild_accum += get_process_delta_time()
+	if _fiber_cable == null or not is_instance_valid(_fiber_cable) or not _fiber_cable.visible \
+			or _fiber_rebuild_accum >= 0.04 or tip.distance_squared_to(_fiber_prev_tip) > 0.0025:
+		_fiber_rebuild_accum = 0.0
+		_rebuild_fiber_cable(tip, cam_pos)
 
 
 func _reset_fiber_cable() -> void:
@@ -10048,19 +10121,13 @@ func _prewarm_scene_rendering() -> void:
 	var eye := drone.global_position + Vector3(0.0, 18.0, 0.0)
 	var worst_ms := 0.0
 	var warm_explosion: Node = null
-	if need_combat_warm and not _session_combat_fx_warmed:
+	var prewarm_rig: Node3D = null
+	if not _session_combat_fx_warmed:
 		_session_combat_fx_warmed = true
-		var fx_script = load("res://combat/explosion.gd")
-		if fx_script != null:
-			var blast_at: Vector3 = drone.global_position + Vector3(0.0, 0.0, -45.0)
-			blast_at.y = (_terrain_height_at(blast_at.x, blast_at.z) if not frontline_map.is_empty() else _ground_y) + 0.4
-			warm_explosion = fx_script.spawn(self, blast_at, 3.0, 0.0, true)
-			fx_script.smoke_column(self, blast_at + Vector3.UP * 2.0, 1.0)
-			fx_script.prewarm(self)
-			DestructionFx.prewarm(self, blast_at)
-			HitFx.prewarm(self)
-			AATracer.prewarm(self, 16)
-			ReconKillCamScript.prewarm()
+		var prewarmer_script = load("res://scripts/util/shader_prewarmer.gd")
+		if prewarmer_script != null:
+			prewarm_rig = prewarmer_script.prewarm_all(self, cam)
+		ReconKillCamScript.prewarm()
 	for i in range(3):
 		var yaw := TAU * float(i) / 3.0
 		cam.global_position = eye
@@ -10070,8 +10137,14 @@ func _prewarm_scene_rendering() -> void:
 		await tree.process_frame
 		if not is_inside_tree() or not is_instance_valid(self) \
 				or not is_instance_valid(cam):
+			if prewarm_rig != null and is_instance_valid(prewarm_rig):
+				prewarm_rig.queue_free()
+			if cam != null and is_instance_valid(cam):
+				cam.queue_free()
 			return
 		worst_ms = maxf(worst_ms, float(Time.get_ticks_usec() - t0) / 1000.0)
+	if prewarm_rig != null and is_instance_valid(prewarm_rig):
+		prewarm_rig.queue_free()
 	if warm_explosion != null and is_instance_valid(warm_explosion):
 		warm_explosion.queue_free()
 	LoadingScreen.set_progress(tree, 96.0, warm_text)
@@ -10396,18 +10469,19 @@ func _drop_heavy_bomb() -> void:
 	var state := _bomb_release_state(drone, _bomb_kind)
 	_bomb_nodes.pop_back()
 	bomb.visible = false
-	var payload := PayloadScript.new()
-	payload.kind = _bomb_kind
-	payload.mass_override = _preset_payload_unit_mass()
+	var spawn: Vector3 = state.get("origin", bomb.global_position)
+	var init_v: Vector3 = state.get("velocity", drone.linear_velocity + Vector3.DOWN * 0.8)
+	var payload: Payload = PayloadScript.acquire(self, spawn, init_v, {
+		"kind": _bomb_kind,
+		"mass_override": _preset_payload_unit_mass(),
+		"damage": BombBallisticsScript.damage_for(_bomb_kind),
+		"blast_radius": BombBallisticsScript.blast_for(_bomb_kind),
+	})
+	if payload == null:
+		return
 	if OS.has_environment("DRONE_PAYLOAD_DEBUG"):
 		print("[PAYLOAD] heavy kind=%s unit_mass=%.2f" % [
 			payload.kind, payload.mass_override])
-	payload.damage = BombBallisticsScript.damage_for(_bomb_kind)
-	payload.blast_radius = BombBallisticsScript.blast_for(_bomb_kind)
-	var spawn: Vector3 = state.get("origin", bomb.global_position)
-	add_child(payload)
-	payload.global_position = spawn
-	payload.linear_velocity = state.get("velocity", drone.linear_velocity + Vector3.DOWN * 0.8)
 	payload.angular_velocity = Vector3(randf_range(-0.8, 0.8),
 			randf_range(-1.2, 1.2), randf_range(-0.8, 0.8))
 	payload.add_collision_exception_with(drone)
@@ -10605,33 +10679,32 @@ func _drop_fpv_payload() -> void:
 	_hide_fpv_payload()
 
 	var drone := get_node_or_null("Drone") as Drone
-	var payload := PayloadScript.new()
-	payload.exploded.connect(notify_payload_exploded)
-	var unit_mass := _preset_payload_unit_mass()
-	payload.kind = BombBallisticsScript.kind_for_mass(unit_mass)
-	payload.mass_override = unit_mass
-	payload.damage = 480.0
-	payload.blast_radius = 9.5
-	add_child(payload)
-	if OS.has_environment("DRONE_PAYLOAD_DEBUG"):
-		print("[PAYLOAD] preset=%d kind=%s unit_mass=%.2f" % [
-			Global.drone_preset, payload.kind, unit_mass])
-
 	var drop_pos := global_position + Vector3.DOWN * 0.4
 	var drop_vel := Vector3.DOWN * 1.5
 	if drone != null:
 		var state := BombBallisticsScript.release_state(drone)
 		drop_pos = state.get("origin", drop_pos)
 		drop_vel = state.get("velocity", drop_vel)
+	var unit_mass := _preset_payload_unit_mass()
+	var payload: Payload = PayloadScript.acquire(self, drop_pos, drop_vel, {
+		"kind": BombBallisticsScript.kind_for_mass(unit_mass),
+		"mass_override": unit_mass,
+		"damage": 480.0,
+		"blast_radius": 9.5,
+	})
+	if payload == null:
+		return
+	payload.exploded.connect(notify_payload_exploded)
+	if OS.has_environment("DRONE_PAYLOAD_DEBUG"):
+		print("[PAYLOAD] preset=%d kind=%s unit_mass=%.2f" % [
+			Global.drone_preset, payload.kind, unit_mass])
+	if drone != null:
 		payload.add_collision_exception_with(drone)
 		if drone.has_method("drop_payload_action"):
 			var dropped_w: float = drone.drop_payload_action()
 			if dropped_w > 0.001:
 				_set_message(_txt("СКИД: -%.2f кг (ТЯГА ЗРОСЛА)",
 						"PAYLOAD DROP: -%.2f kg (THRUST INCREASED)") % dropped_w)
-
-	payload.global_position = drop_pos
-	payload.linear_velocity = drop_vel
 	payload.angular_velocity = Vector3(randf_range(-3.0, 3.0), randf_range(-3.0, 3.0), randf_range(-3.0, 3.0))
 	CombatSfxScript.play_drop(self, drop_pos, -2.5)
 
@@ -11606,7 +11679,7 @@ func _process(delta: float) -> void:
 	# 12 Hz matches the refresh of a real Betaflight OSD.
 	_hud_tick -= delta
 	if _hud_tick <= 0.0:
-		_hud_tick = 0.083
+		_hud_tick = 0.060
 		var kc_live := _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active()
 		if _pending_combat_complete and not _mission_finished and not _victory_scheduled and not kc_live:
 			_pending_combat_complete = false
@@ -11649,7 +11722,7 @@ func _process(delta: float) -> void:
 		_update_training_ring_highlight(delta)
 	_nav_tick -= delta
 	if _nav_tick <= 0.0:
-		_nav_tick = 0.1
+		_nav_tick = 0.066
 		_update_nav_marker()
 	_update_telemetry(delta)
 	# Safety net: if a menu transition leaves the flight HUD hidden while the
@@ -11686,7 +11759,13 @@ func _process(delta: float) -> void:
 		_stick_overlay.set_sticks(_read_left_stick(), _read_right_stick())
 	if _diag != null and _diag_on:
 		_diag.visible = true
-		_diag.text = _diag_text()
+		_diag_accum += delta
+		if _diag_accum >= 0.10:
+			_diag_accum = 0.0
+			var next_d := _diag_text()
+			if next_d != _last_diag_text:
+				_last_diag_text = next_d
+				_diag.text = next_d
 	# Propellers are animated by Drone._process from the real motor RPM.
 	# Animating them here as well rotated every pivot twice per frame.
 
@@ -11708,7 +11787,7 @@ func _physics_process(delta: float) -> void:
 				row += " %s:%.1f" % [str(h["collider"].name).substr(0, 10) if not h.is_empty() else "-", h["position"].y if not h.is_empty() else 0.0]
 			print("PROBE z=%d: %s" % [zz, row])
 	# Active safety guard: catch drone only if it falls completely off the map into the void (Y < -25m)
-	var drone_body := get_node_or_null("Drone") as Drone
+	var drone_body := _get_perf_drone()
 	if drone_body != null and is_instance_valid(drone_body):
 		# Position-derived closing speed survives the contact solver zeroing the
 		# rigid-body velocity on the very frame a wall/terrain is hit.
