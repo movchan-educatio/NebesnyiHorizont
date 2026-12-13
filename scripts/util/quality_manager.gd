@@ -133,21 +133,42 @@ static func level_name_ua(lvl: int) -> String:
 	return NAMES[clampi(lvl, 0, NAMES.size() - 1)]
 
 
+static func is_eco_mode() -> bool:
+	var env := OS.get_environment("DRONE_ECO_MODE").strip_edges().to_lower()
+	if env in ["1", "true", "yes", "on"]:
+		return true
+	if env in ["0", "false", "no", "off"]:
+		return false
+	var g := Engine.get_main_loop() as SceneTree
+	if g != null and g.root.has_node("Graphics"):
+		var raw_settings = g.root.get_node("Graphics").get("graphics_settings")
+		var settings: Dictionary = raw_settings if raw_settings is Dictionary else {}
+		if bool(settings.get("eco_mode", false)) or int(settings.get("fps_limit", 60)) == 45:
+			return true
+	return false
+
+
+static func target_fps_cap() -> int:
+	return 45 if is_eco_mode() else 60
+
+
 static func params() -> Dictionary:
 	# Return a mutable copy: const preset dictionaries are read-only in Godot
 	# 4.6, and apply_environment() adjusts ssao/ssil/fog for the Mobile
 	# renderer.  Mutating the const directly raised "Dictionary is in
 	# read-only state" on iOS.
 	var p: Dictionary = PRESETS[level()].duplicate(true)
+	var eco := is_eco_mode()
+	p["eco_mode"] = eco
 	# Phone profile preserves high-quality materials and near-field shadows,
 	# while limiting fill-rate/foliage and keeping costly post effects off.
 	# The governor changes only 3D scale; the HUD remains at native resolution.
 	var mobile := is_mobile_renderer()
 	if mobile:
 		p["mobile_profile"] = true
-		# Smooth 60 Hz pacing on phones as well; only the internal 3D scale
+		# Smooth 60 Hz (or 45 Hz Eco) pacing on phones; only the internal 3D scale
 		# adapts, so texture resolution and PBR/lighting quality are unchanged.
-		var mobile_target := 60.0
+		var mobile_target := 45.0 if eco else 60.0
 		match level():
 			Level.LOW:
 				p.merge({"scale_3d": 0.67, "min_scale": 0.45, "max_scale": 0.80,
@@ -196,6 +217,8 @@ static func params() -> Dictionary:
 	if OS.has_environment("QA_NO_SHADOW"):
 		p = p.duplicate(true)
 		p["shadows"] = false
+	if eco:
+		p["target_fps"] = 45.0
 	if OS.has_environment("QA_NO_GRASS"):
 		p = p.duplicate(true)
 		p["grass_count"] = 0
@@ -285,6 +308,14 @@ static var _static_sky_materials: Dictionary = {}
 ## The original midday textures are kept in the repo as the source of truth.
 const SKY_PANORAMA_HI := "res://Assets/textures/sky_mountains_golden.png"
 const SKY_PANORAMA_COMPACT := "res://Assets/textures/sky_static_golden.png"
+## Crisp daylight art-direction preset for Mobile & Desktop forward rendering.
+const DAYLIGHT_SUN_COLOR := Color(1.0, 0.957, 0.878, 1.0) # #FFF4E0
+const DAYLIGHT_SUN_ENERGY := 1.85
+const DAYLIGHT_FOG_COLOR := Color(0.722, 0.812, 0.878, 1.0) # #B8CFE0
+const DAYLIGHT_SKY_CONTRIBUTION := 0.80
+const DAYLIGHT_AMBIENT_ENERGY := 0.78
+const DAYLIGHT_CONTRAST := 1.06
+const DAYLIGHT_SATURATION := 1.12
 ## Azimuth of the baked sun glow measured from +Z toward +X.  Godot's
 ## equirectangular sky maps u=0 to -Z, u=0.25 to +X and u=0.5 to +Z, so the
 ## 4K panorama's glow at u=0.17 sits at 118.8 degrees.
@@ -340,8 +371,7 @@ static func _apply_static_sky(env: Environment) -> void:
 		env.sky.set_meta("lowspec_sky_process", env.sky.process_mode)
 		env.sky.set_meta("lowspec_sky_rot", env.sky_rotation)
 	env.background_mode = Environment.BG_SKY
-	if _is_phone_profile():
-		env.background_energy_multiplier = 1.0
+	env.background_energy_multiplier = 1.08 if _is_phone_profile() else 1.04
 	env.sky.sky_material = mat
 	env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	# Default orientation until the map aligns the glow with its own key light.
@@ -350,10 +380,39 @@ static func _apply_static_sky(env: Environment) -> void:
 	# Baked sky radiance ambient (0 SSAO/GI per-frame cost): shadows receive cool
 	# sky-dome blue instead of flat grey-blue, while metal & roofs reflect sky.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_color = Color(0.46, 0.58, 0.78)
-	env.ambient_light_sky_contribution = 0.65
-	env.ambient_light_energy = 0.50
+	env.ambient_light_color = Color(0.68, 0.78, 0.90)
+	env.ambient_light_sky_contribution = DAYLIGHT_SKY_CONTRIBUTION
+	env.ambient_light_energy = DAYLIGHT_AMBIENT_ENERGY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+
+
+static func apply_daylight_preset(env: Environment, sun: DirectionalLight3D = null) -> void:
+	if env != null:
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_color = Color(0.68, 0.78, 0.90, 1.0)
+		env.ambient_light_sky_contribution = DAYLIGHT_SKY_CONTRIBUTION
+		env.ambient_light_energy = DAYLIGHT_AMBIENT_ENERGY
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_white = 5.6
+		env.tonemap_exposure = 1.06 if is_mobile_renderer() else 1.03
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_light_color = DAYLIGHT_FOG_COLOR
+		env.fog_light_energy = 1.0
+		env.fog_density = 0.00024
+		env.fog_aerial_perspective = 0.62
+		env.fog_sky_affect = 0.22
+		env.fog_sun_scatter = 0.25
+		env.fog_height = 18.0
+		env.fog_height_density = 0.0018
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.02
+		env.adjustment_contrast = DAYLIGHT_CONTRAST
+		env.adjustment_saturation = DAYLIGHT_SATURATION
+	if sun != null:
+		sun.light_color = DAYLIGHT_SUN_COLOR
+		sun.light_energy = DAYLIGHT_SUN_ENERGY
 
 
 static func _restore_sky(env: Environment) -> void:
@@ -409,13 +468,7 @@ static func apply_environment(env: Environment) -> void:
 		env.ssil_radius = float(p.get("ssil_radius", 4.5))
 		env.ssil_intensity = float(p.get("ssil_intensity", 0.75)) if p["ssil"] else 0.0
 		env.volumetric_fog_enabled = p["volumetric_fog"]
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_white = 5.8
-	env.tonemap_exposure = 1.00
-	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.07
-	env.adjustment_brightness = 1.0
+	apply_daylight_preset(env)
 	if mobile:
 		# Subtle mobile bloom only on MEDIUM/HIGH: never LOW. Opt-in from the
 		# preset, and the tight threshold keeps the fill-rate cost on the few
@@ -428,7 +481,7 @@ static func apply_environment(env: Environment) -> void:
 			env.glow_hdr_threshold = 1.25
 			env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	else:
-		env.fog_sun_scatter = 0.36
+		env.fog_sun_scatter = 0.30
 		env.glow_enabled = bool(p["glow"])
 		if env.glow_enabled:
 			env.glow_normalized = true
@@ -445,24 +498,27 @@ static func apply_environment(env: Environment) -> void:
 	if p["volumetric_fog"]:
 		# Height fog over the steppe: dense near the ground, thin at altitude,
 		# 650 m of volumetric haze and crisp god rays through tree lines.
-		env.volumetric_fog_density = float(p.get("volumetric_density", 0.0013))
+		env.volumetric_fog_density = float(p.get("volumetric_density", 0.0011))
 		env.volumetric_fog_length = 650.0
-		env.volumetric_fog_albedo = Color(0.84, 0.88, 0.90)
+		env.volumetric_fog_albedo = DAYLIGHT_FOG_COLOR
 		env.volumetric_fog_anisotropy = 0.62
 		env.volumetric_fog_sky_affect = 0.12
 		env.fog_enabled = true
-		env.fog_density = 0.00028
-		env.fog_aerial_perspective = 0.55
-		env.fog_height = 22.0
-		env.fog_height_density = 0.0045
+		env.fog_light_color = DAYLIGHT_FOG_COLOR
+		env.fog_density = 0.00020
+		env.fog_aerial_perspective = 0.62
+		env.fog_height = 18.0
+		env.fog_height_density = 0.0018
 	if not p["volumetric_fog"]:
-		# Compensate with soft height fog + aerial perspective even on LOW.
+		# Crisp light-blue aerial perspective without murky haze on LOW/Mobile.
 		env.fog_enabled = true
-		env.fog_density = 0.00055
-		env.fog_aerial_perspective = 0.55
-		env.fog_sky_affect = 0.25
-		env.fog_height = 24.0
-		env.fog_height_density = 0.0045
+		env.fog_light_color = DAYLIGHT_FOG_COLOR
+		env.fog_light_energy = 1.0
+		env.fog_density = 0.00024
+		env.fog_aerial_perspective = 0.62
+		env.fog_sky_affect = 0.22
+		env.fog_height = 18.0
+		env.fog_height_density = 0.0018
 	# SDFGI / reflections are never needed for this outdoor scene.
 	env.sdfgi_enabled = false
 	env.ssr_enabled = false
@@ -526,11 +582,19 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 	var sun := scene_root.get_node_or_null("Sun") as DirectionalLight3D
 	if sun == null:
 		sun = scene_root.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	apply_daylight_preset(world_env.environment if world_env != null else null, sun)
 	apply_sun(sun)
 	var cam := scene_root.get_node_or_null("Drone/FPVCamera") as Camera3D
 	if cam != null and cam.environment != null:
 		apply_environment(cam.environment)
 	var p := params()
+	if is_eco_mode():
+		Engine.max_fps = 45
+	else:
+		var tree := scene_root.get_tree()
+		var gfx := tree.root.get_node_or_null("Graphics") if tree != null else null
+		if gfx != null and gfx.has_method("update_fps_limit"):
+			gfx.call("update_fps_limit")
 	# Weak-PC profiles tick physics at 60 Hz.  Physics interpolation keeps the
 	# image smooth while the CPU cost of the 120 Hz world tick is halved
 	# (measured on the Intel UHD target: avg +4%, 1% low +20%).  The flight
@@ -561,9 +625,7 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 		grass_far.visible = allow_grass
 		grass_far.visibility_range_end = float(p["grass_range"])
 		grass_far.visibility_range_end_margin = clampf(float(p["grass_range"]) * 0.26, 3.0, 8.0)
-	for child in scene_root.get_children():
-		if child is MultiMeshInstance3D and not String(child.name).contains("Grass"):
-			(child as MultiMeshInstance3D).visibility_range_end = float(p["veg_range"])
+	_apply_multimesh_visibility_recursive(scene_root, float(p["veg_range"]), float(p["grass_range"]))
 	# Re-arm the adaptive resolution when the player switches presets mid-flight.
 	var governor := scene_root.get_node_or_null("PerformanceGovernor")
 	if governor != null and governor.has_method("configure"):
@@ -573,7 +635,35 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 	# map to the same global atmosphere.
 	if scene_root.has_method("on_quality_applied"):
 		scene_root.call("on_quality_applied")
-	print("[Quality] preset=", NAMES[level()], " scale3d=", p["scale_3d"])
+	print("[Quality] preset=", NAMES[level()], " scale3d=", p["scale_3d"], " eco=", p.get("eco_mode", false))
+
+
+static func _apply_multimesh_visibility_recursive(root: Node, veg_range: float, grass_range: float) -> void:
+	if root == null:
+		return
+	var cur_lvl := level()
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		for child in node.get_children():
+			stack.append(child)
+		if not (node is MultiMeshInstance3D):
+			continue
+		var mmi := node as MultiMeshInstance3D
+		if mmi.name == "DenseGrassFoliage" or mmi.name == "DenseGrassFar":
+			continue
+		if mmi.has_meta("keep_visibility_range"):
+			continue
+		if not mmi.has_meta("_base_vis_range_end"):
+			mmi.set_meta("_base_vis_range_end", mmi.visibility_range_end)
+		var base_vis := float(mmi.get_meta("_base_vis_range_end", 0.0))
+		if String(mmi.name).to_lower().contains("grass"):
+			mmi.visibility_range_end = grass_range if base_vis <= 0.0 \
+					else minf(base_vis, maxf(grass_range, base_vis * (0.70 if cur_lvl == Level.LOW else 1.0)))
+		else:
+			mmi.visibility_range_end = veg_range if base_vis <= 0.0 else minf(base_vis, veg_range)
+		if mmi.visibility_range_end > 0.0 and mmi.visibility_range_end_margin <= 0.0:
+			mmi.visibility_range_end_margin = minf(48.0, mmi.visibility_range_end * 0.12)
 
 
 ## QA-only: drop the static sky material cache before a headless test exits.

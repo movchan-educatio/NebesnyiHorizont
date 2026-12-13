@@ -37,6 +37,9 @@ const BUILDING_EXCLUSIONS := [
 	[595.0, -195.0, 645.0, -145.0],  # AircraftWreck_A
 	[-545.0, -60.0, -495.0, -10.0],  # AircraftWreck_B
 	[405.0, 515.0, 455.0, 565.0],    # AirlinerWreck2
+	[-182.0, -162.0, -128.0, -108.0],# Hangar_ApronWest
+	[128.0, -292.0, 182.0, -238.0],  # Hangar_ApronNorth
+	[-235.0, -255.0, -195.0, -215.0],# RadarStation_West
 ]
 
 ## Authored open hangar fly-through axes [center, yaw_rad].
@@ -44,6 +47,8 @@ const HANGAR_CORRIDORS := [
 	[Vector3(340.0, 0.0, -185.0), 0.35],
 	[Vector3(625.0, 0.0, 40.0), -0.20],
 	[Vector3(-500.0, 0.0, -40.0), 0.90],
+	[Vector3(-155.0, 0.0, -135.0), 0.15],
+	[Vector3(155.0, 0.0, -265.0), -0.25],
 ]
 
 static var _cached_hm_grid: Array = []
@@ -164,6 +169,7 @@ func _tune_map_environment() -> void:
 func _apply_airport_grade() -> void:
 	var mobile := QualityManagerScript.is_mobile_renderer()
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if we != null and we.environment != null:
 		var env := we.environment
 		env.background_mode = Environment.BG_SKY
@@ -189,24 +195,8 @@ func _apply_airport_grade() -> void:
 			sky.sky_material = sm
 		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		env.sky = sky
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_energy = 0.50
-		env.ambient_light_sky_contribution = 0.70
-		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-		env.background_energy_multiplier = 0.84
-
-		# Mobile-safe exponential atmospheric fog blending apron/steppe into horizon sky.
-		env.fog_enabled = true
-		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_light_color = Color(0.82, 0.76, 0.66, 1.0)
-		env.fog_light_energy = 0.82
-		env.fog_sun_scatter = 0.42
-		env.fog_density = 0.00034
-		env.fog_aerial_perspective = 0.50
-		env.fog_sky_affect = 0.36
-		env.fog_height = 5.0
-		env.fog_height_density = 0.0014
-
+		QualityManagerScript.apply_daylight_preset(env, sun)
+		env.background_energy_multiplier = 1.02
 		env.volumetric_fog_enabled = false
 		env.volumetric_fog_density = 0.0
 		env.sdfgi_enabled = false
@@ -221,19 +211,10 @@ func _apply_airport_grade() -> void:
 			env.glow_strength = 0.60
 			env.glow_bloom = 0.04
 
-		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_white = 5.8
-		env.tonemap_exposure = 1.00
-		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.05
-		env.adjustment_saturation = 1.05
-
-	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
 		sun.rotation_degrees = Vector3(-28.0, -56.0, 0.0)
-		sun.light_color = Color(1.0, 0.84, 0.64, 1.0)
-		sun.light_energy = 2.40
+		sun.light_color = QualityManagerScript.DAYLIGHT_SUN_COLOR
+		sun.light_energy = 1.90
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
 		if we != null and we.environment != null:
@@ -676,6 +657,7 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("FighterWreck.glb", Vector3(520.0, _surface_h(520.0, -260.0) - 0.35, -260.0), 2.2, true, "FighterWreck", 1.0, true)
 	_load_airport_model("HeliWreck.glb", Vector3(-480.0, _surface_h(-480.0, -15.0) - 0.25, -15.0), 0.8, true, "HeliWreck", 1.0, true)
 	_load_airport_model("RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, true, "RadarStation", 1.0, true)
+	_load_airport_model("RadarStation.glb", Vector3(-215.0, _surface_h(-215.0, -235.0), -235.0), -0.65, true, "RadarStation_West", 1.0, true)
 	_load_airport_model("FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, true, "FuelTanks", 1.0, true)
 	_load_airport_model("Crane.glb", Vector3(118.0, _surface_h(118.0, 78.0), 78.0), -0.5, true, "Crane", 1.0, true)
 	_load_airport_model("Scaffold.glb", Vector3(112.0, _surface_h(112.0, 95.0), 95.0), 0.2, true, "Scaffold_Hall", 1.0, true)
@@ -684,10 +666,12 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, true, "WaterTower", 1.0, true)
 	_load_airport_model("CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, true, "CollapsedHangar", 1.0, true)
 
-	# Clean fly-through Hangars A, B, C (fixed Blender gable roof, full 21x6m open bore)
+	# Clean fly-through Hangars A, B, C + apron fly-through hangars (open 21x6m bore, hollow trimesh)
 	_load_airport_model("Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, true, "Hangar_A")
 	_load_airport_model("Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, true, "Hangar_B")
 	_load_airport_model("Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, true, "Hangar_C")
+	_load_airport_model("Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, true, "Hangar_ApronWest")
+	_load_airport_model("Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, true, "Hangar_ApronNorth")
 
 	_load_airport_model("PHGantryCrane.glb", Vector3(35.0, 12.0, 77.0), PI * 0.5, true, "PHGantryCrane", 1.0, true)
 
@@ -718,6 +702,8 @@ func _build_airport_world_structures() -> void:
 		Vector3(40.0, 0.0, -372.0), Vector3(-120.0, 0.0, 95.0),
 		Vector3(-800.0, 0.0, -640.0), Vector3(800.0, 0.0, -640.0),
 		Vector3(-800.0, 0.0, -712.0), Vector3(800.0, 0.0, -712.0),
+		Vector3(-85.0, 0.0, -185.0), Vector3(95.0, 0.0, -165.0),
+		Vector3(-110.0, 0.0, -40.0), Vector3(175.0, 0.0, -125.0),
 	]
 	for mi_idx in range(mast_pos.size()):
 		var mp: Vector3 = mast_pos[mi_idx]
@@ -1222,6 +1208,136 @@ func _build_airport_props_multimesh() -> void:
 					"modular_chainlink_fence", fence_chunks[ckey], 520.0, false)
 
 	_build_airport_freestyle_obstacles()
+	_build_airport_apron_course_density()
+
+
+func _build_airport_apron_course_density() -> void:
+	# Single-batch MultiMesh clusters around the North Apron and 24-gate course
+	# (no shadow casting, tight visibility ranges for 60 FPS iOS budget).
+	var density_root := Node3D.new()
+	density_root.name = "AirportApronCourseDensity"
+	add_child(density_root)
+
+	var spawn_2d := Vector2(DEFAULT_SPAWN_POS.x, DEFAULT_SPAWN_POS.z)
+	var batches: Dictionary = {}
+	var add_cc0 := func(prop_id: String, px: float, pz: float, yaw: float, sc: float) -> void:
+		if not CC0PropLibrary.has_prop(prop_id):
+			return
+		if Vector2(px, pz).distance_to(spawn_2d) < 20.0:
+			return
+		if _is_in_freestyle_clear_zone(px, pz, 3.5):
+			return
+		if _is_inside_building_or_hangar(px, pz, 4.5):
+			return
+		if _is_in_hangar_corridor(px, pz, 16.0):
+			return
+		if not batches.has(prop_id):
+			var arr: Array[Transform3D] = []
+			batches[prop_id] = arr
+		(batches[prop_id] as Array[Transform3D]).append(
+			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc),
+				Vector3(px, _surface_h(px, pz) - 0.03, pz)))
+
+	# 1. Shipping containers framing NW/NE apron cargo bays and East Tower corridor
+	for spec in [
+		[-96.0, -142.0, 0.05, 1.0], [-82.0, -142.0, 0.02, 1.0], [-96.0, -112.0, 1.57, 1.0],
+		[-64.0, -82.0, 0.25, 1.0], [116.0, -148.0, -0.15, 1.0], [134.0, -148.0, 0.10, 1.0],
+		[152.0, -112.0, 1.42, 1.0], [174.0, -112.0, -0.20, 1.0], [218.0, -132.0, 0.40, 1.0],
+		[244.0, -96.0, 1.15, 1.0], [-212.0, -190.0, 0.48, 1.0], [192.0, -212.0, -0.32, 1.0],
+	]:
+		add_cc0.call("shipping_container_cc0", float(spec[0]), float(spec[1]), float(spec[2]), float(spec[3]))
+
+	# 2. Ground support vehicles, power carts, fuel tanks & service equipment around apron & course
+	var stand_x := [-132.0, -84.0, -48.0, 36.0, 88.0, 138.0, 188.0]
+	for idx in range(stand_x.size()):
+		var sx: float = float(stand_x[idx])
+		add_cc0.call("covered_car", sx, -158.0 if idx % 2 == 0 else -86.0, float(idx) * 0.45, 1.0)
+		add_cc0.call("portable_generator", sx + 6.5, -146.0 if idx % 2 == 0 else -78.0, float(idx) * 0.9, 1.15)
+		add_cc0.call("industrial_storage_cart", sx - 6.0, -148.0 if idx % 2 == 0 else -82.0, float(idx) * 0.7, 1.10)
+		add_cc0.call("propane_tank", sx + 9.0, -143.0 if idx % 2 == 0 else -74.0, float(idx) * 1.1, 1.25)
+		add_cc0.call("metal_jerrycan_green", sx + 4.0, -143.0 if idx % 2 == 0 else -74.0, float(idx) * 0.6, 1.45)
+
+	# Flanks near open hangars, terminal north wall, and both radar pads
+	for pad_pt in [
+		Vector2(-155.0, -104.0), Vector2(-155.0, -166.0),
+		Vector2(155.0, -234.0), Vector2(155.0, -296.0),
+		Vector2(-215.0, -206.0), Vector2(300.0, -54.0),
+		Vector2(-70.0, 26.0), Vector2(58.0, 26.0),
+	]:
+		var px: float = pad_pt.x
+		var pz: float = pad_pt.y
+		add_cc0.call("portable_generator", px - 7.0, pz, 0.35, 1.15)
+		add_cc0.call("exterior_aircon_unit", px + 5.0, pz + 2.0, -0.40, 1.20)
+		add_cc0.call("utility_box_01", px + 8.5, pz - 1.5, 0.15, 1.30)
+		add_cc0.call("steel_frame_shelves_01", px - 10.5, pz + 3.0, 0.0, 1.15)
+		add_cc0.call("barrel_02", px + 2.0, pz - 3.0, 0.8, 1.15)
+
+	# 3. Apron & taxiway lighting masts (street_lamp_02 scaled as airfield flood poles)
+	for lx in range(-180, 241, 60):
+		for lz in [-235.0, -145.0, -48.0, 36.0]:
+			add_cc0.call("street_lamp_02", float(lx), float(lz), 0.0 if lz < 0.0 else PI, 2.5)
+
+	# 4. Concrete barriers framing apron taxiway shoulders and radar perimeters
+	for bx in range(-168, 181, 14):
+		add_cc0.call("concrete_road_barrier_02", float(bx), -194.0, 0.0, 1.25)
+		if absf(float(bx)) > 32.0:
+			add_cc0.call("concrete_road_barrier_02", float(bx), 28.0, 0.0, 1.25)
+
+	var vis_by_prop := {
+		"shipping_container_cc0": 540.0,
+		"covered_car": 480.0,
+		"street_lamp_02": 560.0,
+		"concrete_road_barrier_02": 420.0,
+		"portable_generator": 360.0,
+		"industrial_storage_cart": 340.0,
+		"exterior_aircon_unit": 340.0,
+		"utility_box_01": 340.0,
+		"steel_frame_shelves_01": 340.0,
+		"propane_tank": 320.0,
+		"metal_jerrycan_green": 300.0,
+		"barrel_02": 320.0,
+	}
+	for pid_k in batches.keys():
+		var pid := String(pid_k)
+		var xfs: Array[Transform3D] = batches[pid]
+		CC0PropLibrary.spawn_multimesh(density_root, "AirportApron_" + pid + "_MM", pid,
+				xfs, float(vis_by_prop.get(pid, 360.0)), false)
+
+	# 5. Concrete airfield slabs (1 single MultiMeshInstance3D draw call for revetment/service pads)
+	var slab_xfs: Array[Transform3D] = []
+	for pad_c in [
+		Vector2(-92.0, -142.0), Vector2(128.0, -146.0), Vector2(-155.0, -135.0),
+		Vector2(155.0, -265.0), Vector2(-215.0, -235.0), Vector2(228.0, -112.0),
+	]:
+		for ox in [-6.0, 0.0, 6.0]:
+			for oz in [-4.0, 0.0, 4.0]:
+				var sx: float = pad_c.x + ox
+				var sz: float = pad_c.y + oz
+				if Vector2(sx, sz).distance_to(spawn_2d) < 18.0:
+					continue
+				slab_xfs.append(Transform3D(Basis.IDENTITY, Vector3(sx, _surface_h(sx, sz) + 0.04, sz)))
+	if not slab_xfs.is_empty():
+		var slab_mesh := BoxMesh.new()
+		slab_mesh.size = Vector3(5.9, 0.14, 3.9)
+		var slab_mat := CC0PropLibrary.make_pbr_material(
+				"hangar_concrete_floor", Color(0.68, 0.67, 0.64), 0.22, 0.94, 0.0, 0.14)
+		if slab_mat != null:
+			slab_mesh.surface_set_material(0, slab_mat)
+		var slab_mm := MultiMesh.new()
+		slab_mm.transform_format = MultiMesh.TRANSFORM_3D
+		slab_mm.mesh = slab_mesh
+		slab_mm.instance_count = slab_xfs.size()
+		for i in range(slab_xfs.size()):
+			slab_mm.set_instance_transform(i, slab_xfs[i])
+		var slab_mmi := MultiMeshInstance3D.new()
+		slab_mmi.name = "AirportApronSlabs_MM"
+		slab_mmi.multimesh = slab_mm
+		slab_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		slab_mmi.visibility_range_end = 480.0
+		slab_mmi.visibility_range_end_margin = 48.0
+		slab_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		density_root.add_child(slab_mmi)
+	print("[Airport] Apron & course density: %d CC0 batches + %d concrete slabs" % [batches.size(), slab_xfs.size()])
 
 
 func _build_airport_freestyle_obstacles() -> void:

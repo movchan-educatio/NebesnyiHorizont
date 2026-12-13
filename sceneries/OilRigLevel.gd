@@ -61,9 +61,9 @@ func _scatter_legacy_map(_instance: Node3D) -> void:
 
 
 func _ready() -> void:
-	MAP_GROUND_SAFE = 1260.0
-	MAP_FLIGHT_BOUND = 1680.0
-	MAP_AIR_SAFE = 1500.0
+	MAP_GROUND_SAFE = 1050.0
+	MAP_FLIGHT_BOUND = 1200.0
+	MAP_AIR_SAFE = 1120.0
 	_ground_y = 0.0
 	set_meta("disable_procedural_grass", true)
 	skip_material_upgrade = true
@@ -89,21 +89,24 @@ func _load_map_async() -> void:
 	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
 	if fallback_ground != null:
 		fallback_ground.visible = false
-	await _maybe_yield_load(68.0,
+	await _yield_load_frame(70.0,
 			"OFFSHORE SATELLITES & VESSELS…" if en else "МОРСЬКІ ПЛАТФОРМИ Й СУДНА…")
 	_build_expanded_offshore_ring()
-	await _maybe_yield_load(78.0,
+	await _yield_load_frame(78.0,
 			"PLATFORM ATLAS MATERIALS…" if en else "МАТЕРІАЛИ ПЛАТФОРМИ…")
 	_attach_atlas_materials()
 	_nudge_clear_hangar_gates()
-	await _maybe_yield_load(88.0,
+	await _yield_load_frame(84.0,
 			"STEEL COLLIDERS & LODS…" if en else "СТАЛЕВІ КОЛІЗІЇ Й LOD…")
 	_build_steel_colliders()
-	call_deferred("_build_oilrig_cc0_deck_props")
 	_setup_oilrig_lods_and_occluders()
 	_connect_water_kill()
 	_setup_oilrig_gate_triggers()
-	await _maybe_yield_load(95.0,
+	await _yield_load_frame(90.0,
+			"DECK PROPS & BUOYS…" if en else "ОБЛАДНАННЯ ПАЛУБИ…")
+	await get_tree().physics_frame
+	await _build_oilrig_cc0_deck_props_async()
+	await _yield_load_frame(95.0,
 			"FINALIZING RIG…" if en else "ФІНАЛІЗАЦІЯ ПЛАТФОРМИ…")
 
 
@@ -185,7 +188,8 @@ func _build_expanded_offshore_ring() -> void:
 				var mi := mi_n as MeshInstance3D
 				if mi != null:
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					mi.visibility_range_end = 1100.0 if pair[0] == "core" else 880.0
+					mi.visibility_range_end = 2600.0
+					mi.visibility_range_end_margin = 160.0
 
 	var tankers := [
 		[Vector3(0.0, 0.0, -980.0), 0.18],
@@ -207,7 +211,8 @@ func _build_expanded_offshore_ring() -> void:
 				var mi := mi_n as MeshInstance3D
 				if mi != null:
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					mi.visibility_range_end = 1200.0
+					mi.visibility_range_end = 2600.0
+					mi.visibility_range_end_margin = 160.0
 
 
 func _nudge_clear_hangar_gates() -> void:
@@ -294,30 +299,16 @@ func _attach_atlas_materials() -> void:
 func _tune_map_environment() -> void:
 	super._tune_map_environment()
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if we != null and we.environment != null:
 		var env := we.environment
-		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 1.00
-		env.tonemap_white = 5.8
-		env.ambient_light_energy = 0.56
-		env.ambient_light_sky_contribution = 0.68
-		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.05
-		env.adjustment_saturation = 1.06
+		QualityManagerScript.apply_daylight_preset(env, sun)
 		env.fog_height_density = 0.0
 		env.volumetric_fog_enabled = false
 		env.volumetric_fog_density = 0.0
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
 		env.ssao_enabled = false
-		env.fog_enabled = true
-		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_light_color = Color(0.60, 0.72, 0.82, 1.0)
-		env.fog_light_energy = 0.78
-		env.fog_sun_scatter = 0.36
-		env.fog_density = 0.00024
-		env.fog_aerial_perspective = 0.48
-		env.fog_sky_affect = 0.35
 		env.glow_enabled = false
 		var pano := PanoramaSkyMaterial.new()
 		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
@@ -330,19 +321,80 @@ func _tune_map_environment() -> void:
 		sky.sky_material = pano
 		env.sky = sky
 		env.background_mode = Environment.BG_SKY
-		env.background_energy_multiplier = 0.88
+		env.background_energy_multiplier = 1.0
 		env.background_color = Color(0.53, 0.70, 0.86, 1.0)
-	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
 		sun.rotation_degrees = Vector3(-36.0, 120.0, 0.0)
-		sun.light_energy = 2.10
-		sun.light_color = Color(1.0, 0.93, 0.84, 1.0)
+		sun.light_energy = 1.95
+		sun.light_color = QualityManagerScript.DAYLIGHT_SUN_COLOR
 		QualityManagerScript.apply_sun(sun)
 		if we != null and we.environment != null:
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 	var fill := get_node_or_null("FillLight") as DirectionalLight3D
 	if fill != null:
 		fill.queue_free()
+
+
+func _scan_oilrig_deck_row(space: PhysicsDirectSpaceState3D, x: float,
+		gates: Array[Vector3], spawn_pt: Vector3, hits: Array[Vector3]) -> void:
+	var z := -176.0
+	while z <= 176.0:
+		var rq := PhysicsRayQueryParameters3D.create(Vector3(x, 260.0, z), Vector3(x, 2.0, z))
+		rq.collision_mask = 1
+		var hit := space.intersect_ray(rq)
+		if not hit.is_empty():
+			var nrm := hit["normal"] as Vector3
+			var pos := hit["position"] as Vector3
+			if nrm.y > 0.92 and pos.y >= 16.0 and pos.distance_to(spawn_pt) > 8.0:
+				var gate_ok := true
+				for gp in gates:
+					if pos.distance_to(gp) <= 12.0:
+						gate_ok = false
+						break
+				if gate_ok:
+					# Confirm level pad around footprint so props never overhang ledges
+					var flat_ok := true
+					for off in [Vector2(0.9, 0.0), Vector2(-0.9, 0.0), Vector2(0.0, 0.9), Vector2(0.0, -0.9)]:
+						var srq := PhysicsRayQueryParameters3D.create(
+							Vector3(pos.x + off.x, pos.y + 1.5, pos.z + off.y),
+							Vector3(pos.x + off.x, pos.y - 1.5, pos.z + off.y))
+						srq.collision_mask = 1
+						var shit := space.intersect_ray(srq)
+						if shit.is_empty() or absf((shit["position"] as Vector3).y - pos.y) > 0.08:
+							flat_ok = false
+							break
+					if flat_ok:
+						hits.append(pos)
+		z += 16.0
+
+
+func _build_oilrig_cc0_deck_props_async() -> void:
+	if _map_instance == null or not is_instance_valid(_map_instance):
+		return
+	if get_node_or_null("OilRigCC0DeckProps") != null:
+		return
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		await get_tree().physics_frame
+		if not is_instance_valid(self) or not is_instance_valid(_map_instance):
+			return
+		space = get_world_3d().direct_space_state
+	if space == null:
+		return
+	var to_level := global_transform.affine_inverse()
+	var gates := _rig_gate_level_positions(to_level)
+	var spawn_pt := _rig_spawn_xform.origin
+	var hits: Array[Vector3] = []
+	var x := -176.0
+	while x <= 176.0:
+		_scan_oilrig_deck_row(space, x, gates, spawn_pt, hits)
+		await _maybe_yield_load(-1.0, "", 10.0)
+		if not is_instance_valid(self) or not is_instance_valid(_map_instance):
+			return
+		x += 16.0
+	if hits.is_empty():
+		return
+	_spawn_oilrig_cc0_deck_batches(hits)
 
 
 func _build_oilrig_cc0_deck_props(retry: int = 0) -> void:
@@ -361,41 +413,18 @@ func _build_oilrig_cc0_deck_props(retry: int = 0) -> void:
 	var hits: Array[Vector3] = []
 	var x := -176.0
 	while x <= 176.0:
-		var z := -176.0
-		while z <= 176.0:
-			var rq := PhysicsRayQueryParameters3D.create(Vector3(x, 260.0, z), Vector3(x, 2.0, z))
-			rq.collision_mask = 1
-			var hit := space.intersect_ray(rq)
-			if not hit.is_empty():
-				var nrm := hit["normal"] as Vector3
-				var pos := hit["position"] as Vector3
-				if nrm.y > 0.92 and pos.y >= 16.0 and pos.distance_to(spawn_pt) > 8.0:
-					var gate_ok := true
-					for gp in gates:
-						if pos.distance_to(gp) <= 12.0:
-							gate_ok = false
-							break
-					if gate_ok:
-						# Confirm level pad around footprint so props never overhang ledges
-						var flat_ok := true
-						for off in [Vector2(0.9, 0.0), Vector2(-0.9, 0.0), Vector2(0.0, 0.9), Vector2(0.0, -0.9)]:
-							var srq := PhysicsRayQueryParameters3D.create(
-								Vector3(pos.x + off.x, pos.y + 1.5, pos.z + off.y),
-								Vector3(pos.x + off.x, pos.y - 1.5, pos.z + off.y))
-							srq.collision_mask = 1
-							var shit := space.intersect_ray(srq)
-							if shit.is_empty() or absf((shit["position"] as Vector3).y - pos.y) > 0.08:
-								flat_ok = false
-								break
-						if flat_ok:
-							hits.append(pos)
-			z += 16.0
+		_scan_oilrig_deck_row(space, x, gates, spawn_pt, hits)
 		x += 16.0
 	if hits.is_empty():
 		if retry < 3:
 			call_deferred("_build_oilrig_cc0_deck_props", retry + 1)
 		return
+	_spawn_oilrig_cc0_deck_batches(hits)
 
+
+func _spawn_oilrig_cc0_deck_batches(hits: Array[Vector3]) -> void:
+	if get_node_or_null("OilRigCC0DeckProps") != null:
+		return
 	var deck_root := Node3D.new()
 	deck_root.name = "OilRigCC0DeckProps"
 	add_child(deck_root)

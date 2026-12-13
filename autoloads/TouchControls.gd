@@ -120,6 +120,7 @@ var _layout_done_button: Button = null
 var _layout_scale_slider: HSlider = null
 var _layout_scale_label: Label = null
 var _layout_editing := false
+var _arm_visual_state := -1
 var _layout_close_preview_after := false
 var _layout_drag_id := ""
 var _layout_drag_pointer := NO_TOUCH
@@ -1375,14 +1376,16 @@ func _layout() -> void:
 	_apply_top_bar_visibility()
 
 	var arm_scale := HudLayoutManagerScript.get_effective_scale("arm")
-	var arm_size := Vector2(220.0, 78.0) * arm_scale
-	var arm_default := Vector2(vs.x * 0.5, vs.y - 131.0 * scale - notch.w)
-	var arm_center := _clamp_layout_button_center(
-			_saved_layout_center("arm", arm_default, vs), arm_size, vs, notch)
-	_arm_button.position = arm_center - arm_size * 0.5
-	_arm_button.size = arm_size
-	_arm_button.add_theme_font_size_override("font_size", maxi(12, int(roundf(28.0 * arm_scale))))
-	_arm_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("arm")
+	if _layout_editing or not _is_drone_armed():
+		var arm_size := Vector2(220.0, 78.0) * arm_scale
+		var arm_default := Vector2(vs.x * 0.5, vs.y - 131.0 * scale - notch.w)
+		var arm_center := _clamp_layout_button_center(
+				_saved_layout_center("arm", arm_default, vs), arm_size, vs, notch)
+		_arm_button.position = arm_center - arm_size * 0.5
+		_arm_button.size = arm_size
+		_arm_button.add_theme_font_size_override("font_size", maxi(12, int(roundf(28.0 * arm_scale))))
+		_arm_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("arm")
+	_sync_arm_button_state(true)
 
 	var base_drop_sz := clampf(_radius * 0.60, 56.0, 126.0)
 	var drop_size := clampf(base_drop_sz * HudLayoutManagerScript.get_element_scale("drop"), 44.0, 180.0)
@@ -1668,8 +1671,82 @@ func _apply_button_style() -> void:
 	_style_more_panel_buttons()
 	if _arm_button == null:
 		return
-	VoltThemeScript.apply_button_variant(_arm_button, "primary", 12)
+	_sync_arm_button_state(true)
+
+
+func _is_drone_armed() -> bool:
+	var tree := get_tree()
+	var scene := tree.current_scene if tree != null else null
+	if scene == null:
+		return false
+	var drone := scene.get_node_or_null("Drone")
+	var fc = drone.get("flight_controller") if drone != null else null
+	return fc != null and bool(fc.get("state_armed"))
+
+
+func _apply_arm_button_layout_and_style(is_armed: bool) -> void:
+	if _arm_button == null:
+		return
+	var vp := get_viewport()
+	var vs := vp.get_visible_rect().size if vp != null else Vector2(1280.0, 720.0)
+	if vs.x < 2.0 or vs.y < 2.0:
+		vs = Vector2(1280.0, 720.0)
+	var notch := _hud_safe_vector(vs)
+	var scale := HudLayoutManagerScript.get_global_scale()
+	var arm_scale := HudLayoutManagerScript.get_effective_scale("arm")
+	var base_op := HudLayoutManagerScript.get_effective_opacity("arm")
+	if not is_armed or _layout_editing:
+		var arm_size := Vector2(220.0, 78.0) * arm_scale
+		var arm_default := Vector2(vs.x * 0.5, vs.y - 131.0 * scale - notch.w)
+		var arm_center := _clamp_layout_button_center(
+				_saved_layout_center("arm", arm_default, vs), arm_size, vs, notch)
+		_arm_button.position = arm_center - arm_size * 0.5
+		_arm_button.size = arm_size
+		_arm_button.text = _tx("ARM", "ARM")
+		VoltThemeScript.apply_button_variant(_arm_button, "primary", 12)
+		_arm_button.add_theme_font_override("font", VoltThemeScript.font_display())
+		_arm_button.add_theme_font_size_override("font_size", maxi(12, int(roundf(28.0 * arm_scale))))
+		_arm_button.modulate.a = base_op
+		return
+
+	# Armed in flight: turn the huge center yellow ARM button into a compact,
+	# semi-transparent DISARM pill tucked on the right side so the center FPV view stays clear.
+	var disarm_size := Vector2(104.0, 34.0) * clampf(scale, 0.80, 1.15)
+	var right_x := vs.x - notch.z - disarm_size.x - 14.0
+	var right_anchor_y := _right_anchor.y if _right_anchor != Vector2.ZERO else (vs.y - _right_radius - notch.w - 16.0)
+	var min_y := notch.y + 132.0 * scale
+	var max_y := maxf(notch.y + 8.0, right_anchor_y - _right_radius - disarm_size.y - 12.0)
+	var side_y := clampf(notch.y + 180.0 * scale, minf(min_y, max_y), max_y)
+	_arm_button.size = disarm_size
+	_arm_button.position = Vector2(maxf(notch.x + 8.0, right_x), side_y)
+	_arm_button.text = _tx("DISARM", "DISARM")
+	var disarm_style := StyleBoxFlat.new()
+	disarm_style.bg_color = Color(0.08, 0.04, 0.04, 0.55)
+	disarm_style.border_color = Color(0.95, 0.32, 0.25, 0.72)
+	disarm_style.set_border_width_all(1)
+	disarm_style.set_corner_radius_all(8)
+	var disarm_pressed := disarm_style.duplicate() as StyleBoxFlat
+	disarm_pressed.bg_color = Color(0.32, 0.08, 0.07, 0.85)
+	_arm_button.add_theme_stylebox_override("normal", disarm_style)
+	_arm_button.add_theme_stylebox_override("hover", disarm_style)
+	_arm_button.add_theme_stylebox_override("pressed", disarm_pressed)
 	_arm_button.add_theme_font_override("font", VoltThemeScript.font_display())
+	_arm_button.add_theme_font_size_override("font_size", maxi(11, int(roundf(13.0 * scale))))
+	_arm_button.add_theme_color_override("font_color", Color(1.0, 0.78, 0.74, 0.94))
+	_arm_button.add_theme_color_override("font_hover_color", Color(1.0, 0.86, 0.82, 0.98))
+	_arm_button.add_theme_color_override("font_pressed_color", VoltThemeScript.TEXT)
+	_arm_button.modulate.a = 0.58 * base_op
+
+
+func _sync_arm_button_state(force: bool = false) -> void:
+	if _arm_button == null or _preview:
+		return
+	var is_armed := false if _layout_editing else _is_drone_armed()
+	var target_state := 1 if is_armed else 0
+	if not force and _arm_visual_state == target_state:
+		return
+	_arm_visual_state = target_state
+	_apply_arm_button_layout_and_style(is_armed)
 
 
 func _update_mode_button() -> void:
@@ -1700,9 +1777,11 @@ func _on_arm_pressed() -> void:
 	if fc != null:
 		if bool(fc.get("state_armed")):
 			fc.request_disarm()
+			_sync_arm_button_state(true)
 			_show_toast(_tx("ДИСАРМ", "DISARM"))
 		else:
 			var armed := bool(fc.call("request_arm", true))
+			_sync_arm_button_state(true)
 			_show_toast(_tx("АРМ", "ARM") if armed \
 					else _tx("АРМ НЕ ДОЗВОЛЕНО", "ARMING NOT ALLOWED"))
 			if not armed:
@@ -1973,6 +2052,7 @@ func _process(delta: float) -> void:
 	if _mode_refresh <= 0.0:
 		_mode_refresh = 0.35
 		_sync_flight_mode_label()
+		_sync_arm_button_state(false)
 		_sync_payload_buttons()
 		if enabled and not _preview:
 			var elrs := get_node_or_null("/root/ElrsWifiInput")

@@ -1458,38 +1458,19 @@ func recalculate_mass_and_inertia() -> void:
 func update_voltage_sag(dt: float) -> void:
 	if motors.is_empty():
 		return
-	# Training / accessibility option: keep the pack at rest voltage so long
-	# sorties do not lose thrust to sag.  The HUD current and mAh also stay at 0.
-	if bool(GameSettings.hud_config.get("infinite_battery", false)):
-		var v_full: float = battery_cell_voltage_rest * float(battery_cells)
-		battery_current_draw = 0.0
-		battery_voltage = v_full
-		battery_sag_factor = 1.0
-		_battery_cutoff = 1.0
-		battery_cell_voltage = battery_cell_voltage_rest
-		battery_used_mah = 0.0
-		sustained_sag_accum = 0.0
-		low_voltage_warn = false
-		return
 	var total_load := 0.0
 	for motor in motors:
 		total_load += clampf(absf(motor.rpm) / maxf(motor.MAX_RPM, 1.0), 0.0, 1.0)
 	var avg_load := total_load / float(motors.size())
 
-	# LiPo: low internal resistance, high burst current.  Li-ion 6S2P 21700:
-	# high capacity but roughly five times the resistance, so a full punch
-	# drags 25.2 V down towards 19 V and the quad loses its pop.
-	var current: float = avg_load * battery_max_current
+	var base_current := 1.4
+	var load_sq := avg_load * avg_load
+	var current: float = base_current + load_sq * maxf(battery_max_current - base_current, 12.0)
 	battery_current_draw = current
 	var usable_mah := maxf(battery_capacity_mah, 1.0)
-	battery_used_mah = minf(battery_used_mah + current * dt / 3.6, usable_mah)
-	var soc := clampf(1.0 - battery_used_mah / usable_mah, 0.0, 1.0)
-
 	var nominal_cell := battery_cell_voltage_rest
-	var v_nominal: float = nominal_cell * float(battery_cells)
-	# A LiPo/Li-ion pack is ~4.2 V full and ~3.3 V empty per cell.
-	var rest_cell := lerpf(3.30, nominal_cell, soc)
-	var v_rest: float = rest_cell * float(battery_cells)
+	var cells := maxi(battery_cells, 1)
+	var v_nominal: float = nominal_cell * float(cells)
 	var sag: float = current * battery_internal_resistance
 
 	# Sustained punch-out heat build-up.
@@ -1498,11 +1479,31 @@ func update_voltage_sag(dt: float) -> void:
 	else:
 		sustained_sag_accum = maxf(sustained_sag_accum - dt * 0.04, 0.0)
 
+	# Training / accessibility option: keep thrust & cutoff unaffected while still
+	# driving realistic live current (A), integrated mAh, and transient voltage sag (V).
+	if bool(GameSettings.hud_config.get("infinite_battery", false)):
+		battery_used_mah += current * dt / 3.6
+		var v_vis := clampf(v_nominal - sag * 0.65 - sustained_sag_accum * v_nominal * 0.4,
+				v_nominal * 0.85, v_nominal)
+		battery_voltage = v_vis
+		battery_cell_voltage = battery_voltage / float(cells)
+		battery_sag_factor = 1.0
+		_battery_cutoff = 1.0
+		low_voltage_warn = false
+		return
+
+	battery_used_mah = minf(battery_used_mah + current * dt / 3.6, usable_mah)
+	var soc := clampf(1.0 - battery_used_mah / usable_mah, 0.0, 1.0)
+
+	# A LiPo/Li-ion pack is ~4.2 V full and ~3.3 V empty per cell.
+	var rest_cell := lerpf(3.30, nominal_cell, soc)
+	var v_rest: float = rest_cell * float(cells)
+
 	var v := v_rest - sag - sustained_sag_accum * v_nominal
 	battery_voltage = clampf(v, v_nominal * 0.55, v_nominal)
 	battery_sag_factor = clampf(battery_voltage / v_nominal, 0.55, 1.0)
 	_battery_cutoff = clampf(soc / 0.02, 0.0, 1.0)
-	battery_cell_voltage = battery_voltage / float(maxi(battery_cells, 1))
+	battery_cell_voltage = battery_voltage / float(cells)
 	low_voltage_warn = battery_cell_voltage < 3.3 or soc < 0.12
 
 
@@ -1821,7 +1822,7 @@ func _on_hud_config_updated() -> void:
 	if touch_pad != null and bool(touch_pad.get("touch_mode")):
 		show_stick_monitor = false
 	hud.show_component(HUD.Component.STICKS, show_stick_monitor)
-	hud.show_component(HUD.Component.RPM, GameSettings.hud_config["rpm"])
+	hud.show_component(HUD.Component.RPM, false)
 	sim_thrust_mode = bool(GameSettings.hud_config.get("sim_thrust", true))
 	if not is_prop_damage_enabled():
 		repair_propellers()

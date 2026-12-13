@@ -92,7 +92,7 @@ anchor_bottom = 0.0
 offset_left = 1240.0
 offset_right = 1390.0
 offset_bottom = 765.0
-custom_minimum_size = Vector2( 150, 0 )
+custom_minimum_size = Vector2( 185, 0 )
 
 [node name="HBoxInput" type="HBoxContainer" parent="VBoxContainer"]
 offset_top = 926.0

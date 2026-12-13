@@ -767,7 +767,9 @@ func _ready() -> void:
 	_setup_vision_overlay()
 	_apply_osd_colors()
 	if not _defer_loading_dismiss:
-		call_deferred("_dismiss_global_loading_overlay")
+		await _dismiss_global_loading_overlay()
+		if not is_inside_tree() or not is_instance_valid(self):
+			return
 	# Mission entry always shows the flight HUD.  A stale "OSD off" from an
 	# earlier session used to hide every label after returning from the menu.
 	_osd_visible = true
@@ -1970,6 +1972,15 @@ func _maybe_yield_load(pct: float = -1.0, stage: String = "", budget_ms: float =
 		_load_slice_start_us = Time.get_ticks_usec()
 
 
+func _yield_load_frame(pct: float = -1.0, stage: String = "") -> void:
+	if pct >= 0.0:
+		_update_load_progress(pct, stage)
+	if not _should_yield_loading():
+		return
+	await get_tree().process_frame
+	_load_slice_start_us = Time.get_ticks_usec()
+
+
 func _load_map_async() -> void:
 	if _map_root == null:
 		return
@@ -1991,24 +2002,48 @@ func _load_map_async() -> void:
 	if not ResourceLoader.exists(path):
 		print("[BigLevel] map not found: ", path)
 		return
-	await _maybe_yield_load(55.0,
-			"ІНСТАНЦІЮВАННЯ СЦЕНИ КАРТИ…" if not MenuUI.is_english() else "INSTANTIATING MAP SCENE…")
-	var packed := ResourceLoader.load(path) as PackedScene
+	var en := MenuUI.is_english()
+	await _yield_load_frame(52.0,
+			"LOADING MAP SCENE…" if en else "ЗАВАНТАЖЕННЯ СЦЕНИ КАРТИ…")
+	var packed: PackedScene = null
+	if _should_yield_loading() and ResourceLoader.load_threaded_request(path, "PackedScene") == OK:
+		var prog := []
+		while true:
+			var status := ResourceLoader.load_threaded_get_status(path, prog)
+			if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				var frac := float(prog[0]) if prog.size() > 0 else 0.0
+				_update_load_progress(52.0 + frac * 6.0)
+				await get_tree().process_frame
+			else:
+				break
+		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
+			packed = ResourceLoader.load_threaded_get(path) as PackedScene
+	if packed == null:
+		packed = ResourceLoader.load(path) as PackedScene
 	if packed == null:
 		print("[BigLevel] map is not a scene: ", path)
 		return
+	await _yield_load_frame(58.0,
+			"INSTANTIATING MAP SCENE…" if en else "ІНСТАНЦІЮВАННЯ СЦЕНИ КАРТИ…")
 	var instance := packed.instantiate()
 	_map_root.add_child(instance)
-	await _maybe_yield_load(62.0)
+	await _yield_load_frame(62.0)
 	_apply_map_materials(instance)
+	await _yield_load_frame(66.0)
 	if not skip_material_upgrade and not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
 		var upgrader = load("res://scripts/util/material_upgrader.gd")
 		if upgrader != null:
+			await _yield_load_frame(69.0,
+					"UPGRADING MAP MATERIALS…" if en else "ОНОВЛЕННЯ МАТЕРІАЛІВ…")
 			upgrader.upgrade(instance, "legacy", QualityManagerScript.get_active_level())
+			await _yield_load_frame(73.0)
 			upgrader.apply_arch_weathering(instance, "legacy", null, 400.0, 0.0, false)
-	if not OS.has_environment("QA_NO_LEGACY_DETAIL"):
-		call_deferred("_scatter_legacy_map", instance)
+			await _yield_load_frame(76.0)
 	_prepare_bedrock_floor()
+	await _yield_load_frame(79.0)
+	if not OS.has_environment("QA_NO_LEGACY_DETAIL"):
+		await _scatter_legacy_map(instance)
+		await _yield_load_frame(82.0)
 	print("[BigLevel] loaded async ", path, " (mode ", Global.play_mode, ")")
 
 
@@ -9152,18 +9187,30 @@ func _update_telemetry(delta: float) -> void:
 		if input_arr is Array and input_arr.size() > 0:
 			throttle = clampf(input_arr[0], 0.0, 1.0)
 	var p := DroneCatalog.preset(Global.drone_preset)
+	var cells := maxi(int(drone.battery_cells), 1)
+	var v_nom := float(drone.battery_cell_voltage_rest) * float(cells)
 	var current := 0.4
-	var cell_v := _battery / 6.0
+	var cell_v := _battery / float(cells)
 	if armed:
 		# The drone owns the real pack model (LiPo vs Li-ion internal
 		# resistance, burst current, sustained heat soak).
-		current = drone.battery_current_draw
-		_battery = drone.battery_voltage
-		cell_v = drone.battery_cell_voltage
+		current = float(drone.battery_current_draw)
+		if current <= 0.05:
+			var base_a := 1.4
+			var max_a := float(p.get("battery_max_current", 75.0))
+			current = base_a + throttle * throttle * maxf(max_a - base_a, 12.0)
+		_battery = float(drone.battery_voltage)
+		if _battery <= 0.01:
+			_battery = clampf(v_nom - current * 0.025, v_nom * 0.75, v_nom)
+		cell_v = float(drone.battery_cell_voltage)
+		if cell_v <= 0.01:
+			cell_v = _battery / float(cells)
 	else:
 		# Ground idle: avionics draw only, the pack is not under load.
 		current = 0.4
-		cell_v = _battery / 6.0
+		var rest_v := float(drone.battery_voltage) if float(drone.battery_voltage) > 0.1 else v_nom
+		_battery = lerpf(_battery, rest_v, minf(1.0, delta * 3.0))
+		cell_v = _battery / float(cells)
 	_mah += current * delta / 3.6
 	# Pack integration stays per-frame; every readout below is recomputed and
 	# shaped at 12 Hz.  The old code did all of this work every frame and only

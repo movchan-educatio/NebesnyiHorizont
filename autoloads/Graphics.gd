@@ -37,6 +37,7 @@ var graphics_settings := {"quality": QualityPreset.LOW,
 		"fisheye_msaa": FisheyeMSAA.OFF,
 		"vsync": false,
 		"fps_limit": 60,
+		"eco_mode": false,
 		"fpv_video_mode": FpvVideoMode.DIGITAL_O3}
 var fisheye_resolution := 720
 ## Active FPV downlink look. Kept in Graphics so every level and the pause
@@ -392,12 +393,22 @@ func update_vsync() -> void:
 
 
 func update_fps_limit() -> void:
-	# Default pacing is a smooth 60 Hz; 0 (uncapped) is normalised to 60 when
-	# VSync is off so frame time stays consistent on 120/144 Hz panels.
+	# Default pacing is a smooth 60 Hz; Eco mode caps at 45 FPS to prevent
+	# thermal throttling on iPhone/iOS. 0 (uncapped) is normalised to 60.
 	var limit := int(graphics_settings.get("fps_limit", 60))
-	if limit <= 0:
+	if bool(graphics_settings.get("eco_mode", false)):
+		limit = 45
+	elif limit <= 0:
 		limit = 60
 	Engine.max_fps = _mobile_refresh_cap(limit)
+
+
+func set_eco_mode(enabled: bool) -> void:
+	graphics_settings["eco_mode"] = enabled
+	graphics_settings["fps_limit"] = 45 if enabled else 60
+	update_fps_limit()
+	update_quality()
+	save_graphics_settings()
 
 
 func update_quality() -> void:
@@ -457,19 +468,19 @@ func apply_quality_preset(level: int) -> void:
 			graphics_settings["af"] = GameAF.X2
 			graphics_settings["shadows"] = Shadows.LOW
 			graphics_settings["vsync"] = false
-			graphics_settings["fps_limit"] = 60
+			graphics_settings["fps_limit"] = 45 if bool(graphics_settings.get("eco_mode", false)) else 60
 		QualityPreset.MEDIUM:
 			graphics_settings["msaa"] = GameMSAA.OFF
 			graphics_settings["af"] = GameAF.X4
 			graphics_settings["shadows"] = Shadows.MEDIUM
 			graphics_settings["vsync"] = false
-			graphics_settings["fps_limit"] = 60
+			graphics_settings["fps_limit"] = 45 if bool(graphics_settings.get("eco_mode", false)) else 60
 		QualityPreset.HIGH:
 			graphics_settings["msaa"] = GameMSAA.OFF if _is_mobile_platform() else GameMSAA.X2
 			graphics_settings["af"] = GameAF.X4 if _is_mobile_platform() else GameAF.X8
 			graphics_settings["shadows"] = Shadows.MEDIUM if _is_mobile_platform() else Shadows.HIGH
 			graphics_settings["vsync"] = false
-			graphics_settings["fps_limit"] = 60
+			graphics_settings["fps_limit"] = 45 if bool(graphics_settings.get("eco_mode", false)) else 60
 	update_msaa()
 	update_af()
 	update_shadows()

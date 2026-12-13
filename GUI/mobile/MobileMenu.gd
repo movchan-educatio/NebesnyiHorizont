@@ -5873,21 +5873,41 @@ func _build_settings_tab_gfx() -> void:
 	var fps_lim_opt := OptionButton.new()
 	fps_lim_opt.custom_minimum_size = Vector2(_fs(100 if compact else 190), _fs(40))
 	_style_option_button(fps_lim_opt)
-	var fps_lim_vals := [0, 30, 60, 90, 120, 144]
-	var fps_lim_items := ["UNLIMITED", "30", "60", "90", "120", "144"] if compact \
-			else ["Без обмежень", "30", "60", "90", "120 (ProMotion)", "144"]
+	var fps_lim_vals := [0, 30, 45, 60, 90, 120, 144]
+	var fps_lim_items := ["UNLIMITED", "30", "45 (ECO)", "60", "90", "120", "144"] if compact \
+			else ["Без обмежень", "30", "45 (Eco — захист iPhone)", "60", "90", "120 (ProMotion)", "144"]
 	for item in fps_lim_items:
 		fps_lim_opt.add_item(item)
 	var cur_fps_lim: int = int(Graphics.graphics_settings.get("fps_limit", 60))
+	if bool(Graphics.graphics_settings.get("eco_mode", false)):
+		cur_fps_lim = 45
 	var fps_lim_idx: int = fps_lim_vals.find(cur_fps_lim)
-	fps_lim_opt.selected = fps_lim_idx if fps_lim_idx >= 0 else 2
+	fps_lim_opt.selected = fps_lim_idx if fps_lim_idx >= 0 else 3
 	fps_lim_opt.item_selected.connect(func(idx: int):
-		Graphics.graphics_settings["fps_limit"] = fps_lim_vals[idx]
-		Engine.max_fps = fps_lim_vals[idx]
+		var chosen: int = int(fps_lim_vals[idx])
+		Graphics.graphics_settings["fps_limit"] = chosen
+		Graphics.graphics_settings["eco_mode"] = (chosen == 45)
+		Graphics.update_fps_limit()
+		Graphics.update_quality()
 		Graphics.save_graphics_settings()
+		_refresh_gfx_tab()
 	)
 	fps_lim_row.add_child(fps_lim_opt)
 	grid.add_child(fps_lim_row)
+
+	# Eco Mode (45 FPS / 60 FPS thermal throttling guard)
+	var eco_row := HBoxContainer.new()
+	eco_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	eco_row.add_child(_label(("ECO MODE (45 FPS):" if is_en else "ЕКО-РЕЖИМ (45 FPS):") if compact \
+			else ("Eco mode (45 / 60 FPS):" if is_en else "Еко-режим (45 / 60 FPS, захист iPhone):"),
+			16 if compact else 17, VoltThemeScript.TEXT))
+	var eco_sw := ToggleSwitch.new(bool(Graphics.graphics_settings.get("eco_mode", false)))
+	eco_sw.toggled.connect(func(on: bool):
+		Graphics.set_eco_mode(on)
+		_refresh_gfx_tab()
+	)
+	eco_row.add_child(eco_sw)
+	grid.add_child(eco_row)
 
 	# V-Sync toggle
 	var vsync_row := HBoxContainer.new()

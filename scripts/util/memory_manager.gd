@@ -25,6 +25,13 @@ static func _call_if_cached(res_path: String, method_name: String) -> void:
 		script_res.call(method_name)
 
 
+static func _purge_vram_restart_caches() -> void:
+	_call_if_cached("res://scripts/util/material_upgrader.gd", "clear_caches")
+	_call_if_cached("res://scripts/util/glb_material_utils.gd", "clear_caches")
+	_call_if_cached("res://scripts/util/cc0_prop_library.gd", "clear_static_caches")
+	_call_if_cached("res://scripts/util/prop_assets.gd", "clear_static_caches")
+
+
 static func on_level_exit(_map_id: String = "") -> void:
 	# Flush per-level VFX pools, static counters, and transient builder refs.
 	for entry in [
@@ -40,6 +47,7 @@ static func on_level_exit(_map_id: String = "") -> void:
 		["res://scripts/util/frontline_terrain.gd", "clear_level_state"],
 	]:
 		_call_if_cached(str(entry[0]), str(entry[1]))
+	_purge_vram_restart_caches()
 
 
 static func _purge_map_caches(map_id: String) -> void:
@@ -51,6 +59,7 @@ static func _purge_map_caches(map_id: String) -> void:
 		"oilrig":
 			_call_if_cached("res://sceneries/OilRigLevel.gd", "clear_static_caches")
 		"lis_forest_freestyle":
+			_call_if_cached("res://sceneries/LisLevel.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/setup_collisions.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/scatter_multimesh.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd", "clear_static_caches")
@@ -85,7 +94,9 @@ static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = 
 		for m in ALL_MAP_IDS:
 			_purge_map_caches(m)
 		_purge_shared_caches(true)
-	elif not _active_map_id.is_empty() and _active_map_id != next_map_id:
+	elif not _active_map_id.is_empty():
+		# Purge caches both on map change and on same-map restart so duplicate
+		# per-instance material/mesh caches never accumulate VRAM across retries.
 		_purge_map_caches(_active_map_id)
 		_purge_shared_caches(false)
 	_active_map_id = next_map_id
