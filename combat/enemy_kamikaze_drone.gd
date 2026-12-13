@@ -79,11 +79,18 @@ var _dead_notified: bool = false
 var _level_ref: Node = null
 var _cached_floor_cell: Vector2i = Vector2i(2147483647, 2147483647)
 var _cached_floor_y: float = 0.0
+var _obs_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
+var _obs_exclude: Array[RID] = []
+var _avoid_ray_cd := 0.0
+var _avoid_steer := Vector3.ZERO
+var _avoid_floor_y := -1.0e9
 
 
 func _ready() -> void:
 	health = max_health
 	_aim_seed = randf() * TAU
+	_obs_ray_q.collision_mask = 1
+	_obs_ray_q.collide_with_areas = false
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
 	# Hitbox stays smaller than PROXIMITY_FUSE (1.65 m) so proximity detonation
@@ -219,6 +226,9 @@ func deploy_from_pool(spawn_pos: Vector3, primary: bool = false, face_pos: Vecto
 	_prev_dist = 1.0e20
 	_dive_speed_smooth = 0.0
 	_cached_floor_cell = Vector2i(2147483647, 2147483647)
+	_avoid_ray_cd = 0.0
+	_avoid_steer = Vector3.ZERO
+	_avoid_floor_y = -1.0e9
 	if _model != null and is_instance_valid(_model):
 		_model.rotation = Vector3.ZERO
 	if not is_in_group("combat_target"):
@@ -659,6 +669,92 @@ func _should_reattack(dist: float, to_target: Vector3) -> bool:
 	return passed or range_opened or dist > dive_range * 1.1 or _phase_timer > 8.0
 
 
+func _refresh_obstacle_avoidance(delta: float, forward: Vector3, speed: float) -> void:
+	if phase != Phase.APPROACH and phase != Phase.REATTACK and phase != Phase.OVERSHOOT:
+		_avoid_steer = _avoid_steer.lerp(Vector3.ZERO, clampf(delta * 10.0, 0.0, 1.0))
+		_avoid_floor_y = -1.0e9
+		return
+	_avoid_ray_cd -= delta
+	if _avoid_ray_cd > 0.0:
+		return
+	_avoid_ray_cd = 0.08
+	var world := get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return
+	var space := world.direct_space_state
+	_obs_exclude.clear()
+	_obs_exclude.append(get_rid())
+	if _target != null and is_instance_valid(_target) and _target is CollisionObject3D:
+		_obs_exclude.append((_target as CollisionObject3D).get_rid())
+	_obs_ray_q.exclude = _obs_exclude
+
+	var steer := Vector3.ZERO
+	# 1) Downward & forward-down ground/building-roof clearance rays.
+	var max_hit_y := -1.0e9
+	_obs_ray_q.from = global_position + Vector3.UP * 0.4
+	_obs_ray_q.to = global_position - Vector3.UP * 28.0
+	var down_hit := space.intersect_ray(_obs_ray_q)
+	if not down_hit.is_empty():
+		max_hit_y = maxf(max_hit_y, (down_hit["position"] as Vector3).y)
+	var fwd_down_dir := (forward * 0.65 + Vector3.DOWN * 0.76).normalized()
+	_obs_ray_q.from = global_position
+	_obs_ray_q.to = global_position + fwd_down_dir * 24.0
+	var fd_hit := space.intersect_ray(_obs_ray_q)
+	if not fd_hit.is_empty():
+		max_hit_y = maxf(max_hit_y, (fd_hit["position"] as Vector3).y)
+	_avoid_floor_y = max_hit_y
+	var safe_agl := 8.0 if phase == Phase.APPROACH else 11.0
+	if _avoid_floor_y > -1.0e8 and global_position.y < _avoid_floor_y + safe_agl:
+		var alt_err := clampf((_avoid_floor_y + safe_agl - global_position.y) / safe_agl, 0.15, 1.0)
+		steer += Vector3.UP * (1.55 * alt_err)
+
+	# 2) Forward + lateral/climb escape rays around buildings, towers & terrain ridges.
+	var look_dist := clampf(speed * 1.25, 16.0, 28.0)
+	_obs_ray_q.from = global_position
+	_obs_ray_q.to = global_position + forward * look_dist
+	var fwd_hit := space.intersect_ray(_obs_ray_q)
+	if not fwd_hit.is_empty():
+		var hp: Vector3 = fwd_hit["position"]
+		var hn: Vector3 = fwd_hit.get("normal", Vector3.UP)
+		var hit_dist := global_position.distance_to(hp)
+		var urgency := clampf(1.0 - hit_dist / look_dist, 0.30, 1.0)
+		var left_dir := forward.rotated(Vector3.UP, deg_to_rad(36.0)).normalized()
+		var right_dir := forward.rotated(Vector3.UP, deg_to_rad(-36.0)).normalized()
+		var up_axis := forward.cross(Vector3.UP)
+		var climb_dir := forward.rotated(up_axis.normalized() if up_axis.length_squared() > 0.001 else Vector3.RIGHT,
+				deg_to_rad(28.0)).normalized()
+		var best_escape := climb_dir
+		var best_clear := -1.0
+		var cands := [
+			{"dir": left_dir, "bias": 0.08 if _reattack_side < 0.0 else 0.0},
+			{"dir": right_dir, "bias": 0.08 if _reattack_side >= 0.0 else 0.0},
+			{"dir": climb_dir, "bias": 0.06},
+		]
+		for cand in cands:
+			var cdir: Vector3 = cand["dir"]
+			_obs_ray_q.from = global_position
+			_obs_ray_q.to = global_position + cdir * look_dist
+			var ehit := space.intersect_ray(_obs_ray_q)
+			var clear := 1.0 if ehit.is_empty() else clampf(global_position.distance_to(ehit["position"]) / look_dist, 0.0, 1.0)
+			clear += float(cand["bias"])
+			if clear > best_clear:
+				best_clear = clear
+				best_escape = cdir
+		steer += (hn * 0.65 + best_escape * 1.25) * urgency
+	else:
+		# Subtle peripheral wing feelers prevent grazing corners on approach/reattack.
+		for wing_deg: float in [24.0, -24.0]:
+			var wdir := forward.rotated(Vector3.UP, deg_to_rad(wing_deg)).normalized()
+			_obs_ray_q.from = global_position
+			_obs_ray_q.to = global_position + wdir * (look_dist * 0.60)
+			var whit := space.intersect_ray(_obs_ray_q)
+			if not whit.is_empty():
+				var wdist := global_position.distance_to(whit["position"])
+				var wu := clampf(1.0 - wdist / (look_dist * 0.60), 0.1, 1.0)
+				steer += (whit.get("normal", -wdir) as Vector3) * (wu * 0.65)
+	_avoid_steer = _avoid_steer.lerp(steer, 0.65)
+
+
 func _fly_toward(delta: float, desired: Vector3, speed: float,
 		terminal: bool) -> void:
 	if not is_inside_tree() or not is_finite(delta) or delta <= 0.0 or not global_position.is_finite():
@@ -668,6 +764,14 @@ func _fly_toward(delta: float, desired: Vector3, speed: float,
 		if not desired.is_finite() or desired.length_squared() < 0.000001:
 			desired = Vector3.FORWARD
 	var floor_y := _ground_floor_y()
+	var f_pre_raw := -global_transform.basis.z
+	var f_pre := f_pre_raw.normalized() if (f_pre_raw.is_finite() and f_pre_raw.length_squared() > 0.000001) else Vector3.FORWARD
+	_refresh_obstacle_avoidance(delta, f_pre, speed)
+	if _avoid_floor_y > -1.0e8:
+		floor_y = maxf(floor_y, _avoid_floor_y)
+	if phase == Phase.APPROACH or phase == Phase.REATTACK or phase == Phase.OVERSHOOT:
+		if _avoid_steer.is_finite() and _avoid_steer.length_squared() > 0.0001:
+			desired = desired.normalized() + _avoid_steer
 	if phase == Phase.APPROACH and global_position.y < floor_y + cruise_height * 0.65:
 		desired.y = maxf(desired.y, 0.35)
 	elif phase == Phase.LOCK or phase == Phase.REATTACK \
@@ -910,6 +1014,12 @@ func _explode_deferred(at_pos: Vector3) -> void:
 			DestructionFx.spawn_multiphase_explosion(parent, at_pos, 0.56, at_pos.y, true)
 			Explosion.spark_burst(parent, at_pos)
 			CombatSfx.play_boom(parent, at_pos, -2.0)
+			if _target != null and is_instance_valid(_target):
+				var tdist := at_pos.distance_to(_target.global_position)
+				if tdist <= 65.0:
+					var cam := _target.get_node_or_null("FPVCamera")
+					if cam != null and cam.has_method("add_trauma"):
+						cam.call("add_trauma", clampf((1.0 - tdist / 65.0) * 0.65, 0.12, 0.65))
 	queue_free()
 
 

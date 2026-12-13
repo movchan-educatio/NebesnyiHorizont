@@ -5,6 +5,10 @@ class_name WeaponFx
 extends RefCounted
 
 const MAX_ACTIVE_CASINGS := 12
+const BLAST_POOL_CAP := 4
+const HEAT_SMOKE_POOL_CAP := 4
+const BLAST_MIN_RESTART_MS := 130
+const ExplosionScript = preload("res://combat/explosion.gd")
 
 static var _heat_shader: Shader = null
 static var _smoke_tex: ImageTexture = null
@@ -16,6 +20,11 @@ static var _shell_shotgun_hull_mesh: CylinderMesh = null
 static var _shell_brass_mat: StandardMaterial3D = null
 static var _shell_red_mat: StandardMaterial3D = null
 static var _active_casings: int = 0
+static var _blast_pool: Array[GPUParticles3D] = []
+static var _heat_smoke_pool: Array[GPUParticles3D] = []
+static var _blast_proc_mat: ParticleProcessMaterial = null
+static var _heat_proc_mat: ParticleProcessMaterial = null
+static var _last_blast_ms: int = -1000
 
 
 static func _get_heat_shader() -> Shader:
@@ -208,31 +217,26 @@ static func set_heat(mats: Array[ShaderMaterial], heat: float) -> void:
 			smat.set_shader_parameter("heat_level", h)
 
 
-## Builds [blast_smoke, heat_smoke, muzzle_flash_mesh, muzzle_light] parented to anchor.
-static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictionary:
-	if anchor == null or not is_instance_valid(anchor):
-		return {}
-	var blast := GPUParticles3D.new()
-	blast.name = "MuzzleBlastPuff"
-	blast.amount = 14
-	blast.lifetime = 0.58
-	blast.one_shot = true
-	blast.explosiveness = 0.92
-	blast.local_coords = false
-	blast.emitting = false
-	blast.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
+static func _is_mobile_perf() -> bool:
+	return OS.get_name() == "iOS" or OS.has_feature("mobile") \
+			or QualityManager.get_active_level() == QualityManager.Level.LOW
+
+
+static func _get_blast_proc_material() -> ParticleProcessMaterial:
+	if _blast_proc_mat != null:
+		return _blast_proc_mat
 	var bproc := ParticleProcessMaterial.new()
 	bproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	bproc.emission_sphere_radius = 0.03
 	bproc.direction = Vector3(0.0, 0.08, -1.0)
-	bproc.spread = 22.0
+	bproc.spread = 24.0
 	bproc.initial_velocity_min = 4.2
 	bproc.initial_velocity_max = 7.8
 	bproc.gravity = Vector3(0.0, 1.35, 0.0)
 	bproc.damping_min = 4.5
 	bproc.damping_max = 7.5
-	bproc.scale_min = 0.42 * flash_scale
-	bproc.scale_max = 1.05 * flash_scale
+	bproc.scale_min = 0.42
+	bproc.scale_max = 1.05
 	bproc.angle_min = -180.0
 	bproc.angle_max = 180.0
 	var bgrad := Gradient.new()
@@ -245,19 +249,13 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictio
 	var btex := GradientTexture1D.new()
 	btex.gradient = bgrad
 	bproc.color_ramp = btex
-	blast.process_material = bproc
-	blast.draw_pass_1 = _get_smoke_quad()
-	anchor.add_child(blast)
+	_blast_proc_mat = bproc
+	return _blast_proc_mat
 
-	var heat_smoke := GPUParticles3D.new()
-	heat_smoke.name = "BarrelHeatSmoke"
-	heat_smoke.amount = 24
-	heat_smoke.lifetime = 1.65
-	heat_smoke.one_shot = false
-	heat_smoke.local_coords = false
-	heat_smoke.emitting = false
-	heat_smoke.amount_ratio = 0.0
-	heat_smoke.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
+
+static func _get_heat_proc_material() -> ParticleProcessMaterial:
+	if _heat_proc_mat != null:
+		return _heat_proc_mat
 	var hproc := ParticleProcessMaterial.new()
 	hproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	hproc.emission_sphere_radius = 0.02
@@ -268,8 +266,8 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictio
 	hproc.gravity = Vector3(0.0, 1.35, 0.0)
 	hproc.damping_min = 0.4
 	hproc.damping_max = 0.9
-	hproc.scale_min = 0.28 * maxf(0.9, flash_scale * 0.85)
-	hproc.scale_max = 0.72 * maxf(0.95, flash_scale * 0.95)
+	hproc.scale_min = 0.28
+	hproc.scale_max = 0.72
 	hproc.angle_min = -180.0
 	hproc.angle_max = 180.0
 	var hgrad := Gradient.new()
@@ -282,9 +280,113 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictio
 	var htex := GradientTexture1D.new()
 	htex.gradient = hgrad
 	hproc.color_ramp = htex
-	heat_smoke.process_material = hproc
-	heat_smoke.draw_pass_1 = _get_smoke_quad()
-	anchor.add_child(heat_smoke)
+	_heat_proc_mat = hproc
+	return _heat_proc_mat
+
+
+static func _pop_particle_pool(pool: Array[GPUParticles3D]) -> GPUParticles3D:
+	while not pool.is_empty():
+		var gp := pool.pop_back() as GPUParticles3D
+		if gp != null and is_instance_valid(gp) and not gp.is_queued_for_deletion():
+			gp.visible = true
+			gp.process_mode = Node.PROCESS_MODE_INHERIT
+			gp.emitting = false
+			return gp
+	return null
+
+
+static func _acquire_blast_particles() -> GPUParticles3D:
+	var blast := _pop_particle_pool(_blast_pool)
+	if blast == null:
+		blast = GPUParticles3D.new()
+		blast.name = "MuzzleBlastPuff"
+		# Fixed capacity avoids iOS Metal buffer reallocation stalls on rapid MG bursts.
+		blast.amount = 8 if _is_mobile_perf() else 12
+		blast.lifetime = 0.54
+		blast.one_shot = true
+		blast.explosiveness = 0.92
+		blast.local_coords = false
+		blast.emitting = false
+		blast.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
+		blast.process_material = _get_blast_proc_material()
+		blast.draw_pass_1 = _get_smoke_quad()
+	blast.amount_ratio = 1.0
+	return blast
+
+
+static func _acquire_heat_smoke_particles() -> GPUParticles3D:
+	var heat_smoke := _pop_particle_pool(_heat_smoke_pool)
+	if heat_smoke == null:
+		heat_smoke = GPUParticles3D.new()
+		heat_smoke.name = "BarrelHeatSmoke"
+		heat_smoke.amount = 10 if _is_mobile_perf() else 18
+		heat_smoke.lifetime = 1.55
+		heat_smoke.one_shot = false
+		heat_smoke.local_coords = false
+		heat_smoke.emitting = false
+		heat_smoke.amount_ratio = 0.0
+		heat_smoke.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
+		heat_smoke.process_material = _get_heat_proc_material()
+		heat_smoke.draw_pass_1 = _get_smoke_quad()
+	heat_smoke.amount_ratio = 0.0
+	return heat_smoke
+
+
+static func _park_pooled_particles(gp: GPUParticles3D, pool: Array[GPUParticles3D], cap: int) -> void:
+	if gp == null or not is_instance_valid(gp) or gp.is_queued_for_deletion():
+		return
+	gp.emitting = false
+	gp.visible = false
+	if pool.size() >= cap:
+		gp.queue_free()
+		return
+	var root := ExplosionScript.vfx_pool_root(gp)
+	if root != null and is_instance_valid(root):
+		if gp.get_parent() != root:
+			if gp.get_parent() != null:
+				gp.reparent(root, false)
+			else:
+				root.add_child(gp)
+		gp.process_mode = Node.PROCESS_MODE_DISABLED
+		pool.append(gp)
+	else:
+		if gp.get_parent() != null:
+			gp.get_parent().remove_child(gp)
+		gp.queue_free()
+
+
+static func release_muzzle_rig(rig: Dictionary) -> void:
+	if rig.is_empty():
+		return
+	_park_pooled_particles(rig.get("blast", null) as GPUParticles3D, _blast_pool, BLAST_POOL_CAP)
+	_park_pooled_particles(rig.get("heat_smoke", null) as GPUParticles3D, _heat_smoke_pool, HEAT_SMOKE_POOL_CAP)
+	for k in ["flash", "light"]:
+		var n := rig.get(k, null) as Node
+		if n != null and is_instance_valid(n) and not n.is_queued_for_deletion():
+			n.queue_free()
+	rig.clear()
+
+
+## Builds [blast_smoke, heat_smoke, muzzle_flash_mesh, muzzle_light] parented to anchor.
+static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
+		flash_wide: Vector3 = Vector3.ONE) -> Dictionary:
+	if anchor == null or not is_instance_valid(anchor):
+		return {}
+	var blast := _acquire_blast_particles()
+	if blast.get_parent() != null:
+		blast.reparent(anchor, false)
+	else:
+		anchor.add_child(blast)
+	blast.position = Vector3.ZERO
+	blast.scale = Vector3.ONE * clampf(flash_scale, 0.75, 1.5)
+
+	var heat_smoke := _acquire_heat_smoke_particles()
+	if heat_smoke.get_parent() != null:
+		heat_smoke.reparent(anchor, false)
+	else:
+		anchor.add_child(heat_smoke)
+	heat_smoke.position = Vector3.ZERO
+	heat_smoke.scale = Vector3.ONE * clampf(flash_scale, 0.85, 1.35)
 
 	var flash_mat := StandardMaterial3D.new()
 	flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -303,7 +405,9 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictio
 	flash.mesh = _get_flash_mesh()
 	flash.material_override = flash_mat
 	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	flash.scale = Vector3.ONE * flash_scale
+	flash.scale = flash_wide * flash_scale
+	flash.set_meta("base_flash_scale", flash_scale)
+	flash.set_meta("base_flash_wide", flash_wide)
 	flash.visible = false
 	anchor.add_child(flash)
 
@@ -322,6 +426,7 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0) -> Dictio
 		"flash": flash,
 		"flash_mat": flash_mat,
 		"light": light,
+		"flash_wide": flash_wide,
 	}
 
 
@@ -332,22 +437,31 @@ static func update_heat_smoke(heat_smoke: GPUParticles3D, heat: float) -> void:
 	heat_smoke.emitting = active
 	if active:
 		heat_smoke.amount_ratio = clampf((heat - 0.12) * 1.15, 0.12, 1.0)
+	else:
+		heat_smoke.amount_ratio = 0.0
 
 
-static func trigger_muzzle_fx(rig: Dictionary, flash_scale: float = 1.0, is_heavy: bool = false) -> void:
+static func trigger_muzzle_fx(rig: Dictionary, flash_scale: float = 1.0,
+		is_heavy: bool = false, flash_wide: Vector3 = Vector3.ZERO) -> void:
 	if rig.is_empty():
 		return
 	var blast := rig.get("blast", null) as GPUParticles3D
 	if blast != null and is_instance_valid(blast):
-		blast.amount = 14 if is_heavy else 9
-		blast.restart()
-		blast.emitting = true
+		var now_ms := Time.get_ticks_msec()
+		if is_heavy or now_ms - _last_blast_ms >= BLAST_MIN_RESTART_MS:
+			_last_blast_ms = now_ms
+			blast.amount_ratio = 1.0 if is_heavy else 0.58
+			blast.restart()
+			blast.emitting = true
+	var wide := flash_wide if flash_wide.length_squared() > 0.01 \
+			else (rig.get("flash_wide", Vector3.ONE) as Vector3)
 	var flash := rig.get("flash", null) as MeshInstance3D
 	if flash != null and is_instance_valid(flash):
 		flash.visible = true
 		flash.set_meta("base_flash_scale", flash_scale)
+		flash.set_meta("base_flash_wide", wide)
 		flash.rotation.z = randf() * TAU
-		flash.scale = Vector3.ONE * flash_scale * randf_range(0.92, 1.22)
+		flash.scale = wide * flash_scale * randf_range(0.92, 1.22)
 	var fmat := rig.get("flash_mat", null) as StandardMaterial3D
 	if fmat != null and is_instance_valid(fmat):
 		fmat.albedo_color.a = 0.96
@@ -367,7 +481,8 @@ static func decay_muzzle_fx(rig: Dictionary, flash_timer: float) -> void:
 		flash.visible = active
 		if active:
 			var bs := float(flash.get_meta("base_flash_scale", 1.0))
-			flash.scale = Vector3.ONE * bs * (0.45 + 0.55 * k)
+			var bw := flash.get_meta("base_flash_wide", Vector3.ONE) as Vector3
+			flash.scale = bw * bs * (0.45 + 0.55 * k)
 	var fmat := rig.get("flash_mat", null) as StandardMaterial3D
 	if fmat != null and is_instance_valid(fmat):
 		fmat.albedo_color.a = k
@@ -435,3 +550,9 @@ static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
 
 static func reset_level_counters() -> void:
 	_active_casings = 0
+	_last_blast_ms = -1000
+	for pool: Array[GPUParticles3D] in [_blast_pool, _heat_smoke_pool]:
+		for i in range(pool.size() - 1, -1, -1):
+			var gp := pool[i]
+			if gp == null or not is_instance_valid(gp) or gp.is_queued_for_deletion() or not gp.is_inside_tree():
+				pool.remove_at(i)

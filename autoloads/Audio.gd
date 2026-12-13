@@ -104,6 +104,8 @@ var _loading_muted := false
 var _loading_fade_tween: Tween = null
 var _application_suspended := false
 var _resume_bus_mutes: Array[bool] = []
+var _wind_lpf: AudioEffectLowPassFilter = null
+var _wind_cutoff_cur := 1200.0
 
 
 func _ready() -> void:
@@ -205,13 +207,57 @@ func _ensure_audio_buses() -> void:
 			AudioServer.set_bus_name(index, bus_name)
 			AudioServer.set_bus_send(index, "Master")
 			AudioServer.set_bus_volume_db(index, 0.0)
+	var engine_idx := AudioServer.get_bus_index("Engine")
+	if engine_idx >= 0 and AudioServer.get_bus_effect_count(engine_idx) == 0:
+		var engine_eq := AudioEffectEQ6.new()
+		engine_eq.set_band_gain_db(0, 1.2)
+		engine_eq.set_band_gain_db(1, 1.5)
+		engine_eq.set_band_gain_db(2, 1.8)
+		engine_eq.set_band_gain_db(3, 1.2)
+		engine_eq.set_band_gain_db(4, 1.0)
+		engine_eq.set_band_gain_db(5, -2.5)
+		AudioServer.add_bus_effect(engine_idx, engine_eq)
+		var engine_comp := AudioEffectCompressor.new()
+		engine_comp.threshold = -9.0
+		engine_comp.ratio = 2.6
+		engine_comp.attack_us = 1800.0
+		engine_comp.release_ms = 90.0
+		AudioServer.add_bus_effect(engine_idx, engine_comp)
+	var wind_idx := AudioServer.get_bus_index("Wind")
+	if wind_idx >= 0:
+		if AudioServer.get_bus_effect_count(wind_idx) == 0:
+			var lpf := AudioEffectLowPassFilter.new()
+			lpf.cutoff_hz = 1200.0
+			lpf.resonance = 0.62
+			AudioServer.add_bus_effect(wind_idx, lpf)
+			_wind_lpf = lpf
+		elif _wind_lpf == null:
+			var existing := AudioServer.get_bus_effect(wind_idx, 0)
+			if existing is AudioEffectLowPassFilter:
+				_wind_lpf = existing as AudioEffectLowPassFilter
 	var combat_idx := AudioServer.get_bus_index("Combat")
 	if combat_idx >= 0 and AudioServer.get_bus_effect_count(combat_idx) == 0:
+		var combat_eq := AudioEffectEQ6.new()
+		combat_eq.set_band_gain_db(0, 1.6)
+		combat_eq.set_band_gain_db(1, 2.2)
+		combat_eq.set_band_gain_db(4, 1.6)
+		AudioServer.add_bus_effect(combat_idx, combat_eq)
 		var combat_limiter := AudioEffectLimiter.new()
 		combat_limiter.ceiling_db = -1.0
 		combat_limiter.threshold_db = -2.0
 		combat_limiter.soft_clip_db = 2.0
 		AudioServer.add_bus_effect(combat_idx, combat_limiter)
+
+
+func update_wind_bus_filter(airspeed_ratio: float, propwash_ratio: float, delta: float) -> void:
+	if DisplayServer.get_name() == "headless" or _loading_muted or _wind_lpf == null:
+		return
+	var drive := clampf(airspeed_ratio * 0.70 + propwash_ratio * 0.65, 0.0, 1.0)
+	var target_cutoff := lerpf(680.0, 5200.0, drive)
+	var k := 1.0 - exp(-maxf(delta, 0.001) / 0.09)
+	_wind_cutoff_cur = lerpf(_wind_cutoff_cur, target_cutoff, k)
+	_wind_lpf.cutoff_hz = _wind_cutoff_cur
+	_wind_lpf.resonance = lerpf(0.55, 0.88, clampf(propwash_ratio, 0.0, 1.0))
 
 
 func set_subbus_volume_linear(bus_name: String, linear: float, persist: bool = true) -> void:

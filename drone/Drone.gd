@@ -119,6 +119,11 @@ var _flight_mode_sfx_ready := false
 ## Aerodynamic wash bed. Deliberately owned by Drone (never a Motor) so the
 ## engine-audio regression keeps its exact one-owner / eight-player contract.
 var _propwash_audio: AudioStreamPlayer3D = null
+var _prev_audio_throttle: float = 0.0
+var _throttle_punch_env: float = 0.0
+var _prev_audio_ang_vel: Vector3 = Vector3.ZERO
+var _propwash_env: float = 0.0
+var _propwash_flutter_phase: float = 0.0
 var _pending_impulse := Vector3.ZERO
 var _pending_ang_impulse := Vector3.ZERO
 
@@ -471,12 +476,12 @@ func _setup_motor_audio() -> void:
 	if _propwash_audio == null:
 		_propwash_audio = AudioStreamPlayer3D.new()
 		_propwash_audio.name = "PropwashAudio3D"
-		_propwash_audio.bus = "Engine"
+		_propwash_audio.bus = "Wind"
 		_propwash_audio.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 		_propwash_audio.unit_size = 14.0
 		_propwash_audio.max_distance = 350.0
 		_propwash_audio.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-		_propwash_audio.max_db = -6.0
+		_propwash_audio.max_db = -4.5
 		_propwash_audio.attenuation_filter_cutoff_hz = 12000.0
 		_propwash_audio.attenuation_filter_db = -18.0
 		_propwash_audio.volume_db = -80.0
@@ -509,18 +514,20 @@ func _update_motor_audio(delta: float) -> void:
 		return
 	var step_k := 1.0 - exp(-delta / 0.055)
 	var armed: bool = flight_controller != null and flight_controller.state_armed
-	_update_propwash_audio(delta, armed)
 	if not armed:
-		_motor_audio_pitch = lerpf(_motor_audio_pitch, 0.68, step_k)
+		_throttle_punch_env = 0.0
+		_prev_audio_throttle = 0.0
+		_update_propwash_audio(delta, armed)
+		_motor_audio_pitch = lerpf(_motor_audio_pitch, 0.64, step_k)
 		_motor_audio_vol = lerpf(_motor_audio_vol, -65.0, step_k)
 		_motor_audio.pitch_scale = clampf(_motor_audio_pitch, 0.45, 2.75)
-		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
+		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -2.5)
 		if _motor_audio_vol <= -64.0 and _motor_audio.playing:
 			_motor_audio.stop()
 		return
 
 	if not _motor_audio.playing:
-		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
+		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -2.5)
 		_motor_audio.play()
 
 	var throttle: float = 0.0
@@ -530,11 +537,39 @@ func _update_motor_audio(delta: float) -> void:
 		var r: float = absf(float(flight_controller.input[1])) if flight_controller.input.size() > 1 else 0.0
 		var p: float = absf(float(flight_controller.input[2])) if flight_controller.input.size() > 2 else 0.0
 		var y: float = absf(float(flight_controller.input[3])) if flight_controller.input.size() > 3 else 0.0
-		stick_load = clampf((r + p + y) * 0.35, 0.0, 0.35)
+		stick_load = clampf((r + p + y) * 0.35, 0.0, 0.40)
 
-	# RPM modulation: Idle pitch ~0.68, Full throttle ~2.20 + extra pitch bite on stick load
-	var target_pitch: float = lerpf(0.68, 2.20, throttle) + stick_load
-	var target_vol: float = lerpf(-22.0, -8.0, throttle) + (stick_load * 2.0)
+	# Read live blade RPM & differential motor spread so fast flips and punch-outs breathe.
+	var rpm_norm := throttle
+	var rpm_spread := 0.0
+	if not motors.is_empty():
+		var rpm_sum := 0.0
+		var rpm_min := 1.0e9
+		var rpm_max := 0.0
+		var ref_max := 1.0
+		for m in motors:
+			if m != null:
+				var rv := absf(float(m.rpm))
+				var rmax := maxf(float(m.MAX_RPM), 1.0)
+				ref_max = maxf(ref_max, rmax)
+				rpm_sum += rv
+				rpm_min = minf(rpm_min, rv)
+				rpm_max = maxf(rpm_max, rv)
+		rpm_norm = clampf((rpm_sum / float(motors.size())) / ref_max, 0.0, 1.0)
+		rpm_spread = clampf((rpm_max - rpm_min) / ref_max, 0.0, 0.45)
+
+	var th_rise := maxf(throttle - _prev_audio_throttle, 0.0) / maxf(delta, 0.008)
+	_throttle_punch_env = clampf(lerpf(_throttle_punch_env,
+			clampf(th_rise * 0.08, 0.0, 0.35), 1.0 - exp(-delta / 0.035)), 0.0, 0.35)
+	_throttle_punch_env = maxf(_throttle_punch_env - delta * 0.65, 0.0)
+	_prev_audio_throttle = throttle
+	_update_propwash_audio(delta, armed)
+
+	var drive := clampf(lerpf(throttle, rpm_norm, 0.50), 0.0, 1.0)
+	var target_pitch: float = lerpf(0.64, 2.34, pow(drive, 0.92)) \
+			+ stick_load * 0.78 + rpm_spread * 0.24 + _throttle_punch_env * 0.40
+	var target_vol: float = lerpf(-25.5, -5.5, pow(drive, 0.85)) \
+			+ stick_load * 3.2 + rpm_spread * 2.8 + _throttle_punch_env * 2.4
 
 	# Subtle acoustic roughness/loss when any propeller is chipped or shattered.
 	var chipped_cnt := 0
@@ -549,40 +584,59 @@ func _update_motor_audio(delta: float) -> void:
 		target_pitch = maxf(0.45, target_pitch * (1.0 - float(broken_cnt) * 0.06) + rattle)
 		target_vol -= float(broken_cnt) * 2.2
 
-	_motor_audio_pitch = lerpf(_motor_audio_pitch, target_pitch, step_k)
-	_motor_audio_vol = lerpf(_motor_audio_vol, target_vol, step_k)
+	var tau := 0.032 if target_pitch > _motor_audio_pitch else 0.072
+	var k := 1.0 - exp(-maxf(delta, 0.001) / tau)
+	_motor_audio_pitch = lerpf(_motor_audio_pitch, target_pitch, k)
+	_motor_audio_vol = lerpf(_motor_audio_vol, target_vol, k)
 
 	_motor_audio.pitch_scale = clampf(_motor_audio_pitch, 0.45, 2.75)
-	_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
+	_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -2.5)
 
 
-## Airflow layer: idle hiss to fast-flight roar. Kept completely separate from
-## _motor_audio so the idle/full-throttle pitch & dB regression stays intact.
+## Airflow layer: idle hiss to fast-flight roar and maneuver prop-wash.
+## Kept separate from _motor_audio and routed through the Wind bus filter.
 func _update_propwash_audio(delta: float, armed: bool) -> void:
 	if _propwash_audio == null:
 		return
 	var step_k := 1.0 - exp(-delta / 0.055)
 	var propwash_on := Audio.is_propwash_audio_enabled() if Audio != null and Audio.has_method("is_propwash_audio_enabled") else true
 	if not armed or not propwash_on:
+		_propwash_env = lerpf(_propwash_env, 0.0, step_k)
+		_prev_audio_ang_vel = angular_velocity
 		_propwash_audio.volume_db = lerpf(_propwash_audio.volume_db, -80.0, step_k)
-		_propwash_audio.pitch_scale = lerpf(_propwash_audio.pitch_scale, 0.75, step_k)
+		_propwash_audio.pitch_scale = lerpf(_propwash_audio.pitch_scale, 0.72, step_k)
 		if _propwash_audio.volume_db <= -78.0 and _propwash_audio.playing:
 			_propwash_audio.stop()
+		if Audio != null and Audio.has_method("update_wind_bus_filter"):
+			Audio.call("update_wind_bus_filter", 0.0, 0.0, delta)
 		return
 	if not _propwash_audio.playing:
 		_propwash_audio.play()
-	var speed := linear_velocity.length()
-	var dive := maxf(-linear_velocity.y, 0.0)
-	var spin := angular_velocity.length()
-	var activity := clampf(speed / 22.0, 0.0, 1.0)
-	activity = maxf(activity, clampf((dive - 4.0) / 8.0, 0.0, 1.0))
-	activity = maxf(activity, clampf((spin - 3.5) / 5.0, 0.0, 1.0))
-	var target_db := lerpf(-55.0, -10.5, activity)
-	var target_pitch := lerpf(0.75, 1.55, clampf(speed / 28.0, 0.0, 1.0)) \
-			+ clampf(spin * 0.04, 0.0, 0.15)
+	var airspeed := (linear_velocity - wind_velocity).length()
+	var descent := maxf(-linear_velocity.y, 0.0)
+	var throttle_load := clampf(_prev_audio_throttle, 0.0, 1.0)
+	var descent_wake := clampf((descent - 2.2) / 9.0, 0.0, 1.0) * lerpf(0.45, 1.0, throttle_load)
+	var ang_spd := angular_velocity.length()
+	var ang_jerk := (angular_velocity - _prev_audio_ang_vel).length() / maxf(delta, 0.008)
+	_prev_audio_ang_vel = angular_velocity
+	var maneuver_load := clampf(maxf((ang_spd - 2.4) / 6.5, (ang_jerk - 8.0) / 28.0), 0.0, 1.0)
+	var up_axis := global_transform.basis.y
+	var slip := clampf((linear_velocity - up_axis * linear_velocity.dot(up_axis)).length() / 24.0, 0.0, 1.0)
+	var target_env := clampf(descent_wake * 0.90 + maneuver_load * 0.78 + slip * 0.35, 0.0, 1.0)
+	var env_tau := 0.04 if target_env > _propwash_env else 0.14
+	_propwash_env = lerpf(_propwash_env, target_env, 1.0 - exp(-maxf(delta, 0.001) / env_tau))
+	var speed_wash := clampf(airspeed / 26.0, 0.0, 1.0)
+	var activity := clampf(maxf(speed_wash * 0.82, _propwash_env) + speed_wash * _propwash_env * 0.32, 0.0, 1.0)
+	_propwash_flutter_phase += delta * (18.0 + _propwash_env * 22.0)
+	var flutter := sin(_propwash_flutter_phase) * 0.065 * descent_wake
+	var target_db := lerpf(-54.0, -7.5, activity)
+	var target_pitch := lerpf(0.72, 1.68, speed_wash) \
+			+ clampf(_propwash_env * 0.22 + ang_spd * 0.03, 0.0, 0.28) + flutter
 	_propwash_audio.volume_db = lerpf(_propwash_audio.volume_db, target_db, step_k)
 	_propwash_audio.pitch_scale = clampf(lerpf(_propwash_audio.pitch_scale,
-			target_pitch, step_k), 0.7, 1.75)
+			target_pitch, step_k), 0.68, 1.82)
+	if Audio != null and Audio.has_method("update_wind_bus_filter"):
+		Audio.call("update_wind_bus_filter", speed_wash, _propwash_env, delta)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
