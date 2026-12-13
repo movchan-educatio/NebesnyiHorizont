@@ -5,6 +5,7 @@ extends Node3D
 
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
+const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const COMBAT_COLLISION_MASK := 0xFFFFFFFF
 
 var velocity := Vector3.ZERO
@@ -28,6 +29,8 @@ const POOL_CAP := 64
 ## When true the tracer belongs to the player: it ignores the Drone and
 ## damages anything with take_damage() instead.
 var player_friendly := false
+var visible_tracer := true
+var is_pellet := false
 var _pooled := false
 var _extra_groups: Array = []
 var _first_step := true
@@ -37,7 +40,8 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 		hit_damage: float, from_shooter: CollisionObject3D,
 		color: Color = Color(1.0, 0.94, 0.55), width: float = 1.0,
 		friendly: bool = false, extra_groups: Array = [],
-		inherit_vel: Vector3 = Vector3.ZERO) -> AATracer:
+		inherit_vel: Vector3 = Vector3.ZERO,
+		p_visible_tracer: bool = true, p_is_pellet: bool = false) -> AATracer:
 	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
 		return null
 	var tracer: AATracer = null
@@ -52,16 +56,20 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 		tracer.tracer_color = color
 		tracer.tracer_width = width
 		tracer.player_friendly = friendly
+		tracer.visible_tracer = p_visible_tracer
+		tracer.is_pellet = p_is_pellet
 		parent.add_child(tracer)
 	else:
 		tracer._pooled = false
 		tracer.tracer_color = color
 		tracer.tracer_width = width
 		tracer.player_friendly = friendly
+		tracer.visible_tracer = p_visible_tracer
+		tracer.is_pellet = p_is_pellet
 		if tracer.get_parent() != parent:
 			tracer.reparent(parent, false)
 		if tracer._core != null and tracer._glow != null:
-			var vis := _get_shared_visuals(color, vis_width, friendly)
+			var vis := _get_shared_visuals(color, vis_width, friendly, p_is_pellet)
 			tracer._core.mesh = vis["core_mesh"]
 			tracer._core.material_override = vis["core_mat"]
 			tracer._glow.mesh = vis["glow_mesh"]
@@ -136,6 +144,8 @@ func release_to_pool() -> void:
 		remove_from_group("aa_tracer")
 	_extra_groups = []
 	player_friendly = false
+	visible_tracer = true
+	is_pellet = false
 	set_physics_process(false)
 	visible = false
 	var root: Node = null
@@ -152,36 +162,40 @@ func release_to_pool() -> void:
 	_pool.append(self)
 
 
-static func _get_shared_visuals(color: Color, width: float, friendly: bool = false) -> Dictionary:
-	var key := "%d_%d_%d_%.2f_%d" % [int(round(color.r * 255.0)), int(round(color.g * 255.0)),
-			int(round(color.b * 255.0)), width, 1 if friendly else 0]
+static func _get_shared_visuals(color: Color, width: float, friendly: bool = false,
+		pellet: bool = false) -> Dictionary:
+	var key := "%d_%d_%d_%.2f_%d_%d" % [int(round(color.r * 255.0)), int(round(color.g * 255.0)),
+			int(round(color.b * 255.0)), width, 1 if friendly else 0, 1 if pellet else 0]
 	if _shared_visuals.has(key):
 		return _shared_visuals[key]
 	var core_mesh := BoxMesh.new()
+	var w_scale := clampf(width, 0.75, 1.25)
 	if friendly:
-		core_mesh.size = Vector3(0.018, 0.018, 0.90) * width
+		var core_d := (0.013 if pellet else 0.015) * w_scale
+		core_mesh.size = Vector3(core_d, core_d, 1.0)
 	else:
 		core_mesh.size = Vector3(0.055, 0.055, 1.5) * width
 	var core_mat := StandardMaterial3D.new()
 	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	core_mat.albedo_color = color
+	core_mat.albedo_color = color.lerp(Color(1.0, 0.99, 0.92), 0.55) if friendly else color
 	core_mat.emission_enabled = true
-	core_mat.emission = color
-	core_mat.emission_energy_multiplier = 4.5 if friendly else 6.0
+	core_mat.emission = color.lerp(Color(1.0, 0.97, 0.85), 0.45) if friendly else color
+	core_mat.emission_energy_multiplier = (6.0 if pellet else 7.2) if friendly else 6.0
 
 	var glow_mesh := BoxMesh.new()
 	if friendly:
-		glow_mesh.size = Vector3(0.042, 0.042, 1.25) * width
+		var glow_d := (0.025 if pellet else 0.030) * w_scale
+		glow_mesh.size = Vector3(glow_d, glow_d, 1.18)
 	else:
 		glow_mesh.size = Vector3(0.10, 0.10, 1.9) * width
 	var glow_mat := StandardMaterial3D.new()
 	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	glow_mat.albedo_color = Color(color.r, color.g * 0.65, color.b * 0.25, 0.12 if friendly else 0.14)
+	glow_mat.albedo_color = Color(color.r, color.g * 0.78, color.b * 0.35, 0.18 if friendly else 0.14)
 	glow_mat.emission_enabled = true
 	glow_mat.emission = color
-	glow_mat.emission_energy_multiplier = 1.6 if friendly else 2.0
+	glow_mat.emission_energy_multiplier = 2.6 if friendly else 2.0
 
 	var entry := {
 		"core_mesh": core_mesh,
@@ -272,21 +286,32 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 		look_at(origin + flat, Vector3.UP)
 	elif flat.length_squared() > 0.0001:
 		look_at(origin + flat, Vector3.FORWARD)
+	var len_scale := 1.0
+	if player_friendly:
+		len_scale = clampf(speed * 0.0045, 0.40, 0.95) if is_pellet else clampf(speed * 0.016, 1.5, 4.6)
+	if _core != null:
+		_core.visible = visible_tracer
+		_core.scale = Vector3(1.0, 1.0, len_scale)
+	if _glow != null:
+		_glow.visible = visible_tracer
+		_glow.scale = Vector3(1.0, 1.0, len_scale)
 
 
 func _ready() -> void:
 	var width := maxf(tracer_width, 0.2)
-	var vis := _get_shared_visuals(tracer_color, width, player_friendly)
+	var vis := _get_shared_visuals(tracer_color, width, player_friendly, is_pellet)
 	_core = MeshInstance3D.new()
 	_core.mesh = vis["core_mesh"]
 	_core.material_override = vis["core_mat"]
 	_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_core.visible = visible_tracer
 	add_child(_core)
 
 	_glow = MeshInstance3D.new()
 	_glow.mesh = vis["glow_mesh"]
 	_glow.material_override = vis["glow_mat"]
 	_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_glow.visible = visible_tracer
 	add_child(_glow)
 
 
@@ -372,6 +397,7 @@ func _physics_process(delta: float) -> void:
 	if not hit.is_empty():
 		var collider = hit.get("collider")
 		var point: Vector3 = hit.get("position", to)
+		var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
 		var tree := get_tree()
 		var scene := tree.current_scene if tree != null else null
 		if player_friendly:
@@ -390,6 +416,7 @@ func _physics_process(delta: float) -> void:
 						scene.call("notify_weapon_hit", killed)
 			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 				ExplosionScript.spark_burst(scene, point)
+				WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, target != null)
 		elif collider is Drone:
 			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 				var combat := scene.get_node_or_null("CombatSystem")
@@ -400,6 +427,7 @@ func _physics_process(delta: float) -> void:
 					combat.call("damage_drone", damage, point, source_pos)
 		elif scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 			ExplosionScript.spark_burst(scene, point)
+			WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, false)
 		release_to_pool()
 		return
 	if _first_step:

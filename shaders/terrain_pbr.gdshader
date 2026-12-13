@@ -93,9 +93,9 @@ void fragment() {
 	float macro = COLOR.r;
 	float grain = COLOR.g;
 	float slope = clamp(max(1.0 - v_world_normal.y, COLOR.b), 0.0, 1.0);
-	float ao_baked = COLOR.a;
-	float cavity = clamp((0.92 - ao_baked) / 0.70, 0.0, 1.0);
-	float ridge = clamp((ao_baked - 0.92) / 0.08, 0.0, 1.0);
+	float ao_baked = clamp(COLOR.a, 0.85, 1.0);
+	float cavity = smoothstep(0.0, 1.0, clamp((0.96 - ao_baked) / 0.11, 0.0, 1.0));
+	float ridge = clamp((ao_baked - 0.96) / 0.04, 0.0, 1.0);
 	float broad = fbm2(macro_uv * 3.0);
 	float fine = fbm2(vec2(v_world.x + v_world.z * 0.7, v_world.z - v_world.x * 0.35) * 0.55);
 	float view_dist = length(v_world - CAMERA_POSITION_WORLD);
@@ -142,8 +142,8 @@ void fragment() {
 	float lowland = 1.0 - smoothstep(wet_height - 0.15, wet_height + 0.95, v_world.y);
 	float wet = clamp((mud_w * 0.45 + lowland * (0.65 + cavity * 0.45)) * mud_amount, 0.0, 0.65);
 	albedo *= mix(1.0, 0.72, wet);
-	albedo = mix(albedo, albedo * vec3(0.84, 0.80, 0.76), cavity * 0.50);
-	albedo *= mix(1.0, 0.58, cavity) * (1.0 + ridge * 0.05);
+	albedo = mix(albedo, albedo * vec3(0.95, 0.94, 0.93), cavity * 0.30);
+	albedo *= mix(1.0, 0.86, cavity) * (1.0 + ridge * 0.03);
 	// Keep textured grass & dirt across the 192 m border into HorizonRing so
 	// playable edges stay textured and leave zero visible square frame.
 	float edge_metric = max(abs(v_world.x), abs(v_world.z));
@@ -160,11 +160,10 @@ void fragment() {
 			* edge_lum * edge_hue, map_edge_tint.rgb * edge_lum, 0.14);
 	albedo = mix(albedo, seam_albedo, edge_blend);
 
-	vec2 cloud_p = v_world.xz * 0.0095 + vec2(TIME * 0.012, TIME * 0.007);
-	float cloud_w = (sin(cloud_p.x + cos(cloud_p.y * 0.8)) * 0.5 + 0.5)
-			* (cos(cloud_p.y * 1.15 - cloud_p.x * 0.45) * 0.5 + 0.5);
-	float cloud_mul = mix(1.0 - cloud_shadow_strength, 1.0 + cloud_shadow_strength * 0.25,
-			smoothstep(0.18, 0.72, cloud_w));
+	vec2 cloud_uv = v_world.xz * 0.0042 + vec2(TIME * 0.006, TIME * 0.0035);
+	float cloud_w = fbm2(cloud_uv + vec2(fbm2(cloud_uv * 0.55 + vec2(4.2, -3.1)) * 0.45));
+	float cloud_mul = mix(1.0 - cloud_shadow_strength * 0.72, 1.0 + cloud_shadow_strength * 0.16,
+			smoothstep(0.28, 0.78, cloud_w));
 	albedo *= cloud_mul;
 
 	float puddle_noise = value_noise(v_world.xz * 0.14 + vec2(3.1, 7.7)) * 0.65
@@ -176,8 +175,8 @@ void fragment() {
 	albedo *= mix(1.0, 0.66, clamp(rain_wetness * 0.35 + puddle * 0.55, 0.0, 0.72));
 
 	ALBEDO = albedo;
-	AO = mix(clamp(mix(1.0, 0.34, cavity), 0.22, 1.0), 1.0, edge_blend);
-	AO_LIGHT_AFFECT = 0.65;
+	AO = mix(mix(1.0, 0.85, cavity), 1.0, edge_blend);
+	AO_LIGHT_AFFECT = 0.35;
 
 	// ---- normals -----------------------------------------------------------
 	float detail_fade = 1.0 - smoothstep(120.0, 700.0, view_dist);

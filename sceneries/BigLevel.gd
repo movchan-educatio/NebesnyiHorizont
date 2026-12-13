@@ -549,6 +549,9 @@ func _exit_tree() -> void:
 	if is_instance_valid(Global) \
 			and Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.disconnect(apply_hud_customization)
+	var exit_vp := get_viewport()
+	if exit_vp != null and exit_vp.size_changed.is_connected(apply_hud_customization):
+		exit_vp.size_changed.disconnect(apply_hud_customization)
 	MemoryManagerScript.on_level_exit(_get_current_map_id())
 	_ghost_record_samples.clear()
 	super._exit_tree()
@@ -1352,8 +1355,11 @@ func _tune_map_environment() -> void:
 		env.ssr_enabled = false
 		env.volumetric_fog_enabled = false
 		if sun != null:
-			sun.shadow_bias = maxf(sun.shadow_bias, 0.03)
-			sun.shadow_normal_bias = maxf(sun.shadow_normal_bias, 1.4)
+			sun.shadow_bias = 0.02
+			sun.shadow_normal_bias = 0.75
+	if sun != null:
+		sun.shadow_bias = clampf(sun.shadow_bias, 0.015, 0.025)
+		sun.shadow_normal_bias = clampf(sun.shadow_normal_bias, 0.6, 0.9)
 	if QualityManager.get_active_level() != QualityManager.Level.LOW:
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
@@ -8592,6 +8598,9 @@ func _setup_hud() -> void:
 		GameSettings.hud_config_updated.connect(_on_hud_config_rig_updated)
 	if is_instance_valid(Global) and not Global.hud_layout_changed.is_connected(apply_hud_customization):
 		Global.hud_layout_changed.connect(apply_hud_customization)
+	var hud_vp := get_viewport()
+	if hud_vp != null and not hud_vp.size_changed.is_connected(apply_hud_customization):
+		hud_vp.size_changed.connect(apply_hud_customization)
 	var safe := _get_hud_safe_insets()
 	var safe_l := float(safe["left"])
 	var safe_r := float(safe["right"])
@@ -11090,8 +11099,12 @@ func switch_drone_in_mission(new_preset: int) -> bool:
 	if _bomb_cam_active and not has_drop:
 		_deactivate_bomb_drop_camera()
 	_respawn_and_rearm()
-	if TouchControls != null and TouchControls.has_method("_sync_payload_buttons"):
-		TouchControls.call("_sync_payload_buttons")
+	if TouchControls != null:
+		if TouchControls.has_method("reapply_layout"):
+			TouchControls.call("reapply_layout")
+		elif TouchControls.has_method("_sync_payload_buttons"):
+			TouchControls.call("_sync_payload_buttons")
+	apply_hud_customization()
 	_update_hud()
 	_set_flash(_txt("БОРТ ЗМІНЕНО: %s", "AIRCRAFT SWITCHED: %s")
 			% DroneCatalog.get_drone_name(new_preset))

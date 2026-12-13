@@ -89,6 +89,13 @@ static var _player_rifle_streams: Dictionary = {}
 static var _player_turret_streams: Dictionary = {}
 static var _weapon_reload_streams: Dictionary = {}
 static var _gl40_whistle_stream: AudioStreamWAV = null
+const PLAYER_WEAPON_VOICES := 6
+const PLAYER_MECH_VOICES := 3
+static var _player_weapon_pool: Array[AudioStreamPlayer] = []
+static var _player_weapon_pool_idx := 0
+static var _player_mech_pool: Array[AudioStreamPlayer] = []
+static var _player_mech_pool_idx := 0
+static var _player_mech_streams: Dictionary = {}
 
 
 static func _load_wav_asset(res_path: String, loop: bool = false) -> AudioStreamWAV:
@@ -2315,23 +2322,123 @@ static func prewarm() -> void:
 	race_stream("gate")
 
 
-## High-definition 44.1 kHz studio weapon SFX for player-fired weapons (no harsh sawtooths).
-static func _make_player_weapon_2d(parent: Node, stream: AudioStreamWAV, volume_db: float, pitch: float) -> void:
+static func _acquire_pooled_2d(parent: Node, pool: Array[AudioStreamPlayer], cap: int,
+		idx_is_mech: bool) -> AudioStreamPlayer:
+	for i in range(pool.size() - 1, -1, -1):
+		var p := pool[i]
+		if p == null or not is_instance_valid(p) or p.is_queued_for_deletion():
+			pool.remove_at(i)
+	for p in pool:
+		if not p.playing:
+			if p.get_parent() != parent:
+				if p.get_parent() != null:
+					p.reparent(parent, false)
+				else:
+					parent.add_child(p)
+			return p
+	if pool.size() < cap:
+		var player := AudioStreamPlayer.new()
+		player.name = "PlayerMechVoice" if idx_is_mech else "PlayerWeaponVoice"
+		player.bus = &"Combat"
+		parent.add_child(player)
+		pool.append(player)
+		return player
+	var idx := _player_mech_pool_idx if idx_is_mech else _player_weapon_pool_idx
+	var chosen := pool[idx % pool.size()]
+	if idx_is_mech:
+		_player_mech_pool_idx = (idx + 1) % pool.size()
+	else:
+		_player_weapon_pool_idx = (idx + 1) % pool.size()
+	if chosen.get_parent() != parent:
+		if chosen.get_parent() != null:
+			chosen.reparent(parent, false)
+		else:
+			parent.add_child(chosen)
+	return chosen
+
+
+static func _player_mech_click_stream(kind: String) -> AudioStreamWAV:
+	if _player_mech_streams.has(kind):
+		return _player_mech_streams[kind] as AudioStreamWAV
+	var rate := 44100
+	var dur := 0.055 if kind == "mg" else (0.070 if kind == "launcher" else 0.080)
+	var count := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 51700 + kind.hash()
+	var prev_n := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		var hp := (n - prev_n) * 0.65
+		prev_n = n
+		var s := 0.0
+		if kind == "mg":
+			var dt1 := t
+			s += (sin(TAU * 2350.0 * dt1) * 0.36 + hp * 0.42) * exp(-dt1 * 120.0)
+			if t >= 0.018:
+				var dt2 := t - 0.018
+				s += (sin(TAU * 3400.0 * dt2) * 0.28 + hp * 0.30) * exp(-dt2 * 140.0)
+		elif kind == "shotgun":
+			s += (sin(TAU * 1480.0 * t) * 0.40 + hp * 0.38) * exp(-t * 85.0)
+			if t >= 0.028:
+				var dt := t - 0.028
+				s += (sin(TAU * 2550.0 * dt) * 0.35 + hp * 0.32) * exp(-dt * 95.0)
+		else:
+			s += (sin(TAU * 1120.0 * t) * 0.42 + hp * 0.32) * exp(-t * 95.0)
+			if t >= 0.022:
+				var dt_l := t - 0.022
+				s += (sin(TAU * 1920.0 * dt_l) * 0.30 + hp * 0.24) * exp(-dt_l * 110.0)
+		data.encode_s16(i * 2, int(clampf(s * 0.72, -1.0, 1.0) * 26000.0))
+	var stream := _make_stream(rate, data, false)
+	_player_mech_streams[kind] = stream
+	return stream
+
+
+static func _schedule_player_mech_click(parent: Node, kind: String, base_volume_db: float,
+		delay_min: float, delay_max: float) -> void:
 	if DisplayServer.get_name() == "headless":
+		return
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var tree := parent.get_tree()
+	if tree == null:
+		return
+	var delay := randf_range(delay_min, delay_max)
+	tree.create_timer(delay, false).timeout.connect(func() -> void:
+		if not is_instance_valid(parent) or not parent.is_inside_tree():
+			return
+		var mech_stream := _player_mech_click_stream(kind)
+		if mech_stream == null:
+			return
+		var player := _acquire_pooled_2d(parent, _player_mech_pool, PLAYER_MECH_VOICES, true)
+		player.stream = mech_stream
+		player.pitch_scale = randf_range(0.92, 1.08)
+		player.volume_db = base_volume_db - 14.0 + randf_range(-1.0, 1.0)
+		player.bus = &"Combat"
+		player.play()
+	)
+
+
+## High-definition 44.1 kHz weapon SFX for player-fired weapons using a 6-voice polyphonic Combat pool.
+static func _make_player_weapon_2d(parent: Node, stream: AudioStreamWAV, volume_db: float, pitch: float) -> void:
+	if stream == null or DisplayServer.get_name() == "headless":
 		return
 	if parent == null or not parent.is_inside_tree():
 		return
-	var player := AudioStreamPlayer.new()
+	var player := _acquire_pooled_2d(parent, _player_weapon_pool, PLAYER_WEAPON_VOICES, false)
 	player.stream = stream
 	player.pitch_scale = pitch
 	player.volume_db = volume_db
 	player.bus = &"Combat"
-	parent.add_child(player)
 	player.play()
-	player.finished.connect(player.queue_free)
 
 
 static func player_shotgun_stream(variant: int = 0) -> AudioStreamWAV:
+	var real_wav := _cached_asset("weapon_shotgun", _weapon_sfx_streams, "weapon_shotgun")
+	if real_wav != null:
+		return real_wav
 	var slot := clampi(variant, 0, 1)
 	if _player_shotgun_streams.has(slot):
 		return _player_shotgun_streams[slot] as AudioStreamWAV
@@ -2377,6 +2484,9 @@ static func player_shotgun_stream(variant: int = 0) -> AudioStreamWAV:
 
 
 static func player_mg_stream(variant: int = 0) -> AudioStreamWAV:
+	var real_wav := _cached_asset("weapon_mg", _weapon_sfx_streams, "weapon_mg")
+	if real_wav != null:
+		return real_wav
 	var slot := clampi(variant, 0, 2)
 	if _player_mg_streams.has(slot):
 		return _player_mg_streams[slot] as AudioStreamWAV
@@ -2422,6 +2532,9 @@ static func player_mg_stream(variant: int = 0) -> AudioStreamWAV:
 
 
 static func player_launcher_stream() -> AudioStreamWAV:
+	var real_wav := _cached_asset("weapon_gl40", _weapon_sfx_streams, "weapon_gl40")
+	if real_wav != null:
+		return real_wav
 	if _player_launcher_stream != null:
 		return _player_launcher_stream
 	var rate := 44100
@@ -2636,15 +2749,21 @@ static func player_turret_stream(variant: int = 0) -> AudioStreamWAV:
 
 
 static func play_player_shotgun(parent: Node, volume_db: float = -1.5) -> void:
-	_make_player_weapon_2d(parent, player_shotgun_stream(randi() % 2), volume_db, randf_range(0.95, 1.05))
+	var v_db := volume_db + randf_range(-1.2, 1.2)
+	_make_player_weapon_2d(parent, player_shotgun_stream(randi() % 2), v_db, randf_range(0.94, 1.06))
+	_schedule_player_mech_click(parent, "shotgun", v_db, 0.06, 0.09)
 
 
 static func play_player_mg(parent: Node, volume_db: float = -5.0) -> void:
-	_make_player_weapon_2d(parent, player_mg_stream(randi() % 3), volume_db, randf_range(0.96, 1.04))
+	var v_db := volume_db + randf_range(-1.2, 1.2)
+	_make_player_weapon_2d(parent, player_mg_stream(randi() % 3), v_db, randf_range(0.94, 1.06))
+	_schedule_player_mech_click(parent, "mg", v_db, 0.04, 0.065)
 
 
 static func play_player_launcher(parent: Node, volume_db: float = -1.0) -> void:
-	_make_player_weapon_2d(parent, player_launcher_stream(), volume_db, randf_range(0.96, 1.04))
+	var v_db := volume_db + randf_range(-1.2, 1.2)
+	_make_player_weapon_2d(parent, player_launcher_stream(), v_db, randf_range(0.94, 1.06))
+	_schedule_player_mech_click(parent, "launcher", v_db, 0.055, 0.085)
 
 
 static func play_player_rifle(parent: Node, volume_db: float = -6.5) -> void:
@@ -2657,9 +2776,22 @@ static func play_player_turret(parent: Node, volume_db: float = -4.5) -> void:
 
 static func reset_level_counters() -> void:
 	_active_3d_voices = 0
+	for pool in [_player_weapon_pool, _player_mech_pool]:
+		for i in range(pool.size() - 1, -1, -1):
+			var p := pool[i] as AudioStreamPlayer
+			if p == null or not is_instance_valid(p) or p.is_queued_for_deletion() or not p.is_inside_tree():
+				pool.remove_at(i)
 
 
 static func clear_caches() -> void:
+	for pool in [_player_weapon_pool, _player_mech_pool]:
+		for p in pool:
+			if p != null and is_instance_valid(p):
+				(p as Node).queue_free()
+		pool.clear()
+	_player_weapon_pool_idx = 0
+	_player_mech_pool_idx = 0
+	_player_mech_streams.clear()
 	_boom_stream = null
 	_boom_heavy_stream = null
 	_shot_stream = null

@@ -50,6 +50,23 @@ uniform float cloud_shadow_strength : hint_range(0.0, 0.5) = 0.16;
 varying vec3 v_world;
 varying vec3 v_world_normal;
 
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float value_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash12(i);
+	float b = hash12(i + vec2(1.0, 0.0));
+	float c = hash12(i + vec2(0.0, 1.0));
+	float d = hash12(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -59,40 +76,19 @@ void fragment() {
 	float macro = COLOR.r;
 	float grain = COLOR.g;
 	float slope = clamp(max(1.0 - v_world_normal.y, COLOR.b), 0.0, 1.0);
-	float ao_baked = COLOR.a;
-	float cavity = clamp((0.92 - ao_baked) / 0.70, 0.0, 1.0);
-	float ridge = clamp((ao_baked - 0.92) / 0.08, 0.0, 1.0);
+	float ao_baked = clamp(COLOR.a, 0.85, 1.0);
+	float cavity = smoothstep(0.0, 1.0, clamp((0.96 - ao_baked) / 0.11, 0.0, 1.0));
+	float ridge = clamp((ao_baked - 0.96) / 0.04, 0.0, 1.0);
 
-	// Dual-scale world-space procedural macro noise (0.021 & 0.067) computed before
-	// texture lookups so we can domain-warp & break repeating tiles at altitude
-	// with zero extra texture samplers.
-	vec2 np1 = v_world.xz * 0.021;
-	vec2 ni1 = floor(np1);
-	vec2 nf1 = np1 - ni1;
-	vec2 nu1 = nf1 * nf1 * (3.0 - 2.0 * nf1);
-	vec4 nh1 = fract(sin(vec4(
-			dot(ni1, vec2(127.1, 311.7)),
-			dot(ni1 + vec2(1.0, 0.0), vec2(127.1, 311.7)),
-			dot(ni1 + vec2(0.0, 1.0), vec2(127.1, 311.7)),
-			dot(ni1 + vec2(1.0, 1.0), vec2(127.1, 311.7)))) * 43758.5453);
-	float macro_a = mix(mix(nh1.x, nh1.y, nu1.x), mix(nh1.z, nh1.w, nu1.x), nu1.y);
-
-	vec2 np2 = v_world.xz * 0.067 + vec2(13.7, 29.3);
-	vec2 ni2 = floor(np2);
-	vec2 nf2 = np2 - ni2;
-	vec2 nu2 = nf2 * nf2 * (3.0 - 2.0 * nf2);
-	vec4 nh2 = fract(sin(vec4(
-			dot(ni2, vec2(127.1, 311.7)),
-			dot(ni2 + vec2(1.0, 0.0), vec2(127.1, 311.7)),
-			dot(ni2 + vec2(0.0, 1.0), vec2(127.1, 311.7)),
-			dot(ni2 + vec2(1.0, 1.0), vec2(127.1, 311.7)))) * 43758.5453);
-	float macro_b = mix(mix(nh2.x, nh2.y, nu2.x), mix(nh2.z, nh2.w, nu2.x), nu2.y);
+	// Dual-scale world-space procedural macro noise (0.021 & 0.067) using stable
+	// hash12 value noise (avoids mobile float16 sin() quantization artifacts).
+	float macro_a = value_noise(v_world.xz * 0.021);
+	float macro_b = value_noise(v_world.xz * 0.067 + vec2(13.7, 29.3));
 
 	// Low-frequency C^1 domain warp + per-layer rotated/scaled UVs eliminate
 	// visible field grids from altitude while keeping mip derivatives smooth.
 	vec2 uv = v_world.xz * detail_scale;
-	vec2 uv_warp = vec2(macro_a - 0.5, macro_b - 0.5) * 0.28
-			+ vec2(sin(v_world.z * 0.031), cos(v_world.x * 0.029)) * 0.11;
+	vec2 uv_warp = vec2(macro_a - 0.5, macro_b - 0.5) * 0.18;
 	vec2 uv_grass = vec2(uv.x * 0.927 + uv.y * 0.375, -uv.x * 0.375 + uv.y * 0.927) + uv_warp;
 	vec2 uv_dirt = (vec2(uv.x * 0.799 - uv.y * 0.602, uv.x * 0.602 + uv.y * 0.799) + uv_warp * 0.8) * 1.07;
 	vec2 uv_rock = (vec2(uv.x * 0.602 + uv.y * 0.799, -uv.x * 0.799 + uv.y * 0.602) - uv_warp * 0.6) * 0.93;
@@ -125,16 +121,7 @@ void fragment() {
 	float view_dist = length(v_world - CAMERA_POSITION_WORLD);
 	float micro_fade = 1.0 - smoothstep(10.0, 46.0, view_dist);
 	// Non-periodic world-space organic value noise (replaces sine grids so no striping appears)
-	vec2 m_uv = v_world.xz * 1.45 + vec2(37.1, 19.7);
-	vec2 m_i = floor(m_uv);
-	vec2 m_f = m_uv - m_i;
-	vec2 m_u = m_f * m_f * (3.0 - 2.0 * m_f);
-	vec4 m_h = fract(sin(vec4(
-			dot(m_i, vec2(127.1, 311.7)),
-			dot(m_i + vec2(1.0, 0.0), vec2(127.1, 311.7)),
-			dot(m_i + vec2(0.0, 1.0), vec2(127.1, 311.7)),
-			dot(m_i + vec2(1.0, 1.0), vec2(127.1, 311.7)))) * 43758.5453);
-	float micro_c = mix(mix(m_h.x, m_h.y, m_u.x), mix(m_h.z, m_h.w, m_u.x), m_u.y);
+	float micro_c = value_noise(v_world.xz * 1.45 + vec2(37.1, 19.7));
 	float micro_var = clamp(grain * 0.55 + micro_c * 0.45, 0.0, 1.0);
 	float macro_lum = mix(1.0 - macro_contrast, 1.0 + macro_contrast,
 			clamp(macro * 0.45 + proc_macro * 0.45 + grain * 0.10, 0.0, 1.0));
@@ -147,8 +134,8 @@ void fragment() {
 	float lowland = 1.0 - smoothstep(wet_height - 0.15, wet_height + 0.95, v_world.y);
 	float wet = clamp((mud_w * 0.45 + lowland * (0.65 + cavity * 0.45)) * mud_amount, 0.0, 0.65);
 	albedo *= mix(1.0, 0.72, wet);
-	albedo = mix(albedo, albedo * vec3(0.84, 0.80, 0.76), cavity * 0.54);
-	albedo *= mix(1.0, 0.54, cavity) * (1.0 + ridge * 0.05);
+	albedo = mix(albedo, albedo * vec3(0.95, 0.94, 0.93), cavity * 0.30);
+	albedo *= mix(1.0, 0.86, cavity) * (1.0 + ridge * 0.03);
 	// Carry textured grass & dirt across the 192 m border into HorizonRing so
 	// playable margins never turn into bald clay and leave zero square cut.
 	float edge_metric = max(abs(v_world.x), abs(v_world.z));
@@ -165,17 +152,16 @@ void fragment() {
 			* edge_lum * edge_hue, map_edge_tint.rgb * edge_lum, 0.14);
 	albedo = mix(albedo, seam_albedo, edge_blend);
 
-	// Soft drifting cloud-shadow patches (zero extra texture reads)
-	vec2 cloud_p = v_world.xz * 0.0095 + vec2(TIME * 0.012, TIME * 0.007);
-	float cloud_w = (sin(cloud_p.x + cos(cloud_p.y * 0.8)) * 0.5 + 0.5)
-			* (cos(cloud_p.y * 1.15 - cloud_p.x * 0.45) * 0.5 + 0.5);
-	float cloud_mul = mix(1.0 - cloud_shadow_strength, 1.0 + cloud_shadow_strength * 0.25,
-			smoothstep(0.18, 0.72, cloud_w));
+	// Soft drifting cloud-shadow patches using non-periodic value noise
+	vec2 cloud_uv = v_world.xz * 0.0042 + vec2(TIME * 0.006, TIME * 0.0035);
+	float cloud_w = value_noise(cloud_uv + vec2(value_noise(cloud_uv * 0.55 + vec2(4.2, -3.1)) * 0.45));
+	float cloud_mul = mix(1.0 - cloud_shadow_strength * 0.72, 1.0 + cloud_shadow_strength * 0.16,
+			smoothstep(0.28, 0.78, cloud_w));
 	albedo *= cloud_mul;
 
 	ALBEDO = albedo;
-	AO = mix(clamp(mix(1.0, 0.32, cavity), 0.20, 1.0), 1.0, edge_blend);
-	AO_LIGHT_AFFECT = 0.68;
+	AO = mix(mix(1.0, 0.85, cavity), 1.0, edge_blend);
+	AO_LIGHT_AFFECT = 0.35;
 
 	// Normal mapping: blend normal maps per layer, rotated back to world tangent frame
 	vec3 n_grass = texture(grass_normal, uv_grass).rgb * 2.0 - 1.0;

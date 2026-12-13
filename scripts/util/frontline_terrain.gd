@@ -54,7 +54,7 @@ static func _outer_half(map_name: String) -> float:
 
 
 static func _inner_size(map_name: String) -> float:
-	return 384.0 if map_name == "promzona_plavni" else INNER_SIZE
+	return 576.0 if map_name == "promzona_plavni" else INNER_SIZE
 
 
 static func _safe_structure_bound(map_name: String) -> float:
@@ -184,7 +184,7 @@ static var _prop_detail_cache: Dictionary = {}
 static var _qa_no_relief_cached := -1
 
 
-const TERRAIN_CACHE_VERSION := 3
+const TERRAIN_CACHE_VERSION := 4
 const TERRAIN_CACHE_DIR := "user://terrain_cache"
 static var _geo_mem_cache: Dictionary = {}   # cache_file_path -> Dictionary(key -> Dictionary of arrays)
 static var _geo_active_path := ""
@@ -1535,6 +1535,8 @@ static func _trenches(map_name: String) -> Array:
 			lines.append(PackedVector2Array([
 				Vector2(-152, -108), Vector2(-76, -86), Vector2(0, -112),
 				Vector2(78, -84), Vector2(152, -106)]))
+		"promzona_plavni":
+			pass
 		_:
 			lines.append(PackedVector2Array([
 				Vector2(-162, -36), Vector2(-80, -36), Vector2(0, -36), Vector2(96, -36)]))
@@ -1769,14 +1771,14 @@ static func _build_chunk(root: Node3D, map_name: String, ox: float, oz: float,
 				var tr_off := _trench_offset(map_name, wx, wz)
 				var cr_off := _crater_offset(map_name, wx, wz)
 				var rf := _road_factor(map_name, wx, wz)
-				var trench_ao := clampf(-tr_off / 1.85, 0.0, 1.0) * 0.34
-				var crater_ao := clampf(-cr_off / 1.65, 0.0, 1.0) * 0.28
-				var verge_ao := clampf(rf * (1.0 - rf * 0.65) * 2.1, 0.0, 1.0) * 0.16
-				var bank_ao := clampf((wl + 1.8 - h) / 2.6, 0.0, 1.0) * 0.22 if (wl > -50.0 and h < wl + 1.8) else 0.0
-				var concav_ao := clampf(concav, 0.0, 1.0) * 0.18
+				var trench_ao := clampf(-tr_off / 2.2, 0.0, 1.0) * 0.10
+				var crater_ao := clampf(-cr_off / 1.9, 0.0, 1.0) * 0.09
+				var verge_ao := 0.0 if map_name == "promzona_plavni" else clampf(rf * (1.0 - rf * 0.65) * 2.1, 0.0, 1.0) * 0.04
+				var bank_ao := clampf((wl + 1.2 - h) / 2.4, 0.0, 1.0) * 0.07 if (wl > -50.0 and h < wl + 1.2) else 0.0
+				var concav_ao := clampf(concav, 0.0, 1.0) * 0.06
 				var struct_ao := _structure_footprint_ao(hall_site, struct_circles, wx, wz)
-				var ridge_lift := clampf(-concav, 0.0, 1.0) * 0.06 + clampf(tr_off, 0.0, 0.85) * 0.05
-				var ao := clampf(0.92 - trench_ao - crater_ao - verge_ao - bank_ao - concav_ao - struct_ao + ridge_lift, 0.22, 1.0)
+				var ridge_lift := clampf(-concav, 0.0, 1.0) * 0.03 + clampf(tr_off, 0.0, 0.85) * 0.02
+				var ao := clampf(0.96 - trench_ao - crater_ao - verge_ao - bank_ao - concav_ao - struct_ao + ridge_lift, 0.85, 1.0)
 				colors[vi] = Color(patch, grain, slope, ao)
 
 		indices.resize(cells * cells * 6)
@@ -3325,12 +3327,13 @@ static func _ground_material(map_name: String) -> ShaderMaterial:
 		if uniforms.has(key):
 			mat.set_shader_parameter(key, conf[key])
 	if uniforms.has("map_edge_start"):
-		var edge_start := 320.0 if map_name == "promzona_plavni" else 176.0
+		var edge_start := 920.0 if map_name == "promzona_plavni" else 176.0
 		mat.set_shader_parameter("map_edge_start",
 				edge_start if _is_mobile_platform() else 1000.0)
 	if uniforms.has("map_edge_end"):
+		var edge_end := 1120.0 if map_name == "promzona_plavni" else _outer_half(map_name)
 		mat.set_shader_parameter("map_edge_end",
-				_outer_half(map_name) if _is_mobile_platform() else 1100.0)
+				edge_end if _is_mobile_platform() else 1100.0)
 
 	var wl := water_level(map_name)
 	mat.set_shader_parameter("wet_height", wl)
@@ -4677,45 +4680,69 @@ static func _build_water(root: Node3D, map_name: String) -> void:
 		mesh.surface_set_material(0, mat)
 		mi.mesh = mesh
 	else:
-		# Subdivided water sheet with per-vertex bed depth in COLOR.r and dry
-		# upland quads culled so iPhone TBDR pays zero fill on high banks.
-		var cells := 96 if map_name == "promzona_plavni" else 64
+		# Subdivided water sheet with per-vertex bed depth in COLOR.r, dry
+		# upland quads tightly culled and compacted so shore seams never poke
+		# through dry ground on mobile TBDR.
+		var cells := 288 if map_name == "promzona_plavni" else 96
 		var outer_size := _outer_size(map_name)
 		var outer_half := _outer_half(map_name)
 		var stride := cells + 1
 		var step := outer_size / float(cells)
 		var v_count := stride * stride
-		var verts := PackedVector3Array()
-		var normals := PackedVector3Array()
-		var uvs := PackedVector2Array()
-		var colors := PackedColorArray()
 		var bed_hs := PackedFloat32Array()
-		verts.resize(v_count)
-		normals.resize(v_count)
-		uvs.resize(v_count)
-		colors.resize(v_count)
 		bed_hs.resize(v_count)
 		for j in range(stride):
 			var wz := -outer_half + float(j) * step
 			for i in range(stride):
 				var wx := -outer_half + float(i) * step
-				var vi := j * stride + i
-				var bed_h := _height(map_name, wx, wz)
-				bed_hs[vi] = bed_h
-				var depth_m := clampf(level - bed_h, 0.0, 3.0)
-				verts[vi] = Vector3(wx, level, wz)
-				normals[vi] = Vector3.UP
-				uvs[vi] = Vector2(float(i) / float(cells), float(j) / float(cells)) * 16.0
-				colors[vi] = Color(depth_m / 3.0, 0.0, 0.0, 1.0)
+				bed_hs[j * stride + i] = mesh_surface_height(map_name, wx, wz)
+
+		var thresh := level + 0.08
+		var remap := PackedInt32Array()
+		remap.resize(v_count)
+		remap.fill(-1)
+		var verts := PackedVector3Array()
+		var normals := PackedVector3Array()
+		var uvs := PackedVector2Array()
+		var colors := PackedColorArray()
 		var indices := PackedInt32Array()
+
 		for j in range(cells):
+			var wz0 := -outer_half + float(j) * step
 			for i in range(cells):
 				var a := j * stride + i
 				var b := a + 1
 				var c := a + stride
 				var d := c + 1
-				if minf(minf(bed_hs[a], bed_hs[b]), minf(bed_hs[c], bed_hs[d])) < level + 1.25:
-					indices.append_array(PackedInt32Array([a, b, c, b, d, c]))
+				var ha := bed_hs[a]
+				var hb := bed_hs[b]
+				var hc := bed_hs[c]
+				var hd := bed_hs[d]
+				var wet_corners := int(ha < thresh) + int(hb < thresh) + int(hc < thresh) + int(hd < thresh)
+				if wet_corners == 0:
+					continue
+				if wet_corners == 1:
+					var cx := -outer_half + (float(i) + 0.5) * step
+					var cz := wz0 + 0.5 * step
+					if mesh_surface_height(map_name, cx, cz) >= level + 0.02:
+						continue
+				for idx in [a, b, c, b, d, c]:
+					var out_idx := remap[idx]
+					if out_idx < 0:
+						out_idx = verts.size()
+						remap[idx] = out_idx
+						var gi := idx % stride
+						var gj := idx / stride
+						var wx := -outer_half + float(gi) * step
+						var wz := -outer_half + float(gj) * step
+						var bed_h := bed_hs[idx]
+						var wy := level if bed_h <= level - 0.04 else minf(level - 0.06, bed_h - 0.22)
+						var depth_m := clampf(level - bed_h, 0.0, 3.0)
+						verts.append(Vector3(wx, wy, wz))
+						normals.append(Vector3.UP)
+						uvs.append(Vector2(float(gi) / float(cells), float(gj) / float(cells)) * 16.0)
+						colors.append(Color(depth_m / 3.0, 0.0, 0.0, 1.0))
+					indices.append(out_idx)
 		if indices.is_empty():
 			mi.queue_free()
 			return
@@ -10596,18 +10623,18 @@ static func _structure_footprint_ao(hall_site: Dictionary, struct_circles: Array
 		var dx := maxf(absf(wx - hc.x) - (hhalf.x + 2.5), 0.0)
 		var dz := maxf(absf(wz - hc.y) - (hhalf.y + 2.5), 0.0)
 		var d := sqrt(dx * dx + dz * dz)
-		if d < 5.5:
-			ao = maxf(ao, (1.0 - smoothstep(0.0, 5.5, d)) * 0.18)
+		if d < 9.0:
+			ao = maxf(ao, (1.0 - smoothstep(0.0, 9.0, d)) * 0.05)
 	for entry in struct_circles:
 		var c: Vector3 = entry
 		var dx := wx - c.x
 		var dz := wz - c.y
 		var r := c.z
-		var r_max := r + 5.5
+		var r_max := r + 9.0
 		var d2 := dx * dx + dz * dz
 		if d2 < r_max * r_max:
 			var d := sqrt(d2)
-			ao = maxf(ao, (1.0 - smoothstep(r * 0.72, r_max, d)) * 0.16)
+			ao = maxf(ao, (1.0 - smoothstep(r * 0.45, r_max, d)) * 0.04)
 	return ao
 
 

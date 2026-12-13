@@ -345,6 +345,8 @@ func show_component(component: int, show: bool = true) -> void:
 				comp.self_modulate = mod
 			else:
 				comp.modulate = mod
+	if component == Component.STATUS and show:
+		apply_hud_customization()
 
 
 func update_display() -> void:

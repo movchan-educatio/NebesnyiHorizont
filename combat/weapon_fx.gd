@@ -6,6 +6,7 @@ extends RefCounted
 
 const MAX_ACTIVE_CASINGS := 12
 const CASING_POOL_CAP := 16
+const IMPACT_POOL_CAP := 16
 const BLAST_POOL_CAP := 4
 const HEAT_SMOKE_POOL_CAP := 4
 const BLAST_MIN_RESTART_MS := 130
@@ -16,17 +17,79 @@ static var _smoke_tex: ImageTexture = null
 static var _flash_tex: ImageTexture = null
 static var _smoke_quad: QuadMesh = null
 static var _flash_mesh: ArrayMesh = null
+static var _flash_core_mesh: ArrayMesh = null
 static var _shell_brass_mesh: CylinderMesh = null
 static var _shell_shotgun_hull_mesh: CylinderMesh = null
+static var _shell_shotgun_brass_mesh: CylinderMesh = null
 static var _shell_brass_mat: StandardMaterial3D = null
 static var _shell_red_mat: StandardMaterial3D = null
 static var _casing_pool: Array = []
 static var _active_casings: int = 0
+static var _active_casing_states: Array[Dictionary] = []
+static var _impact_pool: Array[MeshInstance3D] = []
+static var _active_impacts: Array[Dictionary] = []
+static var _impact_quad_mesh: QuadMesh = null
+static var _casing_runner: Node = null
 static var _blast_pool: Array[GPUParticles3D] = []
 static var _heat_smoke_pool: Array[GPUParticles3D] = []
 static var _blast_proc_mat: ParticleProcessMaterial = null
 static var _heat_proc_mat: ParticleProcessMaterial = null
 static var _last_blast_ms: int = -1000
+
+
+class _BallisticCasingRunner:
+	extends Node
+
+	func _physics_process(delta: float) -> void:
+		for i in range(WeaponFx._active_casing_states.size() - 1, -1, -1):
+			var st: Dictionary = WeaponFx._active_casing_states[i]
+			var casing := st.get("node", null) as Node3D
+			var life := float(st.get("life", 0.0)) - delta
+			if casing == null or not is_instance_valid(casing) or casing.is_queued_for_deletion() or not casing.is_inside_tree():
+				WeaponFx._active_casing_states.remove_at(i)
+				WeaponFx._active_casings = maxi(0, WeaponFx._active_casings - 1)
+				continue
+			if life <= 0.0:
+				WeaponFx._active_casing_states.remove_at(i)
+				WeaponFx._release_casing(casing)
+				continue
+			var vel: Vector3 = st["vel"]
+			vel.y -= 9.8 * delta
+			casing.global_position += vel * delta
+			var spin: Vector3 = st["spin"]
+			casing.rotate_object_local(Vector3.RIGHT, spin.x * delta)
+			casing.rotate_object_local(Vector3.UP, spin.y * delta)
+			st["vel"] = vel
+			st["life"] = life
+
+		for i in range(WeaponFx._active_impacts.size() - 1, -1, -1):
+			var imp: Dictionary = WeaponFx._active_impacts[i]
+			var mi := imp.get("node", null) as MeshInstance3D
+			var life := float(imp.get("life", 0.0)) - delta
+			if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion() or not mi.is_inside_tree():
+				WeaponFx._active_impacts.remove_at(i)
+				continue
+			if life <= 0.0:
+				WeaponFx._active_impacts.remove_at(i)
+				WeaponFx._release_impact_fx(mi)
+				continue
+			var max_life := maxf(float(imp.get("max_life", 0.3)), 0.02)
+			var t := 1.0 - clampf(life / max_life, 0.0, 1.0)
+			var vel: Vector3 = imp["vel"]
+			vel *= maxf(0.0, 1.0 - delta * 3.8)
+			mi.global_position += vel * delta
+			var s0 := float(imp.get("scale_start", 0.2))
+			var s1 := float(imp.get("scale_end", 0.7))
+			mi.scale = Vector3.ONE * lerpf(s0, s1, t)
+			var mat := mi.material_override as StandardMaterial3D
+			if mat != null:
+				var a0 := float(imp.get("alpha_start", 0.6))
+				mat.albedo_color.a = a0 * (1.0 - t) * (1.0 - t)
+			imp["vel"] = vel
+			imp["life"] = life
+
+		if WeaponFx._active_casing_states.is_empty() and WeaponFx._active_impacts.is_empty():
+			set_physics_process(false)
 
 
 static func _get_heat_shader() -> Shader:
@@ -93,7 +156,7 @@ static func _get_smoke_texture() -> ImageTexture:
 static func _get_flash_texture() -> ImageTexture:
 	if _flash_tex != null:
 		return _flash_tex
-	var size := 48
+	var size := 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var half := float(size) * 0.5
 	for y in range(size):
@@ -101,12 +164,17 @@ static func _get_flash_texture() -> ImageTexture:
 			var dx := (float(x) + 0.5 - half) / half
 			var dy := (float(y) + 0.5 - half) / half
 			var r := sqrt(dx * dx + dy * dy)
-			var star := maxf(exp(-absf(dx) * 8.0) * exp(-absf(dy) * 1.9),
-					exp(-absf(dy) * 8.0) * exp(-absf(dx) * 1.9))
-			var core := exp(-r * r * 5.2)
-			var halo := clampf(1.0 - r, 0.0, 1.0) * 0.35
-			var v := clampf(core + star * 0.85 + halo, 0.0, 1.0)
-			img.set_pixel(x, y, Color(1.0, lerpf(0.55, 0.98, v), lerpf(0.10, 0.85, core), v))
+			var ang := atan2(dy, dx)
+			var rays := pow(maxf(0.0, cos(ang * 3.0)), 6.0) * 0.72 + pow(maxf(0.0, sin(ang * 2.0 + 0.35)), 8.0) * 0.58
+			var cross_star := maxf(exp(-absf(dx) * 9.5) * exp(-absf(dy) * 2.0),
+					exp(-absf(dy) * 9.5) * exp(-absf(dx) * 2.0))
+			var spike := maxf(cross_star, rays * exp(-r * 2.2))
+			var core := exp(-r * r * 7.2)
+			var halo := clampf(1.0 - r, 0.0, 1.0) * 0.28
+			var v := clampf(core * 1.1 + spike * 0.85 + halo, 0.0, 1.0)
+			var g_ch := lerpf(0.68, 0.99, clampf(core * 0.85 + v * 0.35, 0.0, 1.0))
+			var b_ch := lerpf(0.22, 0.92, clampf(core * 1.15, 0.0, 1.0))
+			img.set_pixel(x, y, Color(1.0, g_ch, b_ch, v))
 	_flash_tex = ImageTexture.create_from_image(img)
 	return _flash_tex
 
@@ -131,17 +199,34 @@ static func _get_flash_mesh() -> ArrayMesh:
 	if _flash_mesh != null:
 		return _flash_mesh
 	var q1 := QuadMesh.new()
-	q1.size = Vector2(0.40, 0.24)
+	q1.size = Vector2(0.38, 0.22)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Two axial crossed plumes along -Z plus a forward corona quad.
-	st.append_from(q1, 0, Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(0.0, 0.0, -0.14)))
-	st.append_from(q1, 0, Transform3D(Basis(Vector3.UP, PI * 0.5) * Basis(Vector3.FORWARD, PI * 0.5), Vector3(0.0, 0.0, -0.14)))
+	# Three intersecting axial star planes (0, 60, 120 deg) along -Z + radial front star quad.
+	for deg in [0.0, 60.0, 120.0]:
+		var b := Basis(Vector3.UP, PI * 0.5) * Basis(Vector3.FORWARD, deg_to_rad(deg))
+		st.append_from(q1, 0, Transform3D(b, Vector3(0.0, 0.0, -0.13)))
 	var qf := QuadMesh.new()
 	qf.size = Vector2(0.28, 0.28)
-	st.append_from(qf, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -0.05)))
+	st.append_from(qf, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -0.045)))
 	_flash_mesh = st.commit()
 	return _flash_mesh
+
+
+static func _get_flash_core_mesh() -> ArrayMesh:
+	if _flash_core_mesh != null:
+		return _flash_core_mesh
+	var qc := QuadMesh.new()
+	qc.size = Vector2(0.18, 0.12)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.append_from(qc, 0, Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(0.0, 0.0, -0.06)))
+	st.append_from(qc, 0, Transform3D(Basis(Vector3.UP, PI * 0.5) * Basis(Vector3.FORWARD, PI * 0.5), Vector3(0.0, 0.0, -0.06)))
+	var qf := QuadMesh.new()
+	qf.size = Vector2(0.15, 0.15)
+	st.append_from(qf, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -0.025)))
+	_flash_core_mesh = st.commit()
+	return _flash_core_mesh
 
 
 static func find_muzzle_node(weapon_root: Node3D) -> Node3D:
@@ -237,15 +322,22 @@ static func _get_blast_proc_material() -> ParticleProcessMaterial:
 	bproc.gravity = Vector3(0.0, 1.35, 0.0)
 	bproc.damping_min = 4.5
 	bproc.damping_max = 7.5
-	bproc.scale_min = 0.42
-	bproc.scale_max = 1.05
+	bproc.scale_min = 0.45
+	bproc.scale_max = 1.10
+	var sc_curve := Curve.new()
+	sc_curve.add_point(Vector2(0.0, 0.38))
+	sc_curve.add_point(Vector2(0.35, 0.95))
+	sc_curve.add_point(Vector2(1.0, 1.48))
+	var sc_tex := CurveTexture.new()
+	sc_tex.curve = sc_curve
+	bproc.scale_curve = sc_tex
 	bproc.angle_min = -180.0
 	bproc.angle_max = 180.0
 	var bgrad := Gradient.new()
 	bgrad.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
 	bgrad.colors = PackedColorArray([
-		Color(0.34, 0.34, 0.36, 0.72),
-		Color(0.68, 0.69, 0.72, 0.42),
+		Color(0.38, 0.38, 0.40, 0.56),
+		Color(0.66, 0.67, 0.70, 0.28),
 		Color(0.55, 0.56, 0.58, 0.0),
 	])
 	var btex := GradientTexture1D.new()
@@ -304,7 +396,8 @@ static func _acquire_blast_particles() -> GPUParticles3D:
 		blast.name = "MuzzleBlastPuff"
 		# Fixed capacity avoids iOS Metal buffer reallocation stalls on rapid MG bursts.
 		blast.amount = 8 if _is_mobile_perf() else 12
-		blast.lifetime = 0.54
+		blast.lifetime = 0.33
+		blast.lifetime_randomness = 0.22
 		blast.one_shot = true
 		blast.explosiveness = 0.92
 		blast.local_coords = false
@@ -362,7 +455,7 @@ static func release_muzzle_rig(rig: Dictionary) -> void:
 		return
 	_park_pooled_particles(rig.get("blast", null) as GPUParticles3D, _blast_pool, BLAST_POOL_CAP)
 	_park_pooled_particles(rig.get("heat_smoke", null) as GPUParticles3D, _heat_smoke_pool, HEAT_SMOKE_POOL_CAP)
-	for k in ["flash", "light"]:
+	for k in ["flash", "core", "light"]:
 		var n := rig.get(k, null) as Node
 		if n != null and is_instance_valid(n) and not n.is_queued_for_deletion():
 			n.queue_free()
@@ -397,10 +490,10 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
 	flash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	flash_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	flash_mat.albedo_texture = _get_flash_texture()
-	flash_mat.albedo_color = Color(1.0, 0.90, 0.62, 0.95)
+	flash_mat.albedo_color = Color(1.0, 0.92, 0.68, 0.95)
 	flash_mat.emission_enabled = true
-	flash_mat.emission = Color(1.0, 0.66, 0.22)
-	flash_mat.emission_energy_multiplier = 3.2
+	flash_mat.emission = Color(1.0, 0.72, 0.28)
+	flash_mat.emission_energy_multiplier = 3.8
 
 	var flash := MeshInstance3D.new()
 	flash.name = "VolumetricMuzzleFlash"
@@ -413,11 +506,32 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
 	flash.visible = false
 	anchor.add_child(flash)
 
+	var core_mat := StandardMaterial3D.new()
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	core_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	core_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	core_mat.albedo_texture = _get_flash_texture()
+	core_mat.albedo_color = Color(1.0, 0.99, 0.90, 0.98)
+	core_mat.emission_enabled = true
+	core_mat.emission = Color(1.0, 0.96, 0.78)
+	core_mat.emission_energy_multiplier = 6.2
+
+	var core := MeshInstance3D.new()
+	core.name = "MuzzleFlashCore"
+	core.mesh = _get_flash_core_mesh()
+	core.material_override = core_mat
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	core.scale = flash_wide * flash_scale
+	core.visible = false
+	anchor.add_child(core)
+
 	var light := OmniLight3D.new()
 	light.name = "MuzzleFlashLight"
-	light.light_color = Color(1.0, 0.68, 0.30)
+	light.light_color = Color(1.0, 0.82, 0.50)
 	light.light_energy = 0.0
-	light.omni_range = 7.5
+	light.omni_range = 8.0
 	light.shadow_enabled = false
 	light.visible = false
 	anchor.add_child(light)
@@ -427,6 +541,8 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
 		"heat_smoke": heat_smoke,
 		"flash": flash,
 		"flash_mat": flash_mat,
+		"core": core,
+		"core_mat": core_mat,
 		"light": light,
 		"flash_wide": flash_wide,
 	}
@@ -457,42 +573,66 @@ static func trigger_muzzle_fx(rig: Dictionary, flash_scale: float = 1.0,
 			blast.emitting = true
 	var wide := flash_wide if flash_wide.length_squared() > 0.01 \
 			else (rig.get("flash_wide", Vector3.ONE) as Vector3)
+	var max_dur := 0.052 if is_heavy else 0.042
 	var flash := rig.get("flash", null) as MeshInstance3D
 	if flash != null and is_instance_valid(flash):
 		flash.visible = true
 		flash.set_meta("base_flash_scale", flash_scale)
 		flash.set_meta("base_flash_wide", wide)
+		flash.set_meta("flash_max_dur", max_dur)
 		flash.rotation.z = randf() * TAU
-		flash.scale = wide * flash_scale * randf_range(0.92, 1.22)
+		flash.scale = wide * flash_scale * randf_range(0.92, 1.20)
 	var fmat := rig.get("flash_mat", null) as StandardMaterial3D
 	if fmat != null and is_instance_valid(fmat):
 		fmat.albedo_color.a = 0.96
+	var core := rig.get("core", null) as MeshInstance3D
+	if core != null and is_instance_valid(core):
+		core.visible = true
+		core.rotation.z = randf() * TAU
+		core.scale = wide * flash_scale * randf_range(0.88, 1.18)
+	var cmat := rig.get("core_mat", null) as StandardMaterial3D
+	if cmat != null and is_instance_valid(cmat):
+		cmat.albedo_color.a = 0.98
 	var light := rig.get("light", null) as OmniLight3D
 	if light != null and is_instance_valid(light):
+		var peak := 8.5 if is_heavy else 5.4
+		light.set_meta("peak_energy", peak)
 		light.visible = true
-		light.light_energy = 7.5 if is_heavy else 4.8
+		light.light_energy = peak
 
 
 static func decay_muzzle_fx(rig: Dictionary, flash_timer: float) -> void:
 	if rig.is_empty():
 		return
 	var active := flash_timer > 0.0
-	var k := clampf(flash_timer / 0.055, 0.0, 1.0)
 	var flash := rig.get("flash", null) as MeshInstance3D
+	var max_dur := float(flash.get_meta("flash_max_dur", 0.048)) if (flash != null and is_instance_valid(flash)) else 0.048
+	var k := clampf(flash_timer / maxf(max_dur, 0.02), 0.0, 1.0)
+	var k2 := k * k
+	var bs := 1.0
+	var bw := Vector3.ONE
 	if flash != null and is_instance_valid(flash):
 		flash.visible = active
 		if active:
-			var bs := float(flash.get_meta("base_flash_scale", 1.0))
-			var bw := flash.get_meta("base_flash_wide", Vector3.ONE) as Vector3
-			flash.scale = bw * bs * (0.45 + 0.55 * k)
+			bs = float(flash.get_meta("base_flash_scale", 1.0))
+			bw = flash.get_meta("base_flash_wide", Vector3.ONE) as Vector3
+			flash.scale = bw * bs * (0.42 + 0.58 * k)
 	var fmat := rig.get("flash_mat", null) as StandardMaterial3D
 	if fmat != null and is_instance_valid(fmat):
-		fmat.albedo_color.a = k
+		fmat.albedo_color.a = k2
+	var core := rig.get("core", null) as MeshInstance3D
+	if core != null and is_instance_valid(core):
+		core.visible = active
+		if active:
+			core.scale = bw * bs * (0.35 + 0.65 * k)
+	var cmat := rig.get("core_mat", null) as StandardMaterial3D
+	if cmat != null and is_instance_valid(cmat):
+		cmat.albedo_color.a = k2
 	var light := rig.get("light", null) as OmniLight3D
 	if light != null and is_instance_valid(light):
 		light.visible = active
 		if active:
-			light.light_energy = k * 5.6
+			light.light_energy = k2 * float(light.get_meta("peak_energy", 5.8))
 
 
 static func _ensure_shell_resources() -> void:
@@ -503,18 +643,58 @@ static func _ensure_shell_resources() -> void:
 		_shell_brass_mesh.height = 0.045
 		_shell_brass_mesh.radial_segments = 8
 		_shell_brass_mat = StandardMaterial3D.new()
-		_shell_brass_mat.albedo_color = Color(0.86, 0.68, 0.24)
-		_shell_brass_mat.metallic = 0.85
-		_shell_brass_mat.roughness = 0.28
+		_shell_brass_mat.albedo_color = Color(0.88, 0.69, 0.25)
+		_shell_brass_mat.metallic = 0.90
+		_shell_brass_mat.roughness = 0.24
 	if _shell_shotgun_hull_mesh == null:
 		_shell_shotgun_hull_mesh = CylinderMesh.new()
 		_shell_shotgun_hull_mesh.top_radius = 0.011
 		_shell_shotgun_hull_mesh.bottom_radius = 0.011
-		_shell_shotgun_hull_mesh.height = 0.058
+		_shell_shotgun_hull_mesh.height = 0.044
 		_shell_shotgun_hull_mesh.radial_segments = 8
+		_shell_shotgun_brass_mesh = CylinderMesh.new()
+		_shell_shotgun_brass_mesh.top_radius = 0.0116
+		_shell_shotgun_brass_mesh.bottom_radius = 0.0118
+		_shell_shotgun_brass_mesh.height = 0.016
+		_shell_shotgun_brass_mesh.radial_segments = 8
 		_shell_red_mat = StandardMaterial3D.new()
-		_shell_red_mat.albedo_color = Color(0.76, 0.11, 0.09)
-		_shell_red_mat.roughness = 0.45
+		_shell_red_mat.albedo_color = Color(0.78, 0.08, 0.07)
+		_shell_red_mat.roughness = 0.40
+
+
+static func _ensure_casing_runner(parent: Node) -> void:
+	if _casing_runner != null and is_instance_valid(_casing_runner) and _casing_runner.is_inside_tree():
+		_casing_runner.set_physics_process(true)
+		return
+	var root := ExplosionScript.vfx_pool_root(parent)
+	if root == null or not is_instance_valid(root):
+		return
+	var runner := _BallisticCasingRunner.new()
+	runner.name = "BallisticFxRunner"
+	root.add_child(runner)
+	_casing_runner = runner
+	_casing_runner.set_physics_process(true)
+
+
+static func _build_casing_node() -> Node3D:
+	var casing := Node3D.new()
+	casing.name = "ShellCasing"
+	var body := MeshInstance3D.new()
+	body.name = "Body"
+	body.mesh = _shell_brass_mesh
+	body.material_override = _shell_brass_mat
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.rotation_degrees.x = 90.0
+	casing.add_child(body)
+	var brass_head := MeshInstance3D.new()
+	brass_head.name = "BrassHead"
+	brass_head.mesh = _shell_shotgun_brass_mesh
+	brass_head.material_override = _shell_brass_mat
+	brass_head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	brass_head.rotation_degrees.x = 90.0
+	brass_head.visible = false
+	casing.add_child(brass_head)
+	return casing
 
 
 static func prewarm(parent: Node = null) -> void:
@@ -526,14 +706,7 @@ static func prewarm(parent: Node = null) -> void:
 		return
 	_casing_pool = _casing_pool.filter(func(n) -> bool: return is_instance_valid(n))
 	while _casing_pool.size() < 4:
-		var casing := Node3D.new()
-		casing.name = "ShellCasing"
-		var body := MeshInstance3D.new()
-		body.mesh = _shell_brass_mesh
-		body.material_override = _shell_brass_mat
-		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		body.rotation_degrees.x = 90.0
-		casing.add_child(body)
+		var casing := _build_casing_node()
 		casing.visible = false
 		root.add_child(casing)
 		_casing_pool.append(casing)
@@ -568,40 +741,138 @@ static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
 	_ensure_shell_resources()
 
 	var casing: Node3D = null
-	var body: MeshInstance3D = null
 	while not _casing_pool.is_empty() and casing == null:
 		var cand = _casing_pool.pop_back()
 		if cand != null and is_instance_valid(cand) and not (cand as Node).is_queued_for_deletion():
 			casing = cand as Node3D
 	if casing == null:
-		casing = Node3D.new()
-		casing.name = "ShellCasing"
-		body = MeshInstance3D.new()
-		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		body.rotation_degrees.x = 90.0
-		casing.add_child(body)
+		casing = _build_casing_node()
 		parent.add_child(casing)
 	else:
-		if casing.get_child_count() > 0:
-			body = casing.get_child(0) as MeshInstance3D
 		if casing.get_parent() != parent:
 			casing.reparent(parent, false)
+	var body := casing.get_node_or_null("Body") as MeshInstance3D
+	var brass_head := casing.get_node_or_null("BrassHead") as MeshInstance3D
 	if body != null:
 		body.mesh = _shell_shotgun_hull_mesh if is_shotgun else _shell_brass_mesh
 		body.material_override = _shell_red_mat if is_shotgun else _shell_brass_mat
+		body.position = Vector3(0.0, 0.0, 0.007) if is_shotgun else Vector3.ZERO
+	if brass_head != null:
+		brass_head.visible = is_shotgun
+		if is_shotgun:
+			brass_head.mesh = _shell_shotgun_brass_mesh
+			brass_head.material_override = _shell_brass_mat
+			brass_head.position = Vector3(0.0, 0.0, -0.022)
 	casing.visible = true
 	casing.global_position = world_pos
 	casing.rotation = Vector3.ZERO
 	_active_casings += 1
 
-	var eject_vel := inherit_vel + basis.x * randf_range(1.6, 2.5) + basis.y * randf_range(0.7, 1.4) + basis.z * randf_range(0.3, 0.8)
-	var spin := Vector3(randf_range(10.0, 22.0), randf_range(-16.0, 16.0), randf_range(12.0, 24.0))
-	var tween := casing.create_tween()
-	tween.set_parallel(true)
-	var end_pos := world_pos + eject_vel * 0.45 + Vector3(0.0, -1.65, 0.0)
-	tween.tween_property(casing, "global_position", end_pos, 0.48).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tween.tween_property(casing, "rotation", spin, 0.48)
-	tween.chain().tween_callback(Callable(WeaponFx, "_release_casing").bind(casing))
+	var eject_vel := inherit_vel + basis.x * randf_range(1.7, 2.7) \
+			+ basis.y * randf_range(0.95, 1.65) + basis.z * randf_range(0.2, 0.7)
+	var spin_x := randf_range(16.0, 30.0) * (1.0 if randf() > 0.5 else -1.0)
+	var spin_y := randf_range(14.0, 28.0) * (1.0 if randf() > 0.5 else -1.0)
+	_active_casing_states.append({
+		"node": casing,
+		"vel": eject_vel,
+		"spin": Vector3(spin_x, spin_y, 0.0),
+		"life": 0.45,
+	})
+	_ensure_casing_runner(parent)
+
+
+static func _release_impact_fx(mi: MeshInstance3D) -> void:
+	if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion():
+		return
+	mi.visible = false
+	var root := ExplosionScript.vfx_pool_root(mi)
+	if root == null or not is_instance_valid(root):
+		mi.queue_free()
+		return
+	_impact_pool = _impact_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	if _impact_pool.size() >= IMPACT_POOL_CAP:
+		mi.queue_free()
+		return
+	if mi.get_parent() != root:
+		mi.call_deferred("reparent", root, false)
+	_impact_pool.append(mi)
+
+
+static func spawn_impact_fx(parent: Node, world_pos: Vector3, normal: Vector3, is_armor: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	if _active_impacts.size() >= IMPACT_POOL_CAP:
+		return
+	if _impact_quad_mesh == null:
+		_impact_quad_mesh = QuadMesh.new()
+		_impact_quad_mesh.size = Vector2.ONE
+	var n_dir := normal.normalized() if normal.length_squared() > 0.001 else Vector3.UP
+	var count := 1 if is_armor else 2
+	for k in range(count):
+		if _active_impacts.size() >= IMPACT_POOL_CAP:
+			break
+		var mi: MeshInstance3D = null
+		while not _impact_pool.is_empty() and mi == null:
+			var cand := _impact_pool.pop_back()
+			if cand != null and is_instance_valid(cand) and not cand.is_queued_for_deletion():
+				mi = cand
+		if mi == null:
+			mi = MeshInstance3D.new()
+			mi.name = "ImpactFx"
+			mi.mesh = _impact_quad_mesh
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			m.billboard_keep_scale = true
+			m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			mi.material_override = m
+			parent.add_child(mi)
+		elif mi.get_parent() != parent:
+			mi.reparent(parent, false)
+		var mat := mi.material_override as StandardMaterial3D
+		if is_armor:
+			mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			mat.albedo_texture = _get_flash_texture()
+			mat.albedo_color = Color(1.0, 0.88, 0.56, 0.92)
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.70, 0.25)
+			mat.emission_energy_multiplier = 4.0
+			mi.global_position = world_pos + n_dir * 0.06
+			mi.scale = Vector3.ONE * 0.34
+			mi.visible = true
+			_active_impacts.append({
+				"node": mi,
+				"vel": n_dir * 1.4,
+				"life": 0.09,
+				"max_life": 0.09,
+				"scale_start": 0.34,
+				"scale_end": 0.12,
+				"alpha_start": 0.92,
+			})
+		else:
+			mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+			mat.albedo_texture = _get_smoke_texture()
+			mat.albedo_color = Color(0.68, 0.64, 0.56, 0.52)
+			mat.emission_enabled = false
+			var jitter := Vector3(randf_range(-0.45, 0.45), randf_range(0.15, 0.55), randf_range(-0.45, 0.45))
+			mi.global_position = world_pos + n_dir * 0.08 + jitter * 0.08
+			mi.scale = Vector3.ONE * 0.20
+			mi.visible = true
+			var dur := randf_range(0.26, 0.38)
+			_active_impacts.append({
+				"node": mi,
+				"vel": n_dir * randf_range(1.2, 2.4) + Vector3.UP * 0.9 + jitter,
+				"life": dur,
+				"max_life": dur,
+				"scale_start": 0.20,
+				"scale_end": randf_range(0.75, 1.05),
+				"alpha_start": 0.52,
+			})
+	_ensure_casing_runner(parent)
 
 
 static func clear_level_pools() -> void:
@@ -609,7 +880,16 @@ static func clear_level_pools() -> void:
 		if c != null and is_instance_valid(c):
 			(c as Node).queue_free()
 	_casing_pool.clear()
+	_active_casing_states.clear()
 	_active_casings = 0
+	for imp in _impact_pool:
+		if imp != null and is_instance_valid(imp):
+			imp.queue_free()
+	_impact_pool.clear()
+	_active_impacts.clear()
+	if _casing_runner != null and is_instance_valid(_casing_runner):
+		_casing_runner.queue_free()
+	_casing_runner = null
 	for pool: Array[GPUParticles3D] in [_blast_pool, _heat_smoke_pool]:
 		for gp in pool:
 			if gp != null and is_instance_valid(gp):
@@ -620,6 +900,10 @@ static func clear_level_pools() -> void:
 
 static func reset_level_counters() -> void:
 	_active_casings = 0
+	_active_casing_states.clear()
+	_active_impacts.clear()
+	if _casing_runner != null and is_instance_valid(_casing_runner):
+		_casing_runner.set_physics_process(false)
 	_last_blast_ms = -1000
 	for pool: Array[GPUParticles3D] in [_blast_pool, _heat_smoke_pool]:
 		for i in range(pool.size() - 1, -1, -1):

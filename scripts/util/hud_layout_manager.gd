@@ -58,6 +58,8 @@ static func _clone_elements(src: Variant) -> Dictionary:
 				"opacity": clampf(float(d.get("opacity", 1.0)), MIN_OPACITY, MAX_OPACITY),
 			}
 			var pos: Variant = d.get("pos", null)
+			if pos is Vector2i:
+				pos = Vector2(pos as Vector2i)
 			if pos is Vector2 and is_finite((pos as Vector2).x) and is_finite((pos as Vector2).y):
 				var v := pos as Vector2
 				clean["pos"] = Vector2(clampf(v.x, 0.0, 1.0), clampf(v.y, 0.0, 1.0))
@@ -161,6 +163,15 @@ static func ensure_store() -> Dictionary:
 					"elements": {},
 					"touch_scale": 1.0,
 				}
+	var active_profile_raw: Variant = profiles.get(active_pid, null)
+	if active_profile_raw is Dictionary:
+		var p_dict := active_profile_raw as Dictionary
+		var p_elems_raw: Variant = p_dict.get("elements", null)
+		if elements.is_empty() and p_elems_raw is Dictionary and not (p_elems_raw as Dictionary).is_empty():
+			store["elements"] = _clone_elements(p_elems_raw)
+			elements = store["elements"]
+			store["global_scale"] = clampf(float(p_dict.get("global_scale", store["global_scale"])), MIN_GLOBAL_SCALE, MAX_GLOBAL_SCALE)
+			store["global_opacity"] = clampf(float(p_dict.get("global_opacity", store["global_opacity"])), MIN_OPACITY, MAX_OPACITY)
 	ms["hud_custom_layout"] = store
 	return store
 

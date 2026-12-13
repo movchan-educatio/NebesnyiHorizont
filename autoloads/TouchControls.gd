@@ -137,6 +137,7 @@ var _layout_preview_bg: Control = null
 var _layout_preview_osd_root: Control = null
 var _layout_preview_osd_nodes: Dictionary = {}
 var _layout_preview_forced_buttons: Array = []
+var _layout_prev_layer := 30
 
 
 func is_layout_editing() -> bool:
@@ -282,9 +283,19 @@ func _ready() -> void:
 	var c_node := get_node_or_null("/root/Controls")
 	if c_node != null and c_node.has_signal("settings_updated") and not c_node.is_connected("settings_updated", Callable(self, "_on_controls_settings_updated")):
 		c_node.connect("settings_updated", Callable(self, "_on_controls_settings_updated"))
-	get_viewport().size_changed.connect(_layout)
+	get_viewport().size_changed.connect(_on_viewport_size_changed)
 	_layout()
 	_refresh_language_labels()
+
+
+func _on_viewport_size_changed() -> void:
+	refresh_touch_settings()
+	_layout()
+	if _layout_editing:
+		_layout_preview_osd()
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
+		cur_scene.call("apply_hud_customization")
 
 
 func _on_controls_settings_updated() -> void:
@@ -347,8 +358,17 @@ func begin(owner_id: int = 0) -> void:
 		return
 	_refresh_language_labels()
 	set_enabled(true)
+	call_deferred("reapply_layout")
 	if OS.has_environment("TOUCH_SETUP_TEST"):
 		call_deferred("_on_setup_pressed")
+
+
+func reapply_layout() -> void:
+	refresh_touch_settings()
+	_layout()
+	_sync_payload_buttons()
+	if _drawer != null:
+		_drawer.queue_redraw()
 
 
 func end(owner_id: int = 0) -> void:
@@ -582,6 +602,8 @@ func set_enabled(value: bool) -> void:
 		_layout_editing = false
 		_layout_drag_id = ""
 		_layout_drag_pointer = NO_TOUCH
+		layer = _layout_prev_layer
+		_set_touch_buttons_mouse_filter(Control.MOUSE_FILTER_STOP)
 		if _layout_editor_root != null:
 			_layout_editor_root.visible = false
 		_bar_open = false
@@ -631,13 +653,20 @@ func refresh_touch_settings() -> void:
 		_touch_smoothing = clampf(float(ms.get("touch_smoothing", 0.0)), 0.0, 0.35)
 		_touch_ui_scale = HudLayoutManagerScript.get_global_scale()
 		HudLayoutManagerScript.ensure_store()
-		var saved_positions: Variant = ms.get("touch_layout_positions", {})
 		_touch_layout_positions.clear()
+		for k in HudLayoutManagerScript.TOUCH_LEGACY_KEYS:
+			var p: Variant = HudLayoutManagerScript.get_pos_norm(k)
+			if p is Vector2:
+				_touch_layout_positions[k] = p
+		var saved_positions: Variant = ms.get("touch_layout_positions", {})
 		if saved_positions is Dictionary:
 			for key in (saved_positions as Dictionary).keys():
+				var skey := str(key)
+				if _touch_layout_positions.has(skey):
+					continue
 				var saved_position: Variant = (saved_positions as Dictionary)[key]
 				if saved_position is Vector2:
-					_touch_layout_positions[str(key)] = saved_position
+					_touch_layout_positions[skey] = saved_position
 	_refresh_more_panel_labels()
 
 
@@ -918,6 +947,13 @@ func _layout_preview_osd() -> void:
 		)
 
 
+func _set_touch_buttons_mouse_filter(mode: Control.MouseFilter) -> void:
+	for btn in [_pause_button, _more_button, _drone_button, _reset_button, _arm_button,
+			_drop_button, _drop_button_right, _fire_button, _drop_cam_button, _drop_zoom_button]:
+		if btn != null and is_instance_valid(btn):
+			(btn as Control).mouse_filter = mode
+
+
 func _on_layout_edit_pressed() -> void:
 	if _layout_editing:
 		return
@@ -927,6 +963,8 @@ func _on_layout_edit_pressed() -> void:
 	_layout_drag_id = ""
 	_layout_drag_pointer = NO_TOUCH
 	_layout_selected_id = ""
+	_layout_prev_layer = layer
+	layer = 125
 	if process_mode != Node.PROCESS_MODE_ALWAYS:
 		_layout_prev_process_mode = process_mode
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -944,6 +982,7 @@ func _on_layout_edit_pressed() -> void:
 		if btn != null and not btn.visible:
 			_layout_preview_forced_buttons.append(btn)
 			btn.visible = true
+	_set_touch_buttons_mouse_filter(Control.MOUSE_FILTER_IGNORE)
 	var cur_scene := tree.current_scene if tree != null else null
 	if cur_scene != null and cur_scene.has_method("set_hud_edit_preview"):
 		cur_scene.call("set_hud_edit_preview", true)
@@ -999,6 +1038,8 @@ func _on_layout_done_pressed() -> void:
 	_layout_drag_id = ""
 	_layout_drag_pointer = NO_TOUCH
 	_layout_selected_id = ""
+	layer = _layout_prev_layer
+	_set_touch_buttons_mouse_filter(Control.MOUSE_FILTER_STOP)
 	if _layout_editor_root != null:
 		_layout_editor_root.visible = false
 	for btn in _layout_preview_forced_buttons:
@@ -1018,6 +1059,7 @@ func _on_layout_done_pressed() -> void:
 	_sync_payload_buttons()
 	if cur_scene != null and cur_scene.has_method("apply_hud_customization"):
 		cur_scene.call("apply_hud_customization")
+		cur_scene.call_deferred("apply_hud_customization")
 	if _drawer != null:
 		_drawer.queue_redraw()
 	_show_toast(_tx("РОЗКЛАДКУ HUD ЗБЕРЕЖЕНО", "HUD LAYOUT SAVED"))
@@ -1460,11 +1502,22 @@ func _layout() -> void:
 	if _fire_button != null:
 		var f_dim := clampf(base_drop_sz * 1.04 * HudLayoutManagerScript.get_element_scale("fire"), 48.0, 185.0)
 		var fire_size := Vector2.ONE * f_dim
-		var dr_h := _drop_button_right.size.y if _drop_button_right != null else base_drop_sz
-		var fire_default := Vector2(_right_anchor.x - _right_radius - 20.0 * scale - fire_size.x * 0.5,
-				_right_anchor.y - dr_h * 0.5 - fire_size.y * 0.5 - 12.0)
+		var fire_default := Vector2(
+				_right_anchor.x - _right_radius - 24.0 * scale - fire_size.x * 0.5,
+				_right_anchor.y - _right_radius * 0.55 - fire_size.y * 0.35)
 		var fire_center := _clamp_layout_button_center(
 				_saved_layout_center("fire", fire_default, vs), fire_size, vs, notch)
+		if not HudLayoutManagerScript.has_custom_pos("fire"):
+			var min_clear := _right_radius + fire_size.x * 0.5 + 16.0 * scale
+			var delta_r := fire_center - _right_anchor
+			if delta_r.length() < min_clear:
+				var push_dir := Vector2(-0.72, -0.69) if delta_r.length_squared() < 1.0 else delta_r.normalized()
+				if push_dir.x > -0.25 and push_dir.y > -0.25:
+					push_dir = Vector2(-0.72, -0.69)
+				fire_center = _clamp_layout_button_center(_right_anchor + push_dir * min_clear, fire_size, vs, notch)
+				if fire_center.distance_to(_right_anchor) < min_clear:
+					var left_fallback := Vector2(_right_anchor.x - min_clear, _right_anchor.y - fire_size.y * 0.25)
+					fire_center = _clamp_layout_button_center(left_fallback, fire_size, vs, notch)
 		_fire_button.position = fire_center - fire_size * 0.5
 		_fire_button.size = fire_size
 		_fire_button.text = _tx("ВОГОНЬ", "FIRE")
@@ -1604,9 +1657,9 @@ func _bomb_cam_zoom_level() -> int:
 
 
 func _saved_layout_center(element: String, default_center: Vector2, viewport_size: Vector2) -> Vector2:
-	var saved: Variant = _touch_layout_positions.get(element, null)
+	var saved: Variant = HudLayoutManagerScript.get_pos_norm(element)
 	if not (saved is Vector2):
-		saved = HudLayoutManagerScript.get_pos_norm(element)
+		saved = _touch_layout_positions.get(element, null)
 	if saved is Vector2:
 		var normalized := saved as Vector2
 		if is_finite(normalized.x) and is_finite(normalized.y):
@@ -1730,7 +1783,13 @@ func _apply_arm_button_layout_and_style(is_armed: bool) -> void:
 	var max_y := maxf(notch.y + 8.0, right_anchor_y - _right_radius - disarm_size.y - 12.0)
 	var side_y := clampf(notch.y + 180.0 * scale, minf(min_y, max_y), max_y)
 	_arm_button.size = disarm_size
-	_arm_button.position = Vector2(maxf(notch.x + 8.0, right_x), side_y)
+	if HudLayoutManagerScript.has_custom_pos("arm"):
+		var arm_default_c := Vector2(maxf(notch.x + 8.0, right_x), side_y) + disarm_size * 0.5
+		var arm_c := _clamp_layout_button_center(
+				_saved_layout_center("arm", arm_default_c, vs), disarm_size, vs, notch)
+		_arm_button.position = arm_c - disarm_size * 0.5
+	else:
+		_arm_button.position = Vector2(maxf(notch.x + 8.0, right_x), side_y)
 	_arm_button.text = _tx("DISARM", "DISARM")
 	var disarm_style := StyleBoxFlat.new()
 	disarm_style.bg_color = Color(0.08, 0.04, 0.04, 0.55)
@@ -1974,8 +2033,7 @@ func _sync_payload_buttons() -> void:
 	_drop_button.visible = show_btn
 	_drop_button.text = lbl_txt
 	if _drop_button_right != null:
-		_drop_button_right.visible = show_btn
-		_drop_button_right.text = lbl_txt
+		_drop_button_right.visible = false
 
 
 func _has_mounted_weapon() -> bool:
@@ -2425,6 +2483,11 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
+func _is_point_on_layout_toolbar(pos: Vector2) -> bool:
+	return _layout_toolbar != null and _layout_toolbar.visible \
+			and _layout_toolbar.get_global_rect().has_point(pos)
+
+
 func _handle_layout_input(event: InputEvent) -> bool:
 	if event is InputEventKey:
 		var key := event as InputEventKey
@@ -2434,49 +2497,59 @@ func _handle_layout_input(event: InputEvent) -> bool:
 		return false
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
-		_layout_last_touch_ms = Time.get_ticks_msec()
+		var on_toolbar := _is_point_on_layout_toolbar(touch.position)
 		if touch.pressed:
-			if _layout_drag_id.is_empty() and _layout_toolbar != null \
-					and _layout_toolbar.get_global_rect().has_point(touch.position):
+			if _layout_drag_id.is_empty() and on_toolbar:
 				return false
+			_layout_last_touch_ms = Time.get_ticks_msec()
 			if _layout_drag_id.is_empty() and not _begin_layout_drag(touch.index, touch.position):
 				_select_layout_item("")
 			return true
 		if touch.index == _layout_drag_pointer:
+			_layout_last_touch_ms = Time.get_ticks_msec()
 			_end_layout_drag()
 			return true
-		return false
+		if _layout_drag_id.is_empty() and on_toolbar:
+			return false
+		_layout_last_touch_ms = Time.get_ticks_msec()
+		return true
 	if event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
-		_layout_last_touch_ms = Time.get_ticks_msec()
 		if drag.index == _layout_drag_pointer and not _layout_drag_id.is_empty():
+			_layout_last_touch_ms = Time.get_ticks_msec()
 			_move_layout_drag(drag.position)
 			return true
-		return false
+		if _layout_drag_id.is_empty() and _is_point_on_layout_toolbar(drag.position):
+			return false
+		_layout_last_touch_ms = Time.get_ticks_msec()
+		return true
 	if event is InputEventMouseButton:
 		var mouse_button := event as InputEventMouseButton
 		if mouse_button.button_index != MOUSE_BUTTON_LEFT:
+			return false
+		var on_toolbar := _is_point_on_layout_toolbar(mouse_button.position)
+		if _layout_drag_id.is_empty() and on_toolbar:
 			return false
 		if Time.get_ticks_msec() - _layout_last_touch_ms < 250 \
 				or (_layout_drag_pointer != NO_TOUCH and _layout_drag_pointer != MOUSE_TOUCH):
 			return true
 		if mouse_button.pressed:
-			if _layout_drag_id.is_empty() and _layout_toolbar != null \
-					and _layout_toolbar.get_global_rect().has_point(mouse_button.position):
-				return false
 			if _layout_drag_id.is_empty() and not _begin_layout_drag(MOUSE_TOUCH, mouse_button.position):
 				_select_layout_item("")
 			return true
 		if _layout_drag_pointer == MOUSE_TOUCH:
 			_end_layout_drag()
 			return true
-		return false
-	if event is InputEventMouseMotion and _layout_drag_pointer == MOUSE_TOUCH \
-			and not _layout_drag_id.is_empty():
-		if Time.get_ticks_msec() - _layout_last_touch_ms < 250:
-			return true
-		_move_layout_drag((event as InputEventMouseMotion).position)
 		return true
+	if event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _layout_drag_pointer == MOUSE_TOUCH and not _layout_drag_id.is_empty():
+			if Time.get_ticks_msec() - _layout_last_touch_ms < 250:
+				return true
+			_move_layout_drag(mm.position)
+			return true
+		if _layout_drag_id.is_empty() and _is_point_on_layout_toolbar(mm.position):
+			return false
 	return false
 
 
@@ -2541,7 +2614,7 @@ func _layout_hit_test(pos: Vector2) -> String:
 		["drop_cam", _drop_cam_button], ["drop_zoom", _drop_zoom_button],
 	]:
 		var control := entry[1] as Control
-		if control != null and control.visible and control.get_global_rect().has_point(pos):
+		if control != null and control.visible and control.get_global_rect().grow(6.0).has_point(pos):
 			return str(entry[0])
 	if pos.distance_to(_left_center) <= _left_radius * 1.35:
 		return "left"
@@ -2632,7 +2705,7 @@ func _move_layout_drag(pointer_position: Vector2) -> void:
 	var norm_btn := Vector2(center.x / maxf(vs.x, 1.0), center.y / maxf(vs.y, 1.0))
 	_touch_layout_positions[_layout_drag_id] = norm_btn
 	HudLayoutManagerScript.set_pos_norm(_layout_drag_id, norm_btn, false)
-	if _layout_drag_id == "left" and not _touch_layout_positions.has("drop"):
+	if _layout_drag_id == "left" and not HudLayoutManagerScript.has_custom_pos("drop") and _drop_button != null:
 		var drop_size := _drop_button.size.x
 		_drop_button.position = Vector2(_left_anchor.x + _left_radius + 24.0 * _touch_ui_scale,
 				_left_anchor.y) - Vector2.ONE * drop_size * 0.5
@@ -2652,13 +2725,13 @@ func _end_layout_drag() -> void:
 
 
 func _save_touch_layout() -> void:
-	var g := get_node_or_null("/root/Global")
-	if g == null or not (g.get("menu_settings") is Dictionary):
-		return
-	var positions := _touch_layout_positions.duplicate(true)
-	g.menu_settings["touch_layout_positions"] = positions
-	g.menu_settings["touch_layout_scale"] = clampf(_touch_ui_scale, 0.7, 1.4)
-	HudLayoutManagerScript.save_and_notify()
+	HudLayoutManagerScript.ensure_store()
+	for k in _touch_layout_positions.keys():
+		var pos_v: Variant = _touch_layout_positions[k]
+		if pos_v is Vector2 and is_finite((pos_v as Vector2).x) and is_finite((pos_v as Vector2).y):
+			HudLayoutManagerScript.set_pos_norm(str(k), pos_v as Vector2, false)
+	HudLayoutManagerScript.save_active_profile()
+	refresh_touch_settings()
 
 
 func _point_hits_ui(pos: Vector2) -> bool:
