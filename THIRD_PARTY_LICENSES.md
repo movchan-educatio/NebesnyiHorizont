@@ -1,6 +1,6 @@
 # Third-Party Licenses & Assets — Sky Horizon (Nebesnyi Horizont)
 
-All third-party assets shipped in the iOS / Apple App Store build carry commercial-friendly licenses (CC0 1.0 Universal, MIT, or CC-BY 4.0 without Non-Commercial restrictions).
+All third-party assets shipped in the iOS / Apple App Store build carry commercial-friendly licenses (CC0 1.0 Universal, MIT, or CC-BY 4.0 without Non-Commercial restrictions). For the full per-asset Poly Haven CC0 prop, texture and sky inventory added in the visual upgrade pass, see [ASSETS_LICENSE_CREDITS.md](ASSETS_LICENSE_CREDITS.md).
 
 ## Engine & Build Tooling
 

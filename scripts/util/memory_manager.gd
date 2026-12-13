@@ -64,6 +64,8 @@ static func _purge_map_caches(map_id: String) -> void:
 static func _purge_shared_caches(include_diorama: bool = true) -> void:
 	_call_if_cached("res://scripts/util/material_upgrader.gd", "clear_caches")
 	_call_if_cached("res://scripts/util/glb_material_utils.gd", "clear_caches")
+	_call_if_cached("res://scripts/util/cc0_prop_library.gd", "clear_static_caches")
+	_call_if_cached("res://scripts/util/prop_assets.gd", "clear_static_caches")
 	_call_if_cached("res://sceneries/BigLevel.gd", "clear_shared_sky_cache")
 	if include_diorama:
 		_call_if_cached("res://scripts/util/MenuDioramaStage.gd", "clear_caches")

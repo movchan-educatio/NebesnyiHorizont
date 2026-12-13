@@ -48,8 +48,8 @@ void fragment() {
 	foam *= (1.0 - smoothstep(900.0, 1200.0, max(abs(v_world.x), abs(v_world.z))));
 	col = mix(col, foam_color, clamp(foam, 0.0, 1.0) * 0.92);
 
-	float horizon_fade = smoothstep(1550.0, 2750.0, dist);
-	vec3 horizon_col = vec3(0.20, 0.31, 0.42);
+	float horizon_fade = smoothstep(950.0, 2600.0, dist);
+	vec3 horizon_col = vec3(0.60, 0.72, 0.82);
 	col = mix(col, horizon_col, horizon_fade);
 
 	ALBEDO = col;

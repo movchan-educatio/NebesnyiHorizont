@@ -630,10 +630,25 @@ static func _radius(prop_name: String, large: bool) -> float:
 	return _radii[key]
 
 
+const SMALL_CC0_MAP := {
+	"container_stack": "shipping_container_cc0",
+	"fuel_barrels": "barrel_01",
+	"jersey_barriers": "concrete_road_barrier",
+	"sandbag_nest": "compost_bags",
+	"fence_section": "modular_chainlink_fence",
+	"truck_wreck": "covered_car",
+}
+
+
 static func _scene(prop_name: String, large: bool) -> PackedScene:
 	var key := ("L:" if large else "S:") + prop_name
 	if _scenes.has(key):
 		return _scenes[key]
+	if not large and SMALL_CC0_MAP.has(prop_name):
+		var cc0_path := "res://Assets/cc0_props/%s.glb" % String(SMALL_CC0_MAP[prop_name])
+		if ResourceLoader.exists(cc0_path):
+			_scenes[key] = load(cc0_path) as PackedScene
+			return _scenes[key]
 	var path := (LANDMARK_ROOT if large else PROP_ROOT) + prop_name + ".glb"
 	if not ResourceLoader.exists(path):
 		push_warning("[MobilePropPack] missing " + path)
@@ -644,6 +659,19 @@ static func _scene(prop_name: String, large: bool) -> PackedScene:
 
 
 static func _apply_material(node: Node3D, prop_name: String) -> void:
+	if SMALL_CC0_MAP.has(prop_name) and CC0PropLibrary.has_prop(String(SMALL_CC0_MAP[prop_name])):
+		for child in node.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi != null and mi.mesh != null:
+				for s in range(mi.mesh.get_surface_count()):
+					var sm := mi.mesh.surface_get_material(s) as StandardMaterial3D
+					if sm != null:
+						var dup := sm.duplicate() as StandardMaterial3D
+						dup.metallic_specular = minf(dup.metallic_specular, 0.22 if dup.metallic < 0.25 else 0.40)
+						dup.roughness = maxf(dup.roughness, 0.88 if dup.metallic < 0.25 else 0.72)
+						dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+						mi.set_surface_override_material(s, dup)
+		return
 	var mat: StandardMaterial3D = _materials.get(prop_name)
 	if mat == null:
 		var finish := _surface_finish(prop_name)

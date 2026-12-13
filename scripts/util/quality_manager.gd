@@ -150,12 +150,13 @@ static func params() -> Dictionary:
 		var mobile_target := 60.0
 		match level():
 			Level.LOW:
-				p.merge({"scale_3d": 0.67, "min_scale": 0.42, "max_scale": 0.80,
+				p.merge({"scale_3d": 0.67, "min_scale": 0.45, "max_scale": 0.80,
 					"fsr_sharpness": 0.85,
 					"adaptive": true, "target_fps": mobile_target,
 					"grass_count": 1100, "grass_range": 18.0,
 					"veg_range": 520.0, "veg_density": 0.48, "mesh_lod": 1.8,
-					"shadow_distance": 80.0, "shadow_atlas": 1024,
+					"shadow_splits": 2, "shadow_distance": 85.0, "shadow_atlas": 1024,
+					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": false, "fxaa": false}, true)
 			Level.MEDIUM:
@@ -163,19 +164,21 @@ static func params() -> Dictionary:
 					"adaptive": true, "target_fps": mobile_target,
 					"grass_count": 1900, "grass_range": 24.0,
 					"veg_range": 740.0, "veg_density": 0.68, "mesh_lod": 1.35,
-					"shadow_distance": 100.0, "shadow_atlas": 1024,
+					"shadow_splits": 2, "shadow_distance": 115.0, "shadow_atlas": 2048,
+					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
-					"glow": false, "fxaa": false}, true)
+					"glow": true, "fxaa": false}, true)
 			Level.HIGH:
-				p.merge({"scale_3d": 0.78, "min_scale": 0.56, "max_scale": 0.84,
+				p.merge({"scale_3d": 0.80, "min_scale": 0.58, "max_scale": 0.86,
 					"adaptive": true, "target_fps": mobile_target,
 					"grass_count": 2600, "grass_range": 26.0,
 					"veg_range": 900.0, "veg_density": 0.76, "mesh_lod": 1.15,
-					"shadow_distance": 115.0, "shadow_atlas": 1024,
+					"shadow_splits": 2, "shadow_distance": 135.0, "shadow_atlas": 2048,
+					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
-					"glow": false, "fxaa": false}, true)
+					"glow": true, "fxaa": false}, true)
 	# QA switches used by the FPS benchmark to isolate expensive passes.
 	if OS.has_environment("QA_NO_FOG"):
 		p = p.duplicate(true)
@@ -407,20 +410,23 @@ static func apply_environment(env: Environment) -> void:
 		env.ssil_intensity = float(p.get("ssil_intensity", 0.75)) if p["ssil"] else 0.0
 		env.volumetric_fog_enabled = p["volumetric_fog"]
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_white = 6.0
-	env.tonemap_exposure = 1.02
+	env.tonemap_white = 5.8
+	env.tonemap_exposure = 1.00
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.06
-	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.07
 	env.adjustment_brightness = 1.0
 	if mobile:
-		# Subtle mobile bloom only on MEDIUM/HIGH: never LOW.  Opt-in from the
+		# Subtle mobile bloom only on MEDIUM/HIGH: never LOW. Opt-in from the
 		# preset, and the tight threshold keeps the fill-rate cost on the few
 		# hot highlights (sun glints, flares) instead of the whole frame.
 		env.glow_enabled = bool(p["glow"]) and get_active_level() != Level.LOW
-		env.glow_bloom = 0.06
-		env.glow_intensity = 0.38
-		env.glow_hdr_threshold = 1.15
+		if env.glow_enabled:
+			env.glow_normalized = true
+			env.glow_bloom = 0.04
+			env.glow_intensity = 0.22
+			env.glow_hdr_threshold = 1.25
+			env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	else:
 		env.fog_sun_scatter = 0.36
 		env.glow_enabled = bool(p["glow"])
@@ -478,8 +484,8 @@ static func apply_sun(sun: DirectionalLight3D) -> void:
 	sun.shadow_enabled = p["shadows"]
 	# Slight bias/normal-bias kills the acne on the merged terrain without
 	# visible peter-panning at FPV distances.
-	sun.shadow_bias = 0.025
-	sun.shadow_normal_bias = 0.90
+	sun.shadow_bias = 0.028
+	sun.shadow_normal_bias = 1.15
 	var d := float(p["shadow_distance"])
 	sun.directional_shadow_max_distance = d
 	var cur_lvl := level()
@@ -501,12 +507,12 @@ static func apply_sun(sun: DirectionalLight3D) -> void:
 	var is_mobile_sun := is_mobile_renderer()
 	if cur_lvl == Level.HIGH:
 		sun.directional_shadow_blend_splits = not is_mobile_sun
-		sun.shadow_blur = 0.85
+		sun.shadow_blur = 1.15
 		sun.directional_shadow_fade_start = 0.85
 	else:
 		sun.directional_shadow_blend_splits = (cur_lvl == Level.MEDIUM and not is_mobile_sun)
-		sun.directional_shadow_fade_start = 0.8
-		sun.shadow_blur = 1.0
+		sun.directional_shadow_fade_start = 0.82
+		sun.shadow_blur = 1.15
 
 
 ## Applies everything to a running 3D level.

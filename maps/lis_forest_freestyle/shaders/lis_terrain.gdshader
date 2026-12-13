@@ -7,6 +7,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, specular_schlick_ggx;
 uniform sampler2D tex_floor : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_moss : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_cliff : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_floor_nor : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_cliff_nor : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform vec3 floor_tint : source_color = vec3(0.40, 0.50, 0.29);
 uniform vec3 moss_tint : source_color = vec3(0.30, 0.46, 0.23);
 uniform vec3 cliff_tint : source_color = vec3(0.52, 0.50, 0.46);
@@ -49,8 +51,16 @@ void fragment() {
 	float wet = 1.0 - smoothstep(water_level - 0.5, water_level + 2.2, v_world.y);
 	col = mix(col, col * vec3(0.45, 0.46, 0.42), wet * 0.80);
 
+	// Distance-faded surface micro-normals (zero noise at horizon)
+	float nrm_fade = 1.0 - smoothstep(45.0, 220.0, dist);
+	vec3 n_floor = texture(tex_floor_nor, wuv * 1.4).rgb;
+	vec3 n_cliff = texture(tex_cliff_nor, v_world.xz * 0.09 + vec2(v_world.y * 0.06, 0.0)).rgb;
+	vec3 n_blend = mix(n_floor, n_cliff, rock_w);
+	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), n_blend, clamp(nrm_fade * (1.0 - wet * 0.6), 0.0, 1.0));
+	NORMAL_MAP_DEPTH = 0.72;
+
 	ALBEDO = col;
-	ROUGHNESS = mix(0.94, 0.65, wet * 0.75);
+	ROUGHNESS = mix(mix(0.88, 0.96, slope), 0.65, wet * 0.75);
 	METALLIC = 0.0;
-	SPECULAR = 0.25;
+	SPECULAR = 0.14;
 }

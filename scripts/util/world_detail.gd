@@ -249,10 +249,14 @@ static func _rubble(root: Node3D, center: Vector2, radius: float, count: int,
 		var y := _h(x, z)
 		var roll := _rng.randf()
 		if roll < 0.56:
-			var s := Vector3(_rng.randf_range(0.18, 0.9), _rng.randf_range(0.06, 0.34),
+			var has_cc0_rock := CC0PropLibrary.has_prop("rock_07")
+			var s := Vector3(_rng.randf_range(1.6, 3.2), _rng.randf_range(1.2, 2.4),
+					_rng.randf_range(1.6, 3.2)) if has_cc0_rock else \
+					Vector3(_rng.randf_range(0.18, 0.9), _rng.randf_range(0.06, 0.34),
 					_rng.randf_range(0.18, 0.8))
 			var b := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(s)
-			chunk_xf.append(Transform3D(b, Vector3(x, y + s.y * 0.45, z)))
+			var yo := -0.02 if has_cc0_rock else s.y * 0.45
+			chunk_xf.append(Transform3D(b, Vector3(x, y + yo, z)))
 			var g := _rng.randf_range(0.34, 0.68)
 			chunk_col.append(Color(g * 1.03, g, g * 0.95))
 		elif roll < 0.86:
@@ -341,15 +345,23 @@ static func _flush_pending(root: Node3D) -> void:
 			and _p_rebar.is_empty() and _p_weeds.is_empty() and _p_props.is_empty():
 		return
 	if not _p_chunks.is_empty():
-		var cm: StandardMaterial3D = (FT._pbr("concrete", Color(0.70, 0.69, 0.65),
-				0.42) as StandardMaterial3D).duplicate() as StandardMaterial3D
-		cm.vertex_color_use_as_albedo = true
-		var mm := FT._multimesh(root, "BatchRubbleChunks", _rubble_mesh, cm,
-				_p_chunks, false, _p_chunk_cols)
-		if mm != null:
-			mm.visibility_range_end = 190.0
-			mm.visibility_range_end_margin = 25.0
-			mm.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		var cc0_rock := CC0PropLibrary.get_mesh("rock_07")
+		if cc0_rock != null:
+			var rock_xfs: Array[Transform3D] = []
+			for xf in _p_chunks:
+				rock_xfs.append(xf)
+			CC0PropLibrary.spawn_multimesh(root, "BatchRubbleChunks", "rock_07",
+					rock_xfs, 210.0, false)
+		else:
+			var cm: StandardMaterial3D = (FT._pbr("concrete", Color(0.70, 0.69, 0.65),
+					0.42) as StandardMaterial3D).duplicate() as StandardMaterial3D
+			cm.vertex_color_use_as_albedo = true
+			var mm := FT._multimesh(root, "BatchRubbleChunks", _rubble_mesh, cm,
+					_p_chunks, false, _p_chunk_cols)
+			if mm != null:
+				mm.visibility_range_end = 190.0
+				mm.visibility_range_end_margin = 25.0
+				mm.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	if not _p_bricks.is_empty():
 		var bm: StandardMaterial3D = (FT._pbr("brick", Color(0.68, 0.48, 0.38),
 				0.50) as StandardMaterial3D).duplicate() as StandardMaterial3D
@@ -2267,13 +2279,16 @@ static func _dress_promzona_plavni(root: Node3D, _map_name: String, factor: floa
 				var q := p + Vector2(float(k) * 7.0, 0.0)
 				if not _free(q.x, q.y, 4.0):
 					continue
-				var y := _h(q.x, q.y)
-				var cmat := FT._pbr("steel", [Color(0.52, 0.22, 0.16),
-						Color(0.18, 0.32, 0.42), Color(0.24, 0.38, 0.24)][k % 3], 0.32)
 				var cyaw := _rng.randf_range(0.0, TAU)
 				var cy := FT.footprint_min_height(_map, q, 6.0, 2.4, cyaw)
-				_box(root, Vector3(q.x, cy + 1.15, q.y), Vector3(6.0, 2.5, 2.4),
-						cmat, cyaw, true)
+				if CC0PropLibrary.has_prop("shipping_container_cc0"):
+					CC0PropLibrary.instantiate_prop(root, "shipping_container_cc0",
+							Vector3(q.x, cy - 0.04, q.y), cyaw, 1.0, true, 520.0, true)
+				else:
+					var cmat := FT._pbr("steel", [Color(0.52, 0.22, 0.16),
+							Color(0.18, 0.32, 0.42), Color(0.24, 0.38, 0.24)][k % 3], 0.32)
+					_box(root, Vector3(q.x, cy + 1.15, q.y), Vector3(6.0, 2.5, 2.4),
+							cmat, cyaw, true)
 		elif i == 2:
 			_tank_cluster(root, p)
 		else:

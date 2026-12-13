@@ -192,7 +192,12 @@ static func build(root: Node3D, map_name: String, quality: int = -1) -> void:
 	var placed := 0
 	for prop_name in names:
 		var mesh: Mesh = mesh_set[str(prop_name)]
-		var mat := _dress_material(terrain, str(prop_name))
+		var has_native_pbr := false
+		if mesh != null and mesh.get_surface_count() > 0:
+			var smat := mesh.surface_get_material(0) as BaseMaterial3D
+			if smat != null and smat.albedo_texture != null:
+				has_native_pbr = true
+		var mat: Material = null if has_native_pbr else _dress_material(terrain, str(prop_name))
 		var xfs: Array[Transform3D] = []
 		var tries := budget * 12
 		while xfs.size() < budget and tries > 0:
@@ -322,22 +327,27 @@ static func _add_road_markers(terrain, root: Node3D, map_name: String, q: int) -
 					continue
 				var yaw := atan2(dir.x, dir.y)
 				xfs.append(Transform3D(Basis(Vector3.UP, yaw),
-						Vector3(mp.x, gy + 1.15, mp.y)))
+						Vector3(mp.x, gy - 0.04, mp.y)))
 	if xfs.is_empty():
 		return
-	var post_mesh := CylinderMesh.new()
-	post_mesh.top_radius = 0.08
-	post_mesh.bottom_radius = 0.11
-	post_mesh.height = 2.4
-	post_mesh.radial_segments = 6
-	post_mesh.rings = 1
-	var post_mat: Material = terrain._pbr("wood", Color(0.56, 0.46, 0.34), 0.35)
-	var mmi: MultiMeshInstance3D = terrain._multimesh(root,
-			"BattleDressing_RoadMarkers", post_mesh, post_mat, xfs, false)
-	if mmi != null:
-		mmi.visibility_range_end = 420.0 if q == QualityManager.Level.LOW else 680.0
-		mmi.visibility_range_end_margin = 40.0
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	var vis := 420.0 if q == QualityManager.Level.LOW else 680.0
+	if CC0PropLibrary.has_prop("concrete_road_barrier_02"):
+		CC0PropLibrary.spawn_multimesh(root, "BattleDressing_RoadMarkers",
+				"concrete_road_barrier_02", xfs, vis, false)
+	else:
+		var post_mesh := CylinderMesh.new()
+		post_mesh.top_radius = 0.08
+		post_mesh.bottom_radius = 0.11
+		post_mesh.height = 2.4
+		post_mesh.radial_segments = 6
+		post_mesh.rings = 1
+		var post_mat: Material = terrain._pbr("wood", Color(0.56, 0.46, 0.34), 0.35)
+		var mmi: MultiMeshInstance3D = terrain._multimesh(root,
+				"BattleDressing_RoadMarkers", post_mesh, post_mat, xfs, false)
+		if mmi != null:
+			mmi.visibility_range_end = vis
+			mmi.visibility_range_end_margin = 40.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 
 static func _find_site(terrain, military, map_name: String, base: Vector2,

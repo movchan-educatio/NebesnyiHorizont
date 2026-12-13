@@ -255,10 +255,14 @@ func _build_lis_expanded_ring() -> void:
 		["res://Assets/frontline/bunker.glb", Vector2(-520.0, 560.0), 1.2, Vector2(16.0, 14.0)],
 		["res://Assets/frontline/observation_post.glb", Vector2(540.0, 620.0), -0.8, Vector2(14.0, 14.0)],
 	]
-	var pad_mat := StandardMaterial3D.new()
-	pad_mat.albedo_color = Color(0.45, 0.44, 0.41)
-	pad_mat.roughness = 0.94
-	pad_mat.metallic = 0.0
+	var pad_mat: Material = CC0PropLibrary.make_pbr_material(
+			"hangar_concrete_floor", Color(0.58, 0.57, 0.54), 0.22, 0.94, 0.0, 0.14)
+	if pad_mat == null:
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_color = Color(0.45, 0.44, 0.41)
+		fmat.roughness = 0.94
+		fmat.metallic = 0.0
+		pad_mat = fmat
 	for op in outposts:
 		var p2: Vector2 = op[1]
 		var half2: Vector2 = op[3]
@@ -305,6 +309,109 @@ func _build_lis_expanded_ring() -> void:
 				Callable(self, "_lis_outer_height"),
 				Callable(LisWaterMaskScript, "river_center_x"),
 				Callable(LisWaterMaskScript, "river_half_width"))
+	call_deferred("_build_lis_cc0_camp_props")
+
+
+func _build_lis_cc0_camp_props(retry: int = 0) -> void:
+	if _map_instance == null or not is_instance_valid(_map_instance):
+		return
+	if _map_instance.get_node_or_null("LisCC0Props") != null:
+		return
+	var space := get_world_3d().direct_space_state
+	if space == null and retry < 2:
+		call_deferred("_build_lis_cc0_camp_props", retry + 1)
+		return
+	var camp_root := Node3D.new()
+	camp_root.name = "LisCC0Props"
+	_map_instance.add_child(camp_root)
+
+	var gate_pts: Array[Vector3] = []
+	var gates_node := _map_instance.get_node_or_null("FPVGates")
+	if gates_node != null:
+		for ch in gates_node.get_children():
+			if ch is Node3D:
+				gate_pts.append((ch as Node3D).global_position)
+	for wp in COURSE_WAYPOINTS:
+		gate_pts.append(wp as Vector3)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 419507
+	var batches: Dictionary = {}
+	var placed: Array[Vector2] = []
+
+	var try_place := func(prop_id: String, px: float, pz: float, yaw: float, sc: float, min_sep: float) -> void:
+		if not CC0PropLibrary.has_prop(prop_id):
+			return
+		var rx := LisWaterMaskScript.river_center_x(pz)
+		var rhw := LisWaterMaskScript.river_half_width(pz)
+		if absf(px - rx) < rhw + 10.0:
+			return
+		if Vector2(px, pz).distance_to(Vector2(DEFAULT_SPAWN.x, DEFAULT_SPAWN.z)) < 12.0:
+			return
+		for gp in gate_pts:
+			if Vector2(px, pz).distance_to(Vector2(gp.x, gp.z)) < 10.5:
+				return
+		for prev in placed:
+			if Vector2(px, pz).distance_to(prev) < min_sep:
+				return
+		var gy := NAN
+		if absf(px) > 300.0 or absf(pz) > 300.0:
+			gy = _lis_outer_height(px, pz)
+		elif space != null:
+			var rq := PhysicsRayQueryParameters3D.create(Vector3(px, 85.0, pz), Vector3(px, -30.0, pz))
+			rq.collision_mask = 1
+			var hit := space.intersect_ray(rq)
+			if hit.is_empty():
+				return
+			var nrm := hit["normal"] as Vector3
+			if nrm.y < 0.80:
+				return
+			gy = float((hit["position"] as Vector3).y)
+		if is_nan(gy) or gy < LisWaterMaskScript.WATER_LEVEL + 0.8:
+			return
+		if not batches.has(prop_id):
+			var arr: Array[Transform3D] = []
+			batches[prop_id] = arr
+		(batches[prop_id] as Array[Transform3D]).append(
+			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, gy - 0.04, pz)))
+		placed.append(Vector2(px, pz))
+
+	# Camp / clearing clusters around playable clearings & course trails
+	var camp_anchors := [
+		Vector2(-152.0, 185.0), Vector2(-132.0, 92.0), Vector2(-78.0, -28.0),
+		Vector2(165.0, -92.0), Vector2(-38.0, -168.0), Vector2(-162.0, -24.0),
+		Vector2(196.0, 72.0), Vector2(92.0, 194.0),
+		Vector2(-560.0, -520.0), Vector2(560.0, -480.0), Vector2(-620.0, 140.0), Vector2(580.0, 220.0),
+	]
+	var camp_items := [
+		["wooden_crate_02", 1.15], ["wooden_military_crate", 1.20], ["barrel_01", 1.10],
+		["concrete_road_barrier", 1.25], ["portable_generator", 1.15], ["metal_jerrycan_green", 1.5],
+	]
+	for ai in range(camp_anchors.size()):
+		var c: Vector2 = camp_anchors[ai]
+		for k in range(5):
+			var spec: Array = camp_items[(ai + k) % camp_items.size()]
+			var px := c.x + rng.randf_range(-16.0, 16.0)
+			var pz := c.y + rng.randf_range(-16.0, 16.0)
+			try_place.call(String(spec[0]), px, pz, rng.randf_range(0.0, TAU), float(spec[1]), 3.5)
+
+	# Natural boulders, moss rocks & tree stumps throughout clearings
+	for i in range(90):
+		var rx := rng.randf_range(-620.0, 620.0)
+		var rz := rng.randf_range(-620.0, 620.0)
+		var roll := rng.randf()
+		if roll < 0.34:
+			try_place.call("boulder_01", rx, rz, rng.randf_range(0.0, TAU), rng.randf_range(0.95, 1.55), 5.0)
+		elif roll < 0.68:
+			try_place.call("rock_07", rx, rz, rng.randf_range(0.0, TAU), rng.randf_range(2.2, 3.6), 4.0)
+		else:
+			try_place.call("tree_stump_01", rx, rz, rng.randf_range(0.0, TAU), rng.randf_range(0.90, 1.25), 5.0)
+
+	for prop_id in batches.keys():
+		var pid := String(prop_id)
+		var vis := 360.0 if pid in ["boulder_01", "tree_stump_01", "concrete_road_barrier"] else 280.0
+		CC0PropLibrary.spawn_multimesh(camp_root, "LisCC0_" + pid, pid, batches[pid], vis, false)
+	print("[LIS] CC0 camp & nature props placed: %d instances (%d types)" % [placed.size(), batches.size()])
 
 
 func _neutralize_map_extras() -> void:
@@ -334,8 +441,10 @@ func _tune_map_environment() -> void:
 		env.glow_enabled = false
 		if _weather != 3:
 			env.fog_enabled = true
-			env.fog_density = 0.00055
-			env.fog_aerial_perspective = 0.32
+			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+			env.fog_density = 0.00040
+			env.fog_aerial_perspective = 0.46
+			env.fog_sky_affect = 0.32
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
 		sun.light_volumetric_fog_energy = 0.0

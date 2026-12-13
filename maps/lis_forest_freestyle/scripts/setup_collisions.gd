@@ -193,6 +193,12 @@ func _apply_terrain_and_river_shaders() -> void:
 	t_mat.set_shader_parameter("tex_floor", _stex("res://maps/lis_forest_freestyle/meshes/terrain_forest_ground_04_diff.jpg"))
 	t_mat.set_shader_parameter("tex_moss", _stex("res://maps/lis_forest_freestyle/meshes/terrain_forest_ground_05_diff.jpg"))
 	t_mat.set_shader_parameter("tex_cliff", _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_diff.jpg"))
+	var floor_nor := _stex("res://Assets/cc0_textures/brown_mud_leaves_01/brown_mud_leaves_01_nor_gl.jpg")
+	if floor_nor != null:
+		t_mat.set_shader_parameter("tex_floor_nor", floor_nor)
+	var cliff_nor := _stex("res://Assets/cc0_textures/hangar_concrete_floor/hangar_concrete_floor_nor_gl.jpg")
+	if cliff_nor != null:
+		t_mat.set_shader_parameter("tex_cliff_nor", cliff_nor)
 	for tname in ["terrain_playable", "terrain_horizon", "terrain_playable_001"]:
 		var node := terrain.find_child(tname, true, false) as MeshInstance3D
 		if node != null:
@@ -253,10 +259,38 @@ func _fix_foliage_materials(node: Node) -> void:
 			var m: Material = mesh.surface_get_material(i)
 			if m is BaseMaterial3D:
 				var nm: String = m.resource_name.to_lower()
-				if nm.contains("needle") or nm.contains("fern") or nm.contains("shrub") \
+				if nm.contains("needle") or nm.contains("fir") or nm.contains("pine"):
+					var card_alb := _stex("res://Assets/cc0_textures/fir_tree_01/lis_fir_branch_card.png")
+					if card_alb != null:
+						m.albedo_texture = card_alb
+					var card_nor := _stex("res://Assets/cc0_textures/fir_tree_01/lis_fir_branch_nor.jpg")
+					if card_nor != null:
+						m.normal_enabled = true
+						m.normal_texture = card_nor
+						m.normal_scale = 0.65
+					var card_arm := _stex("res://Assets/cc0_textures/fir_tree_01/lis_fir_branch_arm.jpg")
+					if card_arm != null:
+						m.ao_enabled = true
+						m.ao_texture = card_arm
+						m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+						m.ao_light_affect = 0.45
+						m.roughness_texture = card_arm
+						m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+					m.alpha_scissor_threshold = 0.42
+					m.cull_mode = BaseMaterial3D.CULL_DISABLED
+					m.backlight_enabled = true
+					m.backlight = Color(0.28, 0.38, 0.18)
+					m.metallic = 0.0
+					m.metallic_specular = 0.12
+					m.roughness = 0.92
+					m.albedo_color = Color(0.82, 0.90, 0.74, 1.0)
+				elif nm.contains("fern") or nm.contains("shrub") \
 						or nm.contains("grass") or nm.contains("leaf") or nm.contains("foliage"):
 					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-					m.alpha_scissor_threshold = 0.5
+					m.alpha_scissor_threshold = 0.48
+					m.cull_mode = BaseMaterial3D.CULL_DISABLED
+					m.metallic_specular = 0.14
 	for c in node.get_children():
 		_fix_foliage_materials(c)
 
@@ -290,8 +324,9 @@ func _tune_materials(node: Node) -> void:
 				sm.albedo_color = Color(0.60, 0.66, 0.44, 1.0)
 			elif nm == "rock_09":
 				sm.albedo_color = Color(0.70, 0.68, 0.60, 1.0)
-			elif nm.contains("needle"):
-				sm.albedo_color = Color(0.56, 0.70, 0.50, 1.0)
+			elif nm.contains("needle") or nm.contains("fir") or nm.contains("pine"):
+				sm.albedo_color = Color(0.82, 0.90, 0.74, 1.0)
+				sm.metallic_specular = 0.12
 			else:
 				continue
 			seen[mat.get_instance_id()] = true

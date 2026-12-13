@@ -7,31 +7,54 @@ extends RefCounted
 
 const LIB := "res://Assets/frontline/props/props_library.glb"
 
+const CC0_ALIAS := {
+	"prop_crate": "wooden_crate_02",
+	"prop_barrel": "barrel_01",
+	"prop_oil_drum": "barrel_02",
+	"prop_sandbags": "compost_bags",
+	"prop_barrier": "concrete_road_barrier",
+	"prop_pipe": "modular_industrial_pipes_01",
+	"prop_tires": "old_tyre",
+	"prop_ammo": "wooden_military_crate",
+	"prop_car_wreck": "covered_car",
+	"prop_fence": "modular_chainlink_fence",
+	"prop_generator": "portable_generator",
+}
+
 static var _meshes: Dictionary = {}
 static var _ready := false
+
+
+static func clear_static_caches() -> void:
+	_meshes.clear()
+	_ready = false
 
 
 static func meshes() -> Dictionary:
 	if _ready:
 		return _meshes
 	_ready = true
-	if not ResourceLoader.exists(LIB):
-		return _meshes
-	var packed := load(LIB) as PackedScene
-	if packed == null:
-		return _meshes
-	var scene := packed.instantiate()
-	for node in scene.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		if mi == null or mi.mesh == null:
-			continue
-		var key := String(mi.name)
-		if not key.begins_with("prop_"):
-			continue
-		# glTF may append a numeric suffix on duplicates.
-		key = key.split(".")[0]
-		_meshes[key] = mi.mesh
-	scene.free()
+	if ResourceLoader.exists(LIB):
+		var packed := load(LIB) as PackedScene
+		if packed != null:
+			var scene := packed.instantiate()
+			for node in scene.find_children("*", "MeshInstance3D", true, false):
+				var mi := node as MeshInstance3D
+				if mi == null or mi.mesh == null:
+					continue
+				var key := String(mi.name)
+				if not key.begins_with("prop_"):
+					continue
+				# glTF may append a numeric suffix on duplicates.
+				key = key.split(".")[0]
+				_meshes[key] = mi.mesh
+			scene.free()
+	for prop_key in CC0_ALIAS.keys():
+		var cc0_id: String = String(CC0_ALIAS[prop_key])
+		if CC0PropLibrary.has_prop(cc0_id):
+			var cc0_mesh := CC0PropLibrary.get_mesh(cc0_id)
+			if cc0_mesh != null:
+				_meshes[prop_key] = cc0_mesh
 	return _meshes
 
 

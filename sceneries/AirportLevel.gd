@@ -14,6 +14,7 @@ const FRONTLINE_DIR := "res://Assets/frontline/"
 const VegAssetsScript := preload("res://scripts/util/vegetation_assets.gd")
 const GRASS_SHADER := preload("res://Assets/grass_wind.gdshader")
 const FreecourseScript := preload("res://scripts/util/freestyle_course.gd")
+const AirportRingsScript := preload("res://maps/airport_new/scripts/airport_freestyle_rings.gd")
 
 const DEFAULT_SPAWN_POS := Vector3(0.0, 2.8, -175.0)
 const DEFAULT_SPAWN_YAW := PI
@@ -167,36 +168,44 @@ func _apply_airport_grade() -> void:
 		var env := we.environment
 		env.background_mode = Environment.BG_SKY
 		var sky := Sky.new()
-		var sm := ProceduralSkyMaterial.new()
-		sm.sky_top_color = Color(0.24, 0.44, 0.68)
-		sm.sky_horizon_color = Color(0.92, 0.78, 0.59)
-		sm.sky_curve = 0.14
-		sm.sky_energy_multiplier = 1.02
-		sm.ground_bottom_color = Color(0.32, 0.29, 0.22)
-		sm.ground_horizon_color = Color(0.86, 0.74, 0.56)
-		sm.ground_curve = 0.10
-		sm.sun_angle_max = 6.0
-		sm.sun_curve = 0.05
-		sky.sky_material = sm
+		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
+		var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) else null
+		if sky_tex != null:
+			var pm := PanoramaSkyMaterial.new()
+			pm.panorama = sky_tex
+			pm.filter = true
+			sky.sky_material = pm
+		else:
+			var sm := ProceduralSkyMaterial.new()
+			sm.sky_top_color = Color(0.24, 0.44, 0.68)
+			sm.sky_horizon_color = Color(0.88, 0.76, 0.60)
+			sm.sky_curve = 0.14
+			sm.sky_energy_multiplier = 0.96
+			sm.ground_bottom_color = Color(0.30, 0.27, 0.21)
+			sm.ground_horizon_color = Color(0.82, 0.72, 0.56)
+			sm.ground_curve = 0.10
+			sm.sun_angle_max = 6.0
+			sm.sun_curve = 0.05
+			sky.sky_material = sm
 		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		env.sky = sky
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_energy = 0.52
-		env.ambient_light_sky_contribution = 0.72
+		env.ambient_light_energy = 0.50
+		env.ambient_light_sky_contribution = 0.70
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-		env.background_energy_multiplier = 0.92
+		env.background_energy_multiplier = 0.84
 
-		# Mobile-safe exponential atmospheric fog + gentle ground mist.
+		# Mobile-safe exponential atmospheric fog blending apron/steppe into horizon sky.
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_light_color = Color(0.85, 0.77, 0.65, 1.0)
-		env.fog_light_energy = 0.85
-		env.fog_sun_scatter = 0.44
-		env.fog_density = 0.00056
-		env.fog_aerial_perspective = 0.45
-		env.fog_sky_affect = 0.34
+		env.fog_light_color = Color(0.82, 0.76, 0.66, 1.0)
+		env.fog_light_energy = 0.82
+		env.fog_sun_scatter = 0.42
+		env.fog_density = 0.00034
+		env.fog_aerial_perspective = 0.50
+		env.fog_sky_affect = 0.36
 		env.fog_height = 5.0
-		env.fog_height_density = 0.0055
+		env.fog_height_density = 0.0014
 
 		env.volumetric_fog_enabled = false
 		env.volumetric_fog_density = 0.0
@@ -208,23 +217,23 @@ func _apply_airport_grade() -> void:
 			env.glow_enabled = false
 		else:
 			env.glow_enabled = QualityManagerScript.get_active_level() > QualityManagerScript.Level.LOW
-			env.glow_intensity = 0.28
-			env.glow_strength = 0.65
+			env.glow_intensity = 0.24
+			env.glow_strength = 0.60
 			env.glow_bloom = 0.04
 
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_white = 5.5
-		env.tonemap_exposure = 1.04
+		env.tonemap_white = 5.8
+		env.tonemap_exposure = 1.00
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
 		env.adjustment_contrast = 1.05
-		env.adjustment_saturation = 1.06
+		env.adjustment_saturation = 1.05
 
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
-		sun.rotation_degrees = Vector3(-21.0, -56.0, 0.0)
-		sun.light_color = Color(1.0, 0.80, 0.58, 1.0)
-		sun.light_energy = 2.65
+		sun.rotation_degrees = Vector3(-28.0, -56.0, 0.0)
+		sun.light_color = Color(1.0, 0.84, 0.64, 1.0)
+		sun.light_energy = 2.40
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
 		if we != null and we.environment != null:
@@ -506,6 +515,25 @@ func _is_in_hangar_corridor(x: float, z_godot: float, pad: float = 16.0) -> bool
 	return false
 
 
+func _is_in_freestyle_clear_zone(x: float, z_godot: float, extra_pad: float = 0.0) -> bool:
+	var zones := [
+		[-28.0, -40.0, 0.0, -8.0],     # North Apron Crate & Container Chicane
+		[-8.0, 268.0, 66.0, 306.0],    # South Cargo Container Tunnel & Crate Alley
+		[36.0, -222.0, 74.0, -188.0],  # NE Apron Cargo Finish Chicane
+	]
+	for zbox in zones:
+		if x >= float(zbox[0]) - extra_pad and x <= float(zbox[2]) + extra_pad \
+				and z_godot >= float(zbox[1]) - extra_pad and z_godot <= float(zbox[3]) + extra_pad:
+			return true
+	var p2 := Vector2(x, z_godot)
+	var gate_r := 11.5 + extra_pad
+	var gate_r_sq := gate_r * gate_r
+	for gpt in AirportRingsScript.gate_xz_points():
+		if p2.distance_squared_to(gpt) < gate_r_sq:
+			return true
+	return false
+
+
 func _is_ground_spot_clear(x: float, z: float) -> bool:
 	if absf(x) > MAP_GROUND_SAFE or absf(z) > MAP_GROUND_SAFE:
 		return false
@@ -567,17 +595,17 @@ func _flat_mat(mat_name: String, col: Color, rough: float = 0.92, metal: float =
 
 
 func _build_airport_materials() -> void:
-	# Strictly matte concrete/asphalt/steppe: metallic=0, specular=0.10..0.11, roughness>=0.93
-	_mats["Concrete"] = _pbr_mat("PBR_Concrete", "concrete", Color(0.84, 0.82, 0.78), 0.38, 0.94, 0.11, 0.0, 0.68)
-	_mats["ConcreteDark"] = _pbr_mat("PBR_ConcreteDark", "concrete", Color(0.66, 0.64, 0.61), 0.36, 0.95, 0.10, 0.0, 0.72)
-	_mats["ConcreteSlab"] = _pbr_mat("PBR_ConcreteSlab", "concrete", Color(0.82, 0.81, 0.77), 0.11, 0.95, 0.11, 0.0, 0.76)
-	_mats["ConcreteLight"] = _pbr_mat("PBR_ConcreteLight", "concrete", Color(0.88, 0.86, 0.82), 0.38, 0.93, 0.11, 0.0, 0.65)
-	_mats["ApronSlab"] = _pbr_mat("PBR_ApronSlab", "concrete", Color(0.84, 0.83, 0.79), 0.075, 0.95, 0.10, 0.0, 0.78)
-	_mats["Asphalt"] = _pbr_mat("PBR_Asphalt", "asphalt", Color(0.56, 0.57, 0.59), 0.042, 0.93, 0.11, 0.0, 0.72)
-	_mats["Steppe"] = _pbr_mat("PBR_Steppe", "steppe", Color(0.70, 0.69, 0.54), 0.032, 0.98, 0.06, 0.0, 0.62)
-	_mats["RustSteel"] = _pbr_mat("PBR_RustSteel", "rustmetal", Color(0.76, 0.68, 0.62), 0.42, 0.78, 0.32, 0.45, 0.45)
-	_mats["CorrugatedRust"] = _pbr_mat("PBR_CorrugatedRust", "rustmetal", Color(0.82, 0.75, 0.68), 0.28, 0.82, 0.26, 0.35, 0.48)
-	_mats["DarkSteel"] = _pbr_mat("PBR_DarkSteel", "rustmetal", Color(0.42, 0.41, 0.41), 0.45, 0.74, 0.35, 0.50, 0.42)
+	# Strictly matte concrete/asphalt/steppe with balanced albedo to avoid blown highlights
+	_mats["Concrete"] = _pbr_mat("PBR_Concrete", "concrete", Color(0.72, 0.70, 0.66), 0.38, 0.95, 0.10, 0.0, 0.68)
+	_mats["ConcreteDark"] = _pbr_mat("PBR_ConcreteDark", "concrete", Color(0.56, 0.55, 0.52), 0.36, 0.96, 0.09, 0.0, 0.72)
+	_mats["ConcreteSlab"] = _pbr_mat("PBR_ConcreteSlab", "concrete", Color(0.70, 0.69, 0.65), 0.11, 0.95, 0.10, 0.0, 0.76)
+	_mats["ConcreteLight"] = _pbr_mat("PBR_ConcreteLight", "concrete", Color(0.76, 0.74, 0.70), 0.38, 0.94, 0.10, 0.0, 0.65)
+	_mats["ApronSlab"] = _pbr_mat("PBR_ApronSlab", "concrete", Color(0.68, 0.67, 0.64), 0.075, 0.96, 0.08, 0.0, 0.78)
+	_mats["Asphalt"] = _pbr_mat("PBR_Asphalt", "asphalt", Color(0.46, 0.47, 0.49), 0.042, 0.94, 0.10, 0.0, 0.72)
+	_mats["Steppe"] = _pbr_mat("PBR_Steppe", "steppe", Color(0.56, 0.56, 0.44), 0.032, 0.98, 0.06, 0.0, 0.62)
+	_mats["RustSteel"] = _pbr_mat("PBR_RustSteel", "rustmetal", Color(0.70, 0.63, 0.57), 0.42, 0.84, 0.24, 0.42, 0.50)
+	_mats["CorrugatedRust"] = _pbr_mat("PBR_CorrugatedRust", "rustmetal", Color(0.76, 0.69, 0.63), 0.28, 0.86, 0.22, 0.34, 0.52)
+	_mats["DarkSteel"] = _pbr_mat("PBR_DarkSteel", "rustmetal", Color(0.40, 0.39, 0.39), 0.45, 0.82, 0.26, 0.45, 0.45)
 	_mats["MarkingWhite"] = _flat_mat("MarkingWhite", Color(0.92, 0.91, 0.87), 0.92, 0.0)
 	_mats["MarkingYellow"] = _flat_mat("MarkingYellow", Color(0.92, 0.72, 0.14), 0.92, 0.0)
 	var glass := StandardMaterial3D.new()
@@ -679,8 +707,9 @@ func _build_airport_world_structures() -> void:
 	]
 	for ci in range(canopy_pos.size()):
 		var cp: Vector3 = canopy_pos[ci]
+		var cyaw := 0.0 if (ci == 1 or ci == 2) else _airport_rng.randf_range(-0.3, 0.3)
 		_load_airport_model("Canopy.glb", Vector3(cp.x, _surface_h(cp.x, cp.z), cp.z),
-				_airport_rng.randf_range(-0.3, 0.3), true, "Canopy_%d" % ci, 1.0, true)
+				cyaw, true, "Canopy_%d" % ci, 1.0, true)
 
 	var mast_pos := [
 		Vector3(-255.0, 0.0, -355.0), Vector3(165.0, 0.0, -350.0),
@@ -1000,27 +1029,31 @@ func _spawn_mm_batch(batch_name: String, mesh: Mesh, xforms: Array[Transform3D],
 
 
 func _build_airport_props_multimesh() -> void:
-	# 1. Neat scanned vehicles (PHCar) along south terminal parking & access road (NO primitive WreckCar or stretched buses!)
-	var car_info := _extract_first_mesh_from_glb(MAP_MODELS + "PHCar.glb")
-	if not car_info.is_empty():
+	# 1. CC0 covered vehicles along south terminal parking & access road
+	if CC0PropLibrary.has_prop("covered_car"):
 		var car_xfs: Array[Transform3D] = []
-		var car_y_off: float = -float((car_info["aabb"] as AABB).position.y)
 		for gx in range(-150, 151, 14):
 			for gz in [206.0, 224.0, 254.0]:
 				if _airport_rng.randf() < 0.35:
 					continue
 				var sx: float = float(gx) + _airport_rng.randf_range(-1.2, 1.2)
 				var sz: float = float(gz) + _airport_rng.randf_range(-1.2, 1.2)
+				if _is_in_freestyle_clear_zone(sx, sz, 2.0):
+					continue
 				var yaw := _airport_rng.randf_range(-0.18, 0.18)
-				car_xfs.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(sx, _surface_h(sx, sz) + car_y_off - 0.04, sz)))
+				car_xfs.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(sx, _surface_h(sx, sz) - 0.04, sz)))
 		for i in range(12):
 			var rx := _airport_rng.randf_range(-240.0, 240.0)
 			var rz := _airport_rng.randf_range(176.0, 198.0)
+			if _is_in_freestyle_clear_zone(rx, rz, 2.0):
+				continue
 			car_xfs.append(Transform3D(Basis(Vector3.UP, _airport_rng.randf_range(0.0, TAU)),
-					Vector3(rx, _surface_h(rx, rz) + car_y_off - 0.04, rz)))
-		_spawn_mm_batch("AirportCars_MM", car_info["mesh"] as Mesh, car_xfs, null, 580.0, false)
+					Vector3(rx, _surface_h(rx, rz) - 0.04, rz)))
+		CC0PropLibrary.spawn_multimesh(self, "AirportCars_MM", "covered_car", car_xfs, 580.0, false)
 
-	# 2. Low-poly Truck & APC wrecks (replaces primitive trailers/cars)
+	# 2. Truck & APC wrecks with weathered PBR rusty painted metal (replaces black vertex silhouette)
+	var wreck_mat := CC0PropLibrary.make_pbr_material(
+			"rusty_painted_metal", Color(0.56, 0.53, 0.49), 0.35, 0.86, 0.25, 0.22)
 	for wreck_spec in [
 		[LOWPOLY_PROPS + "truck_wreck.glb", "AirportTruckWrecks_MM", [
 			[605.0, -150.0, 0.9], [32.0, -78.0, 0.25], [268.0, -285.0, -0.4],
@@ -1042,42 +1075,42 @@ func _build_airport_props_multimesh() -> void:
 					continue
 				xfs.append(Transform3D(Basis(Vector3.UP, float(pt[2])).scaled(Vector3.ONE * 1.15),
 						Vector3(wx, _surface_h(wx, wz) + yoff - 0.05, wz)))
-			_spawn_mm_batch(String(wreck_spec[1]), info["mesh"] as Mesh, xfs, null, 640.0, false)
+			_spawn_mm_batch(String(wreck_spec[1]), info["mesh"] as Mesh, xfs, wreck_mat, 640.0, false)
 
-	# 3. Neat low-poly Container Stacks (replaces BoxMesh containers)
-	var cont_info := _extract_first_mesh_from_glb(LOWPOLY_PROPS + "container_stack.glb")
-	if not cont_info.is_empty():
+	# 3. CC0 Cargo Shipping Containers
+	if CC0PropLibrary.has_prop("shipping_container_cc0"):
 		var cxfs: Array[Transform3D] = []
-		var cyoff: float = -float((cont_info["aabb"] as AABB).position.y)
 		for gx in range(-90, 131, 18):
 			for gz in [275.0, 305.0, 335.0]:
 				if _airport_rng.randf() < 0.25:
 					continue
 				var cx: float = float(gx) + _airport_rng.randf_range(-2.0, 2.0)
 				var cz: float = float(gz) + _airport_rng.randf_range(-2.0, 2.0)
+				if _is_in_freestyle_clear_zone(cx, cz, 4.0):
+					continue
 				var sc := _airport_rng.randf_range(0.95, 1.15)
 				cxfs.append(Transform3D(Basis(Vector3.UP, _airport_rng.randf_range(-0.18, 0.18)).scaled(Vector3.ONE * sc),
-						Vector3(cx, _surface_h(cx, cz) + cyoff * sc - 0.05, cz)))
+						Vector3(cx, _surface_h(cx, cz) - 0.04, cz)))
 		for extra in [[295.0, -305.0, 0.3], [315.0, -290.0, 1.2], [442.0, -145.0, -0.4], [462.0, -165.0, 0.8]]:
 			var ex: float = float(extra[0])
 			var ez: float = float(extra[1])
-			if _is_in_hangar_corridor(ex, ez, 14.0):
+			if _is_in_hangar_corridor(ex, ez, 14.0) or _is_in_freestyle_clear_zone(ex, ez, 4.0):
 				continue
 			cxfs.append(Transform3D(Basis(Vector3.UP, float(extra[2])),
-					Vector3(ex, _surface_h(ex, ez) + cyoff - 0.05, ez)))
-		_spawn_mm_batch("AirportContainers_MM", cont_info["mesh"] as Mesh, cxfs, null, 680.0, true)
+					Vector3(ex, _surface_h(ex, ez) - 0.04, ez)))
+		CC0PropLibrary.spawn_multimesh(self, "AirportContainers_MM",
+				"shipping_container_cc0", cxfs, 680.0, true)
 
-	# 4. Concrete Jersey Barriers, Sandbag Nests, Ammo Crates, Checkpoint Booths, Power Poles, Barrels
-	var prop_batches := [
-		[LOWPOLY_PROPS + "jersey_barriers.glb", "AirportJerseyBarriers_MM", 480.0, false],
-		[LOWPOLY_PROPS + "sandbag_nest.glb", "AirportSandbags_MM", 420.0, false],
-		[LOWPOLY_PROPS + "ammo_crates.glb", "AirportCrates_MM", 360.0, false],
-		[LOWPOLY_PROPS + "checkpoint_booth.glb", "AirportBooths_MM", 560.0, false],
-		[LOWPOLY_PROPS + "power_pole.glb", "AirportPoles_MM", 640.0, false],
-		[LOWPOLY_PROPS + "billboard_ruined.glb", "AirportBillboards_MM", 620.0, false],
-		[MAP_MODELS + "PHBarrel.glb", "AirportBarrels_MM", 360.0, false],
-		[MAP_MODELS + "PHChainlink.glb", "AirportChainlink_MM", 460.0, false],
-		[FRONTLINE_DIR + "rocks.glb", "AirportRubbleRocks_MM", 440.0, false],
+	# 4. CC0 Concrete Barriers, Sandbags, Crates, Utility Boxes, Street Lamps, Barrels, Chainlink, Boulders
+	var cc0_batches := [
+		["concrete_road_barrier", "AirportJerseyBarriers_MM", 480.0, false, 1.35],
+		["compost_bags", "AirportSandbags_MM", 420.0, false, 1.65],
+		["wooden_military_crate", "AirportCrates_MM", 360.0, false, 1.25],
+		["utility_box_01", "AirportBooths_MM", 560.0, false, 1.35],
+		["street_lamp_02", "AirportPoles_MM", 640.0, false, 2.0],
+		["barrel_01", "AirportBarrels_MM", 360.0, false, 1.1],
+		["modular_chainlink_fence", "AirportChainlink_MM", 460.0, false, 1.0],
+		["boulder_01", "AirportRubbleRocks_MM", 440.0, false, 1.15],
 	]
 	var coords_by_batch := {
 		"AirportJerseyBarriers_MM": [],
@@ -1111,7 +1144,7 @@ func _build_airport_props_multimesh() -> void:
 			var crz: float = z_cr.y + _airport_rng.randf_range(-8.0, 8.0)
 			if not _is_in_hangar_corridor(crx, crz, 12.0):
 				(coords_by_batch["AirportCrates_MM"] as Array).append([crx, crz, _airport_rng.randf_range(0.0, TAU), 1.1])
-	for bp in [[-10.0, 168.0, 0.0], [10.0, 168.0, PI], [0.0, 998.0, 0.0], [998.0, 0.0, PI * 0.5], [-998.0, 0.0, -PI * 0.5]]:
+	for bp in [[-10.0, 162.0, 0.0], [10.0, 162.0, PI], [0.0, 998.0, 0.0], [998.0, 0.0, PI * 0.5], [-998.0, 0.0, -PI * 0.5]]:
 		(coords_by_batch["AirportBooths_MM"] as Array).append([bp[0], bp[1], bp[2], 1.1])
 	var pxp := -480.0
 	while pxp <= 480.0:
@@ -1131,46 +1164,141 @@ func _build_airport_props_multimesh() -> void:
 		for _i in range(6):
 			var rrx: float = rzone.x + _airport_rng.randf_range(-24.0, 24.0)
 			var rrz: float = rzone.y + _airport_rng.randf_range(-20.0, 20.0)
-			var rsc := _airport_rng.randf_range(0.45, 0.95)
+			var rsc := _airport_rng.randf_range(0.75, 1.35)
 			(coords_by_batch["AirportRubbleRocks_MM"] as Array).append([rrx, rrz, _airport_rng.randf_range(0.0, TAU), rsc])
 
-	for spec in prop_batches:
+	for spec in cc0_batches:
+		var slug := String(spec[0])
 		var bname := String(spec[1])
-		var info := _extract_first_mesh_from_glb(String(spec[0]))
-		if info.is_empty():
+		if not CC0PropLibrary.has_prop(slug):
 			continue
-		var yoff: float = -float((info["aabb"] as AABB).position.y)
+		var mult := float(spec[4])
 		var xfs: Array[Transform3D] = []
 		for item in coords_by_batch[bname]:
 			var ix: float = float(item[0])
 			var iz: float = float(item[1])
+			if _is_in_freestyle_clear_zone(ix, iz, 1.5):
+				continue
 			var iyaw: float = float(item[2])
-			var isc: float = float(item[3])
+			var isc: float = float(item[3]) * mult
 			xfs.append(Transform3D(Basis(Vector3.UP, iyaw).scaled(Vector3.ONE * isc),
-					Vector3(ix, _surface_h(ix, iz) + yoff * isc - 0.04, iz)))
-		_spawn_mm_batch(bname, info["mesh"] as Mesh, xfs, null, float(spec[2]), bool(spec[3]))
+					Vector3(ix, _surface_h(ix, iz) - 0.04, iz)))
+		CC0PropLibrary.spawn_multimesh(self, bname, slug, xfs, float(spec[2]), bool(spec[3]))
 
-	# 5. Neat perimeter fence (concrete wall segments around +-1020 m perimeter, open at runway 08/26 ends)
-	var fence_info := _extract_first_mesh_from_glb(LOWPOLY_PROPS + "fence_section.glb")
-	if not fence_info.is_empty():
-		var fxfs: Array[Transform3D] = []
-		var fyoff: float = -float((fence_info["aabb"] as AABB).position.y)
+	var bb_info := _extract_first_mesh_from_glb(LOWPOLY_PROPS + "billboard_ruined.glb")
+	if not bb_info.is_empty():
+		var bby: float = -float((bb_info["aabb"] as AABB).position.y)
+		var bbxfs: Array[Transform3D] = []
+		for item in coords_by_batch["AirportBillboards_MM"]:
+			var ix: float = float(item[0]); var iz: float = float(item[1])
+			var iyaw: float = float(item[2]); var isc: float = float(item[3])
+			bbxfs.append(Transform3D(Basis(Vector3.UP, iyaw).scaled(Vector3.ONE * isc),
+					Vector3(ix, _surface_h(ix, iz) + bby * isc - 0.04, iz)))
+		_spawn_mm_batch("AirportBillboards_MM", bb_info["mesh"] as Mesh, bbxfs, wreck_mat, 620.0, false)
+
+	# 5. Chunked CC0 chainlink perimeter fence (3.0 m step, open at runway 08/26 ends)
+	if CC0PropLibrary.has_prop("modular_chainlink_fence"):
+		var fence_chunks: Dictionary = {}
+		var add_fence := func(fx: float, fz: float, fyaw: float) -> void:
+			var ckey := "%d_%d" % [floori(fx / 512.0), floori(fz / 512.0)]
+			if not fence_chunks.has(ckey):
+				var arr: Array[Transform3D] = []
+				fence_chunks[ckey] = arr
+			(fence_chunks[ckey] as Array[Transform3D]).append(
+				Transform3D(Basis(Vector3.UP, fyaw), Vector3(fx, _surface_h(fx, fz) - 0.04, fz)))
 		var fx_pos := -1010.0
 		while fx_pos <= 1010.0:
-			fxfs.append(Transform3D(Basis(Vector3.UP, 0.0).scaled(Vector3(1.5, 1.15, 1.15)),
-					Vector3(fx_pos, _surface_h(fx_pos, -1020.0) + fyoff - 0.04, -1020.0)))
-			fxfs.append(Transform3D(Basis(Vector3.UP, 0.0).scaled(Vector3(1.5, 1.15, 1.15)),
-					Vector3(fx_pos, _surface_h(fx_pos, 1020.0) + fyoff - 0.04, 1020.0)))
-			fx_pos += 14.0
+			add_fence.call(fx_pos, -1020.0, 0.0)
+			add_fence.call(fx_pos, 1020.0, 0.0)
+			fx_pos += 3.0
 		var fz_pos := -1010.0
 		while fz_pos <= 1010.0:
 			if absf(fz_pos + 675.0) >= 48.0:
-				fxfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.5, 1.15, 1.15)),
-						Vector3(-1020.0, _surface_h(-1020.0, fz_pos) + fyoff - 0.04, fz_pos)))
-				fxfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.5, 1.15, 1.15)),
-						Vector3(1020.0, _surface_h(1020.0, fz_pos) + fyoff - 0.04, fz_pos)))
-			fz_pos += 14.0
-		_spawn_mm_batch("AirportPerimeterFence_MM", fence_info["mesh"] as Mesh, fxfs, null, 720.0, false)
+				add_fence.call(-1020.0, fz_pos, PI * 0.5)
+				add_fence.call(1020.0, fz_pos, PI * 0.5)
+			fz_pos += 3.0
+		for ckey in fence_chunks.keys():
+			CC0PropLibrary.spawn_multimesh(self, "AirportPerimeterFence_" + String(ckey) + "_MM",
+					"modular_chainlink_fence", fence_chunks[ckey], 520.0, false)
+
+	_build_airport_freestyle_obstacles()
+
+
+func _build_airport_freestyle_obstacles() -> void:
+	var obs_root := Node3D.new()
+	obs_root.name = "AirportFreestyleObstacles"
+	add_child(obs_root)
+
+	var place_cc0 := func(prop_id: String, x: float, z: float, tier_y: float,
+			yaw: float, sc: float, shadow: bool = false) -> void:
+		if not CC0PropLibrary.has_prop(prop_id):
+			return
+		var aabb := CC0PropLibrary.get_aabb(prop_id)
+		var base_y := _surface_h(x, z) - aabb.position.y * sc + tier_y - 0.02
+		CC0PropLibrary.instantiate_prop(obs_root, prop_id, Vector3(x, base_y, z),
+				yaw, sc, true, 480.0, shadow)
+
+	# Zone 1: North Apron Crate & Container Chicane framing Gate 2 (-14, -24, dir=+Z)
+	place_cc0.call("shipping_container_cc0", -19.2, -24.0, 0.0, PI * 0.5, 1.0, true)
+	place_cc0.call("shipping_container_cc0", -8.8, -24.0, 0.0, PI * 0.5, 1.0, true)
+	for cz in [-26.8, -21.2]:
+		for cx in [-17.1, -10.9]:
+			for tier in [0.0, 0.96, 1.92]:
+				place_cc0.call("wooden_military_crate", cx, cz, tier, PI * 0.5, 2.1, false)
+	for bx in [-17.0, -11.0]:
+		place_cc0.call("barrel_01", bx, -24.5, 0.0, 0.4, 1.25, false)
+		place_cc0.call("barrel_01", bx, -23.5, 0.0, 1.7, 1.25, false)
+	place_cc0.call("concrete_road_barrier", -17.8, -31.5, 0.0, 0.35, 1.35, false)
+	place_cc0.call("concrete_road_barrier", -10.2, -31.5, 0.0, -0.35, 1.35, false)
+	place_cc0.call("concrete_road_barrier", -17.8, -16.5, 0.0, -0.35, 1.35, false)
+	place_cc0.call("concrete_road_barrier", -10.2, -16.5, 0.0, 0.35, 1.35, false)
+
+	# Zone 2A: South Cargo Yard 2-Tier Roofed Container Tunnel framing Gate 7 (12, 286, dir=+X)
+	for wall_z in [282.65, 289.35]:
+		for wx in [8.9, 15.1]:
+			place_cc0.call("shipping_container_cc0", wx, wall_z, 0.0, 0.0, 1.0, true)
+			place_cc0.call("shipping_container_cc0", wx, wall_z, 2.57, 0.0, 1.0, true)
+	for rx in [9.4, 12.0, 14.6]:
+		place_cc0.call("shipping_container_cc0", rx, 286.0, 5.14, PI * 0.5, 1.0, true)
+	for ex in [5.4, 18.6]:
+		place_cc0.call("barrel_01", ex, 283.7, 0.0, 0.2, 1.25, false)
+		place_cc0.call("barrel_01", ex, 288.3, 0.0, 1.1, 1.25, false)
+
+	# Zone 2B: South Cargo Yard Staggered Crate, Barrel & Barrier Slalom Alley (Gate 8 at 46, 286)
+	for tier in [0.0, 0.96]:
+		place_cc0.call("wooden_military_crate", 28.0, 283.2, tier, 0.15, 2.1, false)
+		place_cc0.call("wooden_military_crate", 33.5, 289.2, tier, -0.20, 2.1, false)
+	place_cc0.call("barrel_01", 29.8, 283.4, 0.0, 0.6, 1.25, false)
+	place_cc0.call("concrete_road_barrier", 34.8, 287.6, 0.0, 0.35, 1.35, false)
+
+	var g8_dir := Vector2(0.78, -0.62).normalized()
+	var g8_right := Vector2(-g8_dir.y, g8_dir.x)
+	var g8_center := Vector2(46.0, 286.0)
+	var g8_yaw := atan2(g8_dir.x, g8_dir.y)
+	for side_sgn in [-1.0, 1.0]:
+		var cr_pt := g8_center + g8_right * (2.9 * float(side_sgn))
+		for tier in [0.0, 0.96, 1.92]:
+			place_cc0.call("wooden_military_crate", cr_pt.x, cr_pt.y, tier, g8_yaw + PI * 0.5, 2.1, false)
+		var cont_pt := g8_center + g8_right * (5.2 * float(side_sgn))
+		place_cc0.call("shipping_container_cc0", cont_pt.x, cont_pt.y, 0.0, g8_yaw + PI * 0.5, 1.0, true)
+		var br_pt := g8_center + g8_right * (2.7 * float(side_sgn)) + g8_dir * 2.2
+		place_cc0.call("barrel_01", br_pt.x, br_pt.y, 0.0, 0.8, 1.25, false)
+
+	# Zone 3: NE Apron Cargo Finish Chicane framing Gate 24 (54, -205, dir=(-0.88, 0.47))
+	var g24_dir := Vector2(-0.88, 0.47).normalized()
+	var g24_right := Vector2(-g24_dir.y, g24_dir.x)
+	var g24_center := Vector2(54.0, -205.0)
+	var g24_yaw := atan2(g24_dir.x, g24_dir.y)
+	for side_sgn in [-1.0, 1.0]:
+		var cr_pt := g24_center + g24_right * (3.5 * float(side_sgn))
+		for tier in [0.0, 0.96]:
+			place_cc0.call("wooden_military_crate", cr_pt.x, cr_pt.y, tier, g24_yaw + PI * 0.5, 2.1, false)
+		var cont_pt := g24_center + g24_right * (5.5 * float(side_sgn))
+		place_cc0.call("shipping_container_cc0", cont_pt.x, cont_pt.y, 0.0, g24_yaw + PI * 0.5, 1.0, true)
+		var br_pt := g24_center + g24_right * (3.2 * float(side_sgn)) - g24_dir * 2.5
+		place_cc0.call("barrel_01", br_pt.x, br_pt.y, 0.0, 0.3, 1.25, false)
+		var jb_pt := g24_center + g24_right * (3.6 * float(side_sgn)) + g24_dir * 3.0
+		place_cc0.call("concrete_road_barrier", jb_pt.x, jb_pt.y, 0.0, g24_yaw + PI * 0.5, 1.35, false)
 
 
 # ------------------------------------------------------------------ real MultiMesh trees (NO yellow cones!)
@@ -1180,6 +1308,8 @@ func _is_tree_spot_valid(x: float, z: float) -> bool:
 	if _is_inside_building_or_hangar(x, z, 20.0):
 		return false
 	if _is_in_hangar_corridor(x, z, 22.0):
+		return false
+	if _is_in_freestyle_clear_zone(x, z, 6.0):
 		return false
 	if Vector2(x, z).distance_to(Vector2(0.0, -175.0)) < 36.0:
 		return false
@@ -1402,28 +1532,18 @@ func _on_airport_armed(_mode: int) -> void:
 
 
 func _authored_freestyle_waypoints() -> Array:
-	return [
-		Vector3(0.0, 5.5, -135.0),
-		Vector3(24.0, 7.5, -55.0),
-		Vector3(38.0, 9.5, 42.0),
-		Vector3(44.0, 9.5, 96.0),
-		Vector3(10.0, 3.2, 134.0),
-		Vector3(180.0, 12.0, 75.0),
-		Vector3(245.0, 26.0, 12.0),
-		Vector3(322.0, 3.8, -191.0),
-		Vector3(358.0, 3.8, -179.0),
-		Vector3(605.4, 3.8, 36.0),
-		Vector3(644.6, 3.8, 44.0),
-		Vector3(580.0, 16.0, -200.0),
-		Vector3(420.0, 18.0, -520.0),
-		Vector3(200.0, 14.0, -675.0),
-		Vector3(-250.0, 12.0, -675.0),
-		Vector3(-620.0, 18.0, -520.0),
-		Vector3(-512.0, 3.8, -55.0),
-		Vector3(-488.0, 3.8, -25.0),
-		Vector3(-260.0, 12.0, -90.0),
-		Vector3(-90.0, 8.0, -175.0),
-	]
+	return AirportRingsScript.waypoints()
+
+
+func _build_freestyle_ring_positions() -> bool:
+	var ground_fn := Callable(self, "_surface_h")
+	var specs := AirportRingsScript.build_specs(ground_fn)
+	if specs.is_empty():
+		return false
+	_freestyle_ring_specs = specs
+	for spec in specs:
+		_training_ring_positions.append(spec["pos"])
+	return true
 
 
 func _build_frontline_props() -> void:

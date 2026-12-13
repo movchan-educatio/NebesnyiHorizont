@@ -1465,21 +1465,19 @@ func _tune_map_environment() -> void:
 				sun.light_color = Color(1.0, 0.85, 0.64)
 				sun.light_volumetric_fog_energy = 3.5
 		"lis_forest_freestyle":
-			# Authored forest map: cool overcast/city grade instead of the global
-			# golden-hour panorama.  QualityManager swaps every map's sky to a warm
-			# baked HDRI, so restore one of the repo's ORIGINAL midday panoramas
-			# here (no new textures, no extra render passes) with a neutral key.
-			# Return early below: the common warm-grade clamps would otherwise
-			# force sun energy >= 2.6 and exposure >= 1.12 and wash the sky out.
+			# Authored forest map: crisp daylight under CC0 Poly Haven sky panorama.
 			var sky := env.sky
+			var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
 			var hi_sky := QualityManager.level() >= QualityManager.Level.MEDIUM \
 					and not (OS.get_name() == "iOS" or OS.has_feature("mobile") \
 					or OS.has_environment("MOBILE_UI"))
 			if sky != null:
-				var sky_key := "hi" if hi_sky else "compact"
+				var sky_key := "cc0_puresky" if ResourceLoader.exists(cc0_sky_path) \
+						else ("hi" if hi_sky else "compact")
 				if not _forest_sky_materials.has(sky_key):
-					var tex_path := "res://Assets/textures/sky_mountains.png" if hi_sky \
-							else "res://Assets/textures/sky_static.png"
+					var tex_path := cc0_sky_path if sky_key == "cc0_puresky" else (
+							"res://Assets/textures/sky_mountains.png" if hi_sky \
+							else "res://Assets/textures/sky_static.png")
 					var tex := load(tex_path) as Texture2D
 					if tex != null:
 						var mat := PanoramaSkyMaterial.new()
@@ -1490,44 +1488,39 @@ func _tune_map_environment() -> void:
 				if fmat != null:
 					sky.sky_material = fmat
 					sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
-					# Azimuth of the sun glow in the original midday panoramas.
 					sky.set_meta("lowspec_sky_sun_azimuth", 147.6 if hi_sky else 302.4)
 			env.background_mode = Environment.BG_SKY
-			env.background_energy_multiplier = 0.60
-			# Keep the blue panorama purely as a backdrop: sky-driven ambient
-			# would push the authored forest floor from olive toward cold grey.
+			env.background_energy_multiplier = 0.82
 			env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-			env.ambient_light_color = Color(0.58, 0.55, 0.45)
-			env.ambient_light_energy = 1.05
-			env.ambient_light_sky_contribution = 0.0
-			env.tonemap_mode = Environment.TONE_MAPPER_ACES
-			env.tonemap_exposure = 1.12
-			env.tonemap_white = 1.65
+			env.ambient_light_color = Color(0.56, 0.56, 0.48)
+			env.ambient_light_energy = 0.85
+			env.ambient_light_sky_contribution = 0.25
+			env.tonemap_mode = Environment.TONE_MAPPER_AGX
+			env.tonemap_exposure = 1.00
+			env.tonemap_white = 5.8
 			env.fog_enabled = true
-			env.fog_light_color = Color(0.70, 0.75, 0.80)
-			env.fog_light_energy = 0.52
-			env.fog_density = 0.00042
-			env.fog_aerial_perspective = 0.42
-			env.volumetric_fog_density = 0.0008
+			env.fog_light_color = Color(0.70, 0.76, 0.82)
+			env.fog_light_energy = 0.55
+			env.fog_density = 0.00040
+			env.fog_aerial_perspective = 0.48
+			env.volumetric_fog_enabled = false
+			env.volumetric_fog_density = 0.0
 			env.fog_height = _ground_y + 18.0
-			env.fog_height_density = 0.006
+			env.fog_height_density = 0.0045
 			env.adjustment_enabled = true
-			env.adjustment_brightness = 1.06
-			env.adjustment_contrast = 1.08
-			env.adjustment_saturation = 1.10
+			env.adjustment_brightness = 1.02
+			env.adjustment_contrast = 1.05
+			env.adjustment_saturation = 1.08
 			if OS.get_name() == "iOS" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
-				env.glow_enabled = false
-				env.adjustment_contrast = 1.05
-				env.adjustment_saturation = 1.12
-				env.tonemap_exposure = 1.16
-				env.ambient_light_energy = 1.05
+				env.adjustment_contrast = 1.04
+				env.adjustment_saturation = 1.10
+				env.tonemap_exposure = 1.02
+				env.ambient_light_energy = 0.88
 			if sun != null:
-				# Keep the sun/surface grade the forest floor tint was calibrated
-				# against (the source preview has warm daylight under a cool sky).
-				sun.rotation_degrees = Vector3(-24.0, 118.8, 0.0)
-				sun.light_color = Color(1.0, 0.85, 0.68)
-				sun.light_energy = 2.80
-				sun.light_volumetric_fog_energy = 1.0
+				sun.rotation_degrees = Vector3(-26.0, 118.8, 0.0)
+				sun.light_color = Color(1.0, 0.88, 0.72)
+				sun.light_energy = 2.65
+				sun.light_volumetric_fog_energy = 0.0
 			var old_ffill := get_node_or_null("FillLight")
 			if old_ffill != null:
 				old_ffill.queue_free()
@@ -1560,19 +1553,25 @@ func _tune_map_environment() -> void:
 	# armour, trenches and bunkers sharp against grass and mud at FPV altitude.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_white = 6.0
-	env.tonemap_exposure = clampf(env.tonemap_exposure * 0.88, 0.96, 1.08)
+	env.tonemap_white = 5.8
+	env.tonemap_exposure = 1.00 if frontline_map == "promzona_plavni" else clampf(env.tonemap_exposure * 0.88, 0.96, 1.06)
 	env.background_energy_multiplier = bg_energy
 	env.ambient_light_color = amb_col
 	env.fog_enabled = true
-	env.fog_density = clampf(env.fog_density * 0.65, 0.00008, 0.00018)
-	env.fog_height = fog_h
-	env.fog_height_density = fog_h_dens * 0.72
-	env.fog_aerial_perspective = maxf(env.fog_aerial_perspective, 0.34)
+	env.volumetric_fog_enabled = false
+	env.volumetric_fog_density = 0.0
+	if frontline_map == "promzona_plavni":
+		env.fog_density = 0.00036
+		env.fog_aerial_perspective = 0.50
+		env.fog_height = fog_h
+		env.fog_height_density = 0.0045
+	else:
+		env.fog_density = clampf(env.fog_density * 0.65, 0.00008, 0.00024)
+		env.fog_height = fog_h
+		env.fog_height_density = fog_h_dens * 0.72
+		env.fog_aerial_perspective = maxf(env.fog_aerial_perspective, 0.45)
 	env.ambient_light_energy = clampf(env.ambient_light_energy * 0.56, 0.44, 0.58)
 	env.ambient_light_sky_contribution = clampf(env.ambient_light_sky_contribution, 0.60, 0.72)
-	if OS.get_name() == "iOS" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
-		env.glow_enabled = false
 	env.adjustment_enabled = true
 	env.adjustment_contrast = contrast
 	env.adjustment_saturation = saturation
@@ -1592,9 +1591,9 @@ func _tune_map_environment() -> void:
 	if OS.get_name() == "iOS" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
 		env.adjustment_contrast = clampf(contrast - 0.02, 1.0, 1.12)
 		env.adjustment_saturation = clampf(saturation + 0.02, 1.0, 1.18)
-		env.adjustment_brightness = 1.02
-		env.tonemap_exposure = clampf(env.tonemap_exposure + 0.04, 1.02, 1.12)
-		env.ambient_light_energy = clampf(env.ambient_light_energy + 0.06, 0.52, 0.64)
+		env.adjustment_brightness = 1.01
+		env.tonemap_exposure = 1.00 if frontline_map == "promzona_plavni" else clampf(env.tonemap_exposure + 0.02, 1.00, 1.08)
+		env.ambient_light_energy = clampf(env.ambient_light_energy + 0.04, 0.50, 0.62)
 		env.ambient_light_color = amb_col
 	QualityManager.align_sky_to_sun(env, sun)
 	_sync_terrain_and_water_shaders(sun)
@@ -2777,20 +2776,13 @@ func _add_spawn_pad(p: Vector2, y: float) -> void:
 		pad = MeshInstance3D.new()
 		pad.name = "SpawnPad"
 		var box := BoxMesh.new()
-		box.size = Vector3(8.0, 0.16, 8.0)
+		box.size = Vector3(6.5, 0.10, 6.5)
 		pad.mesh = box
-		var ft_scr: Script = FrontlineTerrainScript as Script
-		if not frontline_map.is_empty() and ft_scr != null and ft_scr.can_instantiate():
-			pad.material_override = FrontlineTerrainScript._pbr(
-					"hall_concrete", Color(0.58, 0.58, 0.56), 0.30)
-		else:
-			var pad_mat := StandardMaterial3D.new()
-			pad_mat.albedo_color = Color(0.58, 0.58, 0.56)
-			pad_mat.roughness = 0.85
-			pad.material_override = pad_mat
+		pad.material_override = CC0PropLibrary.make_pbr_material(
+				"hangar_concrete_floor", Color(0.62, 0.61, 0.58), 0.25, 0.94, 0.0, 0.14)
 		pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(pad)
-	pad.position = Vector3(p.x, y + 0.08, p.y)
+	pad.position = Vector3(p.x, y + 0.05, p.y)
 	var pad_col := pad.get_node_or_null("SpawnPadCol") as StaticBody3D
 	if pad_col == null:
 		pad_col = StaticBody3D.new()
@@ -2799,11 +2791,11 @@ func _add_spawn_pad(p: Vector2, y: float) -> void:
 		pad_col.collision_mask = 1
 		var pad_shape := CollisionShape3D.new()
 		var pad_box := BoxShape3D.new()
-		pad_box.size = Vector3(8.0, 1.0, 8.0)
+		pad_box.size = Vector3(6.5, 1.0, 6.5)
 		pad_shape.shape = pad_box
-		# The visual box is 0.16 m tall and centred at +0.08; -0.42 puts the
-		# 1.0 m collider's top exactly flush with the pad surface (+0.08).
-		pad_shape.position = Vector3(0.0, -0.42, 0.0)
+		# The visual box is 0.10 m tall and centred at +0.05; -0.45 puts the
+		# 1.0 m collider's top exactly flush with the pad surface (+0.10).
+		pad_shape.position = Vector3(0.0, -0.45, 0.0)
 		pad_col.add_child(pad_shape)
 		pad.add_child(pad_col)
 
@@ -2895,10 +2887,8 @@ func _setup_launch_barrel(pos: Vector3) -> float:
 	cyl.bottom_radius = barrel_r
 	cyl.height = barrel_h
 	body_mesh.mesh = cyl
-	var b_mat := StandardMaterial3D.new()
-	b_mat.albedo_color = Color(0.20, 0.25, 0.18) # Tactical military olive
-	b_mat.roughness = 0.60
-	b_mat.metallic = 0.35
+	var b_mat := CC0PropLibrary.make_pbr_material(
+			"rusty_painted_metal", Color(0.76, 0.72, 0.68), 0.45, 0.78, 0.35, 0.30)
 	body_mesh.material_override = b_mat
 	# Render layer 2: visible in chase/orbit cameras, hidden from the FPV
 	# camera (cull_mask = layer 1) so the launch pad cannot fill the pilot view.
@@ -2929,8 +2919,9 @@ func _setup_launch_barrel(pos: Vector3) -> float:
 	trim.mesh = torus
 	trim.position = Vector3(0.0, barrel_h * 0.5 + 0.018, 0.0)
 	var trim_mat := StandardMaterial3D.new()
-	trim_mat.albedo_color = Color(0.85, 0.65, 0.10) # Military hazard amber
-	trim_mat.roughness = 0.40
+	trim_mat.albedo_color = Color(0.80, 0.58, 0.12) # Military hazard amber
+	trim_mat.roughness = 0.55
+	trim_mat.metallic_specular = 0.25
 	trim.material_override = trim_mat
 	trim.layers = 2
 	barrel.add_child(trim)

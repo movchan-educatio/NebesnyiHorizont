@@ -35,6 +35,52 @@ static var _colliders: Array = []
 static var _current_parts: Array = []
 
 
+const CC0_POOLS := {
+	0: ["barrel_01", "barrel_02", "barrel_03"],
+	1: ["wooden_crate_02", "wooden_military_crate", "old_military_crate"],
+	2: ["modular_industrial_pipes_01", "propane_tank"],
+	3: ["portable_generator", "utility_box_01", "exterior_aircon_unit"],
+	4: ["covered_car", "industrial_storage_cart"],
+	5: ["concrete_road_barrier", "compost_bags"],
+	6: ["wooden_barrels_01", "barrel_stove"],
+	7: ["steel_frame_shelves_01", "metal_jerrycan_green"],
+	8: ["old_tyre", "metal_trash_can"],
+	9: ["boulder_01", "tree_stump_01", "rock_07"],
+}
+
+
+static func _queue_cc0_prop(batches: Dictionary, cat: int, variant: int, spot: Vector2, min_y: float) -> bool:
+	var pool: Array = CC0_POOLS.get(cat, [])
+	if pool.is_empty():
+		return false
+	var prop_id := String(pool[variant % pool.size()])
+	if not CC0PropLibrary.has_prop(prop_id):
+		return false
+	var s := _scale
+	if prop_id == "rock_07":
+		s *= 2.4
+	elif prop_id == "metal_jerrycan_green":
+		s *= 1.5
+	var xf := Transform3D(Basis(Vector3.UP, _yaw).scaled(Vector3.ONE * s), Vector3(spot.x, min_y - 0.04, spot.y))
+	if not batches.has(prop_id):
+		var arr: Array[Transform3D] = []
+		batches[prop_id] = arr
+	(batches[prop_id] as Array[Transform3D]).append(xf)
+	var aabb := CC0PropLibrary.get_aabb(prop_id)
+	if aabb.size.length() > 0.05 and prop_id != "rock_07":
+		var col_size := Vector3(
+			maxf(aabb.size.x * s, 0.35),
+			maxf(aabb.size.y * s, 0.35),
+			maxf(aabb.size.z * s, 0.35)
+		)
+		_colliders.append({
+			"pos": Vector3(spot.x, min_y - 0.04 + col_size.y * 0.5, spot.y),
+			"size": col_size,
+			"yaw": _yaw,
+		})
+	return true
+
+
 static func build(root: Node3D, map_name: String, factor: float,
 		reserved: Array = []) -> void:
 	if root == null:
@@ -60,6 +106,7 @@ static func build(root: Node3D, map_name: String, factor: float,
 		var tmp = order[i]
 		order[i] = order[j]
 		order[j] = tmp
+	var cc0_batches: Dictionary = {}
 	for i in range(mini(total, spots.size())):
 		var idx: int = order[i]
 		var cat: int = idx % 10
@@ -71,10 +118,20 @@ static func build(root: Node3D, map_name: String, factor: float,
 		_scale = _rng.randf_range(1.05, 1.32)
 		var min_y: float = FT.footprint_min_height(map_name, spot, 2.5 * _scale, 2.5 * _scale, _yaw)
 		_base = Vector3(spot.x, min_y - 0.06, spot.y)
-		_current_parts.clear()
-		_build_category(cat, variant)
-		_finalize_current_parts()
-		_used_collider(cat, variant)
+		if not _queue_cc0_prop(cc0_batches, cat, variant, spot, min_y):
+			_current_parts.clear()
+			_build_category(cat, variant)
+			_finalize_current_parts()
+			_used_collider(cat, variant)
+	if not cc0_batches.is_empty():
+		var kit_root := Node3D.new()
+		kit_root.name = "ObjectKitCC0"
+		kit_root.set_meta("no_batch", true)
+		_root.add_child(kit_root)
+		for prop_id in cc0_batches.keys():
+			var pid := String(prop_id)
+			var xfs: Array[Transform3D] = cc0_batches[prop_id]
+			CC0PropLibrary.spawn_multimesh(kit_root, "ObjectKit_" + pid, pid, xfs, 420.0, _shadows)
 	_add_colliders()
 	root.set_meta("gfx_object_kit", mini(total, spots.size()))
 	root.set_meta("gfx_object_kit_colliders", _colliders.size())

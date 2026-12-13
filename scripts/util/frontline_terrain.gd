@@ -4011,10 +4011,10 @@ static func _mat(color: Color, rough: float = 0.9, metal: float = 0.0) -> Standa
 	mat.metallic = clamped_metal
 	if rough <= 0.35:
 		mat.roughness = rough
-		mat.metallic_specular = 0.35 if clamped_metal > 0.001 else 0.24
+		mat.metallic_specular = 0.24 if clamped_metal > 0.001 else 0.15
 	else:
-		mat.roughness = maxf(rough, 0.74 if clamped_metal > 0.001 else 0.86)
-		mat.metallic_specular = 0.28 if clamped_metal > 0.001 else 0.22
+		mat.roughness = maxf(rough, 0.78 if clamped_metal > 0.001 else 0.88)
+		mat.metallic_specular = 0.22 if clamped_metal > 0.001 else 0.14
 	return mat
 
 
@@ -4031,8 +4031,8 @@ static func _pbr(kind: String, tint: Color = Color.WHITE, uv_scale: float = 0.22
 	mat.albedo_color = tint
 	var is_metallic_kind := kind in ["steel", "metal", "rust", "hall_rust", "hall_metal"]
 	mat.metallic = 0.10 if is_metallic_kind else 0.0
-	mat.metallic_specular = 0.26 if is_metallic_kind else 0.22
-	mat.roughness = 0.80 if is_metallic_kind else 0.92
+	mat.metallic_specular = 0.22 if is_metallic_kind else 0.15
+	mat.roughness = 0.82 if is_metallic_kind else 0.93
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	var base := ""
 	match kind:
@@ -5260,18 +5260,40 @@ static func _build_promzona_north(root: Node3D, map_name: String) -> void:
 				2.3, 0.8, concrete, 0.0, true)
 		band_node.set_meta("qa_attached_subpart", true)
 	# Container stacks and pipe runs around the north factory pads.
-	var container_mats := [
-		_pbr("steel", Color(0.55, 0.24, 0.16), 0.28),
-		_pbr("steel", Color(0.18, 0.33, 0.44), 0.28),
-		_pbr("steel", Color(0.22, 0.36, 0.23), 0.28),
-	]
-	for i in range(9):
-		var cp := Vector2(-40.0 + float(i % 3) * 7.0, -120.0 - float(i / 3) * 3.4)
-		var cy := _height(map_name, cp.x, cp.y) + 1.3
-		if i >= 6:
-			cy += 2.50
-		_add_box(root, Vector3(cp.x, cy, cp.y), Vector3(6.4, 2.5, 2.6),
-				container_mats[i % container_mats.size()], 0.0, true)
+	if CC0PropLibrary.has_prop("shipping_container_cc0"):
+		var north_xfs: Array[Transform3D] = []
+		var cbody := StaticBody3D.new()
+		cbody.name = "PromzonaNorthContainersCol"
+		cbody.collision_layer = 1
+		cbody.collision_mask = 1
+		root.add_child(cbody)
+		var cbox := BoxShape3D.new()
+		cbox.size = Vector3(6.08, 2.59, 2.44)
+		for i in range(9):
+			var cp := Vector2(-40.0 + float(i % 3) * 7.0, -120.0 - float(i / 3) * 3.4)
+			var cy := _height(map_name, cp.x, cp.y)
+			if i >= 6:
+				cy += 2.59
+			north_xfs.append(Transform3D(Basis.IDENTITY, Vector3(cp.x, cy, cp.y)))
+			var cs := CollisionShape3D.new()
+			cs.shape = cbox
+			cs.position = Vector3(cp.x, cy + 1.295, cp.y)
+			cbody.add_child(cs)
+		CC0PropLibrary.spawn_multimesh(root, "PromzonaNorthContainers",
+				"shipping_container_cc0", north_xfs, 520.0, true)
+	else:
+		var container_mats := [
+			_pbr("steel", Color(0.55, 0.24, 0.16), 0.28),
+			_pbr("steel", Color(0.18, 0.33, 0.44), 0.28),
+			_pbr("steel", Color(0.22, 0.36, 0.23), 0.28),
+		]
+		for i in range(9):
+			var cp := Vector2(-40.0 + float(i % 3) * 7.0, -120.0 - float(i / 3) * 3.4)
+			var cy := _height(map_name, cp.x, cp.y) + 1.3
+			if i >= 6:
+				cy += 2.50
+			_add_box(root, Vector3(cp.x, cy, cp.y), Vector3(6.4, 2.5, 2.6),
+					container_mats[i % container_mats.size()], 0.0, true)
 	var pipe_root := Node3D.new()
 	pipe_root.name = "PipeBridge_North"
 	root.add_child(pipe_root)
@@ -5343,23 +5365,36 @@ static func _build_promzona_outer_sectors(root: Node3D, map_name: String) -> voi
 		register_structure_exclusion(pos2, half2, gy + 24.0)
 		reserve_area(pos2, maxf(half2.x, half2.y) + 8.0)
 
-	# Outer concrete storage containers in one lightweight MultiMesh (1 draw call).
-	var box_mesh := BoxMesh.new()
-	box_mesh.size = Vector3(6.4, 2.5, 2.6)
-	var cmat := _pbr("steel", Color(0.32, 0.38, 0.34), 0.28)
-	var xfs: Array = []
-	for yard in [Vector2(-560.0, -520.0), Vector2(560.0, -520.0), Vector2(0.0, -640.0)]:
-		var yc: Vector2 = yard
-		register_hard_surface_box(yc, Vector2(24.0, 14.0), 0.0)
-		for k in range(6):
-			var cx := yc.x - 10.0 + float(k % 3) * 8.5
-			var cz := yc.y - 4.0 + float(k / 3) * 4.5
-			var cy := _height(map_name, cx, cz) + 1.25
-			xfs.append(Transform3D(Basis(Vector3.UP, 0.05 * float(k)), Vector3(cx, cy, cz)))
-	var c_mmi := _multimesh(outer_root, "PromzonaOuterContainers", box_mesh, cmat, xfs, false)
-	if c_mmi != null:
-		c_mmi.visibility_range_end = 520.0
-		c_mmi.visibility_range_end_margin = 35.0
+	# Outer storage containers in one lightweight MultiMesh (1 draw call).
+	if CC0PropLibrary.has_prop("shipping_container_cc0"):
+		var cc0_xfs: Array[Transform3D] = []
+		for yard in [Vector2(-560.0, -520.0), Vector2(560.0, -520.0), Vector2(0.0, -640.0)]:
+			var yc: Vector2 = yard
+			register_hard_surface_box(yc, Vector2(24.0, 14.0), 0.0)
+			for k in range(6):
+				var cx := yc.x - 10.0 + float(k % 3) * 8.5
+				var cz := yc.y - 4.0 + float(k / 3) * 4.5
+				var cy := _height(map_name, cx, cz)
+				cc0_xfs.append(Transform3D(Basis(Vector3.UP, 0.05 * float(k)), Vector3(cx, cy, cz)))
+		CC0PropLibrary.spawn_multimesh(outer_root, "PromzonaOuterContainers",
+				"shipping_container_cc0", cc0_xfs, 520.0, false)
+	else:
+		var box_mesh := BoxMesh.new()
+		box_mesh.size = Vector3(6.4, 2.5, 2.6)
+		var cmat := _pbr("steel", Color(0.32, 0.38, 0.34), 0.28)
+		var xfs: Array = []
+		for yard in [Vector2(-560.0, -520.0), Vector2(560.0, -520.0), Vector2(0.0, -640.0)]:
+			var yc: Vector2 = yard
+			register_hard_surface_box(yc, Vector2(24.0, 14.0), 0.0)
+			for k in range(6):
+				var cx := yc.x - 10.0 + float(k % 3) * 8.5
+				var cz := yc.y - 4.0 + float(k / 3) * 4.5
+				var cy := _height(map_name, cx, cz) + 1.25
+				xfs.append(Transform3D(Basis(Vector3.UP, 0.05 * float(k)), Vector3(cx, cy, cz)))
+		var c_mmi := _multimesh(outer_root, "PromzonaOuterContainers", box_mesh, cmat, xfs, false)
+		if c_mmi != null:
+			c_mmi.visibility_range_end = 520.0
+			c_mmi.visibility_range_end_margin = 35.0
 
 
 # ===========================================================================

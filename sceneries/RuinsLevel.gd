@@ -173,10 +173,13 @@ func _build_ruins_expanded_perimeter() -> void:
 	_map_instance.add_child(peri_root)
 
 	# 1. Outer dirt ground collar (238..860 m) — 1 draw call + concave collider.
-	var dirt_mat := StandardMaterial3D.new()
-	dirt_mat.albedo_color = Color(0.28, 0.25, 0.21)
-	dirt_mat.roughness = 0.96
-	dirt_mat.metallic = 0.0
+	var dirt_mat := CC0PropLibrary.make_pbr_material(
+			"brown_mud_leaves_01", Color(0.66, 0.63, 0.58), 0.14, 0.96, 0.0, 0.12)
+	if dirt_mat == null:
+		dirt_mat = StandardMaterial3D.new()
+		dirt_mat.albedo_color = Color(0.28, 0.25, 0.21)
+		dirt_mat.roughness = 0.96
+		dirt_mat.metallic = 0.0
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	const OUTER_R := 880.0
@@ -220,10 +223,8 @@ func _build_ruins_expanded_perimeter() -> void:
 	peri_root.add_child(gbody)
 
 	# 2. Outer perimeter asphalt ring road + radial connectors (1 merged mesh + collider).
-	var road_mat := StandardMaterial3D.new()
-	road_mat.albedo_color = Color(0.24, 0.24, 0.25)
-	road_mat.roughness = 0.93
-	road_mat.metallic = 0.0
+	var road_mat := CC0PropLibrary.make_pbr_material(
+			"asphalt_04", Color(0.58, 0.58, 0.60), 0.18, 0.93, 0.0, 0.14)
 	var road_boxes := [
 		Rect2(-510.0, -500.0, 1020.0, 20.0),   # North ring road (z = -490)
 		Rect2(-510.0, 480.0, 1020.0, 20.0),    # South ring road (z = +490)
@@ -264,10 +265,8 @@ func _build_ruins_expanded_perimeter() -> void:
 		["res://Assets/frontline/admin_building.glb", Vector2(-180.0, -610.0), 0.20, Vector2(26.0, 22.0)],
 		["res://Assets/frontline/hospital.glb", Vector2(220.0, 610.0), -0.15, Vector2(28.0, 24.0)],
 	]
-	var slab_mat := StandardMaterial3D.new()
-	slab_mat.albedo_color = Color(0.42, 0.41, 0.39)
-	slab_mat.roughness = 0.95
-	slab_mat.metallic = 0.0
+	var slab_mat := CC0PropLibrary.make_pbr_material(
+			"hangar_concrete_floor", Color(0.72, 0.71, 0.68), 0.16, 0.95, 0.0, 0.14)
 	for d in districts:
 		var gpath := String(d[0])
 		var pos2: Vector2 = d[1]
@@ -359,6 +358,94 @@ func _build_ruins_expanded_perimeter() -> void:
 		g_mmi.visibility_range_end_margin = 24.0
 		g_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		peri_root.add_child(g_mmi)
+	call_deferred("_build_ruins_cc0_props", peri_root)
+
+
+func _build_ruins_cc0_props(peri_root: Node3D) -> void:
+	if not is_instance_valid(peri_root) or peri_root.get_node_or_null("RuinsCC0Props") != null:
+		return
+	var props_root := Node3D.new()
+	props_root.name = "RuinsCC0Props"
+	peri_root.add_child(props_root)
+
+	var ring_pts: Array = RuinsRingsScript.waypoints()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 610824
+	var batches: Dictionary = {}
+	var placed_pts: Array[Vector2] = []
+
+	var is_clear_spot := func(px: float, pz: float, min_sep: float) -> bool:
+		if Vector2(px, pz).distance_to(Vector2(DEFAULT_SPAWN.x, DEFAULT_SPAWN.z)) < 14.0:
+			return false
+		if Vector2(px, pz).distance_to(Vector2(15.0, 4.0)) < 14.0:
+			return false
+		if _in_train_corridor(px, pz, 12.0):
+			return false
+		if _in_building_footprint(px, pz, 7.0):
+			return false
+		for wp in ring_pts:
+			var wpv: Vector3 = wp
+			if Vector2(px, pz).distance_to(Vector2(wpv.x, wpv.z)) < 10.5:
+				return false
+		for rb in _paved_road_exclusions:
+			if (rb as Rect2).grow(2.5).has_point(Vector2(px, pz)):
+				return false
+		for prev in placed_pts:
+			if Vector2(px, pz).distance_to(prev) < min_sep:
+				return false
+		return true
+
+	var add_prop := func(prop_id: String, px: float, pz: float, yaw: float, sc: float, min_sep: float = 4.5) -> void:
+		if not CC0PropLibrary.has_prop(prop_id):
+			return
+		if not is_clear_spot.call(px, pz, min_sep):
+			return
+		var gy := _find_ground_y(px, pz)
+		if not batches.has(prop_id):
+			var arr: Array[Transform3D] = []
+			batches[prop_id] = arr
+		(batches[prop_id] as Array[Transform3D]).append(
+			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, gy - 0.03, pz)))
+		placed_pts.append(Vector2(px, pz))
+
+	# 1. Outer & perimeter yard containers + barriers + utility equipment
+	var yard_anchors := [
+		Vector2(-345.0, -310.0), Vector2(365.0, -310.0), Vector2(-355.0, 325.0),
+		Vector2(375.0, 320.0), Vector2(-555.0, -105.0), Vector2(560.0, 80.0),
+		Vector2(-150.0, -570.0), Vector2(180.0, 570.0),
+		Vector2(-175.0, -145.0), Vector2(170.0, -155.0), Vector2(-160.0, 175.0), Vector2(175.0, 165.0),
+	]
+	var small_ids := ["concrete_road_barrier", "barrel_02", "wooden_military_crate", "old_tyre", "compost_bags", "metal_trash_can"]
+	for yi in range(yard_anchors.size()):
+		var anchor: Vector2 = yard_anchors[yi]
+		add_prop.call("shipping_container_cc0", anchor.x, anchor.y, float(yi) * 0.55, 1.0, 7.5)
+		add_prop.call("portable_generator" if yi % 2 == 0 else "exterior_aircon_unit",
+				anchor.x + rng.randf_range(-8.0, 8.0), anchor.y + rng.randf_range(6.0, 11.0),
+				rng.randf_range(0.0, TAU), 1.15, 3.8)
+		for k in range(4):
+			var sp_id: String = small_ids[(yi + k) % small_ids.size()]
+			var ox := anchor.x + rng.randf_range(-14.0, 14.0)
+			var oz := anchor.y + rng.randf_range(-12.0, 12.0)
+			var sc := 1.25 if sp_id == "old_tyre" else 1.1
+			add_prop.call(sp_id, ox, oz, rng.randf_range(0.0, TAU), sc, 3.2)
+
+	# 2. Roadside street lamps & barriers outside ring road shoulders
+	for rx in range(-440, 441, 88):
+		add_prop.call("street_lamp_02", float(rx), -516.0, 0.0, 2.0, 4.0)
+		add_prop.call("street_lamp_02", float(rx), 516.0, PI, 2.0, 4.0)
+		if (rx / 88) % 2 == 0:
+			add_prop.call("concrete_road_barrier", float(rx) + 22.0, -472.0, 0.0, 1.25, 3.5)
+			add_prop.call("concrete_road_barrier", float(rx) - 22.0, 472.0, PI, 1.25, 3.5)
+	for rz in range(-420, 421, 105):
+		add_prop.call("street_lamp_02", -526.0, float(rz), PI * 0.5, 2.0, 4.0)
+		add_prop.call("street_lamp_02", 526.0, float(rz), -PI * 0.5, 2.0, 4.0)
+
+	for prop_id in batches.keys():
+		var pid := String(prop_id)
+		var xfs: Array[Transform3D] = batches[pid]
+		var vis := 540.0 if pid == "shipping_container_cc0" else 380.0
+		CC0PropLibrary.spawn_multimesh(props_root, "RuinsCC0_" + pid, pid, xfs, vis, false)
+	print("[RUINS] CC0 props placed: %d instances across %d batches" % [placed_pts.size(), batches.size()])
 
 
 func _setup_fpv_camera_for_preset() -> void:
@@ -767,10 +854,21 @@ func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int
 			if nor_t != null:
 				mat.normal_texture = nor_t
 				mat.normal_enabled = true
-				mat.normal_scale = 1.30 if mname in ["brick", "concrete2", "rust", "rust2", "roof", "debris"] else 1.15
+				if mname.contains("asphalt") or mname.contains("road") or mname.contains("gravel") or mname.contains("dirt") or mname.contains("pavement"):
+					mat.normal_scale = 0.62
+				elif mname in ["brick", "concrete2", "rust", "rust2", "roof", "debris"]:
+					mat.normal_scale = 1.10
+				else:
+					mat.normal_scale = 0.90
 			var rough_t := _get_ruins_tex(slug, "rough")
 			if rough_t != null:
 				mat.roughness_texture = rough_t
+	var is_metal_mat := mname.contains("rust") or mname.contains("metal") or mname.contains("steel") or mname.contains("container")
+	if not is_metal_mat:
+		mat.metallic_specular = minf(mat.metallic_specular, 0.16)
+		mat.roughness = maxf(mat.roughness, 0.86)
+	else:
+		mat.metallic_specular = minf(mat.metallic_specular, 0.24)
 
 
 func _setup_ruins_atmosphere_fx(map_root: Node3D) -> void:
@@ -890,12 +988,12 @@ func _tune_map_environment() -> void:
 		env.ambient_light_energy = 0.50
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 1.02
-		env.tonemap_white = 6.0
+		env.tonemap_exposure = 1.00
+		env.tonemap_white = 5.8
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.06
-		env.adjustment_saturation = 1.08
+		env.adjustment_contrast = 1.05
+		env.adjustment_saturation = 1.07
 		env.volumetric_fog_enabled = false
 		env.volumetric_fog_density = 0.0
 		env.fog_height_density = 0.0
@@ -905,26 +1003,26 @@ func _tune_map_environment() -> void:
 		if _weather != 3:
 			env.fog_enabled = true
 			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-			env.fog_density = 0.00046
-			env.fog_light_color = Color(0.86, 0.72, 0.54)
-			env.fog_light_energy = 0.85
-			env.fog_sun_scatter = 0.46
-			env.fog_aerial_perspective = 0.34
-			env.fog_sky_affect = 0.30
+			env.fog_density = 0.00044
+			env.fog_light_color = Color(0.84, 0.72, 0.56)
+			env.fog_light_energy = 0.82
+			env.fog_sun_scatter = 0.44
+			env.fog_aerial_perspective = 0.44
+			env.fog_sky_affect = 0.32
 		env.glow_enabled = not lowspec
 		if not lowspec:
 			env.glow_normalized = true
-			env.glow_intensity = 0.32
-			env.glow_strength = 0.56
-			env.glow_bloom = 0.08
-			env.glow_hdr_threshold = 1.22
+			env.glow_intensity = 0.28
+			env.glow_strength = 0.52
+			env.glow_bloom = 0.06
+			env.glow_hdr_threshold = 1.24
 			env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
 		sun.rotation_degrees = Vector3(-25.0, 20.0, 0.0)
-		sun.light_color = Color(1.0, 0.84, 0.62)
-		sun.light_energy = 2.85
+		sun.light_color = Color(1.0, 0.84, 0.64)
+		sun.light_energy = 2.60
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
 		var fpv := get_node_or_null("Drone/FPVCamera") as Camera3D

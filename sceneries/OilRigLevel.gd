@@ -99,6 +99,7 @@ func _load_map_async() -> void:
 	await _maybe_yield_load(88.0,
 			"STEEL COLLIDERS & LODS…" if en else "СТАЛЕВІ КОЛІЗІЇ Й LOD…")
 	_build_steel_colliders()
+	call_deferred("_build_oilrig_cc0_deck_props")
 	_setup_oilrig_lods_and_occluders()
 	_connect_water_kill()
 	_setup_oilrig_gate_triggers()
@@ -130,6 +131,7 @@ func _load_map() -> void:
 	_attach_atlas_materials()
 	_nudge_clear_hangar_gates()
 	_build_steel_colliders()
+	call_deferred("_build_oilrig_cc0_deck_props")
 	_setup_oilrig_lods_and_occluders()
 	_connect_water_kill()
 	_setup_oilrig_gate_triggers()
@@ -294,47 +296,151 @@ func _tune_map_environment() -> void:
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if we != null and we.environment != null:
 		var env := we.environment
-		env.tonemap_exposure = 1.05
-		env.tonemap_white = 1.45
-		env.ambient_light_energy = 0.62
-		env.ambient_light_sky_contribution = 0.65
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_exposure = 1.00
+		env.tonemap_white = 5.8
+		env.ambient_light_energy = 0.56
+		env.ambient_light_sky_contribution = 0.68
 		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.04
+		env.adjustment_contrast = 1.05
 		env.adjustment_saturation = 1.06
-		# Source Environment_env: linear fog, colour 0.55/0.70/0.80, density
-		# 0.00085.  BigLevel's height fog is centred at _ground_y + 16 (~411 m)
-		# and drowned the sea (at y=0) in grey — restore the authored fog mode.
 		env.fog_height_density = 0.0
-		env.fog_aerial_perspective = 0.0
 		env.volumetric_fog_enabled = false
 		env.volumetric_fog_density = 0.0
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
 		env.ssao_enabled = false
-		# The 0.00085 value in the source .tscn is authored for close FPV views;
-		# from the review camera (1 km up) it whites out the whole rig.  Keep
-		# the authored fog colour but only a trace of distance haze so the rig
-		# reads like the Blender reference render.
-		env.fog_light_color = Color(0.55, 0.70, 0.80, 1.0)
-		env.fog_light_energy = 0.25
-		env.fog_density = 0.000015
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_light_color = Color(0.60, 0.72, 0.82, 1.0)
+		env.fog_light_energy = 0.78
+		env.fog_sun_scatter = 0.36
+		env.fog_density = 0.00024
+		env.fog_aerial_perspective = 0.48
+		env.fog_sky_affect = 0.35
 		env.glow_enabled = false
 		var pano := PanoramaSkyMaterial.new()
-		pano.panorama = load("res://maps/oil_rig/textures/kloofendal_sky.png")
+		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
+		var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) \
+				else load("res://maps/oil_rig/textures/kloofendal_sky.png") as Texture2D
+		pano.panorama = sky_tex
+		pano.filter = true
 		var sky := Sky.new()
 		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		sky.sky_material = pano
 		env.sky = sky
 		env.background_mode = Environment.BG_SKY
+		env.background_energy_multiplier = 0.88
 		env.background_color = Color(0.53, 0.70, 0.86, 1.0)
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
-		sun.rotation_degrees = Vector3(-38.0, 120.0, 0.0)
-		sun.light_energy = 1.65
-		sun.light_color = Color(1.0, 0.94, 0.85, 1.0)
+		sun.rotation_degrees = Vector3(-36.0, 120.0, 0.0)
+		sun.light_energy = 2.10
+		sun.light_color = Color(1.0, 0.93, 0.84, 1.0)
+		QualityManagerScript.apply_sun(sun)
+		if we != null and we.environment != null:
+			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 	var fill := get_node_or_null("FillLight") as DirectionalLight3D
 	if fill != null:
-		fill.light_energy = 0.24
+		fill.queue_free()
+
+
+func _build_oilrig_cc0_deck_props(retry: int = 0) -> void:
+	if _map_instance == null or not is_instance_valid(_map_instance):
+		return
+	if get_node_or_null("OilRigCC0DeckProps") != null:
+		return
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		if retry < 3:
+			call_deferred("_build_oilrig_cc0_deck_props", retry + 1)
+		return
+	var to_level := global_transform.affine_inverse()
+	var gates := _rig_gate_level_positions(to_level)
+	var spawn_pt := _rig_spawn_xform.origin
+	var hits: Array[Vector3] = []
+	var x := -176.0
+	while x <= 176.0:
+		var z := -176.0
+		while z <= 176.0:
+			var rq := PhysicsRayQueryParameters3D.create(Vector3(x, 260.0, z), Vector3(x, 2.0, z))
+			rq.collision_mask = 1
+			var hit := space.intersect_ray(rq)
+			if not hit.is_empty():
+				var nrm := hit["normal"] as Vector3
+				var pos := hit["position"] as Vector3
+				if nrm.y > 0.92 and pos.y >= 16.0 and pos.distance_to(spawn_pt) > 8.0:
+					var gate_ok := true
+					for gp in gates:
+						if pos.distance_to(gp) <= 12.0:
+							gate_ok = false
+							break
+					if gate_ok:
+						# Confirm level pad around footprint so props never overhang ledges
+						var flat_ok := true
+						for off in [Vector2(0.9, 0.0), Vector2(-0.9, 0.0), Vector2(0.0, 0.9), Vector2(0.0, -0.9)]:
+							var srq := PhysicsRayQueryParameters3D.create(
+								Vector3(pos.x + off.x, pos.y + 1.5, pos.z + off.y),
+								Vector3(pos.x + off.x, pos.y - 1.5, pos.z + off.y))
+							srq.collision_mask = 1
+							var shit := space.intersect_ray(srq)
+							if shit.is_empty() or absf((shit["position"] as Vector3).y - pos.y) > 0.08:
+								flat_ok = false
+								break
+						if flat_ok:
+							hits.append(pos)
+			z += 16.0
+		x += 16.0
+	if hits.is_empty():
+		if retry < 3:
+			call_deferred("_build_oilrig_cc0_deck_props", retry + 1)
+		return
+
+	var deck_root := Node3D.new()
+	deck_root.name = "OilRigCC0DeckProps"
+	add_child(deck_root)
+	var deck_pool := [
+		["barrel_01", 1.15],
+		["barrel_02", 1.15],
+		["wooden_crate_02", 1.15],
+		["portable_generator", 1.15],
+		["propane_tank", 1.25],
+		["exterior_aircon_unit", 1.15],
+		["industrial_storage_cart", 1.05],
+		["modular_industrial_pipes_01", 1.05],
+		["lifebuoy", 1.25],
+	]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 773190
+	var batches: Dictionary = {}
+	for i in range(mini(hits.size(), 64)):
+		var idx := (i * 7) % hits.size()
+		var pos := hits[idx]
+		var spec: Array = deck_pool[i % deck_pool.size()]
+		var pid := String(spec[0])
+		if not CC0PropLibrary.has_prop(pid):
+			continue
+		var sc := float(spec[1])
+		var yaw := rng.randf_range(0.0, TAU)
+		if not batches.has(pid):
+			var arr: Array[Transform3D] = []
+			batches[pid] = arr
+		(batches[pid] as Array[Transform3D]).append(
+			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), pos - Vector3(0.0, 0.02, 0.0)))
+	for pid in batches.keys():
+		CC0PropLibrary.spawn_multimesh(deck_root, "OilRigDeck_" + String(pid), String(pid),
+				batches[pid], 420.0, false)
+
+	if CC0PropLibrary.has_prop("ocean_buoy"):
+		var buoy_xfs: Array[Transform3D] = []
+		for bi in range(16):
+			var ang := TAU * float(bi) / 16.0
+			var rad := 260.0 + float(bi % 3) * 35.0
+			buoy_xfs.append(Transform3D(Basis(Vector3.UP, ang).scaled(Vector3.ONE * 1.4),
+					Vector3(cos(ang) * rad, -0.15, sin(ang) * rad)))
+		CC0PropLibrary.spawn_multimesh(deck_root, "OilRigOceanBuoys", "ocean_buoy",
+				buoy_xfs, 680.0, false)
+	print("[OILRIG] CC0 deck props placed: %d hits -> %d batches" % [hits.size(), batches.size()])
 
 
 func _connect_water_kill() -> void:
