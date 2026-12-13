@@ -310,6 +310,7 @@ var _pending_kamikaze_respawn := false
 ## Wave B3: enemy FPV interceptors arrive mid-mission, never at t = 0.
 var _kamikaze_wave_triggered := false
 var _kamikaze_wave_count := 0
+var _kamikaze_pool: Array[Node] = []
 var _airframe_fail_timer: Timer = null
 var _kamikaze_respawn_timer: Timer = null
 var _training_auto_restart_timer: Timer = null
@@ -777,7 +778,9 @@ func _ready() -> void:
 	_setup_vision_overlay()
 	_apply_osd_colors()
 	if not _defer_loading_dismiss:
-		call_deferred("_dismiss_global_loading_overlay")
+		await _dismiss_global_loading_overlay()
+		if not is_inside_tree() or not is_instance_valid(self):
+			return
 	# Mission entry always shows the flight HUD.  A stale "OSD off" from an
 	# earlier session used to hide every label after returning from the menu.
 	_osd_visible = true
@@ -1978,6 +1981,15 @@ func _maybe_yield_load(pct: float = -1.0, stage: String = "", budget_ms: float =
 		_load_slice_start_us = Time.get_ticks_usec()
 
 
+func _yield_load_frame(pct: float = -1.0, stage: String = "") -> void:
+	if pct >= 0.0:
+		_update_load_progress(pct, stage)
+	if not _should_yield_loading():
+		return
+	await get_tree().process_frame
+	_load_slice_start_us = Time.get_ticks_usec()
+
+
 func _load_map_async() -> void:
 	if _map_root == null:
 		return
@@ -1999,24 +2011,48 @@ func _load_map_async() -> void:
 	if not ResourceLoader.exists(path):
 		print("[BigLevel] map not found: ", path)
 		return
-	await _maybe_yield_load(55.0,
-			"ІНСТАНЦІЮВАННЯ СЦЕНИ КАРТИ…" if not MenuUI.is_english() else "INSTANTIATING MAP SCENE…")
-	var packed := ResourceLoader.load(path) as PackedScene
+	var en := MenuUI.is_english()
+	await _yield_load_frame(52.0,
+			"LOADING MAP SCENE…" if en else "ЗАВАНТАЖЕННЯ СЦЕНИ КАРТИ…")
+	var packed: PackedScene = null
+	if _should_yield_loading() and ResourceLoader.load_threaded_request(path, "PackedScene") == OK:
+		var prog := []
+		while true:
+			var status := ResourceLoader.load_threaded_get_status(path, prog)
+			if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				var frac := float(prog[0]) if prog.size() > 0 else 0.0
+				_update_load_progress(52.0 + frac * 6.0)
+				await get_tree().process_frame
+			else:
+				break
+		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
+			packed = ResourceLoader.load_threaded_get(path) as PackedScene
+	if packed == null:
+		packed = ResourceLoader.load(path) as PackedScene
 	if packed == null:
 		print("[BigLevel] map is not a scene: ", path)
 		return
+	await _yield_load_frame(58.0,
+			"INSTANTIATING MAP SCENE…" if en else "ІНСТАНЦІЮВАННЯ СЦЕНИ КАРТИ…")
 	var instance := packed.instantiate()
 	_map_root.add_child(instance)
-	await _maybe_yield_load(62.0)
+	await _yield_load_frame(62.0)
 	_apply_map_materials(instance)
+	await _yield_load_frame(66.0)
 	if not skip_material_upgrade and not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
 		var upgrader = load("res://scripts/util/material_upgrader.gd")
 		if upgrader != null:
+			await _yield_load_frame(69.0,
+					"UPGRADING MAP MATERIALS…" if en else "ОНОВЛЕННЯ МАТЕРІАЛІВ…")
 			upgrader.upgrade(instance, "legacy", QualityManagerScript.get_active_level())
+			await _yield_load_frame(73.0)
 			upgrader.apply_arch_weathering(instance, "legacy", null, 400.0, 0.0, false)
-	if not OS.has_environment("QA_NO_LEGACY_DETAIL"):
-		call_deferred("_scatter_legacy_map", instance)
+			await _yield_load_frame(76.0)
 	_prepare_bedrock_floor()
+	await _yield_load_frame(79.0)
+	if not OS.has_environment("QA_NO_LEGACY_DETAIL"):
+		await _scatter_legacy_map(instance)
+		await _yield_load_frame(82.0)
 	print("[BigLevel] loaded async ", path, " (mode ", Global.play_mode, ")")
 
 
@@ -5167,13 +5203,16 @@ func _maybe_trigger_kill_cam(impact_pos: Vector3, is_key_target: bool) -> bool:
 			live_drone.angular_velocity = Vector3.ZERO
 			live_drone.set_deferred("freeze", true)
 			_kill_cam_paused_drone = true
-		if _touch_controls != null and _touch_controls.has_method("_reset_sticks"):
+		if _touch_controls != null and is_instance_valid(_touch_controls) \
+				and _touch_controls.has_method("_reset_sticks"):
 			_touch_controls.call("_reset_sticks")
 	return ok
 
 
 func _on_kill_cam_finished() -> void:
 	_kill_cam_triggered = false
+	if not is_inside_tree():
+		return
 	var had_paused_drone := _kill_cam_paused_drone
 	_kill_cam_paused_drone = false
 	if _pending_combat_complete:
@@ -6114,15 +6153,41 @@ func _spawn_special_or_campaign() -> void:
 ## Wave B3: do NOT spawn interceptors at mission start.  The old opener put
 ## 1-2 hunters in the air before the player had even armed, which turned every
 ## sortie into a defensive scramble.  This only arms the mid-mission trigger.
+func _clear_kamikaze_pool() -> void:
+	for n in _kamikaze_pool:
+		if n != null and is_instance_valid(n) and bool(n.get("dormant_pooled")):
+			(n as Node).queue_free()
+	_kamikaze_pool.clear()
+
+
+func _pop_kamikaze_from_pool() -> Node:
+	while not _kamikaze_pool.is_empty():
+		var n: Node = _kamikaze_pool.pop_back()
+		if n != null and is_instance_valid(n) and n.is_inside_tree() \
+				and bool(n.get("dormant_pooled")):
+			return n
+	return null
+
+
 func _spawn_kamikaze_drones() -> void:
+	_clear_kamikaze_pool()
 	_kamikaze_wave_triggered = false
 	_kamikaze_wave_count = 0
+	if Global.play_mode == Global.PlayMode.COMBAT and is_inside_tree():
+		KamikazeDroneScript.prewarm()
+		for i in range(2):
+			var pooled := KamikazeDroneScript.new()
+			pooled.variant = i % 2
+			pooled.dormant_pooled = true
+			pooled.name = "EnemyKamikazePool_%d" % i
+			add_child(pooled)
+			_kamikaze_pool.append(pooled)
 
 
 ## Mid-mission trigger: 50% of the objective list down, or 65 s airborne while
 ## at least 85 m from the launch pad.  Runs once per mission window.
 func _maybe_trigger_kamikaze_wave() -> void:
-	if _kamikaze_wave_triggered or _mission_finished or not _mission_started:
+	if not is_inside_tree() or _kamikaze_wave_triggered or _mission_finished or not _mission_started:
 		return
 	if Global.play_mode != Global.PlayMode.COMBAT:
 		return
@@ -6139,22 +6204,25 @@ func _maybe_trigger_kamikaze_wave() -> void:
 	if _mission_time >= 65.0:
 		var pad := get_node_or_null("Respawn") as Node3D
 		var pad_xz := Vector2.ZERO
-		if pad != null:
+		if pad != null and is_instance_valid(pad):
 			pad_xz = Vector2(pad.global_position.x, pad.global_position.z)
 		var player := get_node_or_null("Drone") as Node3D
-		if player != null:
+		if player != null and is_instance_valid(player) and player.is_inside_tree():
 			var player_xz := Vector2(player.global_position.x, player.global_position.z)
 			far_ready = player_xz.distance_to(pad_xz) >= 85.0
 	if progress_ready or far_ready:
 		_kamikaze_wave_triggered = true
-		_spawn_kamikaze_wave()
+		call_deferred("_spawn_kamikaze_wave")
 
 
 ## Spawn up to 1-2 interceptors 210-260 m from the player while enforcing the
 ## live interceptor cap so respawns/waves never swarm the pilot.
 func _spawn_kamikaze_wave() -> void:
+	if not is_inside_tree() or _mission_finished or not _mission_started:
+		return
 	var player := get_node_or_null("Drone") as Node3D
-	if player == null or not is_instance_valid(player):
+	if player == null or not is_instance_valid(player) or not player.is_inside_tree() \
+			or not player.global_position.is_finite():
 		return
 	var tree := get_tree()
 	var alive := 0
@@ -6171,7 +6239,7 @@ func _spawn_kamikaze_wave() -> void:
 		return
 	var fwd := -player.global_transform.basis.z
 	fwd.y = 0.0
-	if fwd.length_squared() < 0.0001:
+	if not fwd.is_finite() or fwd.length_squared() < 0.0001:
 		fwd = Vector3.FORWARD
 	fwd = fwd.normalized()
 	var origin := player.global_position
@@ -6194,16 +6262,28 @@ func _spawn_kamikaze_wave() -> void:
 				best_dist = flat_dist
 				best_pos = cand
 		var gy := _find_ground_y(best_pos.x, best_pos.z)
+		if not is_finite(gy):
+			gy = 0.0
 		var spawn_pos := Vector3(best_pos.x,
 				gy + randf_range(25.0, 45.0), best_pos.z)
-		var enemy := KamikazeDroneScript.new()
-		enemy.variant = (_kamikaze_wave_count + i) % 2
-		enemy.name = "EnemyKamikazeWave%d_%d" % [_kamikaze_wave_count, i]
-		enemy.set_primary_target(false)
-		add_child(enemy)
-		enemy.global_position = spawn_pos
-		enemy.activate()
-		enemy.destroyed.connect(_on_kamikaze_destroyed.bind(enemy))
+		var pooled := _pop_kamikaze_from_pool() as EnemyKamikazeDrone
+		var enemy: EnemyKamikazeDrone = pooled
+		if enemy != null and is_instance_valid(enemy):
+			enemy.name = "EnemyKamikazeWave%d_%d" % [_kamikaze_wave_count, i]
+			var cb := _on_kamikaze_destroyed.bind(enemy)
+			if not enemy.destroyed.is_connected(cb):
+				enemy.destroyed.connect(cb)
+			enemy.deploy_from_pool(spawn_pos, false, origin)
+		else:
+			enemy = KamikazeDroneScript.new()
+			enemy.variant = (_kamikaze_wave_count + i) % 2
+			enemy.name = "EnemyKamikazeWave%d_%d" % [_kamikaze_wave_count, i]
+			enemy.set_primary_target(false)
+			add_child(enemy)
+			enemy.global_position = spawn_pos
+			enemy._safe_look_at(origin)
+			enemy.activate()
+			enemy.destroyed.connect(_on_kamikaze_destroyed.bind(enemy))
 		_kamikaze_wave_count += 1
 		print("[KAMIKAZE] wave spawn: ", enemy.name, " at ", spawn_pos,
 				" dist=", roundf(best_dist))
@@ -6214,6 +6294,8 @@ func _spawn_kamikaze_wave() -> void:
 
 
 func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
+	if not is_inside_tree():
+		return
 	var valid_unit := unit != null and is_instance_valid(unit)
 	var is_primary := bool(unit.get("is_primary_target")) if valid_unit else false
 	var hit_player := bool(unit.get("impacted_player")) if valid_unit else false
@@ -6228,9 +6310,11 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 	_payload_hits += 1
 	CombatSfxScript.play_hitmarker(self, true)
 	var strike_pos := Vector3.ZERO
-	if valid_unit and unit is Node3D:
-		strike_pos = (unit as Node3D).global_position
-		_last_strike_pos = strike_pos
+	if valid_unit and unit is Node3D and (unit as Node3D).is_inside_tree():
+		var upos := (unit as Node3D).global_position
+		if upos.is_finite():
+			strike_pos = upos
+			_last_strike_pos = strike_pos
 	if not is_primary:
 		_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ ЗБИТО +%d" % points,
 				"ENEMY INTERCEPTOR DOWN +%d" % points))
@@ -8810,8 +8894,13 @@ func _on_reb_failsafe(active: bool) -> void:
 
 
 func notify_weapon_hit(killed: bool = false) -> void:
-	_weapon_hit_killed = killed
-	_weapon_hit_timer = 0.24 if killed else 0.16
+	if killed:
+		_weapon_hit_killed = true
+		_weapon_hit_timer = 0.28
+	else:
+		if _weapon_hit_timer <= 0.0:
+			_weapon_hit_killed = false
+		_weapon_hit_timer = maxf(_weapon_hit_timer, 0.18)
 	if _weapon_reticle != null and is_instance_valid(_weapon_reticle):
 		_weapon_reticle.queue_redraw()
 
@@ -8832,37 +8921,44 @@ func _setup_weapon_reticle() -> void:
 func _draw_weapon_reticle() -> void:
 	if _weapon_reticle == null or not is_instance_valid(_weapon_reticle):
 		return
-	if not _has_mounted_weapon() or not _osd_visible:
+	if not _osd_visible:
 		return
 	if camera != null and camera.name != "FPVCamera":
 		return
+	var has_weapon := _has_mounted_weapon()
+	if not has_weapon and _weapon_hit_timer <= 0.0:
+		return
 	var c := _weapon_reticle.size * 0.5
-	var wid := str(_weapon_controller.call("get_weapon_id")) if (_weapon_controller != null and _weapon_controller.has_method("get_weapon_id")) else "none"
-	var bloom := float(_weapon_controller.call("get_crosshair_bloom")) if (_weapon_controller != null and _weapon_controller.has_method("get_crosshair_bloom")) else 0.0
-	var gap := (10.0 if wid == "shotgun" else 6.0) + bloom * 18.0
-	var tick := 8.0
-	var col := Color(1.0, 0.90, 0.36, 0.88)
-	var shadow := Color(0.0, 0.0, 0.0, 0.72)
-	if wid == "shotgun":
-		var spread_r := 16.0 + bloom * 14.0
-		_weapon_reticle.draw_arc(c, spread_r, 0.0, TAU, 36, shadow, 3.8, true)
-		_weapon_reticle.draw_arc(c, spread_r, 0.0, TAU, 36, Color(1.0, 0.90, 0.36, 0.86), 1.9, true)
-	for off in [Vector2(1.0, 1.0), Vector2.ZERO]:
-		var k: Color = shadow if off != Vector2.ZERO else col
-		var w := 3.8 if off != Vector2.ZERO else 2.2
-		_weapon_reticle.draw_line(c + off + Vector2(-gap - tick, 0), c + off + Vector2(-gap, 0), k, w)
-		_weapon_reticle.draw_line(c + off + Vector2(gap, 0), c + off + Vector2(gap + tick, 0), k, w)
-		_weapon_reticle.draw_line(c + off + Vector2(0, -gap - tick), c + off + Vector2(0, -gap), k, w)
-		_weapon_reticle.draw_line(c + off + Vector2(0, gap), c + off + Vector2(0, gap + tick), k, w)
-	_weapon_reticle.draw_circle(c, 3.0, shadow)
-	_weapon_reticle.draw_circle(c, 2.2, col)
+	if has_weapon:
+		var wid := str(_weapon_controller.call("get_weapon_id")) if (_weapon_controller != null and _weapon_controller.has_method("get_weapon_id")) else "none"
+		var bloom := float(_weapon_controller.call("get_crosshair_bloom")) if (_weapon_controller != null and _weapon_controller.has_method("get_crosshair_bloom")) else 0.0
+		var gap := (10.0 if wid == "shotgun" else 6.0) + bloom * 18.0
+		var tick := 8.0
+		var col := Color(1.0, 0.90, 0.36, 0.88)
+		var shadow := Color(0.0, 0.0, 0.0, 0.72)
+		if wid == "shotgun":
+			var spread_r := 16.0 + bloom * 14.0
+			_weapon_reticle.draw_arc(c, spread_r, 0.0, TAU, 36, shadow, 3.8, true)
+			_weapon_reticle.draw_arc(c, spread_r, 0.0, TAU, 36, Color(1.0, 0.90, 0.36, 0.86), 1.9, true)
+		for off in [Vector2(1.0, 1.0), Vector2.ZERO]:
+			var k: Color = shadow if off != Vector2.ZERO else col
+			var w := 3.8 if off != Vector2.ZERO else 2.2
+			_weapon_reticle.draw_line(c + off + Vector2(-gap - tick, 0), c + off + Vector2(-gap, 0), k, w)
+			_weapon_reticle.draw_line(c + off + Vector2(gap, 0), c + off + Vector2(gap + tick, 0), k, w)
+			_weapon_reticle.draw_line(c + off + Vector2(0, -gap - tick), c + off + Vector2(0, -gap), k, w)
+			_weapon_reticle.draw_line(c + off + Vector2(0, gap), c + off + Vector2(0, gap + tick), k, w)
+		_weapon_reticle.draw_circle(c, 3.0, shadow)
+		_weapon_reticle.draw_circle(c, 2.2, col)
 	if _weapon_hit_timer > 0.0:
-		var a := clampf(_weapon_hit_timer / (0.24 if _weapon_hit_killed else 0.16), 0.0, 1.0)
-		var hcol := Color(1.0, 0.25, 0.20, a) if _weapon_hit_killed else Color(1.0, 0.95, 0.70, a)
-		var h_near := 6.0
-		var h_far := 16.0 if _weapon_hit_killed else 12.5
+		var a := clampf(_weapon_hit_timer / (0.28 if _weapon_hit_killed else 0.18), 0.0, 1.0)
+		var hcol := Color(1.0, 0.15, 0.14, a) if _weapon_hit_killed else Color(1.0, 1.0, 1.0, a)
+		var hshadow := Color(0.0, 0.0, 0.0, 0.78 * a)
+		var h_near := 5.5
+		var h_far := 17.5 if _weapon_hit_killed else 13.5
+		var hw := 3.2 if _weapon_hit_killed else 2.4
 		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-			_weapon_reticle.draw_line(c + d * h_near, c + d * h_far, hcol, 2.8 if _weapon_hit_killed else 2.2, true)
+			_weapon_reticle.draw_line(c + d * h_near, c + d * h_far, hshadow, hw + 1.6, true)
+			_weapon_reticle.draw_line(c + d * h_near, c + d * h_far, hcol, hw, true)
 
 
 func _setup_telemetry() -> void:
@@ -9137,18 +9233,30 @@ func _update_telemetry(delta: float) -> void:
 		if input_arr is Array and input_arr.size() > 0:
 			throttle = clampf(input_arr[0], 0.0, 1.0)
 	var p := DroneCatalog.preset(Global.drone_preset)
+	var cells := maxi(int(drone.battery_cells), 1)
+	var v_nom := float(drone.battery_cell_voltage_rest) * float(cells)
 	var current := 0.4
-	var cell_v := _battery / 6.0
+	var cell_v := _battery / float(cells)
 	if armed:
 		# The drone owns the real pack model (LiPo vs Li-ion internal
 		# resistance, burst current, sustained heat soak).
-		current = drone.battery_current_draw
-		_battery = drone.battery_voltage
-		cell_v = drone.battery_cell_voltage
+		current = float(drone.battery_current_draw)
+		if current <= 0.05:
+			var base_a := 1.4
+			var max_a := float(p.get("battery_max_current", 75.0))
+			current = base_a + throttle * throttle * maxf(max_a - base_a, 12.0)
+		_battery = float(drone.battery_voltage)
+		if _battery <= 0.01:
+			_battery = clampf(v_nom - current * 0.025, v_nom * 0.75, v_nom)
+		cell_v = float(drone.battery_cell_voltage)
+		if cell_v <= 0.01:
+			cell_v = _battery / float(cells)
 	else:
 		# Ground idle: avionics draw only, the pack is not under load.
 		current = 0.4
-		cell_v = _battery / 6.0
+		var rest_v := float(drone.battery_voltage) if float(drone.battery_voltage) > 0.1 else v_nom
+		_battery = lerpf(_battery, rest_v, minf(1.0, delta * 3.0))
+		cell_v = _battery / float(cells)
 	_mah += current * delta / 3.6
 	# Pack integration stays per-frame; every readout below is recomputed and
 	# shaped at ~16.7 Hz to keep text shaping off the per-frame budget.
@@ -9555,9 +9663,12 @@ func _setup_fpv_camera_for_preset() -> void:
 	_base_fpv_fov = clampf(float(p.get("fpv_fov", 110.0)), 80.0, 120.0)
 	cam.cull_mask = 1
 	cam.fov = _base_fpv_fov
-	cam.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.010, 0.035)
+	cam.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.015, 0.025)
 	cam.far = 2500.0
-	cam.position = p.get("fpv_cam_pos", Vector3(0.0, 0.056, -0.044))
+	var cam_pos: Vector3 = p.get("fpv_cam_pos", Vector3(0.0, 0.056, -0.044))
+	if bool(p.get("fpv_quad_ufds", false)):
+		cam_pos.y += 0.012
+	cam.position = cam_pos
 	# Anti-clip reads this as the camera's home offset; keep it authoritative
 	# even when the lens is currently pulled back from nearby geometry.
 	cam.set_meta("desired_local_pos", cam.position)
@@ -10128,6 +10239,7 @@ func _prewarm_scene_rendering() -> void:
 		if prewarmer_script != null:
 			prewarm_rig = prewarmer_script.prewarm_all(self, cam)
 		ReconKillCamScript.prewarm()
+		KamikazeDroneScript.prewarm()
 	for i in range(3):
 		var yaw := TAU * float(i) / 3.0
 		cam.global_position = eye
@@ -10834,19 +10946,19 @@ func _activate_fpv_payload() -> void:
 
 
 func _on_kamikaze_respawn_timer_timeout() -> void:
-	if _mission_finished or _victory_scheduled or _pending_combat_complete:
+	if not is_inside_tree() or _mission_finished or _victory_scheduled or _pending_combat_complete:
 		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
 		_pending_kamikaze_respawn = true
 		return
-	_execute_kamikaze_respawn()
+	call_deferred("_execute_kamikaze_respawn")
 
 
 func _execute_kamikaze_respawn() -> void:
-	if _mission_finished:
+	if not is_inside_tree() or _mission_finished:
 		return
 	var drone := get_node_or_null("Drone") as Drone
-	if drone == null or not is_instance_valid(drone):
+	if drone == null or not is_instance_valid(drone) or not drone.is_inside_tree():
 		return
 	drone.visible = true
 	drone.freeze = false

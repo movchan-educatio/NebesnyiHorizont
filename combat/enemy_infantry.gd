@@ -33,9 +33,9 @@ const FrontlineTerrainScript = preload("res://scripts/util/frontline_terrain.gd"
 @export var burst_pause_max := 1.95
 ## A drone this close triggers squad reactions: ~55% scatter/seek cover,
 ## while the remaining ~45% track and actively engage with small-arms fire.
-@export var panic_range := 68.0
+@export var panic_range := 78.0
 @export var panic_chance := 0.55
-@export var scatter_speed := 5.4
+@export var scatter_speed := 6.6
 @export var variant: String = ""
 
 var health := 0.0
@@ -137,6 +137,10 @@ var _alert_forwarded := false
 var _collision_node: CollisionShape3D = null
 var _collision_box: BoxShape3D = null
 var _convoy_target: Node3D = null
+var _run_lean_x := 0.0
+var _run_bank_z := 0.0
+var _prev_inf_yaw := 0.0
+var _sprint_bob_y := 0.0
 
 
 ## Squads get a deterministic class mix: 55% assault, 25% heavy, 20% sniper.
@@ -866,6 +870,7 @@ func _try_step_with_steer(dir: Vector3, step_dist: float) -> Vector3:
 
 
 func _find_cover_direction() -> Vector3:
+	_has_cover_target = false
 	var away := global_position - _drone.global_position
 	away.y = 0.0
 	if away.length_squared() < 0.01:
@@ -874,28 +879,42 @@ func _find_cover_direction() -> Vector3:
 	var world := get_world_3d()
 	var space := world.direct_space_state if world != null else null
 	var best_dir := away.rotated(Vector3.UP, randf_range(-0.65, 0.65))
-	var best_score := -1.0
+	var best_score := -1.0e9
+	var best_cover_pt := Vector3.ZERO
+	var found_cover_pt := false
 	var drone_pos := _drone.global_position
 	_ensure_ray_queries()
 	_ray_exclude.clear()
 	_ray_exclude.append(get_rid())
-	for i in range(8):
-		var cand := away.rotated(Vector3.UP, TAU * float(i) / 8.0)
+	for i in range(10):
+		var cand := away.rotated(Vector3.UP, TAU * float(i) / 10.0)
 		if not _can_step(cand, 2.2):
 			continue
-		var score := cand.dot(away) * 1.5
+		var score := cand.dot(away) * 1.4
+		var cand_cover := false
+		var cand_pt := Vector3.ZERO
 		if space != null:
-			var sample := global_position + cand * 12.0 + Vector3.UP * 1.4
-			_los_query.from = sample
-			_los_query.to = drone_pos
-			_los_query.exclude = _ray_exclude
-			var hit := space.intersect_ray(_los_query)
-			if not hit.is_empty() and hit.get("collider") != _drone:
-				score += 4.0
-		score += randf_range(0.0, 0.6)
+			for probe_d: float in [6.0, 13.0]:
+				var sample := global_position + cand * probe_d + Vector3.UP * 1.35
+				_los_query.from = sample
+				_los_query.to = drone_pos
+				_los_query.exclude = _ray_exclude
+				var hit := space.intersect_ray(_los_query)
+				if not hit.is_empty() and hit.get("collider") != _drone:
+					score += 5.0 if probe_d < 8.0 else 3.2
+					cand_cover = true
+					cand_pt = global_position + cand * probe_d
+					break
+		score += randf_range(0.0, 0.5)
 		if score > best_score:
 			best_score = score
 			best_dir = cand
+			if cand_cover:
+				best_cover_pt = cand_pt
+				found_cover_pt = true
+	if found_cover_pt:
+		_cover_target = best_cover_pt
+		_has_cover_target = true
 	return best_dir
 
 
@@ -1032,40 +1051,42 @@ func _update_panic(delta: float = 0.016) -> void:
 	_threat_eval_timer -= delta
 	if _threat_eval_timer > 0.0:
 		return
-	_threat_eval_timer = 0.35
+	_threat_eval_timer = 0.22
 	var dist := global_position.distance_to(_drone.global_position)
-	var eval_range := maxf(panic_range, 70.0)
+	var eval_range := maxf(panic_range, 78.0)
 	if dist > eval_range:
 		_panic_checked = false
 		return
-	var aware := _los_clear or dist <= 36.0
+	var aware := _los_clear or dist <= 42.0
 	if not aware:
 		return
 	if _panic_state == 2:
 		# If the player flanks into close range with LOS, break cover and relocate!
-		if _los_clear and dist <= 22.0 and _role_evader:
+		if _los_clear and dist <= 26.0 and _role_evader:
 			_panic_dir = _find_cover_direction()
 			_panic_state = 1
-			_panic_timer = randf_range(1.6, 2.8)
+			_panic_timer = randf_range(1.4, 2.5)
 		return
 	if _panic_state != 0:
 		return
 	if _role_evader:
 		_panic_dir = _find_cover_direction()
 		_panic_state = 1
-		_panic_timer = randf_range(2.2, 3.6)
+		_panic_timer = randf_range(1.8, 3.2)
 		_try_callout()
-	elif dist <= 16.0:
-		# Active shooter emergency dodge when a drone dives straight into close range.
+		_alert_group(global_position)
+	elif dist <= 24.0:
+		# Active shooter tactical bounding dash sideways to avoid diving drone.
 		var to_d := _drone.global_position - global_position
 		to_d.y = 0.0
 		var side := Vector3(-to_d.z, 0.0, to_d.x)
 		if side.length_squared() < 0.01:
 			side = Vector3.RIGHT
+		_has_cover_target = false
 		_panic_dir = side.normalized() * _strafe_dir
 		_strafe_dir = -_strafe_dir
 		_panic_state = 1
-		_panic_timer = randf_range(1.1, 1.8)
+		_panic_timer = randf_range(1.0, 1.55)
 
 
 func _panic_step(delta: float) -> void:
@@ -1103,17 +1124,24 @@ func _panic_step(delta: float) -> void:
 			_apply_squad_separation(delta)
 		_snap_to_ground()
 		_set_locomotion(delta, scatter_speed if moved else 0.0)
-		if _panic_timer <= 0.0:
+		if _panic_timer <= 0.0 or (_has_cover_target and global_position.distance_to(_cover_target) < 2.2):
+			_has_cover_target = false
 			if _role_evader:
 				_panic_state = 2
-				_panic_timer = randf_range(2.0, 3.8)
+				_panic_timer = randf_range(1.8, 3.2)
 			else:
 				_panic_state = 0
 		return
-	# Cover crouch: check periodically whether cover broke or threat passed.
+	# Cover crouch: peek and fire upward bursts if clear LOS exists while crouched behind cover.
 	_panic_timer -= delta
 	_snap_to_ground()
 	_set_locomotion(delta, 0.0)
+	if _can_engage() and _reload_timer <= 0.0:
+		if _aim_at_drone(delta):
+			_shot_cd -= delta
+			if _shot_cd <= 0.0:
+				_fire()
+				_shot_cd = shot_interval * 1.35
 	if _panic_timer <= 0.0:
 		_panic_state = 0
 
@@ -1216,7 +1244,7 @@ func _is_crouched_or_settling() -> bool:
 
 func _update_pose(delta: float) -> void:
 	var target := 1.0 if _crouching else 0.0
-	_prone_pose = move_toward(_prone_pose, target, delta * 3.5)
+	_prone_pose = move_toward(_prone_pose, target, delta * 6.0)
 	if _collision_box != null and _collision_node != null:
 		_collision_box.size.y = lerpf(2.75, 1.55, _prone_pose)
 		_collision_node.position.y = lerpf(1.68, 0.92, _prone_pose)
@@ -1224,8 +1252,14 @@ func _update_pose(delta: float) -> void:
 		return
 	if _detailed_rig != null:
 		_detailed_rig.set_crouch(_crouching)
-	elif _model != null:
-		_model.rotation.x = -1.25 * _prone_pose
+	if _model != null and is_instance_valid(_model):
+		if _detailed_rig != null:
+			_model.rotation.x = _run_lean_x
+			_model.rotation.z = _run_bank_z
+			_model.position.y = _sprint_bob_y
+		else:
+			_model.rotation.x = -1.25 * _prone_pose + _run_lean_x
+			_model.rotation.z = _run_bank_z
 
 
 ## Audio is a presentation layer: never spawn 3D voices for soldiers the
@@ -1260,13 +1294,21 @@ func _set_locomotion(delta: float, speed: float) -> void:
 						global_position + Vector3.UP * 0.12, -12.0)
 	else:
 		_step_timer = 0.0
-	var target_stride := clampf(speed / 2.2, 0.0, 1.35)
-	_stride = lerpf(_stride, target_stride, clampf(delta * 6.0, 0.0, 1.0))
+	var target_stride := clampf(speed / 2.2, 0.0, 1.45)
+	_stride = lerpf(_stride, target_stride, clampf(delta * 7.5, 0.0, 1.0))
+	if _stride > 0.01 or target_stride > 0.01:
+		_walk_phase += delta * (2.0 + speed * 3.4)
+	var sprint_w := clampf((speed - 1.2) / 5.0, 0.0, 1.0) * (1.0 - _prone_pose)
+	var yaw_rate := angle_difference(_prev_inf_yaw, rotation.y) / maxf(delta, 0.004)
+	_prev_inf_yaw = rotation.y
+	var desired_lean := -0.24 * sprint_w - 0.10 * _prone_pose
+	var desired_bank := clampf(yaw_rate * 0.075, -0.18, 0.18) + sin(_walk_phase) * 0.065 * sprint_w
+	_run_lean_x = lerpf(_run_lean_x, desired_lean, clampf(delta * 8.5, 0.0, 1.0))
+	_run_bank_z = lerpf(_run_bank_z, desired_bank, clampf(delta * 8.5, 0.0, 1.0))
+	_sprint_bob_y = lerpf(_sprint_bob_y, absf(sin(_walk_phase)) * 0.095 * sprint_w, clampf(delta * 10.0, 0.0, 1.0))
 	if _mobile_visual_lod_enabled() and (_using_proxy \
 			or (_distance > 125.0 and _model != null and not _model.visible)):
 		return
-	if _stride > 0.01 or target_stride > 0.01:
-		_walk_phase += delta * (2.0 + speed * 3.2)
 	if _detailed_rig != null and not _using_proxy:
 		_detailed_rig.set_walk(_walk_phase, _stride)
 		return
@@ -1388,7 +1430,7 @@ func _aim_at_drone(delta: float) -> bool:
 		return false
 	var desired_yaw := atan2(-flat.x, -flat.z)
 	rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(delta * 7.5, 0.0, 1.0))
-	var desired_pitch := clampf(atan2(to.y - 2.22, flat.length()), -0.22, 1.32)
+	var desired_pitch := clampf(atan2(to.y - 2.22, flat.length()), -0.22, 1.42)
 	if _detailed_rig != null and not _using_proxy:
 		_detailed_rig.set_aim_pitch(desired_pitch)
 	elif _pitch != null:
@@ -1423,11 +1465,11 @@ func _fire() -> void:
 	dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
 			randf_range(-1.0, 1.0)) * spread).normalized()
 	var speed := tracer_speed
-	var width := 1.65
-	var color := Color(1.0, 0.58, 0.16)
+	var width := 2.25 if variant == "heavy" else (2.05 if variant == "sniper" else 1.95)
+	var color := Color(1.0, 0.36, 0.12) if variant == "heavy" else (Color(1.0, 0.92, 0.42) if variant == "sniper" else Color(1.0, 0.62, 0.14))
 	if _demo_visual:
 		speed = 55.0
-		width = 1.85
+		width = 2.05
 		color = Color(1.0, 0.88, 0.45)
 	var tracer_parent := get_parent()
 	if tracer_parent != null:
@@ -1479,10 +1521,10 @@ func _muzzle_flash(position: Vector3) -> void:
 	core.material_override = _muzzle_core_mat
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	flash.add_child(core)
-	var life := 0.28 if _demo_visual else 0.10
+	var life := 0.28 if _demo_visual else 0.12
 	var tween := flash.create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(flash, "scale", Vector3.ONE * 2.6, life)
+	tween.tween_property(flash, "scale", Vector3.ONE * 3.25, life)
 	tween.tween_property(material, "albedo_color", Color(1.0, 0.42, 0.05, 0.0), life)
 	tween.chain().tween_callback(flash.queue_free)
 

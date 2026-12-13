@@ -40,10 +40,25 @@ func _scatter_legacy_map(_instance: Node3D) -> void:
 	pass
 
 
+static func clear_static_caches() -> void:
+	pass
+
+
+func _exit_tree() -> void:
+	_lis_outpost_exclusions.clear()
+	_lis_edge_xp.clear()
+	_lis_edge_xm.clear()
+	_lis_edge_zp.clear()
+	_lis_edge_zm.clear()
+	_water_mask = null
+	_map_instance = null
+	super._exit_tree()
+
+
 func _ready() -> void:
-	MAP_GROUND_SAFE = 840.0
-	MAP_FLIGHT_BOUND = 960.0
-	MAP_AIR_SAFE = 900.0
+	MAP_GROUND_SAFE = 580.0
+	MAP_FLIGHT_BOUND = 660.0
+	MAP_AIR_SAFE = 620.0
 	_ground_y = 8.0
 	set_meta("disable_procedural_grass", true)
 	skip_material_upgrade = true
@@ -63,18 +78,22 @@ func _load_map_async() -> void:
 				_map_instance = c
 				break
 	if _map_instance != null and _map_instance.has_method("_build"):
-		await _maybe_yield_load(68.0,
+		await _yield_load_frame(68.0,
 				"FOREST SCATTER & COLLISIONS…" if en else "ЛІСОВИЙ МАСИВ ТА КОЛІЗІЇ…")
 		_map_instance.call("_build")
 	_neutralize_map_extras()
-	await _maybe_yield_load(80.0,
+	await _yield_load_frame(78.0,
 			"OUTER FOREST PERIMETER…" if en else "РОЗШИРЕНИЙ ПЕРИМЕТР ЛІСУ…")
-	_build_lis_expanded_ring()
-	await _maybe_yield_load(90.0,
+	_build_lis_expanded_ring(false)
+	await get_tree().physics_frame
+	await _yield_load_frame(84.0,
+			"FOREST CAMP PROPS…" if en else "ТАБІРНІ ОБ'ЄКТИ ЛІСУ…")
+	_build_lis_cc0_camp_props()
+	await _yield_load_frame(90.0,
 			"RIVER MASK & HYDROPHYSICS…" if en else "РІЧКОВА МАСКА Й ГІДРОФІЗИКА…")
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
-	await _maybe_yield_load(95.0,
+	await _yield_load_frame(95.0,
 			"FINALIZING FOREST…" if en else "ФІНАЛІЗАЦІЯ ЛІСУ…")
 
 
@@ -127,7 +146,7 @@ func _lis_outer_height(x: float, z: float) -> float:
 	return lerpf(border_h, base_outer, blend)
 
 
-func _build_lis_expanded_ring() -> void:
+func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 	if _map_instance == null:
 		return
 	var tp := _map_instance.find_child("terrain_playable", true, false) as MeshInstance3D
@@ -326,7 +345,8 @@ func _build_lis_expanded_ring() -> void:
 				Callable(self, "_lis_outer_height"),
 				Callable(LisWaterMaskScript, "river_center_x"),
 				Callable(LisWaterMaskScript, "river_half_width"))
-	call_deferred("_build_lis_cc0_camp_props")
+	if defer_cc0:
+		call_deferred("_build_lis_cc0_camp_props")
 
 
 func _build_lis_cc0_camp_props(retry: int = 0) -> void:

@@ -107,9 +107,9 @@ func _scatter_legacy_map(_instance: Node3D) -> void:
 
 
 func _ready() -> void:
-	MAP_GROUND_SAFE = 720.0
-	MAP_FLIGHT_BOUND = 840.0
-	MAP_AIR_SAFE = 780.0
+	MAP_GROUND_SAFE = 560.0
+	MAP_FLIGHT_BOUND = 650.0
+	MAP_AIR_SAFE = 610.0
 	_ground_y = 0.0
 	set_meta("disable_procedural_grass", true)
 	skip_material_upgrade = true
@@ -129,17 +129,21 @@ func _load_map_async() -> void:
 				_map_instance = c as Node3D
 				break
 	if _map_instance != null:
-		await _maybe_yield_load(68.0,
+		await _yield_load_frame(68.0,
 				"RUINS COLLIDERS…" if en else "КОЛІЗІЇ РУЇН…")
 		_setup_ruins_collisions(_map_instance)
-		await _maybe_yield_load(76.0,
+		await _yield_load_frame(76.0,
 				"RUINS PBR MATERIALS…" if en else "МАТЕРІАЛИ РУЇН…")
 		_setup_ruins_animations(_map_instance)
 		_apply_ruins_materials(_map_instance)
-		await _maybe_yield_load(84.0,
+		await _yield_load_frame(84.0,
 				"INDUSTRIAL DISTRICTS…" if en else "ПРОМИСЛОВІ РАЙОНИ…")
-		_build_ruins_expanded_perimeter()
-		await _maybe_yield_load(94.0,
+		var peri_root := _build_ruins_expanded_perimeter(false)
+		await get_tree().physics_frame
+		await _yield_load_frame(90.0,
+				"RUINS PROPS…" if en else "ДЕТАЛІ РУЇН…")
+		_build_ruins_cc0_props(peri_root)
+		await _yield_load_frame(95.0,
 				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
 		_setup_ruins_atmosphere_fx(_map_instance)
 
@@ -163,9 +167,9 @@ func _load_map() -> void:
 		_setup_ruins_atmosphere_fx(_map_instance)
 
 
-func _build_ruins_expanded_perimeter() -> void:
+func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 	if _map_instance == null:
-		return
+		return null
 	_outer_building_exclusions.clear()
 	_paved_road_exclusions.clear()
 	var peri_root := Node3D.new()
@@ -302,7 +306,8 @@ func _build_ruins_expanded_perimeter() -> void:
 			var mi := mi_n as MeshInstance3D
 			if mi != null and mi.mesh != null:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				mi.visibility_range_end = 460.0
+				mi.visibility_range_end = 680.0
+				mi.visibility_range_end_margin = 60.0
 				var cs := CollisionShape3D.new()
 				var tri := mi.mesh.create_trimesh_shape()
 				if tri is ConcavePolygonShape3D:
@@ -358,7 +363,9 @@ func _build_ruins_expanded_perimeter() -> void:
 		g_mmi.visibility_range_end_margin = 24.0
 		g_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		peri_root.add_child(g_mmi)
-	call_deferred("_build_ruins_cc0_props", peri_root)
+	if defer_cc0:
+		call_deferred("_build_ruins_cc0_props", peri_root)
+	return peri_root
 
 
 func _build_ruins_cc0_props(peri_root: Node3D) -> void:

@@ -530,10 +530,13 @@ func update_vsync() -> void:
 
 
 func update_fps_limit() -> void:
-	# Default pacing is a smooth 60 Hz; 0 (uncapped) is normalised to 60 so
-	# frame time stays consistent and devices do not thermal-throttle.
+	# Default pacing is a smooth 60 Hz; Eco mode caps at 45 FPS to prevent
+	# thermal throttling on iPhone/iOS. 0 (uncapped) is normalised to 60 so
+	# frame time stays consistent.
 	var limit := int(graphics_settings.get("fps_limit", 60))
-	if limit <= 0:
+	if bool(graphics_settings.get("eco_mode", false)):
+		limit = 45
+	elif limit <= 0:
 		limit = 60
 	if _power_state == PowerState.MENU or _power_state == PowerState.PAUSE or _power_state == PowerState.HUD_EDITOR:
 		Engine.max_fps = 30
@@ -612,6 +615,8 @@ func set_eco_mode(enabled: bool, persist: bool = true) -> void:
 	if enabled:
 		graphics_settings["msaa"] = GameMSAA.OFF
 		graphics_settings["vsync"] = true
+		graphics_settings["fps_limit"] = 45
+	elif int(graphics_settings.get("fps_limit", 60)) == 45:
 		graphics_settings["fps_limit"] = 60
 	update_msaa()
 	update_shadows()
@@ -665,19 +670,19 @@ func apply_quality_preset(level: int) -> void:
 			graphics_settings["af"] = GameAF.X2
 			graphics_settings["shadows"] = Shadows.LOW
 			graphics_settings["vsync"] = true
-			graphics_settings["fps_limit"] = 60
+			graphics_settings["fps_limit"] = 45 if eco else 60
 		QualityPreset.MEDIUM:
 			graphics_settings["msaa"] = GameMSAA.OFF
 			graphics_settings["af"] = GameAF.X2 if eco else GameAF.X4
 			graphics_settings["shadows"] = Shadows.LOW if eco else Shadows.MEDIUM
 			graphics_settings["vsync"] = true
-			graphics_settings["fps_limit"] = 60
+			graphics_settings["fps_limit"] = 45 if eco else 60
 		QualityPreset.HIGH:
 			graphics_settings["msaa"] = GameMSAA.OFF if (_is_mobile_platform() or eco) else GameMSAA.X2
 			graphics_settings["af"] = GameAF.X2 if eco else (GameAF.X4 if _is_mobile_platform() else GameAF.X8)
 			graphics_settings["shadows"] = Shadows.LOW if eco else (Shadows.MEDIUM if _is_mobile_platform() else Shadows.HIGH)
 			graphics_settings["vsync"] = true
-			graphics_settings["fps_limit"] = 60
+			graphics_settings["fps_limit"] = 45 if eco else 60
 	update_msaa()
 	update_af()
 	update_shadows()

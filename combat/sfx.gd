@@ -87,6 +87,8 @@ static var _player_mg_streams: Dictionary = {}
 static var _player_launcher_stream: AudioStreamWAV = null
 static var _player_rifle_streams: Dictionary = {}
 static var _player_turret_streams: Dictionary = {}
+static var _weapon_reload_streams: Dictionary = {}
+static var _gl40_whistle_stream: AudioStreamWAV = null
 
 
 static func _load_wav_asset(res_path: String, loop: bool = false) -> AudioStreamWAV:
@@ -2304,6 +2306,10 @@ static func prewarm() -> void:
 	player_shotgun_stream(0)
 	player_mg_stream(0)
 	player_launcher_stream()
+	gl40_whistle_stream()
+	weapon_reload_stream("shotgun")
+	weapon_reload_stream("mg")
+	weapon_reload_stream("launcher")
 	player_rifle_stream(0)
 	player_turret_stream(0)
 	race_stream("gate")
@@ -2329,12 +2335,8 @@ static func player_shotgun_stream(variant: int = 0) -> AudioStreamWAV:
 	var slot := clampi(variant, 0, 1)
 	if _player_shotgun_streams.has(slot):
 		return _player_shotgun_streams[slot] as AudioStreamWAV
-	var recorded := _cached_asset("weapon_shotgun", _weapon_sfx_streams, "weapon_shotgun")
-	if recorded != null:
-		_player_shotgun_streams[slot] = recorded
-		return recorded
 	var rate := 44100
-	var dur := 0.62
+	var dur := 0.68
 	var count := int(rate * dur)
 	var data := PackedByteArray()
 	data.resize(count * 2)
@@ -2347,25 +2349,28 @@ static func player_shotgun_stream(variant: int = 0) -> AudioStreamWAV:
 	for i in range(count):
 		var t := float(i) / float(rate)
 		var n := rng.randf_range(-1.0, 1.0)
-		lp_body = lerpf(lp_body, n, 0.14)
-		lp_tail = lerpf(lp_tail, lp_body, 0.06)
-		var hp_crack := (n - prev_n) * 0.55
+		lp_body = lerpf(lp_body, n, 0.12)
+		lp_tail = lerpf(lp_tail, lp_body, 0.05)
+		var hp_crack := (n - prev_n) * 0.45
 		prev_n = n
-		# Heavy 12G chest thump sweeping from 140 Hz -> 46 Hz.
-		var hz := 46.0 + 96.0 * exp(-t * 36.0)
+		# Heavy 12G chest thump sweeping from 140 Hz -> 36 Hz + 2nd harmonic warmth.
+		var hz := 36.0 + 104.0 * exp(-t * 32.0)
 		phase += TAU * hz / float(rate)
-		var punch := sin(phase) * exp(-t * 14.5) * 0.95
-		# Sharp cordite transient + dense mid blast + outdoor canyon slapback.
-		var crack := (hp_crack * 0.85 + n * 0.65) * exp(-t * 48.0) * smoothstep(0.0, 0.0018, t)
-		var boom := lp_body * 1.65 * exp(-t * 10.5)
-		var echo := lp_tail * 0.62 * exp(-maxf(t - 0.14, 0.0) * 5.8) if t > 0.11 else 0.0
-		# Subtle mechanical pump/bolt clack around 210 ms.
+		var punch := (sin(phase) * 0.92 + sin(phase * 2.0) * 0.28) * exp(-t * 11.5)
+		# Wide cordite blast + dense low-mid roar + rolling canyon slapback.
+		var crack := (hp_crack * 0.72 + n * 0.55) * exp(-t * 42.0) * smoothstep(0.0, 0.0016, t)
+		var boom := lp_body * 1.95 * exp(-t * 8.5)
+		var echo := lp_tail * 0.75 * exp(-maxf(t - 0.15, 0.0) * 5.2) if t > 0.12 else 0.0
+		# Double metallic pump-action / bolt cycling rack around 220 & 310 ms.
 		var rack := 0.0
-		if t >= 0.19 and t < 0.29:
-			var dt := t - 0.19
-			rack = (sin(TAU * 920.0 * dt) * 0.22 + rng.randf_range(-0.18, 0.18)) * exp(-dt * 48.0)
-		var s := tanh((punch + crack + boom + echo + rack) * 1.35) * 0.92
-		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30500.0))
+		if t >= 0.21 and t < 0.37:
+			var dt1 := t - 0.21
+			rack += (sin(TAU * 880.0 * dt1) * 0.22 + rng.randf_range(-0.18, 0.18)) * exp(-dt1 * 48.0)
+		if t >= 0.30 and t < 0.42:
+			var dt2 := t - 0.30
+			rack += (sin(TAU * 1340.0 * dt2) * 0.24 + rng.randf_range(-0.16, 0.16)) * exp(-dt2 * 56.0)
+		var s := tanh((punch + crack + boom + echo + rack) * 1.38) * 0.94
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 31000.0))
 	var stream := _make_stream(rate, data, false)
 	_player_shotgun_streams[slot] = stream
 	return stream
@@ -2375,12 +2380,8 @@ static func player_mg_stream(variant: int = 0) -> AudioStreamWAV:
 	var slot := clampi(variant, 0, 2)
 	if _player_mg_streams.has(slot):
 		return _player_mg_streams[slot] as AudioStreamWAV
-	var recorded := _cached_asset("weapon_mg", _weapon_sfx_streams, "weapon_mg")
-	if recorded != null:
-		_player_mg_streams[slot] = recorded
-		return recorded
 	var rate := 44100
-	var dur := 0.28
+	var dur := 0.25
 	var count := int(rate * dur)
 	var data := PackedByteArray()
 	data.resize(count * 2)
@@ -2388,21 +2389,33 @@ static func player_mg_stream(variant: int = 0) -> AudioStreamWAV:
 	rng.seed = 37620 + slot * 577
 	var lp := 0.0
 	var lp2 := 0.0
+	var prev_n := 0.0
 	var phase := 0.0
 	for i in range(count):
 		var t := float(i) / float(rate)
 		var n := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, n, 0.22)
-		lp2 = lerpf(lp2, lp, 0.09)
-		var hz := 68.0 + 145.0 * exp(-t * 52.0)
+		lp = lerpf(lp, n, 0.28)
+		lp2 = lerpf(lp2, lp, 0.10)
+		var hp := (n - prev_n) * 0.80
+		prev_n = n
+		# Crisp 7.62 supersonic crack + slotted muzzle-brake metallic ring.
+		var hz := 78.0 + 165.0 * exp(-t * 58.0)
 		phase += TAU * hz / float(rate)
-		var thump := sin(phase) * exp(-t * 22.0) * 0.78
-		var snap := n * exp(-t * 85.0) * 0.95 * smoothstep(0.0, 0.0012, t)
-		var body := lp * 1.25 * exp(-t * 20.0)
-		var bolt := sin(TAU * 1380.0 * t) * exp(-maxf(t - 0.032, 0.0) * 85.0) * 0.16 if t >= 0.032 else 0.0
-		var tail := lp2 * 0.44 * exp(-maxf(t - 0.07, 0.0) * 9.5) if t > 0.06 else 0.0
-		var s := tanh((thump + snap + body + bolt + tail) * 1.25) * 0.88
-		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 29500.0))
+		var thump := sin(phase) * exp(-t * 25.0) * 0.72
+		var snap := (n * 0.85 + hp * 0.65) * exp(-t * 92.0) * smoothstep(0.0, 0.0008, t)
+		var ring := (sin(TAU * 1680.0 * t) * 0.24 + sin(TAU * 2980.0 * t) * 0.14) * exp(-t * 46.0)
+		var body := lp * 1.15 * exp(-t * 22.0)
+		# Crisp reciprocating steel bolt + brass link clack at 26 ms and 48 ms.
+		var bolt := 0.0
+		if t >= 0.026 and t < 0.065:
+			var dt := t - 0.026
+			bolt += sin(TAU * 1950.0 * dt) * exp(-dt * 95.0) * 0.26
+		if t >= 0.048 and t < 0.090:
+			var dt2 := t - 0.048
+			bolt += (sin(TAU * 2650.0 * dt2) * 0.20 + rng.randf_range(-0.14, 0.14)) * exp(-dt2 * 85.0)
+		var tail := lp2 * 0.40 * exp(-maxf(t - 0.06, 0.0) * 11.0) if t > 0.05 else 0.0
+		var s := tanh((thump + snap + ring + body + bolt + tail) * 1.28) * 0.90
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
 	var stream := _make_stream(rate, data, false)
 	_player_mg_streams[slot] = stream
 	return stream
@@ -2411,34 +2424,152 @@ static func player_mg_stream(variant: int = 0) -> AudioStreamWAV:
 static func player_launcher_stream() -> AudioStreamWAV:
 	if _player_launcher_stream != null:
 		return _player_launcher_stream
-	var recorded := _cached_asset("weapon_gl40", _weapon_sfx_streams, "weapon_gl40")
-	if recorded != null:
-		_player_launcher_stream = recorded
-		return recorded
 	var rate := 44100
-	var dur := 0.72
+	var dur := 0.78
 	var count := int(rate * dur)
 	var data := PackedByteArray()
 	data.resize(count * 2)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 40040
 	var lp := 0.0
+	var lp_dark := 0.0
 	var phase := 0.0
 	for i in range(count):
 		var t := float(i) / float(rate)
 		var n := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, n, 0.10)
-		# Classic hollow 40mm tube "THOOMP" resonance + propellant whoosh.
-		var hz := 46.0 + 78.0 * exp(-t * 16.0)
+		lp = lerpf(lp, n, 0.085)
+		lp_dark = lerpf(lp_dark, lp, 0.05)
+		# Classic hollow 40mm tube "THOOMP" resonance + warm dark propellant puff + drum index click.
+		var hz := 40.0 + 75.0 * exp(-t * 15.0)
 		phase += TAU * hz / float(rate)
-		var thoomp := sin(phase) * exp(-t * 8.2) * 0.95
-		var tube_ring := sin(TAU * 172.0 * t) * exp(-t * 19.0) * 0.35
-		var whoosh := lp * 1.45 * smoothstep(0.0, 0.025, t) * exp(-t * 4.8)
-		var latch := sin(TAU * 620.0 * t) * exp(-t * 55.0) * 0.25 if t < 0.06 else 0.0
-		var s := tanh((thoomp + tube_ring + whoosh + latch) * 1.28) * 0.92
-		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
+		var thoomp := sin(phase) * exp(-t * 7.8) * 1.05
+		var tube_ring := (sin(TAU * 166.0 * t) * 0.38 + sin(TAU * 332.0 * t) * 0.14) * exp(-t * 16.0)
+		var whoosh := lp_dark * 1.85 * smoothstep(0.0, 0.024, t) * exp(-t * 4.5)
+		var latch := sin(TAU * 540.0 * t) * exp(-t * 58.0) * 0.22 if t < 0.05 else 0.0
+		# Revolver 90-deg drum indexing pawl clack-CLICK at 170 ms & 245 ms.
+		var drum_idx := 0.0
+		if t >= 0.17 and t < 0.24:
+			var dt := t - 0.17
+			drum_idx += (sin(TAU * 760.0 * dt) * 0.22 + rng.randf_range(-0.14, 0.14)) * exp(-dt * 65.0)
+		if t >= 0.245 and t < 0.32:
+			var dt2 := t - 0.245
+			drum_idx += (sin(TAU * 1420.0 * dt2) * 0.26 + rng.randf_range(-0.12, 0.12)) * exp(-dt2 * 72.0)
+		var s := tanh((thoomp + tube_ring + whoosh + latch + drum_idx) * 1.32) * 0.94
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30800.0))
 	_player_launcher_stream = _make_stream(rate, data, false)
 	return _player_launcher_stream
+
+
+static func gl40_whistle_stream() -> AudioStreamWAV:
+	if _gl40_whistle_stream != null:
+		return _gl40_whistle_stream
+	var rate := 22050
+	var dur := 1.15
+	var count := int(rate * dur) + int(rate * 0.05)
+	var values := PackedFloat32Array()
+	values.resize(count)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 40409
+	var lp := 0.0
+	var hp_prev := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var u := clampf(t / dur, 0.0, 1.0)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.22)
+		var air := lp - hp_prev * 0.65
+		hp_prev = lp
+		var whistle_hz := roundf(lerpf(1180.0, 860.0, u))
+		var tone := sin(TAU * whistle_hz * t) * 0.22 + sin(TAU * (whistle_hz * 1.98) * t) * 0.08
+		var env := 0.65 + 0.35 * sin(u * PI)
+		values[i] = clampf((tone + air * 0.42) * env, -1.0, 1.0)
+	_gl40_whistle_stream = _finalise_loop(values, rate)
+	return _gl40_whistle_stream
+
+
+static func attach_gl40_whistle(projectile_node: Node3D, volume_db: float = -7.5) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if projectile_node == null or not is_instance_valid(projectile_node):
+		return
+	if not _can_spawn_3d_voice(false):
+		return
+	var player := make_looping_player(gl40_whistle_stream(), volume_db, 14.0, 180.0)
+	player.bus = &"Combat"
+	player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
+	_track_3d_voice(player)
+	projectile_node.add_child(player)
+	player.play()
+
+
+static func weapon_reload_stream(weapon_id: String) -> AudioStreamWAV:
+	var key := weapon_id.strip_edges().to_lower()
+	if _weapon_reload_streams.has(key):
+		return _weapon_reload_streams[key] as AudioStreamWAV
+	var rate := 22050
+	var dur := 0.88 if key == "shotgun" else (0.95 if key == "mg" else (1.05 if key == "launcher" else 0.45))
+	var count := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 62000 + key.hash()
+	var lp := 0.0
+	for i in range(count):
+		var t := float(i) / float(rate)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.24)
+		var s := lp * 0.06
+		match key:
+			"shotgun":
+				# 3 rapid 12G shell insertions into tube mag + heavy pump rack chk-CHK.
+				for k in range(3):
+					var t0 := 0.06 + float(k) * 0.16
+					if t >= t0 and t < t0 + 0.09:
+						var dt := t - t0
+						s += (sin(TAU * 420.0 * dt) * 0.40 + n * 0.45) * exp(-dt * 46.0)
+				if t >= 0.58 and t < 0.72:
+					var dt_p1 := t - 0.58
+					s += (sin(TAU * 1050.0 * dt_p1) * 0.48 + n * 0.45) * exp(-dt_p1 * 42.0)
+				if t >= 0.70 and t < 0.86:
+					var dt_p2 := t - 0.70
+					s += (sin(TAU * 1580.0 * dt_p2) * 0.55 + n * 0.42) * exp(-dt_p2 * 48.0)
+			"mg":
+				# Ammo box unlatch + box seat clunk + brass link jingle + feed cover slam + charging handle.
+				if t >= 0.04 and t < 0.22:
+					var dt0 := t - 0.04
+					s += (sin(TAU * 220.0 * dt0) * 0.65 + lp * 0.55) * exp(-dt0 * 24.0)
+				if t >= 0.26 and t < 0.52:
+					var dt1 := t - 0.26
+					var jingle := sin(TAU * 3200.0 * dt1) * 0.22 + sin(TAU * 4400.0 * dt1) * 0.16
+					s += (jingle + n * 0.30) * exp(-dt1 * 18.0)
+				if t >= 0.56 and t < 0.72:
+					var dt2 := t - 0.56
+					s += (sin(TAU * 190.0 * dt2) * 0.70 + n * 0.55) * exp(-dt2 * 36.0)
+				if t >= 0.74 and t < 0.92:
+					var dt3 := t - 0.74
+					s += (sin(TAU * (1850.0 - 650.0 * dt3) * dt3) * 0.52 + n * 0.35) * exp(-dt3 * 40.0)
+			"launcher":
+				# Latch pop + 4 hollow 40mm grenade drops into drum + crisp heavy drum lock click.
+				if t < 0.08:
+					s += (sin(TAU * 680.0 * t) * 0.45 + n * 0.35) * exp(-t * 48.0)
+				for k in range(4):
+					var t0 := 0.12 + float(k) * 0.17
+					if t >= t0 and t < t0 + 0.12:
+						var dt := t - t0
+						s += (sin(TAU * 210.0 * dt) * 0.55 + sin(TAU * 840.0 * dt) * 0.25 + n * 0.25) * exp(-dt * 34.0)
+				if t >= 0.84 and t < 1.02:
+					var dt_l := t - 0.84
+					s += (sin(TAU * 1360.0 * dt_l) * 0.58 + sin(TAU * 320.0 * dt_l) * 0.42) * exp(-dt_l * 38.0)
+			_:
+				return reload_stream()
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 29000.0))
+	var stream := _make_stream(rate, data, false)
+	_weapon_reload_streams[key] = stream
+	return stream
+
+
+static func play_weapon_reload(parent: Node, weapon_id: String, volume_db: float = -3.0) -> void:
+	_make_player_weapon_2d(parent, weapon_reload_stream(weapon_id), volume_db, randf_range(0.97, 1.03))
 
 
 static func player_rifle_stream(variant: int = 0) -> AudioStreamWAV:
@@ -2504,15 +2635,15 @@ static func player_turret_stream(variant: int = 0) -> AudioStreamWAV:
 	return stream
 
 
-static func play_player_shotgun(parent: Node, volume_db: float = -3.0) -> void:
+static func play_player_shotgun(parent: Node, volume_db: float = -1.5) -> void:
 	_make_player_weapon_2d(parent, player_shotgun_stream(randi() % 2), volume_db, randf_range(0.95, 1.05))
 
 
-static func play_player_mg(parent: Node, volume_db: float = -6.5) -> void:
+static func play_player_mg(parent: Node, volume_db: float = -5.0) -> void:
 	_make_player_weapon_2d(parent, player_mg_stream(randi() % 3), volume_db, randf_range(0.96, 1.04))
 
 
-static func play_player_launcher(parent: Node, volume_db: float = -2.5) -> void:
+static func play_player_launcher(parent: Node, volume_db: float = -1.0) -> void:
 	_make_player_weapon_2d(parent, player_launcher_stream(), volume_db, randf_range(0.96, 1.04))
 
 
@@ -2600,5 +2731,7 @@ static func clear_caches() -> void:
 	_player_launcher_stream = null
 	_player_rifle_streams.clear()
 	_player_turret_streams.clear()
+	_weapon_reload_streams.clear()
+	_gl40_whistle_stream = null
 	_active_3d_voices = 0
 	_prewarmed = false

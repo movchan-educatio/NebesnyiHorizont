@@ -37,7 +37,8 @@ var _last_res := Vector2(-1.0, -1.0)
 var _comp_visible := {}
 var _desktop_reset_btn: Button = null
 var _cached_scene: Node = null
-var _cached_fpv_overlay: CanvasLayer = null
+var _fpv_overlay: CanvasLayer = null
+var _vision_overlay: CanvasItem = null
 var _last_flight_mode_text: String = ""
 
 
@@ -48,6 +49,9 @@ func _ready() -> void:
 		stick_left.visible = false
 	if stick_right != null:
 		stick_right.visible = false
+	if rpm_table != null:
+		rpm_table.visible = false
+	_comp_visible[Component.RPM] = false
 	reset_data()
 	update_data(hud_delta, hud_position, hud_angles, hud_velocity, hud_left_stick, hud_right_stick, hud_rpm)
 	# Light cinematic grade behind the HUD widgets on MEDIUM/HIGH.  On LOW we keep
@@ -69,6 +73,8 @@ func _ready() -> void:
 	if vp != null and not vp.size_changed.is_connected(apply_hud_customization):
 		vp.size_changed.connect(apply_hud_customization)
 	_build_desktop_reset_button()
+	_cache_scene_overlays()
+	call_deferred("_cache_scene_overlays")
 	call_deferred("apply_hud_customization")
 
 
@@ -141,6 +147,12 @@ func _on_desktop_reset_pressed() -> void:
 
 
 func _exit_tree() -> void:
+	if _cached_scene != null and is_instance_valid(_cached_scene) \
+			and _cached_scene.child_entered_tree.is_connected(_on_scene_child_entered_tree):
+		_cached_scene.child_entered_tree.disconnect(_on_scene_child_entered_tree)
+	_cached_scene = null
+	_fpv_overlay = null
+	_vision_overlay = null
 	var gfx := get_node_or_null("/root/Graphics")
 	if gfx != null and gfx.has_signal("quality_changed") and gfx.is_connected("quality_changed", Callable(self, "_sync_cinematic_for_quality")):
 		gfx.disconnect("quality_changed", Callable(self, "_sync_cinematic_for_quality"))
@@ -168,28 +180,26 @@ func apply_hud_customization() -> void:
 		vbox.offset_right = -safe.z
 		vbox.offset_bottom = -safe.w
 	if status != null:
-		status.modulate.a = g_op if bool(_comp_visible.get(Component.STATUS, true)) else 0.0
+		var status_show := bool(_comp_visible.get(Component.STATUS, true))
+		status.visible = status_show
+		if status_show:
+			status.modulate.a = g_op
 		status.pivot_offset = status.size * 0.5
 		status.scale = Vector2.ONE * g_sc
 	if rpm_table != null:
-		var rpm_spec := HudLayoutManagerScript.get_default_osd_spec("fpv_rpm", vp, safe)
-		HudLayoutManagerScript.apply_to_control(
-			rpm_table, "fpv_rpm",
-			rpm_spec.get("rect", Rect2(vp.x - safe.z - 196.0, vp.y - safe.w - 134.0, 178.0, 82.0)) as Rect2,
-			vp, safe, rpm_spec.get("pivot", Vector2(1.0, 1.0)) as Vector2
-		)
-		rpm_table.modulate.a = HudLayoutManagerScript.get_effective_opacity("fpv_rpm") \
-				if bool(_comp_visible.get(Component.RPM, false)) else 0.0
+		rpm_table.visible = false
 	var mc := get_node_or_null("MarginContainer") as Control
 	if mc != null:
-		var fm_spec := HudLayoutManagerScript.get_default_osd_spec("fpv_flight_mode", vp, safe)
-		HudLayoutManagerScript.apply_to_control(
-			mc, "fpv_flight_mode",
-			fm_spec.get("rect", Rect2(vp.x - safe.z - 154.0, safe.y + 72.0, 136.0, 28.0)) as Rect2,
-			vp, safe, fm_spec.get("pivot", Vector2(1.0, 0.0)) as Vector2
-		)
-		mc.modulate.a = HudLayoutManagerScript.get_effective_opacity("fpv_flight_mode") \
-				if bool(_comp_visible.get(Component.STATUS, true)) else 0.0
+		var mc_show := bool(_comp_visible.get(Component.STATUS, true))
+		mc.visible = mc_show
+		if mc_show:
+			var fm_spec := HudLayoutManagerScript.get_default_osd_spec("fpv_flight_mode", vp, safe)
+			HudLayoutManagerScript.apply_to_control(
+				mc, "fpv_flight_mode",
+				fm_spec.get("rect", Rect2(vp.x - safe.z - 154.0, safe.y + 72.0, 136.0, 28.0)) as Rect2,
+				vp, safe, fm_spec.get("pivot", Vector2(1.0, 0.0)) as Vector2
+			)
+			mc.modulate.a = HudLayoutManagerScript.get_effective_opacity("fpv_flight_mode")
 	_sync_desktop_reset_visibility()
 	if _desktop_reset_btn != null and is_instance_valid(_desktop_reset_btn) and _desktop_reset_btn.visible:
 		var rst_spec := HudLayoutManagerScript.get_default_osd_spec("fpv_desktop_reset", vp, safe)
@@ -225,21 +235,45 @@ func _sync_cinematic_rcas() -> void:
 		_cinematic_mat.set_shader_parameter("resolution", res)
 
 
+func _cache_scene_overlays() -> void:
+	if _cached_scene != null and is_instance_valid(_cached_scene) \
+			and _cached_scene.child_entered_tree.is_connected(_on_scene_child_entered_tree):
+		_cached_scene.child_entered_tree.disconnect(_on_scene_child_entered_tree)
+	var tree := get_tree()
+	_cached_scene = tree.current_scene if tree != null else null
+	_fpv_overlay = null
+	_vision_overlay = null
+	if _cached_scene != null and is_instance_valid(_cached_scene):
+		_fpv_overlay = _cached_scene.get_node_or_null("FPVOverlay") as CanvasLayer
+		var vo: Variant = _cached_scene.get("_vision_overlay")
+		if vo is CanvasItem:
+			_vision_overlay = vo as CanvasItem
+		if not _cached_scene.child_entered_tree.is_connected(_on_scene_child_entered_tree):
+			_cached_scene.child_entered_tree.connect(_on_scene_child_entered_tree)
+
+
+func _on_scene_child_entered_tree(child: Node) -> void:
+	if child == null:
+		return
+	if child.name == "FPVOverlay" and child is CanvasLayer:
+		_fpv_overlay = child as CanvasLayer
+	elif _cached_scene != null and is_instance_valid(_cached_scene) and _vision_overlay == null:
+		var vo: Variant = _cached_scene.get("_vision_overlay")
+		if vo is CanvasItem:
+			_vision_overlay = vo as CanvasItem
+
+
 func _process(_delta: float) -> void:
 	if _cinematic_rect != null and is_instance_valid(_cinematic_rect):
-		var tree := get_tree()
-		var sc := tree.current_scene if tree != null else null
-		if sc != _cached_scene:
-			_cached_scene = sc
-			_cached_fpv_overlay = sc.get_node_or_null("FPVOverlay") as CanvasLayer if sc != null else null
+		if _cached_scene == null or not is_instance_valid(_cached_scene):
+			_cache_scene_overlays()
 		var tac_on := false
-		if sc != null:
-			var vo: Variant = sc.get("_vision_overlay")
-			if vo is CanvasItem and (vo as CanvasItem).visible:
-				tac_on = true
-			if _cached_fpv_overlay != null and is_instance_valid(_cached_fpv_overlay) and _cached_fpv_overlay.visible \
-					and _cached_fpv_overlay.has_method("is_user_visible") and bool(_cached_fpv_overlay.call("is_user_visible")):
-				tac_on = true
+		if _vision_overlay != null and is_instance_valid(_vision_overlay) and _vision_overlay.visible:
+			tac_on = true
+		if not tac_on and _fpv_overlay != null and is_instance_valid(_fpv_overlay) \
+				and _fpv_overlay.visible and _fpv_overlay.has_method("is_user_visible") \
+				and bool(_fpv_overlay.call("is_user_visible")):
+			tac_on = true
 		var gfx := get_node_or_null("/root/Graphics")
 		var eco_on := gfx != null and gfx.has_method("is_eco_mode") and bool(gfx.call("is_eco_mode"))
 		var want_cinematic := (QualityManager.get_active_level() > QualityManager.Level.LOW) and not eco_on and not tac_on
@@ -248,6 +282,10 @@ func _process(_delta: float) -> void:
 		if _cinematic_rect.visible:
 			_sync_cinematic_rcas()
 	if hud_delta >= hud_timer:
+		if _vision_overlay == null and _cached_scene != null and is_instance_valid(_cached_scene):
+			var vo: Variant = _cached_scene.get("_vision_overlay")
+			if vo is CanvasItem:
+				_vision_overlay = vo as CanvasItem
 		hud_position /= hud_delta
 		hud_angles /= hud_delta
 		hud_velocity /= hud_delta
@@ -260,54 +298,68 @@ func _process(_delta: float) -> void:
 
 
 func show_component(component: int, show: bool = true) -> void:
+	if component == Component.RPM:
+		show = false
 	_comp_visible[component] = show
 	var self_only := false
 	var g_op := HudLayoutManagerScript.get_global_opacity()
 	var mod := Color(1, 1, 1, g_op) if component in [Component.STATUS, Component.RPM] else Color(1, 1, 1, 1)
-	if not show:
-		mod = Color(1, 1, 1, 0)
 	var hud_component := []
 	match component:
 		Component.CROSSHAIR:
-			hud_component.append($Crosshair)
+			if has_node("Crosshair"):
+				hud_component.append($Crosshair)
 		Component.STATUS:
-			hud_component.append(status)
+			if status != null:
+				hud_component.append(status)
 			if has_node("MarginContainer"):
 				hud_component.append($MarginContainer)
 		Component.HEADING:
-			hud_component.append(heading_scale)
+			if heading_scale != null:
+				hud_component.append(heading_scale)
 		Component.SPEED:
-			hud_component.append(speed_scale)
+			if speed_scale != null:
+				hud_component.append(speed_scale)
 		Component.ALTITUDE:
-			hud_component.append(altitude_scale)
+			if altitude_scale != null:
+				hud_component.append(altitude_scale)
 		Component.LADDER:
-			for marker in ladder.pitch_markers:
-				hud_component.append(marker)
+			if ladder != null:
+				for marker in ladder.pitch_markers:
+					hud_component.append(marker)
 		Component.STICKS:
-			hud_component.append(stick_left)
-			hud_component.append(stick_right)
-			# These begin hidden in _ready(); modulate alone cannot reveal them.
 			if stick_left != null:
-				stick_left.visible = show
+				hud_component.append(stick_left)
 			if stick_right != null:
-				stick_right.visible = show
+				hud_component.append(stick_right)
 		Component.RPM:
-			hud_component.append(rpm_table)
+			if rpm_table != null:
+				hud_component.append(rpm_table)
 	for comp in hud_component:
-		if self_only:
-			comp.self_modulate = mod
-		else:
-			comp.modulate = mod
+		if comp == null:
+			continue
+		if comp is CanvasItem:
+			(comp as CanvasItem).visible = show
+		if show:
+			if self_only:
+				comp.self_modulate = mod
+			else:
+				comp.modulate = mod
 
 
 func update_display() -> void:
-	ladder.update_ladder(hud_angles.x, hud_angles.z)
-	speed_scale.update_speed(hud_velocity.length(), hud_delta)
-	altitude_scale.update_altitude(hud_position.y, hud_delta)
-	heading_scale.update_heading(hud_angles.y, hud_delta)
+	if ladder != null and ladder.visible:
+		ladder.update_ladder(hud_angles.x, hud_angles.z)
+	if speed_scale != null and speed_scale.visible:
+		speed_scale.update_speed(hud_velocity.length(), hud_delta)
+	if altitude_scale != null and altitude_scale.visible:
+		altitude_scale.update_altitude(hud_position.y, hud_delta)
+	if heading_scale != null and heading_scale.visible:
+		heading_scale.update_heading(hud_angles.y, hud_delta)
 	# Stick crosshairs are driven every frame by update_realtime_sticks(); updating
 	# them here with the throttled/averaged values made them jitter.
-	rpm_table.update_rpm(hud_rpm[0], hud_rpm[1], hud_rpm[2], hud_rpm[3])
+	if rpm_table != null and rpm_table.visible:
+		rpm_table.update_rpm(hud_rpm[0], hud_rpm[1], hud_rpm[2], hud_rpm[3])
 
 
 func update_realtime_sticks(left: Vector2, right: Vector2) -> void:

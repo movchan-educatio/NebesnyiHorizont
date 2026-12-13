@@ -633,11 +633,21 @@ func is_freestyle_only(index: int) -> bool:
 	return is_uman(index)
 
 
+func is_preset_available(index: int) -> bool:
+	var p := preset(index)
+	if bool(p.get("is_builder_custom", false)) or p.has("model_builder_config"):
+		return true
+	var path := _model_path(index)
+	if path.is_empty():
+		return true
+	return ResourceLoader.exists(path)
+
+
 ## Загальний список індексів для ангару та меню огляду на будь-якій карті.
 func allowed_for_map(_map_id: String = "") -> Array[int]:
 	var out: Array[int] = []
 	for i in range(count()):
-		if i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i)):
+		if is_preset_available(i) and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
 			out.append(i)
 	return out
 
@@ -648,7 +658,8 @@ func allowed_for_mode(mode: int) -> Array[int]:
 	var out: Array[int] = []
 	var freestyle := (mode == Global.PlayMode.TRAINING)
 	for i in range(count()):
-		if (freestyle or not is_uman(i)) and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
+		if is_preset_available(i) and (freestyle or not is_uman(i)) \
+				and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
 			out.append(i)
 	return out
 
@@ -672,7 +683,7 @@ func supports_payload_actions(index: int) -> bool:
 ## First usable combat airframe (index 0).
 func first_combat_index() -> int:
 	for i in range(PRESETS.size()):
-		if is_combat(i):
+		if is_combat(i) and is_preset_available(i):
 			return i
 	return 0
 
@@ -957,7 +968,16 @@ func _model_path(index: int) -> String:
 	var p := preset(index)
 	if bool(p.get("is_builder_custom", false)) or p.has("model_builder_config"):
 		return ""
-	return str(p.get("model", ""))
+	var path := str(p.get("model", ""))
+	if path.is_empty():
+		return ""
+	if path.ends_with(".glb"):
+		var mobile_path := path.trim_suffix(".glb") + "_mobile.glb"
+		if _is_mobile_platform() and ResourceLoader.exists(mobile_path):
+			return mobile_path
+		if not ResourceLoader.exists(path) and ResourceLoader.exists(mobile_path):
+			return mobile_path
+	return path
 
 
 func _scene_cached(path: String):

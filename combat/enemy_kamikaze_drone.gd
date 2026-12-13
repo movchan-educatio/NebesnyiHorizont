@@ -12,6 +12,12 @@ const MODEL_PATHS := [
 	"res://Assets/enemy_drones/KT8_Grif.glb",
 	"res://Assets/enemy_drones/KT12_Basilisk.glb",
 ]
+const PRELOADED_MODELS := [
+	preload("res://Assets/enemy_drones/KT8_Grif.glb"),
+	preload("res://Assets/enemy_drones/KT12_Basilisk.glb"),
+]
+static var _led_mesh_cache: SphereMesh = null
+static var _led_mats_cache: Array[StandardMaterial3D] = []
 
 enum Phase { SPAWN, APPROACH, LOCK, DIVE, OVERSHOOT, FALLING, DEAD, REATTACK }
 
@@ -40,6 +46,7 @@ const AIM_ERROR_MAX := 4.2
 @export var impact_damage: float = 28.0
 @export var cruise_height: float = 58.0
 @export var hostile: bool = true
+@export var dormant_pooled: bool = false
 
 var is_primary_target: bool = true
 var impacted_player: bool = false
@@ -72,18 +79,18 @@ var _dead_notified: bool = false
 var _level_ref: Node = null
 var _cached_floor_cell: Vector2i = Vector2i(2147483647, 2147483647)
 var _cached_floor_y: float = 0.0
+var _obs_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
+var _obs_exclude: Array[RID] = []
+var _avoid_ray_cd := 0.0
+var _avoid_steer := Vector3.ZERO
+var _avoid_floor_y := -1.0e9
 
 
 func _ready() -> void:
 	health = max_health
 	_aim_seed = randf() * TAU
-	add_to_group("combat_target")
-	add_to_group("air_target")
-	if is_primary_target:
-		add_to_group("primary_combat_target")
-	add_to_group("enemy_kamikaze")
-	collision_layer = 1
-	collision_mask = 0
+	_obs_ray_q.collision_mask = 1
+	_obs_ray_q.collide_with_areas = false
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
 	# Hitbox stays smaller than PROXIMITY_FUSE (1.65 m) so proximity detonation
@@ -93,20 +100,66 @@ func _ready() -> void:
 	add_child(shape)
 	_build_model()
 	_build_audio()
+	if dormant_pooled:
+		visible = false
+		collision_layer = 0
+		collision_mask = 0
+		set_physics_process(false)
+		return
+	add_to_group("combat_target")
+	add_to_group("air_target")
+	if is_primary_target:
+		add_to_group("primary_combat_target")
+	add_to_group("enemy_kamikaze")
+	collision_layer = 1
+	collision_mask = 0
 	if OS.has_environment("DRONE_KAMIKAZE_DEBUG"):
 		print("[KAMIKAZE] spawned variant=", variant, " hp=", health)
 
 
+static func _ensure_led_resources() -> void:
+	if _led_mesh_cache == null:
+		var led_mesh := SphereMesh.new()
+		led_mesh.radius = 0.06
+		led_mesh.height = 0.12
+		_led_mesh_cache = led_mesh
+	if _led_mats_cache.is_empty():
+		var colors := [Color(1.0, 0.18, 0.12), Color(1.0, 0.62, 0.12)]
+		for col in colors:
+			var mat := StandardMaterial3D.new()
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.albedo_color = col
+			mat.emission_enabled = true
+			mat.emission = col
+			mat.emission_energy_multiplier = 3.5
+			_led_mats_cache.append(mat)
+
+
+static func prewarm() -> void:
+	_ensure_led_resources()
+	CombatSfx.kamikaze_engine_stream(0)
+	CombatSfx.kamikaze_engine_stream(1)
+	CombatSfx.kamikaze_warning_stream()
+	CombatSfx.kamikaze_fall_stream()
+
+
+static func clear_caches() -> void:
+	_led_mesh_cache = null
+	_led_mats_cache.clear()
+
+
 func _build_model() -> void:
-	var path: String = MODEL_PATHS[clampi(variant, 0, MODEL_PATHS.size() - 1)]
-	if not ResourceLoader.exists(path):
-		push_warning("[KAMIKAZE] model missing: " + path)
-		return
-	var packed := load(path) as PackedScene
+	var idx := clampi(variant, 0, PRELOADED_MODELS.size() - 1)
+	var packed: PackedScene = PRELOADED_MODELS[idx] as PackedScene
 	if packed == null:
+		var path: String = MODEL_PATHS[clampi(variant, 0, MODEL_PATHS.size() - 1)]
+		if ResourceLoader.exists(path):
+			packed = load(path) as PackedScene
+	if packed == null:
+		push_warning("[KAMIKAZE] model missing variant=%d" % variant)
 		return
 	_model = packed.instantiate() as Node3D
-	if _model == null:
+	if _model == null or not is_instance_valid(_model):
 		return
 	_model.name = "Model"
 	_model.scale = Vector3.ONE * 3.2
@@ -114,29 +167,86 @@ func _build_model() -> void:
 	DroneCatalog.apply_pack_colors(_model)
 	_setup_rotor_pivots(_model)
 	_attach_nav_leds(_model)
-	print("[KAMIKAZE] model ", path, " props=", _props.size())
+	if OS.has_environment("DRONE_KAMIKAZE_DEBUG"):
+		print("[KAMIKAZE] model variant=", idx, " props=", _props.size())
 
 
 func _attach_nav_leds(model: Node3D) -> void:
-	var led_mesh := SphereMesh.new()
-	led_mesh.radius = 0.06
-	led_mesh.height = 0.12
-	var colors := [Color(1.0, 0.18, 0.12), Color(1.0, 0.62, 0.12)]
+	if model == null or not is_instance_valid(model):
+		return
+	_ensure_led_resources()
 	var offsets := [Vector3(-0.32, 0.06, -0.10), Vector3(0.32, 0.06, -0.10)]
 	for i in range(2):
 		var led := MeshInstance3D.new()
 		led.name = "KamikazeNavLED_%d" % i
-		led.mesh = led_mesh
+		led.mesh = _led_mesh_cache
 		led.position = offsets[i]
 		led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = colors[i]
-		mat.emission_enabled = true
-		mat.emission = colors[i]
-		mat.emission_energy_multiplier = 3.5
-		led.material_override = mat
+		if i < _led_mats_cache.size():
+			led.material_override = _led_mats_cache[i]
 		model.add_child(led)
+
+
+func _safe_look_at(target_pos: Vector3) -> void:
+	if not is_inside_tree() or not global_position.is_finite() or not target_pos.is_finite():
+		return
+	var dir := target_pos - global_position
+	if dir.length_squared() < 0.000001:
+		return
+	dir = dir.normalized()
+	var up := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	if dir.cross(up).length_squared() <= 0.000001:
+		return
+	look_at(global_position + dir, up)
+
+
+func deploy_from_pool(spawn_pos: Vector3, primary: bool = false, face_pos: Vector3 = Vector3.INF) -> void:
+	if not is_inside_tree() or not spawn_pos.is_finite():
+		return
+	dormant_pooled = false
+	health = max_health
+	phase = Phase.SPAWN
+	_exploded = false
+	_dead_notified = false
+	impacted_player = false
+	_warned = false
+	_has_target_sample = false
+	_target = null
+	_target_velocity = Vector3.ZERO
+	_last_target_position = Vector3.ZERO
+	_lagged_target_pos = Vector3.ZERO
+	_aim_error = Vector3.ZERO
+	_move_velocity = Vector3.ZERO
+	_fall_velocity = Vector3.ZERO
+	_fall_timer = 0.0
+	_passes_left = 3
+	_phase_timer = 0.0
+	_align_timer = 0.0
+	_closest_dive_dist = INF
+	_prev_dist = 1.0e20
+	_dive_speed_smooth = 0.0
+	_cached_floor_cell = Vector2i(2147483647, 2147483647)
+	_avoid_ray_cd = 0.0
+	_avoid_steer = Vector3.ZERO
+	_avoid_floor_y = -1.0e9
+	if _model != null and is_instance_valid(_model):
+		_model.rotation = Vector3.ZERO
+	if not is_in_group("combat_target"):
+		add_to_group("combat_target")
+	if not is_in_group("air_target"):
+		add_to_group("air_target")
+	if not is_in_group("enemy_kamikaze"):
+		add_to_group("enemy_kamikaze")
+	set_primary_target(primary)
+	global_position = spawn_pos
+	if face_pos.is_finite():
+		_safe_look_at(face_pos)
+	visible = true
+	collision_layer = 1
+	collision_mask = 0
+	set_physics_process(true)
+	activate()
+	resume_audio()
 
 
 func set_primary_target(primary: bool) -> void:
@@ -172,10 +282,14 @@ func _rotor_prefix(node_name: String) -> String:
 
 func _setup_rotor_pivots(root: Node) -> void:
 	_props.clear()
+	if root == null or not is_instance_valid(root):
+		return
 	var groups := {}
 	var stack: Array[Node] = [root]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
+		if cur == null or not is_instance_valid(cur):
+			continue
 		for ch in cur.get_children():
 			stack.append(ch)
 		if not (cur is Node3D):
@@ -185,7 +299,7 @@ func _setup_rotor_pivots(root: Node) -> void:
 		if prefix.is_empty():
 			continue
 		var p := cur.get_parent()
-		if p == null:
+		if p == null or not is_instance_valid(p):
 			continue
 		var key := "%d:%s" % [p.get_instance_id(), prefix]
 		if not groups.has(key):
@@ -200,16 +314,18 @@ func _setup_rotor_pivots(root: Node) -> void:
 		var g: Dictionary = groups[k]
 		var p: Node = g["parent"]
 		var parts: Array = g["parts"]
-		if p == null or parts.is_empty():
+		if p == null or not is_instance_valid(p) or parts.is_empty():
 			continue
 		var hub: Node3D = g["hub"] as Node3D
-		var origin := hub.transform.origin if hub != null else (parts[0] as Node3D).transform.origin
+		var origin := hub.transform.origin if (hub != null and is_instance_valid(hub)) else (parts[0] as Node3D).transform.origin
 		var pivot := Node3D.new()
 		pivot.name = "KamikazePivot_%d" % _props.size()
 		pivot.transform = Transform3D(Basis.IDENTITY, origin)
 		p.add_child(pivot)
 		for part in parts:
 			var nd := part as Node3D
+			if nd == null or not is_instance_valid(nd) or nd.get_parent() != p:
+				continue
 			var xf := nd.transform
 			p.remove_child(nd)
 			pivot.add_child(nd)
@@ -226,7 +342,8 @@ func _build_audio() -> void:
 		_engine.name = "KamikazeEngine"
 		_engine.bus = &"Combat"
 		add_child(_engine)
-		_engine.play()
+		if not dormant_pooled:
+			_engine.play()
 	# Dedicated close-approach buzz layer. It is silent until the drone closes,
 	# then pitches up sharply as a terminal-cue over the engine drone.
 	_buzz = CombatSfx.make_looping_player(
@@ -237,7 +354,8 @@ func _build_audio() -> void:
 		add_child(_buzz)
 		_buzz.volume_db = -60.0
 		_buzz.pitch_scale = 1.15
-		_buzz.play()
+		if not dormant_pooled:
+			_buzz.play()
 
 
 func resume_audio() -> void:
@@ -275,7 +393,7 @@ func _find_target() -> Node3D:
 
 
 func _physics_process(delta: float) -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or not is_finite(delta) or delta <= 0.0 or not global_position.is_finite():
 		return
 	if phase == Phase.FALLING:
 		_process_fall(delta)
@@ -289,20 +407,23 @@ func _physics_process(delta: float) -> void:
 		else:
 			return
 	_spin_props(delta)
-	if _target == null or not is_instance_valid(_target):
+	if _target == null or not is_instance_valid(_target) or not _target.is_inside_tree():
 		var found := _find_target()
 		if found != _target:
 			_has_target_sample = false
 			_target_velocity = Vector3.ZERO
 		_target = found
-	if _target == null or not is_instance_valid(_target):
+	if _target == null or not is_instance_valid(_target) or not _target.is_inside_tree():
 		_prev_dist = 1.0e20
 		return
-	_update_target_velocity(delta)
 	var target_pos := _target.global_position
+	if not target_pos.is_finite():
+		return
+	_update_target_velocity(delta)
 	var to_target := target_pos - global_position
 	var dist := to_target.length()
-	var forward := -global_transform.basis.z.normalized()
+	var fwd_raw := -global_transform.basis.z
+	var forward := fwd_raw.normalized() if fwd_raw.length_squared() > 0.000001 else Vector3.FORWARD
 	var speed_scale := _difficulty_factor()
 	_phase_timer += delta
 	_update_attack_audio(dist, delta)
@@ -323,6 +444,8 @@ func _physics_process(delta: float) -> void:
 				CombatSfx.play_kamikaze_warning(self, global_position)
 		Phase.LOCK:
 			_approach(delta, move_speed * speed_scale)
+			if _target == null or not is_instance_valid(_target) or not _target.is_inside_tree():
+				return
 			var lock_dist_now := global_position.distance_to(_target.global_position)
 			if _try_impact(lock_dist_now < _prev_dist - 0.002):
 				return
@@ -331,11 +454,14 @@ func _physics_process(delta: float) -> void:
 		Phase.DIVE:
 			var dive_speed := _terminal_dive_speed(delta)
 			_approach(delta, dive_speed)
+			if _target == null or not is_instance_valid(_target) or not _target.is_inside_tree():
+				return
 			var dist_now := global_position.distance_to(_target.global_position)
 			if _try_impact(dist_now < _prev_dist - 0.002):
 				return
 			var to_now := _target.global_position - global_position
-			var forward_now := -global_transform.basis.z.normalized()
+			var f_now_raw := -global_transform.basis.z
+			var forward_now := f_now_raw.normalized() if f_now_raw.length_squared() > 0.000001 else Vector3.FORWARD
 			_closest_dive_dist = minf(_closest_dive_dist, dist_now)
 			# The pilot broke the lock and the range is opening behind us:
 			# bank/climb back to APPROACH for a fresh lead-pursuit pass.
@@ -356,7 +482,8 @@ func _physics_process(delta: float) -> void:
 			elif _phase_timer >= 10.0 or _phase_timer >= 7.5:
 				_enter_approach()
 
-	_prev_dist = global_position.distance_to(_target.global_position)
+	if _target != null and is_instance_valid(_target) and _target.is_inside_tree():
+		_prev_dist = global_position.distance_to(_target.global_position)
 
 
 ## Predictive lead-pursuit: steer at the player's future position, not their
@@ -378,11 +505,13 @@ func _aim_direction(spd: float) -> Vector3:
 
 
 func _update_target_velocity(delta: float) -> void:
-	if _target == null or not is_instance_valid(_target):
+	if _target == null or not is_instance_valid(_target) or not _target.is_inside_tree():
 		_target_velocity = Vector3.ZERO
 		_has_target_sample = false
 		return
 	var pos := _target.global_position
+	if not pos.is_finite():
+		return
 	var tracked := Vector3.ZERO
 	var has_declared := false
 	if _target is RigidBody3D:
@@ -408,6 +537,8 @@ func _update_target_velocity(delta: float) -> void:
 			tracked = (pos - _last_target_position) / delta
 		else:
 			tracked = _target_velocity
+	if not tracked.is_finite():
+		tracked = Vector3.ZERO
 	var tracked_limited := tracked.limit_length(80.0)
 	if _has_target_sample:
 		_target_velocity = _target_velocity.lerp(tracked_limited,
@@ -538,39 +669,151 @@ func _should_reattack(dist: float, to_target: Vector3) -> bool:
 	return passed or range_opened or dist > dive_range * 1.1 or _phase_timer > 8.0
 
 
+func _refresh_obstacle_avoidance(delta: float, forward: Vector3, speed: float) -> void:
+	if phase != Phase.APPROACH and phase != Phase.REATTACK and phase != Phase.OVERSHOOT:
+		_avoid_steer = _avoid_steer.lerp(Vector3.ZERO, clampf(delta * 10.0, 0.0, 1.0))
+		_avoid_floor_y = -1.0e9
+		return
+	_avoid_ray_cd -= delta
+	if _avoid_ray_cd > 0.0:
+		return
+	_avoid_ray_cd = 0.08
+	var world := get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return
+	var space := world.direct_space_state
+	_obs_exclude.clear()
+	_obs_exclude.append(get_rid())
+	if _target != null and is_instance_valid(_target) and _target is CollisionObject3D:
+		_obs_exclude.append((_target as CollisionObject3D).get_rid())
+	_obs_ray_q.exclude = _obs_exclude
+
+	var steer := Vector3.ZERO
+	# 1) Downward & forward-down ground/building-roof clearance rays.
+	var max_hit_y := -1.0e9
+	_obs_ray_q.from = global_position + Vector3.UP * 0.4
+	_obs_ray_q.to = global_position - Vector3.UP * 28.0
+	var down_hit := space.intersect_ray(_obs_ray_q)
+	if not down_hit.is_empty():
+		max_hit_y = maxf(max_hit_y, (down_hit["position"] as Vector3).y)
+	var fwd_down_dir := (forward * 0.65 + Vector3.DOWN * 0.76).normalized()
+	_obs_ray_q.from = global_position
+	_obs_ray_q.to = global_position + fwd_down_dir * 24.0
+	var fd_hit := space.intersect_ray(_obs_ray_q)
+	if not fd_hit.is_empty():
+		max_hit_y = maxf(max_hit_y, (fd_hit["position"] as Vector3).y)
+	_avoid_floor_y = max_hit_y
+	var safe_agl := 8.0 if phase == Phase.APPROACH else 11.0
+	if _avoid_floor_y > -1.0e8 and global_position.y < _avoid_floor_y + safe_agl:
+		var alt_err := clampf((_avoid_floor_y + safe_agl - global_position.y) / safe_agl, 0.15, 1.0)
+		steer += Vector3.UP * (1.55 * alt_err)
+
+	# 2) Forward + lateral/climb escape rays around buildings, towers & terrain ridges.
+	var look_dist := clampf(speed * 1.25, 16.0, 28.0)
+	_obs_ray_q.from = global_position
+	_obs_ray_q.to = global_position + forward * look_dist
+	var fwd_hit := space.intersect_ray(_obs_ray_q)
+	if not fwd_hit.is_empty():
+		var hp: Vector3 = fwd_hit["position"]
+		var hn: Vector3 = fwd_hit.get("normal", Vector3.UP)
+		var hit_dist := global_position.distance_to(hp)
+		var urgency := clampf(1.0 - hit_dist / look_dist, 0.30, 1.0)
+		var left_dir := forward.rotated(Vector3.UP, deg_to_rad(36.0)).normalized()
+		var right_dir := forward.rotated(Vector3.UP, deg_to_rad(-36.0)).normalized()
+		var up_axis := forward.cross(Vector3.UP)
+		var climb_dir := forward.rotated(up_axis.normalized() if up_axis.length_squared() > 0.001 else Vector3.RIGHT,
+				deg_to_rad(28.0)).normalized()
+		var best_escape := climb_dir
+		var best_clear := -1.0
+		var cands := [
+			{"dir": left_dir, "bias": 0.08 if _reattack_side < 0.0 else 0.0},
+			{"dir": right_dir, "bias": 0.08 if _reattack_side >= 0.0 else 0.0},
+			{"dir": climb_dir, "bias": 0.06},
+		]
+		for cand in cands:
+			var cdir: Vector3 = cand["dir"]
+			_obs_ray_q.from = global_position
+			_obs_ray_q.to = global_position + cdir * look_dist
+			var ehit := space.intersect_ray(_obs_ray_q)
+			var clear := 1.0 if ehit.is_empty() else clampf(global_position.distance_to(ehit["position"]) / look_dist, 0.0, 1.0)
+			clear += float(cand["bias"])
+			if clear > best_clear:
+				best_clear = clear
+				best_escape = cdir
+		steer += (hn * 0.65 + best_escape * 1.25) * urgency
+	else:
+		# Subtle peripheral wing feelers prevent grazing corners on approach/reattack.
+		for wing_deg: float in [24.0, -24.0]:
+			var wdir := forward.rotated(Vector3.UP, deg_to_rad(wing_deg)).normalized()
+			_obs_ray_q.from = global_position
+			_obs_ray_q.to = global_position + wdir * (look_dist * 0.60)
+			var whit := space.intersect_ray(_obs_ray_q)
+			if not whit.is_empty():
+				var wdist := global_position.distance_to(whit["position"])
+				var wu := clampf(1.0 - wdist / (look_dist * 0.60), 0.1, 1.0)
+				steer += (whit.get("normal", -wdir) as Vector3) * (wu * 0.65)
+	_avoid_steer = _avoid_steer.lerp(steer, 0.65)
+
+
 func _fly_toward(delta: float, desired: Vector3, speed: float,
 		terminal: bool) -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or not is_finite(delta) or delta <= 0.0 or not global_position.is_finite():
 		return
+	if not desired.is_finite() or desired.length_squared() < 0.000001:
+		desired = -global_transform.basis.z
+		if not desired.is_finite() or desired.length_squared() < 0.000001:
+			desired = Vector3.FORWARD
 	var floor_y := _ground_floor_y()
+	var f_pre_raw := -global_transform.basis.z
+	var f_pre := f_pre_raw.normalized() if (f_pre_raw.is_finite() and f_pre_raw.length_squared() > 0.000001) else Vector3.FORWARD
+	_refresh_obstacle_avoidance(delta, f_pre, speed)
+	if _avoid_floor_y > -1.0e8:
+		floor_y = maxf(floor_y, _avoid_floor_y)
+	if phase == Phase.APPROACH or phase == Phase.REATTACK or phase == Phase.OVERSHOOT:
+		if _avoid_steer.is_finite() and _avoid_steer.length_squared() > 0.0001:
+			desired = desired.normalized() + _avoid_steer
 	if phase == Phase.APPROACH and global_position.y < floor_y + cruise_height * 0.65:
 		desired.y = maxf(desired.y, 0.35)
 	elif phase == Phase.LOCK or phase == Phase.REATTACK \
 			or phase == Phase.OVERSHOOT:
 		if global_position.y < floor_y + cruise_height * 0.45:
 			desired.y = maxf(desired.y, 0.22)
+	if desired.length_squared() < 0.000001:
+		desired = Vector3.FORWARD
 	desired = desired.normalized()
-	var forward := -global_transform.basis.z.normalized()
+	var fwd_raw := -global_transform.basis.z
+	var forward := fwd_raw.normalized() if (fwd_raw.is_finite() and fwd_raw.length_squared() > 0.000001) else Vector3.FORWARD
+	var dot_val := clampf(forward.dot(desired), -1.0, 1.0)
 	var cross := forward.cross(desired)
-	var angle := acos(clampf(forward.dot(desired), -1.0, 1.0))
+	var angle := acos(dot_val)
 	var rate := (TERMINAL_TURN_SPEED if terminal else turn_speed) * _turn_difficulty_factor()
-	if cross.length_squared() > 0.000001 and angle > 0.0001:
+	if is_finite(angle) and angle > 0.0001:
 		var turn := minf(angle, rate * delta)
-		var rot := Quaternion(cross.normalized(), turn)
-		global_transform.basis = (Basis(rot) * global_transform.basis).orthonormalized()
+		var axis := Vector3.ZERO
+		if cross.length_squared() > 0.000001:
+			axis = cross.normalized()
+		elif dot_val < -0.999:
+			var ortho := Vector3.UP if absf(forward.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+			axis = forward.cross(ortho).normalized()
+		if axis.length_squared() > 0.000001 and is_finite(turn):
+			var rot := Quaternion(axis, turn)
+			global_transform.basis = (Basis(rot) * global_transform.basis).orthonormalized()
 	# Advance along the airframe's actual heading, softly blended with the
 	# previous velocity, so turn_speed genuinely limits the turn radius.
-	var heading := -global_transform.basis.z.normalized()
-	if _move_velocity.length_squared() < 0.01:
+	var h_raw := -global_transform.basis.z
+	var heading := h_raw.normalized() if (h_raw.is_finite() and h_raw.length_squared() > 0.000001) else forward
+	if not _move_velocity.is_finite() or _move_velocity.length_squared() < 0.01:
 		_move_velocity = forward * speed
 	_move_velocity = _move_velocity.lerp(heading * speed, clampf(delta * 5.0, 0.0, 1.0))
-	global_position += _move_velocity * delta
+	if _move_velocity.is_finite():
+		global_position += _move_velocity * delta
 	var min_y := floor_y + (1.5 if terminal else cruise_height * 0.45)
 	if global_position.y < min_y:
 		global_position.y = lerpf(global_position.y, min_y,
 				clampf(delta * 3.5, 0.0, 1.0))
 	var bank := clampf(cross.y * 1.7, -0.8, 0.8) * (1.25 if terminal else 0.75)
-	_bank_visual(delta, bank)
+	if is_finite(bank):
+		_bank_visual(delta, bank)
 
 
 func _fly_reattack(delta: float) -> void:
@@ -680,7 +923,7 @@ func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO) -> void:
 func _impact() -> void:
 	if phase == Phase.FALLING or phase == Phase.DEAD:
 		return
-	if not is_inside_tree():
+	if not is_inside_tree() or not is_instance_valid(self):
 		return
 	phase = Phase.DEAD
 	set_deferred("collision_layer", 0)
@@ -733,9 +976,11 @@ func _begin_fall(impacted: bool) -> void:
 
 
 func _process_fall(delta: float) -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or not is_finite(delta) or delta <= 0.0:
 		return
 	_fall_timer += delta
+	if not _fall_velocity.is_finite():
+		_fall_velocity = Vector3(0.0, -5.0, 0.0)
 	_fall_velocity.y -= 18.0 * delta
 	global_position += _fall_velocity * delta
 	if _model != null and is_instance_valid(_model):
@@ -751,7 +996,7 @@ func _explode() -> void:
 
 
 func _explode_deferred(at_pos: Vector3) -> void:
-	if _exploded:
+	if not is_instance_valid(self) or _exploded:
 		return
 	_exploded = true
 	phase = Phase.DEAD
@@ -762,13 +1007,19 @@ func _explode_deferred(at_pos: Vector3) -> void:
 	if not _dead_notified:
 		_dead_notified = true
 		destroyed.emit(points)
-	if is_inside_tree():
+	if is_inside_tree() and at_pos.is_finite():
 		var parent := get_parent()
 		if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 			DestructionFx.detach_and_fade_trail(_damage_trail, parent)
 			DestructionFx.spawn_multiphase_explosion(parent, at_pos, 0.56, at_pos.y, true)
 			Explosion.spark_burst(parent, at_pos)
 			CombatSfx.play_boom(parent, at_pos, -2.0)
+			if _target != null and is_instance_valid(_target):
+				var tdist := at_pos.distance_to(_target.global_position)
+				if tdist <= 65.0:
+					var cam := _target.get_node_or_null("FPVCamera")
+					if cam != null and cam.has_method("add_trauma"):
+						cam.call("add_trauma", clampf((1.0 - tdist / 65.0) * 0.65, 0.12, 0.65))
 	queue_free()
 
 

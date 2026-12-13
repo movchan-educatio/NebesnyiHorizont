@@ -14,6 +14,7 @@ const BINBUN_AIR := "res://Assets/BinbunVFX_Vol2/ExplosionFX/effects/air/vfx_air
 ## could only be hit by a perfect physical contact.
 const AIR_TARGET_BLAST_SCALE := 1.45
 const AIR_TARGET_BLAST_BONUS := 2.0
+const COMBAT_COLLISION_MASK := 0xFFFFFFFF
 
 var radius := 8.0
 var damage := 450.0
@@ -192,6 +193,44 @@ func _release_to_pool() -> void:
 	_explosion_pool.append(self)
 
 
+static func _resolve_damageable_target(obj: Object) -> Object:
+	if obj == null or not is_instance_valid(obj):
+		return null
+	if obj.has_method("take_damage"):
+		return obj
+	if obj is Area3D:
+		var p := (obj as Area3D).get_parent()
+		if p != null and is_instance_valid(p) and p.has_method("take_damage"):
+			return p
+	return null
+
+
+static func _is_combat_node(obj: Object) -> bool:
+	if obj == null or not is_instance_valid(obj) or not (obj is Node):
+		return false
+	var n := obj as Node
+	for grp in ["combat_target", "enemy_infantry", "enemy_kamikaze", "air_target"]:
+		if n.is_in_group(grp):
+			return true
+	return false
+
+
+static func _is_target_dead(obj: Object) -> bool:
+	if obj == null or not is_instance_valid(obj):
+		return true
+	if obj is Node and (obj as Node).is_queued_for_deletion():
+		return true
+	if bool(obj.get("is_destroyed")):
+		return true
+	var ph: Variant = obj.get("phase")
+	if ph != null and (int(ph) == 5 or int(ph) == 6):
+		return true
+	var hp: Variant = obj.get("health")
+	if hp != null and float(hp) <= 0.0:
+		return true
+	return false
+
+
 func _apply_damage() -> void:
 	if damage <= 0.0 or not is_inside_tree():
 		return
@@ -204,17 +243,15 @@ func _apply_damage() -> void:
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = shape
 	query.transform = Transform3D(Basis.IDENTITY, global_position)
-	query.collision_mask = 1
+	query.collision_mask = COMBAT_COLLISION_MASK
 	query.collide_with_bodies = true
-	query.collide_with_areas = false
+	query.collide_with_areas = true
 	var seen: Dictionary = {}
 	var any_hit := false
 	var any_killed := false
 	for hit in space.intersect_shape(query, 256):
-		var body = hit.get("collider")
-		if body == null or not is_instance_valid(body):
-			continue
-		if not body.is_in_group("combat_target") or not body.has_method("take_damage"):
+		var body := _resolve_damageable_target(hit.get("collider"))
+		if body == null or not _is_combat_node(body):
 			continue
 		var id: int = body.get_instance_id()
 		if seen.has(id):
@@ -228,11 +265,11 @@ func _apply_damage() -> void:
 		var center: Vector3 = (body as Node3D).global_position + Vector3.UP * 0.8
 		var distance := global_position.distance_to(center)
 		var falloff := clampf(1.0 - distance / maxf(radius, 0.01), 0.15, 1.0)
-		var was_destroyed := bool(body.get("is_destroyed"))
+		var was_dead := _is_target_dead(body)
 		body.take_damage(damage * falloff, global_position)
-		if not was_destroyed:
+		if not was_dead:
 			any_hit = true
-			if is_instance_valid(body) and bool(body.get("is_destroyed")):
+			if _is_target_dead(body):
 				any_killed = true
 	# Direct distance sweep guarantees infantry/targets near dense geometry
 	# still receive splash damage even if physics shape overlap hits saturate.
@@ -262,11 +299,11 @@ func _apply_damage() -> void:
 				seen[owner_ref.get_instance_id()] = true
 			var falloff := clampf(1.0 - distance / maxf(effective_radius, 0.01),
 					0.25 if target.is_in_group("air_target") else 0.15, 1.0)
-			var t_was_destroyed := bool(target.get("is_destroyed"))
+			var t_was_dead := _is_target_dead(target)
 			target.take_damage(damage * falloff, global_position)
-			if not t_was_destroyed:
+			if not t_was_dead:
 				any_hit = true
-				if is_instance_valid(target) and bool(target.get("is_destroyed")):
+				if _is_target_dead(target):
 					any_killed = true
 		var alert_dist := maxf(radius * 2.4, 24.0)
 		for soldier in tree.get_nodes_in_group("enemy_infantry"):
@@ -280,6 +317,8 @@ func _apply_damage() -> void:
 		var scene := tree.current_scene if tree != null else null
 		if scene != null and is_instance_valid(scene) and scene.has_method("notify_weapon_hit"):
 			scene.call("notify_weapon_hit", any_killed)
+		elif get_parent() != null and is_instance_valid(get_parent()) and get_parent().has_method("notify_weapon_hit"):
+			get_parent().call("notify_weapon_hit", any_killed)
 	_push_drone()
 
 

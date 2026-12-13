@@ -120,6 +120,11 @@ var _flight_mode_sfx_ready := false
 ## Aerodynamic wash bed. Deliberately owned by Drone (never a Motor) so the
 ## engine-audio regression keeps its exact one-owner / eight-player contract.
 var _propwash_audio: AudioStreamPlayer3D = null
+var _prev_audio_throttle: float = 0.0
+var _throttle_punch_env: float = 0.0
+var _prev_audio_ang_vel: Vector3 = Vector3.ZERO
+var _propwash_env: float = 0.0
+var _propwash_flutter_phase: float = 0.0
 var _pending_impulse := Vector3.ZERO
 var _pending_ang_impulse := Vector3.ZERO
 
@@ -358,7 +363,7 @@ func _process(delta: float) -> void:
 		if _fpv_camera_cached == null or not is_instance_valid(_fpv_camera_cached) or _fpv_camera_cached.get_parent() != self:
 			_fpv_camera_cached = get_node_or_null("FPVCamera") as Camera3D
 		var is_fpv_view := _fpv_camera_cached != null and _fpv_camera_cached.current and not bool(_fpv_camera_cached.get_meta("bomb_view_active", false))
-		DroneCatalog.DronePropellerSystem.update_fpv_prop_blur(_drone_model, _rpms, is_fpv_view)
+		_update_fpv_prop_blur_safe(_drone_model, _rpms, _fpv_camera_cached, is_fpv_view)
 	
 	if b_debug and debug_geom != null and is_instance_valid(debug_geom):
 		for motor in motors:
@@ -473,12 +478,12 @@ func _setup_motor_audio() -> void:
 	if _propwash_audio == null:
 		_propwash_audio = AudioStreamPlayer3D.new()
 		_propwash_audio.name = "PropwashAudio3D"
-		_propwash_audio.bus = "Engine"
+		_propwash_audio.bus = "Wind"
 		_propwash_audio.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
 		_propwash_audio.unit_size = 14.0
 		_propwash_audio.max_distance = 350.0
 		_propwash_audio.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-		_propwash_audio.max_db = -6.0
+		_propwash_audio.max_db = -4.5
 		_propwash_audio.attenuation_filter_cutoff_hz = 12000.0
 		_propwash_audio.attenuation_filter_db = -18.0
 		_propwash_audio.volume_db = -80.0
@@ -511,18 +516,20 @@ func _update_motor_audio(delta: float) -> void:
 		return
 	var step_k := 1.0 - exp(-delta / 0.055)
 	var armed: bool = flight_controller != null and flight_controller.state_armed
-	_update_propwash_audio(delta, armed)
 	if not armed:
-		_motor_audio_pitch = lerpf(_motor_audio_pitch, 0.68, step_k)
+		_throttle_punch_env = 0.0
+		_prev_audio_throttle = 0.0
+		_update_propwash_audio(delta, armed)
+		_motor_audio_pitch = lerpf(_motor_audio_pitch, 0.64, step_k)
 		_motor_audio_vol = lerpf(_motor_audio_vol, -65.0, step_k)
 		_motor_audio.pitch_scale = clampf(_motor_audio_pitch, 0.45, 2.75)
-		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
+		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -2.5)
 		if _motor_audio_vol <= -64.0 and _motor_audio.playing:
 			_motor_audio.stop()
 		return
 
 	if not _motor_audio.playing:
-		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
+		_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -2.5)
 		_motor_audio.play()
 
 	var throttle: float = 0.0
@@ -532,11 +539,39 @@ func _update_motor_audio(delta: float) -> void:
 		var r: float = absf(float(flight_controller.input[1])) if flight_controller.input.size() > 1 else 0.0
 		var p: float = absf(float(flight_controller.input[2])) if flight_controller.input.size() > 2 else 0.0
 		var y: float = absf(float(flight_controller.input[3])) if flight_controller.input.size() > 3 else 0.0
-		stick_load = clampf((r + p + y) * 0.35, 0.0, 0.35)
+		stick_load = clampf((r + p + y) * 0.35, 0.0, 0.40)
 
-	# RPM modulation: Idle pitch ~0.68, Full throttle ~2.20 + extra pitch bite on stick load
-	var target_pitch: float = lerpf(0.68, 2.20, throttle) + stick_load
-	var target_vol: float = lerpf(-22.0, -8.0, throttle) + (stick_load * 2.0)
+	# Read live blade RPM & differential motor spread so fast flips and punch-outs breathe.
+	var rpm_norm := throttle
+	var rpm_spread := 0.0
+	if not motors.is_empty():
+		var rpm_sum := 0.0
+		var rpm_min := 1.0e9
+		var rpm_max := 0.0
+		var ref_max := 1.0
+		for m in motors:
+			if m != null:
+				var rv := absf(float(m.rpm))
+				var rmax := maxf(float(m.MAX_RPM), 1.0)
+				ref_max = maxf(ref_max, rmax)
+				rpm_sum += rv
+				rpm_min = minf(rpm_min, rv)
+				rpm_max = maxf(rpm_max, rv)
+		rpm_norm = clampf((rpm_sum / float(motors.size())) / ref_max, 0.0, 1.0)
+		rpm_spread = clampf((rpm_max - rpm_min) / ref_max, 0.0, 0.45)
+
+	var th_rise := maxf(throttle - _prev_audio_throttle, 0.0) / maxf(delta, 0.008)
+	_throttle_punch_env = clampf(lerpf(_throttle_punch_env,
+			clampf(th_rise * 0.08, 0.0, 0.35), 1.0 - exp(-delta / 0.035)), 0.0, 0.35)
+	_throttle_punch_env = maxf(_throttle_punch_env - delta * 0.65, 0.0)
+	_prev_audio_throttle = throttle
+	_update_propwash_audio(delta, armed)
+
+	var drive := clampf(lerpf(throttle, rpm_norm, 0.50), 0.0, 1.0)
+	var target_pitch: float = lerpf(0.64, 2.34, pow(drive, 0.92)) \
+			+ stick_load * 0.78 + rpm_spread * 0.24 + _throttle_punch_env * 0.40
+	var target_vol: float = lerpf(-25.5, -5.5, pow(drive, 0.85)) \
+			+ stick_load * 3.2 + rpm_spread * 2.8 + _throttle_punch_env * 2.4
 
 	# Subtle acoustic roughness/loss when any propeller is chipped or shattered.
 	var chipped_cnt := 0
@@ -551,40 +586,59 @@ func _update_motor_audio(delta: float) -> void:
 		target_pitch = maxf(0.45, target_pitch * (1.0 - float(broken_cnt) * 0.06) + rattle)
 		target_vol -= float(broken_cnt) * 2.2
 
-	_motor_audio_pitch = lerpf(_motor_audio_pitch, target_pitch, step_k)
-	_motor_audio_vol = lerpf(_motor_audio_vol, target_vol, step_k)
+	var tau := 0.032 if target_pitch > _motor_audio_pitch else 0.072
+	var k := 1.0 - exp(-maxf(delta, 0.001) / tau)
+	_motor_audio_pitch = lerpf(_motor_audio_pitch, target_pitch, k)
+	_motor_audio_vol = lerpf(_motor_audio_vol, target_vol, k)
 
 	_motor_audio.pitch_scale = clampf(_motor_audio_pitch, 0.45, 2.75)
-	_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -3.5)
+	_motor_audio.volume_db = clampf(_motor_audio_vol, -80.0, -2.5)
 
 
-## Airflow layer: idle hiss to fast-flight roar. Kept completely separate from
-## _motor_audio so the idle/full-throttle pitch & dB regression stays intact.
+## Airflow layer: idle hiss to fast-flight roar and maneuver prop-wash.
+## Kept separate from _motor_audio and routed through the Wind bus filter.
 func _update_propwash_audio(delta: float, armed: bool) -> void:
 	if _propwash_audio == null:
 		return
 	var step_k := 1.0 - exp(-delta / 0.055)
 	var propwash_on := Audio.is_propwash_audio_enabled() if Audio != null and Audio.has_method("is_propwash_audio_enabled") else true
 	if not armed or not propwash_on:
+		_propwash_env = lerpf(_propwash_env, 0.0, step_k)
+		_prev_audio_ang_vel = angular_velocity
 		_propwash_audio.volume_db = lerpf(_propwash_audio.volume_db, -80.0, step_k)
-		_propwash_audio.pitch_scale = lerpf(_propwash_audio.pitch_scale, 0.75, step_k)
+		_propwash_audio.pitch_scale = lerpf(_propwash_audio.pitch_scale, 0.72, step_k)
 		if _propwash_audio.volume_db <= -78.0 and _propwash_audio.playing:
 			_propwash_audio.stop()
+		if Audio != null and Audio.has_method("update_wind_bus_filter"):
+			Audio.call("update_wind_bus_filter", 0.0, 0.0, delta)
 		return
 	if not _propwash_audio.playing:
 		_propwash_audio.play()
-	var speed := linear_velocity.length()
-	var dive := maxf(-linear_velocity.y, 0.0)
-	var spin := angular_velocity.length()
-	var activity := clampf(speed / 22.0, 0.0, 1.0)
-	activity = maxf(activity, clampf((dive - 4.0) / 8.0, 0.0, 1.0))
-	activity = maxf(activity, clampf((spin - 3.5) / 5.0, 0.0, 1.0))
-	var target_db := lerpf(-55.0, -10.5, activity)
-	var target_pitch := lerpf(0.75, 1.55, clampf(speed / 28.0, 0.0, 1.0)) \
-			+ clampf(spin * 0.04, 0.0, 0.15)
+	var airspeed := (linear_velocity - wind_velocity).length()
+	var descent := maxf(-linear_velocity.y, 0.0)
+	var throttle_load := clampf(_prev_audio_throttle, 0.0, 1.0)
+	var descent_wake := clampf((descent - 2.2) / 9.0, 0.0, 1.0) * lerpf(0.45, 1.0, throttle_load)
+	var ang_spd := angular_velocity.length()
+	var ang_jerk := (angular_velocity - _prev_audio_ang_vel).length() / maxf(delta, 0.008)
+	_prev_audio_ang_vel = angular_velocity
+	var maneuver_load := clampf(maxf((ang_spd - 2.4) / 6.5, (ang_jerk - 8.0) / 28.0), 0.0, 1.0)
+	var up_axis := global_transform.basis.y
+	var slip := clampf((linear_velocity - up_axis * linear_velocity.dot(up_axis)).length() / 24.0, 0.0, 1.0)
+	var target_env := clampf(descent_wake * 0.90 + maneuver_load * 0.78 + slip * 0.35, 0.0, 1.0)
+	var env_tau := 0.04 if target_env > _propwash_env else 0.14
+	_propwash_env = lerpf(_propwash_env, target_env, 1.0 - exp(-maxf(delta, 0.001) / env_tau))
+	var speed_wash := clampf(airspeed / 26.0, 0.0, 1.0)
+	var activity := clampf(maxf(speed_wash * 0.82, _propwash_env) + speed_wash * _propwash_env * 0.32, 0.0, 1.0)
+	_propwash_flutter_phase += delta * (18.0 + _propwash_env * 22.0)
+	var flutter := sin(_propwash_flutter_phase) * 0.065 * descent_wake
+	var target_db := lerpf(-54.0, -7.5, activity)
+	var target_pitch := lerpf(0.72, 1.68, speed_wash) \
+			+ clampf(_propwash_env * 0.22 + ang_spd * 0.03, 0.0, 0.28) + flutter
 	_propwash_audio.volume_db = lerpf(_propwash_audio.volume_db, target_db, step_k)
 	_propwash_audio.pitch_scale = clampf(lerpf(_propwash_audio.pitch_scale,
-			target_pitch, step_k), 0.7, 1.75)
+			target_pitch, step_k), 0.68, 1.82)
+	if Audio != null and Audio.has_method("update_wind_bus_filter"):
+		Audio.call("update_wind_bus_filter", speed_wash, _propwash_env, delta)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
@@ -1460,38 +1514,19 @@ func recalculate_mass_and_inertia() -> void:
 func update_voltage_sag(dt: float) -> void:
 	if motors.is_empty():
 		return
-	# Training / accessibility option: keep the pack at rest voltage so long
-	# sorties do not lose thrust to sag.  The HUD current and mAh also stay at 0.
-	if bool(GameSettings.hud_config.get("infinite_battery", false)):
-		var v_full: float = battery_cell_voltage_rest * float(battery_cells)
-		battery_current_draw = 0.0
-		battery_voltage = v_full
-		battery_sag_factor = 1.0
-		_battery_cutoff = 1.0
-		battery_cell_voltage = battery_cell_voltage_rest
-		battery_used_mah = 0.0
-		sustained_sag_accum = 0.0
-		low_voltage_warn = false
-		return
 	var total_load := 0.0
 	for motor in motors:
 		total_load += clampf(absf(motor.rpm) / maxf(motor.MAX_RPM, 1.0), 0.0, 1.0)
 	var avg_load := total_load / float(motors.size())
 
-	# LiPo: low internal resistance, high burst current.  Li-ion 6S2P 21700:
-	# high capacity but roughly five times the resistance, so a full punch
-	# drags 25.2 V down towards 19 V and the quad loses its pop.
-	var current: float = avg_load * battery_max_current
+	var base_current := 1.4
+	var load_sq := avg_load * avg_load
+	var current: float = base_current + load_sq * maxf(battery_max_current - base_current, 12.0)
 	battery_current_draw = current
 	var usable_mah := maxf(battery_capacity_mah, 1.0)
-	battery_used_mah = minf(battery_used_mah + current * dt / 3.6, usable_mah)
-	var soc := clampf(1.0 - battery_used_mah / usable_mah, 0.0, 1.0)
-
 	var nominal_cell := battery_cell_voltage_rest
-	var v_nominal: float = nominal_cell * float(battery_cells)
-	# A LiPo/Li-ion pack is ~4.2 V full and ~3.3 V empty per cell.
-	var rest_cell := lerpf(3.30, nominal_cell, soc)
-	var v_rest: float = rest_cell * float(battery_cells)
+	var cells := maxi(battery_cells, 1)
+	var v_nominal: float = nominal_cell * float(cells)
 	var sag: float = current * battery_internal_resistance
 
 	# Sustained punch-out heat build-up.
@@ -1500,11 +1535,31 @@ func update_voltage_sag(dt: float) -> void:
 	else:
 		sustained_sag_accum = maxf(sustained_sag_accum - dt * 0.04, 0.0)
 
+	# Training / accessibility option: keep thrust & cutoff unaffected while still
+	# driving realistic live current (A), integrated mAh, and transient voltage sag (V).
+	if bool(GameSettings.hud_config.get("infinite_battery", false)):
+		battery_used_mah += current * dt / 3.6
+		var v_vis := clampf(v_nominal - sag * 0.65 - sustained_sag_accum * v_nominal * 0.4,
+				v_nominal * 0.85, v_nominal)
+		battery_voltage = v_vis
+		battery_cell_voltage = battery_voltage / float(cells)
+		battery_sag_factor = 1.0
+		_battery_cutoff = 1.0
+		low_voltage_warn = false
+		return
+
+	battery_used_mah = minf(battery_used_mah + current * dt / 3.6, usable_mah)
+	var soc := clampf(1.0 - battery_used_mah / usable_mah, 0.0, 1.0)
+
+	# A LiPo/Li-ion pack is ~4.2 V full and ~3.3 V empty per cell.
+	var rest_cell := lerpf(3.30, nominal_cell, soc)
+	var v_rest: float = rest_cell * float(cells)
+
 	var v := v_rest - sag - sustained_sag_accum * v_nominal
 	battery_voltage = clampf(v, v_nominal * 0.55, v_nominal)
 	battery_sag_factor = clampf(battery_voltage / v_nominal, 0.55, 1.0)
 	_battery_cutoff = clampf(soc / 0.02, 0.0, 1.0)
-	battery_cell_voltage = battery_voltage / float(maxi(battery_cells, 1))
+	battery_cell_voltage = battery_voltage / float(cells)
 	low_voltage_warn = battery_cell_voltage < 3.3 or soc < 0.12
 
 
@@ -1696,9 +1751,13 @@ func _on_quad_settings_updated() -> void:
 	var fpv := get_node_or_null("FPVCamera") as Camera3D
 	if fpv != null:
 		var p := DroneCatalog.preset(Global.drone_preset)
+		fpv.near = clampf(float(p.get("fpv_cam_near", 0.015)), 0.015, 0.025)
 		var cam_pos = p.get("fpv_cam_pos", null)
 		if cam_pos is Vector3:
-			fpv.position = cam_pos
+			var adj_pos: Vector3 = cam_pos
+			if bool(p.get("fpv_quad_ufds", false)):
+				adj_pos.y += 0.012
+			fpv.position = adj_pos
 		# Remember the authored offset: the FPV anti-clip code may pull the
 		# camera back from a wall but must never treat that as its home position.
 		fpv.set_meta("desired_local_pos", fpv.position)
@@ -1819,7 +1878,7 @@ func _on_hud_config_updated() -> void:
 	if touch_pad != null and bool(touch_pad.get("touch_mode")):
 		show_stick_monitor = false
 	hud.show_component(HUD.Component.STICKS, show_stick_monitor)
-	hud.show_component(HUD.Component.RPM, GameSettings.hud_config["rpm"])
+	hud.show_component(HUD.Component.RPM, false)
 	sim_thrust_mode = bool(GameSettings.hud_config.get("sim_thrust", true))
 	if not is_prop_damage_enabled():
 		repair_propellers()
@@ -1918,6 +1977,54 @@ func _notify_prop_damage(motor_idx: int, new_state: int, world_pos: Vector3) -> 
 	if _drone_model != null and is_instance_valid(_drone_model):
 		DroneCatalog.DronePropellerSystem.set_motor_prop_state(_drone_model, motor_idx, new_state)
 	propeller_damaged.emit(motor_idx, new_state, world_pos)
+
+
+func _update_fpv_prop_blur_safe(model: Node3D, rpms: Array, fpv_c: Camera3D, is_fpv_view: bool) -> void:
+	DroneCatalog.DronePropellerSystem.update_fpv_prop_blur(model, rpms, is_fpv_view)
+	if model == null or not is_instance_valid(model):
+		return
+	var pivots = model.get_meta("prop_pivots", null)
+	if not (pivots is Array):
+		return
+	var cam_ok := is_fpv_view and fpv_c != null and is_instance_valid(fpv_c) and fpv_c.is_inside_tree()
+	var cam_fwd := (-fpv_c.global_transform.basis.z).normalized() if cam_ok else Vector3.FORWARD
+	var near_lim := (fpv_c.near + 0.006) if cam_ok else 0.021
+	var half_w := (fpv_c.near * tan(deg_to_rad(clampf(fpv_c.fov, 60.0, 140.0) * 0.5)) * 2.2) if cam_ok else 0.05
+	for pv_raw in pivots:
+		var pv := pv_raw as Node3D
+		if pv == null or not is_instance_valid(pv):
+			continue
+		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
+		if disk == null or not is_instance_valid(disk):
+			continue
+		if not cam_ok:
+			disk.scale = Vector3.ONE
+			continue
+		if not disk.visible or not (disk.mesh is PlaneMesh):
+			continue
+		var local := fpv_c.to_local(disk.global_position)
+		var depth := -local.z
+		if depth <= fpv_c.near + 0.004:
+			disk.visible = false
+			disk.scale = Vector3.ONE
+			continue
+		var r := (disk.mesh as PlaneMesh).size.x * 0.5 * maxf(pv.global_transform.basis.x.length(), 0.01)
+		var disk_up := disk.global_transform.basis.y.normalized()
+		var extent_z := r * sqrt(maxf(0.0, 1.0 - pow(disk_up.dot(cam_fwd), 2.0)))
+		if depth - extent_z < near_lim:
+			var z_safe := (depth - near_lim) / maxf(extent_z, 0.001)
+			var x_safe := (absf(local.x) - half_w - 0.004) / maxf(r, 0.001)
+			var best_safe := maxf(z_safe, x_safe)
+			var s := clampf(best_safe, 0.65, 1.0)
+			disk.scale = Vector3(s, 1.0, s)
+			if best_safe < 0.65 and disk.material_override is StandardMaterial3D:
+				var sm := disk.material_override as StandardMaterial3D
+				var fade := clampf((best_safe - 0.35) / 0.30, 0.0, 1.0)
+				sm.albedo_color.a *= fade
+				if sm.albedo_color.a <= 0.02:
+					disk.visible = false
+		else:
+			disk.scale = Vector3.ONE
 
 
 func _exit_tree() -> void:

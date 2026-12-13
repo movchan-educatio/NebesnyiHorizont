@@ -4,6 +4,14 @@ extends Control
 var _last_rpm := ["", "", "", ""]
 
 
+func _ready() -> void:
+	visible = false
+	for label_name in ["LabelMotor1", "LabelMotor2", "LabelMotor3", "LabelMotor4"]:
+		var lbl := get_node_or_null("GridContainer/" + label_name) as Label
+		if lbl != null:
+			lbl.text = ""
+
+
 func update_rpm(rpm1: float, rpm2: float, rpm3: float, rpm4: float) -> void:
 	var s0 := "%0d" % round(rpm1)
 	var s1 := "%0d" % round(rpm2)

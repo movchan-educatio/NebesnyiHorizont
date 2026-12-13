@@ -5805,8 +5805,8 @@ func _build_settings_tab_gfx() -> void:
 	sv.add_child(eco_card)
 
 	var thermal_badge := _label(
-		("FLIGHT: 60 FPS + VSYNC · MENU/PAUSE: 30 FPS · ECO: %s" % ("ON" if eco_on else "OFF")) if is_en
-		else ("ПОЛІТ: 60 FPS + VSYNC · МЕНЮ/ПАУЗА: 30 FPS · ЕКО: %s" % ("УВІМК" if eco_on else "ВИМК")),
+		("FLIGHT: %d FPS + VSYNC · MENU/PAUSE: 30 FPS · ECO: %s" % [45 if eco_on else 60, "ON" if eco_on else "OFF"]) if is_en
+		else ("ПОЛІТ: %d FPS + VSYNC · МЕНЮ/ПАУЗА: 30 FPS · ЕКО: %s" % [45 if eco_on else 60, "УВІМК" if eco_on else "ВИМК"]),
 		11 if compact else 12,
 		Color(0.38, 0.86, 0.45) if eco_on else VoltThemeScript.STONE_DIM,
 		VoltThemeScript.font_mono()
@@ -5936,18 +5936,29 @@ func _build_settings_tab_gfx() -> void:
 	var fps_lim_opt := OptionButton.new()
 	fps_lim_opt.custom_minimum_size = Vector2(_fs(100 if compact else 190), _fs(40))
 	_style_option_button(fps_lim_opt)
-	var fps_lim_vals := [0, 30, 60, 90, 120, 144]
-	var fps_lim_items := ["UNLIMITED", "30", "60", "90", "120", "144"] if compact \
-			else ["Без обмежень", "30", "60", "90", "120 (ProMotion)", "144"]
+	var fps_lim_vals := [0, 30, 45, 60, 90, 120, 144]
+	var fps_lim_items := ["UNLIMITED", "30", "45 (ECO)", "60", "90", "120", "144"] if compact \
+			else ["Без обмежень", "30", "45 (Eco — захист iPhone)", "60", "90", "120 (ProMotion)", "144"]
 	for item in fps_lim_items:
 		fps_lim_opt.add_item(item)
 	var cur_fps_lim: int = int(Graphics.graphics_settings.get("fps_limit", 60))
+	if bool(Graphics.graphics_settings.get("eco_mode", false)):
+		cur_fps_lim = 45
 	var fps_lim_idx: int = fps_lim_vals.find(cur_fps_lim)
-	fps_lim_opt.selected = fps_lim_idx if fps_lim_idx >= 0 else 2
+	fps_lim_opt.selected = fps_lim_idx if fps_lim_idx >= 0 else 3
 	fps_lim_opt.item_selected.connect(func(idx: int):
-		Graphics.graphics_settings["fps_limit"] = fps_lim_vals[idx]
-		Graphics.update_fps_limit()
-		Graphics.save_graphics_settings()
+		var chosen: int = int(fps_lim_vals[idx])
+		var want_eco := (chosen == 45)
+		Graphics.graphics_settings["fps_limit"] = chosen
+		if want_eco != bool(Graphics.graphics_settings.get("eco_mode", false)):
+			Graphics.set_eco_mode(want_eco, false)
+			Graphics.graphics_settings["fps_limit"] = chosen
+			Graphics.update_fps_limit()
+			Graphics.save_graphics_settings()
+		else:
+			Graphics.update_fps_limit()
+			Graphics.save_graphics_settings()
+		_refresh_gfx_tab()
 	)
 	fps_lim_row.add_child(fps_lim_opt)
 	grid.add_child(fps_lim_row)

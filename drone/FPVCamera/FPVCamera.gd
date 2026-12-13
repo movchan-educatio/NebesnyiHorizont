@@ -3,7 +3,7 @@ class_name FPVCamera
 
 
 @export var fov_h := 150.0: set = _set_fov_h
-@export var clip_near := 0.012 # (float, 0.01, 1)
+@export var clip_near := 0.015 # (float, 0.01, 1)
 @export var clip_far := 2500.0 # (float, 10, 10000)
 
 var viewports := []
@@ -14,38 +14,44 @@ var fpv_environment: Environment = load("res://drone/FPVCamera/FPVCameraEnvironm
 
 var _trauma: float = 0.0
 var _shake_phase: float = 0.0
+var _hf_phase: float = 0.0
 var _shake_applied := Vector3.ZERO
 var _recoil_pitch_deg := 0.0
 var _recoil_yaw_deg := 0.0
 var _recoil_roll_deg := 0.0
 var _recoil_fov_punch := 0.0
+var _speed_fov_offset := 0.0
+var _blast_fov_punch := 0.0
+var _prev_parent_speed := 0.0
 
 @onready var render_quad: MeshInstance3D = null
 var mat: ShaderMaterial = null
 
 
 func _ready() -> void:
-	# 32-bit reversed-Z depth allows 0.012 m near plane so close props/warheads stay unclipped.
-	near = clampf(clip_near, 0.01, 0.05)
+	# 32-bit reversed-Z depth allows 0.015-0.025 m near plane (>= 0.01 for Metal) so close props/warheads stay unclipped.
+	near = clampf(clip_near, 0.015, 0.025)
 	far = minf(clip_far, 2500.0)
 	set_process(false)
 
 
 func add_trauma(amount: float) -> void:
 	_trauma = clampf(_trauma + amount, 0.0, 1.0)
+	if amount >= 0.12:
+		_blast_fov_punch = clampf(_blast_fov_punch + amount * 3.6, 0.0, 4.5)
 
 
 func add_weapon_kick(pitch_deg: float, yaw_jitter: float = 0.0,
 		fov_punch: float = 0.0, trauma: float = 0.0) -> void:
-	_recoil_pitch_deg = minf(_recoil_pitch_deg + pitch_deg, 6.5)
-	_recoil_yaw_deg = clampf(_recoil_yaw_deg + yaw_jitter, -2.5, 2.5)
-	_recoil_roll_deg = clampf(_recoil_roll_deg + yaw_jitter * 1.4, -3.5, 3.5)
-	_recoil_fov_punch = clampf(_recoil_fov_punch + fov_punch, -4.0, 5.0)
+	_recoil_pitch_deg = minf(_recoil_pitch_deg + pitch_deg, 7.5)
+	_recoil_yaw_deg = clampf(_recoil_yaw_deg + yaw_jitter, -2.8, 2.8)
+	_recoil_roll_deg = clampf(_recoil_roll_deg + yaw_jitter * 1.45, -3.8, 3.8)
+	_recoil_fov_punch = clampf(_recoil_fov_punch + fov_punch, -4.0, 5.5)
 	add_trauma(trauma)
 
 
 func get_fov_offset() -> float:
-	return _recoil_fov_punch
+	return _recoil_fov_punch + _blast_fov_punch + _speed_fov_offset
 
 
 func reset_shake() -> void:
@@ -57,27 +63,44 @@ func reset_shake() -> void:
 	_recoil_yaw_deg = 0.0
 	_recoil_roll_deg = 0.0
 	_recoil_fov_punch = 0.0
+	_speed_fov_offset = 0.0
+	_blast_fov_punch = 0.0
+	_prev_parent_speed = 0.0
 
 
 func step_shake(delta: float) -> void:
 	if _shake_applied != Vector3.ZERO:
 		rotation_degrees -= _shake_applied
 		_shake_applied = Vector3.ZERO
+
+	# Dynamic speed-based FOV expansion + acceleration surge (zero allocations).
+	var p := get_parent()
+	if p is RigidBody3D:
+		var speed := (p as RigidBody3D).linear_velocity.length()
+		var accel := (speed - _prev_parent_speed) / maxf(delta, 0.008)
+		_prev_parent_speed = speed
+		var spd_t := smoothstep(4.0, 38.0, speed)
+		var target_spd_fov := clampf(spd_t * 5.2 + clampf(accel * 0.06, -0.8, 1.8), 0.0, 6.5)
+		_speed_fov_offset = lerpf(_speed_fov_offset, target_spd_fov, 1.0 - exp(-maxf(delta, 0.001) / 0.15))
+
 	var rec_decay := clampf(delta * 16.0, 0.0, 1.0)
 	_recoil_pitch_deg = lerpf(_recoil_pitch_deg, 0.0, rec_decay)
 	_recoil_yaw_deg = lerpf(_recoil_yaw_deg, 0.0, rec_decay)
 	_recoil_roll_deg = lerpf(_recoil_roll_deg, 0.0, rec_decay)
 	_recoil_fov_punch = lerpf(_recoil_fov_punch, 0.0, clampf(delta * 14.0, 0.0, 1.0))
+	_blast_fov_punch = lerpf(_blast_fov_punch, 0.0, clampf(delta * 11.0, 0.0, 1.0))
 
 	var shake_rot := Vector3.ZERO
 	if _trauma > 0.001:
 		_trauma = maxf(_trauma - delta * 2.4, 0.0)
-		_shake_phase += delta * 42.0
+		_shake_phase += delta * 46.0
+		_hf_phase += delta * 98.0
 		var s := _trauma * _trauma
+		var hf := s * _trauma
 		shake_rot = Vector3(
-			sin(_shake_phase * 1.13) * 2.2 * s,
-			cos(_shake_phase * 0.97) * 1.8 * s,
-			sin(_shake_phase * 1.47 + 1.1) * 3.0 * s
+			sin(_shake_phase * 1.13) * 2.6 * s + sin(_hf_phase * 1.31) * 0.78 * hf,
+			cos(_shake_phase * 0.97) * 2.0 * s + cos(_hf_phase * 1.17) * 0.68 * hf,
+			sin(_shake_phase * 1.47 + 1.1) * 3.4 * s + sin(_hf_phase * 1.63 + 0.5) * 0.95 * hf
 		)
 	else:
 		_trauma = 0.0
@@ -118,10 +141,12 @@ func _on_fisheye_resolution_changed() -> void:
 
 func _on_fisheye_msaa_changed() -> void:
 	for viewport in viewports:
+		if viewport == null or not is_instance_valid(viewport):
+			continue
 		if Graphics.graphics_settings["fisheye_msaa"] == Graphics.FisheyeMSAA.SAME_AS_GAME:
-			viewport.msaa = Graphics.graphics_settings["msaa"]
+			viewport.msaa_3d = Graphics.graphics_settings["msaa"]
 		else:
-			viewport.msaa = Graphics.graphics_settings["fisheye_msaa"]
+			viewport.msaa_3d = Graphics.graphics_settings["fisheye_msaa"]
 
 
 func _exit_tree() -> void:

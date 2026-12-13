@@ -15,6 +15,9 @@ const ROCKET_GRAVITY := 3.6
 const ROCKET_LIFE := 7.0
 const AIM_RANGE := 180.0
 const AIR_AIM_ASSIST_DEG := 3.6
+const LAUNCHER_AIM_ASSIST_DEG := 2.8
+const COMBAT_COLLISION_MASK := 0xFFFFFFFF
+const TARGET_CACHE_TTL_MS := 200
 
 var drone: Node3D = null
 var level: Node = null
@@ -44,6 +47,21 @@ var _weapon_anim: AnimationPlayer = null
 var _recoil_roll := 0.0
 var _recoil_roll_vel := 0.0
 var _bloom := 0.0
+var _drum_node: Node3D = null
+var _drum_grenades: Array[Node3D] = []
+var _drum_angle := 0.0
+var _drum_target_angle := 0.0
+var _buffer_node: Node3D = null
+var _buffer_rest_z := 0.0
+var _buffer_slide := 0.0
+var _barrel_node: Node3D = null
+var _barrel_rest_z := 0.0
+var _barrel_slide := 0.0
+var _belt_node: Node3D = null
+var _belt_rest_pos := Vector3.ZERO
+var _belt_jitter := 0.0
+var _burst_count := 0
+var _burst_reset_timer := 0.0
 
 func get_crosshair_bloom() -> float:
 	return _bloom
@@ -52,6 +70,9 @@ var _muzzle_node: Node3D = null
 var _heat_mats: Array[ShaderMaterial] = []
 var _muzzle_rig: Dictionary = {}
 var _touch_controls: Node = null
+var _cached_air_targets: Array[Node3D] = []
+var _targets_cache_ms: int = -1000
+var _drone_exclude_rids: Array[RID] = []
 
 
 func setup(p_drone: Node3D, p_level: Node) -> void:
@@ -77,10 +98,29 @@ func setup(p_drone: Node3D, p_level: Node) -> void:
 	_cam_shake_amp = 0.0
 	_cam_applied_rot = Vector3.ZERO
 	_heat_mats.clear()
+	WeaponFxScript.release_muzzle_rig(_muzzle_rig)
 	_muzzle_rig.clear()
+	_cached_air_targets.clear()
+	_drone_exclude_rids.clear()
+	_targets_cache_ms = -1000
 	_weapon_visual = null
 	_weapon_anim = null
 	_muzzle_node = null
+	_drum_node = null
+	_drum_grenades.clear()
+	_drum_angle = 0.0
+	_drum_target_angle = 0.0
+	_buffer_node = null
+	_buffer_rest_z = 0.0
+	_buffer_slide = 0.0
+	_barrel_node = null
+	_barrel_rest_z = 0.0
+	_barrel_slide = 0.0
+	_belt_node = null
+	_belt_rest_pos = Vector3.ZERO
+	_belt_jitter = 0.0
+	_burst_count = 0
+	_burst_reset_timer = 0.0
 	if drone == null or not is_instance_valid(drone):
 		return
 	if drone.has_method("set_weapon_loadout"):
@@ -101,6 +141,7 @@ func setup(p_drone: Node3D, p_level: Node) -> void:
 func _bind_weapon_visual(vis: Node3D) -> void:
 	if vis == null or not is_instance_valid(vis) or weapon_id == "none":
 		return
+	WeaponFxScript.release_muzzle_rig(_muzzle_rig)
 	_weapon_visual = vis
 	_weapon_rest_xf = vis.transform
 	_weapon_anim = _find_weapon_anim(vis)
@@ -114,8 +155,42 @@ func _bind_weapon_visual(vis: Node3D) -> void:
 		found_muzzle.position = Vector3(0.0, 0.0, -0.45)
 	_muzzle_node = found_muzzle
 	_heat_mats = WeaponFxScript.attach_barrel_heat(vis, found_muzzle)
-	var fscale := 1.25 if weapon_id == "launcher" else (1.10 if weapon_id == "shotgun" else 0.85)
-	_muzzle_rig = WeaponFxScript.build_muzzle_rig(found_muzzle, fscale)
+	var fscale := float(spec.get("flash_scale", 1.25 if weapon_id == "launcher" else (1.20 if weapon_id == "shotgun" else 0.85)))
+	var fwide := spec.get("flash_wide", Vector3.ONE) as Vector3
+	_muzzle_rig = WeaponFxScript.build_muzzle_rig(found_muzzle, fscale, fwide)
+	_drum_node = vis.find_child("Cylinder_Drum", true, false) as Node3D
+	_drum_grenades.clear()
+	for i in range(4):
+		var g := vis.find_child("Grenade_%d" % i, true, false) as Node3D
+		if g != null:
+			_drum_grenades.append(g)
+	_buffer_node = vis.find_child("Recoil_Buffer", true, false) as Node3D
+	_buffer_rest_z = _buffer_node.position.z if _buffer_node != null else 0.0
+	_buffer_slide = 0.0
+	_barrel_node = vis.find_child("Barrel_Assembly", true, false) as Node3D
+	_barrel_rest_z = _barrel_node.position.z if _barrel_node != null else 0.0
+	_barrel_slide = 0.0
+	_belt_node = vis.find_child("Ammo_Belt", true, false) as Node3D
+	_belt_rest_pos = _belt_node.position if _belt_node != null else Vector3.ZERO
+	_belt_jitter = 0.0
+	_drum_angle = 0.0
+	_drum_target_angle = 0.0
+	_sync_gl40_drum(true)
+
+
+func _sync_gl40_drum(instant: bool = false) -> void:
+	if weapon_id != "launcher":
+		return
+	var chambers := maxi(int(spec.get("drum_chambers", 4)), 1)
+	var fired := clampi(_max_ammo - _ammo, 0, chambers)
+	_drum_target_angle = float(fired) * (TAU / float(chambers))
+	for i in range(_drum_grenades.size()):
+		var g := _drum_grenades[i]
+		if g != null and is_instance_valid(g):
+			g.visible = (i >= fired)
+	if instant and _drum_node != null and is_instance_valid(_drum_node):
+		_drum_angle = _drum_target_angle
+		_drum_node.rotation.z = _drum_angle
 
 
 func _find_weapon_anim(node: Node) -> AnimationPlayer:
@@ -149,9 +224,10 @@ func refill_ammo(silent: bool = false) -> bool:
 		return false
 	_ammo = _max_ammo
 	_barrel_heat = maxf(_barrel_heat * 0.4, 0.0)
+	_sync_gl40_drum(false)
 	if not silent:
 		play_reload_anim()
-		CombatSfxScript.play_ammo_refill(drone if drone != null else self)
+		CombatSfxScript.play_weapon_reload(drone if drone != null else self, weapon_id)
 	return true
 
 
@@ -198,6 +274,10 @@ func _step_weapon_fx(delta: float) -> void:
 	# Fire / Burst / Reload actually move the weapon parts during flight.
 	if _weapon_anim != null and is_instance_valid(_weapon_anim) and _weapon_anim.is_playing():
 		_weapon_anim.advance(delta)
+	if _burst_reset_timer > 0.0:
+		_burst_reset_timer = maxf(_burst_reset_timer - delta, 0.0)
+		if _burst_reset_timer <= 0.0:
+			_burst_count = 0
 	var cool_rate := 0.11 if weapon_id == "shotgun" else (0.10 if weapon_id == "launcher" else 0.14)
 	if _barrel_heat > 0.0:
 		_barrel_heat = maxf(_barrel_heat - cool_rate * delta, 0.0)
@@ -208,6 +288,20 @@ func _step_weapon_fx(delta: float) -> void:
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(_flash_timer - delta, 0.0)
 		WeaponFxScript.decay_muzzle_fx(_muzzle_rig, _flash_timer)
+
+	if _drum_node != null and is_instance_valid(_drum_node):
+		_drum_angle = lerpf(_drum_angle, _drum_target_angle, clampf(delta * 14.0, 0.0, 1.0))
+		_drum_node.rotation.z = _drum_angle
+	if _buffer_node != null and is_instance_valid(_buffer_node):
+		_buffer_slide = lerpf(_buffer_slide, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+		_buffer_node.position.z = _buffer_rest_z + _buffer_slide
+	if _barrel_node != null and is_instance_valid(_barrel_node):
+		_barrel_slide = lerpf(_barrel_slide, 0.0, clampf(delta * 26.0, 0.0, 1.0))
+		_barrel_node.position.z = _barrel_rest_z + _barrel_slide
+	if _belt_node != null and is_instance_valid(_belt_node):
+		_belt_jitter = move_toward(_belt_jitter, 0.0, delta * 6.5)
+		var buzz := sin(float(Time.get_ticks_msec()) * 0.085) * 0.003 * _belt_jitter
+		_belt_node.position = _belt_rest_pos + Vector3(0.0, buzz, 0.0)
 
 	# Spring-damped weapon pod kickback strictly in weapon-local basis (+Z back, +X pitch).
 	var k := 220.0
@@ -254,48 +348,163 @@ func _muzzle_world_pos() -> Vector3:
 	return Vector3.ZERO
 
 
+func _collect_drone_exclude_rids() -> Array[RID]:
+	if not _drone_exclude_rids.is_empty():
+		return _drone_exclude_rids
+	if drone == null or not is_instance_valid(drone):
+		return _drone_exclude_rids
+	var stack: Array[Node] = [drone]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is CollisionObject3D:
+			_drone_exclude_rids.append((cur as CollisionObject3D).get_rid())
+		for ch in cur.get_children():
+			stack.append(ch)
+	return _drone_exclude_rids
+
+
+func _refresh_air_target_cache() -> void:
+	var now_ms := Time.get_ticks_msec()
+	if now_ms - _targets_cache_ms < TARGET_CACHE_TTL_MS:
+		return
+	_targets_cache_ms = now_ms
+	_cached_air_targets.clear()
+	var tree := get_tree()
+	if tree == null:
+		return
+	var seen: Dictionary = {}
+	for grp in ["enemy_kamikaze", "air_target"]:
+		for raw in tree.get_nodes_in_group(grp):
+			var n := raw as Node3D
+			if n == null or not is_instance_valid(n) or not n.is_inside_tree():
+				continue
+			var nid := n.get_instance_id()
+			if seen.has(nid):
+				continue
+			seen[nid] = true
+			_cached_air_targets.append(n)
+
+
+func _is_combat_area(area: Area3D) -> bool:
+	if area == null or not is_instance_valid(area):
+		return false
+	for grp in ["combat_target", "enemy_infantry", "enemy_kamikaze", "air_target"]:
+		if area.is_in_group(grp):
+			return true
+	if area.has_method("take_damage"):
+		return true
+	var p := area.get_parent()
+	if p != null and is_instance_valid(p):
+		for grp in ["combat_target", "enemy_infantry", "enemy_kamikaze", "air_target"]:
+			if p.is_in_group(grp):
+				return true
+		if p.has_method("take_damage"):
+			return true
+	return false
+
+
+func _resolve_damageable_target(obj: Object) -> Object:
+	if obj == null or not is_instance_valid(obj):
+		return null
+	if obj.has_method("take_damage"):
+		return obj
+	if obj is Area3D:
+		var p := (obj as Area3D).get_parent()
+		if p != null and is_instance_valid(p) and p.has_method("take_damage"):
+			return p
+	return null
+
+
+func _is_target_dead(target: Object) -> bool:
+	if target == null or not is_instance_valid(target):
+		return true
+	if target is Node and (target as Node).is_queued_for_deletion():
+		return true
+	if bool(target.get("is_destroyed")):
+		return true
+	var ph: Variant = target.get("phase")
+	if ph != null and (int(ph) == 5 or int(ph) == 6):
+		return true
+	var hp: Variant = target.get("health")
+	if hp != null and float(hp) <= 0.0:
+		return true
+	return false
+
+
+func _raycast_combat(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3,
+		base_exclude: Array[RID]) -> Dictionary:
+	if space == null:
+		return {}
+	var q := PhysicsRayQueryParameters3D.create(from, to)
+	q.collision_mask = COMBAT_COLLISION_MASK
+	q.collide_with_bodies = true
+	q.collide_with_areas = true
+	var excl: Array[RID] = base_exclude.duplicate()
+	q.exclude = excl
+	for _attempt in range(4):
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			return {}
+		var col = hit.get("collider")
+		if col is Area3D and not _is_combat_area(col as Area3D):
+			excl.append((col as Area3D).get_rid())
+			q.exclude = excl
+			continue
+		return hit
+	return {}
+
+
+func _notify_instant_hit(killed: bool) -> void:
+	if level != null and is_instance_valid(level) and level.is_inside_tree():
+		CombatSfxScript.play_hitmarker(level, killed, 0.5 if killed else -0.5)
+		if level.has_method("notify_weapon_hit"):
+			level.call("notify_weapon_hit", killed)
+		return
+	var tree := get_tree()
+	var scene := tree.current_scene if tree != null else null
+	if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
+		CombatSfxScript.play_hitmarker(scene, killed, 0.5 if killed else -0.5)
+		if scene.has_method("notify_weapon_hit"):
+			scene.call("notify_weapon_hit", killed)
+
+
 func _resolve_aim_point(cam: Camera3D, fallback_origin: Vector3, fallback_fwd: Vector3) -> Vector3:
 	if cam == null or not is_instance_valid(cam):
 		return fallback_origin + fallback_fwd * AIM_RANGE
 	var cam_origin := cam.global_position
 	var cam_fwd := (-cam.global_transform.basis.z).normalized()
-	# Slight mobile air-target convergence within 3.6 deg of crosshair so flying
-	# kamikaze drones/UAVs are reliably hit at the reticle.
-	var tree := get_tree()
-	if tree != null and weapon_id != "launcher":
-		var cos_lim := cos(deg_to_rad(AIR_AIM_ASSIST_DEG))
+	# Slight air-target convergence within 3.6 deg (2.8 deg for launcher) of crosshair
+	# so flying kamikaze drones/UAVs are reliably hit at the reticle.
+	_refresh_air_target_cache()
+	if not _cached_air_targets.is_empty():
+		var assist_deg := LAUNCHER_AIM_ASSIST_DEG if weapon_id == "launcher" else AIR_AIM_ASSIST_DEG
+		var cos_lim := cos(deg_to_rad(assist_deg))
 		var best_dot := cos_lim
 		var best_pt := Vector3.ZERO
 		var found := false
-		for grp in ["enemy_kamikaze", "air_target"]:
-			for raw in tree.get_nodes_in_group(grp):
-				var n := raw as Node3D
-				if n == null or not is_instance_valid(n) or not n.is_inside_tree():
-					continue
-				if n.get("is_destroyed") == true or n.get("phase") == 5 or n.get("phase") == 6:
-					continue
-				var to_n := n.global_position - cam_origin
-				var d := to_n.length()
-				if d < 2.0 or d > 150.0:
-					continue
-				var dot := cam_fwd.dot(to_n / d)
-				if dot >= best_dot:
-					best_dot = dot
-					best_pt = n.global_position
-					found = true
+		for n in _cached_air_targets:
+			if n == null or not is_instance_valid(n) or not n.is_inside_tree():
+				continue
+			if _is_target_dead(n):
+				continue
+			var to_n := n.global_position - cam_origin
+			var d := to_n.length()
+			if d < 0.5 or d > 150.0:
+				continue
+			var dot := cam_fwd.dot(to_n / d)
+			if dot >= best_dot:
+				best_dot = dot
+				best_pt = n.global_position
+				found = true
 		if found:
 			return best_pt
 	var space := (cam.get_world_3d().direct_space_state if cam.get_world_3d() != null else null)
 	if space != null:
-		var q := PhysicsRayQueryParameters3D.create(cam_origin, cam_origin + cam_fwd * AIM_RANGE)
-		q.collision_mask = 1
-		q.collide_with_areas = false
-		if drone is CollisionObject3D:
-			q.exclude = [(drone as CollisionObject3D).get_rid()]
-		var hit := space.intersect_ray(q)
+		var hit := _raycast_combat(space, cam_origin, cam_origin + cam_fwd * AIM_RANGE,
+				_collect_drone_exclude_rids())
 		if not hit.is_empty():
 			var hp: Vector3 = hit.get("position", cam_origin + cam_fwd * AIM_RANGE)
-			if cam_origin.distance_to(hp) >= 2.0:
+			if cam_origin.distance_to(hp) >= 0.5:
 				return hp
 	return cam_origin + cam_fwd * AIM_RANGE
 
@@ -317,9 +526,13 @@ func fire_once() -> bool:
 	var cam := _fpv_camera()
 	var fallback_fwd := (-drone_xf.basis.z).normalized()
 	var aim_point := _resolve_aim_point(cam, muzzle_world, fallback_fwd)
+	if cam != null and is_instance_valid(cam):
+		var cam_fwd := (-cam.global_transform.basis.z).normalized()
+		if (aim_point - muzzle_world).dot(cam_fwd) <= 0.15:
+			muzzle_world = cam.global_position + cam_fwd * 0.15
 	var forward := (aim_point - muzzle_world)
 	if forward.length_squared() < 0.01:
-		forward = fallback_fwd
+		forward = (-cam.global_transform.basis.z).normalized() if (cam != null and is_instance_valid(cam)) else fallback_fwd
 	else:
 		forward = forward.normalized()
 	var aim_up := Vector3.UP if absf(forward.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
@@ -341,9 +554,16 @@ func fire_once() -> bool:
 				_weapon_anim.advance(0.0)
 
 	if weapon_id == "launcher":
-		_launch_rocket(muzzle_world, forward)
+		_sync_gl40_drum(false)
+		_buffer_slide = 0.036
+		_launch_rocket(muzzle_world, forward, aim_point)
 	else:
-		_fire_bullets(muzzle_world, aim_basis, forward)
+		if weapon_id == "mg":
+			_burst_count += 1
+			_burst_reset_timer = 0.25
+			_barrel_slide = minf(_barrel_slide + 0.016, 0.024)
+			_belt_jitter = 1.0
+		_fire_bullets(muzzle_world, aim_basis, forward, aim_point)
 
 	# Heat, barrel smoke, volumetric flash, light, recoil & ejected brass/hull.
 	var heat_add := 0.28 if weapon_id == "shotgun" else (0.48 if weapon_id == "launcher" else 0.075)
@@ -351,23 +571,25 @@ func fire_once() -> bool:
 	WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
 	var heat_smoke := _muzzle_rig.get("heat_smoke", null) as GPUParticles3D
 	WeaponFxScript.update_heat_smoke(heat_smoke, _barrel_heat)
-	_flash_timer = 0.065 if weapon_id == "launcher" else (0.055 if weapon_id == "shotgun" else 0.042)
-	var fscale := 1.35 if weapon_id == "launcher" else (1.15 if weapon_id == "shotgun" else 0.85)
-	WeaponFxScript.trigger_muzzle_fx(_muzzle_rig, fscale, weapon_id != "mg")
+	_flash_timer = 0.068 if weapon_id == "launcher" else (0.062 if weapon_id == "shotgun" else 0.042)
+	var fscale := float(spec.get("flash_scale", 1.35 if weapon_id == "launcher" else (1.25 if weapon_id == "shotgun" else 0.85)))
+	var fwide := spec.get("flash_wide", Vector3.ONE) as Vector3
+	WeaponFxScript.trigger_muzzle_fx(_muzzle_rig, fscale, weapon_id != "mg", fwide)
 
-	var kick := 0.085 if weapon_id == "launcher" else (0.068 if weapon_id == "shotgun" else 0.032)
+	var kick := 0.095 if weapon_id == "launcher" else (0.074 if weapon_id == "shotgun" else 0.036)
 	_recoil_z_vel += kick * 24.0
 	_recoil_pitch_vel += kick * 5.2
-	_recoil_roll_vel += _rng.randf_range(-1.0, 1.0) * kick * 3.8
+	var roll_dir := (1.0 if (_burst_count % 2 == 0) else -1.0) if weapon_id == "mg" else _rng.randf_range(-1.0, 1.0)
+	_recoil_roll_vel += roll_dir * kick * (4.8 if weapon_id == "mg" else 3.8)
 	_bloom = clampf(_bloom + (0.95 if weapon_id == "shotgun" else (1.0 if weapon_id == "launcher" else 0.28)), 0.0, 1.4)
 
 	if cam != null and cam.has_method("add_weapon_kick"):
 		if weapon_id == "launcher":
-			cam.call("add_weapon_kick", 2.8, _rng.randf_range(-0.6, 0.6), 2.2, 0.34)
+			cam.call("add_weapon_kick", 3.4, _rng.randf_range(-0.70, 0.70), 2.8, 0.44)
 		elif weapon_id == "shotgun":
-			cam.call("add_weapon_kick", 2.2, _rng.randf_range(-0.55, 0.55), 1.6, 0.26)
+			cam.call("add_weapon_kick", 2.6, _rng.randf_range(-0.65, 0.65), 2.0, 0.34)
 		else:
-			cam.call("add_weapon_kick", 0.58, _rng.randf_range(-0.35, 0.35), 0.45, 0.11)
+			cam.call("add_weapon_kick", 0.72, _rng.randf_range(-0.42, 0.42), 0.55, 0.14)
 
 	var drone_vel := (drone as RigidBody3D).linear_velocity if drone is RigidBody3D else Vector3.ZERO
 	if weapon_id == "shotgun" or weapon_id == "mg":
@@ -384,25 +606,36 @@ func fire_once() -> bool:
 	return true
 
 
-func _fire_bullets(muzzle_world: Vector3, basis: Basis, forward: Vector3) -> void:
+func _fire_bullets(muzzle_world: Vector3, _basis: Basis, forward: Vector3,
+		aim_point: Vector3) -> void:
 	var spread := float(spec.get("spread", 0.0))
 	var speed := float(spec.get("speed", 200.0))
 	var damage := float(spec.get("damage", 20.0))
 	var width := 0.85 if weapon_id == "shotgun" else 0.70
 	var spawn_origin := muzzle_world + forward * 0.03
+	var to_aim := aim_point - spawn_origin
+	var u := to_aim.normalized() if to_aim.length_squared() > 0.0001 else forward
 	var inherit_vel := ((drone as RigidBody3D).linear_velocity * 0.85) if drone is RigidBody3D else Vector3.ZERO
+	var v_perp := inherit_vel - u * inherit_vel.dot(u)
+	var max_perp := speed * 0.85
+	if v_perp.length_squared() > max_perp * max_perp:
+		v_perp = v_perp.normalized() * max_perp
+	var along := sqrt(maxf(speed * speed - v_perp.length_squared(), 1.0))
+	var comp_dir := (u * along - v_perp).normalized()
+	var comp_up := Vector3.UP if absf(comp_dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	var comp_basis := Basis.looking_at(comp_dir, comp_up)
 	for i in range(int(spec.get("pellets", 1))):
-		var dir := (forward + basis.x * _rng.randf_range(-spread, spread)
-				+ basis.y * _rng.randf_range(-spread, spread)).normalized()
+		var dir := (comp_dir + comp_basis.x * _rng.randf_range(-spread, spread)
+				+ comp_basis.y * _rng.randf_range(-spread, spread)).normalized()
 		TracerScript.acquire(level, spawn_origin, dir, speed, damage,
 				drone as CollisionObject3D, Color(1.0, 0.85, 0.30), width, true, [], inherit_vel)
 	if weapon_id == "shotgun":
-		CombatSfxScript.play_player_shotgun(level, -2.5)
+		CombatSfxScript.play_player_shotgun(level, -1.5)
 	else:
-		CombatSfxScript.play_player_mg(level, -6.0)
+		CombatSfxScript.play_player_mg(level, -5.0)
 
 
-func _launch_rocket(muzzle_world: Vector3, forward: Vector3) -> void:
+func _launch_rocket(muzzle_world: Vector3, forward: Vector3, aim_point: Vector3) -> void:
 	if _rocket_mesh == null:
 		_rocket_mesh = CapsuleMesh.new()
 		_rocket_mesh.radius = 0.035
@@ -430,15 +663,32 @@ func _launch_rocket(muzzle_world: Vector3, forward: Vector3) -> void:
 	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.add_child(trail)
 	level.add_child(node)
-	node.global_position = muzzle_world + forward * 0.08
+	var spawn_pos := muzzle_world + forward * 0.08
+	node.global_position = spawn_pos
 	var drone_vel := Vector3.ZERO
 	var body := drone as RigidBody3D
 	if body != null:
 		drone_vel = body.linear_velocity
-	var velocity := forward * float(spec.get("speed", 80.0)) + drone_vel * 0.4
+	var speed := float(spec.get("speed", 82.0))
+	var v_inh := drone_vel * 0.4
+	var delta_vec := aim_point - spawn_pos
+	var dist := delta_vec.length()
+	var u := delta_vec.normalized() if dist > 0.01 else forward
+	var t := clampf(dist / maxf(speed + v_inh.dot(u), speed * 0.5), 0.01, ROCKET_LIFE * 0.85)
+	for _iter in range(3):
+		var t_g := minf(t, 2.2)
+		var req_prop := delta_vec / t + Vector3.UP * (0.5 * ROCKET_GRAVITY * (t_g + 0.016)) - v_inh
+		var req_len := req_prop.length()
+		if req_len > 0.01:
+			t = clampf(t * (req_len / speed), 0.01, ROCKET_LIFE * 0.85)
+	var t_g_final := minf(t, 2.2)
+	var req_final := delta_vec / t + Vector3.UP * (0.5 * ROCKET_GRAVITY * (t_g_final + 0.016)) - v_inh
+	var launch_dir := req_final.normalized() if req_final.length_squared() > 0.0001 else u
+	var velocity := launch_dir * speed + v_inh
 	_orient_rocket(node, velocity)
 	_rockets.append({"node": node, "vel": velocity, "life": ROCKET_LIFE})
-	CombatSfxScript.play_player_launcher(level, -2.0)
+	CombatSfxScript.attach_gl40_whistle(node)
+	CombatSfxScript.play_player_launcher(level, -1.0)
 
 
 func _orient_rocket(node: Node3D, velocity: Vector3) -> void:
@@ -456,9 +706,8 @@ func _step_rockets(delta: float) -> void:
 	var w3d := (level as Node3D).get_world_3d() if level is Node3D else null
 	if w3d != null:
 		space = w3d.direct_space_state
-	var exclude: Array[RID] = []
-	if drone != null and is_instance_valid(drone) and drone is CollisionObject3D:
-		exclude.append((drone as CollisionObject3D).get_rid())
+	var exclude := _collect_drone_exclude_rids()
+	_refresh_air_target_cache()
 	for i in range(_rockets.size() - 1, -1, -1):
 		var rocket: Dictionary = _rockets[i]
 		var node := rocket["node"] as Node3D
@@ -469,19 +718,17 @@ func _step_rockets(delta: float) -> void:
 		velocity.y -= ROCKET_GRAVITY * delta
 		var from := node.global_position
 		var next_pos := from + velocity * delta
-		var hit: Dictionary = {}
-		if space != null:
-			var query := PhysicsRayQueryParameters3D.create(from, next_pos)
-			query.collision_mask = 1
-			query.exclude = exclude
-			hit = space.intersect_ray(query)
+		var hit: Dictionary = _raycast_combat(space, from, next_pos, exclude) if space != null else {}
 		if hit.is_empty():
-			var air_pos := _check_rocket_air_proximity(from, next_pos)
-			if air_pos != Vector3.INF:
-				hit = {"position": air_pos}
+			var air_hit := _check_rocket_air_proximity(from, next_pos)
+			if not air_hit.is_empty():
+				hit = air_hit
 		var life := float(rocket["life"]) - delta
 		if not hit.is_empty():
 			var hit_pos: Vector3 = hit.get("position", next_pos)
+			var hit_target := _resolve_damageable_target(hit.get("collider"))
+			if hit_target != null and not _is_target_dead(hit_target):
+				_notify_instant_hit(false)
 			ExplosionScript.spawn(level, hit_pos, float(spec.get("blast_radius", 7.5)),
 					float(spec.get("damage", 360.0)))
 			node.queue_free()
@@ -497,25 +744,24 @@ func _step_rockets(delta: float) -> void:
 		rocket["life"] = life
 
 
-func _check_rocket_air_proximity(from: Vector3, to: Vector3) -> Vector3:
-	var tree := get_tree()
-	if tree == null:
-		return Vector3.INF
-	for raw in TracerScript.get_cached_air_targets(tree):
-		var n := raw as Node3D
+func _check_rocket_air_proximity(from: Vector3, to: Vector3) -> Dictionary:
+	for n in _cached_air_targets:
 		if n == null or not is_instance_valid(n) or not n.is_inside_tree():
 			continue
-		if n.get("is_destroyed") == true or n.get("phase") == 5 or n.get("phase") == 6:
+		if _is_target_dead(n):
 			continue
 		var closest := Geometry3D.get_closest_point_to_segment(n.global_position, from, to)
 		if closest.distance_squared_to(n.global_position) <= 2.6 * 2.6:
-			return closest
-	return Vector3.INF
+			return {"position": closest, "collider": n}
+	return {}
 
 
 func _exit_tree() -> void:
+	WeaponFxScript.release_muzzle_rig(_muzzle_rig)
 	for rocket in _rockets:
 		var node := rocket["node"] as Node
 		if node != null and is_instance_valid(node):
 			node.queue_free()
 	_rockets.clear()
+	_cached_air_targets.clear()
+	_drone_exclude_rids.clear()

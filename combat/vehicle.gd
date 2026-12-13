@@ -213,11 +213,18 @@ var _damage_speed_mult := 1.0
 var _smoke_started := false
 var _fire_started := false
 var _avoid_yaw := 0.0
+var _avoid_side := 0.0
+var _avoid_hold := 0.0
+var _avoid_smooth_yaw := 0.0
 var _retreat_step := 0.0
 ## Persistent water detour: without it a ground unit turns back toward its
 ## waypoint on the very next tick and oscillates on the pond edge forever.
 var _water_detour_left := 0.0
 var _water_detour_yaw := 0.0
+var _smooth_accel := 0.0
+var _dyn_pitch := 0.0
+var _dyn_roll := 0.0
+var _susp_bump_phase := 0.0
 ## Predictive corridor steering.  The old whisker rays only saw 2-3 m ahead,
 ## so vehicles reacted when they were already touching an obstacle and the
 ## watchdogs had to teleport them out.  These fields cache a look-ahead of
@@ -295,6 +302,7 @@ var _weak_markers: Array[MeshInstance3D] = []
 var _bonus_points := 0
 var _last_hit_fx_ms := 0
 var _dust: CPUParticles3D = null
+static var _dust_quad: QuadMesh = null
 var _track_mats: Array[StandardMaterial3D] = []
 static var _track_texture: ImageTexture = null
 static var _wheel_texture: ImageTexture = null
@@ -617,6 +625,7 @@ func _build_from_model(path: String, target: float) -> bool:
 
 	_apply_vehicle_style(model)
 	_add_vehicle_detail()
+	_bind_variant_turret(model)
 
 	var box := DroneCatalog.model_bounds(model)
 	var size: Vector3 = _variant_get("box", MODEL_BOX.get(kind, box.size))
@@ -987,48 +996,54 @@ static func _make_wheel_texture() -> ImageTexture:
 
 
 func _setup_dust() -> void:
+	if _dust_quad == null:
+		var quad := QuadMesh.new()
+		quad.size = Vector2(1.45, 1.45)
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.billboard_keep_scale = true
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.vertex_color_use_as_albedo = true
+		var grad := Gradient.new()
+		grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+		grad.colors = PackedColorArray([
+			Color(0.56, 0.48, 0.34, 0.46),
+			Color(0.50, 0.44, 0.32, 0.24),
+			Color(0.46, 0.40, 0.30, 0.0),
+		])
+		var tex := GradientTexture2D.new()
+		tex.gradient = grad
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(1.0, 0.5)
+		tex.width = 64
+		tex.height = 64
+		mat.albedo_texture = tex
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		quad.material = mat
+		_dust_quad = quad
+
+	var box: Vector3 = _variant_get("box", MODEL_BOX.get(kind, Vector3(3.2, 2.0, 6.2)))
 	_dust = CPUParticles3D.new()
 	_dust.name = "DustTrail"
-	_dust.amount = 18
-	_dust.lifetime = 1.15
+	_dust.amount = 14 if _is_mobile_target_platform() else 22
+	_dust.lifetime = 1.45
 	_dust.local_coords = false
-	_dust.position = Vector3(0.0, 0.35, 2.2)
-	_dust.direction = Vector3(0.0, 0.25, 1.0)
-	_dust.spread = 28.0
-	_dust.initial_velocity_min = 1.0
-	_dust.initial_velocity_max = 2.8
-	_dust.gravity = Vector3(0.0, 0.5, 0.0)
-	_dust.scale_amount_min = 0.35
-	_dust.scale_amount_max = 1.15
+	_dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_dust.emission_box_extents = Vector3(box.x * 0.42, 0.18, box.z * 0.20)
+	_dust.position = Vector3(0.0, 0.28, box.z * 0.34)
+	_dust.direction = Vector3(0.0, 0.38, 1.0)
+	_dust.spread = 34.0
+	_dust.initial_velocity_min = 1.4
+	_dust.initial_velocity_max = 3.6
+	_dust.gravity = Vector3(0.0, 0.35, 0.0)
+	_dust.scale_amount_min = 0.55
+	_dust.scale_amount_max = 1.65
 	_dust.emitting = false
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1.25, 1.25)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.billboard_keep_scale = true
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.vertex_color_use_as_albedo = true
-	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
-	grad.colors = PackedColorArray([
-		Color(0.52, 0.45, 0.32, 0.34),
-		Color(0.48, 0.42, 0.30, 0.18),
-		Color(0.45, 0.40, 0.30, 0.0),
-	])
-	var tex := GradientTexture2D.new()
-	tex.gradient = grad
-	tex.fill = GradientTexture2D.FILL_RADIAL
-	tex.fill_from = Vector2(0.5, 0.5)
-	tex.fill_to = Vector2(1.0, 0.5)
-	tex.width = 64
-	tex.height = 64
-	mat.albedo_texture = tex
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	quad.material = mat
-	_dust.mesh = quad
+	_dust.mesh = _dust_quad
 	add_child(_dust)
 
 
@@ -1146,6 +1161,41 @@ func _add_vehicle_detail() -> void:
 		elif kind == Kind.SHAHED:
 			mark_box = Vector3(2.1, 0.9, 3.2)
 		EnemyMarkingsScript.mark_vehicle(self, mark_box)
+
+
+func _bind_variant_turret(model: Node3D) -> void:
+	if _turret != null or _is_air() or variant == "mlrs" or variant == "oreshnik":
+		return
+	if model != null and is_instance_valid(model):
+		for cname in ["Turret", "turret", "TurretMount", "GunTurret"]:
+			var found := model.find_child(cname, true, false) as Node3D
+			if found != null:
+				_turret = found
+				break
+	if _turret != null:
+		for bname in ["Barrel", "barrel", "BarrelPivot", "GunBarrel", "Cannon"]:
+			var b := _turret.find_child(bname, true, false) as Node3D
+			if b != null:
+				_barrel = b
+				_barrel_rest_z = b.position.z
+				break
+		return
+	if kind in [Kind.TANK, Kind.BMP, Kind.APC, Kind.SAM, Kind.TRUCK]:
+		var box: Vector3 = _variant_get("box", MODEL_BOX.get(kind, Vector3(3.0, 2.2, 6.0)))
+		var metal := _mat(Color(0.16, 0.17, 0.19), 0.45, 0.65)
+		var hull := _mat(Color(0.22, 0.25, 0.17), 0.78, 0.12)
+		_turret = Node3D.new()
+		_turret.name = "TurretMount"
+		_turret.position = Vector3(0.0, box.y * 0.88, -box.z * 0.05)
+		add_child(_turret)
+		_box(_turret, Vector3(0.45, 0.24, 0.55), Vector3.ZERO, hull)
+		_barrel = Node3D.new()
+		_barrel.name = "BarrelPivot"
+		_barrel.position = Vector3(0.0, 0.04, -0.26)
+		_barrel_rest_z = _barrel.position.z
+		_turret.add_child(_barrel)
+		var blen := 1.45 if variant == "spaag" or kind == Kind.BMP else 0.95
+		_cyl(_barrel, 0.045, blen, Vector3(0.0, 0.0, -blen * 0.5), metal, Vector3(PI * 0.5, 0.0, 0.0))
 
 
 ## Two exposed modules per vehicle.  The engine is at the rear (+Z, opposite
@@ -1652,11 +1702,20 @@ func _move_along_route(delta: float) -> void:
 		desired_yaw = _corridor_yaw
 	if _water_detour_left > 0.0:
 		_water_detour_left = maxf(0.0, _water_detour_left - delta)
-		desired_yaw = _water_detour_yaw
+		desired_yaw = lerp_angle(desired_yaw, _water_detour_yaw,
+				clampf(_water_detour_left / 0.65, 0.25, 1.0))
+	if _avoid_hold > 0.0:
+		_avoid_hold = maxf(0.0, _avoid_hold - delta)
+		var wp_dir := flat.normalized()
+		var wp_clear := not _is_path_blocked(wp_dir, _half_len + 5.5) \
+				and not _is_water_hazard(global_position.x + wp_dir.x * 6.0, global_position.z + wp_dir.z * 6.0)
+		if not wp_clear or _avoid_hold > 0.45:
+			desired_yaw = lerp_angle(desired_yaw, _avoid_smooth_yaw,
+					clampf(_avoid_hold / 0.55, 0.20, 1.0))
 	var prev_yaw := rotation.y
 	var yaw_diff := angle_difference(rotation.y, desired_yaw)
 	if _reverse_left <= 0.0:
-		rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(delta * _turn_rate, 0.0, 1.0))
+		rotation.y = lerp_angle(rotation.y, desired_yaw, 1.0 - exp(-maxf(delta, 0.001) * _turn_rate))
 	_yaw_vel = angle_difference(prev_yaw, rotation.y) / maxf(delta, 0.001)
 	_steer_angle = clampf(yaw_diff * 0.65, -0.46, 0.46)
 
@@ -1701,14 +1760,20 @@ func _move_along_route(delta: float) -> void:
 			look_ahead = maxf(look_ahead, clampf(move_speed * 1.6, 20.0, 42.0))
 		blocked = _is_path_blocked(forward, look_ahead)
 		if blocked:
-			# Try whisker steering angles around the obstacle before halting.
+			# Try whisker steering angles with side-consistency bias so obstacles/shorelines never oscillate.
 			var steered := false
-			for ang_deg in [28.0, -28.0, 54.0, -54.0, 82.0, -82.0]:
-				var test_dir := forward.rotated(Vector3.UP, deg_to_rad(float(ang_deg))).normalized()
-				if not _is_path_blocked(test_dir, look_ahead * 0.92) \
-						and not _is_water_hazard(global_position.x + test_dir.x * 4.0, global_position.z + test_dir.z * 4.0):
+			var probe_angles := [26.0, 48.0, 72.0, 98.0, -26.0, -48.0, -72.0, -98.0] if _avoid_side >= 0.0 \
+					else [-26.0, -48.0, -72.0, -98.0, 26.0, 48.0, 72.0, 98.0]
+			for ang_deg: float in probe_angles:
+				var test_dir := forward.rotated(Vector3.UP, deg_to_rad(ang_deg)).normalized()
+				if not _is_path_blocked(test_dir, look_ahead * 0.95) \
+						and not _is_water_hazard(global_position.x + test_dir.x * 4.0, global_position.z + test_dir.z * 4.0) \
+						and not _is_water_hazard(global_position.x + test_dir.x * 8.5, global_position.z + test_dir.z * 8.5):
 					var steer_yaw := atan2(-test_dir.x, -test_dir.z)
-					rotation.y = lerp_angle(rotation.y, steer_yaw, clampf(delta * (_turn_rate * 2.8 + 2.0), 0.0, 1.0))
+					_avoid_side = 1.0 if ang_deg >= 0.0 else -1.0
+					_avoid_smooth_yaw = steer_yaw
+					_avoid_hold = maxf(_avoid_hold, 1.5)
+					rotation.y = lerp_angle(rotation.y, steer_yaw, 1.0 - exp(-maxf(delta, 0.001) * (_turn_rate * 2.4 + 2.0)))
 					var hull_fwd := -global_transform.basis.z
 					hull_fwd.y = 0.0
 					if hull_fwd.length_squared() > 0.0001:
@@ -1768,24 +1833,29 @@ func _move_along_route(delta: float) -> void:
 			var rescued := false
 			var best_dir := Vector3.ZERO
 			var best_diff := 1.0e9
-			for ang_deg in [28.0, -28.0, 58.0, -58.0, 90.0, -90.0, 130.0, -130.0]:
-				var test_dir := forward.rotated(Vector3.UP, deg_to_rad(float(ang_deg))).normalized()
-				var probe := global_position + test_dir * maxf(_step + 5.0, 7.0)
-				if _is_water_hazard(probe.x, probe.z):
+			var best_side := 0.0
+			for ang_deg: float in [28.0, -28.0, 58.0, -58.0, 90.0, -90.0, 130.0, -130.0]:
+				var test_dir := forward.rotated(Vector3.UP, deg_to_rad(ang_deg)).normalized()
+				var probe_near := global_position + test_dir * maxf(_step + 5.0, 5.5)
+				var probe_far := global_position + test_dir * 10.5
+				if _is_water_hazard(probe_near.x, probe_near.z) or _is_water_hazard(probe_far.x, probe_far.z):
 					continue
 				var test_yaw := atan2(-test_dir.x, -test_dir.z)
 				var diff := absf(angle_difference(desired_yaw, test_yaw))
+				# Prefer the side we already committed to so shoreline tangents do not flip-flop.
+				if _avoid_side != 0.0 and signf(ang_deg) != _avoid_side:
+					diff += 0.35
 				if diff < best_diff:
 					best_diff = diff
 					best_dir = test_dir
+					best_side = 1.0 if ang_deg >= 0.0 else -1.0
 			if best_dir != Vector3.ZERO:
-				# Keep this heading for a moment so the truck clears the pond
-				# instead of turning back toward the goal every single frame.
 				if _water_detour_left <= 0.0:
 					_water_detour_yaw = atan2(-best_dir.x, -best_dir.z)
-					_water_detour_left = 1.2
+					_water_detour_left = 2.2
+					_avoid_side = best_side
 				rotation.y = lerp_angle(rotation.y, _water_detour_yaw,
-						clampf(delta * (_turn_rate * 2.6 + 1.8), 0.0, 1.0))
+						1.0 - exp(-maxf(delta, 0.001) * (_turn_rate * 2.4 + 1.8)))
 				var cur_hull := -global_transform.basis.z
 				cur_hull.y = 0.0
 				forward = cur_hull.normalized() if cur_hull.length_squared() > 0.0001 else best_dir
@@ -1802,8 +1872,9 @@ func _move_along_route(delta: float) -> void:
 					if to_dry.length_squared() > 0.01:
 						forward = to_dry.normalized()
 						_water_detour_yaw = atan2(-forward.x, -forward.z)
-						_water_detour_left = 1.2
-						rotation.y = _water_detour_yaw
+						_water_detour_left = 2.2
+						rotation.y = lerp_angle(rotation.y, _water_detour_yaw,
+								1.0 - exp(-maxf(delta, 0.001) * (_turn_rate * 2.6 + 2.0)))
 						_step = effective_speed * 0.5 * delta
 						rescued = true
 			if not rescued:
@@ -2468,21 +2539,32 @@ func _update_height(delta: float) -> void:
 	else:
 		# Strictly clamp ground vehicles to the terrain surface so they never float.
 		_ground = lerpf(_ground, gy, clampf(delta * 18.0, 0.0, 1.0))
-		global_position.y = _ground
+		_susp_bump_phase += delta * (3.5 + _engine_speed * 1.1)
+		var spd_ratio := clampf(_engine_speed / maxf(move_speed, 1.0), 0.0, 1.0)
+		var heave := sin(_susp_bump_phase) * 0.014 * spd_ratio
+		global_position.y = _ground + heave
 		_ground_normal = _ground_normal.lerp(n, clampf(delta * 8.0, 0.0, 1.0)).normalized()
-		# Pitch and roll gently follow terrain slope + suspension dynamics while preserving yaw.
-		var accel := (_engine_speed - _prev_speed) / maxf(delta, 0.004)
+		# Realistic suspension pitch (squat on accel, dive on braking) & cornering body roll.
+		var raw_accel := (_engine_speed - _prev_speed) / maxf(delta, 0.004)
 		_prev_speed = _engine_speed
-		var dyn_pitch := clampf(-accel * 0.0035, -0.045, 0.045)
-		var dyn_roll := clampf(_yaw_vel * _engine_speed * 0.004, -0.055, 0.055)
-		_susp_pitch = move_toward(_susp_pitch, 0.0, delta * 0.14)
-		_susp_roll = move_toward(_susp_roll, 0.0, delta * 0.14)
+		_smooth_accel = lerpf(_smooth_accel, clampf(raw_accel, -14.0, 14.0), clampf(delta * 5.5, 0.0, 1.0))
+		var wheeled := kind == Kind.TRUCK or kind == Kind.APC
+		var pitch_gain := 0.011 if wheeled else 0.008
+		var max_pitch := 0.095 if wheeled else 0.072
+		var roll_gain := 0.013 if wheeled else 0.0085
+		var max_roll := 0.115 if wheeled else 0.068
+		var t_dyn_pitch := clampf(-_smooth_accel * pitch_gain, -max_pitch, max_pitch)
+		var t_dyn_roll := clampf(_yaw_vel * _engine_speed * roll_gain, -max_roll, max_roll)
+		_dyn_pitch = lerpf(_dyn_pitch, t_dyn_pitch, clampf(delta * 6.5, 0.0, 1.0))
+		_dyn_roll = lerpf(_dyn_roll, t_dyn_roll, clampf(delta * 6.5, 0.0, 1.0))
+		_susp_pitch = move_toward(_susp_pitch, 0.0, delta * 0.22)
+		_susp_roll = move_toward(_susp_roll, 0.0, delta * 0.18)
 		var fwd := Vector3(-sin(rotation.y), 0.0, -cos(rotation.y))
 		var right := Vector3(cos(rotation.y), 0.0, -sin(rotation.y))
-		var target_pitch := clampf(asin(clampf(fwd.dot(_ground_normal), -0.35, 0.35)) + dyn_pitch + _susp_pitch, -0.28, 0.28)
-		var target_roll := clampf(-asin(clampf(right.dot(_ground_normal), -0.35, 0.35)) + dyn_roll + _susp_roll, -0.22, 0.22)
-		rotation.x = lerpf(rotation.x, target_pitch, clampf(delta * 8.0, 0.0, 1.0))
-		rotation.z = lerpf(rotation.z, target_roll, clampf(delta * 8.0, 0.0, 1.0))
+		var target_pitch := clampf(asin(clampf(fwd.dot(_ground_normal), -0.35, 0.35)) + _dyn_pitch + _susp_pitch, -0.32, 0.32)
+		var target_roll := clampf(-asin(clampf(right.dot(_ground_normal), -0.35, 0.35)) + _dyn_roll + _susp_roll, -0.26, 0.26)
+		rotation.x = lerpf(rotation.x, target_pitch, clampf(delta * 8.5, 0.0, 1.0))
+		rotation.z = lerpf(rotation.z, target_roll, clampf(delta * 8.5, 0.0, 1.0))
 
 
 func _animate(delta: float) -> void:
@@ -2496,7 +2578,14 @@ func _animate(delta: float) -> void:
 		_yaw_vel = move_toward(_yaw_vel, 0.0, delta * 4.0)
 	_step = 0.0
 	if _dust != null:
-		_dust.emitting = not is_destroyed and _engine_speed > 0.4
+		var dusty := not is_destroyed and _engine_speed > 0.35
+		_dust.emitting = dusty
+		if dusty:
+			var spd_n := clampf(_engine_speed / maxf(move_speed, 1.0), 0.0, 1.2)
+			var intensity := clampf(spd_n * 0.85 + absf(_yaw_vel) * 0.35, 0.25, 1.15)
+			_dust.scale_amount_min = 0.45 * intensity
+			_dust.scale_amount_max = 1.55 * intensity
+			_dust.initial_velocity_max = lerpf(1.6, 4.2, clampf(intensity, 0.0, 1.0))
 	for i in range(_track_mats.size()):
 		var mat := _track_mats[i]
 		if mat != null:
@@ -2527,7 +2616,8 @@ func _aim_turret(delta: float) -> void:
 			and not bool(ai_target.get("is_destroyed")):
 		aim_pos = ai_target.global_position + Vector3.UP * 0.9
 		has_aim = true
-	elif (track_drone or _engaging) and _drone != null and is_instance_valid(_drone):
+	elif _drone != null and is_instance_valid(_drone) \
+			and (track_drone or _engaging or (hostile and _player_dist <= maxf(fire_range * 1.45, 110.0))):
 		aim_pos = _drone.global_position
 		has_aim = true
 	if has_aim:
@@ -2535,11 +2625,13 @@ func _aim_turret(delta: float) -> void:
 		var flat_to := Vector3(to.x, 0.0, to.z)
 		if flat_to.length_squared() > 0.1:
 			var world_yaw := atan2(-flat_to.x, -flat_to.z)
+			var traverse_spd := 3.6 if (variant == "spaag" or kind == Kind.APC or kind == Kind.TRUCK) \
+					else (3.0 if kind == Kind.BMP else 2.2)
 			_turret.rotation.y = lerp_angle(_turret.rotation.y,
-					world_yaw - rotation.y, clampf(delta * 2.5, 0.0, 1.0))
+					world_yaw - rotation.y, clampf(delta * traverse_spd, 0.0, 1.0))
 			if _barrel != null:
-				var desired_elev := clampf(atan2(to.y - _muzzle_height, flat_to.length()), -0.10, 0.55)
-				_barrel.rotation.x = lerp_angle(_barrel.rotation.x, desired_elev, clampf(delta * 4.0, 0.0, 1.0))
+				var desired_elev := clampf(atan2(to.y - _muzzle_height, flat_to.length()), -0.12, 0.82)
+				_barrel.rotation.x = lerp_angle(_barrel.rotation.x, desired_elev, clampf(delta * 4.5, 0.0, 1.0))
 		_turret_servo_audio(before, delta)
 		return
 	_turret.rotation.y = lerp_angle(_turret.rotation.y, 0.0,
@@ -2607,7 +2699,7 @@ func _combat_engage(delta: float) -> void:
 		return
 	if _spawn_fire_grace_active():
 		return
-	if kind == Kind.SHAHED or kind == Kind.TRUCK:
+	if kind == Kind.SHAHED or (kind == Kind.TRUCK and (fire_range <= 0.0 or variant == "mlrs")):
 		return
 	_fire_cd -= delta
 	if _drone == null or not is_instance_valid(_drone):
@@ -2897,18 +2989,27 @@ func _spawn_muzzle_flash(pos: Vector3) -> void:
 
 func _fire_at(target: Vector3) -> void:
 	var muzzle := _muzzle_world()
-	var dir := (target - muzzle).normalized()
+	var base_dir := (target - muzzle).normalized()
 	var acc_scale := maxf(Global.get_difficulty_enemy_accuracy_scale(), 0.25)
-	var sp := 0.035 / acc_scale
-	dir = (dir + Vector3(randf_range(-sp, sp), randf_range(-sp, sp),
-			randf_range(-sp, sp))).normalized()
+	var sp := 0.032 / acc_scale
+	var burst_cnt := 1
+	if variant == "spaag":
+		burst_cnt = 3
+	elif kind in [Kind.BMP, Kind.APC, Kind.TRUCK, Kind.HELI]:
+		burst_cnt = 2
+	var per_dmg := tracer_damage / float(burst_cnt)
+	var t_color := Color(1.0, 0.48, 0.14) if kind == Kind.TANK else (Color(1.0, 0.78, 0.22) if kind == Kind.TRUCK else Color(1.0, 0.66, 0.18))
+	var t_width := 1.95 if kind == Kind.TANK else 1.55
 	var tracer_parent := get_parent()
-	if tracer_parent != null:
-		TracerScript.acquire(tracer_parent, muzzle, dir, tracer_speed, tracer_damage, self,
-				Color(1.0, 0.55, 0.18) if kind == Kind.TANK else Color(1.0, 0.72, 0.24),
-				1.65 if kind == Kind.TANK else 1.35, false, ["aa_tracer"])
+	for i in range(burst_cnt):
+		var dir := (base_dir + Vector3(randf_range(-sp, sp), randf_range(-sp, sp),
+				randf_range(-sp, sp))).normalized()
+		if tracer_parent != null:
+			var origin := muzzle + dir * (float(i) * 2.4)
+			TracerScript.acquire(tracer_parent, origin, dir, tracer_speed, per_dmg, self,
+					t_color, t_width, false, ["aa_tracer"])
 	_barrel_recoil = 1.0
-	_susp_pitch = clampf(_susp_pitch + (0.045 if kind == Kind.TANK else 0.018), -0.08, 0.08)
+	_susp_pitch = clampf(_susp_pitch + (0.075 if kind == Kind.TANK else 0.025), -0.10, 0.10)
 	_spawn_muzzle_flash(muzzle)
 	# Each weapon class gets its own report: a 125 mm cannon is not a rifle.
 	match kind:
