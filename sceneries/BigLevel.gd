@@ -5139,6 +5139,55 @@ func _save_training_ghost() -> void:
 
 
 # ------------------------------------------------------------------ vehicles
+func _spread_away_from_existing(pos: Vector2, min_inf_dist: float,
+		min_veh_dist: float, min_aa_dist: float, bound: float) -> Vector2:
+	var is_clear := func(cand: Vector2) -> bool:
+		if min_inf_dist > 0.0:
+			var d2 := min_inf_dist * min_inf_dist
+			for u in _infantry_units:
+				if u != null and is_instance_valid(u) and not (u.get("is_destroyed") == true):
+					var up := Vector2(u.global_position.x, u.global_position.z)
+					if cand.distance_squared_to(up) < d2:
+						return false
+		if min_veh_dist > 0.0:
+			var vd2 := min_veh_dist * min_veh_dist
+			for v in _vehicles:
+				if v != null and is_instance_valid(v) and not (v.get("is_destroyed") == true):
+					var vk := int(v.kind)
+					if vk == Vehicle.Kind.HELI or vk == Vehicle.Kind.SHAHED:
+						continue
+					var vp := Vector2(v.global_position.x, v.global_position.z)
+					if cand.distance_squared_to(vp) < vd2:
+						return false
+		if min_aa_dist > 0.0:
+			var ad2 := min_aa_dist * min_aa_dist
+			for g in _aa_guns:
+				if g != null and is_instance_valid(g) and not (g.get("is_destroyed") == true):
+					var gp := Vector2(g.global_position.x, g.global_position.z)
+					if cand.distance_squared_to(gp) < ad2:
+						return false
+		return true
+	if is_clear.call(pos):
+		return pos
+	var base_r := maxf(maxf(min_inf_dist, min_veh_dist), min_aa_dist)
+	var seed_ang := fmod(float(_infantry_units.size() * 7 + _vehicles.size() * 13 + _aa_guns.size() * 19) * 0.6180339, 1.0) * TAU
+	for ring in range(1, 5):
+		var r := base_r * (0.75 + 0.55 * float(ring))
+		for step in range(12):
+			var ang := seed_ang + TAU * float(step) / 12.0
+			var cand := Vector2(
+				clampf(pos.x + cos(ang) * r, -bound, bound),
+				clampf(pos.y + sin(ang) * r, -bound, bound)
+			)
+			if not frontline_map.is_empty() and not _is_ground_spot_clear(cand.x, cand.y):
+				continue
+			if not _is_safe_enemy_xz(cand, 95.0, bound, false):
+				continue
+			if is_clear.call(cand):
+				return cand
+	return pos
+
+
 func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 		track: bool, height: float = 0.0, is_mission_target: bool = true,
 		variant: String = "") -> Vehicle:
@@ -5181,6 +5230,14 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 				var safe_xz := _ensure_enemy_xz_clearance(
 						Vector2(first_wp.x, first_wp.z), min_dist, bound, is_air)
 				shifted[0] = Vector3(safe_xz.x, first_wp.y, safe_xz.y)
+			if not is_air and not shifted.is_empty():
+				var wp0: Vector3 = shifted[0]
+				var spread_xz := _spread_away_from_existing(
+					Vector2(wp0.x, wp0.z), 0.0, 28.0, 18.0, MAP_GROUND_SAFE - 14.0)
+				var delta_xz := Vector3(spread_xz.x - wp0.x, 0.0, spread_xz.y - wp0.z)
+				if delta_xz.length_squared() > 1.0:
+					for wi in range(shifted.size()):
+						shifted[wi] = _clamp_ground_vec3((shifted[wi] as Vector3) + delta_xz)
 			if not is_air and not frontline_map.is_empty():
 				shifted = _sanitize_ground_waypoints(shifted, true)
 		waypoints = shifted
@@ -5411,7 +5468,7 @@ func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: floa
 	if lane_idx != 0 and patrol_axis.length_squared() > 0.001:
 		var pat_flat := Vector3(patrol_axis.x, 0.0, patrol_axis.z).normalized()
 		var lane_perp := Vector3(-pat_flat.z, 0.0, pat_flat.x)
-		pos += lane_perp * float(lane_idx) * 2.8
+		pos += lane_perp * float(lane_idx) * 7.5
 	pos = _clamp_ground_vec3(pos)
 	if not frontline_map.is_empty():
 		if not _is_ground_spot_clear(pos.x, pos.z):
@@ -5420,8 +5477,10 @@ func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: floa
 			pos.z = dry.y
 	var safe_inf := _ensure_enemy_xz_clearance(
 			Vector2(pos.x, pos.z), 105.0, MAP_GROUND_SAFE, false)
-	pos.x = safe_inf.x
-	pos.z = safe_inf.y
+	var spread_inf := _spread_away_from_existing(
+			safe_inf, 16.0, 18.0, 14.0, MAP_GROUND_SAFE - 10.0)
+	pos.x = spread_inf.x
+	pos.z = spread_inf.y
 	var unit := EnemyRiflemanScript.new()
 	unit.name = "MissionInfantry_%d" % _infantry_units.size()
 	unit.variant = variant
@@ -6522,9 +6581,13 @@ func _spawn_special_guards(spots: Array, count_as_primary: bool = false,
 	elif Global.difficulty == Global.Difficulty.ACE and not active_spots.is_empty():
 		var base_p: Vector3 = active_spots[0]
 		active_spots.append(base_p + Vector3(18.0, 0.0, -14.0))
-	for spot in active_spots:
-		var p: Vector3 = spot
-		_add_mission_infantry(p, Vector3(1.0, 0.0, 0.4), 13.0, 1.7,
+	for idx in range(active_spots.size()):
+		var p: Vector3 = active_spots[idx]
+		var ang := float(idx) * 1.15 + randf_range(-0.4, 0.4)
+		var axis := Vector3(cos(ang), 0.0, sin(ang))
+		var p_dist := randf_range(12.0, 22.0)
+		var p_spd := randf_range(1.65, 2.35)
+		_add_mission_infantry(p, axis, p_dist, p_spd,
 				count_as_primary, variant)
 
 
@@ -6537,8 +6600,9 @@ func _add_aa_gun(pos: Vector3, count_as_primary: bool = false) -> Node3D:
 		pos.x = dry.x
 		pos.z = dry.y
 	var safe := _ensure_enemy_xz_clearance(Vector2(pos.x, pos.z), 110.0, MAP_GROUND_SAFE - 14.0, false)
-	pos.x = safe.x
-	pos.z = safe.y
+	var spread_aa := _spread_away_from_existing(safe, 12.0, 20.0, 35.0, MAP_GROUND_SAFE - 14.0)
+	pos.x = spread_aa.x
+	pos.z = spread_aa.y
 	pos.y = _find_ground_y(pos.x, pos.z)
 	var gun: Node3D = AAGunScript.new()
 	add_child(gun)
@@ -7721,7 +7785,7 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 				var axis: Vector3 = spot[1]
 				var patrol_dist := float(spot[2])
 				for k in range(per_spot):
-					var lateral := (float(k) - float(per_spot - 1) * 0.5) * 8.0
+					var lateral := (float(k) - float(per_spot - 1) * 0.5) * 15.0
 					var p := base + Vector3(axis.z, 0.0, -axis.x) * lateral
 					var dry := _find_dry_spot(p.x, p.z)
 					var safe := _ensure_enemy_xz_clearance(

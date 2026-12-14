@@ -24,18 +24,18 @@ const FrontlineTerrainScript = preload("res://scripts/util/frontline_terrain.gd"
 
 @export var max_health := 55.0
 @export var points := 150
-@export var detect_range := 120.0
+@export var detect_range := 142.0
 @export var tracer_damage := 24.0
-@export var tracer_speed := 95.0
+@export var tracer_speed := 102.0
 @export var burst_shots := 4
-@export var shot_interval := 0.14
-@export var burst_pause_min := 1.25
-@export var burst_pause_max := 1.95
+@export var shot_interval := 0.13
+@export var burst_pause_min := 0.85
+@export var burst_pause_max := 1.45
 ## A drone this close triggers squad reactions: ~55% scatter/seek cover,
 ## while the remaining ~45% track and actively engage with small-arms fire.
-@export var panic_range := 78.0
+@export var panic_range := 88.0
 @export var panic_chance := 0.55
-@export var scatter_speed := 6.6
+@export var scatter_speed := 7.2
 @export var variant: String = ""
 
 var health := 0.0
@@ -121,6 +121,11 @@ var _threat_eval_timer := 0.0
 var _cover_target := Vector3.ZERO
 var _has_cover_target := false
 var _role_evader := false
+var _tactic_role := 0            # 0 flanker, 1 cover seeker, 2 dive-prone survivor, 3 AA hunter
+var _flank_angle := 0.55
+var _dive_prone_timer := 0.0
+var _dive_blend := 0.0
+var _dive_cooldown := 0.0
 var _prone_pose := 0.0
 var _mag_capacity := 15
 var _mag_rounds := 15
@@ -186,8 +191,16 @@ func _ready() -> void:
 	collision_mask = 1
 	_disabled = _qa_disabled()
 	_ai_low = QualityManager.get_active_level() == QualityManager.Level.LOW
-	_strafe_dir = -1.0 if (abs(get_instance_id()) % 2 == 0) else 1.0
-	_role_evader = (abs(get_instance_id()) % 100) < int(roundf(panic_chance * 100.0))
+	var id_hash := absi(get_instance_id())
+	_strafe_dir = -1.0 if (id_hash % 2 == 0) else 1.0
+	_tactic_role = id_hash % 4
+	_flank_angle = (0.48 + 0.08 * float(id_hash % 4)) * _strafe_dir
+	_role_evader = (_tactic_role == 1 or _tactic_role == 2)
+	if _tactic_role == 3:
+		detect_range = maxf(detect_range, 152.0)
+		burst_shots = maxi(burst_shots, 5)
+		burst_pause_min = minf(burst_pause_min, 0.72)
+		burst_pause_max = minf(burst_pause_max, 1.25)
 	# Deterministic per-soldier gait offset so squads never march in lockstep.
 	_walk_phase = fmod(float(abs(get_instance_id())) * 0.6180339, TAU)
 	_resolve_infantry_class()
@@ -678,12 +691,27 @@ func _physics_process(delta: float) -> void:
 			_convoy_target = null
 			_distance = _player_dist
 
+	if _dive_cooldown > 0.0:
+		_dive_cooldown = maxf(0.0, _dive_cooldown - delta)
+	if _dive_prone_timer > 0.0:
+		_dive_prone_timer = maxf(0.0, _dive_prone_timer - delta)
+		_crouching = true
+		_update_pose(delta)
+		_set_locomotion(delta, 0.0)
+		_snap_to_ground()
+		if _dive_prone_timer <= 0.0 and _drone != null and is_instance_valid(_drone):
+			# Scramble up and sprint to cover/sideways after hitting the dirt!
+			_panic_dir = _find_cover_direction()
+			_panic_state = 1
+			_panic_timer = randf_range(1.4, 2.3)
+		return
 	_crouching = (_panic_state == 2) or (_panic_state == 0 and ((_reload_timer > 0.0) or (_suppress_timer > 0.0) or _tactical_knee))
 	_update_pose(delta)
 	_update_panic(delta)
 	if _panic_state != 0:
 		_panic_step(delta)
 		return
+	_apply_squad_separation(delta)
 
 	if not _can_engage():
 		_burst_left = 0
@@ -933,9 +961,13 @@ func _advance_on_drone(delta: float) -> bool:
 	var to_drone := _drone.global_position - global_position
 	to_drone.y = 0.0
 	var flat := to_drone.length()
-	if flat > 170.0 or flat < 32.0:
+	var stop_dist := 26.0 if _tactic_role == 0 else (40.0 if _tactic_role == 3 else 34.0)
+	if flat > 185.0 or flat < stop_dist:
 		return false
-	var dir := to_drone / maxf(flat, 0.001)
+	var base_dir := to_drone / maxf(flat, 0.001)
+	# Flankers & squads fan out on angled vectors instead of converging into a single clump.
+	var flank_ang := _flank_angle if flat < 95.0 else _flank_angle * 0.45
+	var dir := base_dir.rotated(Vector3.UP, flank_ang).normalized()
 	var desired_yaw := atan2(-dir.x, -dir.z)
 	rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(delta * 5.0, 0.0, 1.0))
 	if absf(angle_difference(rotation.y, desired_yaw)) > 0.5:
@@ -944,13 +976,13 @@ func _advance_on_drone(delta: float) -> bool:
 	var forward := -global_transform.basis.z
 	forward.y = 0.0
 	forward = forward.normalized()
-	var step := 3.4 * delta
+	var adv_spd := 4.7 if _tactic_role == 0 else 3.8
+	var step := adv_spd * delta
 	var moved := false
 	if _can_step(forward, step):
 		global_position += forward * step
 		moved = true
 	else:
-		# Sidestep around the obstacle instead of walking into the wall.
 		var side := global_transform.basis.x * _strafe_dir
 		side.y = 0.0
 		side = side.normalized()
@@ -959,10 +991,11 @@ func _advance_on_drone(delta: float) -> bool:
 			moved = true
 		else:
 			_strafe_dir = -_strafe_dir
+			_flank_angle = -_flank_angle
 	if moved:
 		_apply_squad_separation(delta)
 	_snap_to_ground()
-	_set_locomotion(delta, 3.4 if moved else 0.0)
+	_set_locomotion(delta, adv_spd if moved else 0.0)
 	return true
 
 
@@ -977,14 +1010,23 @@ func _apply_squad_separation(delta: float) -> void:
 		var diff := global_position - (other as Node3D).global_position
 		diff.y = 0.0
 		var d2 := diff.length_squared()
-		# 2.6 m let a whole squad stack onto one spot (e.g. the runway);
-		# a ~5.5 m separation radius keeps riflemen spread out.
-		if d2 > 0.001 and d2 < 30.25:
+		# Keep riflemen spread in an 8.5 m skirmish line so squads never bunch up.
+		if d2 > 0.001 and d2 < 72.25:
 			var d := sqrt(d2)
-			push += (diff / d) * (5.5 - d)
+			push += (diff / d) * (8.5 - d)
+	for veh in _cached_group("vehicle"):
+		if veh == null or not is_instance_valid(veh) or not (veh is Node3D) \
+				or veh.get("is_destroyed") == true:
+			continue
+		var vdiff := global_position - (veh as Node3D).global_position
+		vdiff.y = 0.0
+		var vd2 := vdiff.length_squared()
+		if vd2 > 0.001 and vd2 < 110.25:
+			var vd := sqrt(vd2)
+			push += (vdiff / vd) * (10.5 - vd) * 1.35
 	if push.length_squared() > 0.0001:
 		var sep_dir := push.normalized()
-		var sep_step := minf(push.length() * 1.4 * delta, 2.2 * delta)
+		var sep_step := minf(push.length() * 1.5 * delta, 3.0 * delta)
 		if _can_step(sep_dir, sep_step):
 			global_position += sep_dir * sep_step
 
@@ -1074,14 +1116,22 @@ func _update_panic(delta: float = 0.016) -> void:
 		return
 	if _panic_state != 0:
 		return
-	if _role_evader:
+	# Hit the dirt (real dive-prone) if a drone swoops directly overhead or dives at a survivor!
+	if _dive_cooldown <= 0.0 and ((_tactic_role == 2 and dist <= 28.0) or (dist <= 15.5 and randf() < 0.55)):
+		_dive_prone_timer = randf_range(2.1, 3.5)
+		_dive_cooldown = randf_range(6.0, 9.5)
+		_burst_left = 0
+		_try_callout()
+		_alert_group(global_position)
+		return
+	if _tactic_role == 1 or (_tactic_role == 2 and dist <= 62.0):
 		_panic_dir = _find_cover_direction()
 		_panic_state = 1
 		_panic_timer = randf_range(1.8, 3.2)
 		_try_callout()
 		_alert_group(global_position)
-	elif dist <= 24.0:
-		# Active shooter tactical bounding dash sideways to avoid diving drone.
+	elif dist <= 26.0:
+		# Flankers & AA hunters dash sideways or drop to a knee to evade a diving drone.
 		var to_d := _drone.global_position - global_position
 		to_d.y = 0.0
 		var side := Vector3(-to_d.z, 0.0, to_d.x)
@@ -1091,7 +1141,8 @@ func _update_panic(delta: float = 0.016) -> void:
 		_panic_dir = side.normalized() * _strafe_dir
 		_strafe_dir = -_strafe_dir
 		_panic_state = 1
-		_panic_timer = randf_range(1.0, 1.55)
+		_panic_timer = randf_range(1.0, 1.65)
+		_tactical_knee = (_tactic_role == 3)
 
 
 func _panic_step(delta: float) -> void:
@@ -1249,21 +1300,25 @@ func _is_crouched_or_settling() -> bool:
 
 func _update_pose(delta: float) -> void:
 	var target := 1.0 if _crouching else 0.0
-	_prone_pose = move_toward(_prone_pose, target, delta * 6.0)
+	_prone_pose = move_toward(_prone_pose, target, delta * 6.5)
+	var dive_target := 1.0 if _dive_prone_timer > 0.0 else 0.0
+	_dive_blend = move_toward(_dive_blend, dive_target, delta * 7.5)
 	if _collision_box != null and _collision_node != null:
-		_collision_box.size.y = lerpf(2.75, 1.55, _prone_pose)
-		_collision_node.position.y = lerpf(1.68, 0.92, _prone_pose)
+		var h := lerpf(2.75, 1.55, _prone_pose)
+		var cy := lerpf(1.68, 0.92, _prone_pose)
+		_collision_box.size.y = lerpf(h, 0.72, _dive_blend)
+		_collision_node.position.y = lerpf(cy, 0.42, _dive_blend)
 	if _using_proxy:
 		return
 	if _detailed_rig != null:
 		_detailed_rig.set_crouch(_crouching)
 	if _model != null and is_instance_valid(_model):
 		if _detailed_rig != null:
-			_model.rotation.x = _run_lean_x
-			_model.rotation.z = _run_bank_z
-			_model.position.y = _sprint_bob_y
+			_model.rotation.x = lerpf(_run_lean_x, -1.38, _dive_blend)
+			_model.rotation.z = lerpf(_run_bank_z, 0.16 * _strafe_dir, _dive_blend)
+			_model.position.y = lerpf(_sprint_bob_y, 0.24, _dive_blend)
 		else:
-			_model.rotation.x = -1.25 * _prone_pose + _run_lean_x
+			_model.rotation.x = -1.35 * maxf(_prone_pose, _dive_blend) + _run_lean_x * (1.0 - _dive_blend)
 			_model.rotation.z = _run_bank_z
 
 
@@ -1587,14 +1642,22 @@ func _react_to_alert(source_pos: Vector3) -> void:
 	_suppress_timer = maxf(_suppress_timer, 2.0)
 	if global_position.distance_to(source_pos) <= 110.0:
 		_try_callout()
-	if _panic_state == 0 and randf() < 0.35:
+	var blast_d := global_position.distance_to(source_pos)
+	if blast_d <= 26.0 and _dive_cooldown <= 0.0 and randf() < 0.45:
+		# Hit the dirt immediately from nearby explosion or comrade going down!
+		_dive_prone_timer = randf_range(1.8, 3.2)
+		_dive_cooldown = randf_range(5.5, 9.0)
+		_burst_left = 0
+	elif _panic_state == 0 and randf() < 0.55:
 		var away := global_position - source_pos
 		away.y = 0.0
 		if away.length_squared() < 0.01:
 			away = Vector3.FORWARD
-		_panic_dir = away.normalized().rotated(Vector3.UP, randf_range(-0.5, 0.5))
+		_panic_dir = away.normalized().rotated(Vector3.UP, randf_range(-0.65, 0.65))
 		_panic_state = 1
-		_panic_timer = randf_range(1.0, 2.0)
+		_panic_timer = randf_range(1.3, 2.4)
+	else:
+		_tactical_knee = true
 	# One-hop squad suppression: a soldier who ducks can pass the alarm to a
 	# nearby mate, so a hit ripples through a tight squad without cascading
 	# across the whole map.

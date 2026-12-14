@@ -22,7 +22,7 @@ boot_splash/bg_color=Color(0.02, 0.05, 0.04, 1)
 
 [audio]
 
-driver/output_latency=50
+driver/output_latency=15
 driver/max_voices=64
 
 [autoload]
@@ -245,7 +245,9 @@ occlusion_culling/use_occlusion_culling=true
 environment/defaults/default_environment="res://default_env.tres"
 threads/thread_model=1
 quality/directional_shadow/size=2048
+quality/directional_shadow/size.mobile=1024
 lights_and_shadows/shadow_atlas/size=2048
+lights_and_shadows/shadow_atlas/size.mobile=1024
 quality/shadow_atlas/cubemap_size=1024
 lights_and_shadows/shadow_atlas/quadrant_0_subdiv=2
 lights_and_shadows/shadow_atlas/quadrant_1_subdiv=3
