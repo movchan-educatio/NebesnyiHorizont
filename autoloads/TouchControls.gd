@@ -822,12 +822,16 @@ func _build_layout_editor() -> void:
 	_layout_editor_root.visible = false
 	_root.add_child(_layout_editor_root)
 
+	# Place PreviewBackdrop at index 0 of _root (STRICTLY BEHIND all buttons, sticks & OSD)
+	# so editing controls are never darkened by an overlay curtain.
 	_layout_preview_bg = Control.new()
 	_layout_preview_bg.name = "PreviewBackdrop"
 	_layout_preview_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_layout_preview_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_layout_preview_bg.visible = false
 	_layout_preview_bg.draw.connect(_on_preview_backdrop_draw)
-	_layout_editor_root.add_child(_layout_preview_bg)
+	_root.add_child(_layout_preview_bg)
+	_root.move_child(_layout_preview_bg, 0)
 
 	_layout_preview_osd_root = Control.new()
 	_layout_preview_osd_root.name = "PreviewOsdRoot"
@@ -856,6 +860,8 @@ func _build_layout_editor() -> void:
 	tb.done_pressed.connect(_on_layout_done_pressed)
 	tb.profile_selected.connect(_on_toolbar_profile_selected)
 	tb.safe_area_toggled.connect(_on_toolbar_safe_area_toggled)
+	if tb.has_signal("cycle_element_requested"):
+		tb.connect("cycle_element_requested", _on_toolbar_cycle_element)
 	_update_layout_scale_label()
 
 
@@ -866,16 +872,28 @@ func _on_preview_backdrop_draw() -> void:
 	var has_live := cur_scene != null and cur_scene.has_method("get_customizable_hud_elements")
 	var sz := _layout_preview_bg.size
 	if has_live:
-		_layout_preview_bg.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.01, 0.015, 0.02, 0.22), true)
+		_layout_preview_bg.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.02, 0.03, 0.04, 0.08), true)
 		return
-	_layout_preview_bg.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.025, 0.038, 0.055, 0.90), true)
+	# Clean bright tactical sky/ground blueprint backdrop (behind all controls)
+	_layout_preview_bg.draw_rect(Rect2(Vector2.ZERO, Vector2(sz.x, sz.y * 0.52)), Color(0.11, 0.16, 0.24, 0.96), true)
+	_layout_preview_bg.draw_rect(Rect2(Vector2(0.0, sz.y * 0.52), Vector2(sz.x, sz.y * 0.48)), Color(0.09, 0.12, 0.11, 0.96), true)
+	var grid_col := Color(0.55, 0.78, 0.92, 0.10)
+	var step := 64.0
+	var gx := step
+	while gx < sz.x:
+		_layout_preview_bg.draw_line(Vector2(gx, 0.0), Vector2(gx, sz.y), grid_col, 1.0)
+		gx += step
+	var gy := step
+	while gy < sz.y:
+		_layout_preview_bg.draw_line(Vector2(0.0, gy), Vector2(sz.x, gy), grid_col, 1.0)
+		gy += step
 	var mid := sz * 0.5
-	var horizon_col := Color(0.32, 0.85, 1.0, 0.16)
-	_layout_preview_bg.draw_line(Vector2(mid.x - 160.0, mid.y), Vector2(mid.x - 26.0, mid.y), horizon_col, 1.5, true)
-	_layout_preview_bg.draw_line(Vector2(mid.x + 26.0, mid.y), Vector2(mid.x + 160.0, mid.y), horizon_col, 1.5, true)
+	var horizon_col := Color(0.45, 0.90, 1.0, 0.30)
+	_layout_preview_bg.draw_line(Vector2(mid.x - 180.0, mid.y), Vector2(mid.x - 24.0, mid.y), horizon_col, 1.5, true)
+	_layout_preview_bg.draw_line(Vector2(mid.x + 24.0, mid.y), Vector2(mid.x + 180.0, mid.y), horizon_col, 1.5, true)
 	_layout_preview_bg.draw_line(Vector2(mid.x, mid.y - 54.0), Vector2(mid.x, mid.y - 16.0), horizon_col, 1.5, true)
 	_layout_preview_bg.draw_line(Vector2(mid.x, mid.y + 16.0), Vector2(mid.x, mid.y + 54.0), horizon_col, 1.5, true)
-	_layout_preview_bg.draw_arc(mid, 14.0, 0.0, TAU, 32, Color(1.0, 0.88, 0.25, 0.26), 1.5, true)
+	_layout_preview_bg.draw_arc(mid, 14.0, 0.0, TAU, 32, Color(1.0, 0.88, 0.25, 0.42), 1.5, true)
 
 
 func _build_preview_osd_mocks() -> void:
@@ -1048,6 +1066,8 @@ func _on_layout_done_pressed() -> void:
 	_set_touch_buttons_mouse_filter(Control.MOUSE_FILTER_STOP)
 	if _layout_editor_root != null:
 		_layout_editor_root.visible = false
+	if _layout_preview_bg != null:
+		_layout_preview_bg.visible = false
 	for btn in _layout_preview_forced_buttons:
 		if btn != null and is_instance_valid(btn):
 			(btn as Control).visible = false
@@ -1591,8 +1611,8 @@ func _layout_drop_camera_buttons(drop_size: float, scale: float, vs: Vector2,
 		notch: Vector4) -> void:
 	if _drop_button == null or _drop_cam_button == null or _drop_zoom_button == null:
 		return
-	var cam_scale := HudLayoutManagerScript.get_element_scale("drop_cam")
-	var zoom_scale := HudLayoutManagerScript.get_element_scale("drop_zoom")
+	var cam_scale := HudLayoutManagerScript.get_effective_scale("drop_cam")
+	var zoom_scale := HudLayoutManagerScript.get_effective_scale("drop_zoom")
 	var base_w := clampf(drop_size * 1.05, 58.0, 124.0)
 	var base_h := clampf(drop_size * 0.44, 26.0, 52.0)
 	var cam_size := Vector2(base_w, base_h) * cam_scale
@@ -1794,7 +1814,7 @@ func _apply_arm_button_layout_and_style(is_armed: bool) -> void:
 
 	# Armed in flight: turn the huge center yellow ARM button into a compact,
 	# semi-transparent DISARM pill tucked on the right side so the center FPV view stays clear.
-	var disarm_size := Vector2(104.0, 34.0) * clampf(scale, 0.80, 1.15)
+	var disarm_size := Vector2(104.0, 34.0) * clampf(arm_scale, 0.70, 1.65)
 	var right_x := vs.x - notch.z - disarm_size.x - 14.0
 	var right_anchor_y := _right_anchor.y if _right_anchor != Vector2.ZERO else (vs.y - _right_radius - notch.w - 16.0)
 	var min_y := notch.y + 132.0 * scale
@@ -2016,21 +2036,15 @@ func _sync_payload_buttons() -> void:
 		return
 	_sync_fire_button()
 	if _layout_editing:
-		# In the editor the right-hand button is only a real second control
-		# on dual-payload drones; everywhere else showing both duplicates
-		# the same БЧ/СКИД action and confuses layout hit-testing.
-		if _is_dual_payload():
-			_drop_button.visible = true
-			_drop_button.text = _tx("СКИД", "DROP")
-			if _drop_button_right != null:
-				_drop_button_right.visible = true
-				_drop_button_right.text = _tx("БЧ", "WH")
-		else:
-			var edit_action := _touch_payload_action()
-			_drop_button.visible = true
-			_drop_button.text = _tx("БЧ", "WH") if edit_action == "activate_payload" else _tx("СКИД", "DROP")
-			if _drop_button_right != null:
-				_drop_button_right.visible = false
+		# Show EVERY single combat/payload/camera button in the HUD editor
+		# so each button can be positioned, scaled, and styled independently.
+		_drop_button.visible = true
+		_drop_button.text = _tx("СКИД", "DROP") if _is_dual_payload() else _tx("БЧ", "WH")
+		if _drop_button_right != null:
+			_drop_button_right.visible = true
+			_drop_button_right.text = _tx("БЧ 2", "WH 2")
+		if _fire_button != null:
+			_fire_button.visible = true
 		if _drop_cam_button != null:
 			_drop_cam_button.visible = true
 		if _drop_zoom_button != null:
@@ -2607,6 +2621,27 @@ func _handle_layout_input(event: InputEvent) -> bool:
 		if _layout_drag_id.is_empty() and _is_point_on_layout_toolbar(mm.position):
 			return false
 	return false
+
+func _get_all_editable_ids() -> Array[String]:
+	var ids: Array[String] = [
+		"left", "right", "fire", "drop", "drop_right", "drop_cam", "drop_zoom",
+		"arm", "menu", "drone", "options", "reset"
+	]
+	for osd_entry in _collect_osd_edit_items():
+		var oid := str(osd_entry.get("id", ""))
+		if not oid.is_empty() and not (oid in ids):
+			ids.append(oid)
+	return ids
+
+
+func _on_toolbar_cycle_element(delta_idx: int) -> void:
+	var ids := _get_all_editable_ids()
+	if ids.is_empty():
+		return
+	var cur_i := ids.find(_layout_selected_id)
+	var next_i := 0 if cur_i < 0 else posmod(cur_i + delta_idx, ids.size())
+	_select_layout_item(ids[next_i])
+
 
 func _select_layout_item(item: String) -> void:
 	_layout_selected_id = item

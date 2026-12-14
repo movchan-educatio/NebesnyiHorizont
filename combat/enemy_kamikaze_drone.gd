@@ -1003,7 +1003,7 @@ func _explode_deferred(at_pos: Vector3) -> void:
 			DestructionFx.detach_and_fade_trail(_damage_trail, parent)
 			DestructionFx.spawn_multiphase_explosion(parent, at_pos, 0.56, at_pos.y, true)
 			Explosion.spark_burst(parent, at_pos)
-			CombatSfx.play_boom(parent, at_pos, -2.0)
+			CombatSfx.play_enemy_drone_destroy(parent, at_pos, -1.0)
 			if _target != null and is_instance_valid(_target):
 				var tdist := at_pos.distance_to(_target.global_position)
 				if tdist <= 65.0:

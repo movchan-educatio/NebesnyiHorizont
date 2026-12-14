@@ -1756,8 +1756,7 @@ func _move_along_route(delta: float) -> void:
 		_reverse_left = maxf(0.0, _reverse_left - delta)
 
 	var blocked := false
-	if kind != Kind.HELI and kind != Kind.SHAHED and _reverse_left <= 0.0 \
-			and not (is_escort and _escort_goal_seek):
+	if kind != Kind.HELI and kind != Kind.SHAHED and _reverse_left <= 0.0:
 		var look_ahead := _step + (3.4 if is_escort else 2.2)
 		if _frontline_map() == "airport":
 			look_ahead = maxf(look_ahead, clampf(move_speed * 1.6, 20.0, 42.0))
@@ -2468,12 +2467,12 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 			var away := Vector2(test_pos.x - zc.x, test_pos.z - zc.y)
 			_last_obstacle_normal = Vector3(away.x, 0.0, away.y).normalized()
 			return true
-	# Also respect level-specific building footprints (e.g. RuinsLevel buildings & outer blocks)
+	# Respect building footprints on ALL maps (Airport, Ruins, BigLevel halls/structures)
 	if not _is_air() and is_inside_tree():
 		var cur_lvl := get_tree().current_scene
 		if cur_lvl != null and cur_lvl.has_method("_in_building_footprint"):
-			var bpad := maxf(_half_len * 0.65, 3.0)
-			for step_f in [0.5, 1.0]:
+			var bpad := maxf(_half_len * 0.72, 3.2)
+			for step_f in [0.33, 0.66, 1.0]:
 				var tp: Vector3 = global_position + forward * (probe_dist * float(step_f))
 				if bool(cur_lvl.call("_in_building_footprint", tp.x, tp.z, bpad)):
 					_last_obstacle_normal = -forward.normalized()
@@ -2494,28 +2493,21 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 	_path_origins[0] = start_center
 	_path_origins[1] = start_center + right_dir * half_w
 	_path_origins[2] = start_center - right_dir * half_w
-	_path_ray_q.collision_mask = 1
+	_path_ray_q.collision_mask = 0xFFFFFFFF
 	_path_ray_q.exclude = _corridor_exclusions()
 
 	for origin in _path_origins:
-		_path_ray_q.from = origin
-		_path_ray_q.to = origin + forward * probe_dist
-		var hit := space.intersect_ray(_path_ray_q)
-		if not hit.is_empty():
-			var n: Vector3 = hit.get("normal", Vector3.UP)
-			# Wall, building, or steep structure (not gently sloping terrain)
-			if n.y < 0.65:
-				_last_obstacle_normal = n
-				return true
-		# Secondary upper hull ray to catch overhanging ruin walls and slabs
-		_path_ray_q.from = origin + Vector3(0.0, 0.9, 0.0)
-		_path_ray_q.to = _path_ray_q.from + forward * probe_dist
-		var hit_hi := space.intersect_ray(_path_ray_q)
-		if not hit_hi.is_empty():
-			var nh: Vector3 = hit_hi.get("normal", Vector3.UP)
-			if nh.y < 0.65:
-				_last_obstacle_normal = nh
-				return true
+		for y_off: float in [-0.25, 0.65, 1.45]:
+			_path_ray_q.from = origin + Vector3(0.0, y_off, 0.0)
+			_path_ray_q.to = _path_ray_q.from + forward * probe_dist
+			var hit := space.intersect_ray(_path_ray_q)
+			if not hit.is_empty():
+				if _is_flat_collider(hit.get("collider")):
+					continue
+				var n: Vector3 = hit.get("normal", Vector3.UP)
+				if n.y < 0.68:
+					_last_obstacle_normal = n
+					return true
 	return false
 
 

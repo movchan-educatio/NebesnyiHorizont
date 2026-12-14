@@ -17,6 +17,7 @@ signal reset_all_pressed()
 signal done_pressed()
 signal profile_selected(profile_id: String)
 signal safe_area_toggled(enabled: bool)
+signal cycle_element_requested(delta_idx: int)
 
 var title_label: Label = null
 var hint_label: Label = null
@@ -119,6 +120,16 @@ func _build_ui() -> void:
 	mode_row.add_theme_constant_override("separation", 6)
 	vb.add_child(mode_row)
 
+	var prev_elem_btn := Button.new()
+	prev_elem_btn.name = "PrevElemBtn"
+	prev_elem_btn.text = "◀"
+	prev_elem_btn.focus_mode = Control.FOCUS_NONE
+	prev_elem_btn.custom_minimum_size = Vector2(30, 30)
+	prev_elem_btn.add_theme_font_size_override("font_size", 12)
+	VoltTheme.apply_button_variant(prev_elem_btn, "secondary", 6)
+	prev_elem_btn.pressed.connect(func(): cycle_element_requested.emit(-1))
+	mode_row.add_child(prev_elem_btn)
+
 	elem_mode_button = Button.new()
 	elem_mode_button.name = "ElemModeButton"
 	elem_mode_button.focus_mode = Control.FOCUS_NONE
@@ -128,6 +139,16 @@ func _build_ui() -> void:
 	elem_mode_button.add_theme_font_size_override("font_size", 12)
 	elem_mode_button.pressed.connect(func(): _set_global_mode(false))
 	mode_row.add_child(elem_mode_button)
+
+	var next_elem_btn := Button.new()
+	next_elem_btn.name = "NextElemBtn"
+	next_elem_btn.text = "▶"
+	next_elem_btn.focus_mode = Control.FOCUS_NONE
+	next_elem_btn.custom_minimum_size = Vector2(30, 30)
+	next_elem_btn.add_theme_font_size_override("font_size", 12)
+	VoltTheme.apply_button_variant(next_elem_btn, "secondary", 6)
+	next_elem_btn.pressed.connect(func(): cycle_element_requested.emit(1))
+	mode_row.add_child(next_elem_btn)
 
 	global_mode_button = Button.new()
 	global_mode_button.name = "GlobalModeButton"
@@ -319,7 +340,7 @@ func refresh_labels() -> void:
 	if reset_button != null:
 		reset_button.text = _tx("СКИНУТИ ВСЕ", "RESET ALL")
 	if done_button != null:
-		done_button.text = _tx("ГОТОВО", "DONE")
+		done_button.text = _tx("ЗБЕРЕГТИ", "SAVE")
 	if profile_label != null:
 		profile_label.text = _tx("ПРОФІЛЬ:", "PROFILE:")
 	_refresh_mode_buttons()

@@ -85,6 +85,13 @@ static func clear_static_caches() -> void:
 	_cached_hm_bounds = Vector4(-1000.0, 1000.0, -1000.0, 1000.0)
 
 
+func _in_building_footprint(x: float, z: float, pad: float = 0.0) -> bool:
+	for b in BUILDING_EXCLUSIONS:
+		if x >= float(b[0]) - pad and x <= float(b[2]) + pad and z >= float(b[1]) - pad and z <= float(b[3]) + pad:
+			return true
+	return super._in_building_footprint(x, z, pad)
+
+
 func _map_path() -> String:
 	return ""
 

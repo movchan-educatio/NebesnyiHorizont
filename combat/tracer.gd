@@ -25,6 +25,8 @@ static var _pool: Array = []
 static var _active_tracers: Array = []
 static var _air_targets_cache: Array = []
 static var _air_targets_cache_ms: int = -1000
+static var _ground_targets_cache: Array = []
+static var _ground_targets_cache_ms: int = -1000
 const POOL_CAP := 64
 ## When true the tracer belongs to the player: it ignores the Drone and
 ## damages anything with take_damage() instead.
@@ -74,7 +76,7 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 			tracer._core.material_override = vis["core_mat"]
 			tracer._glow.mesh = vis["glow_mesh"]
 			tracer._glow.material_override = vis["glow_mat"]
-	tracer.life = 3.0
+	tracer.life = 4.5 if friendly else 3.0
 	tracer._whiz_played = friendly
 	tracer.player_friendly = friendly
 	tracer._extra_groups = []
@@ -352,6 +354,57 @@ func _find_air_target_segment_hit(from: Vector3, to: Vector3) -> Dictionary:
 	return {}
 
 
+static func get_cached_ground_targets(tree: SceneTree) -> Array:
+	if tree == null:
+		return []
+	var now := Time.get_ticks_msec()
+	if now - _ground_targets_cache_ms >= 140 or _ground_targets_cache.is_empty():
+		_ground_targets_cache_ms = now
+		_ground_targets_cache.clear()
+		var seen: Dictionary = {}
+		for group_name in ["enemy_infantry", "primary_combat_target", "combat_target", "aa_gun"]:
+			for raw in tree.get_nodes_in_group(group_name):
+				var n := raw as Node3D
+				if n == null or not is_instance_valid(n) or not n.is_inside_tree():
+					continue
+				var nid := n.get_instance_id()
+				if seen.has(nid):
+					continue
+				seen[nid] = true
+				_ground_targets_cache.append(n)
+	return _ground_targets_cache
+
+
+func _find_ground_target_segment_hit(from: Vector3, to: Vector3) -> Dictionary:
+	var tree := get_tree()
+	if tree == null:
+		return {}
+	var shooter_pos := (shooter as Node3D).global_position if (shooter != null and is_instance_valid(shooter) and shooter is Node3D) else from
+	var best_node: Node3D = null
+	var best_dist_sq := INF
+	var best_point := to
+	for raw in get_cached_ground_targets(tree):
+		var n := raw as Node3D
+		if n == null or not is_instance_valid(n) or not n.is_inside_tree():
+			continue
+		if n == shooter or not n.has_method("take_damage") or _is_target_dead(n):
+			continue
+		var is_inf := n.is_in_group("enemy_infantry")
+		var center := n.global_position + Vector3.UP * (1.05 if is_inf else 1.45)
+		var dist_from_shooter := shooter_pos.distance_to(center)
+		var hit_r := lerpf(0.50, 1.05, clampf((dist_from_shooter - 25.0) / 140.0, 0.0, 1.0)) if is_inf else lerpf(1.45, 2.35, clampf((dist_from_shooter - 30.0) / 160.0, 0.0, 1.0))
+		var closest := Geometry3D.get_closest_point_to_segment(center, from, to)
+		if closest.distance_squared_to(center) <= hit_r * hit_r:
+			var d2 := from.distance_squared_to(closest)
+			if d2 < best_dist_sq:
+				best_dist_sq = d2
+				best_node = n
+				best_point = closest
+	if best_node != null:
+		return {"collider": best_node, "position": best_point, "normal": Vector3.UP}
+	return {}
+
+
 func _physics_process(delta: float) -> void:
 	if not is_inside_tree():
 		return
@@ -402,6 +455,12 @@ func _physics_process(delta: float) -> void:
 			var air_pos: Vector3 = air_hit["position"]
 			if hit.is_empty() or from.distance_squared_to(air_pos) <= from.distance_squared_to(hit.get("position", to)):
 				hit = air_hit
+		if hit.is_empty() or _resolve_damageable_target(hit.get("collider")) == null:
+			var g_hit := _find_ground_target_segment_hit(from, to)
+			if not g_hit.is_empty():
+				var g_pos: Vector3 = g_hit["position"]
+				if hit.is_empty() or from.distance_squared_to(g_pos) <= from.distance_squared_to(hit.get("position", to)) + 1.5:
+					hit = g_hit
 	if not hit.is_empty():
 		var collider = hit.get("collider")
 		var point: Vector3 = hit.get("position", to)
@@ -454,6 +513,8 @@ static func clear_level_pools() -> void:
 	_active_tracers.clear()
 	_air_targets_cache.clear()
 	_air_targets_cache_ms = -1000
+	_ground_targets_cache.clear()
+	_ground_targets_cache_ms = -1000
 
 
 static func clear_caches() -> void:

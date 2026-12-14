@@ -867,24 +867,35 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 			if not on_bridge and wl > -100.0:
 				if next_h < wl + 0.34 and next_h <= cur_h:
 					return false
+	if scene != null and scene.has_method("_in_building_footprint"):
+		if bool(scene.call("_in_building_footprint", to.x, to.z, 0.75)):
+			return false
+		var mid := global_position.lerp(to, 0.5)
+		if bool(scene.call("_in_building_footprint", mid.x, mid.z, 0.60)):
+			return false
 	_ensure_ray_queries()
 	_ray_exclude.clear()
 	_ray_exclude.append(get_rid())
-	_step_query.from = from
-	_step_query.to = to
-	_step_query.exclude = _ray_exclude
-	var hit := space.intersect_ray(_step_query)
-	if not hit.is_empty():
-		return false
-	# Probe both shoulder lines so thin posts, walls, and fences do not trap soldiers.
+	if _drone != null and is_instance_valid(_drone) and _drone is CollisionObject3D:
+		_ray_exclude.append((_drone as CollisionObject3D).get_rid())
+	_step_query.collision_mask = 0xFFFFFFFF
+	_step_side_query.collision_mask = 0xFFFFFFFF
+	var probe_len := step_len + 0.65
 	var right := Vector3(move_dir.z, 0.0, -move_dir.x).normalized()
-	for side: float in [-0.26, 0.26]:
-		var origin := from + right * side
-		_step_side_query.from = origin
-		_step_side_query.to = origin + move_dir * (step_len + 0.55)
-		_step_side_query.exclude = _ray_exclude
-		if not space.intersect_ray(_step_side_query).is_empty():
-			return false
+	# Probe both knee (0.55 m) and chest (1.25 m) heights across center + shoulders
+	# so soldiers never clip through low walls, ruin slabs, hangars, or fences.
+	for h_off: float in [0.55, 1.25]:
+		var base_o := global_position + Vector3.UP * h_off
+		for side: float in [0.0, -0.34, 0.34]:
+			var origin := base_o + right * side
+			_step_side_query.from = origin
+			_step_side_query.to = origin + move_dir * probe_len
+			_step_side_query.exclude = _ray_exclude
+			var h := space.intersect_ray(_step_side_query)
+			if not h.is_empty():
+				var hn: Vector3 = h.get("normal", Vector3.UP)
+				if hn.y < 0.70:
+					return false
 	return true
 
 

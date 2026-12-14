@@ -83,9 +83,9 @@ func _process(delta: float) -> void:
 	if drone == null:
 		_hide_all()
 		return
-	if due:
-		_collect_box_enemies(cam, drone)
-	_update_boxes(cam, drone)
+	# Enemy red targeting boxes & enemy floating tags disabled for realistic FPV.
+	if not _draw_targets.is_empty():
+		_clear_boxes()
 	if not due:
 		return
 	_update_markers(cam, drone)
@@ -284,7 +284,12 @@ func _resolve_non_overlapping_pos(raw_pos: Vector2, box_sz: Vector2, screen: Vec
 	return {"pos": fallback, "alpha": 0.30 if near_reticle else 0.88}
 
 
-func _show_strike_markers(cam: Camera3D, drone: Node3D) -> void:
+func _show_strike_markers(_cam: Camera3D, _drone: Node3D) -> void:
+	for label in _labels:
+		label.visible = false
+	return
+
+func _show_strike_markers_disabled(cam: Camera3D, drone: Node3D) -> void:
 	var d_pos := drone.global_position
 	var primaries := _collect_valid_targets("primary_combat_target", -1.0, d_pos)
 	var bonuses := _collect_valid_targets("bonus_combat_target", 140.0, d_pos)

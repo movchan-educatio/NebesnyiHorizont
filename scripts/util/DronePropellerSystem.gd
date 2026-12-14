@@ -730,34 +730,9 @@ static func _measure_pivot_blade_radius_and_y(pivot: Node3D, fallback_r: float, 
 	return Vector2(out_r, out_y)
 
 
-static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_off: float = 0.0) -> void:
-	if pivot == null or not is_instance_valid(pivot):
-		return
-	if pivot.get_node_or_null("FpvPropBlurDisk") != null:
-		return
-	var fallback_r := maxf(prop_d * 0.0254 * 0.50, 0.028)
-	var fallback_y := y_off if absf(y_off) > 0.001 else 0.011
-	var measured := _measure_pivot_blade_radius_and_y(pivot, fallback_r, fallback_y)
-	var r := measured.x
-	var disk := MeshInstance3D.new()
-	disk.name = "FpvPropBlurDisk"
-	disk.add_to_group("drone_fpv_prop_blur")
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(r * 2.0, r * 2.0)
-	disk.mesh = plane
-	disk.position = Vector3(0.0, measured.y, 0.0)
-	disk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.roughness = 0.55
-	mat.metallic = 0.0
-	mat.albedo_texture = _get_fpv_blur_texture(tint)
-	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.0)
-	disk.material_override = mat
-	disk.visible = false
-	pivot.add_child(disk)
+static func _attach_fpv_blur_disk(_pivot: Node3D, _prop_d: float, _tint: Color, _y_off: float = 0.0) -> void:
+	# Blur discs around propellers are disabled by design; keep crisp 3D spinning blades only.
+	return
 
 
 static func _is_blade_mesh(mi: MeshInstance3D, pivot: Node3D) -> bool:
@@ -788,47 +763,19 @@ static func _set_pivot_blades_visible(pivot: Node3D, show_blades: bool) -> void:
 				mi.visible = show_blades
 
 
-static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> void:
+static func update_fpv_prop_blur(model: Node3D, _rpms: Array, _is_fpv: bool) -> void:
 	if model == null or not is_instance_valid(model):
 		return
-	var pivots = model.get_meta("prop_pivots", null)
-	if not (pivots is Array):
-		return
-	for i in range(pivots.size()):
-		var pv := pivots[i] as Node3D
+	# Blur discs removed; ensure any legacy disk stays hidden while 3D blades stay visible.
+	for raw_pv in model.get_meta("prop_pivots", []):
+		var pv := raw_pv as Node3D
 		if pv == null or not is_instance_valid(pv):
 			continue
 		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
+		if disk != null:
+			disk.visible = false
 		var dmg_state := int(pv.get_meta("prop_damage_state", PROP_INTACT))
-		if dmg_state >= PROP_BROKEN:
-			_set_pivot_blades_visible(pv, false)
-			if disk != null:
-				disk.visible = false
-			continue
-		if not is_fpv or not pv.visible:
-			if disk != null:
-				disk.visible = false
-			if pv.visible:
-				_set_pivot_blades_visible(pv, true)
-			continue
-		var slot_idx := int(pv.get_meta("motor_slot", i % maxi(rpms.size(), 1)))
-		var rpm := float(rpms[slot_idx % rpms.size()]) if not rpms.is_empty() else 0.0
-		var abs_rpm := absf(rpm)
-		var spinning := abs_rpm > 1200.0
-		# Always keep 3D spinning blades visible in FPV at all RPMs (a flat blur
-		# PlaneMesh viewed nearly edge-on at 0-15 deg camera tilt becomes invisible);
-		# the blur disk acts as a subtle motion-blur halo around the spinning blades.
-		_set_pivot_blades_visible(pv, true)
-		if disk == null:
-			continue
-		var rpm_t := clampf((abs_rpm - 1200.0) / 12000.0, 0.0, 1.0)
-		var blur_a := (0.24 + rpm_t * 0.34) if spinning else 0.0
-		if dmg_state == PROP_CHIPPED:
-			blur_a *= 0.55
-		disk.visible = spinning and blur_a > 0.02
-		if disk.visible and disk.material_override is StandardMaterial3D:
-			var sm := disk.material_override as StandardMaterial3D
-			sm.albedo_color.a = blur_a
+		_set_pivot_blades_visible(pv, dmg_state < PROP_BROKEN and pv.visible)
 
 
 static func _align_resting_front_props(model: Node3D, pivots: Array[Node3D], preset_index: int) -> void:

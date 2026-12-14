@@ -9,7 +9,7 @@ const CASING_POOL_CAP := 16
 const IMPACT_POOL_CAP := 16
 const BLAST_POOL_CAP := 4
 const HEAT_SMOKE_POOL_CAP := 4
-const BLAST_MIN_RESTART_MS := 130
+const BLAST_MIN_RESTART_MS := 55
 const ExplosionScript = preload("res://combat/explosion.gd")
 
 static var _heat_shader: Shader = null
@@ -113,17 +113,17 @@ void vertex() {
 
 void fragment() {
 	// Glow concentrates along the forward barrel & muzzle crown, zero at breech/hands.
-	float mask = smoothstep(0.28, 0.92, v_tip_t);
-	float h = clamp((heat_level - 0.12) * 1.16, 0.0, 1.0) * mask;
-	float shimmer = 0.92 + 0.08 * sin(TIME * 7.0 + v_tip_t * 14.0);
+	float mask = smoothstep(0.14, 0.85, v_tip_t);
+	float h = clamp((heat_level - 0.04) * 1.25, 0.0, 1.0) * mask;
+	float shimmer = 0.90 + 0.10 * sin(TIME * 8.5 + v_tip_t * 16.0);
 	h *= shimmer;
-	vec3 dark_cherry = vec3(0.50, 0.025, 0.004);
-	vec3 bright_red = vec3(1.00, 0.22, 0.025);
-	vec3 orange_hot = vec3(1.00, 0.62, 0.14);
-	vec3 col = mix(dark_cherry, bright_red, smoothstep(0.05, 0.50, h));
-	col = mix(col, orange_hot, smoothstep(0.50, 0.95, h));
-	ALBEDO = col * (h * 2.25);
-	ALPHA = clamp(h * 0.94, 0.0, 0.94);
+	vec3 dark_cherry = vec3(0.72, 0.04, 0.006);
+	vec3 bright_red = vec3(1.00, 0.24, 0.02);
+	vec3 orange_hot = vec3(1.00, 0.72, 0.18);
+	vec3 col = mix(dark_cherry, bright_red, smoothstep(0.04, 0.45, h));
+	col = mix(col, orange_hot, smoothstep(0.45, 0.92, h));
+	ALBEDO = col * (h * 3.4);
+	ALPHA = clamp(h * 0.96, 0.0, 0.96);
 }
 """
 	_heat_shader = sh
@@ -247,7 +247,7 @@ static func _is_barrel_heat_candidate(mi: MeshInstance3D) -> bool:
 			"mount", "spring", "receiver", "cradle", "box", "ammo"]:
 		if nm.contains(bad):
 			return false
-	for good in ["steel", "gunmetal", "olive", "barrel", "muzzle", "tube"]:
+	for good in ["steel", "gunmetal", "olive", "barrel", "muzzle", "tube", "payload_", "detail_material", "mg", "shotgun", "mortar", "rocket", "blunderbuss"]:
 		if nm.contains(good):
 			return true
 	for s in range(mi.mesh.get_surface_count()):
@@ -294,6 +294,28 @@ static func attach_barrel_heat(weapon_root: Node3D, muzzle_node: Node3D = null) 
 		smat.set_shader_parameter("barrel_len", len_b)
 		mi.material_overlay = smat
 		mats.append(smat)
+	if mats.is_empty():
+		var best_mi: MeshInstance3D = null
+		var best_vol := -1.0
+		for child in weapon_root.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi == null or mi.mesh == null or String(mi.name).to_lower().contains("mount"):
+				continue
+			var sz := mi.get_aabb().size
+			var vol := sz.x * sz.y * sz.z
+			if vol > best_vol:
+				best_vol = vol
+				best_mi = mi
+		if best_mi != null:
+			var aabb := best_mi.get_aabb()
+			var smat := ShaderMaterial.new()
+			smat.shader = sh
+			smat.set_shader_parameter("heat_level", 0.0)
+			smat.set_shader_parameter("breech_local", Vector3(aabb.get_center().x, aabb.get_center().y, aabb.end.z))
+			smat.set_shader_parameter("barrel_dir", Vector3(0.0, 0.0, -1.0))
+			smat.set_shader_parameter("barrel_len", maxf(aabb.size.z, 0.25))
+			best_mi.material_overlay = smat
+			mats.append(smat)
 	return mats
 
 
@@ -337,9 +359,9 @@ static func _get_blast_proc_material() -> ParticleProcessMaterial:
 	var bgrad := Gradient.new()
 	bgrad.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
 	bgrad.colors = PackedColorArray([
-		Color(0.38, 0.38, 0.40, 0.56),
-		Color(0.66, 0.67, 0.70, 0.28),
-		Color(0.55, 0.56, 0.58, 0.0),
+		Color(0.52, 0.50, 0.48, 0.82),
+		Color(0.72, 0.72, 0.74, 0.48),
+		Color(0.58, 0.60, 0.62, 0.0),
 	])
 	var btex := GradientTexture1D.new()
 	btex.gradient = bgrad
@@ -368,9 +390,9 @@ static func _get_heat_proc_material() -> ParticleProcessMaterial:
 	var hgrad := Gradient.new()
 	hgrad.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
 	hgrad.colors = PackedColorArray([
-		Color(0.28, 0.30, 0.34, 0.66),
-		Color(0.66, 0.68, 0.72, 0.38),
-		Color(0.52, 0.54, 0.58, 0.0),
+		Color(0.45, 0.46, 0.48, 0.80),
+		Color(0.72, 0.74, 0.76, 0.50),
+		Color(0.55, 0.57, 0.60, 0.0),
 	])
 	var htex := GradientTexture1D.new()
 	htex.gradient = hgrad
@@ -396,8 +418,8 @@ static func _acquire_blast_particles() -> GPUParticles3D:
 		blast = GPUParticles3D.new()
 		blast.name = "MuzzleBlastPuff"
 		# Fixed capacity avoids iOS Metal buffer reallocation stalls on rapid MG bursts.
-		blast.amount = 8 if _is_mobile_perf() else 12
-		blast.lifetime = 0.33
+		blast.amount = 14 if _is_mobile_perf() else 20
+		blast.lifetime = 0.55
 		blast.one_shot = true
 		blast.explosiveness = 0.92
 		blast.local_coords = false
@@ -414,8 +436,8 @@ static func _acquire_heat_smoke_particles() -> GPUParticles3D:
 	if heat_smoke == null:
 		heat_smoke = GPUParticles3D.new()
 		heat_smoke.name = "BarrelHeatSmoke"
-		heat_smoke.amount = 10 if _is_mobile_perf() else 18
-		heat_smoke.lifetime = 1.55
+		heat_smoke.amount = 16 if _is_mobile_perf() else 24
+		heat_smoke.lifetime = 1.85
 		heat_smoke.one_shot = false
 		heat_smoke.local_coords = false
 		heat_smoke.emitting = false
@@ -571,10 +593,10 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
 static func update_heat_smoke(heat_smoke: GPUParticles3D, heat: float) -> void:
 	if heat_smoke == null or not is_instance_valid(heat_smoke):
 		return
-	var active := heat > 0.14
+	var active := heat > 0.08
 	heat_smoke.emitting = active
 	if active:
-		heat_smoke.amount_ratio = clampf((heat - 0.12) * 1.15, 0.12, 1.0)
+		heat_smoke.amount_ratio = clampf((heat - 0.06) * 1.35, 0.20, 1.0)
 	else:
 		heat_smoke.amount_ratio = 0.0
 

@@ -212,6 +212,7 @@ var _bomb_release_arm: Node3D = null
 var _bomb_kind := "82mm"
 var _model_root: Node3D = null
 var _wind_player: AudioStreamPlayer = null
+var _ambient_env_player: AudioStreamPlayer = null
 var _rain_ambient_player: AudioStreamPlayer = null
 var _beeper_player: AudioStreamPlayer = null
 var _alert_player: AudioStreamPlayer = null
@@ -769,8 +770,13 @@ func _ready() -> void:
 					var target_node := get_node_or_null(node_name) as Node3D
 					if target_node != null:
 						valley_upgrader.apply_arch_weathering(target_node, "legacy", null, 400.0, _ground_y, true)
+	await _maybe_yield_load(88.0,
+			"ОПТИМІЗАЦІЯ ГРАФІКИ…" if not MenuUI.is_english() else "OPTIMIZING GRAPHICS…")
 	QualityManagerScript.apply_to_scene(self)
 	_tune_map_environment()
+	await _maybe_yield_load(92.0,
+			"ПІДГОТОВКА HUD ТА АУДІО…" if not MenuUI.is_english() else "PREPARING HUD & AUDIO…")
+	CombatSfx.prewarm()
 	_init_airframe_reserve()
 	_setup_hud()
 	_kill_cam = ReconKillCamScript.new()
@@ -793,6 +799,8 @@ func _ready() -> void:
 	_setup_weather()
 	_setup_vision_overlay()
 	_apply_osd_colors()
+	await _maybe_yield_load(98.0,
+			"ЗАПУСК МІСІЇ…" if not MenuUI.is_english() else "LAUNCHING MISSION…")
 	if not _defer_loading_dismiss:
 		await _dismiss_global_loading_overlay()
 		if not is_inside_tree() or not is_instance_valid(self):
@@ -2023,6 +2031,22 @@ func _yield_load_frame(pct: float = -1.0, stage: String = "") -> void:
 		return
 	await get_tree().process_frame
 	_load_slice_start_us = Time.get_ticks_usec()
+
+
+func _in_building_footprint(x: float, z: float, pad: float = 0.0) -> bool:
+	if not frontline_map.is_empty():
+		var site: Dictionary = FrontlineTerrainScript.HALL_SITES.get(frontline_map, {})
+		if not site.is_empty():
+			var hc: Vector2 = site.get("center", Vector2.ZERO)
+			var hh: Vector2 = site.get("half", Vector2.ZERO)
+			if absf(x - hc.x) < hh.x + pad and absf(z - hc.y) < hh.y + pad:
+				return true
+	for zone in FrontlineTerrainScript.structure_exclusions():
+		var zc: Vector2 = zone.get("center", Vector2.ZERO)
+		var zh: Vector2 = zone.get("half", Vector2.ZERO)
+		if absf(x - zc.x) < zh.x + pad and absf(z - zc.y) < zh.y + pad:
+			return true
+	return false
 
 
 func _load_map_async() -> void:
@@ -6031,6 +6055,12 @@ func _setup_audio() -> void:
 	_wind_player.bus = "Wind"
 	add_child(_wind_player)
 	_wind_player.play()
+	_ambient_env_player = AudioStreamPlayer.new()
+	_ambient_env_player.stream = CombatSfxScript.ambient_outdoor_stream()
+	_ambient_env_player.volume_db = -17.0
+	_ambient_env_player.bus = "Wind"
+	add_child(_ambient_env_player)
+	_ambient_env_player.play()
 	_beeper_player = AudioStreamPlayer.new()
 	_beeper_player.stream = CombatSfxScript.beeper_stream()
 	_beeper_player.volume_db = -14.0

@@ -6159,33 +6159,6 @@ func _build_settings_tab_sys() -> void:
 	gc_box.add_child(gc_btn)
 	sv.add_child(gc_box)
 
-	# 7. Radio chatter mode selector (Minimal: Start/End only vs Full vs Off)
-	var rad_box := HBoxContainer.new()
-	var rad_info := VBoxContainer.new()
-	rad_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rad_info.add_child(_label(("Radio Chatter" if is_en else "Радіоефір у місіях") if compact \
-			else ("Mission Radio Chatter Mode" if is_en else "Режим голосового радіоефіру в місіях"),
-			16 if compact else 18, VoltThemeScript.TEXT))
-	rad_info.add_child(_label(("Start & end only / Full / Off" if is_en else "Лише старт і фініш / Повний / Вимк.") if compact \
-			else ("Play voice callouts only at mission start and completion (no replay on respawn)" if is_en else "Озвучення лише на старті та в кінці місії (без повторів після респавну)"),
-			12 if compact else 14, VoltThemeScript.STONE_DIM))
-	rad_box.add_child(rad_info)
-	var cur_rmode := int(Global.menu_settings.get("radio_chatter_mode", 2))
-	var rmode_names_ua := ["ВИМК.", "СТАРТ / ФІНІШ", "ПОВНИЙ"]
-	var rmode_names_en := ["OFF", "START / END", "FULL"]
-	var rmode_arr := rmode_names_en if is_en else rmode_names_ua
-	var rad_btn := _button(rmode_arr[clampi(cur_rmode, 0, 2)], 40, true)
-	rad_btn.custom_minimum_size = Vector2(_ui_sz(115 if compact else 185), _ui_sz(40))
-	rad_btn.pressed.connect(func():
-		var next_m := (int(Global.menu_settings.get("radio_chatter_mode", 2)) + 1) % 3
-		Global.menu_settings["radio_chatter_mode"] = next_m
-		Global.save_menu_settings()
-		var arr_now := rmode_names_en if MenuUI.is_english() else rmode_names_ua
-		rad_btn.text = arr_now[next_m]
-	)
-	rad_box.add_child(rad_btn)
-	sv.add_child(rad_box)
-
 	# 8. Step-by-step ELRS Wi-Fi Connection Guide
 	var elrs_box := HBoxContainer.new()
 	var elrs_info := VBoxContainer.new()

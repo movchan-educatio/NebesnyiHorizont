@@ -13,8 +13,9 @@ const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 
 const ROCKET_GRAVITY := 3.6
 const ROCKET_LIFE := 7.0
-const AIM_RANGE := 180.0
+const AIM_RANGE := 420.0
 const AIR_AIM_ASSIST_DEG := 3.6
+const GROUND_AIM_ASSIST_DEG := 1.85
 const LAUNCHER_AIM_ASSIST_DEG := 2.8
 const COMBAT_COLLISION_MASK := 0xFFFFFFFF
 const TARGET_CACHE_TTL_MS := 200
@@ -284,7 +285,7 @@ func _step_weapon_fx(delta: float) -> void:
 		_burst_reset_timer = maxf(_burst_reset_timer - delta, 0.0)
 		if _burst_reset_timer <= 0.0:
 			_burst_count = 0
-	var cool_rate := 0.11 if weapon_id == "shotgun" else (0.10 if (weapon_id == "launcher" or weapon_id == "rocket") else 0.14)
+	var cool_rate := 0.085 if weapon_id == "shotgun" else (0.080 if (weapon_id == "launcher" or weapon_id == "rocket") else 0.075)
 	if _barrel_heat > 0.0:
 		_barrel_heat = maxf(_barrel_heat - cool_rate * delta, 0.0)
 		WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
@@ -538,6 +539,32 @@ func _resolve_aim_point(cam: Camera3D, fallback_origin: Vector3, fallback_fwd: V
 				found = true
 		if found:
 			return best_pt
+	# Gentle long-range reticle convergence onto live ground targets so MG/weapons
+	# reliably connect at 80-380 m instead of missing a 2-pixel target.
+	var tree := get_tree()
+	if tree != null:
+		var g_cos_lim := cos(deg_to_rad(GROUND_AIM_ASSIST_DEG))
+		var g_best_dot := g_cos_lim
+		var g_best_pt := Vector3.ZERO
+		var g_found := false
+		for grp in ["enemy_infantry", "primary_combat_target", "combat_target", "aa_gun"]:
+			for raw in tree.get_nodes_in_group(grp):
+				var n := raw as Node3D
+				if n == null or not is_instance_valid(n) or not n.is_inside_tree() or _is_target_dead(n):
+					continue
+				var aim_y := 1.05 if grp == "enemy_infantry" else 1.45
+				var tgt_pt := n.global_position + Vector3.UP * aim_y
+				var to_n := tgt_pt - cam_origin
+				var d := to_n.length()
+				if d < 6.0 or d > AIM_RANGE:
+					continue
+				var dot := cam_fwd.dot(to_n / d)
+				if dot >= g_best_dot:
+					g_best_dot = dot
+					g_best_pt = tgt_pt
+					g_found = true
+		if g_found:
+			return g_best_pt
 	var space := (cam.get_world_3d().direct_space_state if cam.get_world_3d() != null else null)
 	if space != null:
 		var hit := _raycast_combat(space, cam_origin, cam_origin + cam_fwd * AIM_RANGE,
@@ -612,7 +639,7 @@ func fire_once() -> bool:
 		_fire_bullets(muzzle_world, aim_basis, forward, aim_point)
 
 	# Heat, barrel smoke, volumetric flash, light, recoil & ejected brass/hull.
-	var heat_add := 0.28 if weapon_id == "shotgun" else (0.48 if (weapon_id == "launcher" or weapon_id == "rocket") else 0.075)
+	var heat_add := 0.36 if weapon_id == "shotgun" else (0.56 if (weapon_id == "launcher" or weapon_id == "rocket") else 0.125)
 	_barrel_heat = clampf(_barrel_heat + heat_add, 0.0, 1.0)
 	WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
 	var heat_smoke := _muzzle_rig.get("heat_smoke", null) as GPUParticles3D
@@ -762,7 +789,10 @@ func _launch_rocket(muzzle_world: Vector3, forward: Vector3, aim_point: Vector3)
 	_orient_rocket(node, velocity)
 	_rockets.append({"node": node, "vel": velocity, "life": ROCKET_LIFE, "grav": proj_grav})
 	CombatSfxScript.attach_gl40_whistle(node)
-	CombatSfxScript.play_player_launcher(level, -1.0)
+	if weapon_id == "rocket":
+		CombatSfxScript.play_player_rocket(level, -0.5)
+	else:
+		CombatSfxScript.play_player_launcher(level, -1.0)
 
 
 func _orient_rocket(node: Node3D, velocity: Vector3) -> void:

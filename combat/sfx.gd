@@ -30,6 +30,13 @@ const SFX_PATHS := {
 	"weapon_shotgun": "res://Assets/Audio/SFX/Weapons/weapon_shotgun.wav",
 	"weapon_mg": "res://Assets/Audio/SFX/Weapons/weapon_mg.wav",
 	"weapon_gl40": "res://Assets/Audio/SFX/Weapons/weapon_gl40.wav",
+	"weapon_rocket": "res://Assets/Audio/SFX/Weapons/weapon_rocket.wav",
+	"footstep_1": "res://Assets/Audio/SFX/Combat/footstep_1.wav",
+	"footstep_2": "res://Assets/Audio/SFX/Combat/footstep_2.wav",
+	"footstep_3": "res://Assets/Audio/SFX/Combat/footstep_3.wav",
+	"enemy_drone_destroy": "res://Assets/Audio/SFX/Combat/enemy_drone_destroy.wav",
+	"tank_cannon": "res://Assets/Audio/SFX/Vehicles/tank_cannon.wav",
+	"ambient_outdoor_loop": "res://Assets/Audio/SFX/Weather/ambient_outdoor_loop.wav",
 	"weapon_reload": "res://Assets/Audio/SFX/Weapons/weapon_reload.wav",
 	"ammo_refill": "res://Assets/Audio/SFX/Weapons/ammo_refill.wav",
 	"payload_drop": "res://Assets/Audio/SFX/Weapons/payload_drop.wav",
@@ -529,6 +536,10 @@ static var _infantry_hit_stream_cached: AudioStreamWAV = null
 ## 0 = gravel crunch, 1 = boot thump, 2 = dry grass / dirt scuff.
 static func footstep_stream(variant: int = 0) -> AudioStreamWAV:
 	var slot := clampi(variant, 0, 2)
+	var recorded := _cached_asset("footstep_%d" % (slot + 1), _combat_sfx_streams,
+			"footstep_%d" % (slot + 1))
+	if recorded != null:
+		return recorded
 	if _footstep_variants.has(slot):
 		return _footstep_variants[slot] as AudioStreamWAV
 	var rate := 22050
@@ -808,6 +819,9 @@ static var _servo_stream: AudioStreamWAV = null
 static func cannon_stream() -> AudioStreamWAV:
 	if _cannon_stream != null:
 		return _cannon_stream
+	_cannon_stream = _load_wav_asset(String(SFX_PATHS["tank_cannon"]), false)
+	if _cannon_stream != null:
+		return _cannon_stream
 	var rate := 22050
 	var count := int(rate * 1.15)
 	var data := PackedByteArray()
@@ -838,6 +852,9 @@ static var _heli_fall_stream: AudioStreamWAV = null
 
 
 static func rocket_launch_stream() -> AudioStreamWAV:
+	if _rocket_launch_stream != null:
+		return _rocket_launch_stream
+	_rocket_launch_stream = _load_wav_asset(String(SFX_PATHS["weapon_rocket"]), false)
 	if _rocket_launch_stream != null:
 		return _rocket_launch_stream
 	var rate := 22050
@@ -2532,6 +2549,13 @@ static func prewarm() -> void:
 			player_mg_stream(0)
 		"launcher", "rocket":
 			player_launcher_stream()
+			player_rocket_stream()
+			enemy_drone_destroy_stream()
+			footstep_stream(0)
+			footstep_stream(1)
+			footstep_stream(2)
+			cannon_stream()
+			ambient_outdoor_stream()
 		_:
 			drop_stream()
 
@@ -2989,6 +3013,57 @@ static func play_player_launcher(parent: Node, volume_db: float = -1.0) -> void:
 	var v_db := volume_db + randf_range(-1.2, 1.2)
 	_make_player_weapon_2d(parent, player_launcher_stream(), v_db, randf_range(0.94, 1.06))
 	_schedule_player_mech_click(parent, "launcher", v_db, 0.055, 0.085)
+
+
+static func player_rocket_stream() -> AudioStreamWAV:
+	var real_wav := _cached_asset("weapon_rocket", _weapon_sfx_streams, "weapon_rocket")
+	if real_wav != null:
+		return real_wav
+	return rocket_launch_stream()
+
+
+static func play_player_rocket(parent: Node, volume_db: float = -0.5) -> void:
+	var v_db := volume_db + randf_range(-1.0, 1.0)
+	_make_player_weapon_2d(parent, player_rocket_stream(), v_db, randf_range(0.95, 1.05))
+
+
+static func enemy_drone_destroy_stream() -> AudioStreamWAV:
+	var real_wav := _cached_asset("enemy_drone_destroy", _combat_sfx_streams, "enemy_drone_destroy")
+	if real_wav != null:
+		return real_wav
+	return boom_stream()
+
+
+static func play_enemy_drone_destroy(parent: Node, world_position: Vector3,
+		volume_db: float = -1.0) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if parent == null or not parent.is_inside_tree():
+		return
+	if _can_spawn_3d_voice(true):
+		var player := AudioStreamPlayer3D.new()
+		player.stream = enemy_drone_destroy_stream()
+		player.pitch_scale = randf_range(0.93, 1.07)
+		player.bus = &"Combat"
+		_configure_3d_player(player, volume_db, 42.0, 420.0, false)
+		player.process_mode = Node.PROCESS_MODE_ALWAYS
+		_track_3d_voice(player)
+		parent.add_child(player)
+		player.global_position = world_position
+		player.play()
+		player.finished.connect(player.queue_free)
+
+
+static var _ambient_outdoor_stream_cached: AudioStreamWAV = null
+
+
+static func ambient_outdoor_stream() -> AudioStreamWAV:
+	if _ambient_outdoor_stream_cached != null:
+		return _ambient_outdoor_stream_cached
+	_ambient_outdoor_stream_cached = _load_wav_asset(String(SFX_PATHS["ambient_outdoor_loop"]), true)
+	if _ambient_outdoor_stream_cached != null:
+		return _ambient_outdoor_stream_cached
+	return wind_stream()
 
 
 static func play_player_rifle(parent: Node, volume_db: float = -6.5) -> void:
