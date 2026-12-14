@@ -6040,7 +6040,7 @@ func _setup_audio() -> void:
 	_rain_ambient_player.volume_db = -80.0
 	_rain_ambient_player.bus = "Wind"
 	add_child(_rain_ambient_player)
-	var bg_track: AudioStream = Audio.get_soundtrack_stream() if Audio != null and Audio.has_method("get_soundtrack_stream") else null
+	var bg_track: AudioStream = Audio.get_gameplay_soundtrack_stream() if Audio != null and Audio.has_method("get_gameplay_soundtrack_stream") else null
 	if bg_track == null and Global.play_mode == Global.PlayMode.COMBAT:
 		bg_track = CombatSfxScript.combat_music_stream()
 	if bg_track != null:

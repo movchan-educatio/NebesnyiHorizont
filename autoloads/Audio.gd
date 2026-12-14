@@ -126,7 +126,8 @@ func _ready() -> void:
 		ui_player.bus = "Master"
 		add_child(ui_player)
 		_ui_sfx_players.append(ui_player)
-	_music.stream = get_soundtrack_stream()
+	if ResourceLoader.exists(MENU_THEME):
+		_music.stream = load(MENU_THEME)
 	if ResourceLoader.exists(UI_CLICK):
 		var ui_click := ResourceLoader.load(UI_CLICK)
 		if ui_click is AudioStream:
@@ -809,7 +810,7 @@ func reset_mission_buses() -> void:
 
 ## The imported menu theme has loop_mode disabled.  Force a forward loop over
 ## the whole file so the menu never falls silent after one pass.
-func get_soundtrack_stream() -> AudioStream:
+func get_gameplay_soundtrack_stream() -> AudioStream:
 	var stream: AudioStream = null
 	if ResourceLoader.exists(GAME_SOUNDTRACK):
 		var loaded := ResourceLoader.load(GAME_SOUNDTRACK)
@@ -822,10 +823,7 @@ func get_soundtrack_stream() -> AudioStream:
 			mp3.data = mp3_bytes
 			mp3.loop = true
 			stream = mp3
-	if stream == null and ResourceLoader.exists(MENU_THEME):
-		var fallback := ResourceLoader.load(MENU_THEME)
-		if fallback is AudioStream:
-			stream = fallback as AudioStream
+
 	if stream is AudioStreamMP3:
 		(stream as AudioStreamMP3).loop = true
 	elif stream is AudioStreamWAV:
