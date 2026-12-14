@@ -2348,12 +2348,13 @@ func _build_3d_drone_card() -> Control:
 
 	_sub_viewport = SubViewport.new()
 	_sub_viewport.own_world_3d = true
-	_sub_viewport.scaling_3d_scale = 0.75 if (Graphics.is_eco_mode() or MenuUI.is_mobile_ui()) else 1.0
+	var eco_m := Graphics.is_eco_mode()
+	_sub_viewport.scaling_3d_scale = 0.75 if eco_m else 1.0
 	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
 	# The preview is a separate viewport: it does NOT inherit the root
 	# viewport's MSAA. 2x MSAA keeps edges crisp without driver stalls.
-	_sub_viewport.msaa_3d = Viewport.MSAA_2X
-	_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED if eco_m else Viewport.MSAA_2X
+	_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if eco_m else Viewport.SCREEN_SPACE_AA_FXAA
 	_viewport_container.add_child(_sub_viewport)
 
 	_setup_3d_scene()

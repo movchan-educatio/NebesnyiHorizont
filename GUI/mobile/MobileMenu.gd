@@ -431,6 +431,8 @@ class RateCurve extends Control:
 
 # ---------------------------------------------------------------- Lifecycle
 func _ready() -> void:
+	if not Graphics.eco_mode_changed.is_connected(_on_eco_mode_changed):
+		Graphics.eco_mode_changed.connect(_on_eco_mode_changed)
 	_bg_tex = _safe_texture("res://Assets/Branding/mobile_menu_bg.png")
 	_bg_blur_tex = _safe_texture("res://Assets/Branding/mobile_menu_bg_blur.png")
 	_knob_tex = VoltThemeScript.make_volt_knob_texture(24)
@@ -1365,10 +1367,17 @@ func _set_viewport_3d_active(vp: SubViewport, active: bool) -> void:
 		return
 	vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if active else SubViewport.UPDATE_DISABLED
 	if active:
-		vp.scaling_3d_scale = 0.72 if (Graphics.is_eco_mode() or MenuUI.is_mobile_ui()) else 1.0
+		var eco := Graphics.is_eco_mode()
+		vp.scaling_3d_scale = 0.75 if eco else 1.0
+		vp.msaa_3d = Viewport.MSAA_DISABLED if eco else Viewport.MSAA_2X
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if eco else Viewport.SCREEN_SPACE_AA_FXAA
 	for child in vp.get_children():
 		if child is Node3D:
 			(child as Node3D).visible = active
+
+
+func _on_eco_mode_changed(_enabled: bool) -> void:
+	_sync_3d_viewports()
 
 
 func _sync_3d_viewports() -> void:
@@ -1610,8 +1619,8 @@ func _build_3d_hero() -> Control:
 	_hero_viewport = SubViewport.new()
 	_hero_viewport.own_world_3d = true
 	_hero_viewport.transparent_bg = true
-	_hero_viewport.msaa_3d = Viewport.MSAA_DISABLED
-	_hero_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	_hero_viewport.msaa_3d = Viewport.MSAA_DISABLED if Graphics.is_eco_mode() else Viewport.MSAA_2X
+	_hero_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if Graphics.is_eco_mode() else Viewport.SCREEN_SPACE_AA_FXAA
 	_hero_viewport.scaling_3d_scale = 1.0
 	_hero_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
 	_hero_viewport.use_debanding = true
@@ -1917,7 +1926,7 @@ func _setup_hero_3d_world() -> void:
 	key.light_color = Color(1.0, 0.96, 0.88)
 	key.shadow_enabled = true
 	key.shadow_bias = 0.02
-	key.directional_shadow_max_distance = 6.0
+	key.directional_shadow_max_distance = 3.2
 	key.rotation_degrees = Vector3(-38.0, 42.0, 0.0)
 	_hero_viewport.add_child(key)
 
@@ -2401,8 +2410,8 @@ func _build_controls() -> void:
 	_radio_viewport = radio_vp
 	radio_vp.own_world_3d = true
 	radio_vp.transparent_bg = true
-	radio_vp.msaa_3d = Viewport.MSAA_DISABLED
-	radio_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	radio_vp.msaa_3d = Viewport.MSAA_DISABLED if Graphics.is_eco_mode() else Viewport.MSAA_2X
+	radio_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if Graphics.is_eco_mode() else Viewport.SCREEN_SPACE_AA_FXAA
 	radio_vp.scaling_3d_scale = 1.0
 	radio_vp.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
 	radio_vp.use_debanding = true
@@ -4392,8 +4401,8 @@ func _build_drone() -> void:
 	_hangar_viewport = SubViewport.new()
 	_hangar_viewport.own_world_3d = true
 	_hangar_viewport.transparent_bg = true
-	_hangar_viewport.msaa_3d = Viewport.MSAA_DISABLED
-	_hangar_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	_hangar_viewport.msaa_3d = Viewport.MSAA_DISABLED if Graphics.is_eco_mode() else Viewport.MSAA_2X
+	_hangar_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if Graphics.is_eco_mode() else Viewport.SCREEN_SPACE_AA_FXAA
 	_hangar_viewport.scaling_3d_scale = 1.0
 	_hangar_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
 	_hangar_viewport.use_debanding = true
@@ -4496,7 +4505,7 @@ func _setup_hangar_3d_world() -> void:
 	key.light_color = Color(1.0, 0.96, 0.88)
 	key.shadow_enabled = true
 	key.shadow_bias = 0.02
-	key.directional_shadow_max_distance = 6.0
+	key.directional_shadow_max_distance = 3.2
 	_hangar_viewport.add_child(key)
 	key.look_at_from_position(Vector3(2.5, 3.5, 2.8), Vector3.ZERO, Vector3.UP)
 

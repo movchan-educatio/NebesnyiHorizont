@@ -155,11 +155,13 @@ func set_power_state(state: int) -> void:
 			if vp != null:
 				QualityManagerScript.apply_viewport(vp)
 		PowerState.MENU:
-			OS.low_processor_usage_mode = true
-			OS.low_processor_usage_mode_sleep_usec = 33333
+			var eco_menu := is_eco_mode()
+			OS.low_processor_usage_mode = eco_menu
+			if eco_menu:
+				OS.low_processor_usage_mode_sleep_usec = 33333
 			if not headless:
 				RenderingServer.render_loop_enabled = true
-			Engine.max_fps = 30
+			update_fps_limit()
 			_saved_flight_scale = -1.0
 		PowerState.PAUSE:
 			OS.low_processor_usage_mode = true
@@ -538,7 +540,9 @@ func update_fps_limit() -> void:
 		limit = 45
 	elif limit <= 0:
 		limit = 60
-	if _power_state == PowerState.MENU or _power_state == PowerState.PAUSE or _power_state == PowerState.HUD_EDITOR:
+	if _power_state == PowerState.PAUSE or _power_state == PowerState.HUD_EDITOR:
+		Engine.max_fps = 30
+	elif _power_state == PowerState.MENU and is_eco_mode():
 		Engine.max_fps = 30
 	elif _power_state == PowerState.BACKGROUND:
 		Engine.max_fps = 5

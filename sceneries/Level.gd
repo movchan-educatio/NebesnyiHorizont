@@ -335,56 +335,6 @@ func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
 		prop_sys.update_fpv_prop_blur(model_root, rpms, is_fpv)
 
 
-func _hide_props_recursive(node: Node, hide_props: bool, keep_front: bool = false) -> void:
-	if node == null:
-		return
-	var lower := String(node.name).to_lower()
-	if node.is_in_group("drone_prop_pivot") or lower.contains("propeller") \
-			or node.name == "PropellerAssembly":
-		if node is Node3D:
-			var front := lower.contains("fl") or lower.contains("fr") \
-					or lower.ends_with("_0") or lower.ends_with("_1")
-			(node as Node3D).visible = (not hide_props) or (keep_front and front)
-	for child in node.get_children():
-		_hide_props_recursive(child, hide_props, keep_front)
-
-
-func _hide_fpv_obstructions_recursive(node: Node, model_root: Node3D, fpv: Camera3D, is_fpv: bool) -> void:
-	if node == null:
-		return
-	var lower := String(node.name).to_lower()
-	var is_obstruction := lower.contains("camera") or lower.contains("gimbal") \
-			or lower.contains("lens") or lower.contains("warhead") \
-			or lower.contains("payload") or lower.contains("fuze") \
-			or lower.contains("bomb") or lower.contains("battery") \
-			or lower.contains("lipo") or lower.contains("antenna") \
-			or lower.contains("bumper") or lower.contains("skid")
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		if not is_fpv:
-			if mi.has_meta("_fpv_culled"):
-				mi.visible = true
-				mi.remove_meta("_fpv_culled")
-		else:
-			var near_cam := false
-			var drone_3d := drone as Node3D
-			if fpv != null and drone_3d != null:
-				var inv_drone: Transform3D = drone_3d.global_transform.affine_inverse() if drone_3d.is_inside_tree() else Transform3D.IDENTITY
-				var cam_local: Vector3 = fpv.position
-				var mi_local_xform: Transform3D = (inv_drone * mi.global_transform) if mi.is_inside_tree() else mi.transform
-				var box: AABB = mi_local_xform * mi.get_aabb()
-				var center: Vector3 = box.get_center()
-				var dist: float = center.distance_to(cam_local)
-				# Anything sitting directly inside or slightly forward of the lens
-				# blocks center-screen sightlines and touch controls.
-				near_cam = dist < 0.14 or (center.z < cam_local.z + 0.04 and absf(center.x - cam_local.x) < 0.08 and absf(center.y - cam_local.y) < 0.08)
-			if is_obstruction or near_cam:
-				mi.visible = false
-				mi.set_meta("_fpv_culled", true)
-	for child in node.get_children():
-		_hide_fpv_obstructions_recursive(child, model_root, fpv, is_fpv)
-
-
 var _crash_cam_level: Camera3D = null
 
 
