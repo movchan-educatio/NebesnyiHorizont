@@ -404,7 +404,7 @@ func _send_release() -> void:
 	if module_ip.is_empty() or not is_inside_tree() or _http == null:
 		return
 	if _http_busy:
-		return
+		_http.cancel_request()
 	_http_busy = true
 	_http.request("http://%s/udpcontrol" % module_ip,
 			["Content-Type: application/x-www-form-urlencoded"],

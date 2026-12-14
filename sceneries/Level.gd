@@ -420,6 +420,9 @@ func use_urban_ground() -> void:
 
 
 func _on_return_to_menu() -> void:
+	var mp: Node = get_node_or_null("/root/MultiplayerManager")
+	if mp != null and mp.has_method("is_in_room") and bool(mp.call("is_in_room")):
+		mp.call("leave_room")
 	var tree := get_tree()
 	if tree == null:
 		return

@@ -576,6 +576,9 @@ func _on_options_pressed() -> void:
 func _on_main_menu_pressed() -> void:
 	_set_flight_hud_suppressed(false)
 	get_tree().paused = false
+	var mp: Node = get_node_or_null("/root/MultiplayerManager")
+	if mp != null and mp.has_method("is_in_room") and bool(mp.call("is_in_room")):
+		mp.call("leave_room")
 	Graphics.set_power_state(Graphics.PowerState.MENU)
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)

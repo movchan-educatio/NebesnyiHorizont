@@ -611,6 +611,7 @@ func set_enabled(value: bool) -> void:
 			_more_panel.visible = false
 		if _setup_root != null and _setup_root.visible:
 			_on_setup_close()
+		_fire_pressed = false
 		touch_mode = false
 		_reset_sticks()
 		if _drop_button != null:
