@@ -2522,7 +2522,9 @@ static func prewarm() -> void:
 	boom_stream()
 	hitmarker_stream()
 	drone_impact_stream()
-	var active_w := str(Global.get_drone_weapon()) if Global != null and Global.has_method("get_drone_weapon") else "none"
+	var tree := Engine.get_main_loop() as SceneTree
+	var g := tree.root.get_node_or_null("Global") if tree != null and tree.root != null else null
+	var active_w := str(g.call("get_drone_weapon")) if g != null and g.has_method("get_drone_weapon") else "none"
 	match active_w:
 		"shotgun":
 			player_shotgun_stream(0)
