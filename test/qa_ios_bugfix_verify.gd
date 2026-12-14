@@ -123,7 +123,7 @@ func _run() -> void:
 
 func _run_assertions() -> void:
 	# 1. Sokol VTOL disallows mounted weapons everywhere
-	var vtol_idx := _find_preset_by_id("pisun_vtol")
+	var vtol_idx := _find_preset_by_id("sokil_vtol")
 	_check(vtol_idx >= 0, "Found Sokol VTOL preset index=%d" % vtol_idx)
 	if vtol_idx >= 0:
 		_check(DroneCatalog.is_vtol(vtol_idx), "DroneCatalog.is_vtol true for Sokol VTOL")
@@ -168,11 +168,16 @@ func _run_assertions() -> void:
 	if d_train != null:
 		d_train.emit_signal("crashed", "HARD_IMPACT")
 		await _wait_frames(3)
-		var t_auto := lis.get("_training_auto_restart_timer") as Timer
-		_check(t_auto != null and not t_auto.is_stopped(), "Training crash starts auto-restart timer")
-		await get_tree().create_timer(1.55).timeout
-		await _wait_physics(6)
-		_check(d_train.flight_controller != null and d_train.flight_controller.state_armed, "Training auto-restart respawns and arms drone")
+		# The level schedules the respawn through _schedule_auto_respawn() (a
+		# scene-tree await, not a Timer node), so poll until the drone is armed
+		# again instead of looking for a timer.
+		var rearmed := false
+		for _i in range(160):
+			await _wait_physics(3)
+			if d_train.flight_controller != null and d_train.flight_controller.state_armed:
+				rearmed = true
+				break
+		_check(rearmed, "Training crash auto-restarts and re-arms the drone")
 	await _clear_scene(lis)
 
 	# 4 & 5: Combat BigLevel -> HUD editor box size + sticks + barrel heat/smoke + kamikaze shootdown

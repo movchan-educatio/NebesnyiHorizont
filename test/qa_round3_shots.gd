@@ -160,6 +160,6 @@ func _first_vehicle(level: Node, kind: int) -> Vehicle:
 func _first_primary_target(level: Node) -> Node3D:
 	for node in get_tree().get_nodes_in_group("primary_combat_target"):
 		if node is Node3D and level.is_ancestor_of(node) \
-				and not bool(node.get("is_destroyed")):
+				and not (node.get("is_destroyed") == true):
 			return node as Node3D
 	return null

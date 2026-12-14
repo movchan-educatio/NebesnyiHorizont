@@ -6295,7 +6295,7 @@ func _spawn_kamikaze_wave() -> void:
 	var alive := 0
 	if tree != null:
 		for node in tree.get_nodes_in_group("enemy_kamikaze"):
-			if node == null or not is_instance_valid(node) or bool(node.get("is_destroyed")):
+			if node == null or not is_instance_valid(node) or node.get("is_destroyed") == true:
 				continue
 			if int(node.get("phase")) == KamikazeDroneScript.Phase.DEAD:
 				continue

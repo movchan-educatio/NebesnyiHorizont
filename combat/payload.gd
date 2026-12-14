@@ -202,7 +202,7 @@ func _air_proximity_fuse() -> bool:
 	for target in TracerScript.get_cached_air_targets(tree):
 		if target == null or not is_instance_valid(target) or not (target is Node3D):
 			continue
-		if bool(target.get("is_destroyed")):
+		if target.get("is_destroyed") == true:
 			continue
 		if not bool(target.get("hostile")):
 			continue

@@ -779,7 +779,7 @@ func _enforce_dry_ground_units() -> void:
 		if not is_instance_valid(n) or not (n is Node3D):
 			continue
 		var v := n as Node3D
-		if bool(v.get("is_destroyed")):
+		if v.get("is_destroyed") == true:
 			continue
 		var k := int(v.get("kind"))
 		if k == Vehicle.Kind.HELI or k == Vehicle.Kind.SHAHED:
@@ -789,7 +789,7 @@ func _enforce_dry_ground_units() -> void:
 		if not is_instance_valid(n) or not (n is Node3D):
 			continue
 		var inf := n as Node3D
-		if bool(inf.get("is_destroyed")):
+		if inf.get("is_destroyed") == true:
 			continue
 		_keep_unit_on_dry_bank(inf, false)
 

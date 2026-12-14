@@ -1659,7 +1659,7 @@ func _move_along_route(delta: float) -> void:
 			for node in _cached_group("vehicle"):
 				if node == self or node == null or not is_instance_valid(node) or not (node is Node3D):
 					continue
-				if bool(node.get("is_destroyed")):
+				if node.get("is_destroyed") == true:
 					continue
 				var other_kind: int = int(node.get("kind"))
 				if other_kind == Kind.HELI or other_kind == Kind.SHAHED:
@@ -2616,7 +2616,7 @@ func _aim_turret(delta: float) -> void:
 	var aim_pos := Vector3.ZERO
 	var has_aim := false
 	if ai_target != null and is_instance_valid(ai_target) \
-			and not bool(ai_target.get("is_destroyed")):
+			and not (ai_target.get("is_destroyed") == true):
 		aim_pos = ai_target.global_position + Vector3.UP * 0.9
 		has_aim = true
 	elif _drone != null and is_instance_valid(_drone) \
@@ -2835,7 +2835,7 @@ func _combat_engage(delta: float) -> void:
 func _chaos_engage(delta: float) -> void:
 	if is_destroyed or ai_target == null or not is_instance_valid(ai_target):
 		return
-	if bool(ai_target.get("is_destroyed")):
+	if ai_target.get("is_destroyed") == true:
 		ai_target = null
 		return
 	_fire_cd -= delta
@@ -2869,7 +2869,7 @@ func _find_escort_convoy_target() -> Node3D:
 		return null
 	for node in _cached_group("escort_convoy"):
 		var n := node as Node3D
-		if n != null and is_instance_valid(n) and not bool(n.get("is_destroyed")):
+		if n != null and is_instance_valid(n) and not (n.get("is_destroyed") == true):
 			return n
 	return null
 

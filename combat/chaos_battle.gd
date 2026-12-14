@@ -266,11 +266,11 @@ func _process(delta: float) -> void:
 func _assign_all_targets() -> void:
 	_target_load.clear()
 	for u in _team_a:
-		if is_instance_valid(u) and not bool(u.get("is_destroyed")):
+		if is_instance_valid(u) and not (u.get("is_destroyed") == true):
 			u.target = assign_target(u)
 			_note_target(u.target)
 	for u in _team_b:
-		if is_instance_valid(u) and not bool(u.get("is_destroyed")):
+		if is_instance_valid(u) and not (u.get("is_destroyed") == true):
 			u.target = assign_target(u)
 			_note_target(u.target)
 	for v in _vehicles:
@@ -301,7 +301,7 @@ func assign_target(unit: Node3D) -> Node3D:
 		var best_armor: Node3D = null
 		var best_armor_d := 1e20
 		for other in _vehicles:
-			if not is_instance_valid(other) or bool(other.get("is_destroyed")):
+			if not is_instance_valid(other) or other.get("is_destroyed") == true:
 				continue
 			if int(other.get("ai_team")) != enemy_team:
 				continue
@@ -316,7 +316,7 @@ func assign_target(unit: Node3D) -> Node3D:
 	var best: Node3D = null
 	var best_d := 1e20
 	for other in pool:
-		if not is_instance_valid(other) or bool(other.get("is_destroyed")):
+		if not is_instance_valid(other) or other.get("is_destroyed") == true:
 			continue
 		var d := unit.global_position.distance_squared_to(other.global_position)
 		# Spread fire across the squad: a target already engaged by two
@@ -329,7 +329,7 @@ func assign_target(unit: Node3D) -> Node3D:
 	# Vehicles can also be targeted by the other team's armour.
 	if best == null:
 		for other in _vehicles:
-			if not is_instance_valid(other) or bool(other.get("is_destroyed")):
+			if not is_instance_valid(other) or other.get("is_destroyed") == true:
 				continue
 			if int(other.get("ai_team")) == enemy_team:
 				var d2 := unit.global_position.distance_squared_to(other.global_position)
@@ -348,7 +348,7 @@ func _artillery_strike() -> void:
 	var hit_building := false
 	if not _buildings.is_empty() and _rng.randf() < 0.42:
 		var b: Node3D = _buildings[_rng.randi_range(0, _buildings.size() - 1)]
-		if is_instance_valid(b) and not bool(b.get("is_destroyed")):
+		if is_instance_valid(b) and not (b.get("is_destroyed") == true):
 			target_pos = b.global_position + Vector3.UP * 1.0
 			hit_building = true
 	if target_pos == Vector3.ZERO:
@@ -369,13 +369,13 @@ func _artillery_strike() -> void:
 func _barrage_remaining() -> void:
 	var pool: Array = []
 	for u in _team_a:
-		if is_instance_valid(u) and not bool(u.get("is_destroyed")):
+		if is_instance_valid(u) and not (u.get("is_destroyed") == true):
 			pool.append(u)
 	for u in _team_b:
-		if is_instance_valid(u) and not bool(u.get("is_destroyed")):
+		if is_instance_valid(u) and not (u.get("is_destroyed") == true):
 			pool.append(u)
 	for v in _vehicles:
-		if is_instance_valid(v) and not bool(v.get("is_destroyed")):
+		if is_instance_valid(v) and not (v.get("is_destroyed") == true):
 			pool.append(v)
 	if pool.is_empty():
 		return
@@ -388,7 +388,7 @@ func _barrage_remaining() -> void:
 
 func _demolition_strike() -> void:
 	for b in _buildings:
-		if is_instance_valid(b) and not bool(b.get("is_destroyed")):
+		if is_instance_valid(b) and not (b.get("is_destroyed") == true):
 			var p: Vector3 = b.global_position + Vector3.UP * 2.0
 			ExplosionScript.spawn(self, p, 12.0, 900.0)
 			print("[CHAOS] demolition strike on building ", b.name)
@@ -409,7 +409,7 @@ func _on_building_destroyed(_points: int) -> void:
 func _alive(team: Array) -> int:
 	var n := 0
 	for unit in team:
-		if is_instance_valid(unit) and not bool(unit.get("is_destroyed")):
+		if is_instance_valid(unit) and not (unit.get("is_destroyed") == true):
 			n += 1
 	return n
 
@@ -418,7 +418,7 @@ func _alive_team(team: int) -> int:
 	var n := _alive(_team_a if team == TEAM_BLUE else _team_b)
 	for v in _vehicles:
 		if is_instance_valid(v) and int(v.get("ai_team")) == team \
-				and not bool(v.get("is_destroyed")):
+				and not (v.get("is_destroyed") == true):
 			n += 1
 	return n
 

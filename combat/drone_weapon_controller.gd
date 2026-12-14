@@ -457,7 +457,10 @@ func _is_target_dead(target: Object) -> bool:
 		return true
 	if target is Node and (target as Node).is_queued_for_deletion():
 		return true
-	if bool(target.get("is_destroyed")):
+	# Godot 4.7 removed the bool() constructor for null Variants; a duck-typed
+	# target without the property returns null, so test for presence first.
+	var destroyed: Variant = target.get("is_destroyed")
+	if destroyed != null and destroyed:
 		return true
 	var ph: Variant = target.get("phase")
 	if ph != null and (int(ph) == 5 or int(ph) == 6):

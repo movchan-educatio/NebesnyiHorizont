@@ -164,7 +164,12 @@ func _steer_towards(drone: Drone, radio: Node, target_pos: Vector3, next_pos: Ve
 	var heading_err := atan2(fwd_xz.x * dir_xz.y - fwd_xz.y * dir_xz.x, fwd_xz.dot(dir_xz))
 	var ang_y := drone.angular_velocity.y
 	# Positive yaw stick turns clockwise (+X right when facing -Z, negative ang_vel.y).
+	# When the heading is badly wrong the autopilot must rotate first instead of
+	# strafing, otherwise the long airport legs end in an unrecoverable orbit.
 	var yaw_cmd := clampf(heading_err * 0.45 + ang_y * 0.12, -0.45, 0.45)
+	var bad_heading := absf(heading_err) > deg_to_rad(60.0)
+	if bad_heading:
+		yaw_cmd = clampf(heading_err * 0.9 + ang_y * 0.2, -0.5, 0.5)
 
 	var vel_xz := Vector2(vel.x, vel.z)
 	var cur_v_fwd := vel_xz.dot(fwd_xz)
@@ -186,8 +191,12 @@ func _steer_towards(drone: Drone, radio: Node, target_pos: Vector3, next_pos: Ve
 	var target_speed := clampf(d_xz * 1.15, 6.5, max_speed) * turn_slow
 	if low_climb:
 		target_speed = minf(target_speed, 7.0)
-	elif dist_to_gate < 9.0:
-		target_speed = minf(target_speed, 16.5)
+	if bad_heading:
+		target_speed = minf(target_speed, 5.0)
+	elif dist_to_gate < 22.0:
+		# Slow down while diving onto a low ring so the descent stays aligned and
+		# the props keep clear of the ground on the final approach.
+		target_speed = minf(target_speed, 9.0)
 
 	var des_v_xz := dir_xz * target_speed
 	var des_v_fwd := des_v_xz.dot(fwd_xz)
@@ -270,8 +279,19 @@ func _fly_gates(level: Node, target_gate_count: int, max_sim_sec: float,
 		var tgt := cur_ring.global_position if cur_ring != null else drone.global_position
 		var nxt_pos := nxt_ring.global_position if nxt_ring != null else tgt
 		var dist := drone.global_position.distance_to(tgt)
+		# Terrain-clearance floor: while the gate is still far away the autopilot
+		# holds at least 6 m above the ground on both ends of the leg, so long
+		# transits over rising terrain (Terminal boxes, apron slabs) do not drag
+		# the props through the surface.  Inside 22 m it dives to the ring
+		# altitude (slowed down first) so the gate pass still registers.
+		var eff_tgt := tgt
+		var leg_xz := Vector2(tgt.x - drone.global_position.x, tgt.z - drone.global_position.z)
+		if leg_xz.length() > 22.0 and level.has_method("_find_ground_y"):
+			var gy_here := float(level.call("_find_ground_y", drone.global_position.x, drone.global_position.z))
+			var gy_tgt := float(level.call("_find_ground_y", tgt.x, tgt.z))
+			eff_tgt = Vector3(tgt.x, maxf(tgt.y, maxf(gy_here, gy_tgt) + 6.0), tgt.z)
 		var cruise_max := 26.0 if level.get("frontline_map") == "airport" else 22.0
-		_steer_towards(drone, radio, tgt, nxt_pos, hover_est, dist, dt, cruise_max)
+		_steer_towards(drone, radio, eff_tgt, nxt_pos, hover_est, dist, dt, cruise_max)
 
 		if not shot_prefix.is_empty() and not mid_shot_taken and passed >= 5 and dist < 24.0:
 			mid_shot_taken = true

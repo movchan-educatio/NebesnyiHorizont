@@ -152,12 +152,12 @@ func _verify_units_and_routes(level: Node, label: String, sim_frames: int = 0) -
 			await tree.physics_frame
 			if f % 10 == 0 or f == sim_frames - 1:
 				for n in tree.get_nodes_in_group("enemy_infantry"):
-					if is_instance_valid(n) and level.is_ancestor_of(n) and not bool(n.get("is_destroyed")):
+					if is_instance_valid(n) and level.is_ancestor_of(n) and not (n.get("is_destroyed") == true):
 						var ip := (n as Node3D).global_position
 						if not _sample_ground_point(level, ip.x, ip.z, false):
 							sim_wet += 1
 				for n in tree.get_nodes_in_group("vehicle"):
-					if is_instance_valid(n) and level.is_ancestor_of(n) and not bool(n.get("is_destroyed")):
+					if is_instance_valid(n) and level.is_ancestor_of(n) and not (n.get("is_destroyed") == true):
 						var k := int(n.get("kind"))
 						if k != Vehicle.Kind.HELI and k != Vehicle.Kind.SHAHED:
 							var vp := (n as Node3D).global_position

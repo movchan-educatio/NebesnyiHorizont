@@ -73,7 +73,7 @@ func _physics_process(delta: float) -> void:
 	if _suppress_timer > 0.0:
 		_suppress_timer = maxf(0.0, _suppress_timer - delta)
 	if target == null or not is_instance_valid(target) \
-			or bool(target.get("is_destroyed")):
+			or target.get("is_destroyed") == true:
 		target = battle.call("assign_target", self)
 		_chaos_burst = 0
 		_chaos_recover = randf_range(0.4, 1.1)

@@ -222,7 +222,7 @@ static func _is_target_dead(obj: Object) -> bool:
 		return true
 	if obj is Node and (obj as Node).is_queued_for_deletion():
 		return true
-	if bool(obj.get("is_destroyed")):
+	if obj.get("is_destroyed") == true:
 		return true
 	var ph: Variant = obj.get("phase")
 	if ph != null and (int(ph) == 5 or int(ph) == 6):

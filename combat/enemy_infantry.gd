@@ -972,7 +972,7 @@ func _apply_squad_separation(delta: float) -> void:
 	var push := Vector3.ZERO
 	for other in _cached_group("enemy_infantry"):
 		if other == self or not is_instance_valid(other) or not (other is Node3D) \
-				or bool(other.get("is_destroyed")):
+				or other.get("is_destroyed") == true:
 			continue
 		var diff := global_position - (other as Node3D).global_position
 		diff.y = 0.0
@@ -1349,7 +1349,7 @@ func _can_engage() -> bool:
 		if not bool(_combat.call("can_take_damage")):
 			return false
 	if _convoy_target != null and is_instance_valid(_convoy_target) \
-			and not bool(_convoy_target.get("is_destroyed")):
+			and not (_convoy_target.get("is_destroyed") == true):
 		return _los_clear and _distance <= detect_range and _distance > 3.5
 	if _drone == null or not is_instance_valid(_drone):
 		return false
@@ -1413,7 +1413,7 @@ func _update_target() -> void:
 		for node in _cached_group("escort_convoy"):
 			var convoy := node as Node3D
 			if convoy == null or not is_instance_valid(convoy) \
-					or bool(convoy.get("is_destroyed")):
+					or convoy.get("is_destroyed") == true:
 				continue
 			var d := global_position.distance_to(convoy.global_position)
 			if d <= detect_range and _has_clear_los(from, convoy.global_position + Vector3.UP * 1.1, convoy):
@@ -1455,8 +1455,8 @@ func _fire() -> void:
 		_anim.play("Fire")
 	var muzzle_pos := _muzzle.global_position
 	var target: Vector3 = muzzle_pos - global_transform.basis.z * 50.0
-	var shooting_convoy := _convoy_target != null and is_instance_valid(_convoy_target) \
-			and not bool(_convoy_target.get("is_destroyed"))
+	var shooting_convoy: bool = _convoy_target != null and is_instance_valid(_convoy_target) \
+			and not (_convoy_target.get("is_destroyed") == true)
 	if shooting_convoy:
 		target = _convoy_target.global_position + Vector3.UP * 1.1
 	elif _drone != null and is_instance_valid(_drone):

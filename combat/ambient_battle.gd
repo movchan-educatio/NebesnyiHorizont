@@ -128,7 +128,7 @@ func _shell_building() -> void:
 	var target: Node3D = null
 	for _i in range(8):
 		var pick := candidates[randi() % candidates.size()] as Node3D
-		if pick != null and is_instance_valid(pick) and not bool(pick.get("is_destroyed")):
+		if pick != null and is_instance_valid(pick) and not (pick.get("is_destroyed") == true):
 			target = pick
 			break
 	if target == null:
