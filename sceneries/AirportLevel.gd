@@ -239,7 +239,7 @@ func _force_touch_mode() -> void:
 	if touch == null or not (touch.get("enabled") == true):
 		return
 	var wifi := get_node_or_null("/root/ElrsWifiInput")
-	var elrs_ok := wifi != null and ((wifi.get("valid") == true)
+	var elrs_ok: bool = wifi != null and ((wifi.get("valid") == true)
 			or bool(wifi.call("was_recently_active", 20000)))
 	if elrs_ok:
 		if (touch.get("touch_mode") == true):

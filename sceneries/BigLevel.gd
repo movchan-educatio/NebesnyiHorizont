@@ -1925,8 +1925,8 @@ func _run_gfx_audit() -> void:
 						pbr_meshes += 1
 						break
 	var fg := get_node_or_null("FollowGrass")
-	var fg_count := (int(fg.get("count")) if fg.get("count") != null else 0) if fg != null else 0
-	var fg_radius := (float(fg.get("radius")) if fg.get("radius") != null else 0.0) if fg != null else 0.0
+	var fg_count: int = (int(fg.get("count")) if fg.get("count") != null else 0) if fg != null else 0
+	var fg_radius: float = (float(fg.get("radius")) if fg.get("radius") != null else 0.0) if fg != null else 0.0
 	var dg_near := get_node_or_null("DenseGrassFoliage") as MultiMeshInstance3D
 	var dg_far := get_node_or_null("DenseGrassFar") as MultiMeshInstance3D
 	var dg_near_n := dg_near.multimesh.instance_count \
@@ -6423,8 +6423,8 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 	if not is_inside_tree():
 		return
 	var valid_unit := unit != null and is_instance_valid(unit)
-	var is_primary := (unit.get("is_primary_target") == true) if valid_unit else false
-	var hit_player := (unit.get("impacted_player") == true) if valid_unit else false
+	var is_primary: bool = (unit.get("is_primary_target") == true) if valid_unit else false
+	var hit_player: bool = (unit.get("impacted_player") == true) if valid_unit else false
 	if hit_player:
 		_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ АТАКУВАВ!", "ENEMY INTERCEPTOR IMPACT!"))
 		if is_primary:
@@ -12244,7 +12244,7 @@ func _diag_text() -> String:
 	var pad := "—"
 	var sign_txt := "—"
 	if radio != null:
-		var dev := (int(radio.get("_device")) if radio.get("_device") != null else 0)
+		var dev: int = (int(radio.get("_device")) if radio.get("_device") != null else 0)
 		if dev >= 0:
 			pad = Input.get_joy_name(dev)
 		sign_txt = "%.2f" % (float(radio.get("_throttle_sign")) if radio.get("_throttle_sign") != null else 0.0)

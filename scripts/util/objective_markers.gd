@@ -179,7 +179,7 @@ func _target_type_name(n3: Node3D, is_en: bool) -> String:
 	if n3 is AAGun:
 		return "AA GUN" if is_en else "ЗЕНІТКА"
 	if n3.get("kind") != null:
-		var k := (int(n3.get("kind")) if n3.get("kind") != null else 0)
+		var k: int = (int(n3.get("kind")) if n3.get("kind") != null else 0)
 		var v := String(n3.get("variant")) if n3.get("variant") != null else ""
 		if v == "oreshnik":
 			return "LAUNCHER" if is_en else "РАКЕТНИЙ КОМПЛЕКС"

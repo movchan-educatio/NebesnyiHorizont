@@ -781,7 +781,7 @@ func _enforce_dry_ground_units() -> void:
 		var v := n as Node3D
 		if v.get("is_destroyed") == true:
 			continue
-		var k := (int(v.get("kind")) if v.get("kind") != null else 0)
+		var k: int = (int(v.get("kind")) if v.get("kind") != null else 0)
 		if k == Vehicle.Kind.HELI or k == Vehicle.Kind.SHAHED:
 			continue
 		_keep_unit_on_dry_bank(v, true)
@@ -828,7 +828,7 @@ func _keep_unit_on_dry_bank(unit: Node3D, is_vehicle: bool) -> void:
 	else:
 		var wps = unit.get("_waypoints")
 		if (wps is Array or wps is PackedVector3Array) and wps.size() > 0:
-			var idx := (int(unit.get("_wp_index")) if unit.get("_wp_index") != null else 0)
+			var idx: int = (int(unit.get("_wp_index")) if unit.get("_wp_index") != null else 0)
 			unit.set("_wp_index", (idx + 1) % wps.size())
 
 

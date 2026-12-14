@@ -232,7 +232,7 @@ func _process(delta: float) -> void:
 func _update_auto_visibility() -> void:
 	var sharpen := _needs_clean_sharpen()
 	if _manual_override:
-		var snapped_force := _reb != null and (_reb.get("fiber_snapped") == true)
+		var snapped_force: bool = _reb != null and (_reb.get("fiber_snapped") == true)
 		visible = _user_visible or sharpen or snapped_force
 		return
 	if _reb == null or not is_instance_valid(_reb):

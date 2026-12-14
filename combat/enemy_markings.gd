@@ -11,7 +11,7 @@ static var _z_tex: ImageTexture = null
 static func is_opfor_vehicle(vehicle: Node) -> bool:
 	if vehicle == null:
 		return false
-	var ai_vs_ai := (vehicle.get("ai_vs_ai") == true)
+	var ai_vs_ai: bool = (vehicle.get("ai_vs_ai") == true)
 	if ai_vs_ai:
 		return (int(vehicle.get("ai_team")) if vehicle.get("ai_team") != null else 0) == 1
 	return (vehicle.get("hostile") == true)

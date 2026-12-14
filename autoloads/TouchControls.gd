@@ -1281,7 +1281,7 @@ func _adjust_camera_tilt(delta_deg: float) -> void:
 		_show_toast(_tx("КАМЕРА: %+d°" % int(roundf(new_pitch)),
 				"CAMERA: %+d°" % int(roundf(new_pitch))))
 	else:
-		var cur_q := (int(qs.get("angle")) if qs.get("angle") != null else 0) if qs != null else 0
+		var cur_q: int = (int(qs.get("angle")) if qs.get("angle") != null else 0) if qs != null else 0
 		var next_q := clampi(cur_q + roundi(delta_deg),
 				int(GameSettings.MIN_CAMERA_TILT), int(GameSettings.MAX_CAMERA_TILT))
 		if qs != null:
@@ -1902,7 +1902,7 @@ func _on_flight_pressed() -> void:
 	var drone := scene.get_node_or_null("Drone") if scene != null else null
 	var fc = drone.get("flight_controller") if drone != null else null
 	if fc != null and fc.has_method("select_flight_mode"):
-		var cur := (int(fc.get("flight_mode")) if fc.get("flight_mode") != null else 0)
+		var cur: int = (int(fc.get("flight_mode")) if fc.get("flight_mode") != null else 0)
 		# 0 = RATE (ACRO), 1 = LEVEL (ANGLE)
 		var want := 0 if cur == 1 else 1
 		if fc.has_method("is_mode_available") and not bool(fc.call("is_mode_available", want)):
@@ -1910,7 +1910,7 @@ func _on_flight_pressed() -> void:
 		else:
 			fc.call("select_flight_mode", want)
 		_sync_flight_mode_label()
-		var after := (int(fc.get("flight_mode")) if fc.get("flight_mode") != null else 0)
+		var after: int = (int(fc.get("flight_mode")) if fc.get("flight_mode") != null else 0)
 		var mode_txt := "ANGLE" if after == 1 else ("ACRO" if after == 0 else "HORIZON")
 		_show_toast(_tx("РЕЖИМ: %s" % mode_txt, "MODE: %s" % mode_txt))
 		return

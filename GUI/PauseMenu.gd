@@ -445,8 +445,8 @@ func _sync_touch_sticks_button() -> void:
 		return
 	var tc := get_node_or_null("/root/TouchControls")
 	var locked := tc != null and tc.has_method("is_controller_locked") and bool(tc.call("is_controller_locked"))
-	var active := tc != null and (tc.get("touch_mode") == true)
-	var sticks_on := active and not locked
+	var active: bool = tc != null and (tc.get("touch_mode") == true)
+	var sticks_on: bool = active and not locked
 	btn_touch_sticks.text = "  СЕНСОРНІ СТІКИ: УВІМК (НАТИСНИ ЩОБ ВИМК.)" if sticks_on \
 			else "  СЕНСОРНІ СТІКИ: ВИМК (РЕЖИМ ПУЛЬТА)"
 	var radio_col := (VoltThemeScript.YELLOW if sticks_on else VoltThemeScript.STONE_DIM) \
@@ -459,7 +459,7 @@ func _on_touch_sticks_toggled() -> void:
 	var tc := get_node_or_null("/root/TouchControls")
 	if tc != null and tc.has_method("set_controller_only"):
 		var locked := tc.has_method("is_controller_locked") and bool(tc.call("is_controller_locked"))
-		var currently_on := (tc.get("touch_mode") == true) and not locked
+		var currently_on: bool = (tc.get("touch_mode") == true) and not locked
 		tc.call("set_controller_only", currently_on)
 	_sync_touch_sticks_button()
 

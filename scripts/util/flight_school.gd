@@ -926,7 +926,7 @@ func setup_hud(hud_root: Node) -> void:
 	_update_progress_dots()
 	_apply_stick_focus()
 	var tc_node := get_node_or_null("/root/TouchControls")
-	var is_mobile_hud := MenuUI.is_mobile_ui() \
+	var is_mobile_hud: bool = MenuUI.is_mobile_ui() \
 			or (tc_node != null and (tc_node.get("touch_mode") == true))
 	if OS.has_environment("DRONE_TUTORIAL_SHOW_HELP"):
 		open_help()
@@ -1006,7 +1006,7 @@ func _build_help_overlay(hud_root: Node) -> void:
 			Color(0.95, 0.72, 0.25)))
 
 	var tc_node := get_node_or_null("/root/TouchControls")
-	var is_mobile := MenuUI.is_mobile_ui() \
+	var is_mobile: bool = MenuUI.is_mobile_ui() \
 			or (tc_node != null and (tc_node.get("touch_mode") == true))
 	var controls := Label.new()
 	if is_mobile:

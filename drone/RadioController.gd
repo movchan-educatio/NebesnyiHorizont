@@ -506,8 +506,8 @@ static func centered_throttle_power(value: float, armed: bool) -> float:
 		return clampf(value, 0.0, 1.0)
 	var deadzone := 0.05
 	var loop := Engine.get_main_loop()
-	if loop is SceneTree and loop.root != null:
-		var ctrl := loop.root.get_node_or_null("Controls")
+	if loop is SceneTree and (loop as SceneTree).root != null:
+		var ctrl: Node = (loop as SceneTree).root.get_node_or_null("Controls")
 		if ctrl != null:
 			deadzone = maxf(0.05, float(ctrl.stick_deadzone))
 	if absf(value) < deadzone:
