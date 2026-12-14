@@ -367,6 +367,13 @@ func _process(delta: float) -> void:
 			_fpv_camera_cached = get_node_or_null("FPVCamera") as Camera3D
 		var is_fpv_view := _fpv_camera_cached != null and _fpv_camera_cached.current and not bool(_fpv_camera_cached.get_meta("bomb_view_active", false))
 		_update_fpv_prop_blur_safe(_drone_model, _rpms, _fpv_camera_cached, is_fpv_view)
+		if is_fpv_view and _fpv_camera_cached != null and is_instance_valid(_fpv_camera_cached):
+			if not _fpv_camera_cached.has_meta("_dyn_base_fov"):
+				_fpv_camera_cached.set_meta("_dyn_base_fov", _fpv_camera_cached.fov)
+			var base_fov := float(_fpv_camera_cached.get_meta("_dyn_base_fov", 110.0))
+			var spd := linear_velocity.length()
+			var boost := clampf((spd - 9.0) / 30.0, 0.0, 1.0) * 12.5
+			_fpv_camera_cached.fov = lerpf(_fpv_camera_cached.fov, clampf(base_fov + boost, 60.0, 134.0), clampf(delta * 5.5, 0.0, 1.0))
 	
 	if b_debug and debug_geom != null and is_instance_valid(debug_geom):
 		for motor in motors:

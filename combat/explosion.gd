@@ -361,6 +361,8 @@ func _exit_tree() -> void:
 
 
 func _build_vfx() -> void:
+	if radius >= 4.0 and not silent and get_parent() != null:
+		vfx_burst(get_parent(), global_position, clampf(radius * 0.14, 0.72, 1.75), global_position.y > 4.5)
 	if not is_inside_tree():
 		return
 	var low_or_eco := _is_low_or_eco()
@@ -640,10 +642,18 @@ func _spawn_crater() -> void:
 
 ## Instantiates the authored "BinbunVFX" explosion at a world position. The scene
 ## autoplays and removes itself.
+static var _active_binbun_vfx: Array = []
+const MAX_ACTIVE_BINBUN_VFX := 5
+
 static func vfx_burst(parent: Node, world_position: Vector3, size: float = 1.0,
 		airborne: bool = false) -> void:
 	if DisplayServer.get_name() == "headless" or parent == null \
 			or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	for i in range(_active_binbun_vfx.size() - 1, -1, -1):
+		if not is_instance_valid(_active_binbun_vfx[i]):
+			_active_binbun_vfx.remove_at(i)
+	if _active_binbun_vfx.size() >= MAX_ACTIVE_BINBUN_VFX:
 		return
 	var path := BINBUN_AIR if airborne else BINBUN_GROUND
 	if not ResourceLoader.exists(path):
@@ -658,6 +668,7 @@ static func vfx_burst(parent: Node, world_position: Vector3, size: float = 1.0,
 	# makes it restart forever. Force a single blast and let it self-clean.
 	fx.set("one_shot", true)
 	parent.add_child(fx)
+	_active_binbun_vfx.append(fx)
 	fx.global_position = world_position
 	fx.scale = Vector3.ONE * clampf(size, 0.5, 2.5)
 	if fx.has_signal("finished"):

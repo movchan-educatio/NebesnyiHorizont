@@ -4760,20 +4760,20 @@ func _build_weapon_row(ctx: String = "flight") -> HBoxContainer:
 	row.add_child(title)
 	var captions := {
 		"none": "NONE" if is_en else "БЕЗ",
-		"shotgun": "SHOTGUN" if is_en else "ДРОБОВИК",
-		"mg": "MG" if is_en else "КУЛЕМЕТ",
-		"launcher": "LAUNCHER" if is_en else "ГРАНАТОМЕТ",
-		"rocket": "ROCKET" if is_en else "РАКЕТА",
+		"shotgun": "12G" if is_en else "ДРОБ.",
+		"mg": "MG" if is_en else "КУЛЕМ.",
+		"launcher": "GL40" if is_en else "40мм",
+		"rocket": "RKT" if is_en else "РАКЕТА",
 	}
 	for weapon_id in DroneWeaponsScript.ids():
-		var btn := _button(str(captions[weapon_id]), 34, false)
+		var btn := _button(str(captions[weapon_id]), 32, false)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, _ui_sz(34))
-		btn.clip_text = true
+		btn.custom_minimum_size = Vector2(_ui_sz(44), _ui_sz(32))
+		btn.clip_text = false
 		btn.add_theme_font_size_override("font_size", _fs_small(11))
 		btn.pressed.connect(_on_weapon_selected.bind(weapon_id, ctx))
 		row.add_child(btn)
-		_weapon_buttons.append({"id": weapon_id, "btn": btn, "ctx": ctx})
+		_weapon_buttons.append({"id": weapon_id, "btn": btn, "ctx": ctx, "row": row})
 	_sync_weapon_selector_ui()
 	return row
 
@@ -4790,6 +4790,9 @@ func _sync_weapon_selector_ui() -> void:
 		var ctx := str(_weapon_buttons[i].get("ctx", "flight"))
 		var craft_idx := hangar_idx if ctx == "hangar" else Global.drone_preset
 		var allowed := DroneCatalog.weapon_allowed(craft_idx)
+		var wrow := _weapon_buttons[i].get("row", null) as Control
+		if wrow != null and is_instance_valid(wrow):
+			wrow.visible = allowed
 		var locked_pod := not allowed and wid != "none"
 		btn.disabled = locked_pod
 		btn.modulate.a = 0.38 if locked_pod else 1.0

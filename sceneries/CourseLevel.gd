@@ -91,6 +91,8 @@ func _batch_city_static() -> void:
 	# The gate course builds from the same spawn_ready signal; give it a beat
 	# to finish creating its torus gates before the static merge walks the tree.
 	await get_tree().create_timer(1.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var gmi := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
 	if gmi != null:
 		gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -160,6 +162,8 @@ func _on_drone_reset() -> void:
 
 func _run_autotest() -> void:
 	await get_tree().create_timer(2.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var d := get_node_or_null("Drone") as Drone
 	var radio := get_node_or_null("RadioController") as RadioController
 	var track := get_node_or_null("Track") as Track
@@ -179,6 +183,8 @@ func _run_autotest() -> void:
 	await get_tree().physics_frame
 	d.flight_controller.request_arm(true)
 	await get_tree().create_timer(0.2).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	d.flight_controller.change_flight_mode(FlightController.FlightMode.LEVEL)
 	print("[AUTOTEST] armed: ", d.flight_controller.state_armed)
 	if track == null or track.checkpoints.is_empty():
@@ -193,6 +199,8 @@ func _run_autotest() -> void:
 	var gate_y: float = (track.checkpoints[0] as Node3D).global_position.y
 	for i in range(80):
 		await get_tree().create_timer(0.1).timeout
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
 		if i < 8:
 			radio.test_throttle = 0.52
 		else:

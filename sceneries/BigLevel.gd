@@ -892,6 +892,8 @@ func _ready() -> void:
 ## taken out and respawned with a fresh payload.
 func _payload_test() -> void:
 	await get_tree().create_timer(2.5).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var d := get_node_or_null("Drone") as Drone
 	var p := DroneCatalog.preset(Global.drone_preset)
 	print("[PAYLOADTEST] preset=", Global.drone_preset, " enabled=", _payload_enabled,
@@ -903,6 +905,8 @@ func _payload_test() -> void:
 			" visible=", d.visible if d != null else "null",
 			" freeze=", d.freeze if d != null else "null")
 	await get_tree().create_timer(3.8).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	print("[PAYLOADTEST] after respawn dropped=", _payload_dropped,
 			" visible=", d.visible if d != null else "null")
 	get_tree().quit()
@@ -912,6 +916,8 @@ func _payload_test() -> void:
 ## RigidBody3D, and consumes one round from the authoritative ammo counter.
 func _payload_drop_qa_test() -> void:
 	await get_tree().create_timer(2.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var d := get_node_or_null("Drone") as Drone
 	if d == null:
 		print("[DROPTEST] FAIL no drone")
@@ -946,6 +952,8 @@ func _payload_drop_qa_test() -> void:
 	await get_tree().physics_frame
 	Input.action_release("deploy_payload")
 	await get_tree().create_timer(0.25).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var payloads := 0
 	for child in get_children():
 		if child is Payload:
@@ -954,6 +962,8 @@ func _payload_drop_qa_test() -> void:
 	# Second release uses a real InputEventAction (key/button path) instead of
 	# the polled edge, proving the two input paths do not double-drop.
 	await get_tree().create_timer(1.1).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var mid := _ammo_count()
 	var press := InputEventAction.new()
 	press.action = "deploy_payload"
@@ -965,6 +975,8 @@ func _payload_drop_qa_test() -> void:
 	release.pressed = false
 	Input.parse_input_event(release)
 	await get_tree().create_timer(0.25).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var after_event := _ammo_count()
 	var ok := payloads > 0 and after == before - 1 \
 			and after_event == mid - 1
@@ -981,6 +993,8 @@ func _payload_drop_qa_test() -> void:
 ##   2. a hard 16 m/s body contact DOES initiate the integrated warhead.
 func _kamikaze_contact_test() -> void:
 	await get_tree().create_timer(2.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var d := get_node_or_null("Drone") as Drone
 	if d == null:
 		print("[KAMTEST] FAIL no drone")
@@ -1010,6 +1024,8 @@ func _kamikaze_contact_test() -> void:
 	d.angular_velocity = Vector3.ZERO
 	d.flight_controller.input = [0.0, 0.0, 0.0, 0.0]
 	await get_tree().create_timer(1.8).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var gentle_ok := not _payload_dropped
 	print("[KAMTEST] gentle_touchdown_detonated=", _payload_dropped,
 			" result=", "PASS" if gentle_ok else "FAIL")
@@ -1049,6 +1065,8 @@ func _kamikaze_contact_test() -> void:
 	d.linear_velocity = Vector3(0.0, 0.0, -22.0)
 	for _i in range(5):
 		await get_tree().create_timer(0.1).timeout
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
 		print("[KAMTEST] strike_sample y=",
 				roundf(d.global_position.y * 10.0) / 10.0,
 				" z=", roundf(d.global_position.z * 10.0) / 10.0,
@@ -1057,6 +1075,8 @@ func _kamikaze_contact_test() -> void:
 				" armed=", d.flight_controller.state_armed,
 				" airborne=", (d.get("_was_airborne") == true))
 	await get_tree().create_timer(2.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	if is_instance_valid(wall):
 		wall.queue_free()
 	var hard_ok := _payload_dropped and not d.visible
@@ -1142,6 +1162,8 @@ func _stability_test() -> void:
 	d.flight_controller.request_arm(true)
 	radio.test_throttle = 0.55
 	await get_tree().create_timer(1.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var stick := 0.6
 	if OS.has_environment("DRONE_STAB_STICK"):
 		stick = clampf(float(OS.get_environment("DRONE_STAB_STICK")), 0.05, 1.0)
@@ -1150,6 +1172,8 @@ func _stability_test() -> void:
 		hold = clampf(float(OS.get_environment("DRONE_STAB_HOLD")), 0.2, 4.0)
 	radio.test_roll = stick
 	await get_tree().create_timer(hold).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	radio.test_roll = 0.0
 	var release_roll := rad_to_deg(d.flight_controller.angles.z)
 	print("[STABILITY] released at roll=", roundf(release_roll * 10.0) / 10.0)
@@ -1158,6 +1182,8 @@ func _stability_test() -> void:
 	var samples: Array[float] = []
 	for i in range(40):
 		await get_tree().create_timer(0.1).timeout
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
 		var roll := rad_to_deg(d.flight_controller.angles.z)
 		var rate := rad_to_deg(d.flight_controller.ang_vel.z)
 		samples.append(absf(roll))
@@ -1183,15 +1209,21 @@ func _retry_test() -> void:
 	if _retry_test_round == 0:
 		_retry_test_round = 1
 		await get_tree().create_timer(1.0).timeout
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
 		_mission_started = true
 		_finish_mission("RETRY TEST")
 		await get_tree().create_timer(0.8).timeout
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
 		print("[RETRYTEST] first run paused=", get_tree().paused,
 				" results_visible=", _results != null and _results.visible)
 		_on_retry_pressed()
 		return
 	# Second run after reload.
 	await get_tree().create_timer(1.2).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var d := get_node_or_null("Drone") as Drone
 	var radio := get_node_or_null("RadioController")
 	var paused_now := get_tree().paused
@@ -1201,6 +1233,8 @@ func _retry_test() -> void:
 	if radio != null:
 		radio.set("test_throttle", 0.65)
 	await get_tree().create_timer(0.8).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var armed: bool = d0 != null and d0.flight_controller.state_armed
 	if radio != null:
 		radio.set("test_throttle", -1.0)
@@ -1241,6 +1275,8 @@ func _pause_test() -> void:
 
 func _pause_demo() -> void:
 	await get_tree().create_timer(1.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	if pause_menu != null:
 		if OS.has_environment("DRONE_QUAD_DEMO"):
 			pause_menu.call("_on_quad_pressed")
@@ -1252,6 +1288,8 @@ func _pause_demo() -> void:
 ## clutter immediately. Hide it after a few seconds; arming hides it too.
 func _auto_hide_help() -> void:
 	await get_tree().create_timer(9.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var help := get_node_or_null("Help")
 	if help is CanvasLayer:
 		(help as CanvasLayer).visible = false
@@ -1280,11 +1318,15 @@ func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
 
 func _drop_demo() -> void:
 	await get_tree().create_timer(3.4).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	_drop_fpv_payload()
 
 
 func _mission_demo() -> void:
 	await get_tree().create_timer(2.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	_mission_started = true
 	_mission_time = 83.42
 	_score = 1850
@@ -1313,6 +1355,8 @@ func _explosion_demo() -> void:
 		v_node.global_position = Vector3(0.0, _ground_y, 0.0)
 
 	await get_tree().create_timer(0.4).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var payload: Payload = PayloadScript.acquire(self, Vector3(0.0, _ground_y + 5.5, 1.2),
 			Vector3(0.0, -11.0, -2.0), {"damage": 500.0, "blast_radius": 10.0})
 	if payload == null:
@@ -1820,6 +1864,8 @@ func _build_frontline_props() -> void:
 ## design and are excluded.
 func _run_float_audit() -> void:
 	await get_tree().create_timer(3.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	if frontline_map.is_empty():
 		print("[FLOAT] skipped: not a frontline map")
 		return
@@ -1870,6 +1916,8 @@ func _run_float_audit() -> void:
 ## the unit is standing on a roof or another prop.
 func _run_ground_audit() -> void:
 	await get_tree().create_timer(3.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	if frontline_map.is_empty():
 		print("[GROUND-AUDIT] skipped: not a frontline map")
 		return
@@ -1904,6 +1952,8 @@ func _run_ground_audit() -> void:
 ## upgrade) really exists on the loaded combat map, rather than only in code.
 func _run_gfx_audit() -> void:
 	await get_tree().create_timer(2.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var ft := get_node_or_null("FrontlineTerrain")
 	var mm_count := 0
 	var mm_instances := 0
@@ -2010,7 +2060,7 @@ func _update_load_progress(pct: float, stage: String = "") -> void:
 	_set_load_progress(pct, stage)
 
 
-func _maybe_yield_load(pct: float = -1.0, stage: String = "", budget_ms: float = 12.0) -> void:
+func _maybe_yield_load(pct: float = -1.0, stage: String = "", budget_ms: float = 28.0) -> void:
 	if pct >= 0.0:
 		_update_load_progress(pct, stage)
 	if not _should_yield_loading():
@@ -2100,7 +2150,7 @@ func _load_map_async() -> void:
 	await _yield_load_frame(62.0)
 	_apply_map_materials(instance)
 	await _yield_load_frame(66.0)
-	if not skip_material_upgrade and not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
+	if not skip_material_upgrade and not (OS.get_name() in ["iOS", "Android"]) and not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
 		var upgrader = load("res://scripts/util/material_upgrader.gd")
 		if upgrader != null:
 			await _yield_load_frame(69.0,
@@ -2974,6 +3024,8 @@ func _capture_player_screenshot() -> void:
 ## airframe is frozen for the capture and restored afterwards.
 func _shot_test() -> void:
 	await get_tree().create_timer(2.0).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	var d := get_node_or_null("Drone") as Drone
 	var before := d.global_position if d != null else Vector3.ZERO
 	var was_frozen := d.freeze if d != null else true
@@ -10228,6 +10280,8 @@ func _setup_recon_view() -> void:
 		return
 	for _step in range(18):
 		await get_tree().create_timer(0.12).timeout
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
 		if not is_instance_valid(d):
 			return
 		d.freeze = true
@@ -10422,7 +10476,7 @@ func _prewarm_scene_rendering() -> void:
 			prewarm_rig = prewarmer_script.prewarm_all(self, cam)
 		ReconKillCamScript.prewarm()
 		KamikazeDroneScript.prewarm()
-	var sweep_steps := 2
+	var sweep_steps := 1 if (OS.get_name() in ["iOS", "Android"]) else 2
 	for i in range(sweep_steps):
 		var yaw := TAU * float(i) / float(sweep_steps)
 		cam.global_position = eye

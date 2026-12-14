@@ -1620,7 +1620,7 @@ func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 				CombatSfxScript.play_hitmarker(parent, false, -2.5)
 	_suppress_timer = 2.6
 	if _detailed_rig != null and is_instance_valid(_detailed_rig):
-		_detailed_rig.hit_react(amount >= 20.0)
+		_detailed_rig.hit_react(amount >= 10.0)
 	_flash()
 	_alert_group(global_position)
 	if health <= 0.0:
