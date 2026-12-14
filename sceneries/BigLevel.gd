@@ -11012,11 +11012,7 @@ func _set_warhead_meshes_visible(show: bool) -> void:
 	if _heavy_bomber or _model_root == null or not is_instance_valid(_model_root):
 		return
 	var vis := show and not _has_mounted_weapon()
-	for mi_node in _model_root.find_children("*", "MeshInstance3D", true, false):
-		var mi := mi_node as MeshInstance3D
-		if mi != null and not _is_mounted_weapon_node(mi) \
-				and _is_warhead_mesh_name(String(mi.name).to_lower()):
-			mi.visible = vis
+	DroneCatalog.set_warhead_meshes_visible(_model_root, vis)
 
 
 func _hide_fpv_payload() -> void:

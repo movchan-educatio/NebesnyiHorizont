@@ -1256,9 +1256,193 @@ static func _is_under_mounted_weapon(n: Node, root: Node) -> bool:
 	return false
 
 
+static func _build_filtered_mesh(arrays: Array, indices: PackedInt32Array,
+		is_wh_tri: PackedByteArray, target_flag: int, mat: Material) -> ArrayMesh:
+	var tri_count := is_wh_tri.size()
+	var old_to_new: Dictionary = {}
+	var used_old: Array[int] = []
+	var new_indices := PackedInt32Array()
+	for t in range(tri_count):
+		if is_wh_tri[t] != target_flag:
+			continue
+		var base := t * 3
+		for k in range(3):
+			var old_vi := indices[base + k] if not indices.is_empty() else (base + k)
+			var new_vi: int
+			if old_to_new.has(old_vi):
+				new_vi = int(old_to_new[old_vi])
+			else:
+				new_vi = used_old.size()
+				old_to_new[old_vi] = new_vi
+				used_old.append(old_vi)
+			new_indices.append(new_vi)
+	if new_indices.is_empty():
+		return null
+	var new_arrays: Array = []
+	new_arrays.resize(Mesh.ARRAY_MAX)
+	var src_verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var new_verts := PackedVector3Array()
+	new_verts.resize(used_old.size())
+	for i in range(used_old.size()):
+		new_verts[i] = src_verts[used_old[i]]
+	new_arrays[Mesh.ARRAY_VERTEX] = new_verts
+	if arrays.size() > Mesh.ARRAY_NORMAL and arrays[Mesh.ARRAY_NORMAL] is PackedVector3Array:
+		var src_n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		if src_n.size() == src_verts.size():
+			var dst_n := PackedVector3Array()
+			dst_n.resize(used_old.size())
+			for i in range(used_old.size()):
+				dst_n[i] = src_n[used_old[i]]
+			new_arrays[Mesh.ARRAY_NORMAL] = dst_n
+	if arrays.size() > Mesh.ARRAY_TANGENT and arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array:
+		var src_t: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
+		if src_t.size() == src_verts.size() * 4:
+			var dst_t := PackedFloat32Array()
+			dst_t.resize(used_old.size() * 4)
+			for i in range(used_old.size()):
+				var o := used_old[i] * 4
+				var d := i * 4
+				dst_t[d] = src_t[o]
+				dst_t[d + 1] = src_t[o + 1]
+				dst_t[d + 2] = src_t[o + 2]
+				dst_t[d + 3] = src_t[o + 3]
+			new_arrays[Mesh.ARRAY_TANGENT] = dst_t
+	if arrays.size() > Mesh.ARRAY_COLOR and arrays[Mesh.ARRAY_COLOR] is PackedColorArray:
+		var src_c: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		if src_c.size() == src_verts.size():
+			var dst_c := PackedColorArray()
+			dst_c.resize(used_old.size())
+			for i in range(used_old.size()):
+				dst_c[i] = src_c[used_old[i]]
+			new_arrays[Mesh.ARRAY_COLOR] = dst_c
+	if arrays.size() > Mesh.ARRAY_TEX_UV and arrays[Mesh.ARRAY_TEX_UV] is PackedVector2Array:
+		var src_uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		if src_uv.size() == src_verts.size():
+			var dst_uv := PackedVector2Array()
+			dst_uv.resize(used_old.size())
+			for i in range(used_old.size()):
+				dst_uv[i] = src_uv[used_old[i]]
+			new_arrays[Mesh.ARRAY_TEX_UV] = dst_uv
+	if arrays.size() > Mesh.ARRAY_TEX_UV2 and arrays[Mesh.ARRAY_TEX_UV2] is PackedVector2Array:
+		var src_uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+		if src_uv2.size() == src_verts.size():
+			var dst_uv2 := PackedVector2Array()
+			dst_uv2.resize(used_old.size())
+			for i in range(used_old.size()):
+				dst_uv2[i] = src_uv2[used_old[i]]
+			new_arrays[Mesh.ARRAY_TEX_UV2] = dst_uv2
+	new_arrays[Mesh.ARRAY_INDEX] = new_indices
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, new_arrays)
+	if mat != null:
+		out.surface_set_material(0, mat)
+	return out
+
+
+## grim7m.glb bakes its underbelly warhead into Object_4 alongside the frame/battery.
+## Split those underbelly connected components into a toggleable Grim7M_Warhead mesh once.
+static func _ensure_grim7m_warhead_split(model: Node3D) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	if model.has_meta("grim7m_wh_split"):
+		return
+	var src_glb := str(model.get_meta("source_glb")) if model.has_meta("source_glb") else ""
+	if not src_glb.ends_with("grim7m.glb"):
+		return
+	model.set_meta("grim7m_wh_split", true)
+	var obj4: MeshInstance3D = null
+	for child in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi != null and not _is_under_mounted_weapon(mi, model) and mi.name == "Object_4":
+			obj4 = mi
+			break
+	if obj4 == null or obj4.mesh == null or obj4.mesh.get_surface_count() == 0:
+		return
+	var src_mesh := obj4.mesh
+	var arrays := src_mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_VERTEX or not (arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+		return
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	if verts.is_empty():
+		return
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if (arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] is PackedInt32Array) else PackedInt32Array()
+	var tri_count := indices.size() / 3 if not indices.is_empty() else verts.size() / 3
+	if tri_count <= 0:
+		return
+	var pos_to_tris: Dictionary = {}
+	for t in range(tri_count):
+		var base := t * 3
+		for k in range(3):
+			var vi := indices[base + k] if not indices.is_empty() else (base + k)
+			var p := verts[vi]
+			var key := Vector3i(roundi(p.x * 10000.0), roundi(p.y * 10000.0), roundi(p.z * 10000.0))
+			if pos_to_tris.has(key):
+				(pos_to_tris[key] as Array).append(t)
+			else:
+				pos_to_tris[key] = [t]
+	var visited := PackedByteArray()
+	visited.resize(tri_count)
+	visited.fill(0)
+	var is_wh_tri := PackedByteArray()
+	is_wh_tri.resize(tri_count)
+	is_wh_tri.fill(0)
+	var wh_tri_count := 0
+	var queue: Array[int] = []
+	for start_t in range(tri_count):
+		if visited[start_t] != 0:
+			continue
+		visited[start_t] = 1
+		queue.clear()
+		queue.append(start_t)
+		var comp: Array[int] = []
+		var min_y := 1e9
+		var max_y := -1e9
+		var head := 0
+		while head < queue.size():
+			var cur := queue[head]
+			head += 1
+			comp.append(cur)
+			var base := cur * 3
+			for k in range(3):
+				var vi := indices[base + k] if not indices.is_empty() else (base + k)
+				var p := verts[vi]
+				if p.y < min_y:
+					min_y = p.y
+				if p.y > max_y:
+					max_y = p.y
+				var key := Vector3i(roundi(p.x * 10000.0), roundi(p.y * 10000.0), roundi(p.z * 10000.0))
+				var nbs: Array = pos_to_tris.get(key, [])
+				for nb_v in nbs:
+					var nb := int(nb_v)
+					if visited[nb] == 0:
+						visited[nb] = 1
+						queue.append(nb)
+		if max_y < -0.013 and min_y < -0.025:
+			for t in comp:
+				is_wh_tri[t] = 1
+				wh_tri_count += 1
+	if wh_tri_count == 0 or wh_tri_count >= tri_count:
+		return
+	var mat := src_mesh.surface_get_material(0)
+	var keep_mesh := _build_filtered_mesh(arrays, indices, is_wh_tri, 0, mat)
+	var wh_mesh := _build_filtered_mesh(arrays, indices, is_wh_tri, 1, mat)
+	if keep_mesh == null or wh_mesh == null:
+		return
+	obj4.mesh = keep_mesh
+	var wh_mi := MeshInstance3D.new()
+	wh_mi.name = "Grim7M_Warhead"
+	wh_mi.mesh = wh_mesh
+	wh_mi.transform = obj4.transform
+	wh_mi.material_override = obj4.material_override
+	wh_mi.cast_shadow = obj4.cast_shadow
+	wh_mi.visible = obj4.visible
+	obj4.get_parent().add_child(wh_mi)
+
+
 static func set_warhead_meshes_visible(model: Node3D, show_wh: bool) -> void:
 	if model == null or not is_instance_valid(model):
 		return
+	_ensure_grim7m_warhead_split(model)
 	var src_glb := str(model.get_meta("source_glb")) if model.has_meta("source_glb") else ""
 	for child in model.find_children("*", "Node3D", true, false):
 		var n := child as Node3D
@@ -1275,6 +1459,7 @@ static func set_warhead_meshes_visible(model: Node3D, show_wh: bool) -> void:
 ## the parent (airframe) space by walking local transforms, so it works the same
 ## inside or outside the SceneTree and cancels the model's own yaw/fit scale.
 static func _compute_weapon_mount(target_node: Node3D, scale_mult: float) -> Transform3D:
+	_ensure_grim7m_warhead_split(target_node)
 	var src_glb := str(target_node.get_meta("source_glb")) if target_node.has_meta("source_glb") else ""
 	var wh_box := AABB()
 	var frame_box := AABB()
