@@ -6,11 +6,9 @@ const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const GlbMaterialUtilsScript = preload("res://scripts/util/glb_material_utils.gd")
 const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
-const FpvTiltPreviewScript = preload("res://scripts/util/fpv_tilt_preview.gd")
 
 var _tilt_slider: HSlider = null
 var _tilt_value_lbl: Label = null
-var _fpv_eye_active := false
 
 var _pending := 0
 var _rows: Array[Dictionary] = []
@@ -603,7 +601,7 @@ func _show_model(index: int) -> void:
 	MenuUI.fit_preview_model(model, 1.25, -0.18)
 	_fit_preview_camera()
 	_refresh_tilt_ui()
-	_apply_tilt_preview(_fpv_eye_active)
+	pass
 	if MenuUI.is_mobile_ui():
 		_on_preview_resized.call_deferred()
 
@@ -653,7 +651,7 @@ func _refresh_tilt_ui() -> void:
 
 
 func _apply_tilt_preview(_visibility_changed: bool) -> void:
-	_fpv_eye_active = false
+	pass
 
 
 func _on_preview_resized() -> void:
@@ -710,7 +708,7 @@ func _fit_preview_camera() -> void:
 	_preview_camera.near = 0.05
 	_preview_camera.position = focus + dir * dist
 	_preview_camera.look_at(focus, Vector3.UP)
-	if _fpv_eye_active:
+	if false:
 		_apply_tilt_preview(false)
 
 
@@ -748,7 +746,7 @@ func _refresh() -> void:
 
 func _process(delta: float) -> void:
 	if _holder != null:
-		if not _is_dragging_preview and not _fpv_eye_active:
+		if not _is_dragging_preview:
 			var dyaw := delta * 0.5
 			_holder.rotate_y(dyaw)
 			if _pad_rotator != null:

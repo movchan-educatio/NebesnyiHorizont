@@ -201,10 +201,8 @@ var _is_dragging_hangar: bool = false
 # origin-space AABB and shrink the whole drone to a speck.
 var _hero_load_token := 0
 var _hangar_load_token := 0
-const FpvTiltPreviewScript = preload("res://scripts/util/fpv_tilt_preview.gd")
 ## target ("hero"/"hangar") -> {"slider": HSlider, "lbl": Label, "eye": Button}
 var _tilt_rows: Dictionary = {}
-var _fpv_eye_target := ""
 var _rebuilding_screens := false
 var _rebuild_generation := 0
 var _lang_toggle_busy := false
@@ -581,7 +579,7 @@ func _process(delta: float) -> void:
 	# 3D Drone Hero Turntable: continuous idle rotation and propeller animation.
 	# Skip it while another screen is open; the hero viewport is hidden then.
 	if _hero_holder != null and is_instance_valid(_hero_holder) and _current == "main":
-		if not _is_dragging_hero and _fpv_eye_target != "hero":
+		if not _is_dragging_hero:
 			var hero_idle := delta * 0.45
 			_hero_holder.rotation.y += hero_idle
 			if _hero_pad_rotator != null and is_instance_valid(_hero_pad_rotator):
@@ -598,7 +596,7 @@ func _process(delta: float) -> void:
 
 	# 3D Drone Hangar Turntable: rotation and propeller animation when viewing Hangar
 	if _hangar_holder != null and is_instance_valid(_hangar_holder) and _current == "drone":
-		if not _is_dragging_hangar and _fpv_eye_target != "hangar":
+		if not _is_dragging_hangar:
 			var hangar_idle := delta * 0.45
 			_hangar_holder.rotation.y += hangar_idle
 			if _hangar_pad_rotator != null and is_instance_valid(_hangar_pad_rotator):
@@ -2271,36 +2269,7 @@ func _refresh_settings_tilt_row() -> void:
 
 
 func _apply_tilt_preview(_target: String, _visibility_changed: bool) -> void:
-	_fpv_eye_target = ""
-
-
-func _set_fpv_eye(target: String, on: bool) -> void:
-	var prev := _fpv_eye_target
-	if on:
-		_fpv_eye_target = target
-	elif _fpv_eye_target == target:
-		_fpv_eye_target = ""
-	if prev != "" and prev != _fpv_eye_target:
-		var prev_rec: Dictionary = _tilt_rows.get(prev, {})
-		var prev_eye := prev_rec.get("eye") as Button
-		if prev_eye != null and is_instance_valid(prev_eye):
-			prev_eye.set_pressed_no_signal(false)
-		_apply_tilt_preview(prev, true)
-		_restore_tilt_camera(prev)
-	_apply_tilt_preview(target, true)
-	if not on:
-		_restore_tilt_camera(target)
-
-
-func _restore_tilt_camera(target: String) -> void:
-	var cam := _tilt_camera(target)
-	if cam != null and is_instance_valid(cam):
-		cam.near = 0.05
-		cam.far = 100.0
-	if target == "hangar":
-		_fit_hangar_camera()
-	else:
-		_fit_hero_camera()
+	pass
 
 
 func _select_next_drone() -> void:
@@ -4466,30 +4435,7 @@ func _build_drone() -> void:
 
 	info_top.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
-	var hangar_orbit_pill := PanelContainer.new()
-	hangar_orbit_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hangar_orbit_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hangar_orbit_pill.add_theme_stylebox_override("panel", VoltThemeScript.pill_box(
-			Color(0.055, 0.055, 0.062, 0.85), VoltThemeScript.BORDER, _gap(8), _gap(4)))
-	info_top.add_child(hangar_orbit_pill)
-
-	var hangar_orbit_row := HBoxContainer.new()
-	hangar_orbit_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hangar_orbit_row.add_theme_constant_override("separation", _gap(4))
-	hangar_orbit_pill.add_child(hangar_orbit_row)
-
-	var hangar_orbit_ico := TextureRect.new()
-	hangar_orbit_ico.texture = MenuIcons.icon_rotate(VoltThemeScript.STONE_DIM, 14)
-	hangar_orbit_ico.custom_minimum_size = Vector2(_fs_small(12), _fs_small(12))
-	hangar_orbit_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	hangar_orbit_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	hangar_orbit_ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hangar_orbit_row.add_child(hangar_orbit_ico)
-
-	var hangar_orbit_lbl := _label("360°", 10, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
-	hangar_orbit_lbl.add_theme_font_size_override("font_size", _fs_small(10))
-	hangar_orbit_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hangar_orbit_row.add_child(hangar_orbit_lbl)
+	# Decorative 360° pill removed from Hangar (swipe orbit works directly).
 
 	_hangar_drone_tag = _label("ТАКТИЧНИЙ 8–10\" • FPV", 12, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
 	info_v.add_child(_hangar_drone_tag)
@@ -5310,14 +5256,7 @@ func _build_settings_tab_sim() -> void:
 	ctrl_row.add_child(ctrl_sw)
 	sv.add_child(ctrl_row)
 
-	var touch_layout_label := ("TOUCH LAYOUT" if is_en else "НАЛАШТУВАТИ HUD") \
-			if compact else ("CUSTOMIZE TOUCH LAYOUT" if is_en \
-			else "НАЛАШТУВАТИ РОЗТАШУВАННЯ HUD")
-	var touch_layout_button := _button(touch_layout_label, 48, true)
-	touch_layout_button.icon = MenuIcons.icon_sliders(VoltThemeScript.TEXT_DARK, 18)
-	touch_layout_button.add_theme_constant_override("h_separation", _gap(8))
-	touch_layout_button.pressed.connect(_open_touch_layout_settings)
-	sv.add_child(touch_layout_button)
+	# Duplicate HUD layout button removed from Controls tab (already in HUD tab).
 
 	var sens_row := HBoxContainer.new()
 	sens_row.add_theme_constant_override("separation", _gap(12))

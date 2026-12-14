@@ -47,13 +47,10 @@ const OPTIONS_SCREEN := "res://GUI/OptionsMenu.tscn"
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const LocScript = preload("res://scripts/util/localization_manager.gd")
 const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
-const FpvTiltPreviewScript = preload("res://scripts/util/fpv_tilt_preview.gd")
 
 # Live FPV camera-tilt preview state (3D drone card)
 var _tilt_slider: HSlider = null
 var _tilt_value_lbl: Label = null
-var _fpv_eye_btn: Button = null
-var _fpv_eye_active := false
 
 # Selection state
 var _selected_mode: int = Global.PlayMode.TUTORIAL
@@ -2588,7 +2585,7 @@ func _load_drone_model() -> void:
 		_preview_focus_y = lerpf(-0.08, box.get_center().y, tall)
 	_update_cam_transform()
 	_refresh_tilt_ui()
-	_apply_tilt_preview(_fpv_eye_active)
+	pass
 
 
 func _refresh_tilt_ui() -> void:
@@ -2600,7 +2597,7 @@ func _refresh_tilt_ui() -> void:
 
 
 func _apply_tilt_preview(_visibility_changed: bool) -> void:
-	_fpv_eye_active = false
+	pass
 
 
 func _on_tilt_slider_changed(value: float) -> void:
@@ -2609,14 +2606,7 @@ func _on_tilt_slider_changed(value: float) -> void:
 	_apply_tilt_preview(false)
 
 
-func _on_fpv_eye_toggled(on: bool) -> void:
-	_fpv_eye_active = on
-	_apply_tilt_preview(true)
-	if not on and _camera != null:
-		_camera.fov = 38.0
-		_camera.near = 0.05
-		_camera.far = 100.0
-		_update_cam_transform()
+
 
 
 func _preview_world_aabb(model: Node3D) -> AABB:
@@ -2671,7 +2661,7 @@ func _on_3d_gui_input(event: InputEvent) -> void:
 func _update_cam_transform() -> void:
 	if _camera == null:
 		return
-	if _fpv_eye_active:
+	if false:
 		_apply_tilt_preview(false)
 		return
 	var cos_p := cos(_cam_pitch)

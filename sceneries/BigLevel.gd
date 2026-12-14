@@ -10626,6 +10626,10 @@ func _deactivate_bomb_drop_camera() -> void:
 
 
 func toggle_bomb_drop_camera() -> void:
+	if _has_mounted_weapon():
+		_set_flash(_txt("КАМЕРА СКИДУ ВИМКНЕНА З ПІДВІСНОЮ ЗБРОЄЮ",
+				"DROP CAMERA DISABLED WITH MOUNTED WEAPON"))
+		return
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
 	if not has_drop:
 		_set_flash(_txt("КАМЕРА СКИДУ ДОСТУПНА ЛИШЕ ДЛЯ ДРОНІВ З БОМБАМИ",
@@ -13245,57 +13249,6 @@ func _local_pos_in(node: Node3D, ancestor: Node3D) -> Vector3:
 			pos = (cur as Node3D).transform * pos
 		cur = cur.get_parent()
 	return pos
-
-
-func _configure_quad_ufds_fpv(model: Node3D, _p: Dictionary) -> void:
-	if model == null or not is_instance_valid(model):
-		return
-	var drone_node := get_node_or_null("Drone") as Node3D
-	var ref_space := drone_node if drone_node != null else model
-	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
-			and not Global.combat_training
-	var show_warhead := (not is_freestyle) and (not _has_mounted_weapon()) and _has_hanging_warhead()
-
-	var front_pivots: Array[Node3D] = []
-	var pivots = model.get_meta("prop_pivots", null)
-	if pivots is Array:
-		for raw_pv in pivots:
-			var pv := raw_pv as Node3D
-			if pv == null or not is_instance_valid(pv):
-				continue
-			var lpos := _local_pos_in(pv, ref_space)
-			var is_front := lpos.z < -0.005
-			pv.visible = is_front
-			if is_front:
-				front_pivots.append(pv)
-
-	for mi in _uman_all_meshes(model):
-		var m := mi as MeshInstance3D
-		if m == null:
-			continue
-		if m.name == "FpvPropBlurDisk" or m.name == "VolumetricMuzzleFlash":
-			continue
-		if _is_mounted_weapon_node(m):
-			m.visible = true
-			continue
-		var under_front := false
-		for fpv_p in front_pivots:
-			if fpv_p == m or fpv_p.is_ancestor_of(m):
-				under_front = true
-				break
-		if under_front:
-			m.visible = true
-			continue
-		var lname := String(m.name).to_lower()
-		var is_wh := _is_warhead_mesh_name(lname) \
-				or (_fpv_payload != null and _is_under(m, _fpv_payload))
-		if is_wh:
-			m.visible = show_warhead
-			continue
-		if lname.contains("duct"):
-			m.visible = false
-			continue
-		m.visible = false
 
 
 func _apply_quad_ufds_weapon_framing(p: Dictionary, is_fpv: bool) -> void:

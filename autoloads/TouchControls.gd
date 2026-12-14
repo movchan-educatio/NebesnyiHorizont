@@ -2038,8 +2038,11 @@ func _sync_payload_buttons() -> void:
 		return
 	var base_show := enabled and touch_mode and not _preview
 	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
+	var is_peaceful_freestyle := Global != null \
+			and Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training
 	var bomb_show := enabled and touch_mode and has_drop \
-			and not _preview and not _has_mounted_weapon()
+			and not _preview and not _weapon_equipped() and not _has_mounted_weapon() \
+			and not is_peaceful_freestyle and Global != null and Global.play_mode != Global.PlayMode.TUTORIAL
 	if _drop_cam_button != null:
 		_drop_cam_button.visible = bomb_show
 	if _drop_zoom_button != null:
