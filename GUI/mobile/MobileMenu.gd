@@ -4766,9 +4766,11 @@ func _build_weapon_row(ctx: String = "flight") -> HBoxContainer:
 		"rocket": "ROCKET" if is_en else "РАКЕТА",
 	}
 	for weapon_id in DroneWeaponsScript.ids():
-		var btn := _button(str(captions[weapon_id]), 36, false)
+		var btn := _button(str(captions[weapon_id]), 34, false)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.add_theme_font_size_override("font_size", _fs(12))
+		btn.custom_minimum_size = Vector2(0, _ui_sz(34))
+		btn.clip_text = true
+		btn.add_theme_font_size_override("font_size", _fs_small(11))
 		btn.pressed.connect(_on_weapon_selected.bind(weapon_id, ctx))
 		row.add_child(btn)
 		_weapon_buttons.append({"id": weapon_id, "btn": btn, "ctx": ctx})

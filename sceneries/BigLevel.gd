@@ -13215,12 +13215,13 @@ func _refresh_model_visibility() -> void:
 		_apply_combat_fpv_camera(false, p)
 		DronePropellerSystemScript.update_fpv_prop_blur(_model_root, [], false)
 	elif not third_person:
-		_model_root.visible = _rig_visible
+		var props_on := GameSettings == null or GameSettings.is_fpv_props_visible()
+		_model_root.visible = _rig_visible or props_on or _has_mounted_weapon()
 		_apply_combat_fpv_camera(false, p)
 		var cam_pos: Vector3 = fpv_cam.get_meta("base_pos", p.get("fpv_cam_pos", Vector3.ZERO)) \
 				if fpv_cam != null else p.get("fpv_cam_pos", Vector3.ZERO)
 		DroneCatalog.apply_ufds_fpv_visibility(_model_root, Global.drone_preset, cam_pos,
-				false, show_wh, _has_mounted_weapon())
+				false, _rig_visible and show_wh, _has_mounted_weapon())
 		_apply_quad_ufds_weapon_framing(p, true)
 		_update_fpv_prop_blur()
 	else:

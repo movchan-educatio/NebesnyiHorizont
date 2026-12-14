@@ -753,14 +753,14 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> vo
 		var rpm := float(rpms[slot_idx % rpms.size()]) if not rpms.is_empty() else 0.0
 		var abs_rpm := absf(rpm)
 		var spinning := abs_rpm > 1200.0
-		# Never hide 3D blades when no blur disk exists, and keep blades visible
-		# during spin-up so props never vanish in FPV view.
-		var show_blades := (disk == null) or (abs_rpm < 4800.0) or (dmg_state == PROP_CHIPPED)
-		_set_pivot_blades_visible(pv, show_blades)
+		# Always keep 3D spinning blades visible in FPV at all RPMs (a flat blur
+		# PlaneMesh viewed nearly edge-on at 0-15 deg camera tilt becomes invisible);
+		# the blur disk acts as a subtle motion-blur halo around the spinning blades.
+		_set_pivot_blades_visible(pv, true)
 		if disk == null:
 			continue
 		var rpm_t := clampf((abs_rpm - 1200.0) / 12000.0, 0.0, 1.0)
-		var blur_a := (0.32 + rpm_t * 0.46) if spinning else 0.0
+		var blur_a := (0.24 + rpm_t * 0.34) if spinning else 0.0
 		if dmg_state == PROP_CHIPPED:
 			blur_a *= 0.55
 		disk.visible = spinning and blur_a > 0.02

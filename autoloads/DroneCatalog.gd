@@ -1672,6 +1672,21 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 	var front_pivots: Array[Node3D] = []
 	var pivots = model.get_meta("prop_pivots", null)
 	if pivots is Array:
+		var pv_positions: Dictionary = {}
+		var min_z := 1e9
+		var max_z := -1e9
+		for raw_pv in pivots:
+			var pv := raw_pv as Node3D
+			if pv == null or not is_instance_valid(pv):
+				continue
+			var pos_z := _mesh_local_pos_in(pv, ref_space)
+			pv_positions[pv.get_instance_id()] = pos_z
+			if pos_z.z < min_z:
+				min_z = pos_z.z
+			if pos_z.z > max_z:
+				max_z = pos_z.z
+		var z_mid := (min_z + max_z) * 0.5
+		var z_span := max_z - min_z
 		for raw_pv in pivots:
 			var pv := raw_pv as Node3D
 			if pv == null or not is_instance_valid(pv):
@@ -1679,13 +1694,11 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			if show_full_exterior:
 				pv.visible = true
 			else:
-				var pv_pos := _mesh_local_pos_in(pv, ref_space)
-				var is_front := pv_pos.z < -0.005
-				if pid == "baba_yaga":
-					is_front = pv_pos.z < -0.35 and absf(pv_pos.x) > 0.25
-				elif pid == "wraith" or pid == "sokil_vtol":
-					is_front = false
-				elif bool(p.get("fixed_wing", false)):
+				var pv_pos: Vector3 = pv_positions.get(pv.get_instance_id(), Vector3.ZERO)
+				# Select the forward half of rotors relative to the drone's actual rotor span
+				# so scaled hexacopters (Baba Yaga) and offset-origin quads always show front props.
+				var is_front := (pv_pos.z < z_mid + 0.005) if z_span > 0.02 else (pv_pos.z <= 0.02)
+				if pid == "wraith" or pid == "sokil_vtol" or bool(p.get("fixed_wing", false)):
 					is_front = false
 				pv.visible = is_front and show_fpv_props
 				if pv.visible:
