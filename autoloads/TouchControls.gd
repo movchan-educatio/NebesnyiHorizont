@@ -1341,10 +1341,10 @@ func _layout() -> void:
 	_drawer.size = vs
 	if _layout_editor_root != null:
 		_layout_editor_root.position = Vector2.ZERO
-		_layout_editor_root.size = vs
+		_layout_editor_root.set_deferred("size", vs)
 	if _layout_preview_bg != null:
 		_layout_preview_bg.position = Vector2.ZERO
-		_layout_preview_bg.size = vs
+		_layout_preview_bg.set_deferred("size", vs)
 		if _layout_editing:
 			_layout_preview_bg.queue_redraw()
 	var notch := _hud_safe_vector(vs)
@@ -1577,7 +1577,7 @@ func _layout() -> void:
 		_setup_panel.position = (vs - Vector2(pw, ph)) * 0.5
 	if _layout_editor_root != null:
 		_layout_editor_root.position = Vector2.ZERO
-		_layout_editor_root.size = vs
+		_layout_editor_root.set_deferred("size", vs)
 	if _layout_toolbar != null and _layout_toolbar.has_method("fit_to_viewport"):
 		_layout_toolbar.call("fit_to_viewport", vs, notch)
 	_apply_button_style()

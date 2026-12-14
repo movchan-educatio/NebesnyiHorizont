@@ -1,7 +1,6 @@
 [gd_scene load_steps=20 format=2]
 
 [ext_resource path="res://HUD/HUD.tscn" type="PackedScene" id=1]
-[ext_resource path="res://DebugGeometry.gd" type="Script" id=2]
 [ext_resource path="res://sceneries/Level.gd" type="Script" id=3]
 [ext_resource path="res://Assets/GridShader.tres" type="Shader" id=4]
 [ext_resource path="res://drone/RadioController.gd" type="Script" id=5]
@@ -357,7 +356,6 @@ transform = Transform3D( 0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107,
 transform = Transform3D( 1, 0, 0, 0, 1, 0, 0, 0, 1, 42, 5, 60 )
 
 [node name="DebugGeometry" type="ImmediateMesh" parent="."]
-script = ExtResource( 2 )
 
 [node name="HUD" parent="." instance=ExtResource( 1 )]
 
