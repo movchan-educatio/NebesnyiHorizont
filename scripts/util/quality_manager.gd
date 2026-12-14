@@ -34,7 +34,7 @@ const PRESETS := {
 		"adaptive": false, "target_fps": 60.0,
 		"physics_hz": 60,
 		"static_sky": true,
-		"fsr_sharpness": 0.85, "msaa": 0, "fxaa": false,
+		"fsr_sharpness": 0.28, "msaa": 0, "fxaa": false,
 		"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
 		"ssil": false, "volumetric_fog": false, "glow": false,
 		"shadows": true, "shadow_splits": 2, "shadow_distance": 90.0,

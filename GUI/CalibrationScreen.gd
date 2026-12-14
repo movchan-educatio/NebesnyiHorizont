@@ -629,6 +629,9 @@ func _build_radio_preview(compact: bool = false) -> Control:
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(400, 300)
 	viewport.own_world_3d = true
+	var eco_c := Graphics.is_eco_mode() if Graphics != null else false
+	viewport.msaa_3d = Viewport.MSAA_DISABLED if eco_c else Viewport.MSAA_2X
+	viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if eco_c else Viewport.SCREEN_SPACE_AA_FXAA
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	container.add_child(viewport)
 

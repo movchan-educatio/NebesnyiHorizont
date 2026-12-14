@@ -174,15 +174,19 @@ func set_power_state(state: int) -> void:
 					_saved_flight_scale = vp.scaling_3d_scale
 				vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.55)
 		PowerState.HUD_EDITOR:
-			OS.low_processor_usage_mode = true
-			OS.low_processor_usage_mode_sleep_usec = 33333
+			var eco_hud := is_eco_mode()
+			OS.low_processor_usage_mode = eco_hud
+			if eco_hud:
+				OS.low_processor_usage_mode_sleep_usec = 33333
+				Engine.max_fps = 30
+			else:
+				update_fps_limit()
 			if not headless:
 				RenderingServer.render_loop_enabled = true
-			Engine.max_fps = 30
 			if vp != null:
 				if _saved_flight_scale < 0.0:
 					_saved_flight_scale = vp.scaling_3d_scale
-				vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.60)
+				vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.60 if eco_hud else 0.80)
 		PowerState.BACKGROUND:
 			OS.low_processor_usage_mode = true
 			OS.low_processor_usage_mode_sleep_usec = 100000
@@ -540,9 +544,9 @@ func update_fps_limit() -> void:
 		limit = 45
 	elif limit <= 0:
 		limit = 60
-	if _power_state == PowerState.PAUSE or _power_state == PowerState.HUD_EDITOR:
+	if _power_state == PowerState.PAUSE:
 		Engine.max_fps = 30
-	elif _power_state == PowerState.MENU and is_eco_mode():
+	elif (_power_state == PowerState.MENU or _power_state == PowerState.HUD_EDITOR) and is_eco_mode():
 		Engine.max_fps = 30
 	elif _power_state == PowerState.BACKGROUND:
 		Engine.max_fps = 5

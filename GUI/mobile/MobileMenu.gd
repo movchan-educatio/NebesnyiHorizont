@@ -2039,7 +2039,7 @@ func _load_hero_model(preset_idx: int) -> void:
 	for child in _hero_holder.get_children():
 		if child.name == "DroneModel":
 			child.name = "_OldDroneModel"
-	var prefer_hq := not MenuUI.is_mobile_ui()
+	var prefer_hq := not Graphics.is_eco_mode()
 	var model: Node3D = DroneCatalog.attach_model(_hero_holder, preset_idx, prefer_hq)
 	if model == null:
 		for child in _hero_holder.get_children():
@@ -4804,11 +4804,12 @@ func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 		if model != null:
 			var wanted := weapon_id if DroneCatalog.weapon_allowed(int(entry[1])) else "none"
 			var weapon := DroneCatalog.attach_mounted_weapon(model, wanted, 1.0)
+			_enable_preview_shadows(model)
 			if holder == _hangar_holder:
 				_refit_hangar_model(model)
 				_fit_hangar_camera()
 			elif holder == _hero_holder:
-				var hero_sz: float = 0.38 if DroneCatalog.is_vtol(int(entry[1])) else 0.56
+				var hero_sz: float = 0.40 if DroneCatalog.is_vtol(int(entry[1])) else 0.52
 				MenuUI.fit_preview_model(model, hero_sz, -0.205)
 				_ensure_preview_scale(_hero_holder, model, hero_sz, -0.205)
 				_fit_hero_camera()
