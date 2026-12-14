@@ -1361,6 +1361,11 @@ static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
 	weapon.transform = local_xf
 	# New weapon GLBs are authored at 1:1 prop scale; fit them under the pod.
 	weapon.scale *= Vector3.ONE * float(spec.get("scale", 1.0))
+	# Per-pod authored correction (level a down-pointing tube, lift off the
+	# pedestal) in pod-local space, so the mount point itself never moves.
+	var pod_xf := DroneWeaponsScript.pod_mount_correction(weapon_id)
+	if pod_xf != Transform3D.IDENTITY:
+		weapon.transform = weapon.transform * pod_xf
 	# Their baked idle clips must not spin up on attach; the controller advances
 	# Fire / Burst explicitly, so manual callback mode keeps playback deterministic.
 	for ap in weapon.find_children("*", "AnimationPlayer", true, false):
@@ -1402,25 +1407,32 @@ static func apply_fpv_weapon_framing(weapon_vis: Node3D, model_root: Node3D,
 	var fpv_scale := 0.23
 	match wid:
 		"launcher":
-			# CC0 GL40 pod is short/thin in FPV (muzzle only 0.28 m ahead of
-			# its root), so it needs a larger viewmodel scale + closer offset
-			# than the MG to read in the corner; centre sightline stays clear.
-			cam_local_off = Vector3(0.084, -0.084, -0.088)
+			# The premium launcher pod is short/thin in FPV (muzzle only
+			# ~0.3 m ahead of its root), so it needs a larger viewmodel scale
+			# + closer offset than the MG to read in the corner; centre
+			# sightline stays clear. Scale stays within the AppStore audit
+			# band (0.19-0.27).
+			cam_local_off = Vector3(0.084, -0.084, -0.096)
 			pitch_deg = cam_pitch_deg - 0.8
 			yaw_deg = 2.6
-			fpv_scale = 0.32
+			fpv_scale = 0.268
+		"rocket":
+			cam_local_off = Vector3(0.084, -0.084, -0.096)
+			pitch_deg = cam_pitch_deg - 0.8
+			yaw_deg = 2.6
+			fpv_scale = 0.268
 		"mg":
 			cam_local_off = Vector3(0.092, -0.090, -0.082)
 			pitch_deg = cam_pitch_deg - 1.2 if combat_aim_mode else cam_pitch_deg - 2.0
 			yaw_deg = 2.8
 			fpv_scale = 0.21
 		"shotgun":
-			# Same reasoning as the launcher: the slim CC0 shotgun profile
-			# (0.12 m tall) almost vanished at the old pod framing.
-			cam_local_off = Vector3(0.082, -0.082, -0.090)
+			# Same reasoning as the launcher: the slim shotgun profile
+			# almost vanished at the old pod framing.
+			cam_local_off = Vector3(0.082, -0.082, -0.098)
 			pitch_deg = cam_pitch_deg - 1.2 if combat_aim_mode else cam_pitch_deg - 2.0
 			yaw_deg = 2.8
-			fpv_scale = 0.30
+			fpv_scale = 0.268
 	var desired_pos := cam_pos + cam_basis * cam_local_off
 	var rot_basis := (Basis(Vector3.UP, deg_to_rad(yaw_deg))
 			* Basis(Vector3.RIGHT, deg_to_rad(pitch_deg))).scaled(Vector3.ONE * fpv_scale)
@@ -1430,6 +1442,11 @@ static func apply_fpv_weapon_framing(weapon_vis: Node3D, model_root: Node3D,
 		weapon_vis.transform = parent_xf.affine_inverse() * desired_drone_xf
 	else:
 		weapon_vis.transform = desired_drone_xf
+	# Same pod-local correction as the third-person mount, so the launcher tube
+	# reads level in FPV as well.
+	var pod_xf := DroneWeaponsScript.pod_mount_correction(wid)
+	if pod_xf != Transform3D.IDENTITY:
+		weapon_vis.transform = weapon_vis.transform * pod_xf
 
 
 static func _mesh_local_pos_in(node: Node3D, ancestor: Node3D) -> Vector3:

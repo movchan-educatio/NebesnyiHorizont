@@ -1,6 +1,7 @@
 extends Node
 
 const LocScript = preload("res://scripts/util/localization_manager.gd")
+const ExplosionScript = preload("res://combat/explosion.gd")
 
 signal game_mode_changed
 signal leaderboard_requested
@@ -193,6 +194,11 @@ func _input(event: InputEvent) -> void:
 			self.game_mode = GameMode.FREE
 
 
+func _prewarm_vfx_pool() -> void:
+	if is_inside_tree():
+		ExplosionScript.vfx_pool_root(self)
+
+
 func initialize() -> void:
 	if not DirAccess.dir_exists_absolute(config_dir):
 		if DirAccess.dir_exists_absolute(config_dir_old):
@@ -256,6 +262,11 @@ func should_use_gentle_angle_assist() -> bool:
 
 
 func _ready() -> void:
+	# Create the global VFX pool root while the Window root is idle.  Creating
+	# it lazily during a scene change fails with "Parent node is busy setting
+	# up children", which poisoned map-switch QA runs.  Deferred because the
+	# Window root is still setting up children during autoload _ready.
+	call_deferred("_prewarm_vfx_pool")
 	initialize()
 	load_campaign_records()
 	load_menu_settings()
@@ -291,7 +302,7 @@ func _exit_tree() -> void:
 
 func get_drone_weapon() -> String:
 	var raw := str(menu_settings.get("drone_weapon", "none")).strip_edges().to_lower()
-	return raw if raw in ["none", "shotgun", "mg", "launcher"] else "none"
+	return raw if raw in ["none", "shotgun", "mg", "launcher", "rocket"] else "none"
 
 
 func menu_settings_path() -> String:
@@ -319,7 +330,7 @@ func load_menu_settings() -> void:
 				maxi(DroneCatalog.count() - 1, 0))
 	difficulty = clampi(int(menu_settings.get("difficulty", difficulty)), 0, 2)
 	var raw_w := str(menu_settings.get("drone_weapon", "none")).strip_edges().to_lower()
-	if not (raw_w in ["none", "shotgun", "mg", "launcher"]):
+	if not (raw_w in ["none", "shotgun", "mg", "launcher", "rocket"]):
 		raw_w = "none"
 	menu_settings["drone_weapon"] = raw_w
 	menu_settings["fiber_optic_mode"] = bool(menu_settings.get("fiber_optic_mode", false))

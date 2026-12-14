@@ -55,32 +55,34 @@ static func _is_low_or_eco() -> bool:
 ## Hidden, process-disabled holder for pooled VFX. It lives inside the current
 ## scene so a scene change frees every pooled node together with the level.
 static func vfx_pool_root(from: Node = null) -> Node3D:
+	# The pool root lives directly under the SceneTree root (Window), NOT
+	# under the current scene. A scene-owned root cannot be created or
+	# parked into reliably during change_scene: _exit_tree parking (e.g.
+	# DroneWeaponController releasing its muzzle rig) races the incoming
+	# scene's setup, add_child fails "busy", and the detached root leaked
+	# +2 orphan nodes per map switch (qa_ios_stability_suite). The Window
+	# root is never busy once autoloads are up, pooled VFX survive map
+	# switches (the point of pooling), and the root dies with the tree.
 	var tree: SceneTree = null
 	if from != null and is_instance_valid(from) and from.is_inside_tree():
 		tree = from.get_tree()
 	if tree == null:
 		tree = Engine.get_main_loop() as SceneTree
-	if tree == null:
-		return null
-	var scene := tree.current_scene
-	if scene == null and from != null and is_instance_valid(from) and from.is_inside_tree():
-		var n: Node = from
-		while n.get_parent() != null and n.get_parent() != tree.root:
-			n = n.get_parent()
-		if n.get_parent() == tree.root:
-			scene = n
-	if scene == null or not scene.is_inside_tree():
+	if tree == null or tree.root == null:
 		return null
 	if _pool_root_ref != null and is_instance_valid(_pool_root_ref) \
-			and _pool_root_ref.get_parent() == scene and _pool_root_ref.is_inside_tree():
+			and _pool_root_ref.get_parent() == tree.root and _pool_root_ref.is_inside_tree():
 		return _pool_root_ref
-	var existing := scene.get_node_or_null(POOL_ROOT_NAME) as Node3D
+	var existing := tree.root.get_node_or_null(POOL_ROOT_NAME) as Node3D
 	if existing == null:
 		existing = Node3D.new()
 		existing.name = POOL_ROOT_NAME
 		existing.visible = false
 		existing.process_mode = Node.PROCESS_MODE_DISABLED
-		scene.add_child(existing)
+		tree.root.add_child(existing)
+		if existing.get_parent() != tree.root:
+			existing.free()
+			return null
 	_pool_root_ref = existing
 	return existing
 
@@ -905,9 +907,11 @@ static func spark_burst(parent: Node, world_position: Vector3) -> void:
 		sparks.global_position = world_position
 	var gen := int(sparks.get_meta("spark_gen", 0)) + 1
 	sparks.set_meta("spark_gen", gen)
+	var sparks_id := sparks.get_instance_id()
 	tree.create_timer(1.2).timeout.connect(func() -> void:
-		if is_instance_valid(sparks) and int(sparks.get_meta("spark_gen", 0)) == gen:
-			_release_sparks(sparks))
+		var sparks_node := instance_from_id(sparks_id) as GPUParticles3D
+		if sparks_node != null and int(sparks_node.get_meta("spark_gen", 0)) == gen:
+			_release_sparks(sparks_node))
 
 
 static func _release_sparks(sparks: GPUParticles3D) -> void:

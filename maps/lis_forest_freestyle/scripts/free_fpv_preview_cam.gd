@@ -42,11 +42,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _process(delta: float) -> void:
-	var forward := Input.get_axis("move_back", "move_forward")
-	var strafe := Input.get_axis("move_left", "move_right")
-	var vertical := Input.get_axis("move_down", "move_up")
-	var dir := (transform.basis * Vector3(strafe, 0.0, -forward)).normalized()
-	var speed := base_speed * (boost_multiplier if Input.is_action_pressed("boost") else 1.0)
+	# The project defines no move_*/boost InputMap actions (querying them
+	# spammed engine errors every frame and movement never worked), so
+	# drive the preview cam from physical keys directly.
+	var forward := float(Input.is_physical_key_pressed(KEY_W)) \
+			- float(Input.is_physical_key_pressed(KEY_S))
+	var strafe := float(Input.is_physical_key_pressed(KEY_D)) \
+			- float(Input.is_physical_key_pressed(KEY_A))
+	var vertical := float(Input.is_physical_key_pressed(KEY_SPACE)) \
+			- float(Input.is_physical_key_pressed(KEY_CTRL))
+	var dir := (transform.basis * Vector3(strafe, 0.0, -forward)).normalized() \
+			if (strafe != 0.0 or forward != 0.0) else Vector3.ZERO
+	var speed := base_speed * (boost_multiplier if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
 	global_position += dir * speed * delta
 	global_position.y += vertical * speed * delta
 

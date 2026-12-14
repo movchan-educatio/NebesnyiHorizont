@@ -381,6 +381,8 @@ const EN_TEXT: Dictionary = {
 	"Автоматично поповнює боєкомплект і підвіс дрона після кожного знищення цілі.": "Automatically refills drone weapon ammo and payload after each destroyed target.",
 	"Керування, графіка, звук і симуляція": "Controls, graphics, audio and simulation",
 	"ЗВУК, HUD І СИМУЛЯЦІЯ": "AUDIO, HUD & SIMULATION",
+	"РЕДАКТОР HUD / SAFE AREA": "HUD EDITOR / SAFE AREA",
+	"РЕДАКТОР HUD (ПОЗИЦІЯ / РОЗМІР / SAFE AREA)": "HUD EDITOR (POSITION / SIZE / SAFE AREA)",
 	"FPV-обвіс: вусики + бомба (J)": "FPV rig: antenna + payload (J)",
 	"БЕЗ ПУЛЬТА ПРАЦЮЮТЬ КЛАВІАТУРА ТА МИШКА": "KEYBOARD AND MOUSE AVAILABLE WITHOUT A CONTROLLER",
 	"ПІДКЛЮЧІТЬ USB-ПУЛЬТ, ГЕЙМПАД АБО RC-ПЕРЕДАВАЧ.": "CONNECT A USB CONTROLLER, GAMEPAD, OR RC TRANSMITTER.",

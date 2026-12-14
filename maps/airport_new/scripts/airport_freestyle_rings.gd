@@ -68,9 +68,9 @@ const GATES_DATA := [
 	# 21. Hangar A East Mouth Exit
 	{"pos": [357.85, 3.4, -191.52], "agl": 3.0, "dir": [0.65, 0.06, -0.76], "size": 2.10, "shape": FreestyleCourseScript.SHAPE_ARCH, "roll": 0.0, "col": "tech", "tag": "HangarA_Exit"},
 	# 22. Water Tower 4-Leg Steel Truss Thread
-	{"pos": [320.0, 4.7, -340.0], "agl": 4.3, "dir": [-0.24, 0.0, -0.97], "size": 1.35, "shape": FreestyleCourseScript.SHAPE_DIAMOND, "roll": 0.0, "col": "tech", "tag": "WaterTower_Legs"},
+	{"pos": [314.0, 4.0, -338.0], "agl": 4.0, "dir": [-0.24, 0.0, -0.97], "size": 1.35, "shape": FreestyleCourseScript.SHAPE_DIAMOND, "roll": 0.0, "col": "tech", "tag": "WaterTower_Legs"},
 	# 23. Fuel Depot 4-Tank Canyon Straight Pass
-	{"pos": [250.0, 4.0, -300.0], "agl": 3.6, "dir": [0.296, 0.0, 0.955], "size": 1.80, "shape": FreestyleCourseScript.SHAPE_HEXAGON, "roll": 0.0, "col": "tech", "tag": "FuelTanks_Canyon"},
+	{"pos": [256.0, 4.0, -286.0], "agl": 4.0, "dir": [0.296, 0.0, 0.955], "size": 1.80, "shape": FreestyleCourseScript.SHAPE_HEXAGON, "roll": 0.0, "col": "tech", "tag": "FuelTanks_Canyon"},
 	# 24. FINISH: Zone #3 NE Apron Container & Crate Chicane pointing back to Start
 	{"pos": [54.0, 2.7, -205.0], "agl": 2.25, "dir": [-0.88, 0.0, 0.47], "size": 1.75, "shape": FreestyleCourseScript.SHAPE_ARCH, "roll": 0.0, "col": "finish", "tag": "Apron_CargoFinish"},
 ]

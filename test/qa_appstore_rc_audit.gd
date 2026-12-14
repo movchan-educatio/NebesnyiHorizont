@@ -382,7 +382,7 @@ func _run() -> void:
 				"%s mounts no MountedWeaponVisual" % dis_cfg["id"])
 		dis_holder.queue_free()
 
-	# Verify all 8 combat multirotor presets x all 3 weapons (24 combos) frame uniformly in FPV and restore 3P
+	# Verify all 8 combat multirotor presets x all 4 weapons (32 combos) frame uniformly in FPV and restore 3P
 	var weapon_ok_count := 0
 	var weapon_fail_notes: Array[String] = []
 	for w_preset in [0, 1, 2, 3, 5, 6, 14, 15]:
@@ -392,7 +392,7 @@ func _run() -> void:
 		var cam_pitch: float = float(w_cfg.get("fpv_cam_pitch", 0.0))
 		var cam_near: float = float(w_cfg.get("fpv_cam_near", 0.015))
 		var cam_basis_inv := Basis(Vector3.RIGHT, deg_to_rad(cam_pitch)).inverse()
-		for w_id in ["shotgun", "mg", "launcher"]:
+		for w_id in ["shotgun", "mg", "launcher", "rocket"]:
 			Global.menu_settings["drone_weapon"] = w_id
 			var w_holder := Node3D.new()
 			get_tree().root.add_child(w_holder)
@@ -420,7 +420,7 @@ func _run() -> void:
 			else:
 				weapon_fail_notes.append("%s/%s: scale=%.3f z=%.3f meshes=%d 3p=%s" % [w_cfg["id"], w_id, fpv_scale, rel_cam.z, vis_meshes, str(restored_3p)])
 			w_holder.queue_free()
-	_check(weapon_ok_count == 24, "all 24 multirotor x weapon combinations framed uniformly (%d/24; issues=%s)" % [weapon_ok_count, str(weapon_fail_notes)])
+	_check(weapon_ok_count == 32, "all 32 multirotor x weapon combinations framed uniformly (%d/32; issues=%s)" % [weapon_ok_count, str(weapon_fail_notes)])
 
 	# Restore original menu settings on disk (DroneCatalog.apply_to_drone saves Menu.cfg)
 	Global.drone_preset = saved_preset

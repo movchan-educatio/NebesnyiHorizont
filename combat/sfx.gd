@@ -2406,13 +2406,18 @@ static func _schedule_player_mech_click(parent: Node, kind: String, base_volume_
 	if tree == null:
 		return
 	var delay := randf_range(delay_min, delay_max)
+	# Capture the instance id, not the Object: a SceneTreeTimer can fire
+	# after a map switch freed `parent`, and a freed Object capture makes
+	# the engine print "Lambda capture freed" even though we guard it.
+	var parent_id := parent.get_instance_id()
 	tree.create_timer(delay, false).timeout.connect(func() -> void:
-		if not is_instance_valid(parent) or not parent.is_inside_tree():
+		var parent_node := instance_from_id(parent_id) as Node
+		if parent_node == null or not parent_node.is_inside_tree():
 			return
 		var mech_stream := _player_mech_click_stream(kind)
 		if mech_stream == null:
 			return
-		var player := _acquire_pooled_2d(parent, _player_mech_pool, PLAYER_MECH_VOICES, true)
+		var player := _acquire_pooled_2d(parent_node, _player_mech_pool, PLAYER_MECH_VOICES, true)
 		player.stream = mech_stream
 		player.pitch_scale = randf_range(0.92, 1.08)
 		player.volume_db = base_volume_db - 14.0 + randf_range(-1.0, 1.0)

@@ -1,9 +1,11 @@
 extends Node
 
+## Legacy map ids were consolidated: uman -> oilrig (own rig gate course,
+## covered by qa_final_maps_qa), industrial+wetlands -> promzona_plavni.
+const FreestyleCourseScript = preload("res://scripts/util/freestyle_course.gd")
+
 const SCENES := {
-	"uman": "res://sceneries/UmanLevel.tscn",
-	"industrial": "res://sceneries/IndustrialLevel.tscn",
-	"wetlands": "res://sceneries/WetlandsLevel.tscn",
+	"promzona_plavni": "res://sceneries/PromzonaPlavniLevel.tscn",
 	"airport": "res://sceneries/AirportLevel.tscn",
 }
 
@@ -42,14 +44,14 @@ func _ready() -> void:
 			TouchControls.enabled = false
 
 	var map_filter := OS.get_environment("FREESTYLE_MAP").strip_edges().to_lower()
-	var maps := ["uman", "industrial", "wetlands", "airport"]
+	var maps := ["promzona_plavni", "airport"]
 	if not map_filter.is_empty() and SCENES.has(map_filter):
 		maps = [map_filter]
 
 	for map_id in maps:
 		await _run_map_playthrough(map_id)
 
-	if OS.get_environment("FREESTYLE_SCAN_ONLY") != "1" and (map_filter.is_empty() or map_filter == "uman"):
+	if OS.get_environment("FREESTYLE_SCAN_ONLY") != "1" and (map_filter.is_empty() or map_filter == "promzona_plavni"):
 		for preset_idx in [10, 11, 12]:
 			await _run_uman_preset_smoke(preset_idx)
 
@@ -100,10 +102,11 @@ func _load_level(map_id: String, preset_idx: int) -> Node:
 	get_tree().root.add_child(level)
 	for _i in range(6):
 		await get_tree().physics_frame
+	var want := FreestyleCourseScript.expected_ring_count(map_id)
 	var rings: Array = level.get("_training_rings") if level.get("_training_rings") is Array else []
 	for _w in range(45):
 		rings = level.get("_training_rings") if level.get("_training_rings") is Array else []
-		if rings.size() >= 24:
+		if rings.size() >= want:
 			break
 		await get_tree().physics_frame
 	var mobile_ui := OS.get_environment("MOBILE_UI") == "1"
@@ -353,7 +356,8 @@ func _run_map_playthrough(map_id: String) -> void:
 		return
 
 	var rings: Array = level.get("_training_rings") if level.get("_training_rings") is Array else []
-	_check(rings.size() == 24, "%s: 24 gates spawned (%d)" % [map_id, rings.size()])
+	var want := FreestyleCourseScript.expected_ring_count(map_id)
+	_check(rings.size() == want, "%s: %d gates spawned (%d)" % [map_id, want, rings.size()])
 
 	var blocked_gates := 0
 	var vis_gates := 0
@@ -381,8 +385,10 @@ func _run_map_playthrough(map_id: String) -> void:
 			grounded_arches += 1
 			var g_here := float(level.call("_find_ground_y", a.global_position.x, a.global_position.z))
 			var agl_here := a.global_position.y - g_here
+			# Tall arches (under the departure overpass) still reach the ground
+			# with legs; the feet offsets below are the real grounding test.
 			var legs_ok := bool(a.get_meta("arch_grounded", false)) and fl != null and fr != null \
-					and agl_here <= r_sz * 1.50
+					and agl_here <= r_sz * 3.0
 			if legs_ok:
 				var gl := float(level.call("_find_ground_y", fl.global_position.x, fl.global_position.z))
 				var gr := float(level.call("_find_ground_y", fr.global_position.x, fr.global_position.z))
@@ -397,7 +403,7 @@ func _run_map_playthrough(map_id: String) -> void:
 				bad_aerial_feet += 1
 	print("[FREESTYLE-QA] %s shapes: grounded_arches=%d aerial=%d floating_arches=%d bad_aerial_feet=%d" % [
 		map_id, grounded_arches, aerial_gates, floating_arches, bad_aerial_feet])
-	_check(vis_gates == 24 and active_mon == 1, "%s: 24 visible, 1 monitoring (%d/%d)" % [map_id, vis_gates, active_mon])
+	_check(vis_gates == want and active_mon == 1, "%s: %d visible, 1 monitoring (%d/%d)" % [map_id, want, vis_gates, active_mon])
 	_check(blocked_gates == 0, "%s: 0 blocked gates (%d)" % [map_id, blocked_gates])
 	_check(floating_arches == 0 and bad_aerial_feet == 0, "%s: arches grounded, aerial clean (%d/%d)" % [map_id, floating_arches, bad_aerial_feet])
 	if OS.get_environment("FREESTYLE_SCAN_ONLY") == "1":
@@ -412,9 +418,9 @@ func _run_map_playthrough(map_id: String) -> void:
 		var domes: Array = reb.get("ew_domes") if reb.get("ew_domes") is Array else []
 		_check(domes.is_empty(), "%s: 0 EW domes in Freestyle (%d)" % [map_id, domes.size()])
 
-	var res := await _fly_gates(level, 24, 220.0, map_id)
+	var res := await _fly_gates(level, want, 220.0, map_id)
 	print("[FREESTYLE-QA] %s flight result=%s" % [map_id, str(res)])
-	_check(int(res["passed"]) == 24, "%s: completed 24/24 gates (%d/24)" % [map_id, int(res["passed"])])
+	_check(int(res["passed"]) == want, "%s: completed %d/%d gates (%d/%d)" % [map_id, want, want, int(res["passed"]), want])
 	_check(bool(res["nav_changed"]), "%s: HUD nav marker updated past gate 1" % map_id)
 	_check(bool(res["finished"]) and not bool(res["failed"]), "%s: mission finished cleanly" % map_id)
 	_check(int(res["score"]) > 0 and float(res["time"]) > 5.0, "%s: valid score/time (%d / %.1fs)" % [map_id, int(res["score"]), float(res["time"])])
@@ -432,7 +438,7 @@ func _run_map_playthrough(map_id: String) -> void:
 	await _cleanup_level(level)
 
 	# Second load: verify Ghost loads & plays with live meshes without script errors
-	if map_id in ["uman", "airport"]:
+	if map_id in ["promzona_plavni", "airport"]:
 		var level2 := await _load_level(map_id, preset_idx)
 		if level2 != null:
 			var g := level2.get("_ghost_node") as Ghost
@@ -469,7 +475,7 @@ func _run_map_playthrough(map_id: String) -> void:
 func _run_uman_preset_smoke(preset_idx: int) -> void:
 	var p := DroneCatalog.preset(preset_idx)
 	var pname := str(p.get("name", str(preset_idx)))
-	var level := await _load_level("uman", preset_idx)
+	var level := await _load_level("promzona_plavni", preset_idx)
 	_check(level != null, "Uman preset %s: loaded" % pname)
 	if level == null:
 		return

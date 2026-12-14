@@ -1,10 +1,12 @@
 extends Node
 
 ## Headless smoke test: every play mode must build its objectives on a
-## frontline map without script errors.  Loads the real IndustrialLevel once
-## per mode and checks the mode-specific root nodes/arrays.
+## frontline map without script errors. Loads the real Promzona/Plavni map
+## (legacy industrial + wetlands) once per mode and checks the mode-specific
+## root nodes/arrays.
 
-const LEVEL := "res://sceneries/IndustrialLevel.tscn"
+const LEVEL := "res://sceneries/PromzonaPlavniLevel.tscn"
+const FreestyleCourseScript = preload("res://scripts/util/freestyle_course.gd")
 
 
 func _ready() -> void:
@@ -43,7 +45,8 @@ func _ready() -> void:
 					if is_instance_valid(area) and area.monitoring:
 						active_monitoring += 1
 				detail = "rings=%d visible=%d monitoring=%d" % [rings.size(), vis_count, active_monitoring]
-				ok = rings.size() == 24 and vis_count == 24 and active_monitoring == 1
+				var want := FreestyleCourseScript.expected_ring_count("promzona_plavni")
+				ok = rings.size() == want and vis_count == want and active_monitoring == 1
 			Global.PlayMode.TUTORIAL:
 				var school = level.get("_flight_school")
 				detail = "flight_school=%s" % str(school != null)

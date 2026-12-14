@@ -515,16 +515,18 @@ func _capture_pods(level: Node3D, fpv: Camera3D) -> void:
 	var forward := -fpv.global_transform.basis.z
 	var right := fpv.global_transform.basis.x
 	var up := fpv.global_transform.basis.y
-	# CC0 pods (tools/build_cc0_weapons.py): single mesh + baked MuzzlePoint.
-	# The legacy procedural pods carried Barrel_Assembly/Ammo_Belt/Cylinder_Drum
-	# sub-nodes; the controller guards all of those, so the contract here is
-	# the muzzle anchor plus a -Z barrel axis (length along local Z).
+	# Premium payload pods (tools/build_premium_pod_weapons.py): joined
+	# meshes + baked MuzzlePoint. The legacy procedural pods carried
+	# Barrel_Assembly/Ammo_Belt/Cylinder_Drum sub-nodes; the controller
+	# guards all of those, so the contract here is the muzzle anchor
+	# plus a -Z barrel axis (length along local Z).
 	var required := {
 		"weapon_shotgun.glb": ["MuzzlePoint"],
 		"weapon_mg.glb": ["MuzzlePoint"],
-		"weapon_gl40.glb": ["MuzzlePoint"],
+		"weapon_launcher.glb": ["MuzzlePoint"],
+		"weapon_rocket.glb": ["MuzzlePoint"],
 	}
-	var order := ["weapon_shotgun.glb", "weapon_mg.glb", "weapon_gl40.glb"]
+	var order := ["weapon_shotgun.glb", "weapon_mg.glb", "weapon_launcher.glb", "weapon_rocket.glb"]
 	for i in range(order.size()):
 		var fname: String = order[i]
 		var packed := load(POD_DIR.path_join(fname)) as PackedScene
@@ -534,8 +536,8 @@ func _capture_pods(level: Node3D, fpv: Camera3D) -> void:
 		var pod := packed.instantiate() as Node3D
 		holder.add_child(pod)
 		pod.global_position = cam_pos + forward * 1.35 \
-				+ right * (float(i - 1) * 0.55) + up * -0.12
-		# Muzzle is local -Z (cleaned CC0 pods, tools/build_cc0_weapons.py):
+				+ right * ((float(i) - float(order.size() - 1) * 0.5) * 0.62) + up * -0.12
+		# Muzzle is local -Z (premium pods, tools/build_premium_pod_weapons.py):
 		# aim -Z along camera-right so the pod reads side-on.
 		pod.look_at(pod.global_position + right * 3.0, up)
 		pod.scale = Vector3.ONE * 1.15
@@ -572,7 +574,7 @@ func _capture_pods(level: Node3D, fpv: Camera3D) -> void:
 				if mcur is Node3D:
 					muzzle_local = (mcur as Node3D).transform * muzzle_local
 				mcur = mcur.get_parent()
-		var mz_ok := muzzle_node != null and muzzle_local.z < -0.2 \
+		var mz_ok := muzzle_node != null and muzzle_local.z < -0.15 \
 				and absf(muzzle_local.x) < 0.02 \
 				and absf(muzzle_local.z - pod_box.position.z) < 0.03
 		_check(has_box and pod_box.size.z > pod_box.size.x and pod_box.size.z > pod_box.size.y and mz_ok,

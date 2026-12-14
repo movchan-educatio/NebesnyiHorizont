@@ -1948,6 +1948,7 @@ func _build_freestyle_ring_positions() -> bool:
 	var specs := AirportRingsScript.build_specs(ground_fn)
 	if specs.is_empty():
 		return false
+	_freestyle_course_authored = true
 	_freestyle_ring_specs = specs
 	for spec in specs:
 		_training_ring_positions.append(spec["pos"])

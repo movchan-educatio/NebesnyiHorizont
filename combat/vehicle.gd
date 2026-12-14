@@ -3380,11 +3380,13 @@ func _destroy() -> void:
 			if kind != Kind.TRUCK and cookoff_tree != null:
 				var cookoff_at := global_position
 				var cookoff_parent := parent
+				var cookoff_parent_id := cookoff_parent.get_instance_id() if cookoff_parent != null else 0
+				var cookoff_self_id := get_instance_id()
 				cookoff_tree.create_timer(0.35).timeout.connect(func():
-					if is_inside_tree() and is_instance_valid(cookoff_parent) \
-							and cookoff_parent.is_inside_tree():
-						CombatSfxScript.play_cookoff(
-								cookoff_parent, cookoff_at, -6.0))
+					var veh := instance_from_id(cookoff_self_id)
+					var par := instance_from_id(cookoff_parent_id) as Node
+					if veh != null and par != null and par.is_inside_tree():
+						CombatSfxScript.play_cookoff(par, cookoff_at, -6.0))
 
 	if aerial:
 		if kind == Kind.HELI and parent != null:

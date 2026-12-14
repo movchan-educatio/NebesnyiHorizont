@@ -982,29 +982,39 @@ static func _detonate_hydro_station(station: Node3D, drone_body: Node, impact_po
 	if parent != null:
 		var scene_tree := parent.get_tree()
 		if scene_tree != null:
+			var station_id := station.get_instance_id()
+			var parent_id := parent.get_instance_id()
 			# t+0.18s: Turbine Generator #1 & #2 breach
 			scene_tree.create_timer(0.18).timeout.connect(func():
-				if is_instance_valid(station) and is_instance_valid(parent):
-					var p1 := station.to_global(Vector3(-22.0, 8.0, -28.0))
-					ExplosionScript.spawn(parent, p1, 28.0, 500.0)
+				var st := instance_from_id(station_id) as Node3D
+				var par := instance_from_id(parent_id) as Node
+				if st != null and par != null:
+					var p1 := st.to_global(Vector3(-22.0, 8.0, -28.0))
+					ExplosionScript.spawn(par, p1, 28.0, 500.0)
 			)
 			# t+0.36s: Turbine Generator #3 & #4 breach + water geyser
 			scene_tree.create_timer(0.36).timeout.connect(func():
-				if is_instance_valid(station) and is_instance_valid(parent):
-					var p2 := station.to_global(Vector3(18.0, 8.0, -28.0))
-					ExplosionScript.spawn(parent, p2, 30.0, 500.0)
+				var st := instance_from_id(station_id) as Node3D
+				var par := instance_from_id(parent_id) as Node
+				if st != null and par != null:
+					var p2 := st.to_global(Vector3(18.0, 8.0, -28.0))
+					ExplosionScript.spawn(par, p2, 30.0, 500.0)
 			)
 			# t+0.55s: 330 kV Transformer Substation catastrophic rupture (huge arc fireball)
 			scene_tree.create_timer(0.55).timeout.connect(func():
-				if is_instance_valid(station) and is_instance_valid(parent):
-					var p3 := station.to_global(Vector3(56.0, 10.0, -22.0))
-					ExplosionScript.spawn(parent, p3, 34.0, 700.0)
+				var st := instance_from_id(station_id) as Node3D
+				var par := instance_from_id(parent_id) as Node
+				if st != null and par != null:
+					var p3 := st.to_global(Vector3(56.0, 10.0, -22.0))
+					ExplosionScript.spawn(par, p3, 34.0, 700.0)
 			)
 			# t+0.85s: Spillway radial gate collapse
 			scene_tree.create_timer(0.85).timeout.connect(func():
-				if is_instance_valid(station) and is_instance_valid(parent):
-					var p4 := station.to_global(Vector3(0.0, 14.0, -12.0))
-					ExplosionScript.spawn(parent, p4, 32.0, 600.0)
+				var st := instance_from_id(station_id) as Node3D
+				var par := instance_from_id(parent_id) as Node
+				if st != null and par != null:
+					var p4 := st.to_global(Vector3(0.0, 14.0, -12.0))
+					ExplosionScript.spawn(par, p4, 32.0, 600.0)
 			)
 
 	# 5. Notify BigLevel mission completion callback

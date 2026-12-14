@@ -153,7 +153,7 @@ func _bind_weapon_visual(vis: Node3D) -> void:
 		_weapon_anim.playback_default_blend_time = 0.05
 	var found_muzzle := WeaponFxScript.find_muzzle_node(vis)
 	if found_muzzle == null:
-		# Cleaned CC0 pods ship a baked MuzzlePoint at the barrel tip; this
+		# Premium pods ship a baked MuzzlePoint at the barrel tip; this
 		# per-weapon spec offset is only the fallback if a pod lacks one.
 		found_muzzle = Node3D.new()
 		found_muzzle.name = "MuzzlePoint"
@@ -161,7 +161,7 @@ func _bind_weapon_visual(vis: Node3D) -> void:
 		found_muzzle.position = spec.get("muzzle", Vector3(0.0, 0.0, -0.45)) as Vector3
 	_muzzle_node = found_muzzle
 	_heat_mats = WeaponFxScript.attach_barrel_heat(vis, found_muzzle)
-	var fscale := float(spec.get("flash_scale", 1.25 if weapon_id == "launcher" else (1.20 if weapon_id == "shotgun" else 0.85)))
+	var fscale := float(spec.get("flash_scale", 1.25 if (weapon_id == "launcher" or weapon_id == "rocket") else (1.20 if weapon_id == "shotgun" else 0.85)))
 	var fwide := spec.get("flash_wide", Vector3.ONE) as Vector3
 	_muzzle_rig = WeaponFxScript.build_muzzle_rig(found_muzzle, fscale, fwide)
 	_drum_node = vis.find_child("Cylinder_Drum", true, false) as Node3D
@@ -284,7 +284,7 @@ func _step_weapon_fx(delta: float) -> void:
 		_burst_reset_timer = maxf(_burst_reset_timer - delta, 0.0)
 		if _burst_reset_timer <= 0.0:
 			_burst_count = 0
-	var cool_rate := 0.11 if weapon_id == "shotgun" else (0.10 if weapon_id == "launcher" else 0.14)
+	var cool_rate := 0.11 if weapon_id == "shotgun" else (0.10 if (weapon_id == "launcher" or weapon_id == "rocket") else 0.14)
 	if _barrel_heat > 0.0:
 		_barrel_heat = maxf(_barrel_heat - cool_rate * delta, 0.0)
 		WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
@@ -514,7 +514,7 @@ func _resolve_aim_point(cam: Camera3D, fallback_origin: Vector3, fallback_fwd: V
 	# so flying kamikaze drones/UAVs are reliably hit at the reticle.
 	_refresh_air_target_cache()
 	if not _cached_air_targets.is_empty():
-		var assist_deg := LAUNCHER_AIM_ASSIST_DEG if weapon_id == "launcher" else AIR_AIM_ASSIST_DEG
+		var assist_deg := LAUNCHER_AIM_ASSIST_DEG if (weapon_id == "launcher" or weapon_id == "rocket") else AIR_AIM_ASSIST_DEG
 		var cos_lim := cos(deg_to_rad(assist_deg))
 		var best_dot := cos_lim
 		var best_pt := Vector3.ZERO
@@ -590,7 +590,7 @@ func fire_once() -> bool:
 				_weapon_anim.play(anim_name)
 				_weapon_anim.advance(0.0)
 
-	if weapon_id == "launcher":
+	if (weapon_id == "launcher" or weapon_id == "rocket"):
 		_sync_gl40_drum(false)
 		_buffer_slide = 0.036
 		_barrel_slide = minf(_barrel_slide + 0.028, 0.036)
@@ -606,32 +606,32 @@ func fire_once() -> bool:
 		_fire_bullets(muzzle_world, aim_basis, forward, aim_point)
 
 	# Heat, barrel smoke, volumetric flash, light, recoil & ejected brass/hull.
-	var heat_add := 0.28 if weapon_id == "shotgun" else (0.48 if weapon_id == "launcher" else 0.075)
+	var heat_add := 0.28 if weapon_id == "shotgun" else (0.48 if (weapon_id == "launcher" or weapon_id == "rocket") else 0.075)
 	_barrel_heat = clampf(_barrel_heat + heat_add, 0.0, 1.0)
 	WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
 	var heat_smoke := _muzzle_rig.get("heat_smoke", null) as GPUParticles3D
 	WeaponFxScript.update_heat_smoke(heat_smoke, _barrel_heat)
 	_flash_timer = _rng.randf_range(0.046, 0.055) if weapon_id != "mg" else _rng.randf_range(0.035, 0.044)
-	var fscale := float(spec.get("flash_scale", 1.35 if weapon_id == "launcher" else (1.25 if weapon_id == "shotgun" else 0.85)))
+	var fscale := float(spec.get("flash_scale", 1.35 if (weapon_id == "launcher" or weapon_id == "rocket") else (1.25 if weapon_id == "shotgun" else 0.85)))
 	var fwide := spec.get("flash_wide", Vector3.ONE) as Vector3
 	WeaponFxScript.trigger_muzzle_fx(_muzzle_rig, fscale, weapon_id != "mg", fwide)
 
-	var kick := 0.095 if weapon_id == "launcher" else (0.074 if weapon_id == "shotgun" else 0.036)
+	var kick := 0.095 if (weapon_id == "launcher" or weapon_id == "rocket") else (0.074 if weapon_id == "shotgun" else 0.036)
 	_recoil_z_vel += kick * 24.0
 	_recoil_pitch_vel += kick * 5.2
 	var roll_dir := (1.0 if (_burst_count % 2 == 0) else -1.0) if weapon_id == "mg" else _rng.randf_range(-1.0, 1.0)
 	_recoil_roll_vel += roll_dir * kick * (4.8 if weapon_id == "mg" else 3.8)
-	_bloom = clampf(_bloom + (0.95 if weapon_id == "shotgun" else (1.0 if weapon_id == "launcher" else 0.28)), 0.0, 1.4)
+	_bloom = clampf(_bloom + (0.95 if weapon_id == "shotgun" else (1.0 if (weapon_id == "launcher" or weapon_id == "rocket") else 0.28)), 0.0, 1.4)
 
 	if cam != null and cam.has_method("add_weapon_kick"):
-		if weapon_id == "launcher":
+		if (weapon_id == "launcher" or weapon_id == "rocket"):
 			cam.call("add_weapon_kick", 3.4, _rng.randf_range(-0.70, 0.70), 2.8, 0.44)
 		elif weapon_id == "shotgun":
 			cam.call("add_weapon_kick", 2.6, _rng.randf_range(-0.65, 0.65), 2.0, 0.34)
 		else:
 			cam.call("add_weapon_kick", 0.72, _rng.randf_range(-0.42, 0.42), 0.55, 0.14)
 	elif cam != null:
-		if weapon_id == "launcher":
+		if (weapon_id == "launcher" or weapon_id == "rocket"):
 			_cam_kick_deg = clampf(_cam_kick_deg + _rng.randf_range(0.65, 0.80), 0.0, 0.85)
 			_cam_shake_amp = clampf(_cam_shake_amp + 0.42, 0.0, 0.72)
 		elif weapon_id == "shotgun":
@@ -650,7 +650,7 @@ func fire_once() -> bool:
 	Haptics.pulse(18 if weapon_id == "mg" else 34, 0.55 if weapon_id == "mg" else 0.88, "weapon_fire")
 	if drone != null and drone.has_method("apply_weapon_recoil"):
 		var rec_imp := float(spec.get("recoil", 0.0)) * 1.45
-		var pitch_rad := deg_to_rad(14.0 if weapon_id == "launcher" else (11.0 if weapon_id == "shotgun" else 3.2))
+		var pitch_rad := deg_to_rad(14.0 if (weapon_id == "launcher" or weapon_id == "rocket") else (11.0 if weapon_id == "shotgun" else 3.2))
 		drone.call("apply_weapon_recoil", -forward * rec_imp, pitch_rad,
 				_rng.randf_range(-0.25, 0.25) * pitch_rad)
 	return true

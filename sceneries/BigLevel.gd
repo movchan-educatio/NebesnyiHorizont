@@ -137,6 +137,11 @@ var _rings_total := 0
 var _training_rings: Array[Area3D] = []
 var _training_ring_positions: Array[Vector3] = []
 var _freestyle_ring_specs: Array[Dictionary] = []
+## Authored courses (Airport) intentionally thread real architecture: window
+## breaches, hangar doors, under-overpass arches.  The generic "keep gates out
+## of landmarks" heuristic would reject them, so those maps validate only that
+## the trigger volume itself is reachable at drone scale.
+var _freestyle_course_authored := false
 var _freestyle_ghost_saved_once := false
 var _training_ring_spawn_queued := false
 var _route_guide: Node3D = null
@@ -4301,9 +4306,10 @@ func _freestyle_gate_clear(pos: Vector3, radius: float,
 	var gate_box := AABB(
 			pos - Vector3(radius + 1.4, radius + 1.0, radius + 1.4),
 			Vector3((radius + 1.4) * 2.0, (radius + 1.0) * 2.0, (radius + 1.4) * 2.0))
-	for lbox in _freestyle_landmark_aabbs:
-		if gate_box.intersects(lbox):
-			return false
+	if not _freestyle_course_authored:
+		for lbox in _freestyle_landmark_aabbs:
+			if gate_box.intersects(lbox):
+				return false
 	var world := get_world_3d()
 	if world == null:
 		return true
@@ -4315,9 +4321,15 @@ func _freestyle_gate_clear(pos: Vector3, radius: float,
 	if drone is CollisionObject3D:
 		excludes.append((drone as CollisionObject3D).get_rid())
 	var probe_offsets: Array[Vector3] = [Vector3.ZERO]
-	var probe_radii: Array[float] = [minf(radius + 0.6, maxf(1.8, pos.y - gy - 0.45))]
+	var probe_radii: Array[float] = []
+	if _freestyle_course_authored:
+		# Authored gates sit inside real openings; check the trigger volume
+		# with a drone-sized sphere instead of a comfort corridor.
+		probe_radii.append(minf(0.62, maxf(0.35, pos.y - gy - 0.30)))
+	else:
+		probe_radii.append(minf(radius + 0.6, maxf(1.8, pos.y - gy - 0.45)))
 	var fwd := dir.normalized() if dir.length_squared() > 0.01 else Vector3.FORWARD
-	if dir.length_squared() > 0.1:
+	if not _freestyle_course_authored and dir.length_squared() > 0.1:
 		for dist in [-4.8, 4.8]:
 			var pt := pos + fwd * float(dist)
 			var pt_gy := _freestyle_ground_height(pt.x, pt.z)
@@ -4325,7 +4337,7 @@ func _freestyle_gate_clear(pos: Vector3, radius: float,
 				probe_offsets.append(fwd * float(dist))
 				probe_radii.append(minf(radius * 0.62, maxf(1.5, pt.y - pt_gy - 0.35)))
 	var flat_fwd := Vector3(fwd.x, 0.0, fwd.z)
-	if flat_fwd.length_squared() > 0.01:
+	if not _freestyle_course_authored and flat_fwd.length_squared() > 0.01:
 		var right_axis := flat_fwd.normalized().cross(Vector3.UP).normalized()
 		var rim_offsets: Array[Vector3] = [
 			right_axis * (radius * 0.70),
@@ -4355,6 +4367,7 @@ func _freestyle_gate_clear(pos: Vector3, radius: float,
 			if col is CollisionObject3D:
 				var nm := str((col as CollisionObject3D).name)
 				if nm == "UmanSafetyGround" or nm.begins_with("UmanGround") \
+						or nm.begins_with("ApronAndRunway_") \
 						or nm in ["FrontlineGround", "Ground", "GroundBody", "Terrain", "AirportGround"]:
 					continue
 			return false

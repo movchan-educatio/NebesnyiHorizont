@@ -20,6 +20,9 @@ __pycache__/
 
 # Local backups / experiments
 _backup_*/
+qa_audio_before/
+qa_*.html
+qa_*.wav
 *.blend1
 *.log
 

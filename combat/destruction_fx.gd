@@ -1203,9 +1203,11 @@ static func detach_and_fade_trail(trail_root: Node3D, world_parent: Node) -> voi
 		trail_root.global_position = wpos
 		var tree := world_parent.get_tree()
 		if tree != null:
+			var trail_id := trail_root.get_instance_id()
 			tree.create_timer(1.8).timeout.connect(func() -> void:
-				if is_instance_valid(trail_root):
-					trail_root.queue_free())
+				var trail_node := instance_from_id(trail_id) as Node
+				if trail_node != null:
+					trail_node.queue_free())
 			return
 	trail_root.queue_free()
 

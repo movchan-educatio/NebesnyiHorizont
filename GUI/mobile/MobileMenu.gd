@@ -4866,6 +4866,7 @@ func _build_weapon_row(ctx: String = "flight") -> HBoxContainer:
 		"shotgun": "SHOTGUN" if is_en else "ДРОБОВИК",
 		"mg": "MG" if is_en else "КУЛЕМЕТ",
 		"launcher": "LAUNCHER" if is_en else "ГРАНАТОМЕТ",
+		"rocket": "ROCKET" if is_en else "РАКЕТА",
 	}
 	for weapon_id in DroneWeaponsScript.ids():
 		var btn := _button(str(captions[weapon_id]), 36, false)
@@ -5945,7 +5946,8 @@ func _build_settings_tab_gfx() -> void:
 	_style_option_button(fps_lim_opt)
 	var fps_lim_vals := [0, 30, 45, 60, 90, 120, 144]
 	var fps_lim_items := ["UNLIMITED", "30", "45 (ECO)", "60", "90", "120", "144"] if compact \
-			else ["Без обмежень", "30", "45 (Eco — захист iPhone)", "60", "90", "120 (ProMotion)", "144"]
+			else (["Unlimited", "30", "45 (Eco — iPhone protection)", "60", "90", "120 (ProMotion)", "144"] \
+			if is_en else ["Без обмежень", "30", "45 (Eco — захист iPhone)", "60", "90", "120 (ProMotion)", "144"])
 	for item in fps_lim_items:
 		fps_lim_opt.add_item(item)
 	var cur_fps_lim: int = int(Graphics.graphics_settings.get("fps_limit", 60))

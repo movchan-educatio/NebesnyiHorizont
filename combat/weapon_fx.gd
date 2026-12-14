@@ -430,13 +430,20 @@ static func _acquire_heat_smoke_particles() -> GPUParticles3D:
 static func _park_pooled_particles(gp: GPUParticles3D, pool: Array[GPUParticles3D], cap: int) -> void:
 	if gp == null or not is_instance_valid(gp) or gp.is_queued_for_deletion():
 		return
+	if not gp.is_inside_tree():
+		# Scene teardown (_exit_tree during a map switch): the incoming
+		# scene is still busy setting up, so parking into its pool root
+		# fails add_child and leaks orphans. Freeing is cheap here; live
+		# rebinds (setup) still park normally below.
+		gp.queue_free()
+		return
 	gp.emitting = false
 	gp.visible = false
 	if pool.size() >= cap:
 		gp.queue_free()
 		return
 	var root := ExplosionScript.vfx_pool_root(gp)
-	if root != null and is_instance_valid(root):
+	if root != null and is_instance_valid(root) and root.is_inside_tree():
 		if gp.get_parent() != root:
 			if gp.get_parent() != null:
 				gp.reparent(root, false)

@@ -143,7 +143,7 @@ func _test_campaign_replay() -> void:
 	Global.play_mode = Global.PlayMode.COMBAT
 	Global.special_mission = 0
 	Global.combat_mission = 1
-	var lvl := (load("res://sceneries/VillageLevel.tscn") as PackedScene).instantiate()
+	var lvl := (load("res://sceneries/BigLevel.tscn") as PackedScene).instantiate()
 	add_child(lvl)
 	await get_tree().process_frame
 	await get_tree().physics_frame
@@ -274,8 +274,10 @@ func _test_infantry_rig_and_crouch() -> void:
 	add_child(rig)
 	await get_tree().process_frame
 	var rig_ok := rig.setup_rig(0)
-	_check(rig_ok and rig.rifle_pivot != null and rig.get_node_or_null("RiflePivot") != null,
-			"DetailedSoldierRig creates procedural RiflePivot")
+	var authored := bool(rig.get("_uses_authored_anims"))
+	_check(rig_ok and rig.rifle_pivot != null \
+			and rig.find_child("RiflePivot", true, false) != null,
+			"DetailedSoldierRig creates RiflePivot")
 
 	var w_bone := int(rig.call("_bone", DetailedSoldierRig.WEAPON_BONE_NAME))
 	var remaining_weapon_verts := 0
@@ -300,33 +302,55 @@ func _test_infantry_rig_and_crouch() -> void:
 	_check(remaining_weapon_verts == 0,
 			"DetailedSoldierRig strips baked weapon Line01_028 (verts=%d)" % remaining_weapon_verts)
 
-	# 2. Crouch kinematics: constant foot height, forward knees, flat foot pitch.
-	var sk := rig.skeleton
-	var b_pel := int(rig.get("_b_pelvis"))
-	var b_calf_l := int(rig.get("_b_calf_l"))
-	var b_foot_l := int(rig.get("_b_foot_l"))
-	var foot_y_by_crouch: Dictionary = {}
-	for c in [0.0, 0.5, 1.0]:
-		rig.set("_crouch_target", c)
-		rig.set("_crouch_t", c)
-		rig.set("_crouch", c * c * (3.0 - 2.0 * c))
-		rig.call("_update_pose", 0.0)
-		sk.force_update_all_bone_transforms()
-		var to_rig := rig.global_transform.affine_inverse() * sk.global_transform
-		var pel_p := to_rig * sk.get_bone_global_pose(b_pel).origin
-		var knee_p := to_rig * sk.get_bone_global_pose(b_calf_l).origin
-		var foot_p := to_rig * sk.get_bone_global_pose(b_foot_l).origin
-		var foot_by := (to_rig.basis * sk.get_bone_global_pose(b_foot_l).basis.y).normalized()
-		foot_y_by_crouch[c] = foot_p.y
-		_check(absf(foot_p.y - float(foot_y_by_crouch[0.0])) <= 0.005,
-				"crouch=%.1f keeps foot anchored vertically (y=%.3f vs %.3f)" % [
-					c, foot_p.y, float(foot_y_by_crouch[0.0])])
-		_check(foot_by.y > -0.25,
-				"crouch=%.1f keeps foot level without ankle flip (by.y=%.3f)" % [c, foot_by.y])
-		if c >= 0.9:
-			_check(knee_p.z < pel_p.z,
-					"crouch=%.1f bends knees forward (-Z: knee=%.3f < pel=%.3f)" % [
-						c, knee_p.z, pel_p.z])
+	# 2. Crouch pose: authored GLBs own the skeleton and blend the baked
+	# Take_Cover / Cover_Peek_Fire clips; only legacy meshes use the
+	# procedural solver, so measure kinematics there and clip state here.
+	if authored:
+		var ap := rig.get("_anim_player") as AnimationPlayer
+		_check(ap != null and ap.has_animation("Take_Cover") \
+				and ap.has_animation("Cover_Peek_Fire"),
+				"authored rig ships Take_Cover + Cover_Peek_Fire clips")
+		if ap != null:
+			rig.set("_crouch_target", 1.0)
+			rig.set("_crouch_t", 1.0)
+			rig.set("_crouch", 1.0)
+			rig.call("_update_authored_animation", 0.0)
+			_check(str(rig.get("_active_anim")) == "Take_Cover",
+					"authored crouch blends to Take_Cover (%s)" % str(rig.get("_active_anim")))
+			rig.set("_crouch_target", 0.0)
+			rig.set("_crouch_t", 0.0)
+			rig.set("_crouch", 0.0)
+			rig.set("_walk_stride", 0.0)
+			rig.call("_update_authored_animation", 0.0)
+			_check(str(rig.get("_active_anim")) == "Idle_Ready",
+					"authored stand-up returns to Idle_Ready (%s)" % str(rig.get("_active_anim")))
+	else:
+		var sk := rig.skeleton
+		var b_pel := int(rig.get("_b_pelvis"))
+		var b_calf_l := int(rig.get("_b_calf_l"))
+		var b_foot_l := int(rig.get("_b_foot_l"))
+		var foot_y_by_crouch: Dictionary = {}
+		for c in [0.0, 0.5, 1.0]:
+			rig.set("_crouch_target", c)
+			rig.set("_crouch_t", c)
+			rig.set("_crouch", c * c * (3.0 - 2.0 * c))
+			rig.call("_update_pose", 0.0)
+			sk.force_update_all_bone_transforms()
+			var to_rig := rig.global_transform.affine_inverse() * sk.global_transform
+			var pel_p := to_rig * sk.get_bone_global_pose(b_pel).origin
+			var knee_p := to_rig * sk.get_bone_global_pose(b_calf_l).origin
+			var foot_p := to_rig * sk.get_bone_global_pose(b_foot_l).origin
+			var foot_by := (to_rig.basis * sk.get_bone_global_pose(b_foot_l).basis.y).normalized()
+			foot_y_by_crouch[c] = foot_p.y
+			_check(absf(foot_p.y - float(foot_y_by_crouch[0.0])) <= 0.005,
+					"crouch=%.1f keeps foot anchored vertically (y=%.3f vs %.3f)" % [
+						c, foot_p.y, float(foot_y_by_crouch[0.0])])
+			_check(foot_by.y > -0.25,
+					"crouch=%.1f keeps foot level without ankle flip (by.y=%.3f)" % [c, foot_by.y])
+			if c >= 0.9:
+				_check(knee_p.z < pel_p.z,
+						"crouch=%.1f bends knees forward (-Z: knee=%.3f < pel=%.3f)" % [
+							c, knee_p.z, pel_p.z])
 
 	# 3. Mobile LOD resume immediately snaps crouch blend to _crouch_target.
 	rig.set_mobile_animation_lod(300.0)
@@ -392,32 +416,18 @@ func _test_infantry_rig_and_crouch() -> void:
 	var s_rig := DetailedSoldierRig.new()
 	add_child(s_rig)
 	await get_tree().process_frame
-	var s_ok := s_rig.setup_rig(1, "spetsnaz")
+	var s_ok := s_rig.setup_rig(1, "sniper")
 	_check(s_ok and s_rig.rifle_pivot != null and s_rig.skeleton != null,
-			"Spetsnaz DetailedSoldierRig loads with procedural RiflePivot")
-	if s_ok and s_rig.skeleton != null:
-		var s_sk := s_rig.skeleton
-		var sb_pel := int(s_rig.get("_b_pelvis"))
-		var sb_calf := int(s_rig.get("_b_calf_l"))
-		var sb_foot := int(s_rig.get("_b_foot_l"))
-		s_rig.set("_crouch_target", 0.0)
-		s_rig.set("_crouch_t", 0.0)
-		s_rig.set("_crouch", 0.0)
-		s_rig.call("_update_pose", 0.0)
-		var s_to_rig := s_rig.global_transform.affine_inverse() * s_sk.global_transform
-		var s_foot0 := (s_to_rig * s_sk.get_bone_global_pose(sb_foot).origin).y
-		s_rig.set("_crouch_target", 1.0)
-		s_rig.set("_crouch_t", 1.0)
-		s_rig.set("_crouch", 1.0)
-		s_rig.call("_update_pose", 0.0)
-		s_to_rig = s_rig.global_transform.affine_inverse() * s_sk.global_transform
-		var s_pel := s_to_rig * s_sk.get_bone_global_pose(sb_pel).origin
-		var s_knee := s_to_rig * s_sk.get_bone_global_pose(sb_calf).origin
-		var s_foot1 := (s_to_rig * s_sk.get_bone_global_pose(sb_foot).origin).y
-		_check(absf(s_foot1 - s_foot0) <= 0.015,
-				"Spetsnaz crouch keeps foot vertically anchored (dy=%.4f)" % absf(s_foot1 - s_foot0))
-		_check(s_knee.z < s_pel.z,
-				"Spetsnaz crouch bends knees forward (-Z: knee=%.3f < pel=%.3f)" % [s_knee.z, s_pel.z])
+			"Sniper DetailedSoldierRig loads with RiflePivot")
+	if s_ok and bool(s_rig.get("_uses_authored_anims")):
+		var sap := s_rig.get("_anim_player") as AnimationPlayer
+		if sap != null:
+			s_rig.set("_crouch_target", 1.0)
+			s_rig.set("_crouch_t", 1.0)
+			s_rig.set("_crouch", 1.0)
+			s_rig.call("_update_authored_animation", 0.0)
+			_check(str(s_rig.get("_active_anim")) == "Take_Cover",
+					"Sniper crouch blends to Take_Cover (%s)" % str(s_rig.get("_active_anim")))
 	s_rig.queue_free()
 
 	arena.queue_free()
