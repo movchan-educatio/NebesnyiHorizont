@@ -3064,8 +3064,11 @@ func _is_air() -> bool:
 
 func _arena_limit() -> float:
 	var scene := _find_level_scene()
-	if scene != null and scene.get("MAP_GROUND_SAFE") != null:
-		return maxf(VEHICLE_GROUND_BOUND, (float(scene.get("MAP_GROUND_SAFE")) if scene.get("MAP_GROUND_SAFE") != null else 0.0) - 10.0)
+	if scene != null:
+		if _is_air() and scene.get("MAP_AIR_SAFE") != null:
+			return maxf(VEHICLE_AIR_BOUND, float(scene.get("MAP_AIR_SAFE")) - 10.0)
+		if scene.get("MAP_GROUND_SAFE") != null:
+			return maxf(VEHICLE_GROUND_BOUND, float(scene.get("MAP_GROUND_SAFE")) - 10.0)
 	return VEHICLE_AIR_BOUND if _is_air() else VEHICLE_GROUND_BOUND
 
 

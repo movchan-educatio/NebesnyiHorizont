@@ -553,10 +553,23 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Returns true only when a physical store was actually released.  The level
 ## uses this to avoid hiding the pylon model when the guard rejects the drop.
+func _has_mounted_weapon() -> bool:
+	var p := get_parent()
+	if p != null and p.has_method("_has_mounted_weapon"):
+		return bool(p.call("_has_mounted_weapon"))
+	return Global != null \
+			and not (Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training) \
+			and Global.play_mode != Global.PlayMode.TUTORIAL \
+			and DroneCatalog.weapon_allowed(Global.drone_preset) \
+			and Global.get_drone_weapon() != "none"
+
+
 func drop_payload() -> bool:
 	if not is_inside_tree():
 		return false
 	if _drone == null or not is_instance_valid(_drone) or _lost:
+		return false
+	if _has_mounted_weapon():
 		return false
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var is_combat: bool = bool(p.get("combat", false))
@@ -1006,8 +1019,28 @@ func _on_drone_respawned() -> void:
 func _update_hud() -> void:
 	if _hud == null or not is_instance_valid(_hud):
 		return
-	_hud.call("set_stats", targets_total - targets_destroyed, targets_total, ammo,
-			payload_count, score, drone_health, drone_max_health, _format_time(_elapsed))
+	var hud_ammo := ammo
+	var hud_ammo_max := payload_count
+	var weapon_label := ""
+	if _has_mounted_weapon():
+		var parent_node := get_parent()
+		var wc: Variant = parent_node.get("_weapon_controller") if parent_node != null else null
+		if wc != null and is_instance_valid(wc):
+			hud_ammo = int(wc.get("_ammo")) if wc.get("_ammo") != null else 0
+			hud_ammo_max = int(wc.get("_max_ammo")) if wc.get("_max_ammo") != null else 0
+			var wid := str(wc.get("weapon_id"))
+			var is_en := MenuUI.is_english() if MenuUI != null else false
+			match wid:
+				"shotgun":
+					weapon_label = "SHOTGUN" if is_en else "ДРОБОВИК"
+				"mg":
+					weapon_label = "MG" if is_en else "КУЛЕМЕТ"
+				"launcher":
+					weapon_label = "GL-40" if is_en else "ГРАНАТ."
+				"rocket":
+					weapon_label = "ROCKET" if is_en else "РАКЕТА"
+	_hud.call("set_stats", targets_total - targets_destroyed, targets_total, hud_ammo,
+			hud_ammo_max, score, drone_health, drone_max_health, _format_time(_elapsed), weapon_label)
 
 
 func _message(text: String, color: Color = Color(0.85, 1.0, 0.65), duration: float = 2.0) -> void:

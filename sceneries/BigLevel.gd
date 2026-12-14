@@ -5213,7 +5213,7 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 			shifted = _sanitize_ground_waypoints(shifted, true)
 		if hostile and not shifted.is_empty():
 			var min_dist := MIN_ENEMY_SPAWN_DIST_AIR if is_air else MIN_ENEMY_SPAWN_DIST_GROUND
-			var bound := minf(MAP_AIR_SAFE, Vehicle.VEHICLE_AIR_BOUND) if is_air else MAP_GROUND_SAFE
+			var bound := maxf(MAP_AIR_SAFE, Vehicle.VEHICLE_AIR_BOUND) if is_air else MAP_GROUND_SAFE
 			var sp := _player_spawn_xz()
 			var best_idx := 0
 			var best_d := -1.0
@@ -9788,6 +9788,8 @@ func _setup_drone_weapon() -> void:
 
 
 func _ammo_count() -> int:
+	if _has_mounted_weapon() and _weapon_controller != null and is_instance_valid(_weapon_controller):
+		return int(_weapon_controller.get("_ammo")) if _weapon_controller.get("_ammo") != null else 0
 	if _heavy_bomber:
 		return _bomb_nodes.size()
 	var p := DroneCatalog.preset(Global.drone_preset)

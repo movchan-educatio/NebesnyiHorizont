@@ -747,19 +747,20 @@ func _launch_rocket(muzzle_world: Vector3, forward: Vector3, aim_point: Vector3)
 	var delta_vec := aim_point - spawn_pos
 	var dist := delta_vec.length()
 	var u := delta_vec.normalized() if dist > 0.01 else forward
+	var proj_grav := 0.75 if weapon_id == "rocket" else ROCKET_GRAVITY
 	var t := clampf(dist / maxf(speed + v_inh.dot(u), speed * 0.5), 0.01, ROCKET_LIFE * 0.85)
 	for _iter in range(3):
 		var t_g := minf(t, 2.2)
-		var req_prop := delta_vec / t + Vector3.UP * (0.5 * ROCKET_GRAVITY * (t_g + 0.016)) - v_inh
+		var req_prop := delta_vec / t + Vector3.UP * (0.5 * proj_grav * (t_g + 0.016)) - v_inh
 		var req_len := req_prop.length()
 		if req_len > 0.01:
 			t = clampf(t * (req_len / speed), 0.01, ROCKET_LIFE * 0.85)
 	var t_g_final := minf(t, 2.2)
-	var req_final := delta_vec / t + Vector3.UP * (0.5 * ROCKET_GRAVITY * (t_g_final + 0.016)) - v_inh
+	var req_final := delta_vec / t + Vector3.UP * (0.5 * proj_grav * (t_g_final + 0.016)) - v_inh
 	var launch_dir := req_final.normalized() if req_final.length_squared() > 0.0001 else u
 	var velocity := launch_dir * speed + v_inh
 	_orient_rocket(node, velocity)
-	_rockets.append({"node": node, "vel": velocity, "life": ROCKET_LIFE})
+	_rockets.append({"node": node, "vel": velocity, "life": ROCKET_LIFE, "grav": proj_grav})
 	CombatSfxScript.attach_gl40_whistle(node)
 	CombatSfxScript.play_player_launcher(level, -1.0)
 
@@ -788,7 +789,8 @@ func _step_rockets(delta: float) -> void:
 			_rockets.remove_at(i)
 			continue
 		var velocity: Vector3 = rocket["vel"]
-		velocity.y -= ROCKET_GRAVITY * delta
+		var proj_grav := float(rocket.get("grav", ROCKET_GRAVITY))
+		velocity.y -= proj_grav * delta
 		var from := node.global_position
 		var next_pos := from + velocity * delta
 		var hit: Dictionary = _raycast_combat(space, from, next_pos, exclude) if space != null else {}

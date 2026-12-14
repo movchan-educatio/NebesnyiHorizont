@@ -130,13 +130,15 @@ func _make_vignette() -> GradientTexture2D:
 
 
 func set_stats(remaining: int, total: int, ammo: int, ammo_max: int, score: int,
-		health: float, health_max: float, time_text: String) -> void:
+		health: float, health_max: float, time_text: String, weapon_label: String = "") -> void:
 	var t_txt := "TGT %d/%d" % [remaining, total]
 	if t_txt != _last_targets_txt:
 		_last_targets_txt = t_txt
 		targets_label.text = t_txt
 	var a_txt: String
-	if ammo_max <= 0:
+	if not weapon_label.is_empty():
+		a_txt = "%s %d/%d" % [weapon_label, ammo, ammo_max]
+	elif ammo_max <= 0:
 		a_txt = _tx("СКИД: ВІДСУТНІЙ", "PAYLOAD: NONE")
 	else:
 		a_txt = _tx("СКИД %d/%d" % [ammo, ammo_max], "DROP %d/%d" % [ammo, ammo_max])
