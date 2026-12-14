@@ -13200,11 +13200,16 @@ func _refresh_model_visibility() -> void:
 		return
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var fpv_cam := get_node_or_null("Drone/FPVCamera") as Camera3D
-	var third_person := (camera != null and camera.name != "FPVCamera") or _bomb_cam_active
+	var third_person := (camera != null and camera.name != "FPVCamera") and not _bomb_cam_active
 	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
 			and not Global.combat_training
 	var show_wh := (not is_freestyle) and (not _has_mounted_weapon()) and _has_hanging_warhead()
-	if not third_person:
+	if _bomb_cam_active:
+		# Downward belly bomb sight must never be blocked by the drone body or belly weapon barrels.
+		_model_root.visible = false
+		_apply_combat_fpv_camera(false, p)
+		DronePropellerSystemScript.update_fpv_prop_blur(_model_root, [], false)
+	elif not third_person:
 		_model_root.visible = _rig_visible
 		_apply_combat_fpv_camera(false, p)
 		var cam_pos: Vector3 = fpv_cam.get_meta("base_pos", p.get("fpv_cam_pos", Vector3.ZERO)) \
@@ -13287,11 +13292,8 @@ func _configure_quad_ufds_fpv(model: Node3D, _p: Dictionary) -> void:
 		if is_wh:
 			m.visible = show_warhead
 			continue
-		if lname.contains("_duct"):
-			m.visible = true
-			continue
-		if lname.contains("duct") and _local_pos_in(m, ref_space).z < -0.005:
-			m.visible = true
+		if lname.contains("duct"):
+			m.visible = false
 			continue
 		m.visible = false
 

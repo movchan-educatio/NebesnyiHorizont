@@ -1624,9 +1624,9 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			if pid == "komar" or pid == "shmel":
 				m.visible = false
 				continue
-			# Keep freestyle_3 cinewhoop ducts; other combat quads show only front props + warhead.
+			# Hide oversized prop ducts in FPV so the lower frame stays clear.
 			if lname.contains("duct"):
-				m.visible = (pid == "freestyle_3")
+				m.visible = false
 				continue
 			var is_front_hw := (lname.contains("_fl") or lname.contains("_fr")) \
 					and not lname.contains("screw") and not lname.contains("slot")

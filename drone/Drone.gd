@@ -2026,10 +2026,8 @@ func _update_fpv_prop_blur_safe(model: Node3D, rpms: Array, fpv_c: Camera3D, is_
 			disk.scale = Vector3(s, 1.0, s)
 			if best_safe < 0.65 and disk.material_override is StandardMaterial3D:
 				var sm := disk.material_override as StandardMaterial3D
-				var fade := clampf((best_safe - 0.35) / 0.30, 0.0, 1.0)
+				var fade := clampf((best_safe - 0.20) / 0.45, 0.45, 1.0)
 				sm.albedo_color.a *= fade
-				if sm.albedo_color.a <= 0.02:
-					disk.visible = false
 		else:
 			disk.scale = Vector3.ONE
 

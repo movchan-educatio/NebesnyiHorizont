@@ -630,17 +630,7 @@ func _build_tilt_row(column_width: float) -> Control:
 	_tilt_value_lbl = MenuUI.body("", 13, MenuUI.ACCENT)
 	_tilt_value_lbl.custom_minimum_size = Vector2(40, 0)
 	row.add_child(_tilt_value_lbl)
-	var eye := Button.new()
-	eye.text = "FPV"
-	eye.toggle_mode = true
-	eye.custom_minimum_size = Vector2(52, 30)
-	eye.toggled.connect(func(on: bool):
-		_fpv_eye_active = on
-		_apply_tilt_preview(true)
-		if not on:
-			_fit_preview_camera()
-	)
-	row.add_child(eye)
+	# FPV preview camera mode removed.
 	var reset := Button.new()
 	reset.text = "↺"
 	reset.custom_minimum_size = Vector2(34, 30)
@@ -662,11 +652,8 @@ func _refresh_tilt_ui() -> void:
 		_tilt_value_lbl.text = "%d°" % int(roundf(tilt))
 
 
-func _apply_tilt_preview(visibility_changed: bool) -> void:
-	if _holder == null:
-		return
-	FpvTiltPreviewScript.apply_live_preview(_holder, _pending, _preview_camera,
-			_fpv_eye_active, GameSettings.get_camera_tilt(_pending), visibility_changed)
+func _apply_tilt_preview(_visibility_changed: bool) -> void:
+	_fpv_eye_active = false
 
 
 func _on_preview_resized() -> void:

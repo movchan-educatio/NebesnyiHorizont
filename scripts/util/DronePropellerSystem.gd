@@ -651,13 +651,13 @@ static func _get_fpv_blur_texture(tint: Color) -> GradientTexture2D:
 		return _fpv_blur_tex_cache[key] as GradientTexture2D
 	var col := tint.lightened(0.28)
 	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.25, 0.62, 0.86, 0.96, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.20, 0.58, 0.84, 0.95, 1.0])
 	grad.colors = PackedColorArray([
-		Color(0.08, 0.09, 0.10, 0.0),
-		Color(0.10, 0.11, 0.12, 0.16),
-		Color(col.r * 0.45, col.g * 0.45, col.b * 0.45, 0.22),
-		Color(col.r, col.g, col.b, 0.52),
-		Color(col.r * 1.1, col.g * 1.1, col.b * 1.1, 0.28),
+		Color(0.10, 0.11, 0.12, 0.12),
+		Color(0.14, 0.15, 0.17, 0.36),
+		Color(col.r * 0.55, col.g * 0.55, col.b * 0.55, 0.46),
+		Color(col.r, col.g, col.b, 0.82),
+		Color(col.r * 1.12, col.g * 1.12, col.b * 1.12, 0.48),
 		Color(col.r, col.g, col.b, 0.0),
 	])
 	var tex := GradientTexture2D.new()
@@ -751,12 +751,19 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool) -> vo
 			continue
 		var slot_idx := int(pv.get_meta("motor_slot", i % maxi(rpms.size(), 1)))
 		var rpm := float(rpms[slot_idx % rpms.size()]) if not rpms.is_empty() else 0.0
-		var spinning := absf(rpm) > 1200.0
-		_set_pivot_blades_visible(pv, not spinning or dmg_state == PROP_CHIPPED)
+		var abs_rpm := absf(rpm)
+		var spinning := abs_rpm > 1200.0
+		# Never hide 3D blades when no blur disk exists, and keep blades visible
+		# during spin-up so props never vanish in FPV view.
+		var show_blades := (disk == null) or (abs_rpm < 4800.0) or (dmg_state == PROP_CHIPPED)
+		_set_pivot_blades_visible(pv, show_blades)
 		if disk == null:
 			continue
-		var blur_a := clampf((absf(rpm) - 1200.0) / 14000.0, 0.0, 1.0) * (0.20 if dmg_state == PROP_CHIPPED else 0.42)
-		disk.visible = blur_a > 0.02
+		var rpm_t := clampf((abs_rpm - 1200.0) / 12000.0, 0.0, 1.0)
+		var blur_a := (0.32 + rpm_t * 0.46) if spinning else 0.0
+		if dmg_state == PROP_CHIPPED:
+			blur_a *= 0.55
+		disk.visible = spinning and blur_a > 0.02
 		if disk.visible and disk.material_override is StandardMaterial3D:
 			var sm := disk.material_override as StandardMaterial3D
 			sm.albedo_color.a = blur_a

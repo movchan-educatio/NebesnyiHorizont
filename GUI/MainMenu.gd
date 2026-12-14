@@ -2385,14 +2385,7 @@ func _build_3d_drone_card() -> Control:
 	_tilt_value_lbl.add_theme_font_size_override("font_size", 11)
 	_tilt_value_lbl.add_theme_color_override("font_color", MenuUI.FPV_CYAN)
 	tilt_row.add_child(_tilt_value_lbl)
-	_fpv_eye_btn = Button.new()
-	_fpv_eye_btn.text = "FPV"
-	_fpv_eye_btn.toggle_mode = true
-	_fpv_eye_btn.tooltip_text = _ui_text("Перегляд з FPV-камери", "View through the FPV camera")
-	_fpv_eye_btn.custom_minimum_size = Vector2(46, 26)
-	_fpv_eye_btn.add_theme_font_size_override("font_size", 11)
-	_fpv_eye_btn.toggled.connect(_on_fpv_eye_toggled)
-	tilt_row.add_child(_fpv_eye_btn)
+	# FPV preview camera mode removed.
 	var tilt_reset := Button.new()
 	tilt_reset.text = "↺"
 	tilt_reset.tooltip_text = _ui_text("Скинути кут камери", "Reset Camera Tilt")
@@ -2606,11 +2599,8 @@ func _refresh_tilt_ui() -> void:
 		_tilt_value_lbl.text = "%d°" % int(roundf(tilt))
 
 
-func _apply_tilt_preview(visibility_changed: bool) -> void:
-	if _model_holder == null or not is_instance_valid(_model_holder):
-		return
-	FpvTiltPreviewScript.apply_live_preview(_model_holder, Global.drone_preset, _camera,
-			_fpv_eye_active, GameSettings.get_camera_tilt(Global.drone_preset), visibility_changed)
+func _apply_tilt_preview(_visibility_changed: bool) -> void:
+	_fpv_eye_active = false
 
 
 func _on_tilt_slider_changed(value: float) -> void:

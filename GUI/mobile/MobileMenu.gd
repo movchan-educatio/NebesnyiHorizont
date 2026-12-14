@@ -1765,59 +1765,8 @@ func _build_3d_hero() -> Control:
 	)
 	quick_row.add_child(tut_btn)
 
-	var ct_done := Global.is_combat_training_completed()
-	var ct_text := ("3 STEPS · OK" if ct_done else "3 STEPS") if is_en \
-			else ("3 КРОКИ · OK" if ct_done else "3 КРОКИ")
-	var ct_btn := _button(ct_text, 44, false, "ghost")
-	ct_btn.icon = MenuIcons.icon_check(VoltThemeScript.GOOD, 20) if ct_done else MenuIcons.icon_target(VoltThemeScript.YELLOW, 20)
-	ct_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	ct_btn.expand_icon = false
-	ct_btn.add_theme_constant_override("h_separation", _gap(7))
-	ct_btn.add_theme_font_size_override("font_size", _fs_small(14))
-	ct_btn.tooltip_text = "Combat training: 3 steps" if is_en else "Бойове тренування: 3 кроки"
-	ct_btn.pressed.connect(func():
-		_selected_mode = Global.PlayMode.TRAINING
-		_selected_map = "promzona_plavni"
-		_launch(true)
-	)
-	quick_row.add_child(ct_btn)
-
-	var hud_quick_btn := _button("HUD", 44, false, "ghost")
-	hud_quick_btn.name = "HomeHudEditorButton"
-	hud_quick_btn.icon = MenuIcons.icon_sliders(VoltThemeScript.YELLOW, 18)
-	hud_quick_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	hud_quick_btn.expand_icon = false
-	hud_quick_btn.add_theme_constant_override("h_separation", _gap(5))
-	hud_quick_btn.add_theme_font_size_override("font_size", _fs_small(13))
-	hud_quick_btn.tooltip_text = "Customize HUD & Safe Area" if is_en else "Редактор HUD та Safe Area"
-	hud_quick_btn.pressed.connect(_open_touch_layout_settings)
-	quick_row.add_child(hud_quick_btn)
-
-	var orbit_pill := PanelContainer.new()
-	orbit_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	orbit_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	orbit_pill.add_theme_stylebox_override("panel", VoltThemeScript.pill_box(
-			Color(0.055, 0.055, 0.062, 0.80), VoltThemeScript.BORDER, _gap(10), _gap(5)))
-	quick_row.add_child(orbit_pill)
-
-	var orbit_cue := HBoxContainer.new()
-	orbit_cue.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	orbit_cue.alignment = BoxContainer.ALIGNMENT_CENTER
-	orbit_cue.add_theme_constant_override("separation", _gap(5))
-	orbit_pill.add_child(orbit_cue)
-
-	var orbit_ico := TextureRect.new()
-	orbit_ico.texture = MenuIcons.icon_rotate(VoltThemeScript.STONE_DIM, 14)
-	orbit_ico.custom_minimum_size = Vector2(_fs_small(13), _fs_small(13))
-	orbit_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	orbit_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	orbit_ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	orbit_cue.add_child(orbit_ico)
-
-	var orbit_lbl := _label("360°", 10, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
-	orbit_lbl.add_theme_font_size_override("font_size", _fs_small(10))
-	orbit_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	orbit_cue.add_child(orbit_lbl)
+	# Removed duplicate top-right buttons (3 КРОКИ, HUD quick button, 360° pill):
+	# combat training is in Play, HUD editor is in Settings, and 360° swipe works directly.
 
 	# Compact Translucent Intel & Updates Strip
 	var chg_card := PanelContainer.new()
@@ -1924,28 +1873,7 @@ func _build_3d_hero() -> Control:
 	next_btn.pressed.connect(_select_next_drone)
 	cycle_row.add_child(next_btn)
 
-	var hangar_btn := _button("HANGAR" if is_en else "АНГАР", 50, false, "ghost")
-	hangar_btn.icon = MenuIcons.icon_hangar(VoltThemeScript.STONE, 18)
-	hangar_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	hangar_btn.expand_icon = false
-	hangar_btn.add_theme_constant_override("h_separation", _gap(7))
-	hangar_btn.add_theme_font_size_override("font_size", _fs_small(14))
-	hangar_btn.custom_minimum_size = Vector2(_ui_sz(122), _ui_sz(50))
-	hangar_btn.pressed.connect(func(): _show("drone"))
-	cycle_row.add_child(hangar_btn)
-
-	var shell_btn := _button("", 50, false, "secondary")
-	shell_btn.name = "HeroShellSpinButton"
-	shell_btn.icon = MenuIcons.icon_rotate(VoltThemeScript.YELLOW, 20)
-	shell_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	shell_btn.expand_icon = false
-	shell_btn.custom_minimum_size = Vector2(_ui_sz(50), _ui_sz(50))
-	shell_btn.tooltip_text = "Скид гільз" if not is_en else "Roll & drop shells"
-	shell_btn.pressed.connect(func():
-		if _hero_diorama != null and is_instance_valid(_hero_diorama):
-			_hero_diorama.apply_swipe_spin(0.45)
-	)
-	cycle_row.add_child(shell_btn)
+	# Removed duplicate АНГАР (already in left sidebar) and ↻ shell-spin buttons.
 
 	bottom_selector.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
@@ -2304,15 +2232,7 @@ func _build_tilt_row(target: String) -> Control:
 		_apply_tilt_preview(target, false)
 	)
 	row.add_child(slider)
-	var eye := _button("FPV", 34, false, "ghost")
-	eye.toggle_mode = true
-	eye.mouse_filter = Control.MOUSE_FILTER_STOP
-	eye.custom_minimum_size = Vector2(_ui_sz(56), _ui_sz(34))
-	eye.add_theme_font_size_override("font_size", _fs_small(12))
-	eye.toggled.connect(func(on: bool):
-		_set_fpv_eye(target, on)
-	)
-	row.add_child(eye)
+	# FPV showcase preview mode removed — keep 3D orbit showcase clean.
 	var reset := _button("↺", 34, false, "ghost")
 	reset.mouse_filter = Control.MOUSE_FILTER_STOP
 	reset.custom_minimum_size = Vector2(_ui_sz(40), _ui_sz(34))
@@ -2324,7 +2244,7 @@ func _build_tilt_row(target: String) -> Control:
 		_apply_tilt_preview(target, false)
 	)
 	row.add_child(reset)
-	_tilt_rows[target] = {"slider": slider, "lbl": lbl, "eye": eye}
+	_tilt_rows[target] = {"slider": slider, "lbl": lbl}
 	_refresh_tilt_row(target)
 	return row
 
@@ -2350,13 +2270,8 @@ func _refresh_settings_tilt_row() -> void:
 		_settings_tilt_lbl.text = "%d°" % int(roundf(tilt))
 
 
-func _apply_tilt_preview(target: String, visibility_changed: bool) -> void:
-	var holder := _tilt_holder(target)
-	if holder == null or not is_instance_valid(holder):
-		return
-	FpvTiltPreviewScript.apply_live_preview(holder, _tilt_preset(target), _tilt_camera(target),
-			_fpv_eye_target == target, GameSettings.get_camera_tilt(_tilt_preset(target)),
-			visibility_changed)
+func _apply_tilt_preview(_target: String, _visibility_changed: bool) -> void:
+	_fpv_eye_target = ""
 
 
 func _set_fpv_eye(target: String, on: bool) -> void:
@@ -4937,6 +4852,11 @@ func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 			if holder == _hangar_holder:
 				_refit_hangar_model(model)
 				_fit_hangar_camera()
+			elif holder == _hero_holder:
+				var hero_sz: float = 0.38 if DroneCatalog.is_vtol(int(entry[1])) else 0.56
+				MenuUI.fit_preview_model(model, hero_sz, -0.205)
+				_ensure_preview_scale(_hero_holder, model, hero_sz, -0.205)
+				_fit_hero_camera()
 			if holder == _hangar_holder and weapon != null:
 				# Hangar pods carry an authored slow "Inspect" turntable clip.
 				for ap in weapon.find_children("*", "AnimationPlayer", true, false):
