@@ -1913,18 +1913,205 @@ static func play_drop(parent: Node, world_position: Vector3, volume_db: float = 
 	player.finished.connect(player.queue_free)
 
 
-## FPV Drone / vessel motor sound synthesis.  Each kind has its own harmonic
-## stack, blade-pass beat, whistle and aerodynamic wash.  Deterministic seeded
-## noise keeps the cached sample identical between runs (QA waveform hashes).
+## Recorded rotor bands: the FPV quadcopter recording packed by
+## tools/pack_recorded_sfx.py into res://Assets/Audio/SFX/Propellers/looped.
+## The eight bands form the RPM ladder 46 -> 176 Hz, one band per stage.
+const ROTOR_LOOP_PATHS: Array[String] = [
+	"res://Assets/Audio/SFX/Propellers/looped/idle_loop.wav",
+	"res://Assets/Audio/SFX/Propellers/looped/motor1_loop.wav",
+	"res://Assets/Audio/SFX/Propellers/looped/motor2_loop.wav",
+	"res://Assets/Audio/SFX/Propellers/looped/motor3_loop.wav",
+	"res://Assets/Audio/SFX/Propellers/looped/motor4_loop.wav",
+	"res://Assets/Audio/SFX/Propellers/looped/motor5_loop.wav",
+	"res://Assets/Audio/SFX/Propellers/looped/motor6_loop.wav",
+	"res://Assets/Audio/SFX/Propellers/looped/motor7_loop.wav",
+]
+const ROTOR_BAND_BLADE_HZ: Array[float] = [
+	46.0, 66.0, 86.0, 106.0, 126.0, 146.0, 166.0, 176.0,
+]
+## Mix level per band: hover stays quiet, the top band is the loudest stage.
+const ROTOR_BAND_TARGET_RMS: Array[float] = [
+	0.055, 0.065, 0.075, 0.085, 0.095, 0.105, 0.115, 0.125,
+]
+## Authored blade-pass frequency per motor kind, i.e. the numbers the
+## procedural synthesiser used.  They drive band choice and pitch trim.
 ##   0  5" combat quad       1  VTOL twin-prop      2  naval USV waterjet
 ##   3  Leleka pusher        4  Chaklun jet         5  Baba Yaga hexacopter
 ##   6  GRIM-7 long range    7  GRIM-7M high KV     8  Strila-8 tri-blade
-##   9  10" military lifter  10 Furia wing pusher   11 3" micro whoop
-##   12 5" juicy freestyle  13 7" cinematic cruiser
+##   9  10" military lifter  10 Furia wing pusher  11 3" micro whoop
+##   12 5" juicy freestyle   13 7" cinematic cruiser 14 Wraith 15 Komar  16 Shmel
+const ROTOR_KIND_BLADE_HZ: Array[float] = [
+	245.0, 134.0, 58.0, 94.0, 460.0, 64.0, 118.0,
+	156.0, 128.0, 86.0, 116.0, 340.0, 215.0, 106.0,
+	96.0, 355.0, 168.0,
+]
+
+## Drone / vessel motor sound.  The recorded rotor bands come first: a real
+## quadcopter carries blade-pass, bearing whine and aerodynamic wash that the
+## procedural synthesiser could only approximate.  A band is picked by nearest
+## RPM and pitch-trimmed, then level-matched to its stage of the RPM ladder.
+## Falls back to the procedural synthesiser when the WAVs are missing or the
+## import is compressed (no inspectable PCM payload).
 static func drone_motor_stream(kind: int = 0, with_propwash: bool = true) -> AudioStreamWAV:
 	var cache := _motor_streams if with_propwash else _motor_streams_clean
 	if cache.has(kind):
 		return cache[kind] as AudioStreamWAV
+	var recorded := _recorded_rotor_stream(kind, with_propwash)
+	var stream: AudioStreamWAV = recorded if recorded != null \
+			else _synth_drone_motor_stream(kind, with_propwash)
+	cache[kind] = stream
+	return stream
+
+
+## One recorded band, pitch-trimmed and level-matched to a single motor kind.
+## Returns null when no inspectable 16-bit PCM band is available.
+static func _recorded_rotor_stream(kind: int, with_propwash: bool = true) -> AudioStreamWAV:
+	var clamped := clampi(kind, 0, ROTOR_KIND_BLADE_HZ.size() - 1)
+	var target := ROTOR_KIND_BLADE_HZ[clamped]
+	var band := 0
+	var best := absf(log(target / ROTOR_BAND_BLADE_HZ[0]))
+	for i in range(1, ROTOR_BAND_BLADE_HZ.size()):
+		var distance := absf(log(target / ROTOR_BAND_BLADE_HZ[i]))
+		if distance < best:
+			best = distance
+			band = i
+	var source := _load_wav_asset(ROTOR_LOOP_PATHS[band], false)
+	if source == null or source.data.is_empty() \
+			or source.format != AudioStreamWAV.FORMAT_16_BITS:
+		return null
+	# Pitch trim happens in the PCM domain: the blade-pass frequency sets the
+	# note of the loop, so the recording is resampled rather than only retimed
+	# at playback.  That also makes every kind's waveform genuinely distinct.
+	var factor := clampf(target / ROTOR_BAND_BLADE_HZ[band], 0.55, 2.40)
+	var stream := _resample_wav(source, factor)
+	if stream == null:
+		return null
+	# A neighbouring band is mixed in at a kind-unique share, so fourteen drone
+	# kinds never share one identical loop even when they share a band.
+	var blend := (band + 1 + clamped % 3) % ROTOR_LOOP_PATHS.size()
+	var blend_share := 0.22 + 0.06 * float((clamped + band) % 4)
+	if blend != band:
+		var neighbour := _load_raw_wav_asset(ROTOR_LOOP_PATHS[blend], false)
+		if neighbour != null:
+			_bend_into_band(stream, neighbour, blend_share)
+	# Keep the recorded level ladder but clamp the trim: the quietest band sits
+	# near the noise floor, and a full normalisation would just amplify hiss.
+	var rms := _wav_payload_rms(stream.data)
+	var want := ROTOR_BAND_TARGET_RMS[band]
+	if not with_propwash:
+		want *= 0.6
+	if rms > 0.0001:
+		_scale_wav_payload(stream, clampf(want / rms, 0.2, 4.0))
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = maxi(1, stream.data.size() / (4 if stream.stereo else 2))
+	return stream
+
+
+## Resamples a 16-bit PCM stream by `factor` (>1 pitches up and shortens it)
+## with linear interpolation, keeping the source mix rate and channel layout.
+static func _resample_wav(source: AudioStreamWAV, factor: float) -> AudioStreamWAV:
+	if source == null or source.format != AudioStreamWAV.FORMAT_16_BITS:
+		return null
+	if factor <= 0.0:
+		return null
+	if is_equal_approx(factor, 1.0):
+		return source.duplicate() as AudioStreamWAV
+	var channels := 2 if source.stereo else 1
+	var src_frames := source.data.size() / (2 * channels)
+	if src_frames < 2:
+		return null
+	var out_frames := maxi(1, int(round(float(src_frames) / factor)))
+	var src: PackedByteArray = source.data
+	var out := PackedByteArray()
+	out.resize(out_frames * channels * 2)
+	for i in range(out_frames):
+		var pos := float(i) * factor
+		var i0 := mini(int(pos), src_frames - 1)
+		var i1 := mini(i0 + 1, src_frames - 1)
+		var frac := pos - float(i0)
+		for c in range(channels):
+			var a := float(src.decode_s16((i0 * channels + c) * 2))
+			var b := float(src.decode_s16((i1 * channels + c) * 2))
+			out.encode_s16((i * channels + c) * 2,
+					int(clampf(lerpf(a, b, frac), -32768.0, 32767.0)))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = source.mix_rate
+	stream.stereo = source.stereo
+	stream.data = out
+	return stream
+
+
+## Mixes a second recorded band under `stream` at `share` of its level.  The
+## payload is written back explicitly: `stream.data` returns a copy, so mutating
+## it in place would silently do nothing.
+static func _bend_into_band(stream: AudioStreamWAV, other: AudioStreamWAV, share: float) -> void:
+	if stream == null or other == null or share <= 0.0:
+		return
+	if stream.format != AudioStreamWAV.FORMAT_16_BITS \
+			or other.format != AudioStreamWAV.FORMAT_16_BITS:
+		return
+	if stream.stereo != other.stereo:
+		return
+	var channels := 2 if stream.stereo else 1
+	var frames := stream.data.size() / (2 * channels)
+	var other_frames := other.data.size() / (2 * channels)
+	if frames <= 0 or other_frames <= 0:
+		return
+	var step := float(other.mix_rate) / float(stream.mix_rate)
+	var data: PackedByteArray = stream.data
+	var other_data: PackedByteArray = other.data
+	for i in range(frames):
+		var pos := fmod(float(i) * step, float(other_frames))
+		var i0 := int(pos)
+		var i1 := mini(i0 + 1, other_frames - 1)
+		var frac := pos - float(i0)
+		for c in range(channels):
+			var idx := (i * channels + c) * 2
+			var a := float(other_data.decode_s16((i0 * channels + c) * 2))
+			var b := float(other_data.decode_s16((i1 * channels + c) * 2))
+			var mixed := float(data.decode_s16(idx)) + share * lerpf(a, b, frac)
+			data.encode_s16(idx, int(clampf(mixed, -32768.0, 32767.0)))
+	stream.data = data
+
+
+## Sampled RMS of a 16-bit PCM payload, normalised to [-1, 1].
+static func _wav_payload_rms(data: PackedByteArray) -> float:
+	var frames := data.size() / 2
+	if frames <= 0:
+		return 0.0
+	var stride := maxi(1, frames / 4096)
+	var sum := 0.0
+	var count := 0
+	var i := 0
+	while i < frames:
+		var sample := float(data.decode_s16(i * 2)) / 32768.0
+		sum += sample * sample
+		count += 1
+		i += stride
+	return sqrt(sum / float(maxi(count, 1)))
+
+
+## Scales a 16-bit PCM payload in place.  Never used on compiled payloads.
+static func _scale_wav_payload(wav: AudioStreamWAV, gain: float) -> void:
+	if wav == null or gain <= 0.0 or is_equal_approx(gain, 1.0):
+		return
+	if wav.format != AudioStreamWAV.FORMAT_16_BITS:
+		return
+	var data: PackedByteArray = wav.data
+	var frames := data.size() / 2
+	for i in range(frames):
+		var scaled := float(data.decode_s16(i * 2)) * gain
+		data.encode_s16(i * 2, int(clampf(scaled, -32768.0, 32767.0)))
+	wav.data = data
+
+
+## Fallback synthesiser: harmonic stack per kind, blade-pass beat, whistle and
+## aerodynamic wash.  Deterministic seeded noise keeps the cached sample
+## identical between runs (QA waveform hashes).  Used only when the recorded
+## rotor bands are unavailable.
+static func _synth_drone_motor_stream(kind: int = 0, with_propwash: bool = true) -> AudioStreamWAV:
 	var stream: AudioStreamWAV
 	match kind:
 		1:  # 134 Hz twin-prop thrum + 40 Hz flutter
@@ -1978,7 +2165,6 @@ static func drone_motor_stream(kind: int = 0, with_propwash: bool = true) -> Aud
 		_:  # 245 Hz sharp BLDC scream + 980 Hz whistle + 48 Hz beat
 			stream = _synth_quad_motor(22050, 1.0, 245.0, 7, 0.14 if with_propwash else 0.0, 980.0, 0.20,
 					48.0, 0.15 if with_propwash else 0.0, [1.0, 1.015], 0.18, 0.28)
-	cache[kind] = stream
 	return stream
 
 
