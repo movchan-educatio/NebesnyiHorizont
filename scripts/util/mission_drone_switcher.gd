@@ -250,7 +250,8 @@ func _eligible_presets() -> Array[int]:
 	if is_combat_or_ct:
 		var out: Array[int] = []
 		for i in range(DroneCatalog.count()):
-			if not DroneCatalog.is_uman(i):
+			if DroneCatalog.is_preset_available(i) and not DroneCatalog.is_uman(i) \
+					and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
 				out.append(i)
 		return out
 	return DroneCatalog.allowed_for_mode(Global.play_mode)
@@ -312,9 +313,16 @@ func _populate(level_root: Node, current_preset: int) -> void:
 				"ACTIVE TARGETS:  Armor: %d  ·  Vehicles/AA: %d  ·  Infantry: %d  ·  Air: %d"
 			) % [int(threats["armor"]), int(threats["soft"]), int(threats["infantry"]), int(threats["air"])]
 	else:
-		_threat_lbl.text = _tx(
-				"У бойовому режимі доступні бойові БПЛА (0–9). Натисніть карту для заміни борту.",
-				"Combat mode allows tactical UAVs (0–9). Tap a card to deploy.")
+		var is_combat_or_ct := Global.play_mode == Global.PlayMode.COMBAT \
+				or (Global.play_mode == Global.PlayMode.TRAINING and Global.combat_training)
+		if is_combat_or_ct:
+			_threat_lbl.text = _tx(
+					"Доступні бойові БПЛА. Натисніть картку для заміни борту.",
+					"Tactical UAVs available. Tap a card to deploy.")
+		else:
+			_threat_lbl.text = _tx(
+					"Натисніть картку для швидкої заміни борту.",
+					"Tap a card to switch your drone.")
 
 	var recs := _recommended_indices(threats)
 	var allowed := _eligible_presets()
@@ -359,6 +367,8 @@ func _make_drone_card(idx: int, p: Dictionary, is_active: bool, is_rec: bool) ->
 		badge = _tx("  [РЕКОМЕНДОВАНО]", "  [RECOMMENDED]")
 	btn.text = "%s%s\n%s  //  %s" % [d_name, badge, d_tag, weapon]
 	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.clip_text = true
+	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	btn.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
 	btn.add_theme_font_size_override("font_size", 14)
 	btn.add_theme_color_override("font_color", ACCENT_AMBER if is_active else (TEXT_MAIN if not is_rec else ACCENT_GREEN))

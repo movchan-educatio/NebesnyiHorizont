@@ -12,6 +12,7 @@ signal peer_event_received(peer_id: String, peer_name: String, ev: Dictionary)
 signal peer_left(peer_id: String)
 signal error_received(message: String)
 
+const MenuUI := preload("res://GUI/ui/MenuUI.gd")
 const DEFAULT_SERVER_URL := "wss://sky-horizon-mp-relay.onrender.com/"
 
 const MAP_SCENES := {
@@ -46,6 +47,10 @@ var public_rooms: Array = []
 var server_url: String = DEFAULT_SERVER_URL
 var callsign: String = ""
 var last_status: String = ""
+
+
+func _tx(ua: String, en: String) -> String:
+	return en if MenuUI.is_english() else ua
 
 
 func _ready() -> void:
@@ -157,7 +162,7 @@ func _start_warmup_ping(target: String) -> void:
 	_clear_warmup()
 	_warming_up = true
 	_connecting = true
-	last_status = "Пробудження сервера..."
+	last_status = _tx("Пробудження сервера...", "Waking up server...")
 	connection_changed.emit(false, last_status)
 	_warmup_http = HTTPRequest.new()
 	_warmup_http.timeout = 30.0
@@ -201,7 +206,7 @@ func _open_websocket(target: String, unsafe_tls: bool) -> void:
 	if err != OK:
 		_socket = null
 		_connecting = false
-		last_status = "Помилка підключення (%d)" % err
+		last_status = _tx("Помилка підключення (%d)", "Connection error (%d)") % err
 		connection_changed.emit(false, last_status)
 		error_received.emit("WebSocket connect failed (%d)" % err)
 		return
@@ -209,7 +214,7 @@ func _open_websocket(target: String, unsafe_tls: bool) -> void:
 	_was_open = false
 	_connect_timer = 0.0
 	_last_tick_sec = 0
-	last_status = "Підключення..."
+	last_status = _tx("Підключення...", "Connecting...")
 	connection_changed.emit(false, last_status)
 
 
@@ -227,7 +232,7 @@ func disconnect_from_server(emit_sig: bool = true) -> void:
 	current_room = {}
 	public_rooms = []
 	if emit_sig:
-		last_status = "Відключено"
+		last_status = _tx("Відключено", "Disconnected")
 		connection_changed.emit(false, last_status)
 		room_updated.emit({})
 
@@ -240,7 +245,7 @@ func request_room_list() -> void:
 
 func create_room(map_id: String = "airport", mode_id: String = "freestyle", is_public: bool = true) -> void:
 	if not is_connected_to_server():
-		error_received.emit("Спочатку підключіться до сервера")
+		error_received.emit(_tx("Спочатку підключіться до сервера", "Connect to the server first"))
 		return
 	_send_packet({
 		"t": "create_room",
@@ -254,11 +259,11 @@ func create_room(map_id: String = "airport", mode_id: String = "freestyle", is_p
 
 func join_room(code: String) -> void:
 	if not is_connected_to_server():
-		error_received.emit("Спочатку підключіться до сервера")
+		error_received.emit(_tx("Спочатку підключіться до сервера", "Connect to the server first"))
 		return
 	var clean_code: String = code.strip_edges().to_upper()
 	if clean_code.length() < 3:
-		error_received.emit("Введіть 4-значний код кімнати")
+		error_received.emit(_tx("Введіть 4-значний код кімнати", "Enter a 4-character room code"))
 		return
 	_send_packet({
 		"t": "join_room",
@@ -326,7 +331,7 @@ func _process(delta: float) -> void:
 		var sec := int(_connect_timer)
 		if sec != _last_tick_sec:
 			_last_tick_sec = sec
-			last_status = "Пробудження сервера (%dс)..." % sec
+			last_status = _tx("Пробудження сервера (%dс)...", "Waking up server (%ds)...") % sec
 			connection_changed.emit(false, last_status)
 		return
 	if _socket == null:
@@ -338,7 +343,7 @@ func _process(delta: float) -> void:
 		var sec := int(_connect_timer)
 		if sec != _last_tick_sec:
 			_last_tick_sec = sec
-			last_status = "Підключення (%dс)..." % sec
+			last_status = _tx("Підключення (%dс)...", "Connecting (%ds)...") % sec
 			connection_changed.emit(false, last_status)
 		if _connect_timer > 35.0:
 			if _active_target.begins_with("wss://") and not _tls_fallback_tried:
@@ -348,15 +353,15 @@ func _process(delta: float) -> void:
 				_open_websocket(_active_target, true)
 				return
 			disconnect_from_server(false)
-			last_status = "Таймаут підключення"
+			last_status = _tx("Таймаут підключення", "Connection timed out")
 			connection_changed.emit(false, last_status)
-			error_received.emit("Сервер не відповідає. Перевірте інтернет або спробуйте ще раз.")
+			error_received.emit(_tx("Сервер не відповідає. Перевірте інтернет або спробуйте ще раз.", "Server not responding. Check your internet connection or try again."))
 		return
 	if state == WebSocketPeer.STATE_OPEN:
 		if not _was_open:
 			_was_open = true
 			_connecting = false
-			last_status = "Онлайн"
+			last_status = _tx("Онлайн", "Online")
 			_send_packet({"t": "hello", "name": callsign, "preset": Global.drone_preset})
 			_send_packet({"t": "list_rooms"})
 			connection_changed.emit(true, last_status)
@@ -379,10 +384,10 @@ func _process(delta: float) -> void:
 		peer_id = ""
 		current_room = {}
 		if was_connected:
-			last_status = "З'єднання закрито (%d)" % code
+			last_status = _tx("З'єднання закрито (%d)", "Connection closed (%d)") % code
 			connection_changed.emit(false, last_status)
 			if failed_before_open:
-				error_received.emit("Не вдалося підключитися (код %d%s)" % [
+				error_received.emit(_tx("Не вдалося підключитися (код %d%s)", "Failed to connect (code %d%s)") % [
 					code, (": " + reason) if not reason.is_empty() else ""
 				])
 			room_updated.emit({})

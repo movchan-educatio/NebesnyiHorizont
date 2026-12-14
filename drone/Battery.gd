@@ -25,5 +25,7 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	# update voltage, current, mah
+	if infinite:
+		return
 	if current > capacity * c_rating or voltage < cells * CELL_VOLTAGE_DAMAGED:
-		health -= delta * DAMAGE_HEALTH_DROP_SPEED
+		health = maxf(0.0, health - delta * DAMAGE_HEALTH_DROP_SPEED)

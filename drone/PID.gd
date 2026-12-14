@@ -96,14 +96,15 @@ func get_output(mv: float, dt: float, p_print: bool = false) -> float:
 	
 	# Derivative on measurement: opposite sign from derivative on error
 	# Low-pass filter on derivative
-	derivative = (2 * kd * (mv_prev - mv) + (2 * tau - dt) * derivative) / (2 * tau + dt)
+	var denom: float = maxf(2.0 * tau + dt, 0.0001)
+	derivative = (2.0 * kd * (mv_prev - mv) + (2.0 * tau - dt) * derivative) / denom
 	
 	err_prev = err
 	mv_prev = mv
 	
 	output = proportional + integral + derivative
 	clamped_output = clamp(output, clamp_low, clamp_high)
-	if abs(output) >= abs(clamped_output):
+	if not is_equal_approx(output, clamped_output):
 		saturated = true
 	else:
 		saturated = false
