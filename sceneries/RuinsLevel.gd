@@ -752,16 +752,12 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 		if all_non_shadow:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if nname.contains("grass") or nname.contains("fern") or nname.contains("bush"):
-			mi.visibility_range_end = 120.0 if eco_or_low else 240.0
-			mi.visibility_range_end_margin = 16.0
+			mi.visibility_range_end = 260.0 if eco_or_low else 360.0
+			mi.visibility_range_end_margin = 24.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		elif (is_clutter and dist > 105.0) or (eco_or_low and nname.contains("quiver_tree")):
-			mi.visibility_range_end = 185.0 if eco_or_low else 400.0
-			mi.visibility_range_end_margin = 20.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		elif eco_or_low and dist > 460.0:
-			mi.visibility_range_end = 850.0
-			mi.visibility_range_end_margin = 70.0
+		elif is_clutter and aabb.size.length() < 18.0 and dist > 160.0:
+			mi.visibility_range_end = 480.0 if eco_or_low else 650.0
+			mi.visibility_range_end_margin = 35.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 		# Raise puddle surface slightly (+1.2 cm) so shallow blobs never z-fight with asphalt.
@@ -786,40 +782,9 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 		_build_ruins_occluders(map_root)
 
 
-func _build_ruins_occluders(map_root: Node3D) -> void:
-	if map_root.get_node_or_null("RuinsOccluders") != null:
-		return
-	var occ_root := Node3D.new()
-	occ_root.name = "RuinsOccluders"
-	map_root.add_child(occ_root)
-	var placed := 0
-	for node in map_root.find_children("*", "MeshInstance3D", true, false):
-		if placed >= 24:
-			break
-		var mi := node as MeshInstance3D
-		if mi == null or mi.mesh == null or not mi.is_inside_tree():
-			continue
-		var nl := String(mi.name).to_lower()
-		if nl.contains("hollow") or nl.contains("arch") or nl.contains("tunnel") \
-				or nl.contains("gate") or nl.contains("ruin_open") or nl.contains("bridge") \
-				or nl.contains("hangar") or nl.contains("road") or nl.contains("ground") \
-				or nl.contains("terrain") or nl.contains("asphalt") or nl.contains("smoke"):
-			continue
-		var aabb := mi.mesh.get_aabb()
-		var scl := mi.global_transform.basis.get_scale()
-		var wsize := Vector3(aabb.size.x * absf(scl.x), aabb.size.y * absf(scl.y), aabb.size.z * absf(scl.z))
-		if wsize.x < 14.0 or wsize.y < 8.0 or wsize.z < 14.0:
-			continue
-		var box := BoxOccluder3D.new()
-		box.size = wsize * 0.72
-		var oi := OccluderInstance3D.new()
-		oi.name = "Occ_" + String(mi.name)
-		oi.occluder = box
-		occ_root.add_child(oi)
-		oi.global_position = mi.global_transform * aabb.get_center()
-		oi.global_rotation = Vector3(0.0, mi.global_rotation.y, 0.0)
-		placed += 1
-
+func _build_ruins_occluders(_map_root: Node3D) -> void:
+	# Disabled: BoxOccluder3D inside open ruined shells caused disappearing walls/objects.
+	return
 
 func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int) -> void:
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -886,7 +851,8 @@ func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int
 		mat.backlight = Color(0.45, 0.38, 0.18)
 		return
 
-	# Architectural / terrain / rubble materials: enable baked vertex AO + swap 1K PBR maps
+	# Architectural / terrain / rubble materials: double-sided so broken ruin walls never vanish from inside
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	if RUINS_TEX_SLUGS.has(mname):

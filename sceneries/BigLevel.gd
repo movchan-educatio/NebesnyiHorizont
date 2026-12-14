@@ -3445,6 +3445,10 @@ func get_mission_phase_info() -> Dictionary:
 ## Radio callout hook: prefers synthesized VHF WAV lines on the dedicated Radio
 ## bus (`Audio.play_radio_line`) and falls back to CombatSfx radio tone bursts.
 func _play_radio_callout(text: String, force := false, line_key: String = "") -> void:
+	# Radio briefing removed from gameplay.
+	if _radio_subtitle_panel != null:
+		_radio_subtitle_panel.visible = false
+	return
 	var r_mode := int(Global.menu_settings.get("radio_chatter_mode", 2)) if Global != null else 2
 	if r_mode == 0:
 		return
@@ -5277,6 +5281,8 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 
 
 func _can_trigger_kill_cam() -> bool:
+	# Kill-cam hit replay disabled.
+	return false
 	if _kill_cam == null or not is_instance_valid(_kill_cam) or _kill_cam.is_active():
 		return false
 	if (OS.has_environment("DRONE_FULLTEST") or OS.has_environment("DRONE_AUTOTEST") \
@@ -5288,6 +5294,8 @@ func _can_trigger_kill_cam() -> bool:
 
 
 func _maybe_trigger_kill_cam(impact_pos: Vector3, is_key_target: bool) -> bool:
+	# Kill-cam hit replay disabled.
+	return false
 	if not is_key_target or _kill_cam == null or not is_instance_valid(_kill_cam):
 		return false
 	if _kill_cam.is_active():
@@ -6046,7 +6054,7 @@ func _setup_audio() -> void:
 	if bg_track != null:
 		_combat_music = AudioStreamPlayer.new()
 		_combat_music.stream = bg_track
-		_combat_music.volume_db = -26.0
+		_combat_music.volume_db = -11.0
 		_combat_music.bus = "Music"
 		add_child(_combat_music)
 		_combat_music.play()
@@ -6061,15 +6069,15 @@ func _update_audio_mix(delta: float) -> void:
 	if _audio_mix_tick <= 0.0:
 		_audio_mix_tick = 0.45
 		if _combat_music != null:
-			var target_db := -24.0
+			var target_db := -10.5
 			if Global.play_mode == Global.PlayMode.COMBAT:
 				match _mission_phase:
 					0:
-						target_db = -28.0
+						target_db = -11.5
 					2:
-						target_db = -23.0
+						target_db = -10.0
 					_:
-						target_db = -20.0
+						target_db = -9.0
 			var music_drone := _get_perf_drone() as Node3D
 			if music_drone != null:
 				var nearest_sq := 1e18
@@ -6078,10 +6086,10 @@ func _update_audio_mix(delta: float) -> void:
 						nearest_sq = minf(nearest_sq, music_drone.global_position.distance_squared_to(
 								(unit as Node3D).global_position))
 				if nearest_sq < 16900.0:
-					target_db += 1.5
-				if nearest_sq < 4225.0:
 					target_db += 1.0
-			_combat_music_target_db = clampf(target_db, -30.0, -18.0)
+				if nearest_sq < 4225.0:
+					target_db += 0.8
+			_combat_music_target_db = clampf(target_db, -13.0, -7.0)
 	if _combat_music != null:
 		var music_blend := 1.0 - exp(-maxf(delta, 0.001) / 0.12)
 		_combat_music.volume_db = lerpf(_combat_music.volume_db,
@@ -6123,17 +6131,14 @@ func _update_audio_priority(delta: float) -> void:
 	var link_bad := _reb != null and _reb.limits_enabled \
 			and (_reb.link_quality < 0.25 or _reb.in_ew > 0.12)
 	var targets := {
-		"Engine": -2.0 if danger else 0.0,
-		"Wind": -5.0 if danger else 0.0,
+		"Engine": -1.5 if danger else 0.0,
+		"Wind": -4.0 if danger else 0.0,
 		"Combat": 0.0,
-		"Music": -9.0 if danger else 0.0,
+		"Music": -3.0 if danger else 0.0,
 	}
 	if link_bad:
-		targets["Music"] = -10.0
-		targets["Wind"] = -5.0
-	if _audio_duck_timer > 0.0:
-		# Radio has the highest priority: engines, wind and gunfire step back.
-		targets = {"Engine": -8.0, "Wind": -7.0, "Combat": -5.0, "Music": -15.0}
+		targets["Music"] = -4.0
+		targets["Wind"] = -4.0
 	var blend := 1.0 - exp(-maxf(delta, 0.001) / 0.12)
 	for bus_name in targets.keys():
 		var bname := String(bus_name)
@@ -6142,7 +6147,7 @@ func _update_audio_priority(delta: float) -> void:
 			continue
 		var base_lin := 1.0
 		if bname == "Music":
-			base_lin = float(Audio.audio_settings.get("music_volume", 0.35)) if Audio != null else 0.35
+			base_lin = float(Audio.audio_settings.get("music_volume", 0.65)) if Audio != null else 0.65
 		elif Audio != null and Audio.has_method("get_subbus_volume_linear"):
 			base_lin = float(Audio.call("get_subbus_volume_linear", bname))
 		if base_lin <= 0.001:
@@ -9239,7 +9244,6 @@ func apply_hud_customization() -> void:
 		["fpv_telem_right", _hud.get_node_or_null("TelemetryRightRow") as Control],
 		["fpv_top_banner", _top_banner_stack],
 		["fpv_wind", _wind_row],
-		["fpv_radio", _radio_subtitle_panel],
 	]
 	for entry in items:
 		var cid: String = str(entry[0])
@@ -9284,14 +9288,7 @@ func set_hud_edit_preview(active: bool) -> void:
 				if _wind_indicator.text.is_empty():
 					_wind_indicator.text = "ВІТЕР: 4 м/с · ПН-ЗХ" if not MenuUI.is_english() else "WIND: 4 m/s · NW"
 		if _radio_subtitle_panel != null and is_instance_valid(_radio_subtitle_panel):
-			_hud_edit_saved_vis["radio"] = _radio_subtitle_panel.visible
-			_radio_subtitle_panel.visible = true
-			if _radio_subtitle != null and is_instance_valid(_radio_subtitle):
-				_hud_edit_saved_texts["radio"] = _radio_subtitle.text
-				_radio_subtitle.autowrap_mode = TextServer.AUTOWRAP_OFF
-				if _radio_subtitle.text.is_empty():
-					_radio_subtitle.text = "КОМАНДНИЙ КАНАЛ // РАДІОЕФІР" if not MenuUI.is_english() else "COMMAND NET // RADIO"
-			_radio_subtitle_panel.size = Vector2(460.0, 44.0)
+			_radio_subtitle_panel.visible = false
 		if _hud_message != null and is_instance_valid(_hud_message):
 			_hud_edit_saved_vis["msg"] = _hud_message.visible
 			_hud_edit_saved_texts["msg"] = _hud_message.text
@@ -9329,7 +9326,6 @@ func get_customizable_hud_elements() -> Array[Dictionary]:
 		["fpv_telem_right", _hud.get_node_or_null("TelemetryRightRow") as Control],
 		["fpv_top_banner", _top_banner_stack],
 		["fpv_wind", _wind_row],
-		["fpv_radio", _radio_subtitle_panel],
 	]
 	var combat_hud := get_node_or_null("CombatHUD")
 	if combat_hud is CanvasLayer and (combat_hud as CanvasLayer).visible:

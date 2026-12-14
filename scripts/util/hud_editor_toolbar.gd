@@ -347,13 +347,13 @@ func refresh_profile_and_safe_area() -> void:
 
 
 func _on_profile_btn_pressed(pid: String) -> void:
-	HudLayoutManagerScript.switch_profile(pid, false)
+	HudLayoutManagerScript.switch_profile(pid, true)
 	profile_selected.emit(pid)
 	sync_state(_selected_id, _is_global)
 
 
 func _on_safe_area_toggled(enabled_flag: bool) -> void:
-	HudLayoutManagerScript.set_safe_area_frame_enabled(enabled_flag, false)
+	HudLayoutManagerScript.set_safe_area_frame_enabled(enabled_flag, true)
 	refresh_profile_and_safe_area()
 	safe_area_toggled.emit(enabled_flag)
 
@@ -403,9 +403,9 @@ func fit_to_viewport(vp: Vector2, safe: Vector4) -> void:
 	var h := maxf(min_sz.y, 206.0)
 	size = Vector2(w, h)
 	if not _user_moved:
-		var min_y := safe.y + 108.0
-		var max_y := maxf(min_y, vp.y - safe.w - h - 92.0)
-		position = Vector2((vp.x - w) * 0.5, clampf(vp.y * 0.35, min_y, max_y))
+		var min_y := safe.y + 96.0
+		var max_y := maxf(min_y, vp.y - safe.w - h - 84.0)
+		position = Vector2((vp.x - w) * 0.5, clampf((vp.y - h) * 0.42, min_y, max_y))
 	_clamp_position(vp, safe)
 
 

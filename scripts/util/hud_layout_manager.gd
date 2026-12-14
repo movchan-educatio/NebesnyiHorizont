@@ -23,7 +23,7 @@ const FPV_ELEMENT_IDS: Array[String] = [
 	"left", "right", "menu", "drone", "options", "reset",
 	"arm", "drop", "drop_right", "fire", "drop_cam", "drop_zoom",
 	"fpv_telem_left", "fpv_mission", "fpv_telem_right",
-	"fpv_top_banner", "fpv_wind", "fpv_radio", "fpv_combat_stats",
+	"fpv_top_banner", "fpv_wind", "fpv_combat_stats",
 	"fpv_flight_mode", "fpv_rpm", "fpv_stick_viz", "fpv_desktop_reset"
 ]
 
@@ -191,8 +191,7 @@ static func set_safe_area_frame_enabled(enabled: bool, save_now: bool = true) ->
 
 
 static func is_iphone_safe_area_simulated() -> bool:
-	return is_safe_area_frame_enabled() or OS.get_name() == "iOS" \
-			or OS.has_environment("IPHONE_SAFE_AREA") or OS.has_environment("SIMULATE_IOS")
+	return is_safe_area_frame_enabled()
 
 
 static func get_safe_insets(vp: Vector2) -> Vector4:

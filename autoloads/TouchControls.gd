@@ -124,6 +124,7 @@ var _arm_visual_state := -1
 var _layout_close_preview_after := false
 var _layout_drag_id := ""
 var _layout_drag_pointer := NO_TOUCH
+var _layout_toolbar_pointer := NO_TOUCH
 var _layout_drag_offset := Vector2.ZERO
 var _layout_selected_id := ""
 var _layout_on_closed: Callable = Callable()
@@ -823,7 +824,7 @@ func _build_layout_editor() -> void:
 
 	_layout_preview_bg = Control.new()
 	_layout_preview_bg.name = "PreviewBackdrop"
-	_layout_preview_bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	_layout_preview_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_layout_preview_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_layout_preview_bg.draw.connect(_on_preview_backdrop_draw)
 	_layout_editor_root.add_child(_layout_preview_bg)
@@ -964,6 +965,7 @@ func _on_layout_edit_pressed() -> void:
 	_layout_editing = true
 	_layout_drag_id = ""
 	_layout_drag_pointer = NO_TOUCH
+	_layout_toolbar_pointer = NO_TOUCH
 	_layout_selected_id = ""
 	_layout_prev_layer = layer
 	layer = 125
@@ -1041,6 +1043,7 @@ func _on_layout_done_pressed() -> void:
 	_layout_editing = false
 	_layout_drag_id = ""
 	_layout_drag_pointer = NO_TOUCH
+	_layout_toolbar_pointer = NO_TOUCH
 	_layout_selected_id = ""
 	layer = _layout_prev_layer
 	_set_touch_buttons_mouse_filter(Control.MOUSE_FILTER_STOP)
@@ -1342,10 +1345,10 @@ func _layout() -> void:
 	_drawer.size = vs
 	if _layout_editor_root != null:
 		_layout_editor_root.position = Vector2.ZERO
-		_layout_editor_root.set_deferred("size", vs)
+		_layout_editor_root.size = vs
 	if _layout_preview_bg != null:
 		_layout_preview_bg.position = Vector2.ZERO
-		_layout_preview_bg.set_deferred("size", vs)
+		_layout_preview_bg.size = vs
 		if _layout_editing:
 			_layout_preview_bg.queue_redraw()
 	var notch := _hud_safe_vector(vs)
@@ -2522,56 +2525,65 @@ func _handle_layout_input(event: InputEvent) -> bool:
 			_on_layout_done_pressed()
 			return true
 		return false
-	# Touches landing on the editor toolbar belong to the toolbar itself:
-	# never start/select/drag a layout item (or swallow the event) for them,
-	# unless a layout-item drag is already in progress with this pointer.
-	if _layout_drag_id.is_empty():
-		var toolbar_pos := Vector2.INF
-		if event is InputEventScreenTouch:
-			toolbar_pos = (event as InputEventScreenTouch).position
-		elif event is InputEventScreenDrag:
-			toolbar_pos = (event as InputEventScreenDrag).position
-		elif event is InputEventMouseButton:
-			toolbar_pos = (event as InputEventMouseButton).position
-		elif event is InputEventMouseMotion:
-			toolbar_pos = (event as InputEventMouseMotion).position
-		if toolbar_pos != Vector2.INF and _is_point_on_layout_toolbar(toolbar_pos):
-			return false
+
+	# Touch input (primary on iOS / mobile)
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		var on_toolbar := _is_point_on_layout_toolbar(touch.position)
 		if touch.pressed:
+			# If a press begins inside the toolbar, hand full ownership of this pointer
+			# to the toolbar's buttons, sliders, and drag handle until release.
 			if _layout_drag_id.is_empty() and on_toolbar:
+				_layout_toolbar_pointer = touch.index
 				return false
 			_layout_last_touch_ms = Time.get_ticks_msec()
-			if _layout_drag_id.is_empty() and not _begin_layout_drag(touch.index, touch.position):
-				_select_layout_item("")
+			if _layout_drag_id.is_empty() and _layout_toolbar_pointer == NO_TOUCH:
+				if not _begin_layout_drag(touch.index, touch.position):
+					_select_layout_item("")
 			return true
-		if touch.index == _layout_drag_pointer:
-			_layout_last_touch_ms = Time.get_ticks_msec()
-			_end_layout_drag()
+		else:
+			if touch.index == _layout_toolbar_pointer:
+				_layout_toolbar_pointer = NO_TOUCH
+				return false
+			if touch.index == _layout_drag_pointer:
+				_layout_last_touch_ms = Time.get_ticks_msec()
+				_end_layout_drag()
+				return true
+			if _layout_drag_id.is_empty() and on_toolbar:
+				return false
 			return true
-		if _layout_drag_id.is_empty() and on_toolbar:
-			return false
-		_layout_last_touch_ms = Time.get_ticks_msec()
-		return true
+
 	if event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
+		# Never steal slider or toolbar drags even if finger drifts outside toolbar rect!
+		if drag.index == _layout_toolbar_pointer:
+			return false
 		if drag.index == _layout_drag_pointer and not _layout_drag_id.is_empty():
 			_layout_last_touch_ms = Time.get_ticks_msec()
 			_move_layout_drag(drag.position)
 			return true
 		if _layout_drag_id.is_empty() and _is_point_on_layout_toolbar(drag.position):
 			return false
-		_layout_last_touch_ms = Time.get_ticks_msec()
 		return true
+
+	# Mouse input (desktop + iOS emulated mouse for GUI controls inside toolbar)
 	if event is InputEventMouseButton:
 		var mouse_button := event as InputEventMouseButton
 		if mouse_button.button_index != MOUSE_BUTTON_LEFT:
 			return false
+		# If a touch pointer owns the toolbar (slider/button press on iOS), let the
+		# emulated mouse events pass straight through to Godot GUI controls!
+		if _layout_toolbar_pointer != NO_TOUCH:
+			return false
 		var on_toolbar := _is_point_on_layout_toolbar(mouse_button.position)
 		if _layout_drag_id.is_empty() and on_toolbar:
+			if mouse_button.pressed:
+				_layout_toolbar_pointer = MOUSE_TOUCH
 			return false
+		if not mouse_button.pressed and _layout_toolbar_pointer == MOUSE_TOUCH:
+			_layout_toolbar_pointer = NO_TOUCH
+			return false
+		# Ignore emulated mouse events generated right after a touch drag on the canvas
 		if Time.get_ticks_msec() - _layout_last_touch_ms < 250 \
 				or (_layout_drag_pointer != NO_TOUCH and _layout_drag_pointer != MOUSE_TOUCH):
 			return true
@@ -2583,8 +2595,11 @@ func _handle_layout_input(event: InputEvent) -> bool:
 			_end_layout_drag()
 			return true
 		return true
+
 	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		if _layout_toolbar_pointer != NO_TOUCH:
+			return false
 		if _layout_drag_pointer == MOUSE_TOUCH and not _layout_drag_id.is_empty():
 			if Time.get_ticks_msec() - _layout_last_touch_ms < 250:
 				return true
@@ -2593,7 +2608,6 @@ func _handle_layout_input(event: InputEvent) -> bool:
 		if _layout_drag_id.is_empty() and _is_point_on_layout_toolbar(mm.position):
 			return false
 	return false
-
 
 func _select_layout_item(item: String) -> void:
 	_layout_selected_id = item

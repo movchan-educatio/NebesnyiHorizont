@@ -2468,6 +2468,16 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 			var away := Vector2(test_pos.x - zc.x, test_pos.z - zc.y)
 			_last_obstacle_normal = Vector3(away.x, 0.0, away.y).normalized()
 			return true
+	# Also respect level-specific building footprints (e.g. RuinsLevel buildings & outer blocks)
+	if not _is_air() and is_inside_tree():
+		var cur_lvl := get_tree().current_scene
+		if cur_lvl != null and cur_lvl.has_method("_in_building_footprint"):
+			var bpad := maxf(_half_len * 0.65, 3.0)
+			for step_f in [0.5, 1.0]:
+				var tp: Vector3 = global_position + forward * (probe_dist * float(step_f))
+				if bool(cur_lvl.call("_in_building_footprint", tp.x, tp.z, bpad)):
+					_last_obstacle_normal = -forward.normalized()
+					return true
 
 	var world := get_world_3d()
 	if world == null:
@@ -2497,7 +2507,29 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 			if n.y < 0.65:
 				_last_obstacle_normal = n
 				return true
+		# Secondary upper hull ray to catch overhanging ruin walls and slabs
+		_path_ray_q.from = origin + Vector3(0.0, 0.9, 0.0)
+		_path_ray_q.to = _path_ray_q.from + forward * probe_dist
+		var hit_hi := space.intersect_ray(_path_ray_q)
+		if not hit_hi.is_empty():
+			var nh: Vector3 = hit_hi.get("normal", Vector3.UP)
+			if nh.y < 0.65:
+				_last_obstacle_normal = nh
+				return true
 	return false
+
+
+func _escape_building_overlap() -> void:
+	if _is_air() or not is_inside_tree():
+		return
+	var cur_lvl := get_tree().current_scene
+	if cur_lvl == null or not cur_lvl.has_method("_in_building_footprint"):
+		return
+	if bool(cur_lvl.call("_in_building_footprint", global_position.x, global_position.z, 2.0)):
+		if cur_lvl.has_method("_find_dry_spot"):
+			var clear_pt: Vector2 = cur_lvl.call("_find_dry_spot", global_position.x, global_position.z)
+			global_position.x = clear_pt.x
+			global_position.z = clear_pt.y
 
 
 func _update_halt(delta: float) -> void:
@@ -2514,6 +2546,8 @@ func _update_halt(delta: float) -> void:
 
 
 func _update_height(delta: float) -> void:
+	if not _is_air() and (Engine.get_physics_frames() + abs(get_instance_id())) % 15 == 0:
+		_escape_building_overlap()
 	var gy := _ground
 	var n := _ground_normal
 	var t_info := _terrain_ground(global_position.x, global_position.z)

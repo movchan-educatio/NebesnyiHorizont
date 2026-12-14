@@ -665,10 +665,39 @@ static func _get_fpv_blur_texture(tint: Color) -> GradientTexture2D:
 	tex.height = 128
 	tex.fill = GradientTexture2D.FILL_RADIAL
 	tex.fill_from = Vector2(0.5, 0.5)
-	tex.fill_to = Vector2(0.98, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
 	tex.gradient = grad
 	_fpv_blur_tex_cache[key] = tex
 	return tex
+
+
+static func _measure_pivot_blade_radius_and_y(pivot: Node3D, fallback_r: float, fallback_y: float) -> Vector2:
+	var max_r := 0.0
+	var y_sum := 0.0
+	var y_cnt := 0
+	var stack: Array = [[pivot, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var pair: Array = stack.pop_back()
+		var cur := pair[0] as Node
+		var xform := pair[1] as Transform3D
+		for ch in cur.get_children():
+			var ch_xform := xform * (ch as Node3D).transform if ch is Node3D else xform
+			stack.append([ch, ch_xform])
+		if cur is MeshInstance3D and cur != pivot:
+			var mi := cur as MeshInstance3D
+			if mi.mesh == null or not _is_blade_mesh(mi, pivot):
+				continue
+			var aabb := mi.mesh.get_aabb()
+			for ci in range(8):
+				var pt := xform * aabb.get_endpoint(ci)
+				var rr := sqrt(pt.x * pt.x + pt.z * pt.z)
+				if rr > max_r:
+					max_r = rr
+				y_sum += pt.y
+				y_cnt += 1
+	var out_r := max_r if max_r > 0.012 else fallback_r
+	var out_y := (y_sum / float(y_cnt)) if y_cnt > 0 else fallback_y
+	return Vector2(out_r, out_y)
 
 
 static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_off: float = 0.0) -> void:
@@ -676,14 +705,17 @@ static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_o
 		return
 	if pivot.get_node_or_null("FpvPropBlurDisk") != null:
 		return
-	var r := maxf(prop_d * 0.0254 * 0.44, 0.028)
+	var fallback_r := maxf(prop_d * 0.0254 * 0.50, 0.028)
+	var fallback_y := y_off if absf(y_off) > 0.001 else 0.011
+	var measured := _measure_pivot_blade_radius_and_y(pivot, fallback_r, fallback_y)
+	var r := measured.x
 	var disk := MeshInstance3D.new()
 	disk.name = "FpvPropBlurDisk"
 	disk.add_to_group("drone_fpv_prop_blur")
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(r * 2.0, r * 2.0)
 	disk.mesh = plane
-	disk.position = Vector3(0.0, y_off if absf(y_off) > 0.001 else 0.011, 0.0)
+	disk.position = Vector3(0.0, measured.y, 0.0)
 	disk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

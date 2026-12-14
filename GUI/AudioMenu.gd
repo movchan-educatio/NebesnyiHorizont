@@ -28,7 +28,7 @@ func _add_subbus_rows() -> void:
 			or not Audio.has_method("get_subbus_volume_linear"):
 		return
 	var buses: Array = Audio.get("SUB_BUSES") if Audio.get("SUB_BUSES") is Array \
-			else ["Engine", "Wind", "Combat", "Radio", "Warning"]
+			else ["Engine", "Wind", "Combat", "Warning"]
 	var grid := $PanelContainer/VBoxContainer/ScrollContainer/Grid
 	for bus_raw in buses:
 		var bus_name := str(bus_raw)

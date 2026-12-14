@@ -10,7 +10,7 @@ var audio_settings_path := "%s/Audio.cfg" % Global.config_dir
 
 var audio_settings := {
 	"master_volume": 1.0,
-	"music_volume": 0.35,
+	"music_volume": 0.65,
 	"sfx_volume": 0.8,
 	"propwash_audio_enabled": true,
 }
@@ -73,7 +73,7 @@ const RADIO_LINE_FILES_EN := {
 }
 
 ## Five cockpit/combat sub-buses under Master exposed to Settings sliders.
-const SUB_BUSES := ["Engine", "Wind", "Combat", "Radio", "Warning"]
+const SUB_BUSES := ["Engine", "Wind", "Combat", "Warning"]
 
 ## Dedicated buses let the mission mix the cockpit by priority instead of
 ## letting wind, engines and gunfire all fight over Master.
@@ -315,6 +315,8 @@ func get_subbus_volume_linear(bus_name: String) -> float:
 
 
 func play_radio_line(line_key: String) -> float:
+	# Radio briefing removed from gameplay.
+	return 0.0
 	_ensure_audio_buses()
 	var stream := _get_radio_stream(line_key)
 	if stream == null:
@@ -835,10 +837,21 @@ func get_gameplay_soundtrack_stream() -> AudioStream:
 
 
 func _music_volume_db() -> float:
-	var lin := clampf(float(audio_settings.get("music_volume", 0.35)), 0.0, 1.0)
+	var lin := clampf(float(audio_settings.get("music_volume", 0.65)), 0.0, 1.0)
 	if lin <= 0.001:
 		return -80.0
-	return linear_to_db(lin) + MENU_MUSIC_ATTENUATION_DB
+	return MENU_MUSIC_ATTENUATION_DB
+
+
+func _apply_music_bus_volume() -> void:
+	var idx := AudioServer.get_bus_index("Music")
+	if idx < 0:
+		return
+	var lin := clampf(float(audio_settings.get("music_volume", 0.65)), 0.0, 1.0)
+	var muted := lin <= 0.001
+	AudioServer.set_bus_mute(idx, muted)
+	if not muted:
+		AudioServer.set_bus_volume_db(idx, linear_to_db(lin))
 
 
 func _configure_music_loop() -> void:
@@ -856,6 +869,7 @@ func _configure_music_loop() -> void:
 
 func set_music_volume(value: float) -> void:
 	audio_settings["music_volume"] = clampf(value, 0.0, 1.0)
+	_apply_music_bus_volume()
 	if _music != null:
 		_music.volume_db = _music_volume_db()
 	save_audio_settings()
@@ -1022,3 +1036,4 @@ func save_audio_settings() -> void:
 func update_master_volume() -> void:
 	var volume: float = audio_settings["master_volume"]
 	AudioServer.set_bus_volume_db(0, linear_to_db(volume))
+	_apply_music_bus_volume()

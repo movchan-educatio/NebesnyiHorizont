@@ -5996,8 +5996,8 @@ func _build_settings_tab_sys() -> void:
 	vol_hdr.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 	vol_hdr.add_child(vol_lbl)
 	vol_box.add_child(vol_hdr)
-	vol_box.add_child(_label(("Motors, wind, radio & FX" if is_en else "Мотори, вітер, радіо й ефекти") if compact \
-			else ("Controls motors, prop wash, wind, radio and effects" if is_en else "Регулює звук моторів FPV, свист гвинтів, вітер та ефекти"),
+	vol_box.add_child(_label(("Motors, music, wind & FX" if is_en else "Мотори, музика, вітер й ефекти") if compact \
+			else ("Controls motors, soundtrack, wind and combat effects" if is_en else "Регулює звук моторів FPV, музику, вітер та бойові ефекти"),
 			12 if compact else 14, VoltThemeScript.STONE_DIM))
 
 	var vol_slider := _slider(cur_vol, 0, 100, 1, func(val: float):
@@ -6010,49 +6010,57 @@ func _build_settings_tab_sys() -> void:
 	vol_box.add_child(vol_slider)
 	sv.add_child(vol_box)
 
-	# 1b. Sub-bus sliders (Engine, Wind, Combat, Radio, Warning)
+	# 1b. Channel sliders: Music, UI SFX, and cockpit/combat sub-buses
+	var bus_grid := GridContainer.new()
+	bus_grid.columns = 1 if compact else 2
+	bus_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bus_grid.add_theme_constant_override("h_separation", _gap(16))
+	bus_grid.add_theme_constant_override("v_separation", _gap(8))
+
+	var channel_rows: Array = [
+		{"type": "music", "id": "Music", "uk": "Музика (Трек)", "en": "Music (Soundtrack)", "short_uk": "МУЗИКА", "short_en": "MUSIC"},
+		{"type": "sfx", "id": "UI", "uk": "Звуки інтерфейсу (UI)", "en": "Interface SFX (UI)", "short_uk": "ІНТЕРФЕЙС", "short_en": "UI SFX"},
+	]
 	if Audio.has_method("set_subbus_volume_linear") and Audio.has_method("get_subbus_volume_linear"):
-		var bus_names := [
-			{"id": "Engine", "uk": "Мотори і пропелери (Engine)", "en": "Motors & Props (Engine)"},
-			{"id": "Wind", "uk": "Вітер і турбулентність (Wind)", "en": "Wind & Airflow (Wind)"},
-			{"id": "Combat", "uk": "Тактичні ефекти (Combat)", "en": "Tactical FX (Combat)"},
-			{"id": "Radio", "uk": "Радіозв'язок / БІП (Radio)", "en": "Radio Comms / Beeps (Radio)"},
-			{"id": "Warning", "uk": "Сигнали тривоги (Warning)", "en": "Low-Batt / Alerts (Warning)"},
-		]
-		var bus_grid := GridContainer.new()
-		bus_grid.columns = 1 if compact else 2
-		bus_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bus_grid.add_theme_constant_override("h_separation", _gap(16))
-		bus_grid.add_theme_constant_override("v_separation", _gap(8))
-		for entry in bus_names:
-			var bid := str(entry["id"])
-			var btitle := str(entry["en" if is_en else "uk"])
-			if compact:
-				btitle = str({
-					"Engine": "ENGINE" if is_en else "МОТОРИ",
-					"Wind": "WIND" if is_en else "ВІТЕР",
-					"Combat": "COMBAT" if is_en else "БОЙОВІ",
-					"Radio": "RADIO" if is_en else "РАДІО",
-					"Warning": "ALERTS" if is_en else "ТРИВОГА",
-				}.get(bid, btitle))
-			var bval := roundf(float(Audio.get_subbus_volume_linear(bid)) * 100.0)
-			var bv := VBoxContainer.new()
-			bv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			bv.add_theme_constant_override("separation", _gap(2))
-			var bh := HBoxContainer.new()
-			bh.add_child(_label(btitle, 14 if compact else 15, VoltThemeScript.TEXT))
-			bh.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
-			var bl := _label("%d%%" % int(bval), 14 if compact else 15, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
-			bh.add_child(bl)
-			bv.add_child(bh)
-			var bs := _slider(bval, 0, 100, 1, func(val: float):
-				bl.text = "%d%%" % int(val)
+		channel_rows.append_array([
+			{"type": "bus", "id": "Engine", "uk": "Мотори і пропелери", "en": "Motors & Props", "short_uk": "МОТОРИ", "short_en": "ENGINE"},
+			{"type": "bus", "id": "Wind", "uk": "Вітер і турбулентність", "en": "Wind & Airflow", "short_uk": "ВІТЕР", "short_en": "WIND"},
+			{"type": "bus", "id": "Combat", "uk": "Бій, зброя, вибухи", "en": "Combat & Weapons", "short_uk": "БОЙОВІ", "short_en": "COMBAT"},
+			{"type": "bus", "id": "Warning", "uk": "Сигнали тривоги / HUD", "en": "Alerts & HUD", "short_uk": "ТРИВОГА", "short_en": "ALERTS"},
+		])
+	for entry in channel_rows:
+		var row_type := str(entry["type"])
+		var bid := str(entry["id"])
+		var btitle := str(entry["short_en" if is_en else "short_uk"]) if compact else str(entry["en" if is_en else "uk"])
+		var bval := 100.0
+		if row_type == "music":
+			bval = roundf(float(Audio.audio_settings.get("music_volume", 0.65)) * 100.0)
+		elif row_type == "sfx":
+			bval = roundf(float(Audio.audio_settings.get("sfx_volume", 0.8)) * 100.0)
+		else:
+			bval = roundf(float(Audio.get_subbus_volume_linear(bid)) * 100.0)
+		var bv := VBoxContainer.new()
+		bv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bv.add_theme_constant_override("separation", _gap(2))
+		var bh := HBoxContainer.new()
+		bh.add_child(_label(btitle, 14 if compact else 15, VoltThemeScript.TEXT))
+		bh.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
+		var bl := _label("%d%%" % int(bval), 14 if compact else 15, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+		bh.add_child(bl)
+		bv.add_child(bh)
+		var bs := _slider(bval, 0, 100, 1, func(val: float):
+			bl.text = "%d%%" % int(val)
+			if row_type == "music":
+				Audio.set_music_volume(val / 100.0)
+			elif row_type == "sfx":
+				Audio.set_sfx_volume(val / 100.0)
+			else:
 				Audio.set_subbus_volume_linear(bid, val / 100.0)
-			)
-			bs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			bv.add_child(bs)
-			bus_grid.add_child(bv)
-		sv.add_child(bus_grid)
+		)
+		bs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bv.add_child(bs)
+		bus_grid.add_child(bv)
+	sv.add_child(bus_grid)
 
 	# 1c. Propwash / Blade Air-Chop Toggle
 	var pw_box := HBoxContainer.new()
