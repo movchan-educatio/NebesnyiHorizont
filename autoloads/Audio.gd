@@ -10,12 +10,14 @@ var audio_settings_path := "%s/Audio.cfg" % Global.config_dir
 
 var audio_settings := {
 	"master_volume": 1.0,
-	"music_volume": 0.55,
+	"music_volume": 0.35,
 	"sfx_volume": 0.8,
 	"propwash_audio_enabled": true,
 }
 
+const GAME_SOUNDTRACK := "res://Assets/Audio/midnight_altitude.mp3"
 const MENU_THEME := "res://Assets/Audio/menu_theme_loop.wav"
+const MENU_MUSIC_ATTENUATION_DB := -10.0
 const MENU_CLICK := "res://Assets/Audio/menu_click.wav"
 const UI_CLICK := "res://Assets/Audio/SFX/UI/ui_click.wav"
 const CombatSfxScript = preload("res://combat/sfx.gd")
@@ -124,8 +126,7 @@ func _ready() -> void:
 		ui_player.bus = "Master"
 		add_child(ui_player)
 		_ui_sfx_players.append(ui_player)
-	if ResourceLoader.exists(MENU_THEME):
-		_music.stream = load(MENU_THEME)
+	_music.stream = get_soundtrack_stream()
 	if ResourceLoader.exists(UI_CLICK):
 		var ui_click := ResourceLoader.load(UI_CLICK)
 		if ui_click is AudioStream:
@@ -808,11 +809,47 @@ func reset_mission_buses() -> void:
 
 ## The imported menu theme has loop_mode disabled.  Force a forward loop over
 ## the whole file so the menu never falls silent after one pass.
+func get_soundtrack_stream() -> AudioStream:
+	var stream: AudioStream = null
+	if ResourceLoader.exists(GAME_SOUNDTRACK):
+		var loaded := ResourceLoader.load(GAME_SOUNDTRACK)
+		if loaded is AudioStream:
+			stream = loaded as AudioStream
+	if stream == null and FileAccess.file_exists(GAME_SOUNDTRACK):
+		var mp3_bytes := FileAccess.get_file_as_bytes(GAME_SOUNDTRACK)
+		if not mp3_bytes.is_empty():
+			var mp3 := AudioStreamMP3.new()
+			mp3.data = mp3_bytes
+			mp3.loop = true
+			stream = mp3
+	if stream == null and ResourceLoader.exists(MENU_THEME):
+		var fallback := ResourceLoader.load(MENU_THEME)
+		if fallback is AudioStream:
+			stream = fallback as AudioStream
+	if stream is AudioStreamMP3:
+		(stream as AudioStreamMP3).loop = true
+	elif stream is AudioStreamWAV:
+		var wav := stream as AudioStreamWAV
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_begin = 0
+		wav.loop_end = int(wav.get_length() * float(wav.mix_rate))
+	return stream
+
+
+func _music_volume_db() -> float:
+	var lin := clampf(float(audio_settings.get("music_volume", 0.35)), 0.0, 1.0)
+	if lin <= 0.001:
+		return -80.0
+	return linear_to_db(lin) + MENU_MUSIC_ATTENUATION_DB
+
+
 func _configure_music_loop() -> void:
 	if _music == null or _music.stream == null:
 		return
 	var stream := _music.stream
-	if stream is AudioStreamWAV:
+	if stream is AudioStreamMP3:
+		(stream as AudioStreamMP3).loop = true
+	elif stream is AudioStreamWAV:
 		var wav := stream as AudioStreamWAV
 		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		wav.loop_begin = 0
@@ -822,7 +859,7 @@ func _configure_music_loop() -> void:
 func set_music_volume(value: float) -> void:
 	audio_settings["music_volume"] = clampf(value, 0.0, 1.0)
 	if _music != null:
-		_music.volume_db = linear_to_db(maxf(0.001, float(audio_settings["music_volume"])))
+		_music.volume_db = _music_volume_db()
 	save_audio_settings()
 
 
@@ -883,7 +920,7 @@ func play_menu_music() -> void:
 	reset_mission_buses()
 	if _music_tween != null and _music_tween.is_valid():
 		_music_tween.kill()
-	_music.volume_db = linear_to_db(maxf(0.001, float(audio_settings["music_volume"])))
+	_music.volume_db = _music_volume_db()
 	if not _music.playing:
 		_music.play()
 
@@ -959,7 +996,7 @@ func load_audio_settings() -> String:
 			set_subbus_volume_linear(bus_name, float(config.get_value("subbuses", bus_name, 1.0)), false)
 		update_master_volume()
 		if _music != null and _music.playing:
-			_music.volume_db = linear_to_db(maxf(0.001, float(audio_settings["music_volume"])))
+			_music.volume_db = _music_volume_db()
 	elif err == ERR_PARSE_ERROR:
 		Global.log_error(err, "Parse error while loading audio configuration file.")
 		text = "Failed to read audio configuration file."

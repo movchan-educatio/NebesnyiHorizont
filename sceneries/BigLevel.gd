@@ -6040,10 +6040,13 @@ func _setup_audio() -> void:
 	_rain_ambient_player.volume_db = -80.0
 	_rain_ambient_player.bus = "Wind"
 	add_child(_rain_ambient_player)
-	if Global.play_mode == Global.PlayMode.COMBAT:
+	var bg_track: AudioStream = Audio.get_soundtrack_stream() if Audio != null and Audio.has_method("get_soundtrack_stream") else null
+	if bg_track == null and Global.play_mode == Global.PlayMode.COMBAT:
+		bg_track = CombatSfxScript.combat_music_stream()
+	if bg_track != null:
 		_combat_music = AudioStreamPlayer.new()
-		_combat_music.stream = CombatSfxScript.combat_music_stream()
-		_combat_music.volume_db = -27.0
+		_combat_music.stream = bg_track
+		_combat_music.volume_db = -26.0
 		_combat_music.bus = "Music"
 		add_child(_combat_music)
 		_combat_music.play()
@@ -6058,15 +6061,15 @@ func _update_audio_mix(delta: float) -> void:
 	if _audio_mix_tick <= 0.0:
 		_audio_mix_tick = 0.45
 		if _combat_music != null:
-			var target_db := -26.0
+			var target_db := -24.0
 			if Global.play_mode == Global.PlayMode.COMBAT:
 				match _mission_phase:
 					0:
-						target_db = -30.0
+						target_db = -28.0
 					2:
-						target_db = -24.0
+						target_db = -23.0
 					_:
-						target_db = -21.0
+						target_db = -20.0
 			var music_drone := _get_perf_drone() as Node3D
 			if music_drone != null:
 				var nearest_sq := 1e18
@@ -6075,10 +6078,10 @@ func _update_audio_mix(delta: float) -> void:
 						nearest_sq = minf(nearest_sq, music_drone.global_position.distance_squared_to(
 								(unit as Node3D).global_position))
 				if nearest_sq < 16900.0:
-					target_db += 2.5
-				if nearest_sq < 4225.0:
 					target_db += 1.5
-			_combat_music_target_db = clampf(target_db, -30.0, -16.0)
+				if nearest_sq < 4225.0:
+					target_db += 1.0
+			_combat_music_target_db = clampf(target_db, -30.0, -18.0)
 	if _combat_music != null:
 		var music_blend := 1.0 - exp(-maxf(delta, 0.001) / 0.12)
 		_combat_music.volume_db = lerpf(_combat_music.volume_db,
@@ -6139,7 +6142,7 @@ func _update_audio_priority(delta: float) -> void:
 			continue
 		var base_lin := 1.0
 		if bname == "Music":
-			base_lin = float(Audio.audio_settings.get("music_volume", 0.55)) if Audio != null else 0.55
+			base_lin = float(Audio.audio_settings.get("music_volume", 0.35)) if Audio != null else 0.35
 		elif Audio != null and Audio.has_method("get_subbus_volume_linear"):
 			base_lin = float(Audio.call("get_subbus_volume_linear", bname))
 		if base_lin <= 0.001:
