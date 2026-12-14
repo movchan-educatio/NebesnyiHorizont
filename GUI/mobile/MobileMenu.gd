@@ -4899,6 +4899,18 @@ func _sync_weapon_selector_ui() -> void:
 		VoltThemeScript.apply_button_variant(btn, variant, 10, _gap(8), _gap(4))
 
 
+## Re-seats the hangar model with the currently mounted pod so the whole
+## silhouette (airframe + pod) stays inside the fitted target band on the
+## pedestal after a weapon swap.
+func _refit_hangar_model(model: Node3D) -> void:
+	if _hangar_holder == null or not is_instance_valid(_hangar_holder) or model == null \
+			or not is_instance_valid(model):
+		return
+	var target_sz: float = 0.38 if DroneCatalog.is_vtol(_hangar_preview_idx) else 0.52
+	MenuUI.fit_preview_model(model, target_sz, -0.1775)
+	_ensure_preview_scale(_hangar_holder, model, target_sz, -0.1775)
+
+
 func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 	var craft_idx := (_hangar_preview_idx if _hangar_preview_idx >= 0 else Global.drone_preset) if ctx == "hangar" else Global.drone_preset
 	if not DroneCatalog.weapon_allowed(craft_idx) and DroneWeaponsScript.normalize_id(weapon_id) != "none":
@@ -4917,6 +4929,10 @@ func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 			var wanted := weapon_id if DroneCatalog.weapon_allowed(int(entry[1])) else "none"
 			var weapon := DroneCatalog.attach_mounted_weapon(model, wanted, 1.0)
 			if holder == _hangar_holder and weapon != null:
+				# A pod swap changes the silhouette (the rocket rail hangs far
+				# below the belly), so the pedestal fit has to run again or the
+				# new pod can end up sunk into the platform.
+				_refit_hangar_model(model)
 				# Hangar pods carry an authored slow "Inspect" turntable clip.
 				for ap in weapon.find_children("*", "AnimationPlayer", true, false):
 					var player := ap as AnimationPlayer
