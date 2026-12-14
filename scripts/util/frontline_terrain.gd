@@ -10820,8 +10820,10 @@ static func _build_village_river_reeds(root: Node3D, map_name: String, wl: float
 ## Drops only the mutable state owned by one level.  Shared resource, texture
 ## and geometry caches stay alive so the next level can reuse them.
 static func clear_level_state() -> void:
-	_hero_tree_slots["oak"].clear()
-	_hero_tree_slots["pine"].clear()
+	if _hero_tree_slots.has("oak"):
+		_hero_tree_slots["oak"].clear()
+	if _hero_tree_slots.has("pine"):
+		_hero_tree_slots["pine"].clear()
 	_placed_tree_positions.clear()
 	_poi_positions.clear()
 	_reserved_zones.clear()
@@ -10845,8 +10847,10 @@ static func clear_caches() -> void:
 static func qa_clear_caches() -> void:
 	_trench_cache.clear()
 	_crater_cache.clear()
-	_hero_tree_slots["oak"].clear()
-	_hero_tree_slots["pine"].clear()
+	if _hero_tree_slots.has("oak"):
+		_hero_tree_slots["oak"].clear()
+	if _hero_tree_slots.has("pine"):
+		_hero_tree_slots["pine"].clear()
 	_placed_tree_positions.clear()
 	_poi_positions.clear()
 	_reserved_zones.clear()
