@@ -673,8 +673,7 @@ static func _get_fpv_blur_texture(tint: Color) -> GradientTexture2D:
 
 static func _measure_pivot_blade_radius_and_y(pivot: Node3D, fallback_r: float, fallback_y: float) -> Vector2:
 	var max_r := 0.0
-	var y_sum := 0.0
-	var y_cnt := 0
+	var pts: Array[Vector2] = [] # (r, y) samples from actual blade vertices or AABB
 	var stack: Array = [[pivot, Transform3D.IDENTITY]]
 	while not stack.is_empty():
 		var pair: Array = stack.pop_back()
@@ -683,20 +682,51 @@ static func _measure_pivot_blade_radius_and_y(pivot: Node3D, fallback_r: float, 
 		for ch in cur.get_children():
 			var ch_xform := xform * (ch as Node3D).transform if ch is Node3D else xform
 			stack.append([ch, ch_xform])
-		if cur is MeshInstance3D and cur != pivot:
+		if cur is MeshInstance3D:
 			var mi := cur as MeshInstance3D
-			if mi.mesh == null or not _is_blade_mesh(mi, pivot):
+			if mi.mesh == null:
 				continue
-			var aabb := mi.mesh.get_aabb()
-			for ci in range(8):
-				var pt := xform * aabb.get_endpoint(ci)
-				var rr := sqrt(pt.x * pt.x + pt.z * pt.z)
-				if rr > max_r:
-					max_r = rr
-				y_sum += pt.y
-				y_cnt += 1
+			if cur != pivot and not _is_blade_mesh(mi, pivot):
+				continue
+			var used_verts := false
+			for si in range(mi.mesh.get_surface_count()):
+				var arrs := mi.mesh.surface_get_arrays(si)
+				if arrs.size() > Mesh.ARRAY_VERTEX and arrs[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+					var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+					var step := maxi(1, int(verts.size() / 96))
+					for vi in range(0, verts.size(), step):
+						var pt := xform * verts[vi]
+						var rr := sqrt(pt.x * pt.x + pt.z * pt.z)
+						if rr > max_r:
+							max_r = rr
+						pts.append(Vector2(rr, pt.y))
+					used_verts = true
+			if not used_verts:
+				var aabb := mi.mesh.get_aabb()
+				for ci in range(8):
+					var pt := xform * aabb.get_endpoint(ci)
+					var rr := sqrt(pt.x * pt.x + pt.z * pt.z)
+					if rr > max_r:
+						max_r = rr
+					pts.append(Vector2(rr, pt.y))
 	var out_r := max_r if max_r > 0.012 else fallback_r
-	var out_y := (y_sum / float(y_cnt)) if y_cnt > 0 else fallback_y
+	var y_sum := 0.0
+	var y_cnt := 0
+	var min_tip_r := out_r * 0.55
+	for p in pts:
+		if p.x >= min_tip_r:
+			y_sum += p.y
+			y_cnt += 1
+	if y_cnt == 0 and not pts.is_empty():
+		for p in pts:
+			y_sum += p.y
+			y_cnt += 1
+	var max_y := -1e9
+	for p in pts:
+		if p.x >= min_tip_r and p.y > max_y:
+			max_y = p.y
+	var avg_y := (y_sum / float(y_cnt)) if y_cnt > 0 else fallback_y
+	var out_y := lerpf(avg_y, max_y, 0.40) if (y_cnt > 0 and max_y > -1e8) else avg_y
 	return Vector2(out_r, out_y)
 
 

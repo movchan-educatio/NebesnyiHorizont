@@ -888,7 +888,6 @@ func _build_preview_osd_mocks() -> void:
 		["fpv_telem_right", "24.6V · 4.10V\nLQ 100% · 420 м", Vector2(236.0, 50.0)],
 		["fpv_top_banner", "СТАТУС / ПІДКАЗКА ПОЛЬОТУ", Vector2(320.0, 44.0)],
 		["fpv_wind", "ВІТЕР: 4 м/с · ПН-ЗХ", Vector2(220.0, 28.0)],
-		["fpv_radio", "РАДІОЕФІР // КОМАНДНИЙ КАНАЛ", Vector2(340.0, 38.0)],
 		["fpv_combat_stats", "TGT 4/6 · DROP 2/2\nSCR 0350 · HP 100", Vector2(210.0, 82.0)],
 		["fpv_flight_mode", "MODE: ACRO", Vector2(126.0, 28.0)],
 		["fpv_rpm", "M1 18k · M2 18k\nM3 18k · M4 18k", Vector2(168.0, 68.0)],
