@@ -157,58 +157,67 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 	var total_items := maxi(1, queue.size())
 	var held_refs: Array = []
 	var target_scene_packed: PackedScene = null
-	const CHUNK_SIZE := 3
+	const MAX_IN_FLIGHT := 6
 
-	var idx := 0
-	while idx < queue.size():
-		var batch: Array[String] = []
-		var end_idx := mini(queue.size(), idx + CHUNK_SIZE)
-		for bi in range(idx, end_idx):
-			var req_path := queue[bi]
+	var next_idx := 0
+	var completed := 0
+	var in_flight: Array[String] = []
+	var guard_frames := 0
+	while (next_idx < queue.size() or not in_flight.is_empty()) and guard_frames < 1800:
+		# Top up sliding window so background loader stays saturated without waiting on slow items
+		while next_idx < queue.size() and in_flight.size() < MAX_IN_FLIGHT:
+			var req_path := queue[next_idx]
+			next_idx += 1
+			if ResourceLoader.has_cached(req_path):
+				var cached := ResourceLoader.load(req_path)
+				if cached != null:
+					held_refs.append(cached)
+					if req_path == scene_path and cached is PackedScene:
+						target_scene_packed = cached as PackedScene
+				completed += 1
+				continue
 			var err := ResourceLoader.load_threaded_request(req_path, "", false)
 			if err == OK:
-				batch.append(req_path)
+				in_flight.append(req_path)
 			else:
 				var fallback := ResourceLoader.load(req_path)
 				if fallback != null:
 					held_refs.append(fallback)
 					if req_path == scene_path and fallback is PackedScene:
 						target_scene_packed = fallback as PackedScene
+				completed += 1
 
-		var pending := batch.duplicate()
-		var guard_frames := 0
-		while not pending.is_empty() and guard_frames < 1200:
-			var next_pending: Array[String] = []
-			var partial := 0.0
-			for p in pending:
-				var prog_arr: Array = []
-				var st := ResourceLoader.load_threaded_get_status(p, prog_arr)
-				if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-					next_pending.append(p)
-					partial += float(prog_arr[0]) if not prog_arr.is_empty() else 0.25
-				elif st == ResourceLoader.THREAD_LOAD_LOADED:
-					var res := ResourceLoader.load_threaded_get(p)
-					if res != null:
-						held_refs.append(res)
-						if p == scene_path and res is PackedScene:
-							target_scene_packed = res as PackedScene
-				else:
-					var sync_res := ResourceLoader.load(p)
-					if sync_res != null:
-						held_refs.append(sync_res)
-						if p == scene_path and sync_res is PackedScene:
-							target_scene_packed = sync_res as PackedScene
-			var done_count := float(idx + (batch.size() - next_pending.size())) + partial
-			var pct := 12.0 + clampf(done_count / float(total_items), 0.0, 1.0) * 36.0
-			LoadingScreenScript.set_progress(tree, pct,
-					_tx("АСИНХРОННИЙ СТРІМІНГ РЕСУРСІВ КАРТИ…", "STREAMING MAP ASSETS ASYNCHRONOUSLY…"))
-			progress_frames += 1
-			pending = next_pending
-			if not pending.is_empty():
-				await tree.process_frame
-			guard_frames += 1
-		idx = end_idx
-		await tree.process_frame
+		var still_loading: Array[String] = []
+		var partial := 0.0
+		for p in in_flight:
+			var prog_arr: Array = []
+			var st := ResourceLoader.load_threaded_get_status(p, prog_arr)
+			if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				still_loading.append(p)
+				partial += float(prog_arr[0]) if not prog_arr.is_empty() else 0.25
+			elif st == ResourceLoader.THREAD_LOAD_LOADED:
+				var res := ResourceLoader.load_threaded_get(p)
+				if res != null:
+					held_refs.append(res)
+					if p == scene_path and res is PackedScene:
+						target_scene_packed = res as PackedScene
+				completed += 1
+			else:
+				var sync_res := ResourceLoader.load(p)
+				if sync_res != null:
+					held_refs.append(sync_res)
+					if p == scene_path and sync_res is PackedScene:
+						target_scene_packed = sync_res as PackedScene
+				completed += 1
+
+		in_flight = still_loading
+		var pct := 12.0 + clampf((float(completed) + partial) / float(total_items), 0.0, 1.0) * 36.0
+		LoadingScreenScript.set_progress(tree, pct,
+				_tx("АСИНХРОННИЙ СТРІМІНГ РЕСУРСІВ КАРТИ…", "STREAMING MAP ASSETS ASYNCHRONOUSLY…"))
+		progress_frames += 1
+		if not in_flight.is_empty() or next_idx < queue.size():
+			await tree.process_frame
+		guard_frames += 1
 
 	LoadingScreenScript.set_progress(tree, 50.0,
 			_tx("ІНІЦІАЛІЗАЦІЯ СЦЕНИ ТА ГЕОМЕТРІЇ…", "INSTANTIATING LEVEL SCENE…"))
@@ -245,11 +254,10 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 			_tx("СИСТЕМИ ГОТОВІ · ЗАПУСК ПОЛЬОТУ", "SYSTEMS READY · LAUNCHING SORTIE"))
 	progress_frames += 1
 	await tree.process_frame
-	await tree.process_frame
 
 	if audio_node != null and is_instance_valid(audio_node) and audio_node.has_method("finish_map_load"):
 		audio_node.call("finish_map_load", 0.35)
-	LoadingScreenScript.fade_out_and_free(tree, 0.20)
+	LoadingScreenScript.fade_out_and_free(tree, 0.12)
 
 	_last_load_metrics = {
 		"map_id": map_id,

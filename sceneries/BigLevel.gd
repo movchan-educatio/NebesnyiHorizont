@@ -2050,7 +2050,9 @@ func _load_map_async() -> void:
 	await _yield_load_frame(52.0,
 			"LOADING MAP SCENE…" if en else "ЗАВАНТАЖЕННЯ СЦЕНИ КАРТИ…")
 	var packed: PackedScene = null
-	if _should_yield_loading() and ResourceLoader.load_threaded_request(path, "PackedScene") == OK:
+	if ResourceLoader.has_cached(path):
+		packed = ResourceLoader.load(path) as PackedScene
+	elif _should_yield_loading() and ResourceLoader.load_threaded_request(path, "PackedScene") == OK:
 		var prog := []
 		while true:
 			var status := ResourceLoader.load_threaded_get_status(path, prog)
