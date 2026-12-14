@@ -111,7 +111,8 @@ func _refresh_badge() -> void:
 		return
 	var code: String = str(mp.call("room_code"))
 	var cnt: int = int(mp.call("player_count"))
-	_hud_label.text = "ONLINE %s • %d ПІЛОТ." % [code, cnt]
+	var is_en: bool = MenuUI.is_english() if MenuUI != null else false
+	_hud_label.text = ("ONLINE %s • %d PILOTS" if is_en else "ONLINE %s • %d ПІЛОТ.") % [code, cnt]
 
 
 func _on_room_updated(_room: Dictionary) -> void:
@@ -135,7 +136,10 @@ func _process(delta: float) -> void:
 		if _drone is RigidBody3D:
 			vel = (_drone as RigidBody3D).linear_velocity
 		var armed: bool = false
-		if _drone.get("is_armed") != null:
+		var fc: Variant = _drone.get("flight_controller")
+		if fc != null and fc.get("state_armed") != null:
+			armed = bool(fc.get("state_armed"))
+		elif _drone.get("is_armed") != null:
 			armed = bool(_drone.get("is_armed"))
 		mp.call("send_drone_state", {
 			"p": [snappedf(pos.x, 0.01), snappedf(pos.y, 0.01), snappedf(pos.z, 0.01)],
@@ -206,9 +210,9 @@ func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 	if not _avatars.has(pid):
 		var root := Node3D.new()
 		root.name = "RemotePeer_" + pid
+		_avatars_root.add_child(root)
 		root.global_position = pos
 		root.global_rotation = rot
-		_avatars_root.add_child(root)
 		var model: Node3D = DroneCatalog.attach_model(root, preset_idx, false)
 		var lbl := Label3D.new()
 		lbl.text = pname
@@ -244,6 +248,9 @@ func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 		entry["last_seen"] = Time.get_ticks_msec() * 0.001
 		if int(entry.get("preset", -1)) != preset_idx:
 			entry["preset"] = preset_idx
+			var old_model: Node3D = entry.get("model", null) as Node3D
+			if old_model != null and is_instance_valid(old_model):
+				old_model.queue_free()
 			var root2: Node3D = entry.get("root", null) as Node3D
 			if root2 != null and is_instance_valid(root2):
 				entry["model"] = DroneCatalog.attach_model(root2, preset_idx, false)

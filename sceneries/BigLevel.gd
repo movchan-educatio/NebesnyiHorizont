@@ -8637,7 +8637,7 @@ func _try_auto_refill_ammo() -> void:
 			played_sfx = true
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var preset_ammo := int(p.get("payload", 0))
-	if bool(p.get("combat", false)) or preset_ammo > 0:
+	if not _has_mounted_weapon() and (bool(p.get("combat", false)) or preset_ammo > 0):
 		_payload_dropped = false
 		_payload_ammo_left = maxi(preset_ammo, 1)
 		if _heavy_bomber and _fpv_payload != null and is_instance_valid(_fpv_payload):

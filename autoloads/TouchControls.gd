@@ -1932,9 +1932,7 @@ func _on_payload_button_pressed(is_right: bool) -> void:
 
 
 func _weapon_equipped() -> bool:
-	return Global.get_drone_weapon() != "none" \
-			and Global.play_mode != Global.PlayMode.TUTORIAL \
-			and DroneCatalog.weapon_allowed(Global.drone_preset)
+	return _has_mounted_weapon()
 
 
 func _sync_fire_button() -> void:

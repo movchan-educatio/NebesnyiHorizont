@@ -6411,7 +6411,7 @@ static func _poi_water_tower(root: Node3D, map_name: String, p: Vector2) -> Node
 			"res://Assets/handcrafted/forge/steppe_23_rozhnovsky_tower_standing.glb",
 			"hall_metal", Color(1.12, 1.12, 1.10), Vector3.ZERO, 0.0, Vector3(1.18, 1.18, 1.18))
 	_instantiate_sculpted_glb(node,
-			"res://Assets/handcrafted/forge/industrial_02_boiler_house_ruin.glb",
+			"res://Assets/handcrafted/forge/industrial_07_unfinished_workshop_3f.glb",
 			"hall_concrete", Color(1.06, 1.05, 1.02), Vector3(9.5, 0.0, 0.0), 0.35, Vector3(0.85, 0.85, 0.85))
 	if forged == null:
 		var steel := _pbr("hall_metal", Color(0.58, 0.62, 0.64), 0.14)

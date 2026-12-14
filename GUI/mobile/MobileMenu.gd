@@ -4922,15 +4922,16 @@ func _update_hangar_list_styles() -> void:
 			var duid := Progress.drone_unlock_id(idx)
 			var dcost := Progress.price_of(duid)
 			var is_locked := (not Progress.is_unlocked(duid) and dcost > 0)
-			var mark := ("  [ %d CR ]" % dcost) if is_locked \
-					else (("  [ SELECTED ]" if is_en else "  [ ОБРАНО ]") if is_cur else "")
+			var mark := (" · %d CR" % dcost) if is_locked \
+					else ((" · SELECTED" if is_en else " · ОБРАНО") if is_cur else "")
 
 			var title_lbl := c.find_child("TitleLabel", true, false) as Label
 			var tag_lbl := c.find_child("TagLabel", true, false) as Label
 
 			if title_lbl != null:
-				title_lbl.text = "%02d. %s%s" % [idx + 1,
-						MenuUI.translate_text(DroneCatalog.get_drone_name(idx)), mark]
+				title_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				title_lbl.text = "%02d. %s" % [idx + 1,
+						MenuUI.translate_text(DroneCatalog.get_drone_name(idx))]
 				if is_sel:
 					title_lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 				elif is_cur:
@@ -4939,8 +4940,9 @@ func _update_hangar_list_styles() -> void:
 					title_lbl.add_theme_color_override("font_color", VoltThemeScript.TEXT)
 
 			if tag_lbl != null:
+				tag_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 				tag_lbl.text = MenuUI.translate_text(
-						DroneCatalog.get_drone_tag(idx).to_upper())
+						DroneCatalog.get_drone_tag(idx).to_upper()) + mark
 				if is_sel:
 					tag_lbl.add_theme_color_override("font_color", VoltThemeScript.STONE)
 				elif is_cur:
