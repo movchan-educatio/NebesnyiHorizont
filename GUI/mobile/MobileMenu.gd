@@ -1216,6 +1216,15 @@ func _build_root() -> void:
 	gc_top_btn.pressed.connect(_open_mobile_records)
 	chips.add_child(gc_top_btn)
 
+	var mp_top_btn := _button("ONLINE", 42, false, "ghost")
+	mp_top_btn.name = "MpTopButton"
+	mp_top_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
+	mp_top_btn.add_theme_font_size_override("font_size", _fs_small(13))
+	mp_top_btn.custom_minimum_size = Vector2(_ui_sz(88), _ui_sz(42))
+	VoltThemeScript.apply_button_variant(mp_top_btn, "ghost", 999, _gap(12), _gap(4))
+	mp_top_btn.pressed.connect(_open_multiplayer_lobby)
+	chips.add_child(mp_top_btn)
+
 	_lang_top_btn = _button("EN" if MenuUI.is_english() else "UA", 42, false, "ghost")
 	var lang_top_btn := _lang_top_btn
 	lang_top_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
@@ -3860,6 +3869,18 @@ func _draw_kropyva_map() -> void:
 	var tgt_lbl := "TARGETS / EW" if is_en else "ЦІЛІ / РЕБ"
 	_kropyva_canvas.draw_string(font, ew_pos + Vector2(-32.0, -minf(rect.size.x, rect.size.y) * 0.28 - 6.0),
 			tgt_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, VoltThemeScript.DANGER)
+
+
+func _open_multiplayer_lobby() -> void:
+	if get_node_or_null("MultiplayerLobbyModal") != null:
+		return
+	var modal_script = load("res://GUI/mobile/MultiplayerLobbyModal.gd")
+	if modal_script == null:
+		return
+	var modal: Control = modal_script.new() as Control
+	if modal != null:
+		modal.name = "MultiplayerLobbyModal"
+		add_child(modal)
 
 
 func _open_mobile_records() -> void:

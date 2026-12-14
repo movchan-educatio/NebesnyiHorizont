@@ -40,6 +40,7 @@ DebugShot="*res://autoloads/DebugShot.gd"
 ElrsWifiInput="*res://autoloads/ElrsWifiInput.gd"
 TouchControls="*res://autoloads/TouchControls.gd"
 MobileInput="*res://autoloads/MobileInput.gd"
+MultiplayerManager="*res://autoloads/MultiplayerManager.gd"
 
 [display]
 

@@ -588,6 +588,9 @@ func _ready() -> void:
 	
 	# Explicitly re-init inputs on scene entry to fix Space/Radio not arming.
 	Controls.load_input_map()
+	var _mp_bridge_script = load("res://scripts/util/multiplayer_session_bridge.gd")
+	if _mp_bridge_script != null:
+		_mp_bridge_script.call("attach_if_active", self)
 	Controls.ensure_active_joypad()
 	var radio := get_node_or_null("RadioController")
 	if radio != null and radio.has_method("refresh_bindings"):
