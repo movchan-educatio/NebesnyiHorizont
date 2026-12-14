@@ -274,7 +274,7 @@ func _test_infantry_rig_and_crouch() -> void:
 	add_child(rig)
 	await get_tree().process_frame
 	var rig_ok := rig.setup_rig(0)
-	var authored := bool(rig.get("_uses_authored_anims"))
+	var authored := (rig.get("_uses_authored_anims") == true)
 	_check(rig_ok and rig.rifle_pivot != null \
 			and rig.find_child("RiflePivot", true, false) != null,
 			"DetailedSoldierRig creates RiflePivot")
@@ -419,7 +419,7 @@ func _test_infantry_rig_and_crouch() -> void:
 	var s_ok := s_rig.setup_rig(1, "sniper")
 	_check(s_ok and s_rig.rifle_pivot != null and s_rig.skeleton != null,
 			"Sniper DetailedSoldierRig loads with RiflePivot")
-	if s_ok and bool(s_rig.get("_uses_authored_anims")):
+	if s_ok and (s_rig.get("_uses_authored_anims") == true):
 		var sap := s_rig.get("_anim_player") as AnimationPlayer
 		if sap != null:
 			s_rig.set("_crouch_target", 1.0)

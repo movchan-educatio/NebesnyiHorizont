@@ -525,7 +525,7 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 		lvl.set("_active_dropped_payloads", 1)
 		lvl.call("notify_payload_exploded")
 		await get_tree().create_timer(2.1).timeout
-		if not bool(kc.call("is_active")) and not bool(lvl.get("_pending_post_drop_rearm")) \
+		if not bool(kc.call("is_active")) and not (lvl.get("_pending_post_drop_rearm") == true) \
 				and int(cs.get("ammo")) == 0 and respawn_counts[0] == 0 \
 				and lvl.get("_post_drop_rearm_timer") == null:
 			_pass("Miss with 0 ammo does NOT trigger 2s auto-reset")
@@ -557,7 +557,7 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 			await get_tree().physics_frame
 		var modal_during_kc := TouchControls != null and bool(TouchControls.call("_any_modal_menu_open"))
 		if kc_rem_ok and bool(kc.call("is_active")) and drone.freeze \
-				and bool(lvl.get("_kill_cam_paused_drone")) and not bool(lvl.get("_pending_post_drop_rearm")) \
+				and (lvl.get("_kill_cam_paused_drone") == true) and not (lvl.get("_pending_post_drop_rearm") == true) \
 				and modal_during_kc:
 			kc.call("cancel")
 			for _p2b in range(6):
@@ -595,7 +595,7 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 		lvl.call("notify_payload_exploded")
 		for _p3 in range(4):
 			await get_tree().physics_frame
-		if kc_last_ok and bool(kc.call("is_active")) and bool(lvl.get("_pending_post_drop_rearm")) \
+		if kc_last_ok and bool(kc.call("is_active")) and (lvl.get("_pending_post_drop_rearm") == true) \
 				and respawn_counts[0] == 0 and int(cs.get("ammo")) == 0:
 			kc.call("cancel")
 			for _p3b in range(10):
@@ -628,7 +628,7 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 		kam_timer.start(2.4)
 		lvl.set("_kamikaze_respawn_timer", kam_timer)
 		var kc_kam_ok := bool(lvl.call("_maybe_trigger_kill_cam", drone.global_position + Vector3(40, 0, 40), true))
-		if kc_kam_ok and kam_timer.is_stopped() and bool(lvl.get("_pending_kamikaze_respawn")):
+		if kc_kam_ok and kam_timer.is_stopped() and (lvl.get("_pending_kamikaze_respawn") == true):
 			kc.call("cancel")
 			for _p4b in range(10):
 				await get_tree().physics_frame
@@ -682,7 +682,7 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 	var ok_bomber := bool(lvl.call("switch_drone_in_mission", 6))
 	await _wait_frames(6)
 	var bs := lvl.get("_bomb_sight") as CanvasItem
-	if ok_bomber and bool(lvl.get("_heavy_bomber")) and bs != null and bs.visible:
+	if ok_bomber and (lvl.get("_heavy_bomber") == true) and bs != null and bs.visible:
 		_pass("Live mission switch to Heavy Bomber enabled BombSight + 4x payload")
 	else:
 		_fail("Switch to Heavy Bomber mismatch: ok=%s hb=%s bs=%s" % [str(ok_bomber), str(lvl.get("_heavy_bomber")), str(bs)])
@@ -690,7 +690,7 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 	await _wait_frames(6)
 	var drone_node := lvl.get_node_or_null("Drone")
 	var sensor := drone_node.get_node_or_null("WarheadSensor") if drone_node != null else null
-	if ok_kamikaze and not bool(lvl.get("_heavy_bomber")) and sensor != null and (bs == null or not bs.visible):
+	if ok_kamikaze and not (lvl.get("_heavy_bomber") == true) and sensor != null and (bs == null or not bs.visible):
 		_pass("Live mission switch back to Grim-7 disabled BombSight & attached WarheadSensor")
 	else:
 		_fail("Switch back to Grim-7 mismatch")

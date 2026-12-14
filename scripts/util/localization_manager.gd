@@ -128,19 +128,28 @@ const DICT: Dictionary = {
 }
 
 
+static func _get_game_settings() -> Node:
+	var loop := Engine.get_main_loop()
+	if loop is SceneTree and loop.root != null:
+		return loop.root.get_node_or_null("GameSettings")
+	return null
+
+
 static func initialize() -> void:
 	if _initialized:
 		return
 	_initialized = true
+	var gs := _get_game_settings()
 	var env_lang := OS.get_environment("DRONE_LANG").strip_edges().to_lower()
-	var saved_lang := str(GameSettings.hud_config.get("language", "ua")).strip_edges().to_lower()
+	var saved_lang := str(gs.hud_config.get("language", "ua")).strip_edges().to_lower() if gs != null else "ua"
 	if env_lang == "en" or (env_lang.is_empty() and saved_lang == "en"):
 		_current_lang = Language.EN
 	else:
 		_current_lang = Language.UA
-	GameSettings.hud_config["language"] = "en" if _current_lang == Language.EN else "ua"
-	var saved_pal := int(GameSettings.hud_config.get("osd_palette", 0))
-	_current_palette = clampi(saved_pal, 0, 4) as OsdPalette
+	if gs != null:
+		gs.hud_config["language"] = "en" if _current_lang == Language.EN else "ua"
+		var saved_pal := int(gs.hud_config.get("osd_palette", 0))
+		_current_palette = clampi(saved_pal, 0, 4) as OsdPalette
 
 
 static func get_language() -> Language:
@@ -152,9 +161,11 @@ static func get_language() -> Language:
 static func set_language(p_lang: Language, save: bool = true) -> void:
 	_initialized = true
 	_current_lang = Language.EN if p_lang == Language.EN else Language.UA
-	GameSettings.hud_config["language"] = "en" if _current_lang == Language.EN else "ua"
-	if save and Engine.get_main_loop() != null:
-		GameSettings.save_hud_config()
+	var gs := _get_game_settings()
+	if gs != null:
+		gs.hud_config["language"] = "en" if _current_lang == Language.EN else "ua"
+		if save:
+			gs.save_hud_config()
 
 
 static func toggle_language() -> Language:
@@ -188,8 +199,10 @@ static func get_palette() -> OsdPalette:
 
 static func set_palette(p_pal: OsdPalette) -> void:
 	_current_palette = p_pal
-	GameSettings.hud_config["osd_palette"] = int(_current_palette)
-	GameSettings.save_hud_config()
+	var gs := _get_game_settings()
+	if gs != null:
+		gs.hud_config["osd_palette"] = int(_current_palette)
+		gs.save_hud_config()
 
 
 static func cycle_palette() -> OsdPalette:

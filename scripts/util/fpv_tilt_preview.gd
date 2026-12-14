@@ -95,8 +95,10 @@ static func apply_live_preview(holder: Node3D, preset_idx: int,
 	var model: Node3D = info["model"]
 	guide.visible = false
 	if visibility_changed:
-		var has_weapon := DroneCatalog.weapon_allowed(preset_idx) and Global != null \
-				and str(Global.menu_settings.get("drone_weapon", "none")) != "none"
+		var loop := Engine.get_main_loop()
+		var gl: Node = loop.root.get_node_or_null("Global") if (loop is SceneTree and loop.root != null) else null
+		var has_weapon := DroneCatalog.weapon_allowed(preset_idx) and gl != null \
+				and str(gl.menu_settings.get("drone_weapon", "none")) != "none"
 		DroneCatalog.apply_ufds_fpv_visibility(model, preset_idx, info["cam_pos"],
 				not fpv_eye_active, true, has_weapon)
 	if fpv_eye_active and viewport_cam != null and is_instance_valid(viewport_cam) \

@@ -348,9 +348,9 @@ func _run() -> void:
 	kcam.call("_build_hud")
 	kcam.call("_process", 0.05)
 	var loss_box: Control = kcam.get("_signal_loss_box")
-	var entered_static := bool(kcam.get("_static_active")) and loss_box != null and loss_box.visible
+	var entered_static := (kcam.get("_static_active") == true) and loss_box != null and loss_box.visible
 	kcam.call("_process", 0.14)
-	var exited_static := not bool(kcam.get("_static_active")) and not loss_box.visible
+	var exited_static := not (kcam.get("_static_active") == true) and not loss_box.visible
 	_check(entered_static and exited_static,
 			"#19 Kill-cam enters 0.15s white-noise VIDEO SIGNAL LOST phase then snaps live")
 	kcam.call("cancel")
@@ -386,8 +386,8 @@ func _run() -> void:
 	lvl.set("_radio_beat_02_sent", true)
 	lvl.set("_radio_cooldown", 12.0)
 	lvl.call("_on_respawned")
-	var clean_reset := not bool(lvl.get("_radio_beat_01_sent")) \
-			and not bool(lvl.get("_radio_beat_02_sent")) \
+	var clean_reset := not (lvl.get("_radio_beat_01_sent") == true) \
+			and not (lvl.get("_radio_beat_02_sent") == true) \
 			and float(lvl.get("_radio_cooldown")) <= 0.0
 	lvl.set("_mission_started", true)
 	lvl.set("_mission_phase", 1)
@@ -426,12 +426,12 @@ func _run() -> void:
 		if kz.has_method("take_damage"):
 			kz.call("take_damage", 999.0, (kz as Node3D).global_position)
 	await get_tree().process_frame
-	var extract_cleared := not bool(lvl.get("_mission_phase_active"))
+	var extract_cleared := not (lvl.get("_mission_phase_active") == true)
 	await get_tree().create_timer(1.0).timeout
 	get_tree().paused = false
 	var pinfo_done: Dictionary = lvl.call("get_mission_phase_info")
 	_check(int(lvl.get("_mission_targets_destroyed")) == 6 + k_extra and extract_cleared \
-			and bool(lvl.get("_mission_finished")) and pinfo_done.is_empty(),
+			and (lvl.get("_mission_finished") == true) and pinfo_done.is_empty(),
 			"#8 Killing all primary targets (including kamikaze) completes mission directly",
 			"destroyed=%s finished=%s phase_active=%s" % [
 				str(lvl.get("_mission_targets_destroyed")),

@@ -50,7 +50,7 @@ func _run() -> void:
 	var deadline := Time.get_ticks_msec() + 30000
 	while is_instance_valid(_cal) and Time.get_ticks_msec() < deadline:
 		var step := int(_cal.get("calibration_step"))
-		if bool(_cal.get("calibration_finished")):
+		if (_cal.get("calibration_finished") == true):
 			break
 		if step != last_step:
 			print("[CALELRSQA] step=", step)

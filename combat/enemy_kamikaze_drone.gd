@@ -409,7 +409,7 @@ func _physics_process(delta: float) -> void:
 		return
 	if phase == Phase.SPAWN:
 		var lvl := _find_level()
-		if lvl == null or bool(lvl.get("_mission_started")):
+		if lvl == null or (lvl.get("_mission_started") == true):
 			activate()
 		else:
 			return

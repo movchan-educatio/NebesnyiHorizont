@@ -503,7 +503,7 @@ func _set_configured_input_mode(mode: String) -> void:
 func _has_active_controller() -> bool:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	if elrs != null:
-		if bool(elrs.get("valid")):
+		if (elrs.get("valid") == true):
 			return true
 		if elrs.has_method("was_recently_active") and bool(elrs.call("was_recently_active", 20000)):
 			return true
@@ -1761,7 +1761,7 @@ func _is_drone_armed() -> bool:
 		return false
 	var drone := scene.get_node_or_null("Drone")
 	var fc = drone.get("flight_controller") if drone != null else null
-	return fc != null and bool(fc.get("state_armed"))
+	return fc != null and (fc.get("state_armed") == true)
 
 
 func _apply_arm_button_layout_and_style(is_armed: bool) -> void:
@@ -1861,7 +1861,7 @@ func _on_arm_pressed() -> void:
 	var drone := scene.get_node_or_null("Drone") if scene != null else null
 	var fc = drone.get("flight_controller") if drone != null else null
 	if fc != null:
-		if bool(fc.get("state_armed")):
+		if (fc.get("state_armed") == true):
 			fc.request_disarm()
 			_sync_arm_button_state(true)
 			_show_toast(_tx("ДИСАРМ", "DISARM"))
@@ -2151,7 +2151,7 @@ func _process(delta: float) -> void:
 		_sync_payload_buttons()
 		if enabled and not _preview:
 			var elrs := get_node_or_null("/root/ElrsWifiInput")
-			var live_elrs: bool = elrs != null and bool(elrs.get("valid"))
+			var live_elrs: bool = elrs != null and (elrs.get("valid") == true)
 			if touch_mode and live_elrs and _configured_input_mode() == "auto":
 				touch_mode = false
 				_reset_sticks()
@@ -2431,7 +2431,7 @@ func _refresh_setup() -> void:
 		if _video_option != null:
 			_video_option.select(clampi(int(elrs.get("video_channel")), 0, 15))
 		if _invert_elrs_check != null:
-			_invert_elrs_check.set_pressed_no_signal(bool(elrs.get("invert_roll")))
+			_invert_elrs_check.set_pressed_no_signal((elrs.get("invert_roll") == true))
 	if _invert_touch_check != null:
 		_invert_touch_check.set_pressed_no_signal(invert_roll)
 	if _invert_touch_pitch_check != null:

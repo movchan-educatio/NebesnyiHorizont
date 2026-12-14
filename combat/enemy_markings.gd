@@ -11,10 +11,10 @@ static var _z_tex: ImageTexture = null
 static func is_opfor_vehicle(vehicle: Node) -> bool:
 	if vehicle == null:
 		return false
-	var ai_vs_ai := bool(vehicle.get("ai_vs_ai"))
+	var ai_vs_ai := (vehicle.get("ai_vs_ai") == true)
 	if ai_vs_ai:
 		return int(vehicle.get("ai_team")) == 1
-	return bool(vehicle.get("hostile"))
+	return (vehicle.get("hostile") == true)
 
 
 static func mark_vehicle(_vehicle: Node3D, _box: Vector3) -> void:

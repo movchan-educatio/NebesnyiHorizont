@@ -230,7 +230,7 @@ func _test_airport_new_special_ops() -> void:
 						lvl.call("_update_special_mission", 0.2)
 		await get_tree().process_frame
 		get_tree().paused = false
-		if not bool(lvl.get("_mission_finished")) or bool(lvl.get("_mission_failed")):
+		if not (lvl.get("_mission_finished") == true) or (lvl.get("_mission_failed") == true):
 			_fail("Airport Special Op %d did not complete cleanly" % sp_id)
 		else:
 			print("[QA_M2] PASS Airport Special Op %d (%s) completed" % [

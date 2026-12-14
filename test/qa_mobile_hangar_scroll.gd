@@ -92,7 +92,7 @@ func _run() -> void:
 			"a swipe is tagged as a scroll gesture, not a drone tap")
 
 	menu.call("_on_hangar_scroll_gui_input", _touch(0, false, Vector2(120, 140)), scroll)
-	_check(not bool(menu.get("_hangar_scroll_dragging")),
+	_check(not (menu.get("_hangar_scroll_dragging") == true),
 			"finger release clears the drag state")
 	menu.call("_on_hangar_scroll_gui_input", _touch(1, true, Vector2(120, 260)), scroll)
 	_check(absf(float(menu.get("_hangar_scroll_drag_dist"))) < 0.01,
@@ -118,7 +118,7 @@ func _run() -> void:
 	release.pressed = false
 	release.position = Vector2(120, 140)
 	menu.call("_on_hangar_scroll_gui_input", release, scroll)
-	_check(not bool(menu.get("_hangar_scroll_dragging")),
+	_check(not (menu.get("_hangar_scroll_dragging") == true),
 			"mouse release clears the drag state")
 
 	_finish(menu)

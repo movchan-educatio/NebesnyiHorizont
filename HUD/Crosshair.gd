@@ -32,6 +32,12 @@ func _ready() -> void:
 	call_deferred("queue_redraw")
 
 
+func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(queue_redraw):
+		vp.size_changed.disconnect(queue_redraw)
+
+
 func _draw() -> void:
 	# Work off the viewport rect so it is correct both inside ordinary Control
 	# trees and when placed directly on a CanvasLayer.

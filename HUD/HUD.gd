@@ -126,7 +126,7 @@ func _sync_desktop_reset_visibility() -> void:
 	if _desktop_reset_btn == null or not is_instance_valid(_desktop_reset_btn):
 		return
 	var tc := get_node_or_null("/root/TouchControls")
-	var touch_on := (tc != null and bool(tc.get("enabled")) and bool(tc.get("visible"))) or MenuUI.is_mobile_ui()
+	var touch_on := (tc != null and (tc.get("enabled") == true) and (tc.get("visible") == true)) or MenuUI.is_mobile_ui()
 	_desktop_reset_btn.visible = not touch_on
 	if _desktop_reset_btn.visible:
 		var is_en := MenuUI.is_english() if MenuUI != null else false

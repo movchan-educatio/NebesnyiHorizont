@@ -983,11 +983,11 @@ func _sync_virtual_options() -> void:
 	var elrs := _elrs()
 	if _virtual_invert_elrs != null:
 		_virtual_invert_elrs.set_pressed_no_signal(
-				elrs != null and bool(elrs.get("invert_roll")))
+				elrs != null and (elrs.get("invert_roll") == true))
 	if _virtual_invert_touch != null:
 		var pad := get_node_or_null("/root/TouchControls")
 		_virtual_invert_touch.set_pressed_no_signal(
-				pad != null and bool(pad.get("invert_roll")))
+				pad != null and (pad.get("invert_roll") == true))
 
 
 func _on_virtual_invert_elrs(on: bool) -> void:
@@ -1163,7 +1163,7 @@ func _start_virtual_detect(action: String) -> void:
 func _poll_virtual_detect(delta: float) -> void:
 	_detect_virtual_time += delta
 	var elrs := _elrs()
-	if elrs == null or not bool(elrs.get("valid")):
+	if elrs == null or not (elrs.get("valid") == true):
 		if _detect_virtual_time > 12.0:
 			_cancel_detect()
 			_message.text = _ui_text("Немає потоку ELRS — перевір Wi-Fi пульта.",

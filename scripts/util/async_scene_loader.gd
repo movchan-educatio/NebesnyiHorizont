@@ -231,7 +231,7 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 	if new_scene != null and is_instance_valid(new_scene):
 		var ready_wait := 0
 		while ready_wait < 2400 and is_instance_valid(new_scene) \
-				and ("is_level_ready" in new_scene) and not bool(new_scene.get("is_level_ready")):
+				and ("is_level_ready" in new_scene) and not (new_scene.get("is_level_ready") == true):
 			await tree.process_frame
 			ready_wait += 1
 			if ready_wait % 4 == 0:
@@ -256,7 +256,7 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 		"duration_ms": Time.get_ticks_msec() - t_start_ms,
 		"progress_frames": progress_frames,
 		"level_ready": new_scene != null and is_instance_valid(new_scene) \
-				and (bool(new_scene.get("is_level_ready")) if "is_level_ready" in new_scene else true),
+				and ((new_scene.get("is_level_ready") == true) if "is_level_ready" in new_scene else true),
 	}
 	_is_loading = false
 

@@ -56,7 +56,7 @@ func _run() -> void:
 	sam.global_position = Vector3(0, 0, 0)
 	drone.global_position = Vector3(0, 0, 40)
 	sam.call("_combat_engage", 0.1)
-	_check(bool(sam.get("_retreating")), "SAM retreats under 35% of its fire range")
+	_check((sam.get("_retreating") == true), "SAM retreats under 35% of its fire range")
 	_check(sam.global_position.distance_to(drone.global_position) > 40.0,
 			"SAM increases distance while retreating")
 
@@ -71,7 +71,7 @@ func _run() -> void:
 	bmp.global_position = Vector3(0, 0, 0)
 	drone.global_position = Vector3(0, 0, 35)
 	bmp.call("_combat_engage", 0.1)
-	_check(bool(bmp.get("_retreating")), "BMP retreats under 35% of its fire range")
+	_check((bmp.get("_retreating") == true), "BMP retreats under 35% of its fire range")
 
 	var heli := Vehicle.new()
 	heli.kind = Vehicle.Kind.HELI
@@ -117,7 +117,7 @@ func _run() -> void:
 	apc.global_position = Vector3(0, 0, 0)
 	drone.global_position = Vector3(0, 0, 40)
 	apc.call("_combat_engage", 0.1)
-	_check(bool(apc.get("_retreating")), "APC retreats under 45% of its fire range")
+	_check((apc.get("_retreating") == true), "APC retreats under 45% of its fire range")
 
 	var tank := Vehicle.new()
 	tank.kind = Vehicle.Kind.TANK
@@ -135,7 +135,7 @@ func _run() -> void:
 	tank.call("_combat_engage", 0.1)
 	var tank_z_before := tank.global_position.z
 	tank.call("_physics_process", 0.1)
-	_check(bool(tank.get("_engaging")) and absf(tank.global_position.z - tank_z_before) < 0.01,
+	_check((tank.get("_engaging") == true) and absf(tank.global_position.z - tank_z_before) < 0.01,
 			"tank holds position while engaging on mobile")
 
 	var shahed := Vehicle.new()
@@ -161,7 +161,7 @@ func _run() -> void:
 	_check(angle_deg < 20.0, "Shahed follows its route waypoint on mobile (%.1f deg)" % angle_deg)
 	_check(int(shahed.get("_shahed_phase")) == 0,
 			"Shahed stays in route patrol near the armed drone on mobile")
-	_check(not bool(shahed.get("_engaging")),
+	_check(not (shahed.get("_engaging") == true),
 			"Shahed does not enter an attack engagement on mobile")
 
 	print("[MOBILE_VEHICLE] failures=", _failures)

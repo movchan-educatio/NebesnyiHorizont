@@ -180,7 +180,7 @@ func _process(delta: float) -> void:
 		spike = clampf(float(_reb.get("latency_spike")), 0.0, 1.0)
 		tear = clampf(float(_reb.get("tear_amount")), 0.0, 1.0)
 		interference = clampf(float(_reb.get("interference")), 0.0, 1.0)
-		if bool(_reb.get("fiber_optic_active")) and not bool(_reb.get("fiber_snapped")):
+		if (_reb.get("fiber_optic_active") == true) and not (_reb.get("fiber_snapped") == true):
 			rf_immune = 1.0
 			lq = 1.0
 			sig = 1.0
@@ -232,21 +232,21 @@ func _process(delta: float) -> void:
 func _update_auto_visibility() -> void:
 	var sharpen := _needs_clean_sharpen()
 	if _manual_override:
-		var snapped_force := _reb != null and bool(_reb.get("fiber_snapped"))
+		var snapped_force := _reb != null and (_reb.get("fiber_snapped") == true)
 		visible = _user_visible or sharpen or snapped_force
 		return
 	if _reb == null or not is_instance_valid(_reb):
 		_reb = get_tree().get_first_node_in_group("reb_system")
 	var auto := false
-	if _reb != null and bool(_reb.get("fiber_snapped")):
+	if _reb != null and (_reb.get("fiber_snapped") == true):
 		auto = true
-	elif _reb != null and bool(_reb.get("fiber_optic_active")):
+	elif _reb != null and (_reb.get("fiber_optic_active") == true):
 		auto = false
 	elif bool(GameSettings.hud_config.get("link_limit", false)):
 		if _reb != null:
 			var lq := clampf(float(_reb.get("link_quality")), 0.0, 1.0)
 			var ew := clampf(float(_reb.get("in_ew")), 0.0, 1.0)
-			auto = lq < 0.72 or ew > 0.08 or bool(_reb.get("failsafe"))
+			auto = lq < 0.72 or ew > 0.08 or (_reb.get("failsafe") == true)
 	_auto_visible = auto
 	visible = _user_visible or _auto_visible or sharpen
 

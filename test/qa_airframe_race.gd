@@ -77,9 +77,9 @@ func _run() -> void:
 	level_a.set("_mission_targets_destroyed", 2)
 	level_a.call("_check_combat_mission_complete")
 	await get_tree().create_timer(2.4).timeout
-	_check(not bool(level_a.get("_mission_failed")),
+	_check(not (level_a.get("_mission_failed") == true),
 			"debounce timeout does not fail a mission completed during it")
-	_check(bool(level_a.get("_mission_finished")),
+	_check((level_a.get("_mission_finished") == true),
 			"mission completes when the final kill lands inside the debounce")
 	var results_a: Control = level_a.get("_results")
 	_check(results_a != null and results_a.visible,
@@ -103,11 +103,11 @@ func _run() -> void:
 	var consumed_b: bool = level_b.call("consume_sortie_airframe", "STRIKE")
 	_check(consumed_b, "completed objectives arm no failure timer for the last airframe")
 	await get_tree().create_timer(1.6).timeout
-	_check(not bool(level_b.get("_mission_failed")),
+	_check(not (level_b.get("_mission_failed") == true),
 			"2/2 objectives are not failed by the airframe reserve")
 	level_b.call("_check_combat_mission_complete")
 	await get_tree().create_timer(1.6).timeout
-	_check(bool(level_b.get("_mission_finished")) and not bool(level_b.get("_mission_failed")),
+	_check((level_b.get("_mission_finished") == true) and not (level_b.get("_mission_failed") == true),
 			"mission completes with all targets destroyed instead of showing airframes lost")
 	var results_b: Control = level_b.get("_results")
 	_check(results_b != null and results_b.visible,

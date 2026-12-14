@@ -55,7 +55,7 @@ func touch_available() -> bool:
 
 func elrs_available() -> bool:
 	var wifi := elrs()
-	return wifi != null and bool(wifi.get("valid"))
+	return wifi != null and (wifi.get("valid") == true)
 
 
 func available_sources() -> Array:
@@ -136,7 +136,7 @@ func axis(index: int) -> float:
 
 func _elrs_axis(index: int) -> float:
 	var wifi := elrs()
-	if wifi == null or not bool(wifi.get("valid")):
+	if wifi == null or not (wifi.get("valid") == true):
 		return 0.0
 	match index:
 		0:

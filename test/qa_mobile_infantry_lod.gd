@@ -212,7 +212,7 @@ func _run() -> void:
 	_check(float(rig.get("_hit_flinch")) == 1.0, "hit reaction animation can be triggered")
 	_check(float(rig.get("_hit_anim_timer")) > 0.0, "hit clip timer can be triggered")
 	rig.play_death(0)
-	_check(bool(rig.get("_dead")), "death pose can be triggered")
+	_check((rig.get("_dead") == true), "death pose can be triggered")
 	if authored:
 		rig.call("_process", 1.0 / 30.0)
 		_check(String(rig.call("get_active_animation")) == "Death_Collapse",

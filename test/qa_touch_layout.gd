@@ -24,7 +24,7 @@ func _run() -> void:
 	controls.call("_layout")
 	var original_radius := float(controls.get("_radius"))
 	controls.call("_on_layout_edit_pressed")
-	_check(bool(controls.get("_layout_editing")), "layout editor opens")
+	_check((controls.get("_layout_editing") == true), "layout editor opens")
 	var toolbar := controls.get("_layout_toolbar") as Control
 	print("[TOUCH_LAYOUT] toolbar rect=", toolbar.get_global_rect(),
 			" anchors=", toolbar.anchor_left, ",", toolbar.anchor_top, ",",
@@ -66,10 +66,10 @@ func _run() -> void:
 			"reset restores scale and default positions")
 	controls.call("set_enabled", false)
 	controls.call("open_layout_editor", true)
-	_check(bool(controls.get("_preview")) and bool(controls.get("_layout_editing")),
+	_check((controls.get("_preview") == true) and (controls.get("_layout_editing") == true),
 			"settings shortcut opens a mouse-editable layout preview")
 	controls.call("_on_layout_done_pressed")
-	_check(not bool(controls.get("enabled")) and not bool(controls.get("_preview")),
+	_check(not (controls.get("enabled") == true) and not (controls.get("_preview") == true),
 			"settings shortcut closes its temporary preview on Done")
 	controls.call("set_enabled", true)
 	controls.set("touch_mode", true)
@@ -77,7 +77,7 @@ func _run() -> void:
 	var layout_button := controls.get("_layout_button") as Button
 	if layout_button != null:
 		layout_button.emit_signal("button_down")
-	_check(bool(controls.get("_layout_editing")),
+	_check((controls.get("_layout_editing") == true),
 			"in-flight quick options opens the layout editor")
 	controls.call("_on_layout_done_pressed")
 	controls.call("set_enabled", false)

@@ -18,30 +18,30 @@ func _run() -> void:
 		get_tree().quit()
 		return
 	var real_path: String = settings.get("game_settings_path")
-	var old_elrs := bool(elrs.get("invert_roll"))
-	var old_touch := bool(pad.get("invert_roll"))
+	var old_elrs := (elrs.get("invert_roll") == true)
+	var old_touch := (pad.get("invert_roll") == true)
 	settings.set("game_settings_path", "user://qa_inversion.cfg")
 
 	elrs.set("invert_roll", false)
 	pad.set("invert_roll", false)
 	screen.call("_on_virtual_invert_elrs", true)
 	screen.call("_on_virtual_invert_touch", true)
-	var on_elrs := bool(elrs.get("invert_roll"))
-	var on_touch := bool(pad.get("invert_roll"))
+	var on_elrs := (elrs.get("invert_roll") == true)
+	var on_touch := (pad.get("invert_roll") == true)
 	var hud: Dictionary = settings.get("hud_config")
 	var saved_elrs := bool(hud.get("elrs_invert_roll", false))
 	var saved_touch := bool(hud.get("touch_invert_roll", false))
 
 	screen.call("_on_virtual_invert_elrs", false)
 	screen.call("_on_virtual_invert_touch", false)
-	var off_elrs := bool(elrs.get("invert_roll"))
-	var off_touch := bool(pad.get("invert_roll"))
+	var off_elrs := (elrs.get("invert_roll") == true)
+	var off_touch := (pad.get("invert_roll") == true)
 
 	# Verify the sign, not only the checkbox flag: the same ELRS roll sample
 	# must flip when the inversion is applied.
 	var mobile := get_node_or_null("/root/MobileInput")
 	var old_channels = elrs.get("channels")
-	var old_valid := bool(elrs.get("valid"))
+	var old_valid := (elrs.get("valid") == true)
 	var sign_ok := false
 	if mobile != null:
 		elrs.set("valid", true)

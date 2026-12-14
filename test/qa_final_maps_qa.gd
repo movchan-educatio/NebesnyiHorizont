@@ -101,7 +101,7 @@ func _test_lis_forest() -> void:
 			level.set("_mission_time", float(i + 1) * 3.0)
 			level.call("_on_ring_entered", drone, rings_arr[i])
 		_check(int(level.get("_rings_passed")) == 30, "Lis послідовний фініш 30/30 спрацював")
-		_check(bool(level.get("_mission_finished")), "Lis _mission_finished після 30 воріт")
+		_check((level.get("_mission_finished") == true), "Lis _mission_finished після 30 воріт")
 		_check(float(level.get("_mission_time")) > 0.0, "Lis LapTimer _mission_time > 0")
 
 	# 4. Grass LOD 18-24m, scatter >1500, 0 floating >0.5m

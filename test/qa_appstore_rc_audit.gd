@@ -240,7 +240,7 @@ func _run() -> void:
 
 	# Fiber optic checks
 	var reb := level.get_node_or_null("RebSystem")
-	_check(reb != null and bool(reb.get("fiber_optic_active")),
+	_check(reb != null and (reb.get("fiber_optic_active") == true),
 			"fiber_optic_active is true in combat fiber mode")
 	if drone != null and drone.flight_controller != null:
 		drone.flight_controller.request_arm(true)
@@ -254,10 +254,10 @@ func _run() -> void:
 		_check(rem < 2500.0, "fiber_remaining_m decrements during flight (%.1f m)" % rem)
 		level.call("_snap_fiber_cable", "spool")
 		await get_tree().process_frame
-		_check(bool(reb.get("fiber_snapped")) and bool(reb.get("failsafe")),
+		_check((reb.get("fiber_snapped") == true) and (reb.get("failsafe") == true),
 				"spool snap triggers fiber_snapped and failsafe")
 		level.call("_reset_fiber_cable")
-		_check(not bool(reb.get("fiber_snapped")) and not bool(reb.get("failsafe")),
+		_check(not (reb.get("fiber_snapped") == true) and not (reb.get("failsafe") == true),
 				"reset_fiber_cable clears snap & failsafe")
 
 	# Verify mid-mission weapon switching across grim7 -> sokil_vtol -> leleka100 (disallowed) -> baba_yaga (allowed)

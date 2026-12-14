@@ -204,7 +204,7 @@ func _air_proximity_fuse() -> bool:
 			continue
 		if target.get("is_destroyed") == true:
 			continue
-		if not bool(target.get("hostile")):
+		if not (target.get("hostile") == true):
 			continue
 		var center: Vector3 = (target as Node3D).global_position + Vector3.UP * 1.0
 		if global_position.distance_to(center) <= AIR_FUSE_RADIUS:

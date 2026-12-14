@@ -26,7 +26,7 @@ func _run() -> void:
 	var cal: Dictionary = gs.hud_config.get("mobile_input_calibration", {})
 	var deploy: int = int(elrs.get_action_channel("deploy_payload"))
 	var pitch_ch: int = int(elrs.call("get_stick_channel", "pitch"))
-	var pitch_inv: bool = bool(elrs.get("invert_pitch"))
+	var pitch_inv: bool = (elrs.get("invert_pitch") == true)
 	var palette: int = int(gs.hud_config.get("osd_palette", -1))
 	var status_vis: bool = bool(gs.hud_config.get("status", true))
 	var defaults_ver: int = int(gs.hud_config.get("elrs_action_defaults_version", 0))

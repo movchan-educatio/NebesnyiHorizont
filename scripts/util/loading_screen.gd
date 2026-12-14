@@ -286,16 +286,24 @@ static func _map_display_upper(map_name: String, is_en: bool) -> String:
 			return map_name.to_upper()
 
 
+static func _get_global() -> Node:
+	var loop := Engine.get_main_loop()
+	if loop is SceneTree and loop.root != null:
+		return loop.root.get_node_or_null("Global")
+	return null
+
+
 static func _context_line(mode: int, mission_id: int, map_name: String,
 		difficulty: String) -> String:
 	var is_en := MenuUI.is_english()
 	var map_upper := _map_display_upper(map_name, is_en)
 	if mode == Global.PlayMode.COMBAT:
-		if Global.special_mission > 0:
+		var gl := _get_global()
+		if gl != null and int(gl.special_mission) > 0:
 			var op_prefix := "OP" if is_en else "СО"
 			return "%s  ·  %s-%02d: %s  ·  %s" % [
-				map_upper, op_prefix, Global.special_mission,
-				Global.get_special_mission_name(Global.special_mission), difficulty.to_upper()]
+				map_upper, op_prefix, int(gl.special_mission),
+				str(gl.get_special_mission_name(int(gl.special_mission))), difficulty.to_upper()]
 		return "%s  ·  TAC-0%d  ·  %s" % [map_upper, mission_id, difficulty.to_upper()]
 	if mode == Global.PlayMode.TUTORIAL:
 		return "%s  ·  %s" % [map_upper, "FLIGHT SCHOOL" if is_en else "ШКОЛА ПІЛОТА"]

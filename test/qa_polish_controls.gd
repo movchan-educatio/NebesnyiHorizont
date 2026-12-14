@@ -131,7 +131,7 @@ func _run() -> void:
 
 	# --- 2. drone change must preserve pilot rates --------------------------
 	DroneCatalog.apply(2)
-	_check(bool(_quad.get("custom_rates")) == true, "custom_rates survives DroneCatalog.apply(2)")
+	_check((_quad.get("custom_rates") == true) == true, "custom_rates survives DroneCatalog.apply(2)")
 	_check(int(_quad.get("rate_pitch")) == 920, "rate_pitch not overwritten by preset")
 	_check(int(_quad.get("rate_roll")) == 880, "rate_roll not overwritten by preset")
 	_check(int(_quad.get("rate_yaw")) == 740, "rate_yaw not overwritten by preset")
@@ -159,7 +159,7 @@ func _run() -> void:
 	_check(_near(float(_quad.get("expo_roll")), 0.55), "reload expo_roll == 0.55")
 	_check(_near(float(_quad.get("expo_yaw")), 0.40), "reload expo_yaw == 0.40")
 	_check(int(_quad.get("rate_type")) == 0, "reload rate_type == 0")
-	_check(bool(_quad.get("custom_rates")) == true, "reload custom_rates == true")
+	_check((_quad.get("custom_rates") == true) == true, "reload custom_rates == true")
 	_check(_near(float(_controls.get("stick_deadzone")), 0.14), "reload stick_deadzone == 0.14")
 	_check(_near(float(_controls.get("stick_smoothing")), 0.35), "reload stick_smoothing == 0.35")
 
@@ -225,7 +225,7 @@ func _run() -> void:
 
 	# -- arm the live flight controller --------------------------------------
 	_fc.input = [0.0, 0.0, 0.0, 0.0]
-	_check(bool(_fc.call("request_arm", true)) and bool(_fc.get("state_armed")),
+	_check(bool(_fc.call("request_arm", true)) and (_fc.get("state_armed") == true),
 			"FlightController armed")
 
 	# -- ACRO / RATE: live rate edits ----------------------------------------

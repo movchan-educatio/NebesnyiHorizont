@@ -96,7 +96,7 @@ func _run() -> void:
 		# Bug #3: Controller lock + ELRS active never turns sticks on via Menu press or next-mission transition.
 		TouchControls.call("set_controller_only", true)
 		await get_tree().process_frame
-		_check(not bool(TouchControls.get("touch_mode")),
+		_check(not (TouchControls.get("touch_mode") == true),
 				"set_controller_only(true) turns touch sticks OFF")
 		# Simulate touching pause button / scene transition reload while controller locked.
 		var ev_touch := InputEventScreenTouch.new()
@@ -107,7 +107,7 @@ func _run() -> void:
 		TouchControls.set_enabled(false)
 		TouchControls.set_enabled(true)
 		await get_tree().process_frame
-		_check(not bool(TouchControls.get("touch_mode")),
+		_check(not (TouchControls.get("touch_mode") == true),
 				"touch_mode stays OFF across Menu touch & scene enable when controller-locked")
 
 		# Simulate active ELRS in 'auto' mode across mission load / screen touches.
@@ -122,7 +122,7 @@ func _run() -> void:
 		mid_touch.position = Vector2(300.0, 500.0)
 		TouchControls._input(mid_touch)
 		await get_tree().process_frame
-		_check(not bool(TouchControls.get("touch_mode")),
+		_check(not (TouchControls.get("touch_mode") == true),
 				"touch_mode stays OFF across scene enable & accidental tap while ELRS is active")
 		ElrsWifiInput.valid = false
 		ElrsWifiInput.set("_last_frame_ms", -60000)
@@ -140,10 +140,10 @@ func _run() -> void:
 		if pause_menu != null and pause_menu.has_method("show_menu"):
 			pause_menu.call("show_menu", true)
 			pause_menu.call("_on_touch_sticks_toggled")
-			_check(bool(TouchControls.call("is_controller_locked")) and not bool(TouchControls.get("touch_mode")),
+			_check(bool(TouchControls.call("is_controller_locked")) and not (TouchControls.get("touch_mode") == true),
 					"PauseMenu toggle disables touch sticks when previously ON")
 			pause_menu.call("_on_touch_sticks_toggled")
-			_check(not bool(TouchControls.call("is_controller_locked")) and bool(TouchControls.get("touch_mode")),
+			_check(not bool(TouchControls.call("is_controller_locked")) and (TouchControls.get("touch_mode") == true),
 					"PauseMenu toggle re-enables touch sticks when pressed again")
 			pause_menu.call("_on_resume_pressed")
 		get_tree().paused = false
@@ -189,7 +189,7 @@ func _run() -> void:
 		await get_tree().create_timer(1.0).timeout
 		get_tree().paused = false
 		var pinfo: Dictionary = lvl.call("get_mission_phase_info")
-		_check(bool(lvl.get("_mission_finished")) and pinfo.is_empty(),
+		_check((lvl.get("_mission_finished") == true) and pinfo.is_empty(),
 				"Mission completes with zero lingering exit marker")
 
 		TouchControls.set_enabled(false)

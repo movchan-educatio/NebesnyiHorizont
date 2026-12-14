@@ -821,7 +821,7 @@ func is_spawn_protected() -> bool:
 	if _grace_timer > 0.0:
 		return true
 	var lvl := get_parent()
-	if lvl != null and bool(lvl.get("_mission_started")) and not bool(lvl.get("_mission_finished")):
+	if lvl != null and (lvl.get("_mission_started") == true) and not (lvl.get("_mission_finished") == true):
 		var mt = lvl.get("_mission_time")
 		if mt != null and float(mt) < SPAWN_FIRE_GRACE:
 			return true
@@ -981,7 +981,7 @@ func _destroy_drone(text: String, shootdown: bool = false) -> void:
 		return
 	if lvl != null and not is_instance_valid(lvl):
 		lvl = null
-	if lvl != null and bool(lvl.get("_mission_finished")):
+	if lvl != null and (lvl.get("_mission_finished") == true):
 		return
 	if lvl != null and lvl.has_method("request_kamikaze_respawn_after_replay"):
 		lvl.call("request_kamikaze_respawn_after_replay")

@@ -191,7 +191,7 @@ func _point1_rates_controls() -> void:
 				"MobileMenu 'radio' rate 850 / expo 0.35 saved to GameSettings")
 		_check(1, _profile_ok(touch_saved, 850.0, 0.35),
 				"MobileMenu 'touch' rate 850 / expo 0.35 saved to GameSettings")
-		_check(1, bool(_quad.get("custom_rates"))
+		_check(1, (_quad.get("custom_rates") == true)
 				and _near(float(_quad.get("rate_roll")), 850.0)
 				and _near(float(_quad.get("expo_roll")), 0.35),
 				"MobileMenu rates synchronised into QuadSettings")
@@ -252,7 +252,7 @@ func _point1_rates_controls() -> void:
 			var restored := bool(gs.call("restore_desktop_rates_if_mobile_owned"))
 			var src_after: String = str(gs.mobile_rate_source())
 			_check(1, restored and _near(float(_quad.get("rate_roll")), 432.0)
-					and not bool(_quad.get("custom_rates"))
+					and not (_quad.get("custom_rates") == true)
 					and src_after.is_empty() and mobile_rate > 499.0,
 					"desktop restore undoes mobile mirror (432/custom=false) and clears ownership")
 		menu.free()
@@ -279,7 +279,7 @@ func _point1_rates_controls() -> void:
 
 	fc.set("input", [0.0, 0.0, 0.0, 0.0])
 	var armed: bool = bool(fc.call("request_arm", true))
-	_check(1, armed and bool(fc.get("state_armed")), "mobile drone armed for rate test")
+	_check(1, armed and (fc.get("state_armed") == true), "mobile drone armed for rate test")
 	fc.call("change_flight_mode", FlightController.FlightMode.RATE)
 
 	_push_rates(300.0, 300.0, 300.0, 0.0, 0.0, 0.0)

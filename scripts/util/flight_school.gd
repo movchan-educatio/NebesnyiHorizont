@@ -927,7 +927,7 @@ func setup_hud(hud_root: Node) -> void:
 	_apply_stick_focus()
 	var tc_node := get_node_or_null("/root/TouchControls")
 	var is_mobile_hud := MenuUI.is_mobile_ui() \
-			or (tc_node != null and bool(tc_node.get("touch_mode")))
+			or (tc_node != null and (tc_node.get("touch_mode") == true))
 	if OS.has_environment("DRONE_TUTORIAL_SHOW_HELP"):
 		open_help()
 	elif not is_mobile_hud and not OS.has_environment("DRONE_TUTORIAL_SKIP_BRIEF"):
@@ -1007,7 +1007,7 @@ func _build_help_overlay(hud_root: Node) -> void:
 
 	var tc_node := get_node_or_null("/root/TouchControls")
 	var is_mobile := MenuUI.is_mobile_ui() \
-			or (tc_node != null and bool(tc_node.get("touch_mode")))
+			or (tc_node != null and (tc_node.get("touch_mode") == true))
 	var controls := Label.new()
 	if is_mobile:
 		controls.text = _tx("СЕНСОР:  лівий стік — газ/рискання   ·   правий стік — тангаж/крен\n" \

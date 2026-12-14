@@ -59,7 +59,7 @@ func _run() -> void:
 
 	convoy.call("escort_emergency_advance")
 	var wps: PackedVector3Array = convoy.get("_waypoints")
-	_check(bool(convoy.get("_escort_goal_seek"))
+	_check((convoy.get("_escort_goal_seek") == true)
 			and int(convoy.get("_wp_index")) == wps.size() - 1,
 			"emergency advance forces the convoy onto the final checkpoint")
 	# Restore the stall detector's anchor after the emergency call.
@@ -70,7 +70,7 @@ func _run() -> void:
 	for i in range(6):
 		level.call("_update_escort_mission", 4.5, drone)
 		recoveries = maxi(recoveries, int(level.get("_special_convoy_recoveries")))
-		if bool(level.get("_mission_finished")):
+		if (level.get("_mission_finished") == true):
 			break
 	print("[", TEST, "] recoveries=", recoveries, " convoy=", convoy.global_position,
 			" dest=", dest, " dist=%.1f" % convoy.global_position.distance_to(dest),
@@ -94,7 +94,7 @@ func _run() -> void:
 		var moved: float = convoy.global_position.distance_to(prev)
 		max_step = maxf(max_step, moved)
 		prev = convoy.global_position
-		if bool(level.get("_mission_finished")):
+		if (level.get("_mission_finished") == true):
 			break
 	print("[CONVOY_QA] after drive: pos=", convoy.global_position, " dest=", dest,
 			" dist=", convoy.global_position.distance_to(dest),
@@ -112,7 +112,7 @@ func _run() -> void:
 	get_tree().paused = false
 	_check(convoy.global_position.distance_to(dest) < 55.0,
 			"convoy reaches the final approach after repeated stalls")
-	_check(bool(level.get("_mission_finished")) and not bool(level.get("_mission_failed")),
+	_check((level.get("_mission_finished") == true) and not (level.get("_mission_failed") == true),
 			"escort operation completes instead of soft-locking the player")
 
 	_finish(level)

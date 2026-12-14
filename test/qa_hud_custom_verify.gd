@@ -128,7 +128,7 @@ func _run() -> void:
 		await _wait_frames(2)
 		pause_menu.call("_on_hud_layout_pressed")
 		await _wait_frames(2)
-		_check(bool(tc.get("_layout_editing")), "PauseMenu opens TouchControls HUD editor")
+		_check((tc.get("_layout_editing") == true), "PauseMenu opens TouchControls HUD editor")
 
 		# Customize OSD + Touch controls via the real toolbar sliders while editing
 		tc.call("_select_layout_item", "fpv_telem_left")
@@ -158,7 +158,7 @@ func _run() -> void:
 		await _save_shot("hud_02_fpv_editor_live.png")
 		tc.call("_on_layout_done_pressed")
 		await _wait_frames(2)
-		_check(not bool(tc.get("_layout_editing")), "TouchControls editor closed cleanly")
+		_check(not (tc.get("_layout_editing") == true), "TouchControls editor closed cleanly")
 		_check(bool(pause_menu.visible), "Closing HUD editor from PauseMenu returns to PauseMenu")
 		pause_menu.call("_on_resume_pressed")
 		await _wait_frames(2)

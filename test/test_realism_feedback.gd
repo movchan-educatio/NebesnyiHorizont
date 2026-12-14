@@ -55,7 +55,7 @@ func _ready() -> void:
 		if reb.in_ew <= 0.0:
 			printerr("[FEEDBACK] FAIL drone is not inside an EW dome")
 			ok = false
-		elif not bool(level.get("_jamming_announced")):
+		elif not (level.get("_jamming_announced") == true):
 			printerr("[FEEDBACK] FAIL JAMMING state did not trigger")
 			ok = false
 		elif telemetry == null or not telemetry.text.contains("LQ"):
@@ -109,7 +109,7 @@ func _ready() -> void:
 		printerr("[FEEDBACK] FAIL low-voltage tag missing: ",
 				telemetry2.text if telemetry2 != null else "null")
 		ok = false
-	elif not bool(level.get("_low_battery_announced")):
+	elif not (level.get("_low_battery_announced") == true):
 		printerr("[FEEDBACK] FAIL low-battery announcement did not trigger")
 		ok = false
 	else:

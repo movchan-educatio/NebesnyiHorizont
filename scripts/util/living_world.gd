@@ -360,7 +360,7 @@ func _process(delta: float) -> void:
 		var armed := false
 		if has_drone:
 			var fc = drone.get("flight_controller")
-			armed = fc != null and bool(fc.get("state_armed"))
+			armed = fc != null and (fc.get("state_armed") == true)
 		if armed and has_drone and drone.visible:
 			var gy := _terrain_y(drone_pos.x, drone_pos.z)
 			var agl := drone_pos.y - gy

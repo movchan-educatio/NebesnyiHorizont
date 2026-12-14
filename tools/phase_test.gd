@@ -24,10 +24,10 @@ func _run() -> void:
 	assert(int(level.get("_mission_phase")) == 1, "recon hold must enter strike")
 	level.set("_mission_targets_destroyed", int(level.get("_mission_targets_total")))
 	level.call("_check_combat_mission_complete")
-	assert(not bool(level.get("_mission_phase_active")), "all targets must clear extract phase")
+	assert(not (level.get("_mission_phase_active") == true), "all targets must clear extract phase")
 	await get_tree().create_timer(1.0).timeout
 	get_tree().paused = false
-	assert(bool(level.get("_mission_finished")), "all targets down must finish mission directly")
+	assert((level.get("_mission_finished") == true), "all targets down must finish mission directly")
 	var phase_info: Dictionary = level.call("get_mission_phase_info")
 	assert(phase_info.is_empty(), "finished mission must have empty mission phase info")
 	print("[PHASEQA] PASS · recon -> strike -> direct completion -> debrief")

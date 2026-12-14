@@ -33,7 +33,7 @@ func _run() -> void:
 	if grass == null:
 		_finish(level)
 		return
-	_check(bool(grass.get("_legacy_ground_ok")), "legacy collision height grid built")
+	_check((grass.get("_legacy_ground_ok") == true), "legacy collision height grid built")
 	_check(int(grass.get("count")) > 0, "legacy map has grass instances")
 	var grid: PackedFloat32Array = grass.get("_legacy_ground")
 	var missing_cells := 0

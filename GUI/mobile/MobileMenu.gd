@@ -621,7 +621,7 @@ func _process(delta: float) -> void:
 		var yaw := 0.0
 		var pit := 0.0
 		var rol := 0.0
-		var is_elrs: bool = elrs != null and bool(elrs.get("valid"))
+		var is_elrs: bool = elrs != null and (elrs.get("valid") == true)
 		if is_elrs:
 			thr = float(elrs.throttle())
 			yaw = float(elrs.yaw())
@@ -636,7 +636,7 @@ func _process(delta: float) -> void:
 			yaw = 0.0 if is_nan(c_yaw) else c_yaw
 			pit = 0.0 if is_nan(c_pit) else c_pit
 			rol = 0.0 if is_nan(c_rol) else c_rol
-		elif touch != null and bool(touch.get("touch_mode")):
+		elif touch != null and (touch.get("touch_mode") == true):
 			thr = float(touch.get("throttle"))
 			yaw = float(touch.get("yaw"))
 			pit = float(touch.get("pitch"))
@@ -1526,7 +1526,7 @@ func _update_status() -> void:
 	if _cached_elrs_node == null or not is_instance_valid(_cached_elrs_node):
 		_cached_elrs_node = get_node_or_null("/root/ElrsWifiInput")
 	var elrs := _cached_elrs_node
-	var valid: bool = elrs != null and bool(elrs.get("valid"))
+	var valid: bool = elrs != null and (elrs.get("valid") == true)
 	var status := str(elrs.get("status_text")) if elrs != null else ""
 	var is_active := valid or status.find("ПОТІК") >= 0
 	var key := ("E:" if MenuUI.is_english() else "U:") + ("1:" if is_active else "0:") + status
@@ -2785,7 +2785,7 @@ func _update_invert_style(btn: Button, is_inv: bool) -> void:
 
 func _start_auto_detect(target: String, btn: Button) -> void:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
-	if elrs == null or not bool(elrs.get("valid")):
+	if elrs == null or not (elrs.get("valid") == true):
 		if _calib_hint != null:
 			_calib_hint.text = "Підключіть ELRS Wi-Fi перед призначенням!"
 		return
@@ -2801,7 +2801,7 @@ func _process_controls_screen() -> void:
 		return
 
 	# Handle Auto-Detect movement
-	if not _auto_target.is_empty() and bool(elrs.get("valid")):
+	if not _auto_target.is_empty() and (elrs.get("valid") == true):
 		var is_aux: bool = not (_auto_target in ["roll", "pitch", "throttle", "yaw"])
 		var moved_ch: int = int(elrs.detect_moved_channel(3800.0, is_aux))
 		if moved_ch >= 0:
@@ -2868,7 +2868,7 @@ func _process_controls_screen() -> void:
 	# Live Calibration recording in Step 1.  Samples are taken in the SAME space the
 	# flight code calibrates (after inversion/deadband), otherwise inverted axes
 	# would be calibrated backwards.
-	if _calib_step == 1 and bool(elrs.get("valid")):
+	if _calib_step == 1 and (elrs.get("valid") == true):
 		for stick_name in ["roll", "pitch", "throttle", "yaw"]:
 			var norm := _calib_sample(elrs, stick_name)
 			_calib_mins[stick_name] = minf(float(_calib_mins.get(stick_name, norm)), norm)
@@ -2896,7 +2896,7 @@ func _calib_sample(elrs: Node, stick_name: String) -> float:
 func _on_calibrate_pressed() -> void:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	var mobile := get_node_or_null("/root/MobileInput")
-	var elrs_valid: bool = elrs != null and bool(elrs.get("valid"))
+	var elrs_valid: bool = elrs != null and (elrs.get("valid") == true)
 	var joy_valid: bool = Controls.active_device >= 0 or Input.get_connected_joypads().size() > 0
 	if not elrs_valid and not joy_valid and not DisplayServer.is_touchscreen_available():
 		_calib_step = 0
@@ -4232,7 +4232,7 @@ func _launch(combat_training: bool = false) -> void:
 
 	# Ensure QuadSettings has the active mobile rate profile applied for flight
 	var tc := get_node_or_null("/root/TouchControls")
-	var active_tab: String = "touch" if (tc != null and bool(tc.get("touch_mode"))) else "radio"
+	var active_tab: String = "touch" if (tc != null and (tc.get("touch_mode") == true)) else "radio"
 	_sync_profile_to_quad(active_tab)
 
 	# Stop menu ambient / music and release showroom GLBs before loading level.

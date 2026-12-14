@@ -49,7 +49,7 @@ func _spawn_level() -> Node3D:
 	get_tree().current_scene = level
 	for _i in range(240):
 		await get_tree().process_frame
-		if bool(level.get("is_level_ready")):
+		if (level.get("is_level_ready") == true):
 			break
 	await get_tree().create_timer(1.2).timeout
 	return level

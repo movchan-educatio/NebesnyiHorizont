@@ -179,7 +179,7 @@ func _run_all() -> void:
 		await _wait_frames(4)
 		var metrics := AsyncSceneLoaderScript.get_last_load_metrics()
 		var sc := get_tree().current_scene
-		_check(sc != null and bool(sc.get("is_level_ready")),
+		_check(sc != null and (sc.get("is_level_ready") == true),
 				"Async load ready for '%s' (ms=%d frames=%d)" % [
 					map_id, int(metrics.get("duration_ms", 0)), int(metrics.get("progress_frames", 0))])
 		_check(int(metrics.get("progress_frames", 0)) >= 4,

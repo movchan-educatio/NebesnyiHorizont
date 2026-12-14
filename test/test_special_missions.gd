@@ -76,9 +76,9 @@ func _ready() -> void:
 				await get_tree().process_frame
 				get_tree().paused = false
 				var beacon := level.get("_special_extract_beacon") as Node3D
-				if bool(level.get("_special_extract_active")) \
+				if (level.get("_special_extract_active") == true) \
 						or (beacon != null and beacon.visible) \
-						or not bool(level.get("_mission_finished")):
+						or not (level.get("_mission_finished") == true):
 					printerr("[SPECIAL] FAIL strike direct completion failed or left extract marker")
 					ok = false
 				else:
@@ -135,9 +135,9 @@ func _ready() -> void:
 				await get_tree().process_frame
 				get_tree().paused = false
 				var beacon9 := level.get("_special_extract_beacon") as Node3D
-				if bool(level.get("_special_extract_active")) \
+				if (level.get("_special_extract_active") == true) \
 						or (beacon9 != null and beacon9.visible) \
-						or not bool(level.get("_mission_finished")):
+						or not (level.get("_mission_finished") == true):
 					printerr("[SPECIAL] FAIL deep strike direct completion failed or left extract marker")
 					ok = false
 				else:
@@ -159,9 +159,9 @@ func _ready() -> void:
 				await get_tree().process_frame
 				get_tree().paused = false
 				var beacon10 := level.get("_special_extract_beacon") as Node3D
-				if bool(level.get("_special_extract_active")) \
+				if (level.get("_special_extract_active") == true) \
 						or (beacon10 != null and beacon10.visible) \
-						or not bool(level.get("_mission_finished")):
+						or not (level.get("_mission_finished") == true):
 					printerr("[SPECIAL] FAIL missile intercept direct completion failed")
 					ok = false
 				else:
@@ -185,7 +185,7 @@ func _ready() -> void:
 					level.call("_update_special_mission", 0.2)
 				await get_tree().process_frame
 				get_tree().paused = false
-				if not bool(level.get("_mission_finished")) or bool(level.get("_mission_failed")):
+				if not (level.get("_mission_finished") == true) or (level.get("_mission_failed") == true):
 					printerr("[SPECIAL] FAIL dual convoy completion check failed")
 					ok = false
 				else:
@@ -205,7 +205,7 @@ func _ready() -> void:
 				level.call("_check_combat_mission_complete")
 				await get_tree().process_frame
 				get_tree().paused = false
-				if not bool(level.get("_mission_finished")) or int(level.get("_weather")) != 0:
+				if not (level.get("_mission_finished") == true) or int(level.get("_weather")) != 0:
 					printerr("[SPECIAL] FAIL hold until dawn sunrise/completion failed")
 					ok = false
 				else:
@@ -228,7 +228,7 @@ func _ready() -> void:
 							level.call("_update_special_mission", 0.2)
 				await get_tree().process_frame
 				get_tree().paused = false
-				if not bool(level.get("_mission_finished")) or bool(level.get("_mission_failed")):
+				if not (level.get("_mission_finished") == true) or (level.get("_mission_failed") == true):
 					printerr("[SPECIAL] FAIL SAR landing completion check failed")
 					ok = false
 				else:

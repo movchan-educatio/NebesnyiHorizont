@@ -286,9 +286,9 @@ func read_input() -> void:
 	# poll_now() is effectively free when the queue is empty.
 	if wifi != null and wifi.has_method("poll_now"):
 		wifi.poll_now()
-	var touch_active: bool = touch != null and bool(touch.get("enabled")) \
-			and bool(touch.get("touch_mode"))
-	var wifi_active: bool = wifi != null and bool(wifi.get("valid"))
+	var touch_active: bool = touch != null and (touch.get("enabled") == true) \
+			and (touch.get("touch_mode") == true)
+	var wifi_active: bool = wifi != null and (wifi.get("valid") == true)
 	var pad_yaw := 0.0
 	var pad_roll := 0.0
 	var pad_pitch := 0.0
@@ -453,7 +453,7 @@ func _apply_link_effects() -> void:
 	elif not _input_history.is_empty():
 		_input_history.clear()
 
-	if bool(link_provider.get("failsafe")):
+	if (link_provider.get("failsafe") == true):
 		input[0] = 0.0
 		input[1] = 0.0
 		input[2] = 0.0
@@ -504,7 +504,13 @@ func _radio_throttle() -> float:
 static func centered_throttle_power(value: float, armed: bool) -> float:
 	if not armed:
 		return clampf(value, 0.0, 1.0)
-	if absf(value) < maxf(0.05, Controls.stick_deadzone):
+	var deadzone := 0.05
+	var loop := Engine.get_main_loop()
+	if loop is SceneTree and loop.root != null:
+		var ctrl := loop.root.get_node_or_null("Controls")
+		if ctrl != null:
+			deadzone = maxf(0.05, float(ctrl.stick_deadzone))
+	if absf(value) < deadzone:
 		value = 0.0
 	if value < 0.0:
 		return clampf((value + 1.0) * ASSIST_HOVER_THROTTLE, 0.0,

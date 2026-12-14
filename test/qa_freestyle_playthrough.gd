@@ -253,7 +253,7 @@ func _fly_gates(level: Node, target_gate_count: int, max_sim_sec: float,
 	var stuck_steps := 0
 
 	for step in range(max_steps):
-		if bool(level.get("_mission_finished")):
+		if (level.get("_mission_finished") == true):
 			break
 		var passed := int(level.get("_rings_passed"))
 		if passed >= target_gate_count:
@@ -304,15 +304,15 @@ func _fly_gates(level: Node, target_gate_count: int, max_sim_sec: float,
 
 		await get_tree().physics_frame
 
-	if not shot_prefix.is_empty() and bool(level.get("_mission_finished")):
+	if not shot_prefix.is_empty() and (level.get("_mission_finished") == true):
 		await get_tree().process_frame
 		await _capture_shot("03_%s_debrief.png" % shot_prefix)
 
 	return {
 		"passed": int(level.get("_rings_passed")),
 		"nav_changed": nav_seen_next,
-		"finished": bool(level.get("_mission_finished")),
-		"failed": bool(level.get("_mission_failed")),
+		"finished": (level.get("_mission_finished") == true),
+		"failed": (level.get("_mission_failed") == true),
 		"score": int(level.get("_score")),
 		"time": float(level.get("_mission_time")),
 	}
@@ -434,7 +434,7 @@ func _run_map_playthrough(map_id: String) -> void:
 	var reb := level.get_node_or_null("RebSystem")
 	_check(reb != null, "%s: RebSystem exists" % map_id)
 	if reb != null:
-		_check(bool(reb.get("unlimited_freestyle")), "%s: RebSystem unlimited_freestyle=true" % map_id)
+		_check((reb.get("unlimited_freestyle") == true), "%s: RebSystem unlimited_freestyle=true" % map_id)
 		var domes: Array = reb.get("ew_domes") if reb.get("ew_domes") is Array else []
 		_check(domes.is_empty(), "%s: 0 EW domes in Freestyle (%d)" % [map_id, domes.size()])
 

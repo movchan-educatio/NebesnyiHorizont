@@ -216,7 +216,7 @@ func _run_assertions() -> void:
 	var wctrl := prom.get_node_or_null("DroneWeaponController")
 	var cam := prom.get_node_or_null("Drone/FPVCamera") as Camera3D
 	_check(wctrl != null and str(wctrl.call("get_weapon_id")) == "shotgun", "DroneWeaponController armed with shotgun")
-	_check(bool(prom.call("_has_mounted_weapon")) and not bool(prom.get("_payload_enabled")), "Weapon pod disables kamikaze warhead self-detonation")
+	_check(bool(prom.call("_has_mounted_weapon")) and not (prom.get("_payload_enabled") == true), "Weapon pod disables kamikaze warhead self-detonation")
 	if pdrone != null and wctrl != null and cam != null:
 		pdrone.freeze = true
 		pdrone.global_position = Vector3(0.0, 25.0, 0.0)

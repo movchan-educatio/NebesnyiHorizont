@@ -76,7 +76,7 @@ func _run_mission(mission: int) -> void:
 	get_tree().current_scene = level
 	await get_tree().create_timer(6.0).timeout
 	var touch_on_entry := get_node_or_null("/root/TouchControls")
-	_check(touch_on_entry != null and bool(touch_on_entry.get("enabled"))
+	_check(touch_on_entry != null and (touch_on_entry.get("enabled") == true)
 			and touch_on_entry.visible,
 			"mission %d reload restores mobile touch controls" % mission)
 	var drone := level.get_node_or_null("Drone") as Node3D
@@ -140,12 +140,12 @@ func _run_mission(mission: int) -> void:
 	# with no lingering extraction marker.
 	level.set("_mission_targets_destroyed", targets_total)
 	level.call("_check_combat_mission_complete")
-	_check(not bool(level.get("_mission_phase_active")),
+	_check(not (level.get("_mission_phase_active") == true),
 			"mission %d deactivates phase extraction immediately after all targets fall" % mission)
 	await get_tree().create_timer(1.0).timeout
 	get_tree().paused = false
 	var phase_info: Dictionary = level.call("get_mission_phase_info")
-	_check(bool(level.get("_mission_finished")),
+	_check((level.get("_mission_finished") == true),
 			"mission %d completes directly after all targets are destroyed" % mission)
 	_check(phase_info.is_empty(),
 			"mission %d leaves no blue exit marker after completion" % mission)
@@ -157,7 +157,7 @@ func _run_mission(mission: int) -> void:
 			and results_canvas.layer == 120,
 			"mission %d results modal is visible on the top mobile canvas" % mission)
 	_check(level_hud != null and not level_hud.visible and touch != null
-			and not bool(touch.get("enabled")) and not touch.visible,
+			and not (touch.get("enabled") == true) and not touch.visible,
 			"mission %d hides the gameplay HUD and touch controls" % mission)
 	var stats: Label = level.get("_results_stats")
 	_check(stats != null and stats.text.contains("TARGETS DESTROYED")

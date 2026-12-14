@@ -102,9 +102,9 @@ func _spawn(special: int, campaign: int) -> Node:
 func _audit(special: int, campaign: int, label: String) -> void:
 	var level := await _spawn(special, campaign)
 	var touch := get_node_or_null("/root/TouchControls")
-	_check(touch != null and bool(touch.get("enabled")),
+	_check(touch != null and (touch.get("enabled") == true),
 			"%s: mobile touch controls active" % label)
-	_check(not bool(level.get("_mission_failed")),
+	_check(not (level.get("_mission_failed") == true),
 			"%s: no premature mission failure" % label)
 
 	# Targets: escort and pure zone/strike ops intentionally register zero
@@ -138,7 +138,7 @@ func _audit(special: int, campaign: int, label: String) -> void:
 	get_tree().paused = false
 	_check_infantry(level, infs, label, "after 6s")
 	_check_vehicles(level, vehs, label, "after 6s")
-	_check(not bool(level.get("_mission_failed")),
+	_check(not (level.get("_mission_failed") == true),
 			"%s: still no failure after movement" % label)
 
 	if special == 2:

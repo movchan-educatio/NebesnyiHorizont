@@ -64,7 +64,7 @@ func _run() -> void:
 	var follow_grass := level.get_node_or_null("FollowGrass") as MultiMeshInstance3D
 	var grass_ready := follow_grass != null and follow_grass.multimesh != null \
 			and follow_grass.multimesh.instance_count > 0 \
-			and not bool(follow_grass.get("_building"))
+			and not (follow_grass.get("_building") == true)
 	if not grass_ready:
 		_failures += 1
 		push_warning("[MOBILE_MAP_VIEWS] initial FollowGrass batch is not ready on " + map_name)
@@ -180,7 +180,7 @@ func _run() -> void:
 		fpv.current = true
 	if OS.has_environment("TOUCH_LAYOUT_SHOT") and map_name == "village":
 		var touch_controls := get_node_or_null("/root/TouchControls")
-		if touch_controls != null and bool(touch_controls.get("enabled")):
+		if touch_controls != null and (touch_controls.get("enabled") == true):
 			touch_controls.call("_on_more_pressed")
 			await get_tree().process_frame
 			touch_controls.call("_on_layout_edit_pressed")

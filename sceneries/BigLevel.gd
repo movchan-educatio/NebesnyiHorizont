@@ -1044,7 +1044,7 @@ func _kamikaze_contact_test() -> void:
 				" vz=", roundf(d.linear_velocity.z * 10.0) / 10.0,
 				" last_speed=", roundf(_drone_last_speed * 10.0) / 10.0,
 				" armed=", d.flight_controller.state_armed,
-				" airborne=", bool(d.get("_was_airborne")))
+				" airborne=", (d.get("_was_airborne") == true))
 	await get_tree().create_timer(2.0).timeout
 	if is_instance_valid(wall):
 		wall.queue_free()
@@ -6222,7 +6222,7 @@ func _spawn_special_or_campaign() -> void:
 ## sortie into a defensive scramble.  This only arms the mid-mission trigger.
 func _clear_kamikaze_pool() -> void:
 	for n in _kamikaze_pool:
-		if n != null and is_instance_valid(n) and bool(n.get("dormant_pooled")):
+		if n != null and is_instance_valid(n) and (n.get("dormant_pooled") == true):
 			(n as Node).queue_free()
 	_kamikaze_pool.clear()
 
@@ -6231,7 +6231,7 @@ func _pop_kamikaze_from_pool() -> Node:
 	while not _kamikaze_pool.is_empty():
 		var n: Node = _kamikaze_pool.pop_back()
 		if n != null and is_instance_valid(n) and n.is_inside_tree() \
-				and bool(n.get("dormant_pooled")):
+				and (n.get("dormant_pooled") == true):
 			return n
 	return null
 
@@ -6364,8 +6364,8 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 	if not is_inside_tree():
 		return
 	var valid_unit := unit != null and is_instance_valid(unit)
-	var is_primary := bool(unit.get("is_primary_target")) if valid_unit else false
-	var hit_player := bool(unit.get("impacted_player")) if valid_unit else false
+	var is_primary := (unit.get("is_primary_target") == true) if valid_unit else false
+	var hit_player := (unit.get("impacted_player") == true) if valid_unit else false
 	if hit_player:
 		_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ АТАКУВАВ!", "ENEMY INTERCEPTOR IMPACT!"))
 		if is_primary:
@@ -8648,7 +8648,7 @@ func _make_hud_icon(icon_id: String, icon_size: Vector2, tint: Color) -> Texture
 func _setup_hud() -> void:
 	_touch_controls = get_node_or_null("/root/TouchControls")
 	var touch_enabled: bool = _touch_controls != null \
-			and bool(_touch_controls.get("enabled"))
+			and (_touch_controls.get("enabled") == true)
 	_hud = CanvasLayer.new()
 	_hud.layer = 12
 	add_child(_hud)
@@ -8660,7 +8660,7 @@ func _setup_hud() -> void:
 		if not _touch_controls.is_connected("mode_changed", mode_cb):
 			_touch_controls.connect("mode_changed", mode_cb)
 	_stick_overlay.visible = not (touch_enabled \
-			and bool(_touch_controls.get("touch_mode")))
+			and (_touch_controls.get("touch_mode") == true))
 	if not GameSettings.hud_config_updated.is_connected(_apply_stick_overlay):
 		GameSettings.hud_config_updated.connect(_apply_stick_overlay)
 	if not GameSettings.hud_config_updated.is_connected(_on_hud_config_rig_updated):
@@ -9296,7 +9296,7 @@ func _is_perf_debug_overlay_enabled() -> bool:
 	if OS.has_environment("SHOW_FPS_OVERLAY") or OS.has_environment("QA_FPS_HUD"):
 		return true
 	var gfx := get_node_or_null("/root/Graphics")
-	return gfx != null and bool(gfx.get("debug_metrics_overlay"))
+	return gfx != null and (gfx.get("debug_metrics_overlay") == true)
 
 
 func _update_telemetry(delta: float) -> void:
@@ -10844,7 +10844,7 @@ func _drop_fpv_payload() -> void:
 	# through to the freestyle path and the HUD ammo never decremented.
 	var cs := get_node_or_null("CombatSystem")
 	if Global.play_mode == Global.PlayMode.COMBAT:
-		if cs == null or bool(cs.get("_lost")):
+		if cs == null or (cs.get("_lost") == true):
 			return
 		var dropped := bool(cs.call("drop_payload"))
 		if not dropped:
@@ -11268,8 +11268,8 @@ func _on_touch_mode_changed(_using_touch: bool) -> void:
 ## HUD switch. The drone's built-in stick widgets are hidden so only these show.
 func _apply_stick_overlay() -> void:
 	var on := bool(GameSettings.hud_config.get("sticks", true))
-	if _touch_controls != null and bool(_touch_controls.get("enabled")) \
-			and bool(_touch_controls.get("touch_mode")) \
+	if _touch_controls != null and (_touch_controls.get("enabled") == true) \
+			and (_touch_controls.get("touch_mode") == true) \
 			and not bool(GameSettings.hud_config.get("mobile_stream_mode", false)):
 		on = false
 	if _stick_overlay != null:
@@ -11597,7 +11597,7 @@ func _show_chain_briefing() -> void:
 	get_tree().paused = true
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_briefing_hid_touch = false
-	if _touch_controls != null and bool(_touch_controls.get("enabled")):
+	if _touch_controls != null and (_touch_controls.get("enabled") == true):
 		_briefing_hid_touch = true
 		if _touch_controls.has_method("set_enabled"):
 			_touch_controls.call("set_enabled", false)
@@ -11890,8 +11890,8 @@ func _process(delta: float) -> void:
 		if _elrs_status_label != null:
 			var next_elrs := ElrsWifiInput.status_text
 			if _touch_controls != null \
-					and bool(_touch_controls.get("enabled")) \
-					and bool(_touch_controls.get("touch_mode")):
+					and (_touch_controls.get("enabled") == true) \
+					and (_touch_controls.get("touch_mode") == true):
 				next_elrs = "СЕНСОРНЕ КЕРУВАННЯ" if not _is_en() else "TOUCH CONTROLS"
 			if next_elrs != _elrs_status_last_text:
 				_elrs_status_last_text = next_elrs
@@ -12161,7 +12161,7 @@ func _enforce_ground_clearance(delta: float) -> void:
 func _trigger_water_crash(drone_body: Drone) -> void:
 	if drone_body == null or not is_instance_valid(drone_body):
 		return
-	if bool(drone_body.get("_crash_emitted")):
+	if (drone_body.get("_crash_emitted") == true):
 		return
 	drone_body.call("_trigger_crash", "WATER_IMPACT")
 
@@ -12236,7 +12236,7 @@ func _read_right_stick() -> Vector2:
 ## reversed for flight.  InputMap actions remain the keyboard fallback.
 func _stick_channel(channel: String, positive_action: String, negative_action: String) -> float:
 	var wifi := get_node_or_null("/root/ElrsWifiInput")
-	if wifi != null and bool(wifi.get("valid")):
+	if wifi != null and (wifi.get("valid") == true):
 		match channel:
 			"yaw": return float(wifi.yaw())
 			"roll": return float(wifi.roll())
@@ -12885,7 +12885,7 @@ func _try_kamikaze_impact(impact_speed: float, target_hit: bool = false) -> void
 	if not _payload_enabled or _payload_dropped or _mission_finished:
 		return
 	var combat := get_node_or_null("CombatSystem")
-	if combat != null and bool(combat.get("_lost")):
+	if combat != null and (combat.get("_lost") == true):
 		return
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var strike := bool(p.get("kamikaze", false))
@@ -12906,7 +12906,7 @@ func _try_kamikaze_impact(impact_speed: float, target_hit: bool = false) -> void
 	var drone := get_node_or_null("Drone") as Drone
 	if drone == null or not drone.flight_controller.state_armed:
 		return
-	if not bool(drone.get("_was_airborne")):
+	if not (drone.get("_was_airborne") == true):
 		return
 	_activate_fpv_payload()
 	# One authoritative blast: silence CombatSystem's separate crash/target

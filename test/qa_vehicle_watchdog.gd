@@ -36,7 +36,7 @@ func _run() -> void:
 	# (this was the permanent freeze path in every mode).
 	_vehicle.set("_retreating", true)
 	_vehicle.call("_combat_engage", 0.02)
-	_check(not bool(_vehicle.get("_retreating")),
+	_check(not (_vehicle.get("_retreating") == true),
 			"combat tick clears a stale retreat flag")
 
 	# The watchdog ignores legitimate mobility kills.
@@ -56,7 +56,7 @@ func _run() -> void:
 	var wp_before := int(_vehicle.get("_wp_index"))
 	for i in range(160):
 		_vehicle.call("_update_movement_watchdog", 0.02, false, false, false)
-	_check(not bool(_vehicle.get("_retreating")) and float(_vehicle.get("_reverse_left")) == 0.0,
+	_check(not (_vehicle.get("_retreating") == true) and float(_vehicle.get("_reverse_left")) == 0.0,
 			"watchdog clears stuck retreat/reverse state")
 	_check(int(_vehicle.get("_wp_index")) != wp_before or int(_vehicle.get("_watchdog_recoveries")) > 0,
 			"watchdog advances the route after a stall")
@@ -82,7 +82,7 @@ func _run() -> void:
 	_vehicle.set("_retreating", true)
 	_vehicle.set("_watchdog_recoveries", 2)
 	_vehicle.set_waypoints([Vector3.ZERO, Vector3(0.0, 0.0, 40.0)])
-	_check(not bool(_vehicle.get("_retreating"))
+	_check(not (_vehicle.get("_retreating") == true)
 			and int(_vehicle.get("_watchdog_recoveries")) == 0,
 			"set_waypoints resets combat and watchdog state")
 

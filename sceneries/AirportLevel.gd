@@ -236,13 +236,13 @@ func _hide_legacy_grass() -> void:
 
 func _force_touch_mode() -> void:
 	var touch := get_node_or_null("/root/TouchControls")
-	if touch == null or not bool(touch.get("enabled")):
+	if touch == null or not (touch.get("enabled") == true):
 		return
 	var wifi := get_node_or_null("/root/ElrsWifiInput")
-	var elrs_ok := wifi != null and (bool(wifi.get("valid"))
+	var elrs_ok := wifi != null and ((wifi.get("valid") == true)
 			or bool(wifi.call("was_recently_active", 20000)))
 	if elrs_ok:
-		if bool(touch.get("touch_mode")):
+		if (touch.get("touch_mode") == true):
 			touch.call("set_controller_only", true)
 		return
 	if OS.get_name() == "iOS" or OS.has_environment("TOUCH_CONTROLS"):

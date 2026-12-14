@@ -34,7 +34,7 @@ func _run() -> void:
 		_finish(level)
 		return
 	var cable: MeshInstance3D = level.get("_fiber_cable")
-	var anchor_ready := bool(level.get("_fiber_anchor_ready"))
+	var anchor_ready := (level.get("_fiber_anchor_ready") == true)
 	var anchor: Vector3 = level.get("_fiber_anchor")
 	_check(cable != null and is_instance_valid(cable), "fiber mode creates the cable node")
 	_check(cable != null and cable.visible, "fiber cable is visible at launch")
@@ -85,7 +85,7 @@ func _run() -> void:
 	await get_tree().process_frame
 	level.call("_reset_fiber_cable")
 	_check(cable != null and not cable.visible, "respawn/reset hides the cable")
-	_check(not bool(level.get("_fiber_anchor_ready")), "respawn clears the old anchor")
+	_check(not (level.get("_fiber_anchor_ready") == true), "respawn clears the old anchor")
 
 	_finish(level)
 

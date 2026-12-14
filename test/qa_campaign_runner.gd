@@ -207,7 +207,7 @@ func _test_takeoff(tag: String, level: Node, drone: Node) -> void:
 	drone.set("freeze", false)
 	fc.call("request_arm", true)
 	await get_tree().create_timer(0.35).timeout
-	if not bool(fc.get("state_armed")):
+	if not (fc.get("state_armed") == true):
 		_fail(tag, "arm failed")
 		return
 	if radio != null:

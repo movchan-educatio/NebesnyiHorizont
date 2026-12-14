@@ -85,8 +85,8 @@ func _run() -> void:
 		# CRSF 172-1811 and 15-bit 0-32767 ELRS scales both map to full-range
 		# throttle. Values must rise smoothly rather than jump 0 -> 50%.
 		var saved_channels: PackedFloat32Array = elrs.get("channels")
-		var saved_valid := bool(elrs.get("valid"))
-		var saved_throttle_invert := bool(elrs.get("invert_throttle"))
+		var saved_valid := (elrs.get("valid") == true)
+		var saved_throttle_invert := (elrs.get("invert_throttle") == true)
 		var saved_mobile_format := int(elrs.get("_mobile_channel_format"))
 		var linear_channels := PackedFloat32Array()
 		linear_channels.resize(16)
@@ -167,16 +167,16 @@ func _run() -> void:
 
 	touch.call("_on_arm_pressed")
 	await get_tree().process_frame
-	_check(bool(fc.get("state_armed")), "ARM button arms the drone")
+	_check((fc.get("state_armed") == true), "ARM button arms the drone")
 	_check(int(fc.get("flight_mode")) == mode_before, "ARM button keeps the flight mode")
 	touch.call("_on_arm_pressed")
 	await get_tree().process_frame
-	_check(not bool(fc.get("state_armed")), "second ARM press disarms")
+	_check(not (fc.get("state_armed") == true), "second ARM press disarms")
 
 	Input.action_press("mode_turtle")
 	touch.call("_on_arm_pressed")
 	await get_tree().process_frame
-	_check(bool(fc.get("state_armed")), "ARM works while turtle input is held")
+	_check((fc.get("state_armed") == true), "ARM works while turtle input is held")
 	_check(int(fc.get("flight_mode")) == mode_before,
 			"held turtle input cannot change mode during ARM")
 	touch.call("_on_arm_pressed")

@@ -1794,7 +1794,7 @@ func _sync_active_input_rate_profile() -> void:
 	if control_profile == null or not is_inside_tree():
 		return
 	var tc := get_node_or_null("/root/TouchControls")
-	var touching: bool = tc != null and bool(tc.get("touch_mode"))
+	var touching: bool = tc != null and (tc.get("touch_mode") == true)
 	if not (MenuUI.is_mobile_ui() or touching):
 		return
 	var profiles: Variant = GameSettings.hud_config.get("mobile_rate_profiles", {})
@@ -1882,7 +1882,7 @@ func _on_hud_config_updated() -> void:
 	var show_stick_monitor := MenuUI.is_mobile_ui() \
 			and bool(GameSettings.hud_config.get("sticks", true))
 	var touch_pad := get_node_or_null("/root/TouchControls")
-	if touch_pad != null and bool(touch_pad.get("touch_mode")):
+	if touch_pad != null and (touch_pad.get("touch_mode") == true):
 		show_stick_monitor = false
 	hud.show_component(HUD.Component.STICKS, show_stick_monitor)
 	hud.show_component(HUD.Component.RPM, false)

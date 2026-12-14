@@ -104,7 +104,7 @@ func _is_sight_idle_hidden() -> bool:
 		return true
 	if drone != null and is_instance_valid(drone) and not bomb_view:
 		var fc: Variant = drone.get("flight_controller")
-		if fc != null and not bool(fc.get("state_armed")):
+		if fc != null and not (fc.get("state_armed") == true):
 			return true
 	return false
 

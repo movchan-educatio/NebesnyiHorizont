@@ -267,7 +267,7 @@ func _physics_process(delta: float) -> void:
 	if weapon_id != "none" and _ammo > 0 and _cooldown <= 0.0 \
 			and drone != null and is_instance_valid(drone):
 		var fc: Variant = drone.get("flight_controller")
-		if fc != null and bool(fc.get("state_armed")):
+		if fc != null and (fc.get("state_armed") == true):
 			if Input.is_action_pressed("fire_weapon") or _touch_fire_pressed():
 				fired_ok = fire_once()
 	_step_weapon_fx(delta)

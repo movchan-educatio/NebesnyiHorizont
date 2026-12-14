@@ -8232,7 +8232,7 @@ static func _is_tutorial_mode() -> bool:
 	var st := Engine.get_main_loop() as SceneTree
 	if st != null and st.root != null:
 		var g := st.root.get_node_or_null("Global")
-		if g != null and (int(g.get("play_mode")) == 3 or bool(g.get("combat_training"))):
+		if g != null and (int(g.get("play_mode")) == 3 or (g.get("combat_training") == true)):
 			return true
 	return false
 

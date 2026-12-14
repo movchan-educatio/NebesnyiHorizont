@@ -131,11 +131,11 @@ func _test_campaign(mission_id: int) -> void:
 			kc.call("trigger", level, Vector3.ZERO, d_pos, null, Callable(level, "_on_kill_cam_finished"))
 			level.set("_mission_targets_destroyed", total)
 			level.call("_advance_phase_after_kill", true, true)
-			_check(bool(level.get("_pending_combat_complete")) and not bool(level.get("_mission_finished")),
+			_check((level.get("_pending_combat_complete") == true) and not (level.get("_mission_finished") == true),
 					"campaign 1: kill-cam defers completion while active")
 			kc.call("cancel")
 			await get_tree().create_timer(1.1).timeout
-			_check(bool(level.get("_mission_finished")) and not bool(level.get("_mission_failed")),
+			_check((level.get("_mission_finished") == true) and not (level.get("_mission_failed") == true),
 					"campaign 1: kill-cam finish flushes _pending_combat_complete")
 	else:
 		await _finish_by_targets(level, "campaign %d" % mission_id)
@@ -160,18 +160,18 @@ func _finish_by_targets(level: Node, label: String) -> void:
 		return
 	# Read the result immediately afterwards: a finished mission may queue the
 	# level free on the next frame (results screen).
-	var finished := bool(level.get("_mission_finished"))
-	var failed := bool(level.get("_mission_failed"))
-	if not finished and bool(level.get("_special_extract_active")):
+	var finished := (level.get("_mission_finished") == true)
+	var failed := (level.get("_mission_failed") == true)
+	if not finished and (level.get("_special_extract_active") == true):
 		var drone_rtb := level.get_node_or_null("Drone") as Node3D
 		var ep: Vector3 = level.get("_special_extract_point")
 		for i in range(20):
 			drone_rtb.global_position = ep + Vector3.UP * 20.0
 			level.call("_update_special_mission", 0.5)
-			if bool(level.get("_mission_finished")):
+			if (level.get("_mission_finished") == true):
 				break
-		finished = bool(level.get("_mission_finished"))
-		failed = bool(level.get("_mission_failed"))
+		finished = (level.get("_mission_finished") == true)
+		failed = (level.get("_mission_failed") == true)
 	get_tree().paused = false
 	_check(finished and not failed, "%s: completes end-to-end" % label)
 	if is_instance_valid(level):
@@ -191,11 +191,11 @@ func _test_zone_mission(level: Node, mission_id: int, label: String) -> void:
 		for i in range(12):
 			drone.global_position = pos + Vector3(0.0, 5.0, 0.0)
 			level.call("_update_special_mission", 0.5)
-			if bool(level.get("_mission_finished")):
+			if (level.get("_mission_finished") == true):
 				break
 	get_tree().paused = false
-	_check(bool(level.get("_mission_finished"))
-			and not bool(level.get("_mission_failed")),
+	_check((level.get("_mission_finished") == true)
+			and not (level.get("_mission_failed") == true),
 			"%s: all zones completed and mission finished" % label)
 	await _shot(level, "special_%02d_zones" % mission_id,
 			Vector3(0.0, 20.0, 0.0), Vector3(0.0, 90.0, 150.0))
@@ -247,7 +247,7 @@ func _test_escort(level: Node) -> void:
 			print("[MAP-QA:", _map, "] convoy tick=", iters,
 					" pos=", convoy.global_position,
 					" dist=", convoy.global_position.distance_to(dest))
-		if bool(level.get("_mission_finished")):
+		if (level.get("_mission_finished") == true):
 			finished = true
 			break
 	get_tree().paused = false
@@ -260,7 +260,7 @@ func _test_escort(level: Node) -> void:
 	# thousands of frozen ticks, so 80/2800 remains a strong guard.
 	_check(stalls < 80, "escort: convoy keeps moving (%d frozen ticks)" % stalls)
 	_check(recoveries <= 1, "escort: no soft-lock recovery needed (%d)" % recoveries)
-	_check(finished and not bool(level.get("_mission_failed"))
+	_check(finished and not (level.get("_mission_failed") == true)
 			and convoy.global_position.distance_to(dest) < 55.0,
 			"escort: convoy reached the checkpoint and mission completed")
 	await _shot(level, "special_02_convoy_arrival", convoy.global_position,

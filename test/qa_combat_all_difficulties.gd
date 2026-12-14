@@ -372,10 +372,10 @@ func _test_one_sortie(map_name: String, special_id: int, campaign_id: int,
 				drone.global_position = pos + Vector3(0.0, 2.0, 0.0)
 			for _s in range(18):
 				level.call("_update_special_mission", 0.5)
-				if bool(level.get("_mission_finished")):
+				if (level.get("_mission_finished") == true):
 					break
 		get_tree().paused = false
-		_check(zone_ok and bool(level.get("_mission_finished")) and not bool(level.get("_mission_failed")),
+		_check(zone_ok and (level.get("_mission_finished") == true) and not (level.get("_mission_failed") == true),
 				"%s: zone mission completes (%d zones)" % [tag, zones.size()])
 
 	elif special_id == 2 or special_id == 11:
@@ -400,7 +400,7 @@ func _test_one_sortie(map_name: String, special_id: int, campaign_id: int,
 						if ca.global_position.distance_to(dest_a) < 55.0:
 							drone.global_position = cb.global_position + Vector3(0.0, 28.0, 0.0)
 					level.call("_update_special_mission", 0.1)
-					if bool(level.get("_mission_finished")):
+					if (level.get("_mission_finished") == true):
 						break
 			else:
 				ca.global_position = dest_a + Vector3(2.0, 0.0, 0.0)
@@ -409,7 +409,7 @@ func _test_one_sortie(map_name: String, special_id: int, campaign_id: int,
 				drone.global_position = dest_a + Vector3(0.0, 12.0, 0.0)
 				level.call("_update_special_mission", 0.2)
 		get_tree().paused = false
-		_check(dual_ok and bool(level.get("_mission_finished")) and not bool(level.get("_mission_failed")),
+		_check(dual_ok and (level.get("_mission_finished") == true) and not (level.get("_mission_failed") == true),
 				"%s: escort mission completes cleanly" % tag)
 
 	else:
@@ -450,7 +450,7 @@ func _test_one_sortie(map_name: String, special_id: int, campaign_id: int,
 			level.call("_check_combat_mission_complete")
 		get_tree().paused = false
 		var af_left := int(level.get("_sortie_airframes_left"))
-		_check(bool(level.get("_mission_finished")) and not bool(level.get("_mission_failed")),
+		_check((level.get("_mission_finished") == true) and not (level.get("_mission_failed") == true),
 				"%s: kamikaze strike win (targets=%d airframes=%d left=%d)" % [tag, total, airframes, af_left])
 
 	get_tree().current_scene = null

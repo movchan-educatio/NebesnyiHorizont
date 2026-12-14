@@ -50,13 +50,13 @@ func _run() -> void:
 			get_tree().quit()
 			return
 		print("[CALQA] step=", int(_cal.get("calibration_step")),
-				" finished=", bool(_cal.get("calibration_finished")))
+				" finished=", (_cal.get("calibration_finished") == true))
 
 	# _on_calibration_done sets calibration_finished immediately, then waits
 	# 1.4 s before returning to the menu.
 	await get_tree().create_timer(0.8).timeout
 	if is_instance_valid(_cal):
-		var finished := bool(_cal.get("calibration_finished"))
+		var finished := (_cal.get("calibration_finished") == true)
 		var step := int(_cal.get("calibration_step"))
 		print("[CALQA] RESULT step=", step, " finished=", finished)
 		print("[CALQA] ", "PASS" if finished else "FAIL")
