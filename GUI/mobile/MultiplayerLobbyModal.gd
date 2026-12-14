@@ -386,7 +386,8 @@ func _refresh_state() -> void:
 		_status_lbl.add_theme_color_override("font_color", Color(0.35, 0.92, 0.55))
 		_connect_btn.text = "DISCONNECT" if is_en else "ВІДКЛЮЧИТИСЯ"
 	elif connecting:
-		_status_lbl.text = "◌ CONNECTING..." if is_en else "◌ ПІДКЛЮЧЕННЯ..."
+		var live_st := str(mp.get("last_status"))
+		_status_lbl.text = ("◌ " + live_st.to_upper()) if not live_st.is_empty() else ("◌ CONNECTING..." if is_en else "◌ ПІДКЛЮЧЕННЯ...")
 		_status_lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 		_connect_btn.text = "CANCEL" if is_en else "СКАСУВАТИ"
 	else:

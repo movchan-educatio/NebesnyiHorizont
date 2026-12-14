@@ -1316,28 +1316,30 @@ func _spawn_combat_mission(mission_id: int) -> void:
 
 	match mission_id:
 		1:
-			var centers := [
-				Vector3(-105.0, 0.0, -28.0),
-				Vector3(120.0, 0.0, 20.0),
-				Vector3(-55.0, 0.0, 72.0),
+			# Spread infantry across 4 distinct urban sectors of the 560 m ruins map.
+			var sectors := [
+				Vector3(-320.0, 0.0, -190.0),
+				Vector3(330.0, 0.0, 150.0),
+				Vector3(-250.0, 0.0, 270.0),
+				Vector3(290.0, 0.0, -240.0),
 			]
-			var base_center := (centers[randi() % centers.size()] as Vector3) + _mission_offset
-			var dry_bc := _find_dry_spot(base_center.x, base_center.z)
-			base_center = Vector3(dry_bc.x, 0.0, dry_bc.y)
+			sectors.shuffle()
 			var sp_xz := _player_spawn_xz()
-			if Vector2(base_center.x, base_center.z).distance_to(sp_xz) < 125.0:
-				var safe_bc := _ensure_enemy_xz_clearance(
-					Vector2(base_center.x, base_center.z), 125.0, MAP_GROUND_SAFE - 18.0, false)
-				base_center = Vector3(safe_bc.x, 0.0, safe_bc.y)
 			var inf_count := 6
 			if Global.difficulty == Global.Difficulty.RECRUIT:
 				inf_count = 4
 			elif Global.difficulty == Global.Difficulty.ACE:
 				inf_count = 8
 			for i in range(inf_count):
-				var angle := (float(i) / float(inf_count)) * TAU + randf_range(-0.2, 0.2)
-				var dist := randf_range(10.0, 20.0)
-				var raw_p := base_center + Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
+				var sec: Vector3 = (sectors[i % sectors.size()] as Vector3) + _mission_offset
+				if Vector2(sec.x, sec.z).distance_to(sp_xz) < 135.0:
+					var safe_bc := _ensure_enemy_xz_clearance(
+						Vector2(sec.x, sec.z), 135.0, MAP_GROUND_SAFE - 24.0, false)
+					sec = Vector3(safe_bc.x, 0.0, safe_bc.y)
+				var sub_idx := i / sectors.size()
+				var angle := float(sub_idx) * 2.5 + float(i) * 0.9 + randf_range(-0.25, 0.25)
+				var dist := randf_range(26.0, 54.0)
+				var raw_p := sec + Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
 				var dry_i := _find_dry_spot(raw_p.x, raw_p.z)
 				var pos := Vector3(dry_i.x, 0.0, dry_i.y)
 				var patrol_ang := randf() * TAU
@@ -1349,11 +1351,12 @@ func _spawn_combat_mission(mission_id: int) -> void:
 
 		2:
 			var tank_route := [
-				Vector3(-195.0, 0.0, -30.0), Vector3(25.0, 0.0, -30.0),
-				Vector3(25.0, 0.0, 72.0), Vector3(25.0, 0.0, -30.0),
+				Vector3(-360.0, 0.0, -220.0), Vector3(-110.0, 0.0, -220.0),
+				Vector3(-110.0, 0.0, 140.0), Vector3(-360.0, 0.0, 140.0),
 			]
 			var apc_route := [
-				Vector3(-165.0, 0.0, 72.0), Vector3(135.0, 0.0, 72.0),
+				Vector3(140.0, 0.0, -180.0), Vector3(360.0, 0.0, -180.0),
+				Vector3(360.0, 0.0, 230.0), Vector3(140.0, 0.0, 230.0),
 			]
 			_add_vehicle(Vehicle.Kind.TANK, tank_route, randf_range(5.4, 6.4), true, true)
 			_mission_targets_total += 1

@@ -7774,11 +7774,12 @@ func get_special_objective_info() -> Dictionary:
 func _spawn_promzona_combat_mission(mission_id: int) -> void:
 	match mission_id:
 		1:
+			# Spread infantry across 4 distant sectors of the 3x Promzona/Plavni map (2304x2304 m).
 			var spots := [
-				[Vector3(-110.0, 0.0, 145.0), Vector3(0.0, 0.0, 1.0), 16.0],
-				[Vector3(42.0, 0.0, 165.0), Vector3(1.0, 0.0, 0.0), 13.0],
-				[Vector3(110.0, 0.0, 155.0), Vector3(0.0, 0.0, -1.0), 15.0],
-				[Vector3(-35.0, 0.0, 190.0), Vector3(1.0, 0.0, 0.0), 12.0],
+				[Vector3(-520.0, 0.0, 360.0), Vector3(0.0, 0.0, 1.0), 26.0],
+				[Vector3(440.0, 0.0, 460.0), Vector3(1.0, 0.0, 0.0), 24.0],
+				[Vector3(560.0, 0.0, -340.0), Vector3(0.0, 0.0, -1.0), 26.0],
+				[Vector3(-420.0, 0.0, -440.0), Vector3(1.0, 0.0, 0.0), 24.0],
 			]
 			var per_spot := 2
 			if Global.difficulty == Global.Difficulty.RECRUIT:
@@ -7788,7 +7789,7 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 				var axis: Vector3 = spot[1]
 				var patrol_dist := float(spot[2])
 				for k in range(per_spot):
-					var lateral := (float(k) - float(per_spot - 1) * 0.5) * 15.0
+					var lateral := (float(k) - float(per_spot - 1) * 0.5) * 42.0
 					var p := base + Vector3(axis.z, 0.0, -axis.x) * lateral
 					var dry := _find_dry_spot(p.x, p.z)
 					var safe := _ensure_enemy_xz_clearance(
@@ -7797,13 +7798,14 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 					_add_mission_infantry(Vector3(safe.x, 0.0, safe.y), axis,
 							patrol_dist, 1.55, true, variant)
 		2:
+			# Distinct far-apart patrol corridors across the 3x Promzona/Plavni map.
 			var west_col := [
-				Vector3(-110.0, 0.0, 150.0), Vector3(-110.0, 0.0, 20.0),
-				Vector3(-110.0, 0.0, -180.0),
+				Vector3(-560.0, 0.0, 420.0), Vector3(-520.0, 0.0, 40.0),
+				Vector3(-480.0, 0.0, -460.0),
 			]
 			var east_col := [
-				Vector3(110.0, 0.0, 150.0), Vector3(110.0, 0.0, 20.0),
-				Vector3(110.0, 0.0, -180.0),
+				Vector3(540.0, 0.0, 440.0), Vector3(520.0, 0.0, 20.0),
+				Vector3(480.0, 0.0, -440.0),
 			]
 			_add_vehicle(Vehicle.Kind.TANK, west_col, randf_range(5.2, 6.2), true, true)
 			_mission_targets_total += 1
@@ -7811,18 +7813,18 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				_add_vehicle(Vehicle.Kind.BMP, [
-					Vector3(104.0, 0.0, -180.0), Vector3(104.0, 0.0, 20.0),
-					Vector3(104.0, 0.0, 150.0),
+					Vector3(-220.0, 0.0, 560.0), Vector3(260.0, 0.0, 540.0),
+					Vector3(340.0, 0.0, 240.0),
 				], 8.6, true, true)
 				_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.TRUCK, [
-				Vector3(-150.0, 0.0, -200.0), Vector3(40.0, 0.0, -200.0),
+				Vector3(-460.0, 0.0, -600.0), Vector3(380.0, 0.0, -580.0),
 			], 6.4, true, false, 0.0, true, "mlrs")
 			_mission_targets_total += 1
-			_add_mission_infantry(Vector3(-110.0, 0.0, 165.0), Vector3(0.0, 0.0, 1.0), 14.0, 1.7, false)
-			_add_mission_infantry(Vector3(110.0, 0.0, -130.0), Vector3(0.0, 0.0, -1.0), 12.0, 1.7, false)
-			_add_aa_gun(Vector3(-155.0, 0.0, -120.0), false)
-			_add_aa_gun(Vector3(155.0, 0.0, 110.0), false)
+			_add_mission_infantry(Vector3(-490.0, 0.0, 390.0), Vector3(0.0, 0.0, 1.0), 22.0, 1.7, false)
+			_add_mission_infantry(Vector3(460.0, 0.0, -390.0), Vector3(0.0, 0.0, -1.0), 22.0, 1.7, false)
+			_add_aa_gun(Vector3(-580.0, 0.0, -360.0), false)
+			_add_aa_gun(Vector3(560.0, 0.0, 340.0), false)
 		3:
 			var heli_pts := []
 			for i in range(10):
@@ -7833,22 +7835,22 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 					true, true, heli_alt)
 			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SAM, [
-				Vector3(-150.0, 0.0, -230.0), Vector3(150.0, 0.0, -230.0),
-				Vector3(150.0, 0.0, -110.0), Vector3(-150.0, 0.0, -110.0),
+				Vector3(-480.0, 0.0, -560.0), Vector3(440.0, 0.0, -560.0),
+				Vector3(440.0, 0.0, -280.0), Vector3(-480.0, 0.0, -280.0),
 			], 4.2, true, true)
 			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SAM, [
-				Vector3(110.0, 0.0, -180.0), Vector3(110.0, 0.0, 60.0),
+				Vector3(460.0, 0.0, -220.0), Vector3(460.0, 0.0, 420.0),
 			], 4.4, true, true, 0.0, true, "spaag")
 			_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				_add_vehicle(Vehicle.Kind.BMP, [
-					Vector3(-110.0, 0.0, 130.0), Vector3(-110.0, 0.0, -80.0),
+					Vector3(-510.0, 0.0, 410.0), Vector3(-510.0, 0.0, -240.0),
 				], 8.4, true, true)
 				_mission_targets_total += 1
-			_add_mission_infantry(Vector3(110.0, 0.0, 155.0), Vector3(1.0, 0.0, 0.0), 14.0, 1.7, false)
-			_add_aa_gun(Vector3(-110.0, 0.0, 145.0), false)
-			_add_aa_gun(Vector3(110.0, 0.0, 155.0), false)
+			_add_mission_infantry(Vector3(420.0, 0.0, 460.0), Vector3(1.0, 0.0, 0.0), 22.0, 1.7, false)
+			_add_aa_gun(Vector3(-460.0, 0.0, 420.0), false)
+			_add_aa_gun(Vector3(480.0, 0.0, -420.0), false)
 		4:
 			var p_pts1 := [
 				Vector3(-220.0, 0.0, 60.0), Vector3(-220.0, 0.0, -240.0),
@@ -8276,9 +8278,9 @@ func _spawn_frontline_bonus_targets() -> void:
 	match frontline_map:
 		"promzona_plavni":
 			spots = [
-				[Vector3(-110.0, 0.0, 165.0), Vector3(0.0, 0.0, 1.0), 14.0],
-				[Vector3(110.0, 0.0, -130.0), Vector3(0.0, 0.0, -1.0), 13.0],
-				[Vector3(42.0, 0.0, 115.0), Vector3(1.0, 0.0, 0.0), 15.0],
+				[Vector3(-540.0, 0.0, 460.0), Vector3(0.0, 0.0, 1.0), 22.0],
+				[Vector3(520.0, 0.0, -420.0), Vector3(0.0, 0.0, -1.0), 22.0],
+				[Vector3(240.0, 0.0, 520.0), Vector3(1.0, 0.0, 0.0), 24.0],
 			]
 		"village":
 			spots = [

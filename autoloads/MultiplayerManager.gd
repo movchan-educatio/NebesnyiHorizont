@@ -12,7 +12,7 @@ signal peer_event_received(peer_id: String, peer_name: String, ev: Dictionary)
 signal peer_left(peer_id: String)
 signal error_received(message: String)
 
-const DEFAULT_SERVER_URL := "wss://sky-horizon-mp-relay.onrender.com"
+const DEFAULT_SERVER_URL := "wss://sky-horizon-mp-relay.onrender.com/"
 
 const MAP_SCENES := {
 	"airport": "res://sceneries/AirportLevel.tscn",
@@ -31,9 +31,14 @@ const MAP_LABELS := {
 }
 
 var _socket: WebSocketPeer = null
+var _warmup_http: HTTPRequest = null
 var _was_open: bool = false
 var _connecting: bool = false
+var _warming_up: bool = false
 var _connect_timer: float = 0.0
+var _last_tick_sec: int = -1
+var _tls_fallback_tried: bool = false
+var _active_target: String = ""
 
 var peer_id: String = ""
 var current_room: Dictionary = {}
@@ -44,13 +49,14 @@ var last_status: String = ""
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(true)
 	_load_saved_prefs()
 
 
 func _load_saved_prefs() -> void:
 	var saved_url: String = str(Global.menu_settings.get("mp_server_url", "")).strip_edges()
-	server_url = saved_url if not saved_url.is_empty() else DEFAULT_SERVER_URL
+	server_url = _normalize_ws_url(saved_url) if not saved_url.is_empty() else DEFAULT_SERVER_URL
 	var saved_name: String = str(Global.menu_settings.get("mp_callsign", "")).strip_edges()
 	if saved_name.is_empty():
 		var rng := RandomNumberGenerator.new()
@@ -78,12 +84,26 @@ static func _normalize_ws_url(raw: String) -> String:
 	if u.is_empty():
 		return ""
 	if u.begins_with("https://"):
-		return "wss://" + u.substr(8)
-	if u.begins_with("http://"):
-		return "ws://" + u.substr(7)
-	if not u.begins_with("ws://") and not u.begins_with("wss://"):
-		return "wss://" + u
+		u = "wss://" + u.substr(8)
+	elif u.begins_with("http://"):
+		u = "ws://" + u.substr(7)
+	elif not u.begins_with("ws://") and not u.begins_with("wss://"):
+		u = "wss://" + u
+	var scheme_end: int = u.find("://")
+	if scheme_end != -1 and u.find("/", scheme_end + 3) == -1:
+		u += "/"
 	return u
+
+
+static func _ws_to_health_url(ws_url: String) -> String:
+	var base: String = ws_url
+	if base.begins_with("wss://"):
+		base = "https://" + base.substr(6)
+	elif base.begins_with("ws://"):
+		base = "http://" + base.substr(5)
+	if base.ends_with("/"):
+		return base + "health"
+	return base + "/health"
 
 
 func is_connected_to_server() -> bool:
@@ -91,7 +111,7 @@ func is_connected_to_server() -> bool:
 
 
 func is_connecting_to_server() -> bool:
-	return _connecting
+	return _connecting or _warming_up
 
 
 func is_in_room() -> bool:
@@ -119,25 +139,82 @@ func connect_to_server(url_override: String = "") -> void:
 	if target.is_empty():
 		error_received.emit("Empty server URL")
 		return
+	_active_target = target
+	_tls_fallback_tried = false
+	_connect_timer = 0.0
+	_last_tick_sec = 0
+	_was_open = false
+
+	# Render Free Tier sleeps after 15 min idle; wake it via HTTPS /health first
+	# so the WebSocket upgrade succeeds immediately instead of hanging on iOS.
+	if target.begins_with("wss://") and target.contains("onrender.com"):
+		_start_warmup_ping(target)
+	else:
+		_open_websocket(target, false)
+
+
+func _start_warmup_ping(target: String) -> void:
+	_clear_warmup()
+	_warming_up = true
+	_connecting = true
+	last_status = "Пробудження сервера..."
+	connection_changed.emit(false, last_status)
+	_warmup_http = HTTPRequest.new()
+	_warmup_http.timeout = 30.0
+	_warmup_http.use_threads = true
+	add_child(_warmup_http)
+	_warmup_http.request_completed.connect(_on_warmup_completed.bind(target), CONNECT_ONE_SHOT)
+	var err: int = _warmup_http.request(_ws_to_health_url(target))
+	if err != OK:
+		_clear_warmup()
+		_open_websocket(target, false)
+
+
+func _on_warmup_completed(_result: int, _response_code: int, _headers: PackedStringArray,
+		_body: PackedByteArray, target: String) -> void:
+	if not _warming_up:
+		return
+	_clear_warmup()
+	if target != _active_target:
+		return
+	_open_websocket(target, false)
+
+
+func _clear_warmup() -> void:
+	_warming_up = false
+	if _warmup_http != null and is_instance_valid(_warmup_http):
+		_warmup_http.cancel_request()
+		_warmup_http.queue_free()
+	_warmup_http = null
+
+
+func _open_websocket(target: String, unsafe_tls: bool) -> void:
 	_socket = WebSocketPeer.new()
 	_socket.inbound_buffer_size = 262144
 	_socket.outbound_buffer_size = 262144
-	var err: int = _socket.connect_to_url(target)
+	var err: int = OK
+	if target.begins_with("wss://"):
+		var tls := TLSOptions.client_unsafe() if unsafe_tls else TLSOptions.client()
+		err = _socket.connect_to_url(target, tls)
+	else:
+		err = _socket.connect_to_url(target)
 	if err != OK:
 		_socket = null
 		_connecting = false
-		last_status = "connect_failed"
-		connection_changed.emit(false, "Помилка підключення (%d)" % err)
+		last_status = "Помилка підключення (%d)" % err
+		connection_changed.emit(false, last_status)
 		error_received.emit("WebSocket connect failed (%d)" % err)
 		return
 	_connecting = true
 	_was_open = false
 	_connect_timer = 0.0
-	last_status = "connecting"
-	connection_changed.emit(false, "Підключення...")
+	_last_tick_sec = 0
+	last_status = "Підключення..."
+	connection_changed.emit(false, last_status)
 
 
 func disconnect_from_server(emit_sig: bool = true) -> void:
+	_clear_warmup()
 	if _socket != null:
 		if _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
 			_send_packet({"t": "leave_room"})
@@ -145,12 +222,13 @@ func disconnect_from_server(emit_sig: bool = true) -> void:
 	_socket = null
 	_was_open = false
 	_connecting = false
+	_active_target = ""
 	peer_id = ""
 	current_room = {}
 	public_rooms = []
 	if emit_sig:
-		last_status = "disconnected"
-		connection_changed.emit(false, "Відключено")
+		last_status = "Відключено"
+		connection_changed.emit(false, last_status)
 		room_updated.emit({})
 
 
@@ -243,39 +321,70 @@ func _send_packet(payload: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
+	if _warming_up:
+		_connect_timer += delta
+		var sec := int(_connect_timer)
+		if sec != _last_tick_sec:
+			_last_tick_sec = sec
+			last_status = "Пробудження сервера (%dс)..." % sec
+			connection_changed.emit(false, last_status)
+		return
 	if _socket == null:
 		return
 	_socket.poll()
 	var state: int = _socket.get_ready_state()
 	if state == WebSocketPeer.STATE_CONNECTING:
 		_connect_timer += delta
-		if _connect_timer > 45.0:
+		var sec := int(_connect_timer)
+		if sec != _last_tick_sec:
+			_last_tick_sec = sec
+			last_status = "Підключення (%dс)..." % sec
+			connection_changed.emit(false, last_status)
+		if _connect_timer > 35.0:
+			if _active_target.begins_with("wss://") and not _tls_fallback_tried:
+				_tls_fallback_tried = true
+				_socket.close()
+				_socket = null
+				_open_websocket(_active_target, true)
+				return
 			disconnect_from_server(false)
-			last_status = "timeout"
-			connection_changed.emit(false, "Таймаут підключення")
-			error_received.emit("Сервер не відповідає (Render Free може прокидатися ~30 сек)")
+			last_status = "Таймаут підключення"
+			connection_changed.emit(false, last_status)
+			error_received.emit("Сервер не відповідає. Перевірте інтернет або спробуйте ще раз.")
 		return
 	if state == WebSocketPeer.STATE_OPEN:
 		if not _was_open:
 			_was_open = true
 			_connecting = false
-			last_status = "connected"
+			last_status = "Онлайн"
 			_send_packet({"t": "hello", "name": callsign, "preset": Global.drone_preset})
 			_send_packet({"t": "list_rooms"})
-			connection_changed.emit(true, "Онлайн")
+			connection_changed.emit(true, last_status)
 		while _socket != null and _socket.get_available_packet_count() > 0:
 			var raw: String = _socket.get_packet().get_string_from_utf8()
 			_handle_message(raw)
 	elif state == WebSocketPeer.STATE_CLOSED:
+		var code: int = _socket.get_close_code()
+		var reason: String = _socket.get_close_reason()
 		var was_connected: bool = _was_open or _connecting
+		var failed_before_open: bool = _connecting and not _was_open
 		_socket = null
+		# If strict TLS handshake failed on iOS before opening, retry once with client_unsafe.
+		if failed_before_open and _active_target.begins_with("wss://") and not _tls_fallback_tried:
+			_tls_fallback_tried = true
+			_open_websocket(_active_target, true)
+			return
 		_was_open = false
 		_connecting = false
 		peer_id = ""
 		current_room = {}
 		if was_connected:
-			last_status = "closed"
-			connection_changed.emit(false, "З'єднання закрито")
+			last_status = "З'єднання закрито (%d)" % code
+			connection_changed.emit(false, last_status)
+			if failed_before_open:
+				error_received.emit("Не вдалося підключитися (код %d%s)" % [
+					code, (": " + reason) if not reason.is_empty() else ""
+				])
 			room_updated.emit({})
 
 

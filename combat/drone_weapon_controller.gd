@@ -556,21 +556,24 @@ func fire_once() -> bool:
 	if drone == null or not is_instance_valid(drone) or not drone.is_inside_tree() \
 			or level == null or not is_instance_valid(level) or not level.is_inside_tree():
 		return false
-	if _weapon_visual == null or not is_instance_valid(_weapon_visual):
-		var m := drone.get_node_or_null("DroneModel") as Node3D
-		if m != null:
-			_bind_weapon_visual(m.get_node_or_null("MountedWeaponVisual") as Node3D)
+	var live_model := drone.get_node_or_null("DroneModel") as Node3D
+	var live_vis := live_model.get_node_or_null("MountedWeaponVisual") as Node3D if live_model != null else null
+	if live_vis != null and (_weapon_visual != live_vis or _muzzle_node == null or not is_instance_valid(_muzzle_node)):
+		_bind_weapon_visual(live_vis)
 
 	var drone_xf := drone.global_transform
 	var muzzle_world := _muzzle_world_pos()
 	var cam := _fpv_camera()
 	var fallback_fwd := (-drone_xf.basis.z).normalized()
 	var aim_point := _resolve_aim_point(cam, muzzle_world, fallback_fwd)
+	var forward := (aim_point - muzzle_world)
 	if cam != null and is_instance_valid(cam):
 		var cam_fwd := (-cam.global_transform.basis.z).normalized()
-		if (aim_point - muzzle_world).dot(cam_fwd) <= 0.15:
-			muzzle_world = cam.global_position + cam_fwd * 0.15
-	var forward := (aim_point - muzzle_world)
+		if forward.dot(cam_fwd) <= 0.25:
+			# Target is closer than the barrel plane: keep origin strictly at the
+			# barrel tip and fire along the camera sightline instead of jumping to drone center.
+			aim_point = muzzle_world + cam_fwd * AIM_RANGE
+			forward = cam_fwd
 	if forward.length_squared() < 0.01:
 		forward = (-cam.global_transform.basis.z).normalized() if (cam != null and is_instance_valid(cam)) else fallback_fwd
 	else:

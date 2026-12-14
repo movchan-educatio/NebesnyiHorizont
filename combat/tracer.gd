@@ -291,12 +291,18 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 	var len_scale := 1.0
 	if player_friendly:
 		len_scale = clampf(speed * 0.0045, 0.40, 0.95) if is_pellet else clampf(speed * 0.016, 1.5, 4.6)
+	# Anchor rear tail at origin (weapon muzzle) so tracer extends strictly forward (-Z)
+	# instead of protruding backwards through the gun and drone body.
+	var core_len := (1.0 if player_friendly else 0.85 * clampf(tracer_width, 0.75, 1.25)) * len_scale
+	var glow_len := (1.18 if player_friendly else 0.95 * clampf(tracer_width, 0.75, 1.25)) * len_scale
 	if _core != null:
 		_core.visible = visible_tracer
 		_core.scale = Vector3(1.0, 1.0, len_scale)
+		_core.position = Vector3(0.0, 0.0, -0.5 * core_len)
 	if _glow != null:
 		_glow.visible = visible_tracer
 		_glow.scale = Vector3(1.0, 1.0, len_scale)
+		_glow.position = Vector3(0.0, 0.0, -0.5 * glow_len)
 
 
 func _ready() -> void:

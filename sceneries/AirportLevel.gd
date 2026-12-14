@@ -1983,26 +1983,30 @@ func _spawn_combat_mission(mission_id: int) -> void:
 
 	match mission_id:
 		1:
-			var centers := [
-				Vector3(-120.0, 0.0, -45.0),
-				Vector3(145.0, 0.0, 195.0),
-				Vector3(385.0, 0.0, -135.0),
+			# Spread infantry across 4 distant airport zones instead of one 20 m heap.
+			var sectors := [
+				Vector3(-420.0, 0.0, -260.0),
+				Vector3(390.0, 0.0, 240.0),
+				Vector3(460.0, 0.0, -390.0),
+				Vector3(-360.0, 0.0, 310.0),
 			]
-			var base_center := (centers[randi() % centers.size()] as Vector3) + _mission_offset
+			sectors.shuffle()
 			var inf_count := 6
 			if Global.difficulty == Global.Difficulty.RECRUIT:
 				inf_count = 4
 			elif Global.difficulty == Global.Difficulty.ACE:
 				inf_count = 8
 			for i in range(inf_count):
-				var angle := (float(i) / float(inf_count)) * TAU + randf_range(-0.2, 0.2)
-				var dist := randf_range(10.0, 22.0)
-				var p := _special_ground_point(base_center.x + cos(angle) * dist, base_center.z + sin(angle) * dist)
+				var sec: Vector3 = (sectors[i % sectors.size()] as Vector3) + _mission_offset
+				var sub_idx := i / sectors.size()
+				var angle := float(sub_idx) * 2.4 + float(i) * 0.85 + randf_range(-0.3, 0.3)
+				var dist := randf_range(32.0, 68.0)
+				var p := _special_ground_point(sec.x + cos(angle) * dist, sec.z + sin(angle) * dist)
 				var pang := randf() * TAU
 				var ivar: String = ["assault", "heavy", "sniper"][i % 3]
 				if Global.difficulty == Global.Difficulty.ACE and i >= 6:
 					ivar = "spetsnaz"
-				_add_mission_infantry(p, Vector3(cos(pang), 0.0, sin(pang)), randf_range(8.0, 13.0), randf_range(1.05, 1.35), true, ivar)
+				_add_mission_infantry(p, Vector3(cos(pang), 0.0, sin(pang)), randf_range(14.0, 24.0), randf_range(1.05, 1.35), true, ivar)
 		2:
 			var tank_box := [
 				Vector3(-180.0, 0.0, -320.0), Vector3(140.0, 0.0, -320.0),
@@ -2026,8 +2030,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					Vector3(265.0, 0.0, -240.0), Vector3(265.0, 0.0, 35.0),
 				], 8.6, true, true)
 				_mission_targets_total += 1
-			_add_mission_infantry(_special_ground_point(-110.0, -85.0), Vector3(1.0, 0.0, 0.0), 14.0, 1.65, false)
-			_add_aa_gun(_special_ground_point(165.0, -140.0), false)
+			_add_mission_infantry(_special_ground_point(-390.0, -290.0), Vector3(1.0, 0.0, 0.0), 22.0, 1.65, false)
+			_add_aa_gun(_special_ground_point(410.0, -340.0), false)
 		3:
 			var heli_pts := _loop_waypoints(40.0, -260.0, 220.0, 8, 0.25)
 			_add_vehicle(Vehicle.Kind.HELI, heli_pts, randf_range(12.0, 14.5), true, true, randf_range(54.0, 72.0))
@@ -2070,8 +2074,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			_add_aa_gun(_special_ground_point(-240.0, 175.0), false)
 
 	if mission_id != 1:
-		_add_mission_infantry(_special_ground_point(-160.0, -90.0), Vector3(1.0, 0.0, 0.0), 12.0, 1.65, false)
-		_add_mission_infantry(_special_ground_point(270.0, 15.0), Vector3(0.0, 0.0, 1.0), 12.0, 1.65, false)
+		_add_mission_infantry(_special_ground_point(-430.0, 260.0), Vector3(1.0, 0.0, 0.0), 20.0, 1.65, false)
+		_add_mission_infantry(_special_ground_point(460.0, -180.0), Vector3(0.0, 0.0, 1.0), 20.0, 1.65, false)
 	print("[Airport] spawned Combat Mission %d/4 with %d required targets" % [mission_id, _mission_targets_total])
 
 
