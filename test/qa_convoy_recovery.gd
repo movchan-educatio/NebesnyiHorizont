@@ -6,7 +6,7 @@ extends Node
 ## of teleporting, and still finish the operation when the convoy reaches the
 ## final approach.
 
-const LevelScene := preload("res://sceneries/VillageLevel.tscn")
+const LevelScene := preload("res://sceneries/BigLevel.tscn")
 const TEST := "CONVOY_QA"
 
 var _failures := 0

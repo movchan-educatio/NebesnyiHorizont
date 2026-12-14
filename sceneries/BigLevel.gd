@@ -719,7 +719,7 @@ func _ready() -> void:
 		# Level._ready() already applies Global.drone_preset before BigLevel
 		# runs.  Only re-apply when the preset actually changed (e.g. an env
 		# override); a second full apply duplicated model/rig setup at startup.
-		if int(preset_drone.get("current_preset_index")) != Global.drone_preset:
+		if (int(preset_drone.get("current_preset_index")) if preset_drone.get("current_preset_index") != null else 0) != Global.drone_preset:
 			DroneCatalog.apply_to_drone(preset_drone, Global.drone_preset)
 		_model_root = preset_drone.get_node_or_null("DroneModel") as Node3D
 
@@ -6297,7 +6297,7 @@ func _spawn_kamikaze_wave() -> void:
 		for node in tree.get_nodes_in_group("enemy_kamikaze"):
 			if node == null or not is_instance_valid(node) or node.get("is_destroyed") == true:
 				continue
-			if int(node.get("phase")) == KamikazeDroneScript.Phase.DEAD:
+			if (int(node.get("phase")) if node.get("phase") != null else 0) == KamikazeDroneScript.Phase.DEAD:
 				continue
 			alive += 1
 	var max_live := 2 if Global.difficulty == Global.Difficulty.ACE else 1
@@ -8607,7 +8607,7 @@ func _register_kill_streak() -> void:
 		_score += bonus
 		var cs := get_node_or_null("CombatSystem")
 		if cs != null and cs.get("score") != null:
-			cs.set("score", int(cs.get("score")) + bonus)
+			cs.set("score", (int(cs.get("score")) if cs.get("score") != null else 0) + bonus)
 		_set_flash(_txt("★ СЕРІЯ ×%d! +%d", "★ STREAK ×%d! +%d") % [_kill_streak, bonus])
 
 
@@ -9727,11 +9727,11 @@ func _ammo_count() -> int:
 		if Global.play_mode == Global.PlayMode.COMBAT:
 			var combat := get_node_or_null("CombatSystem")
 			if combat != null and combat.get("ammo") != null:
-				return int(combat.get("ammo"))
+				return (int(combat.get("ammo")) if combat.get("ammo") != null else 0)
 		return _payload_ammo_left
 	var combat_ammo := get_node_or_null("CombatSystem")
 	if combat_ammo != null and combat_ammo.get("ammo") != null:
-		return int(combat_ammo.get("ammo"))
+		return (int(combat_ammo.get("ammo")) if combat_ammo.get("ammo") != null else 0)
 	return 0
 
 
@@ -10854,7 +10854,7 @@ func _drop_fpv_payload() -> void:
 		_payload_dropped = true
 		_bomb_cooldown = 0.35
 		_active_dropped_payloads += 1
-		_payload_ammo_left = int(cs.get("ammo"))
+		_payload_ammo_left = (int(cs.get("ammo")) if cs.get("ammo") != null else 0)
 		_hide_fpv_payload()
 		var cs_timer := get_tree().create_timer(0.75)
 		cs_timer.timeout.connect(_reset_fpv_payload)
@@ -11213,7 +11213,7 @@ func _reset_fpv_payload() -> void:
 	if has_drop and Global.play_mode == Global.PlayMode.COMBAT:
 		var cs_ammo := get_node_or_null("CombatSystem")
 		if cs_ammo != null and cs_ammo.get("ammo") != null:
-			remaining = int(cs_ammo.get("ammo"))
+			remaining = (int(cs_ammo.get("ammo")) if cs_ammo.get("ammo") != null else 0)
 	var show_payload := _payload_enabled and not is_freestyle and (not has_drop or remaining > 0)
 	_fpv_payload.visible = show_payload
 	_set_warhead_meshes_visible(show_payload)
@@ -12087,7 +12087,7 @@ func _physics_process(delta: float) -> void:
 			rt = d.motors[0].get_rpm_target()
 		var tt := -1.0
 		if radio != null:
-			tt = float(radio.get("test_throttle"))
+			tt = (float(radio.get("test_throttle")) if radio.get("test_throttle") != null else 0.0)
 		print("[DIAG] f=", _test_frames, " armed=", d.flight_controller.state_armed,
 				" mode=", d.flight_controller.flight_mode,
 				" in0=", roundf(float(d.flight_controller.input[0]) * 100.0) / 100.0,
@@ -12180,10 +12180,10 @@ func _diag_text() -> String:
 	var pad := "—"
 	var sign_txt := "—"
 	if radio != null:
-		var dev := int(radio.get("_device"))
+		var dev := (int(radio.get("_device")) if radio.get("_device") != null else 0)
 		if dev >= 0:
 			pad = Input.get_joy_name(dev)
-		sign_txt = "%.2f" % float(radio.get("_throttle_sign"))
+		sign_txt = "%.2f" % (float(radio.get("_throttle_sign")) if radio.get("_throttle_sign") != null else 0.0)
 	return ("ДВИГУНИ: %s\nГАЗ(вхід): %d%%\nМОТОР: %d об/хв\nВИСОТА: %.1f м   VY: %+.1f\n"
 			+ "ПУЛЬТ: %s   знак газу: %s") % [
 			"ТАК" if d.flight_controller.state_armed else "НІ",

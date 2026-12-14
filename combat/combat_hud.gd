@@ -243,7 +243,7 @@ func show_results(time_text: String, score: int, killed: int, total: int,
 			level_drops += int(pd)
 		var cs = level.get_node_or_null("CombatSystem")
 		if cs != null and cs.get("drops_count") != null:
-			level_drops += int(cs.get("drops_count"))
+			level_drops += (int(cs.get("drops_count")) if cs.get("drops_count") != null else 0)
 	var acc_str := "%d%% (%d/%d)" % [
 		int(round(100.0 * float(mini(total_hits, level_drops)) / float(maxi(level_drops, 1)))),
 		mini(total_hits, level_drops), level_drops

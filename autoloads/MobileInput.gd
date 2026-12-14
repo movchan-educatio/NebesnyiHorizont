@@ -160,13 +160,13 @@ func _touch_axis(index: int) -> float:
 	var value := 0.0
 	match index:
 		0:
-			value = float(pad.get("roll"))
+			value = (float(pad.get("roll")) if pad.get("roll") != null else 0.0)
 		1:
-			value = float(pad.get("pitch"))
+			value = (float(pad.get("pitch")) if pad.get("pitch") != null else 0.0)
 		2:
-			value = float(pad.get("throttle")) * 2.0 - 1.0
+			value = (float(pad.get("throttle")) if pad.get("throttle") != null else 0.0) * 2.0 - 1.0
 		3:
-			value = float(pad.get("yaw"))
+			value = (float(pad.get("yaw")) if pad.get("yaw") != null else 0.0)
 	return clampf(value, -1.0, 1.0)
 
 

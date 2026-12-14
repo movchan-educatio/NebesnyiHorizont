@@ -173,13 +173,13 @@ func _process(delta: float) -> void:
 	var interference := 0.0
 	var rf_immune := 0.0
 	if _reb != null:
-		lq = clampf(float(_reb.get("link_quality")), 0.0, 1.0)
-		sig = clampf(float(_reb.get("signal_strength")), 0.0, 1.0)
-		bitrate = clampf(float(_reb.get("bitrate_mbps")), 1.0, 50.0)
-		loss = clampf(float(_reb.get("packet_loss")), 0.0, 1.0)
-		spike = clampf(float(_reb.get("latency_spike")), 0.0, 1.0)
-		tear = clampf(float(_reb.get("tear_amount")), 0.0, 1.0)
-		interference = clampf(float(_reb.get("interference")), 0.0, 1.0)
+		lq = clampf((float(_reb.get("link_quality")) if _reb.get("link_quality") != null else 0.0), 0.0, 1.0)
+		sig = clampf((float(_reb.get("signal_strength")) if _reb.get("signal_strength") != null else 0.0), 0.0, 1.0)
+		bitrate = clampf((float(_reb.get("bitrate_mbps")) if _reb.get("bitrate_mbps") != null else 0.0), 1.0, 50.0)
+		loss = clampf((float(_reb.get("packet_loss")) if _reb.get("packet_loss") != null else 0.0), 0.0, 1.0)
+		spike = clampf((float(_reb.get("latency_spike")) if _reb.get("latency_spike") != null else 0.0), 0.0, 1.0)
+		tear = clampf((float(_reb.get("tear_amount")) if _reb.get("tear_amount") != null else 0.0), 0.0, 1.0)
+		interference = clampf((float(_reb.get("interference")) if _reb.get("interference") != null else 0.0), 0.0, 1.0)
 		if (_reb.get("fiber_optic_active") == true) and not (_reb.get("fiber_snapped") == true):
 			rf_immune = 1.0
 			lq = 1.0
@@ -244,8 +244,8 @@ func _update_auto_visibility() -> void:
 		auto = false
 	elif bool(GameSettings.hud_config.get("link_limit", false)):
 		if _reb != null:
-			var lq := clampf(float(_reb.get("link_quality")), 0.0, 1.0)
-			var ew := clampf(float(_reb.get("in_ew")), 0.0, 1.0)
+			var lq := clampf((float(_reb.get("link_quality")) if _reb.get("link_quality") != null else 0.0), 0.0, 1.0)
+			var ew := clampf((float(_reb.get("in_ew")) if _reb.get("in_ew") != null else 0.0), 0.0, 1.0)
 			auto = lq < 0.72 or ew > 0.08 or (_reb.get("failsafe") == true)
 	_auto_visible = auto
 	visible = _user_visible or _auto_visible or sharpen

@@ -303,9 +303,9 @@ func _on_controls_settings_updated() -> void:
 	if c_node == null:
 		return
 	if c_node.get("stick_deadzone") != null:
-		_touch_deadzone = clampf(float(c_node.get("stick_deadzone")), 0.0, 0.15)
+		_touch_deadzone = clampf((float(c_node.get("stick_deadzone")) if c_node.get("stick_deadzone") != null else 0.0), 0.0, 0.15)
 	if c_node.get("stick_smoothing") != null:
-		_touch_smoothing = clampf(float(c_node.get("stick_smoothing")), 0.0, 0.35)
+		_touch_smoothing = clampf((float(c_node.get("stick_smoothing")) if c_node.get("stick_smoothing") != null else 0.0), 0.0, 0.35)
 
 
 func _on_global_hud_layout_changed() -> void:
@@ -1902,7 +1902,7 @@ func _on_flight_pressed() -> void:
 	var drone := scene.get_node_or_null("Drone") if scene != null else null
 	var fc = drone.get("flight_controller") if drone != null else null
 	if fc != null and fc.has_method("select_flight_mode"):
-		var cur := int(fc.get("flight_mode"))
+		var cur := (int(fc.get("flight_mode")) if fc.get("flight_mode") != null else 0)
 		# 0 = RATE (ACRO), 1 = LEVEL (ANGLE)
 		var want := 0 if cur == 1 else 1
 		if fc.has_method("is_mode_available") and not bool(fc.call("is_mode_available", want)):
@@ -1910,7 +1910,7 @@ func _on_flight_pressed() -> void:
 		else:
 			fc.call("select_flight_mode", want)
 		_sync_flight_mode_label()
-		var after := int(fc.get("flight_mode"))
+		var after := (int(fc.get("flight_mode")) if fc.get("flight_mode") != null else 0)
 		var mode_txt := "ANGLE" if after == 1 else ("ACRO" if after == 0 else "HORIZON")
 		_show_toast(_tx("РЕЖИМ: %s" % mode_txt, "MODE: %s" % mode_txt))
 		return
@@ -2334,7 +2334,7 @@ func _elrs_channel(property: String, fallback: int) -> int:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	if elrs == null:
 		return fallback
-	return clampi(int(elrs.get(property)), 0, 15)
+	return clampi((int(elrs.get(property)) if elrs.get(property) != null else 0), 0, 15)
 
 
 func _make_mapping_row(parent: VBoxContainer, title: String, kind: String,
@@ -2425,11 +2425,11 @@ func _refresh_setup() -> void:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	if elrs != null:
 		if _arm_option != null:
-			_arm_option.select(clampi(int(elrs.get("arm_channel")), 0, 15))
+			_arm_option.select(clampi((int(elrs.get("arm_channel")) if elrs.get("arm_channel") != null else 0), 0, 15))
 		if _mode_option != null:
-			_mode_option.select(clampi(int(elrs.get("mode_channel")), 0, 15))
+			_mode_option.select(clampi((int(elrs.get("mode_channel")) if elrs.get("mode_channel") != null else 0), 0, 15))
 		if _video_option != null:
-			_video_option.select(clampi(int(elrs.get("video_channel")), 0, 15))
+			_video_option.select(clampi((int(elrs.get("video_channel")) if elrs.get("video_channel") != null else 0), 0, 15))
 		if _invert_elrs_check != null:
 			_invert_elrs_check.set_pressed_no_signal((elrs.get("invert_roll") == true))
 	if _invert_touch_check != null:

@@ -6,7 +6,7 @@ extends Node
 ## Output: res://qa_shots/bugs/fixed/*.png
 
 const LevelScene := preload("res://sceneries/BigLevel.tscn")
-const VillageScene := preload("res://sceneries/VillageLevel.tscn")
+const VillageScene := preload("res://sceneries/BigLevel.tscn")
 const MENU := preload("res://GUI/mobile/MobileMenu.tscn")
 const OUT_DIR := "res://qa_shots/bugs/fixed"
 

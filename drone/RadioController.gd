@@ -295,9 +295,9 @@ func read_input() -> void:
 	if touch_active:
 		# TouchControls._apply_axis_curve already applies the user deadband, expo
 		# and sensitivity once; avoid double-filtering through Controls here.
-		pad_yaw = _calibrated_stick(mobile, "touch", "yaw", float(touch.get("yaw")))
-		pad_roll = _calibrated_stick(mobile, "touch", "roll", float(touch.get("roll")))
-		pad_pitch = _calibrated_stick(mobile, "touch", "pitch", float(touch.get("pitch")))
+		pad_yaw = _calibrated_stick(mobile, "touch", "yaw", (float(touch.get("yaw")) if touch.get("yaw") != null else 0.0))
+		pad_roll = _calibrated_stick(mobile, "touch", "roll", (float(touch.get("roll")) if touch.get("roll") != null else 0.0))
+		pad_pitch = _calibrated_stick(mobile, "touch", "pitch", (float(touch.get("pitch")) if touch.get("pitch") != null else 0.0))
 	elif wifi_active:
 		pad_yaw = Controls.apply_stick_filter("yaw", _calibrated_stick(mobile, "elrs", "yaw", float(wifi.yaw())))
 		pad_roll = Controls.apply_stick_filter("roll", _calibrated_stick(mobile, "elrs", "roll", float(wifi.roll())))
@@ -336,7 +336,7 @@ func read_input() -> void:
 		_device = Controls.ensure_active_joypad()
 	var pad_power := -1.0
 	if touch_active:
-		pad_power = _calibrated_power(mobile, "touch", float(touch.get("throttle")))
+		pad_power = _calibrated_power(mobile, "touch", (float(touch.get("throttle")) if touch.get("throttle") != null else 0.0))
 	elif wifi_active:
 		pad_power = _calibrated_power(mobile, "elrs", float(wifi.throttle()))
 	else:

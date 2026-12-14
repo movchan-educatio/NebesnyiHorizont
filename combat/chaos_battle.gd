@@ -303,7 +303,7 @@ func assign_target(unit: Node3D) -> Node3D:
 		for other in _vehicles:
 			if not is_instance_valid(other) or other.get("is_destroyed") == true:
 				continue
-			if int(other.get("ai_team")) != enemy_team:
+			if (int(other.get("ai_team")) if other.get("ai_team") != null else 0) != enemy_team:
 				continue
 			var da := unit.global_position.distance_squared_to(other.global_position)
 			da += float(_target_load.get(other, 0)) * 12.0
@@ -331,7 +331,7 @@ func assign_target(unit: Node3D) -> Node3D:
 		for other in _vehicles:
 			if not is_instance_valid(other) or other.get("is_destroyed") == true:
 				continue
-			if int(other.get("ai_team")) == enemy_team:
+			if (int(other.get("ai_team")) if other.get("ai_team") != null else 0) == enemy_team:
 				var d2 := unit.global_position.distance_squared_to(other.global_position)
 				d2 += float(_target_load.get(other, 0)) * 16.0
 				if d2 < best_d:
@@ -417,7 +417,7 @@ func _alive(team: Array) -> int:
 func _alive_team(team: int) -> int:
 	var n := _alive(_team_a if team == TEAM_BLUE else _team_b)
 	for v in _vehicles:
-		if is_instance_valid(v) and int(v.get("ai_team")) == team \
+		if is_instance_valid(v) and (int(v.get("ai_team")) if v.get("ai_team") != null else 0) == team \
 				and not (v.get("is_destroyed") == true):
 			n += 1
 	return n

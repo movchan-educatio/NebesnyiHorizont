@@ -1169,7 +1169,7 @@ func _find_level_scene() -> Node:
 func _map_bound() -> float:
 	var scene := _find_level_scene()
 	if scene != null and scene.get("MAP_GROUND_SAFE") != null:
-		return maxf(INFANTRY_MAP_BOUND, float(scene.get("MAP_GROUND_SAFE")) - 10.0)
+		return maxf(INFANTRY_MAP_BOUND, (float(scene.get("MAP_GROUND_SAFE")) if scene.get("MAP_GROUND_SAFE") != null else 0.0) - 10.0)
 	return INFANTRY_MAP_BOUND
 
 

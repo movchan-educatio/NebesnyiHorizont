@@ -1661,13 +1661,13 @@ func _move_along_route(delta: float) -> void:
 					continue
 				if node.get("is_destroyed") == true:
 					continue
-				var other_kind: int = int(node.get("kind"))
+				var other_kind: int = (int(node.get("kind")) if node.get("kind") != null else 0)
 				if other_kind == Kind.HELI or other_kind == Kind.SHAHED:
 					continue
 				var to_other: Vector3 = (node as Node3D).global_position - global_position
 				to_other.y = 0.0
 				var d := to_other.length()
-				var other_half: float = float(node.get("_half_len"))
+				var other_half: float = (float(node.get("_half_len")) if node.get("_half_len") != null else 0.0)
 				var safe_d: float = _half_len + other_half + 1.8
 				if d > 0.05 and d < safe_d:
 					var dir_other := to_other / d
@@ -3065,7 +3065,7 @@ func _is_air() -> bool:
 func _arena_limit() -> float:
 	var scene := _find_level_scene()
 	if scene != null and scene.get("MAP_GROUND_SAFE") != null:
-		return maxf(VEHICLE_GROUND_BOUND, float(scene.get("MAP_GROUND_SAFE")) - 10.0)
+		return maxf(VEHICLE_GROUND_BOUND, (float(scene.get("MAP_GROUND_SAFE")) if scene.get("MAP_GROUND_SAFE") != null else 0.0) - 10.0)
 	return VEHICLE_AIR_BOUND if _is_air() else VEHICLE_GROUND_BOUND
 
 

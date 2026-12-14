@@ -637,10 +637,10 @@ func _process(delta: float) -> void:
 			pit = 0.0 if is_nan(c_pit) else c_pit
 			rol = 0.0 if is_nan(c_rol) else c_rol
 		elif touch != null and (touch.get("touch_mode") == true):
-			thr = float(touch.get("throttle"))
-			yaw = float(touch.get("yaw"))
-			pit = float(touch.get("pitch"))
-			rol = float(touch.get("roll"))
+			thr = (float(touch.get("throttle")) if touch.get("throttle") != null else 0.0)
+			yaw = (float(touch.get("yaw")) if touch.get("yaw") != null else 0.0)
+			pit = (float(touch.get("pitch")) if touch.get("pitch") != null else 0.0)
+			rol = (float(touch.get("roll")) if touch.get("roll") != null else 0.0)
 
 		var thr_disp: float = clampf(thr, 0.0, 1.0)
 		_stick_readout_accum += delta
@@ -2993,8 +2993,8 @@ func _load_profiles() -> void:
 			_rate_profiles[mirror_tab]["expo_yaw"] = QuadSettings.expo_yaw
 			_rate_profiles[mirror_tab]["rate_type"] = QuadSettings.rate_type
 			for ax in ["roll", "pitch", "yaw"]:
-				_rate_profiles[mirror_tab]["rc_rate_" + ax] = float(QuadSettings.get("rc_rate_" + ax))
-				_rate_profiles[mirror_tab]["super_rate_" + ax] = float(QuadSettings.get("super_rate_" + ax))
+				_rate_profiles[mirror_tab]["rc_rate_" + ax] = (float(QuadSettings.get("rc_rate_" + ax)) if QuadSettings.get("rc_rate_" + ax) != null else 0.0)
+				_rate_profiles[mirror_tab]["super_rate_" + ax] = (float(QuadSettings.get("super_rate_" + ax)) if QuadSettings.get("super_rate_" + ax) != null else 0.0)
 
 
 ## Mirror one mobile rate profile into the shared QuadSettings for flight and

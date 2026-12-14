@@ -422,6 +422,11 @@ func _update_coins_label() -> void:
 		_coins_lbl.text = "◈ %s: %d" % [lbl, maxi(0, Progress.coins)]
 
 
+func _exit_tree() -> void:
+	if Progress != null and Progress.coins_changed.is_connected(_on_coins_changed):
+		Progress.coins_changed.disconnect(_on_coins_changed)
+
+
 func _on_coins_changed(_value: int) -> void:
 	_update_coins_label()
 
