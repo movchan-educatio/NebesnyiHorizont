@@ -815,13 +815,14 @@ func _build_layout_editor() -> void:
 	_layout_editor_root = Control.new()
 	_layout_editor_root.name = "TouchLayoutEditor"
 	_layout_editor_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layout_editor_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_layout_editor_root.process_mode = Node.PROCESS_MODE_ALWAYS
 	_layout_editor_root.visible = false
 	_root.add_child(_layout_editor_root)
 
 	_layout_preview_bg = Control.new()
 	_layout_preview_bg.name = "PreviewBackdrop"
-	_layout_preview_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layout_preview_bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	_layout_preview_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_layout_preview_bg.draw.connect(_on_preview_backdrop_draw)
 	_layout_editor_root.add_child(_layout_preview_bg)
@@ -997,6 +998,8 @@ func _on_layout_edit_pressed() -> void:
 	_update_layout_scale_label()
 	_layout()
 	_layout_preview_osd()
+	if _layout_preview_bg != null:
+		_layout_preview_bg.queue_redraw()
 	if _drawer != null:
 		_drawer.queue_redraw()
 	_show_toast(_tx("ПЕРЕТЯГНІТЬ СТІКИ, КНОПКИ АБО OSD", "DRAG STICKS, BUTTONS OR OSD"))
@@ -1336,6 +1339,14 @@ func _layout() -> void:
 	_root.size = vs
 	_drawer.position = Vector2.ZERO
 	_drawer.size = vs
+	if _layout_editor_root != null:
+		_layout_editor_root.position = Vector2.ZERO
+		_layout_editor_root.size = vs
+	if _layout_preview_bg != null:
+		_layout_preview_bg.position = Vector2.ZERO
+		_layout_preview_bg.size = vs
+		if _layout_editing:
+			_layout_preview_bg.queue_redraw()
 	var notch := _hud_safe_vector(vs)
 	var scale := HudLayoutManagerScript.get_global_scale()
 	_touch_ui_scale = scale

@@ -1637,7 +1637,9 @@ static func fit_preview_model(model: Node3D, target_size: float, bottom_y: float
 	if model is VisualInstance3D:
 		visuals.append(model as VisualInstance3D)
 	for node in model.find_children("*", "VisualInstance3D", true, false):
-		visuals.append(node as VisualInstance3D)
+		var vi := node as VisualInstance3D
+		if vi != null and vi.visible:
+			visuals.append(vi)
 	if visuals.is_empty():
 		return AABB()
 	var local_bounds := AABB()

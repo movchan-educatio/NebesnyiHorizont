@@ -1244,7 +1244,7 @@ static func is_warhead_mesh_name(lower_name: String, source_glb: String = "") ->
 			or lower_name == "bomb_bay" or lower_name == "bomb bay" \
 			or lower_name.begins_with("bombbay_"):
 		return true
-	return lower_name == "object_4" and source_glb.to_lower().ends_with("grim7m.glb")
+	return false
 
 
 static func _is_under_mounted_weapon(n: Node, root: Node) -> bool:
@@ -1391,6 +1391,8 @@ static func apply_fpv_weapon_framing(weapon_vis: Node3D, model_root: Node3D,
 	if not weapon_vis.has_meta("third_person_xf"):
 		weapon_vis.set_meta("third_person_xf", weapon_vis.transform)
 	var base_xf: Transform3D = weapon_vis.get_meta("third_person_xf", weapon_vis.transform)
+	for mount_node in weapon_vis.find_children("MountBracket*", "Node3D", true, false):
+		(mount_node as Node3D).visible = not is_fpv
 	if not is_fpv:
 		weapon_vis.transform = base_xf
 		return
@@ -1427,9 +1429,9 @@ static func apply_fpv_weapon_framing(weapon_vis: Node3D, model_root: Node3D,
 			yaw_deg = 2.8
 			fpv_scale = 0.21
 		"shotgun":
-			# Same reasoning as the launcher: the slim shotgun profile
-			# almost vanished at the old pod framing.
-			cam_local_off = Vector3(0.082, -0.082, -0.098)
+			# Same reasoning as the launcher: keep barrel clean in lower-right
+			# corner without the upper mount rail entering the frame.
+			cam_local_off = Vector3(0.084, -0.098, -0.098)
 			pitch_deg = cam_pitch_deg - 1.2 if combat_aim_mode else cam_pitch_deg - 2.0
 			yaw_deg = 2.8
 			fpv_scale = 0.268

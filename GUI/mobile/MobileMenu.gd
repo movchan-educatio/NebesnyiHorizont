@@ -4826,11 +4826,17 @@ func _fit_hangar_camera() -> void:
 	center.x = clampf(center.x, -0.14, 0.14)
 	center.y = clampf(center.y, -0.16, 0.24)
 	center.z = clampf(center.z, -0.14, 0.14)
-	var max_dim := clampf(maxf(box.size.x, maxf(box.size.y, box.size.z)), 0.0, 0.85)
-	var y_bias := 0.055 if DroneCatalog.is_vtol(_hangar_preview_idx) else 0.032
+	var radius := maxf(box.size.length() * 0.5, 0.24)
+	var y_bias := 0.045 if DroneCatalog.is_vtol(_hangar_preview_idx) else 0.024
 	var focus := Vector3(center.x, center.y + y_bias, center.z)
 	_hangar_camera.fov = 30.0
-	var dist := clampf(max_dim * 1.68 + 0.44, 1.56, 2.15)
+	var vp_sz := _hangar_viewport.size if _hangar_viewport != null else Vector2i(1280, 720)
+	var aspect := maxf(float(vp_sz.x) / maxf(float(vp_sz.y), 1.0), 0.75)
+	var half_vfov := deg_to_rad(_hangar_camera.fov * 0.5)
+	var half_hfov := atan(tan(half_vfov) * aspect)
+	var dist_v := (radius * 1.28) / maxf(sin(half_vfov), 0.1)
+	var dist_h := (radius * 1.24) / maxf(sin(half_hfov), 0.1)
+	var dist := clampf(maxf(dist_v, dist_h), 1.58, 3.20)
 	var dir := Vector3(0.48, 0.28, 0.76).normalized()
 	var cam_pos := focus + dir * dist
 	if _hangar_camera.is_inside_tree():
@@ -4928,11 +4934,10 @@ func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 		if model != null:
 			var wanted := weapon_id if DroneCatalog.weapon_allowed(int(entry[1])) else "none"
 			var weapon := DroneCatalog.attach_mounted_weapon(model, wanted, 1.0)
-			if holder == _hangar_holder and weapon != null:
-				# A pod swap changes the silhouette (the rocket rail hangs far
-				# below the belly), so the pedestal fit has to run again or the
-				# new pod can end up sunk into the platform.
+			if holder == _hangar_holder:
 				_refit_hangar_model(model)
+				_fit_hangar_camera()
+			if holder == _hangar_holder and weapon != null:
 				# Hangar pods carry an authored slow "Inspect" turntable clip.
 				for ap in weapon.find_children("*", "AnimationPlayer", true, false):
 					var player := ap as AnimationPlayer

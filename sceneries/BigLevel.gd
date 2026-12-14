@@ -7876,14 +7876,21 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				inf_count = 4
 			elif Global.difficulty == Global.Difficulty.ACE:
 				inf_count = 8
+			var squad_offsets := [
+				Vector3(-58.0, 0.0, -18.0),
+				Vector3(56.0, 0.0, 12.0),
+				Vector3(4.0, 0.0, 62.0),
+			]
 			for i in range(inf_count):
-				var angle := (float(i) / float(inf_count)) * TAU + randf_range(-0.22, 0.22)
-				var dist := randf_range(12.0, 26.0) if frontline_map == "lis_forest_freestyle" \
-						else randf_range(9.0, 21.0)
-				var pos := base_center + Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
-				var patrol_angle := randf() * TAU
-				var axis := Vector3(cos(patrol_angle), 0.0, sin(patrol_angle))
-				var p_dist := randf_range(8.0, 13.0)
+				var squad_idx := i % squad_offsets.size()
+				var member_idx := i / squad_offsets.size()
+				var squad_center: Vector3 = base_center + (squad_offsets[squad_idx] as Vector3)
+				var angle := float(member_idx) * 2.1 + float(squad_idx) * 0.9 + randf_range(-0.25, 0.25)
+				var dist := randf_range(15.0, 26.0)
+				var pos := squad_center + Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
+				# Patrol tangentially around squad center so soldiers never converge into one pile.
+				var axis := Vector3(-sin(angle), 0.0, cos(angle)).normalized()
+				var p_dist := randf_range(9.0, 15.0)
 				var p_spd := randf_range(1.05, 1.35)
 				var inf_var: String = ["assault", "heavy", "sniper"][i % 3]
 				if Global.difficulty == Global.Difficulty.ACE and i >= 6:
@@ -7894,17 +7901,18 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			# МІСІЯ 2: Знайти і знищити Танк і БТР (Середня складність)
 			var tank_rot := randf_range(-0.35, 0.35)
 			var apc_rot := randf_range(-0.35, 0.35)
+			# Distinct non-overlapping flank corridors (west = tank, east = APC)
 			var tank_box := [
-				Vector3(-48.0, 0.0, 52.0).rotated(Vector3.UP, tank_rot) + _mission_offset,
-				Vector3(48.0, 0.0, 52.0).rotated(Vector3.UP, tank_rot) + _mission_offset,
-				Vector3(48.0, 0.0, -14.0).rotated(Vector3.UP, tank_rot) + _mission_offset,
-				Vector3(-48.0, 0.0, -14.0).rotated(Vector3.UP, tank_rot) + _mission_offset,
+				Vector3(-128.0, 0.0, 46.0).rotated(Vector3.UP, tank_rot * 0.4) + _mission_offset,
+				Vector3(-56.0, 0.0, 46.0).rotated(Vector3.UP, tank_rot * 0.4) + _mission_offset,
+				Vector3(-56.0, 0.0, -28.0).rotated(Vector3.UP, tank_rot * 0.4) + _mission_offset,
+				Vector3(-128.0, 0.0, -28.0).rotated(Vector3.UP, tank_rot * 0.4) + _mission_offset,
 			]
 			var apc_box := [
-				Vector3(62.0, 0.0, 76.0).rotated(Vector3.UP, apc_rot) + _mission_offset,
-				Vector3(-62.0, 0.0, 76.0).rotated(Vector3.UP, apc_rot) + _mission_offset,
-				Vector3(-62.0, 0.0, 16.0).rotated(Vector3.UP, apc_rot) + _mission_offset,
-				Vector3(62.0, 0.0, 16.0).rotated(Vector3.UP, apc_rot) + _mission_offset,
+				Vector3(132.0, 0.0, 82.0).rotated(Vector3.UP, apc_rot * 0.4) + _mission_offset,
+				Vector3(56.0, 0.0, 82.0).rotated(Vector3.UP, apc_rot * 0.4) + _mission_offset,
+				Vector3(56.0, 0.0, 6.0).rotated(Vector3.UP, apc_rot * 0.4) + _mission_offset,
+				Vector3(132.0, 0.0, 6.0).rotated(Vector3.UP, apc_rot * 0.4) + _mission_offset,
 			]
 			if frontline_map == "lis_forest_freestyle":
 				# Розводимо колони на сухі західний і східний гребені долини Лісу.
@@ -7940,8 +7948,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				var mlrs_box := [
-					Vector3(-70.0, 0.0, 100.0) + _mission_offset,
-					Vector3(70.0, 0.0, 100.0) + _mission_offset,
+					Vector3(-48.0, 0.0, 138.0) + _mission_offset,
+					Vector3(48.0, 0.0, 138.0) + _mission_offset,
 				]
 				if frontline_map == "lis_forest_freestyle":
 					mlrs_box = [
@@ -7951,8 +7959,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				_add_vehicle(Vehicle.Kind.TRUCK, mlrs_box, 6.4, true, false, 0.0, true, "mlrs")
 				_mission_targets_total += 1
 
-			var p1_pos := Vector3(randf_range(-42.0, -18.0), 0.0, randf_range(48.0, 80.0)) + _mission_offset
-			var p2_pos := Vector3(randf_range(18.0, 42.0), 0.0, randf_range(48.0, 80.0)) + _mission_offset
+			var p1_pos := Vector3(randf_range(-115.0, -82.0), 0.0, randf_range(88.0, 118.0)) + _mission_offset
+			var p2_pos := Vector3(randf_range(82.0, 118.0), 0.0, randf_range(-42.0, -16.0)) + _mission_offset
 			if frontline_map == "lis_forest_freestyle":
 				p1_pos = Vector3(-165.0, 0.0, 15.0) + _mission_offset
 				p2_pos = Vector3(165.0, 0.0, 20.0) + _mission_offset
@@ -10312,11 +10320,12 @@ func _prewarm_scene_rendering() -> void:
 			prewarm_rig = prewarmer_script.prewarm_all(self, cam)
 		ReconKillCamScript.prewarm()
 		KamikazeDroneScript.prewarm()
-	for i in range(3):
-		var yaw := TAU * float(i) / 3.0
+	var sweep_steps := 2
+	for i in range(sweep_steps):
+		var yaw := TAU * float(i) / float(sweep_steps)
 		cam.global_position = eye
 		cam.look_at(eye + Vector3(sin(yaw) * 320.0, -58.0, cos(yaw) * 320.0), Vector3.UP)
-		_set_load_progress(88.0 + float(i + 1) * 3.0, warm_text)
+		_set_load_progress(88.0 + float(i + 1) * 4.5, warm_text)
 		var t0 := Time.get_ticks_usec()
 		await tree.process_frame
 		if not is_inside_tree() or not is_instance_valid(self) \

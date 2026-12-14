@@ -1963,9 +1963,40 @@ static func drone_motor_stream(kind: int = 0, with_propwash: bool = true) -> Aud
 	return stream
 
 
-## One recorded band, pitch-trimmed and level-matched to a single motor kind.
-## Returns null when no inspectable 16-bit PCM band is available.
-static func _recorded_rotor_stream(kind: int, with_propwash: bool = true) -> AudioStreamWAV:
+## Pre-authored seamless 16-bit mono 22.05 kHz WAV loops per airframe class
+## (zero runtime GDScript PCM resampling -> instant first-launch load on iOS).
+const ROTOR_CLASS_PATHS: Array[String] = [
+	"res://Assets/Audio/SFX/Propellers/classes/fpv_5in.wav",        # 0  5" combat quad
+	"res://Assets/Audio/SFX/Propellers/classes/vtol_wing_prop.wav", # 1  VTOL twin-prop
+	"res://Assets/Audio/SFX/Propellers/classes/waterjet.wav",       # 2  naval USV waterjet
+	"res://Assets/Audio/SFX/Propellers/classes/vtol_wing_prop.wav", # 3  Leleka pusher
+	"res://Assets/Audio/SFX/Propellers/classes/jet_turbine.wav",    # 4  Chaklun / Vyhor jet
+	"res://Assets/Audio/SFX/Propellers/classes/heavy_hex.wav",      # 5  Baba Yaga / Atlant-6 hex
+	"res://Assets/Audio/SFX/Propellers/classes/tactical_7_10in.wav",# 6  GRIM-7 long range
+	"res://Assets/Audio/SFX/Propellers/classes/tactical_7_10in.wav",# 7  GRIM-7M high KV
+	"res://Assets/Audio/SFX/Propellers/classes/tactical_7_10in.wav",# 8  Strila-8 tri-blade
+	"res://Assets/Audio/SFX/Propellers/classes/tactical_7_10in.wav",# 9  10" military lifter
+	"res://Assets/Audio/SFX/Propellers/classes/vtol_wing_prop.wav", # 10 Furia wing pusher
+	"res://Assets/Audio/SFX/Propellers/classes/micro_3in.wav",      # 11 3" micro whoop
+	"res://Assets/Audio/SFX/Propellers/classes/fpv_5in.wav",        # 12 5" juicy freestyle
+	"res://Assets/Audio/SFX/Propellers/classes/tactical_7_10in.wav",# 13 7" cinematic cruiser
+	"res://Assets/Audio/SFX/Propellers/classes/vtol_wing_prop.wav", # 14 Wraith stealth wing
+	"res://Assets/Audio/SFX/Propellers/classes/micro_3in.wav",      # 15 Komar 3" micro
+	"res://Assets/Audio/SFX/Propellers/classes/fpv_5in.wav",        # 16 Shmel 5" fast quad
+]
+
+## One recorded class loop per airframe kind (instant load, no runtime PCM resampling).
+static func _recorded_rotor_stream(kind: int, _with_propwash: bool = true) -> AudioStreamWAV:
+	var clamped := clampi(kind, 0, ROTOR_CLASS_PATHS.size() - 1)
+	var class_path := ROTOR_CLASS_PATHS[clamped]
+	if ResourceLoader.exists(class_path):
+		var direct := _load_wav_asset(class_path, true)
+		if direct != null:
+			direct.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			return direct
+	return _recorded_rotor_stream_legacy(kind, _with_propwash)
+
+static func _recorded_rotor_stream_legacy(kind: int, with_propwash: bool = true) -> AudioStreamWAV:
 	var clamped := clampi(kind, 0, ROTOR_KIND_BLADE_HZ.size() - 1)
 	var target := ROTOR_KIND_BLADE_HZ[clamped]
 	var band := 0
@@ -2482,30 +2513,25 @@ static func play_target_hit(parent: Node, world_position: Vector3,
 static var _prewarmed := false
 
 
+## Lightweight first-launch prewarm: warm only core impact/explosion & active
+## weapon streams up front; remaining SFX load lazily on first use.
 static func prewarm() -> void:
 	if _prewarmed:
 		return
 	_prewarmed = true
 	boom_stream()
-	heavy_boom_stream()
-	shot_stream()
-	rifle_stream()
-	cannon_stream()
 	hitmarker_stream()
-	target_kill_stream()
-	drop_stream()
 	drone_impact_stream()
-	soldier_death_stream()
-	player_shotgun_stream(0)
-	player_mg_stream(0)
-	player_launcher_stream()
-	gl40_whistle_stream()
-	weapon_reload_stream("shotgun")
-	weapon_reload_stream("mg")
-	weapon_reload_stream("launcher")
-	player_rifle_stream(0)
-	player_turret_stream(0)
-	race_stream("gate")
+	var active_w := str(Global.get_drone_weapon()) if Global != null and Global.has_method("get_drone_weapon") else "none"
+	match active_w:
+		"shotgun":
+			player_shotgun_stream(0)
+		"mg":
+			player_mg_stream(0)
+		"launcher", "rocket":
+			player_launcher_stream()
+		_:
+			drop_stream()
 
 
 static func _acquire_pooled_2d(parent: Node, pool: Array[AudioStreamPlayer], cap: int,
