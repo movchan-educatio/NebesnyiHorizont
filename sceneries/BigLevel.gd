@@ -1925,8 +1925,8 @@ func _run_gfx_audit() -> void:
 						pbr_meshes += 1
 						break
 	var fg := get_node_or_null("FollowGrass")
-	var fg_count := int(fg.get("count")) if fg != null else 0
-	var fg_radius := float(fg.get("radius")) if fg != null else 0.0
+	var fg_count := (int(fg.get("count")) if fg.get("count") != null else 0) if fg != null else 0
+	var fg_radius := (float(fg.get("radius")) if fg.get("radius") != null else 0.0) if fg != null else 0.0
 	var dg_near := get_node_or_null("DenseGrassFoliage") as MultiMeshInstance3D
 	var dg_far := get_node_or_null("DenseGrassFar") as MultiMeshInstance3D
 	var dg_near_n := dg_near.multimesh.instance_count \

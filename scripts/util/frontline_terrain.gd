@@ -8232,7 +8232,7 @@ static func _is_tutorial_mode() -> bool:
 	var st := Engine.get_main_loop() as SceneTree
 	if st != null and st.root != null:
 		var g := st.root.get_node_or_null("Global")
-		if g != null and (int(g.get("play_mode")) == 3 or (g.get("combat_training") == true)):
+		if g != null and ((int(g.get("play_mode")) if g.get("play_mode") != null else 0) == 3 or (g.get("combat_training") == true)):
 			return true
 	return false
 
@@ -8595,7 +8595,7 @@ static func _build_treelines(root: Node3D, map_name: String) -> void:
 	var st := Engine.get_main_loop() as SceneTree
 	if st != null and st.root != null:
 		var g := st.root.get_node_or_null("Global")
-		if g != null and int(g.get("play_mode")) == 3:
+		if g != null and (int(g.get("play_mode")) if g.get("play_mode") != null else 0) == 3:
 			is_tut = true
 	if is_tut:
 		positions = positions.filter(func(p):

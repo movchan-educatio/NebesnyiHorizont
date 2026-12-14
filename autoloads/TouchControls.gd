@@ -1281,7 +1281,7 @@ func _adjust_camera_tilt(delta_deg: float) -> void:
 		_show_toast(_tx("КАМЕРА: %+d°" % int(roundf(new_pitch)),
 				"CAMERA: %+d°" % int(roundf(new_pitch))))
 	else:
-		var cur_q := int(qs.get("angle")) if qs != null else 0
+		var cur_q := (int(qs.get("angle")) if qs.get("angle") != null else 0) if qs != null else 0
 		var next_q := clampi(cur_q + roundi(delta_deg),
 				int(GameSettings.MIN_CAMERA_TILT), int(GameSettings.MAX_CAMERA_TILT))
 		if qs != null:
