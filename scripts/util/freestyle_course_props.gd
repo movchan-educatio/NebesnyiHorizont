@@ -1,11 +1,18 @@
 class_name FreestyleCourseProps
 extends RefCounted
-## Populates every playable map with 56-64 large, themed, fly-through freestyle
-## obstacles built from 60 custom Blender PBR architectural .glb models
-## (11-13 unique map-styled models per biome: Airport, Promzona, Ruins, Oil Rig,
-## Forest) with cached hollow two-sided trimesh collisions and smart exclusions.
+## Populates every playable map with 56-64 large, biome-styled, fly-through
+## freestyle structures built from 60 custom Blender PBR architectural .glb
+## models (11-13 unique models per map) with:
+##   - Real-world architectural scaling (50-72m river/canal bridges, 28-44m
+##     hangars/gantries/towers, 4-12m clear fly-through gaps for FPV drones)
+##   - Context-aware placement: bridges span perpendicular across real rivers
+##     (Forest river_water, Promzona canal & northern river); dry-land props
+##     avoid water channels; Airport/Ruins structures align to runway/street axes
+##   - Cached hollow two-sided trimesh collisions with thin-snag filtering
+##     (beacons/glass non-blocking; all structural beams/piers/arches solid).
 
 const PROP_BASE := "res://Assets/Props/Freestyle/"
+const FrontlineTerrainScript := preload("res://scripts/util/frontline_terrain.gd")
 
 const ALL_MODELS: Array[String] = [
 	# Airport (13)
@@ -75,6 +82,23 @@ const ALL_MODELS: Array[String] = [
 	"fs_60_for_dam_sluice_frame.glb",
 ]
 
+# Dedicated bridge models placed specifically across rivers/canals (never random flat grass!)
+const WATER_BRIDGE_POOLS: Dictionary = {
+	"forest": [
+		"fs_14_forest_timber_bridge.glb",
+		"fs_53_for_stone_aqueduct.glb",
+		"fs_56_for_suspension_bridge.glb",
+		"fs_60_for_dam_sluice_frame.glb",
+	],
+	"promzona": [
+		"fs_06_ind_pipe_bridge.glb",
+		"fs_25_ind_silo_bridge.glb",
+		"fs_28_ind_conveyor_inclined.glb",
+		"fs_32_ind_pipe_manifold_arch.glb",
+	],
+}
+
+# Land-based pools per map (bridges excluded from random land scatter on river maps)
 const THEME_POOLS: Dictionary = {
 	"airport": [
 		"fs_01_airport_gantry.glb",
@@ -93,17 +117,13 @@ const THEME_POOLS: Dictionary = {
 	],
 	"promzona": [
 		"fs_05_ind_container_tunnel.glb",
-		"fs_06_ind_pipe_bridge.glb",
 		"fs_07_ind_tower_crane.glb",
 		"fs_08_ind_cooling_portal.glb",
-		"fs_25_ind_silo_bridge.glb",
 		"fs_26_ind_gantry_crane.glb",
 		"fs_27_ind_smokestack_pair.glb",
-		"fs_28_ind_conveyor_inclined.glb",
 		"fs_29_ind_transformer_portal.glb",
 		"fs_30_ind_boiler_frame.glb",
 		"fs_31_ind_hopper_bay.glb",
-		"fs_32_ind_pipe_manifold_arch.glb",
 		"fs_33_ind_water_tower.glb",
 	],
 	"ruins": [
@@ -134,19 +154,57 @@ const THEME_POOLS: Dictionary = {
 		"fs_51_oil_vent_stack.glb",
 	],
 	"forest": [
-		"fs_14_forest_timber_bridge.glb",
 		"fs_15_forest_watchtower.glb",
 		"fs_52_for_log_cabin_frame.glb",
-		"fs_53_for_stone_aqueduct.glb",
 		"fs_54_for_hunting_blind.glb",
 		"fs_55_for_logging_gantry.glb",
-		"fs_56_for_suspension_bridge.glb",
 		"fs_57_for_radio_relay.glb",
 		"fs_58_for_stone_gatehouse.glb",
 		"fs_59_for_zip_tower.glb",
-		"fs_60_for_dam_sluice_frame.glb",
 	],
 }
+
+# Real-world architectural scale ranges (min, max) guaranteeing generous FPV
+# fly-through clearances (3.5-18m) and monumental scale for bridges/hangars.
+const MODEL_SCALE_RANGE: Dictionary = {
+	# Forest river bridges & aqueducts (2.6x-3.2x -> 54-76m long spanning the 72m river!)
+	"fs_14_forest_timber_bridge.glb": Vector2(2.75, 3.15),
+	"fs_53_for_stone_aqueduct.glb": Vector2(2.65, 3.05),
+	"fs_56_for_suspension_bridge.glb": Vector2(2.85, 3.25),
+	"fs_60_for_dam_sluice_frame.glb": Vector2(2.55, 2.95),
+	# Promzona canal/river crossings (2.1x-2.6x -> 44-56m spans!)
+	"fs_06_ind_pipe_bridge.glb": Vector2(2.15, 2.50),
+	"fs_25_ind_silo_bridge.glb": Vector2(1.95, 2.30),
+	"fs_28_ind_conveyor_inclined.glb": Vector2(2.05, 2.40),
+	"fs_32_ind_pipe_manifold_arch.glb": Vector2(2.10, 2.45),
+	# Widebody Airport hangars, portals, jetways & bridges (1.45x-1.85x)
+	"fs_01_airport_gantry.glb": Vector2(1.45, 1.75),
+	"fs_02_airport_jetway.glb": Vector2(1.50, 1.80),
+	"fs_03_airport_hangar_arch.glb": Vector2(1.55, 1.85),
+	"fs_20_ap_baggage_overpass.glb": Vector2(1.55, 1.85),
+	"fs_21_ap_hangar_door_frame.glb": Vector2(1.55, 1.85),
+	"fs_23_ap_deicing_boom.glb": Vector2(1.45, 1.70),
+	# Urban Ruins overpasses, skybridges, colonnades & buildings (1.45x-1.85x)
+	"fs_09_ruins_overpass.glb": Vector2(1.60, 1.95),
+	"fs_10_ruins_skybridge.glb": Vector2(1.55, 1.85),
+	"fs_34_ruins_panel_arch.glb": Vector2(1.45, 1.70),
+	"fs_35_ruins_collapsed_stair.glb": Vector2(1.40, 1.65),
+	"fs_36_ruins_metro_portal.glb": Vector2(1.45, 1.70),
+	"fs_38_ruins_brick_archway.glb": Vector2(1.55, 1.85),
+	"fs_39_ruins_elevator_shaft.glb": Vector2(1.40, 1.65),
+	"fs_40_ruins_pedestrian_truss.glb": Vector2(1.60, 1.90),
+	"fs_41_ruins_factory_sawtooth.glb": Vector2(1.50, 1.75),
+	"fs_42_ruins_tram_gantry.glb": Vector2(1.45, 1.75),
+	# Offshore Oil Rig massive marine modules (1.45x-1.85x)
+	"fs_12_oilrig_helipad_ring.glb": Vector2(1.45, 1.70),
+	"fs_13_oilrig_flare_boom.glb": Vector2(1.45, 1.75),
+	"fs_43_oil_derrick_crown.glb": Vector2(1.45, 1.70),
+	"fs_44_oil_pedestal_crane.glb": Vector2(1.45, 1.70),
+	"fs_45_oil_jacket_truss.glb": Vector2(1.55, 1.85),
+	"fs_49_oil_catwalk_bridge.glb": Vector2(1.65, 1.95),
+}
+
+const DEFAULT_SCALE_RANGE := Vector2(1.30, 1.55)
 
 # Pure RefCounted resource cache (zero orphan Node3D leaks on exit):
 # model_file -> Array of { "mesh": Mesh, "xform": Transform3D, "shape": ConcavePolygonShape3D }
@@ -166,45 +224,156 @@ static func populate(level: Node3D, theme: String, surface_h_fn: Callable,
 	root.name = "FreestyleThemedProps"
 	level.add_child(root)
 
-	var pool: Array = THEME_POOLS.get(theme, THEME_POOLS["promzona"])
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("freestyle_props_pbr60_%s" % theme)
+	rng.seed = hash("freestyle_props_pbr60_v2_%s" % theme)
 
 	var placed_xz: Array[Vector2] = []
 	var spawn_xz := Vector2(spawn_pos.x, spawn_pos.z)
 	var count := clampi(target_count, 50, 72)
 	var placed := 0
+	var bridges_placed := 0
 	var colliders_added := 0
 
-	for _attempt in range(count * 9):
+	# -------------------------------------------------------------------------
+	# PASS 1: Context-aware grand bridges spanning real rivers & canals!
+	# -------------------------------------------------------------------------
+	if theme == "forest":
+		var river_pool: Array = WATER_BRIDGE_POOLS["forest"]
+		# Well-spaced river crossings along LisLevel's winding river_water (z in -380..+380)
+		var z_crossings: Array[float] = [-360.0, -255.0, -145.0, -35.0, 85.0, 195.0, 305.0, 395.0]
+		for bi in range(z_crossings.size()):
+			var bz: float = z_crossings[bi]
+			var bx: float = FrontlineTerrainScript.forest_river_x(bz)
+			var p2 := Vector2(bx, bz)
+			if p2.distance_to(spawn_xz) < 38.0:
+				continue
+			# Compute river tangent dx/dz so bridge spans perpendicular across water
+			var dx_dz: float = (FrontlineTerrainScript.forest_river_x(bz + 12.0) - FrontlineTerrainScript.forest_river_x(bz - 12.0)) / 24.0
+			# Model spans along local X; rotating by -atan(dx_dz) aligns local X perpendicular to river flow
+			var yaw: float = -atan(dx_dz)
+			var model_file: String = river_pool[bi % river_pool.size()]
+			var sc: float = _pick_scale(model_file, rng)
+			# Ground piers firmly into riverbed / banks (1.5m below water surface y=-12)
+			var wy: float = FrontlineTerrainScript.FOREST_WATER_Y - 1.5
+			var prop := _instantiate_prop(model_file, sc, true)
+			if prop == null:
+				continue
+			prop.name = "FSBridge_%s_%02d" % [theme, bi + 1]
+			prop.position = Vector3(bx, wy, bz)
+			prop.rotation.y = yaw
+			root.add_child(prop)
+			colliders_added += _count_colliders(prop)
+			placed_xz.append(p2)
+			placed += 1
+			bridges_placed += 1
+
+	elif theme == "promzona":
+		var canal_pool: Array = WATER_BRIDGE_POOLS["promzona"]
+		# Span across central canal (canal_z = 10 + 12*sin(x*0.012)) and northern river (-170 + 10*sin(x*0.015))
+		var canal_xs: Array[float] = [-310.0, -210.0, -95.0, 95.0, 215.0, 320.0]
+		for bi in range(canal_xs.size()):
+			var bx: float = canal_xs[bi]
+			var bz: float = _promzona_canal_z(bx)
+			var p2 := Vector2(bx, bz)
+			if p2.distance_to(spawn_xz) < 42.0:
+				continue
+			var dz_dx: float = (_promzona_canal_z(bx + 10.0) - _promzona_canal_z(bx - 10.0)) / 20.0
+			# Canal runs along X; rotate bridge local X by PI/2 + atan(dz_dx) so it spans across Z!
+			var yaw: float = PI * 0.5 - atan(dz_dx)
+			var model_file: String = canal_pool[bi % canal_pool.size()]
+			var sc: float = _pick_scale(model_file, rng)
+			var bank_y: float = maxf(
+				float(surface_h_fn.call(bx, bz - 22.0)) if surface_h_fn.is_valid() else 0.0,
+				float(surface_h_fn.call(bx, bz + 22.0)) if surface_h_fn.is_valid() else 0.0
+			)
+			var wy: float = bank_y - 1.2
+			var prop := _instantiate_prop(model_file, sc, true)
+			if prop == null:
+				continue
+			prop.name = "FSCanalBridge_%02d" % (bi + 1)
+			prop.position = Vector3(bx, wy, bz)
+			prop.rotation.y = yaw
+			root.add_child(prop)
+			colliders_added += _count_colliders(prop)
+			placed_xz.append(p2)
+			placed += 1
+			bridges_placed += 1
+
+		# Also add 3 northern river industrial crossings
+		var nriv_xs: Array[float] = [-150.0, 55.0, 175.0]
+		for bi in range(nriv_xs.size()):
+			var bx: float = nriv_xs[bi]
+			var bz: float = _promzona_north_river_z(bx)
+			var p2 := Vector2(bx, bz)
+			var dz_dx: float = (_promzona_north_river_z(bx + 10.0) - _promzona_north_river_z(bx - 10.0)) / 20.0
+			var yaw: float = PI * 0.5 - atan(dz_dx)
+			var model_file: String = canal_pool[(bi + 1) % canal_pool.size()]
+			var sc: float = _pick_scale(model_file, rng)
+			var bank_y: float = maxf(
+				float(surface_h_fn.call(bx, bz - 20.0)) if surface_h_fn.is_valid() else 0.0,
+				float(surface_h_fn.call(bx, bz + 20.0)) if surface_h_fn.is_valid() else 0.0
+			)
+			var prop := _instantiate_prop(model_file, sc, true)
+			if prop == null:
+				continue
+			prop.name = "FSRiverBridge_%02d" % (bi + 1)
+			prop.position = Vector3(bx, bank_y - 1.2, bz)
+			prop.rotation.y = yaw
+			root.add_child(prop)
+			colliders_added += _count_colliders(prop)
+			placed_xz.append(p2)
+			placed += 1
+			bridges_placed += 1
+
+	# -------------------------------------------------------------------------
+	# PASS 2: Land / offshore themed freestyle structures with real-world scale
+	# -------------------------------------------------------------------------
+	var pool: Array = THEME_POOLS.get(theme, THEME_POOLS["promzona"])
+	var min_spacing: float = 34.0 # wider spacing for larger real-world scale models
+
+	for attempt in range(count * 20):
 		if placed >= count:
 			break
 		var t_ring := float(placed) / float(count)
-		var r := lerpf(min_radius, max_radius, pow(t_ring, 0.85)) + rng.randf_range(-18.0, 18.0)
+		var r := lerpf(min_radius, max_radius, pow(t_ring, 0.85)) + rng.randf_range(-32.0, 32.0)
 		r = clampf(r, min_radius, max_radius)
-		var ang := (float(placed) * 2.399963) + rng.randf_range(-0.35, 0.35) # golden-angle spread
+		var ang := (float(attempt) * 2.399963) + rng.randf_range(-0.35, 0.35)
 		var wx := spawn_xz.x + cos(ang) * r
 		var wz := spawn_xz.y + sin(ang) * r
 		var p2 := Vector2(wx, wz)
 
-		if p2.distance_to(spawn_xz) < 36.0:
+		if p2.distance_to(spawn_xz) < 40.0:
 			continue
 		if _is_excluded(wx, wz, exclusions):
 			continue
+		if _is_in_water_channel(theme, wx, wz):
+			continue
+
 		var too_close := false
 		for prev in placed_xz:
-			if prev.distance_to(p2) < 26.0:
+			if prev.distance_to(p2) < min_spacing:
 				too_close = true
 				break
 		if too_close:
 			continue
 
 		var wy := float(surface_h_fn.call(wx, wz)) if surface_h_fn.is_valid() else 0.0
+		if theme == "forest" and FrontlineTerrainScript.forest_is_water(wx, wz, wy):
+			continue
 		if theme == "oilrig":
-			wy = maxf(wy, 2.5)
-		var yaw := rng.randf_range(0.0, TAU)
+			wy = maxf(wy, 0.0)
+		else:
+			# Seat foundations 0.45m into sloped terrain so piers never float
+			wy -= 0.45
+
 		var model_file: String = pool[placed % pool.size()]
-		var sc := rng.randf_range(0.88, 1.14)
+		var sc: float = _pick_scale(model_file, rng)
+		var yaw: float
+		if theme == "airport" or theme == "ruins":
+			# Align urban/airport structures to clean 90-degree cardinal axes
+			yaw = float(rng.randi_range(0, 3)) * (PI * 0.5)
+		else:
+			yaw = rng.randf_range(0.0, TAU)
 
 		var prop := _instantiate_prop(model_file, sc, true)
 		if prop == null:
@@ -214,17 +383,43 @@ static func populate(level: Node3D, theme: String, surface_h_fn: Callable,
 		prop.rotation.y = yaw
 		root.add_child(prop)
 
-		var col_body := prop.get_node_or_null("PropCol")
-		if col_body != null:
-			colliders_added += col_body.get_child_count()
-
+		colliders_added += _count_colliders(prop)
 		placed_xz.append(p2)
 		placed += 1
 
-	print("[FreestyleCourseProps] theme=%s placed=%d PBR models (%d unique in pool, %d trimesh colliders)" % [
-		theme, placed, pool.size(), colliders_added
+	print("[FreestyleCourseProps] theme=%s placed=%d (bridges=%d, land=%d, colliders=%d)" % [
+		theme, placed, bridges_placed, placed - bridges_placed, colliders_added
 	])
 	return root
+
+
+static func _promzona_canal_z(x: float) -> float:
+	return 10.0 + 12.0 * sin(x * 0.012)
+
+
+static func _promzona_north_river_z(x: float) -> float:
+	return -170.0 + 10.0 * sin(x * 0.015)
+
+
+static func _is_in_water_channel(theme: String, x: float, z: float) -> bool:
+	if theme == "forest":
+		return absf(x - FrontlineTerrainScript.forest_river_x(z)) < 52.0
+	if theme == "promzona":
+		if absf(z - _promzona_canal_z(x)) < 32.0:
+			return true
+		if absf(z - _promzona_north_river_z(x)) < 28.0:
+			return true
+	return false
+
+
+static func _pick_scale(model_file: String, rng: RandomNumberGenerator) -> float:
+	var sr: Vector2 = MODEL_SCALE_RANGE.get(model_file, DEFAULT_SCALE_RANGE)
+	return rng.randf_range(sr.x, sr.y)
+
+
+static func _count_colliders(prop: Node3D) -> int:
+	var col_body := prop.get_node_or_null("PropCol")
+	return col_body.get_child_count() if col_body != null else 0
 
 
 static func load_model_instance(model_file: String) -> Node3D:
@@ -259,7 +454,7 @@ static func _instantiate_prop(model_file: String, uniform_scale: float, with_col
 		var mi := MeshInstance3D.new()
 		mi.mesh = p["mesh"]
 		mi.transform = p["xform"]
-		mi.visibility_range_end = 740.0
+		mi.visibility_range_end = 820.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		visual.add_child(mi)
 
@@ -313,9 +508,16 @@ static func _extract_parts(node: Node, parent_xform: Transform3D, parts: Array) 
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null:
-			var shape := mi.mesh.create_trimesh_shape()
-			if shape is ConcavePolygonShape3D:
-				(shape as ConcavePolygonShape3D).backface_collision = true
+			# Keep hollow two-sided trimesh collisions on all structural parts,
+			# but skip tiny decorative beacons/glass so drones never snag on
+			# invisible/micro details when flying through tight gaps!
+			var nlow := mi.name.to_lower()
+			var is_decor := ("emit_" in nlow) or ("glass_" in nlow) or (mi.mesh.get_aabb().size.length() < 1.25)
+			var shape: Shape3D = null
+			if not is_decor:
+				shape = mi.mesh.create_trimesh_shape()
+				if shape is ConcavePolygonShape3D:
+					(shape as ConcavePolygonShape3D).backface_collision = true
 			parts.append({
 				"mesh": mi.mesh,
 				"xform": cur_xform,
@@ -329,13 +531,13 @@ static func _extract_parts(node: Node, parent_xform: Transform3D, parts: Array) 
 static func _is_excluded(x: float, z: float, exclusions: Array) -> bool:
 	for ex in exclusions:
 		if ex is Array and ex.size() >= 4:
-			if x >= float(ex[0]) - 10.0 and x <= float(ex[2]) + 10.0 \
-					and z >= float(ex[1]) - 10.0 and z <= float(ex[3]) + 10.0:
+			if x >= float(ex[0]) - 12.0 and x <= float(ex[2]) + 12.0 \
+					and z >= float(ex[1]) - 12.0 and z <= float(ex[3]) + 12.0:
 				return true
 		elif ex is Vector3:
-			if Vector2(x, z).distance_to(Vector2((ex as Vector3).x, (ex as Vector3).z)) < 22.0:
+			if Vector2(x, z).distance_to(Vector2((ex as Vector3).x, (ex as Vector3).z)) < 24.0:
 				return true
 		elif ex is Vector2:
-			if Vector2(x, z).distance_to(ex as Vector2) < 22.0:
+			if Vector2(x, z).distance_to(ex as Vector2) < 24.0:
 				return true
 	return false
