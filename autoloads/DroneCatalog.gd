@@ -1205,6 +1205,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	DronePropellerSystem.setup_propellers(model, index,
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 	_apply_composite_detail(model, index)
+	_enhance_drone_pbr_finish(model, index)
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
 	_mount_active_weapon(model, index)
@@ -2127,3 +2128,58 @@ func _visuals(node: Node) -> Array:
 	for child in node.get_children():
 		out += _visuals(child)
 	return out
+
+
+## Wave 3 AAA PBR finish pass for all 16 drones:
+## Preserves every authored texture and palette while elevating material response
+## under hangar HDRI and outdoor sunlight (3K clearcoat carbon, machined alloy
+## motor bells/hardware, deep anti-reflective camera optics, anisotropic filtering).
+static func _enhance_drone_pbr_finish(model: Node3D, _index: int) -> void:
+	if model == null:
+		return
+	for ch in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := ch as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var mname := String(mi.name).to_lower()
+		if mname.contains("propblurdisk"):
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var src := mi.get_surface_override_material(s)
+			if src == null:
+				src = mi.mesh.surface_get_material(s)
+			if not (src is StandardMaterial3D):
+				continue
+			var sm := src as StandardMaterial3D
+			if sm.get_meta("pbr_finish_v3", false):
+				continue
+			var dup := sm.duplicate() as StandardMaterial3D
+			if dup == null:
+				continue
+			dup.set_meta("pbr_finish_v3", true)
+			dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			var rname := String(dup.resource_name).to_lower()
+			var key := mname + " " + rname
+			if key.contains("lens") or key.contains("glass") or key.contains("optic") or key.contains("canopy") or key.contains("irst"):
+				dup.roughness = minf(dup.roughness, 0.06)
+				dup.metallic = maxf(dup.metallic, 0.14)
+				dup.metallic_specular = 0.85
+				dup.clearcoat_enabled = true
+				dup.clearcoat = 0.90
+				dup.clearcoat_roughness = 0.04
+			elif key.contains("motor") or key.contains("bell") or key.contains("alu") or key.contains("metal") or key.contains("steel") or key.contains("nozzle") or key.contains("turbine") or key.contains("brass") or key.contains("titanium") or key.contains("bolt") or key.contains("screw") or key.contains("shaft"):
+				dup.metallic = maxf(dup.metallic, 0.80)
+				dup.roughness = clampf(dup.roughness, 0.22, 0.38)
+				dup.metallic_specular = maxf(dup.metallic_specular, 0.62)
+			elif key.contains("carbon") or key.contains("frame") or key.contains("arm") or key.contains("plate"):
+				dup.roughness = clampf(dup.roughness, 0.30, 0.46)
+				dup.metallic = clampf(maxf(dup.metallic, 0.22), 0.18, 0.42)
+				dup.clearcoat_enabled = true
+				dup.clearcoat = 0.34
+				dup.clearcoat_roughness = 0.20
+			elif key.contains("prop") or key.contains("blade") or key.contains("rotor"):
+				dup.roughness = clampf(dup.roughness, 0.32, 0.48)
+				dup.metallic_specular = maxf(dup.metallic_specular, 0.45)
+			else:
+				dup.metallic_specular = maxf(dup.metallic_specular, 0.34)
+			mi.set_surface_override_material(s, dup)
