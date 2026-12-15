@@ -2,14 +2,14 @@ class_name MultiplayerLobbyModal
 extends Control
 
 ## Self-contained VoltTheme online lobby modal for MobileMenu (iOS + PC).
-## Connects to a free WebSocket relay server (wss://...) or LAN relay (ws://...).
+## Powered by GD-Sync (Global Cloud relays + Local LAN Wi-Fi mode).
 
 const VoltThemeScript := preload("res://GUI/mobile/VoltTheme.gd")
 
 var _status_lbl: Label = null
 var _err_lbl: Label = null
 var _callsign_edit: LineEdit = null
-var _server_edit: LineEdit = null
+var _net_mode_opt: OptionButton = null
 var _connect_btn: Button = null
 
 var _lobby_box: VBoxContainer = null
@@ -25,6 +25,7 @@ var _start_match_btn: Button = null
 
 const MAP_IDS: Array[String] = ["airport", "lis", "ruins", "oil_rig", "promzona"]
 const MODE_IDS: Array[String] = ["freestyle", "race", "combat"]
+const NET_MODES: Array[String] = ["online", "lan"]
 
 
 func _ready() -> void:
@@ -100,6 +101,12 @@ func _mk_lbl(txt: String, sz: int = 13, col: Color = VoltThemeScript.STONE) -> L
 	return l
 
 
+func _selected_net_mode() -> String:
+	if _net_mode_opt == null:
+		return "online"
+	return NET_MODES[clampi(_net_mode_opt.selected, 0, NET_MODES.size() - 1)]
+
+
 func _build_ui() -> void:
 	var is_en := _is_en()
 	var mp: Node = get_node_or_null("/root/MultiplayerManager")
@@ -160,18 +167,20 @@ func _build_ui() -> void:
 	_callsign_edit = LineEdit.new()
 	_callsign_edit.placeholder_text = "Callsign" if is_en else "Позивний"
 	_callsign_edit.text = str(mp.get("callsign")) if mp != null else "PILOT"
-	_callsign_edit.custom_minimum_size = Vector2(150, 36)
+	_callsign_edit.custom_minimum_size = Vector2(165, 36)
 	row1.add_child(_callsign_edit)
 
-	_server_edit = LineEdit.new()
-	_server_edit.placeholder_text = "wss://your-relay.onrender.com"
-	_server_edit.text = str(mp.get("server_url")) if mp != null else ""
-	_server_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_server_edit.custom_minimum_size = Vector2(220, 36)
-	row1.add_child(_server_edit)
+	_net_mode_opt = OptionButton.new()
+	_net_mode_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_net_mode_opt.custom_minimum_size = Vector2(200, 36)
+	_net_mode_opt.add_item("GLOBAL CLOUD (GD-Sync)" if is_en else "ОНЛАЙН-СЕРВЕР (GD-Sync)")
+	_net_mode_opt.add_item("LOCAL WI-FI (LAN)" if is_en else "ЛОКАЛЬНИЙ WI-FI (LAN)")
+	var cur_mode: String = str(mp.get("connection_mode")) if mp != null else "online"
+	_net_mode_opt.selected = 1 if cur_mode == "lan" else 0
+	row1.add_child(_net_mode_opt)
 
 	_connect_btn = _mk_btn("CONNECT" if is_en else "ПІДКЛЮЧИТИСЯ", "primary", 36)
-	_connect_btn.custom_minimum_size = Vector2(138, 36)
+	_connect_btn.custom_minimum_size = Vector2(142, 36)
 	_connect_btn.pressed.connect(_on_connect_pressed)
 	row1.add_child(_connect_btn)
 
@@ -291,8 +300,9 @@ func _on_connect_pressed() -> void:
 	if bool(mp.call("is_connected_to_server")) or bool(mp.call("is_connecting_to_server")):
 		mp.call("disconnect_from_server", true)
 		return
-	mp.call("save_prefs", _callsign_edit.text, _server_edit.text)
-	mp.call("connect_to_server", _server_edit.text)
+	var mode: String = _selected_net_mode()
+	mp.call("save_prefs", _callsign_edit.text, mode)
+	mp.call("connect_to_server", mode)
 
 
 func _on_create_pressed() -> void:
@@ -300,7 +310,7 @@ func _on_create_pressed() -> void:
 	if mp == null:
 		return
 	_err_lbl.visible = false
-	mp.call("save_prefs", _callsign_edit.text, _server_edit.text)
+	mp.call("save_prefs", _callsign_edit.text, _selected_net_mode())
 	var mid: String = MAP_IDS[clampi(_map_opt.selected, 0, MAP_IDS.size() - 1)]
 	var mode: String = MODE_IDS[clampi(_mode_opt.selected, 0, MODE_IDS.size() - 1)]
 	mp.call("create_room", mid, mode, true)
@@ -311,7 +321,7 @@ func _on_join_pressed() -> void:
 	if mp == null:
 		return
 	_err_lbl.visible = false
-	mp.call("save_prefs", _callsign_edit.text, _server_edit.text)
+	mp.call("save_prefs", _callsign_edit.text, _selected_net_mode())
 	mp.call("join_room", _code_edit.text)
 
 
@@ -347,8 +357,10 @@ func _on_rooms_listed(rooms: Array) -> void:
 		var r: Dictionary = raw as Dictionary
 		var code: String = str(r.get("code", ""))
 		var mid: String = str(r.get("map_id", "airport"))
-		var pl: Variant = r.get("players", [])
-		var cnt: int = (pl as Array).size() if pl is Array else 0
+		var cnt: int = int(r.get("player_count", 0))
+		if cnt <= 0:
+			var pl: Variant = r.get("players", [])
+			cnt = (pl as Array).size() if pl is Array else 1
 		var max_p: int = int(r.get("max_players", 8))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
@@ -382,18 +394,22 @@ func _refresh_state() -> void:
 	var is_host: bool = bool(mp.call("is_room_host"))
 
 	if conn:
-		_status_lbl.text = "● ONLINE"
+		var is_lan: bool = str(mp.get("connection_mode")) == "lan"
+		_status_lbl.text = "● LAN" if is_lan else "● ONLINE"
 		_status_lbl.add_theme_color_override("font_color", Color(0.35, 0.92, 0.55))
 		_connect_btn.text = "DISCONNECT" if is_en else "ВІДКЛЮЧИТИСЯ"
+		_net_mode_opt.disabled = true
 	elif connecting:
 		var live_st := str(mp.get("last_status"))
 		_status_lbl.text = ("◌ " + live_st.to_upper()) if not live_st.is_empty() else ("◌ CONNECTING..." if is_en else "◌ ПІДКЛЮЧЕННЯ...")
 		_status_lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 		_connect_btn.text = "CANCEL" if is_en else "СКАСУВАТИ"
+		_net_mode_opt.disabled = true
 	else:
 		_status_lbl.text = "● OFFLINE"
 		_status_lbl.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
 		_connect_btn.text = "CONNECT" if is_en else "ПІДКЛЮЧИТИСЯ"
+		_net_mode_opt.disabled = false
 
 	_lobby_box.visible = not in_room
 	_room_box.visible = in_room

@@ -40,6 +40,7 @@ DebugShot="*res://autoloads/DebugShot.gd"
 ElrsWifiInput="*res://autoloads/ElrsWifiInput.gd"
 TouchControls="*res://autoloads/TouchControls.gd"
 MobileInput="*res://autoloads/MobileInput.gd"
+GDSync="*res://addons/GD-Sync/MultiplayerClient.gd"
 MultiplayerManager="*res://autoloads/MultiplayerManager.gd"
 
 [display]
@@ -53,6 +54,10 @@ window/stretch/aspect="expand"
 window/handheld/orientation=4
 window/vsync/vsync_mode=1
 window/size/fullscreen=false
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/GD-Sync/plugin.cfg")
 
 [input_devices]
 

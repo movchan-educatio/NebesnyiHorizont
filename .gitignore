@@ -30,3 +30,6 @@ qa_*.wav
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# GD-Sync API keys. Never commit these.
+addons/GD-Sync/keys.cfg
