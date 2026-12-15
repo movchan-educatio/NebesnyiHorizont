@@ -37,6 +37,13 @@ const SFX_PATHS := {
 	"enemy_drone_destroy": "res://Assets/Audio/SFX/Combat/enemy_drone_destroy.wav",
 	"tank_cannon": "res://Assets/Audio/SFX/Vehicles/tank_cannon.wav",
 	"ambient_outdoor_loop": "res://Assets/Audio/SFX/Weather/ambient_outdoor_loop.wav",
+	"infantry_hit": "res://Assets/Audio/SFX/Combat/infantry_hit.wav",
+	"soldier_death": "res://Assets/Audio/SFX/Combat/soldier_death.wav",
+	"heli_rotor_loop": "res://Assets/Audio/SFX/Vehicles/heli_rotor_loop.wav",
+	"heli_fall": "res://Assets/Audio/SFX/Vehicles/heli_fall.wav",
+	"shahed_engine_loop": "res://Assets/Audio/SFX/Vehicles/shahed_engine_loop.wav",
+	"kamikaze_engine_loop": "res://Assets/Audio/SFX/Vehicles/kamikaze_engine_loop.wav",
+	"artillery_distant": "res://Assets/Audio/SFX/Combat/artillery_distant.wav",
 	"weapon_reload": "res://Assets/Audio/SFX/Weapons/weapon_reload.wav",
 	"ammo_refill": "res://Assets/Audio/SFX/Weapons/ammo_refill.wav",
 	"payload_drop": "res://Assets/Audio/SFX/Weapons/payload_drop.wav",
@@ -715,6 +722,9 @@ static func bullet_whiz_stream() -> AudioStreamWAV:
 static func infantry_hit_stream() -> AudioStreamWAV:
 	if _infantry_hit_stream_cached != null:
 		return _infantry_hit_stream_cached
+	_infantry_hit_stream_cached = _load_wav_asset(String(SFX_PATHS["infantry_hit"]), false)
+	if _infantry_hit_stream_cached != null:
+		return _infantry_hit_stream_cached
 	var rate := 22050
 	var count := int(rate * 0.12)
 	var data := PackedByteArray()
@@ -892,6 +902,9 @@ static func play_rocket_launch(parent: Node, world_position: Vector3,
 static func heli_fall_stream() -> AudioStreamWAV:
 	if _heli_fall_stream != null:
 		return _heli_fall_stream
+	_heli_fall_stream = _load_wav_asset(String(SFX_PATHS["heli_fall"]), false)
+	if _heli_fall_stream != null:
+		return _heli_fall_stream
 	var rate := 22050
 	var dur := 2.1
 	var count := int(float(rate) * dur)
@@ -1006,6 +1019,9 @@ static func fire_stream() -> AudioStreamWAV:
 
 ## Distant artillery rumble: a long, low boom with no muzzle crack.
 static func artillery_stream() -> AudioStreamWAV:
+	if _artillery_stream != null:
+		return _artillery_stream
+	_artillery_stream = _load_wav_asset(String(SFX_PATHS["artillery_distant"]), false)
 	if _artillery_stream != null:
 		return _artillery_stream
 	var rate := 22050
@@ -1412,6 +1428,9 @@ static func recon_uav_stream() -> AudioStreamWAV:
 static func heli_rotor_stream() -> AudioStreamWAV:
 	if _heli_stream != null:
 		return _heli_stream
+	_heli_stream = _load_wav_asset(String(SFX_PATHS["heli_rotor_loop"]), true)
+	if _heli_stream != null:
+		return _heli_stream
 	var rate := 22050
 	var fade := mini(int(rate * 0.05), rate / 6)
 	var count := rate + fade
@@ -1444,6 +1463,9 @@ static func heli_rotor_stream() -> AudioStreamWAV:
 static func shahed_engine_stream() -> AudioStreamWAV:
 	if _shahed_stream != null:
 		return _shahed_stream
+	_shahed_stream = _load_wav_asset(String(SFX_PATHS["shahed_engine_loop"]), true)
+	if _shahed_stream != null:
+		return _shahed_stream
 	var rate := 22050
 	var fade := mini(int(rate * 0.05), rate / 6)
 	var count := rate + fade
@@ -1470,6 +1492,9 @@ static func shahed_engine_stream() -> AudioStreamWAV:
 ## Large enemy FPV kamikaze drones: two distinct electric props + airframe hum.
 ## Cached per model id; identical to the other combat streams (no audio assets).
 static func kamikaze_engine_stream(variant: int = 0) -> AudioStreamWAV:
+	var wav := _load_wav_asset(String(SFX_PATHS["kamikaze_engine_loop"]), true)
+	if wav != null:
+		return wav
 	if _kamikaze_engines.has(variant):
 		return _kamikaze_engines[variant] as AudioStreamWAV
 	var base := 148.0 if variant == 0 else 116.0
@@ -1828,6 +1853,9 @@ static func combat_music_stream() -> AudioStreamWAV:
 
 ## Short shout + body-fall thud when an infantryman is killed.
 static func soldier_death_stream() -> AudioStreamWAV:
+	if _soldier_death_stream != null:
+		return _soldier_death_stream
+	_soldier_death_stream = _load_wav_asset(String(SFX_PATHS["soldier_death"]), false)
 	if _soldier_death_stream != null:
 		return _soldier_death_stream
 	var rate := 22050
