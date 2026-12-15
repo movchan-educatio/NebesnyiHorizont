@@ -311,6 +311,7 @@ func _tune_map_environment() -> void:
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "oilrig")
+		MaterialUpgrader.upgrade(self, "oilrig")
 		var pano := PanoramaSkyMaterial.new()
 		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
 		var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) \

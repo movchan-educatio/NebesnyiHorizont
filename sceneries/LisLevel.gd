@@ -478,6 +478,7 @@ func _tune_map_environment() -> void:
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "forest")
+		MaterialUpgrader.upgrade(self, "forest")
 		if _weather != 3:
 			env.fog_enabled = true
 			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL

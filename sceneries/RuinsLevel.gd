@@ -1025,6 +1025,8 @@ func _tune_map_environment() -> void:
 			env.fog_aerial_perspective = 0.44
 			env.fog_sky_affect = 0.32
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "ruins")
+		MaterialUpgrader.upgrade(self, "ruins")
+		MaterialUpgrader.apply_arch_weathering(self, "ruins", null, 300.0, 0.0, true)
 
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:

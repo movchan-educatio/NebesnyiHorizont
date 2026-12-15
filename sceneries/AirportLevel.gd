@@ -212,6 +212,8 @@ func _apply_airport_grade() -> void:
 		env.ssil_enabled = false
 		env.ssr_enabled = false
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "airport")
+		MaterialUpgrader.upgrade(self, "airport")
+		MaterialUpgrader.apply_arch_weathering(self, "airport", null, 300.0, 0.0, true)
 
 	if sun != null:
 		sun.rotation_degrees = Vector3(-28.0, -56.0, 0.0)

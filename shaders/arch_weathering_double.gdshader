@@ -1,8 +1,8 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx, cull_disabled;
 
-// Two-sided variant of arch_weathering.gdshader for cut-out city facades
-// and ruined hangars whose interiors remain visible through openings.
+// Two-sided AAA PC-grade architectural weathering shader for cut-out city
+// facades and ruined hangars whose interiors remain visible through openings.
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -20,20 +20,22 @@ uniform bool use_heightmap = false;
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform float uv_scale = 0.22;
-uniform float roughness_base : hint_range(0.0, 1.0) = 0.90;
+uniform float roughness_base : hint_range(0.0, 1.0) = 0.88;
 uniform float metallic_base : hint_range(0.0, 1.0) = 0.0;
-uniform float specular_base : hint_range(0.0, 1.0) = 0.24;
-uniform float normal_strength : hint_range(0.0, 2.0) = 1.0;
-uniform float ao_strength : hint_range(0.0, 1.0) = 0.55;
+uniform float specular_base : hint_range(0.0, 1.0) = 0.28;
+uniform float normal_strength : hint_range(0.0, 2.0) = 1.15;
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.65;
 
 uniform float flat_ground_y = 0.0;
 uniform float terrain_half_extent = 192.0;
 uniform float height_min = -16.0;
 uniform float height_span = 64.0;
-uniform float grime_height : hint_range(0.2, 4.0) = 1.55;
-uniform float grime_strength : hint_range(0.0, 1.0) = 0.42;
-uniform vec3 grime_color : source_color = vec3(0.22, 0.20, 0.16);
-uniform float micro_var_strength : hint_range(0.0, 0.4) = 0.11;
+uniform float grime_height : hint_range(0.2, 4.0) = 1.65;
+uniform float grime_strength : hint_range(0.0, 1.0) = 0.48;
+uniform vec3 grime_color : source_color = vec3(0.20, 0.18, 0.14);
+uniform float micro_var_strength : hint_range(0.0, 0.4) = 0.15;
+uniform float streak_strength : hint_range(0.0, 0.5) = 0.22;
+uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world;
 varying vec3 v_world_normal;
@@ -99,11 +101,16 @@ void fragment() {
 
 	vec2 var_p = v_world.xz + vec2(v_world.y * 0.45, -v_world.y * 0.35);
 	float n_macro = vnoise2(var_p * 0.14);
-	float n_drip = vnoise2(vec2((v_world.x + v_world.z) * 1.15, v_world.y * 0.42));
-	vec3 warm_shift = mix(vec3(0.95, 0.96, 0.99), vec3(1.05, 1.03, 0.96), n_macro);
+	float n_drip = vnoise2(vec2((v_world.x + v_world.z) * 1.35, v_world.y * 0.36));
+	float n_micro = vnoise2(var_p * 4.8 + vec2(7.3, 13.1));
+	vec3 warm_shift = mix(vec3(0.93, 0.95, 1.00), vec3(1.07, 1.03, 0.94), n_macro);
 	float lum_mod = mix(1.0 - micro_var_strength, 1.0 + micro_var_strength,
-			clamp(n_macro * 0.62 + n_drip * 0.38, 0.0, 1.0));
+			clamp(n_macro * 0.52 + n_drip * 0.30 + n_micro * 0.18, 0.0, 1.0));
 	base *= warm_shift * lum_mod;
+
+	float wall_fac = smoothstep(0.84, 0.26, an.y);
+	float streak = smoothstep(0.56, 0.86, n_drip) * wall_fac * streak_strength;
+	base = mix(base, base * vec3(0.54, 0.50, 0.44), streak);
 
 	float ground_y = flat_ground_y;
 	if (use_heightmap) {
@@ -112,35 +119,45 @@ void fragment() {
 		ground_y = flat_ground_y + height_min + texture(terrain_height_tex, huv).r * height_span;
 	}
 	float h_above = v_world.y - ground_y;
-	float h_cut = grime_height + (n_drip - 0.5) * 0.52 + (n_macro - 0.5) * 0.24;
+	float h_cut = grime_height + (n_drip - 0.5) * 0.58 + (n_macro - 0.5) * 0.28;
 	float base_band = (1.0 - smoothstep(-0.18, max(h_cut, 0.25), h_above))
 			* smoothstep(-1.2, -0.05, h_above);
-	float wall_fac = smoothstep(0.84, 0.28, an.y);
-	float grime = clamp(base_band * wall_fac * grime_strength, 0.0, 0.90);
+	float grime = clamp(base_band * wall_fac * grime_strength, 0.0, 0.92);
+	base = mix(base, base * grime_color * 1.44, grime);
 
-	base = mix(base, base * grime_color * 1.48, grime);
+	float snow_mask = 0.0;
+	if (snow_amount > 0.01) {
+		float up_s = smoothstep(0.45, 0.80, v_world_normal.y + (n_macro - 0.5) * 0.30);
+		snow_mask = clamp(up_s * snow_amount * (0.74 + 0.26 * n_micro), 0.0, 0.92);
+		vec3 snow_col = mix(vec3(0.82, 0.87, 0.94), vec3(0.95, 0.97, 1.0), n_micro);
+		base = mix(base, snow_col, snow_mask);
+	}
+
 	ALBEDO = base;
 
 	float r = roughness_base;
 	if (has_rough_tex) {
-		r = mix(roughness_base * 0.6, roughness_base, textureGrad(rough_tex, sample_uv, dux, duy).r);
+		r = mix(roughness_base * 0.55, roughness_base, textureGrad(rough_tex, sample_uv, dux, duy).r);
 	}
-	ROUGHNESS = clamp(mix(r, 0.38, grime * 0.68), 0.16, 0.98);
-	METALLIC = metallic_base;
-	SPECULAR = mix(specular_base, 0.54, grime * 0.55);
+	r = r + (n_micro - 0.5) * 0.10 - streak * 0.12;
+	r = mix(r, 0.34, grime * 0.72);
+	r = mix(r, 0.50 + n_micro * 0.14, snow_mask);
+	ROUGHNESS = clamp(r, 0.15, 0.98);
+	METALLIC = metallic_base * (1.0 - snow_mask);
+	SPECULAR = mix(mix(specular_base, 0.58, grime * 0.62), 0.48, snow_mask);
 
 	float ao_val = 1.0;
 	if (has_ao_tex) {
 		ao_val = mix(1.0, textureGrad(ao_tex, sample_uv, dux, duy).r, ao_strength);
 	}
-	AO = clamp(ao_val * (1.0 - grime * 0.38), 0.25, 1.0);
-	AO_LIGHT_AFFECT = 0.55;
+	AO = clamp(ao_val * (1.0 - grime * 0.44) * (1.0 - streak * 0.30) * (0.92 + 0.08 * n_micro), 0.24, 1.0);
+	AO_LIGHT_AFFECT = 0.68;
 
 	if (has_normal_tex) {
 		vec3 tn = textureGrad(normal_tex, sample_uv, dux, duy).rgb * 2.0 - 1.0;
-		tn.xy *= normal_strength;
+		tn.xy *= normal_strength * (1.0 - snow_mask * 0.55);
 		if (use_triplanar) {
-			vec3 wn = FRONT_FACING ? v_world_normal : -v_world_normal;
+			vec3 wn = v_world_normal;
 			if (axis == 1) {
 				wn = normalize(wn + vec3(tn.x, 0.0, tn.y));
 			} else if (axis == 0) {
@@ -151,7 +168,13 @@ void fragment() {
 			NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 		} else {
 			NORMAL_MAP = normalize(tn) * 0.5 + 0.5;
-			NORMAL_MAP_DEPTH = clamp(normal_strength, 0.2, 1.6);
+			NORMAL_MAP_DEPTH = clamp(normal_strength * (1.0 - snow_mask * 0.55), 0.2, 1.8);
 		}
+	} else {
+		float h0 = n_micro;
+		float hx = vnoise2((var_p + vec2(0.08, 0.0)) * 4.8 + vec2(7.3, 13.1));
+		float hz = vnoise2((var_p + vec2(0.0, 0.08)) * 4.8 + vec2(7.3, 13.1));
+		vec3 wn = normalize(v_world_normal + vec3((h0 - hx) * 0.22, 0.0, (h0 - hz) * 0.22));
+		NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 	}
 }
