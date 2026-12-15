@@ -760,6 +760,7 @@ func _ready() -> void:
 	if not OS.has_environment("QA_NO_AMBIENT"):
 		_living_world = LivingWorldScript.new()
 		_living_world.name = "LivingWorld"
+		MapAmbiencePlayer.attach(self, frontline_map if frontline_map != "" else "promzona", -11.0)
 		add_child(_living_world)
 		_living_world.call("setup", frontline_map, get_node_or_null("Drone") as Node3D,
 				QualityManagerScript.get_active_level(), _ground_y)
