@@ -12,6 +12,7 @@ extends RefCounted
 
 const PBR_DIR := "res://Assets/Textures/PBR/"
 const QUALITY_MANAGER := preload("res://scripts/util/quality_manager.gd")
+const PC_SKY_SHADER := preload("res://shaders/pc_sky.gdshader")
 
 static var _tex_cache: Dictionary = {}
 
@@ -103,6 +104,7 @@ static func apply_ios_pc_grade(env: Environment, sun: DirectionalLight3D = null,
 	var eco := QUALITY_MANAGER.is_eco_mode()
 	var mobile := QUALITY_MANAGER.is_mobile_renderer()
 
+	apply_pc_sky(env, biome)
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.adjustment_enabled = true
 	match biome:
@@ -183,3 +185,64 @@ static func optimize_scene_for_mobile(root: Node, small_shadow_cutoff: float = 1
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					culled += 1
 	return culled
+
+
+static func apply_pc_sky(env: Environment, biome: String = "default") -> void:
+	if env == null or PC_SKY_SHADER == null:
+		return
+	var smat := ShaderMaterial.new()
+	smat.shader = PC_SKY_SHADER
+	match biome:
+		"ruins":
+			smat.set_shader_parameter("sky_zenith_color", Color(0.20, 0.30, 0.44))
+			smat.set_shader_parameter("sky_horizon_color", Color(0.72, 0.78, 0.85))
+			smat.set_shader_parameter("cloud_lit_color", Color(0.95, 0.97, 1.00))
+			smat.set_shader_parameter("cloud_shadow_color", Color(0.46, 0.52, 0.62))
+			smat.set_shader_parameter("cloud_coverage", 0.64)
+			smat.set_shader_parameter("cloud_density", 1.25)
+			smat.set_shader_parameter("haze_strength", 0.48)
+		"airport":
+			smat.set_shader_parameter("sky_zenith_color", Color(0.16, 0.34, 0.60))
+			smat.set_shader_parameter("sky_horizon_color", Color(0.74, 0.81, 0.90))
+			smat.set_shader_parameter("cloud_lit_color", Color(0.98, 0.98, 0.99))
+			smat.set_shader_parameter("cloud_shadow_color", Color(0.48, 0.55, 0.66))
+			smat.set_shader_parameter("cloud_coverage", 0.56)
+			smat.set_shader_parameter("cloud_density", 1.15)
+			smat.set_shader_parameter("haze_strength", 0.40)
+		"oilrig":
+			smat.set_shader_parameter("sky_zenith_color", Color(0.10, 0.30, 0.62))
+			smat.set_shader_parameter("sky_horizon_color", Color(0.66, 0.78, 0.90))
+			smat.set_shader_parameter("cloud_lit_color", Color(1.00, 0.96, 0.90))
+			smat.set_shader_parameter("cloud_shadow_color", Color(0.42, 0.52, 0.64))
+			smat.set_shader_parameter("cloud_coverage", 0.50)
+			smat.set_shader_parameter("cloud_density", 1.20)
+			smat.set_shader_parameter("haze_strength", 0.36)
+		"forest":
+			smat.set_shader_parameter("sky_zenith_color", Color(0.13, 0.35, 0.68))
+			smat.set_shader_parameter("sky_horizon_color", Color(0.74, 0.82, 0.88))
+			smat.set_shader_parameter("cloud_lit_color", Color(1.00, 0.97, 0.90))
+			smat.set_shader_parameter("cloud_shadow_color", Color(0.45, 0.54, 0.65))
+			smat.set_shader_parameter("cloud_coverage", 0.44)
+			smat.set_shader_parameter("cloud_density", 1.10)
+			smat.set_shader_parameter("haze_strength", 0.34)
+		_:
+			smat.set_shader_parameter("sky_zenith_color", Color(0.15, 0.34, 0.64))
+			smat.set_shader_parameter("sky_horizon_color", Color(0.70, 0.79, 0.88))
+			smat.set_shader_parameter("cloud_coverage", 0.50)
+			smat.set_shader_parameter("haze_strength", 0.38)
+	var sky := Sky.new()
+	sky.sky_material = smat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.fog_enabled = true
+	env.fog_aerial_perspective = 0.42
+	if biome in ["ruins", "airport"]:
+		env.fog_light_color = Color(0.78, 0.83, 0.90)
+		env.fog_density = 0.0014
+	elif biome == "oilrig":
+		env.fog_light_color = Color(0.68, 0.78, 0.88)
+		env.fog_density = 0.0009
+	else:
+		env.fog_light_color = Color(0.74, 0.80, 0.86)
+		env.fog_density = 0.0010

@@ -1026,6 +1026,11 @@ func _tune_map_environment() -> void:
 			env.fog_sky_affect = 0.32
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "ruins")
 		MaterialUpgrader.upgrade(self, "ruins")
+		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.35)
+		var _lw := LivingWorld.new()
+		_lw.name = "LivingWorld"
+		add_child(_lw)
+		_lw.setup("ruins", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
 		MaterialUpgrader.apply_arch_weathering(self, "ruins", null, 300.0, 0.0, true)
 
 	var sun := get_node_or_null("Sun") as DirectionalLight3D

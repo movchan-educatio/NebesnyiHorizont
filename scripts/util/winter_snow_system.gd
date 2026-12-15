@@ -11,6 +11,7 @@ const TRACK_STEP_DIST := 1.15
 
 var _surface_h_fn: Callable = Callable()
 var _snow_particles: GPUParticles3D = null
+var _snow_far_particles: GPUParticles3D = null
 var _wind_player: AudioStreamPlayer = null
 var _crunch_player: AudioStreamPlayer = null
 var _track_mm: MultiMesh = null
@@ -42,7 +43,7 @@ static func attach(level: Node3D, surface_h_fn: Callable, intensity: float = 1.0
 
 func _setup_snow_particles(intensity: float) -> void:
 	var eco := Graphics != null and Graphics.has_method("is_eco_mode") and Graphics.is_eco_mode()
-	var count := int(roundf((220.0 if eco else 440.0) * clampf(intensity, 0.5, 1.5)))
+	var count := int(roundf((260.0 if eco else 540.0) * clampf(intensity, 0.5, 1.6)))
 	var p := GPUParticles3D.new()
 	p.name = "SnowfallParticles"
 	p.amount = maxi(count, 120)
@@ -80,6 +81,24 @@ func _setup_snow_particles(intensity: float) -> void:
 
 	add_child(p)
 	_snow_particles = p
+
+	# Second wide-volume distant snowfall layer for rich PC-grade winter depth
+	if not eco:
+		var pf := GPUParticles3D.new()
+		pf.name = "SnowfallFarParticles"
+		pf.amount = int(roundf(340.0 * clampf(intensity, 0.5, 1.6)))
+		pf.lifetime = 6.8
+		pf.preprocess = 3.0
+		pf.visibility_aabb = AABB(Vector3(-85, -36, -85), Vector3(170, 72, 170))
+		pf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pmf := pm.duplicate() as ParticleProcessMaterial
+		pmf.emission_box_extents = Vector3(72.0, 22.0, 72.0)
+		pmf.scale_min = 0.11
+		pmf.scale_max = 0.24
+		pf.process_material = pmf
+		pf.draw_pass_1 = quad
+		add_child(pf)
+		_snow_far_particles = pf
 
 
 func _make_snowflake_texture() -> ImageTexture:
@@ -128,7 +147,7 @@ func _apply_ground_and_roof_snow(level: Node3D) -> void:
 func _build_snowdrifts(level: Node3D) -> void:
 	if not _surface_h_fn.is_valid():
 		return
-	var count := 84
+	var count := 180
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.instance_count = count
@@ -139,8 +158,9 @@ func _build_snowdrifts(level: Node3D) -> void:
 	mesh.rings = 5
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.91, 0.94, 0.98)
-	mat.roughness = 0.86
+	mat.roughness = 0.62
 	mat.metallic = 0.0
+	mat.metallic_specular = 0.68
 	mesh.material = mat
 	mm.mesh = mesh
 

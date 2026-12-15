@@ -213,6 +213,11 @@ func _apply_airport_grade() -> void:
 		env.ssr_enabled = false
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "airport")
 		MaterialUpgrader.upgrade(self, "airport")
+		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.15)
+		var _lw := LivingWorld.new()
+		_lw.name = "LivingWorld"
+		add_child(_lw)
+		_lw.setup("airport", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
 		MaterialUpgrader.apply_arch_weathering(self, "airport", null, 300.0, 0.0, true)
 
 	if sun != null:

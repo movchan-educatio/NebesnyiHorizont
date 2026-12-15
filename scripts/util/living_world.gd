@@ -7,6 +7,7 @@ extends Node3D
 ##   3. Periodic distant horizon flyovers to keep the airspace active.
 
 const TerrainScript = preload("res://scripts/util/frontline_terrain.gd")
+const FLAG_WIND_SHADER := preload("res://shaders/flag_wind.gdshader")
 
 var map_name := ""
 var _drone: WeakRef = null
@@ -24,6 +25,9 @@ var _flyover_mesh: ArrayMesh = null
 var _flyover_mat: StandardMaterial3D = null
 var _flyover_timer := 18.0
 var _rng := RandomNumberGenerator.new()
+var _radars: Array[Node3D] = []
+var _beacons: Array[StandardMaterial3D] = []
+var _beacon_t := 0.0
 
 
 func _is_desktop_fx() -> bool:
@@ -42,6 +46,7 @@ func setup(p_map: String, p_drone: Node3D, p_quality: int = 0, p_ground_y: float
 	_build_bird_flock()
 	_build_downwash()
 	_build_flyover_mesh()
+	_build_ambient_props()
 	if _is_desktop_fx():
 		_build_dust_motes()
 	_flyover_timer = _rng.randf_range(28.0, 48.0)
@@ -395,3 +400,153 @@ func _process(delta: float) -> void:
 			_flyovers.remove_at(idx)
 		else:
 			nd.global_position += (f["vel"] as Vector3) * delta
+
+	# 5. Rotate radar antennas & blink aviation obstacle beacons
+	for r in _radars:
+		if r != null and is_instance_valid(r):
+			r.rotate_y(delta * 1.45)
+	if not _beacons.is_empty():
+		_beacon_t += delta
+		var pulse := 1.0 if fmod(_beacon_t, 1.4) < 0.42 else 0.12
+		for bm in _beacons:
+			if bm != null:
+				bm.albedo_color = Color(1.0, 0.14, 0.08) * pulse
+				bm.emission_energy_multiplier = 5.0 * pulse
+
+
+
+func _build_ambient_props() -> void:
+	# 1. Animated flapping flags / windsocks (GPU vertex wave, zero CPU cost)
+	var flag_pts := [
+		Vector2(28.0, -24.0),
+		Vector2(-38.0, 32.0),
+		Vector2(62.0, 48.0),
+		Vector2(-70.0, -52.0),
+	]
+	var flag_mat := ShaderMaterial.new()
+	flag_mat.shader = FLAG_WIND_SHADER
+	var pole_mat := StandardMaterial3D.new()
+	pole_mat.albedo_color = Color(0.55, 0.58, 0.62)
+	pole_mat.metallic = 0.65
+	pole_mat.roughness = 0.45
+	for fp in flag_pts:
+		var gy := _terrain_y(fp.x, fp.y)
+		var holder := Node3D.new()
+		holder.position = Vector3(fp.x, gy, fp.y)
+		var pole := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.06
+		cm.bottom_radius = 0.09
+		cm.height = 9.5
+		cm.radial_segments = 6
+		pole.mesh = cm
+		pole.material_override = pole_mat
+		pole.position = Vector3(0.0, 4.75, 0.0)
+		pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(pole)
+
+		var cloth := MeshInstance3D.new()
+		var pm := PlaneMesh.new()
+		pm.size = Vector2(2.6, 1.55)
+		pm.subdivide_width = 10
+		pm.subdivide_depth = 3
+		pm.orientation = PlaneMesh.FACE_Z
+		cloth.mesh = pm
+		cloth.material_override = flag_mat
+		cloth.position = Vector3(1.3, 8.65, 0.0)
+		cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(cloth)
+		add_child(holder)
+
+	# 2. Rotating radar antennas + blinking red aviation beacons on tall masts
+	var mast_pts := [
+		Vector2(54.0, -68.0),
+		Vector2(-86.0, 42.0),
+	]
+	var dish_mat := StandardMaterial3D.new()
+	dish_mat.albedo_color = Color(0.76, 0.78, 0.75)
+	dish_mat.metallic = 0.45
+	dish_mat.roughness = 0.48
+	for mp in mast_pts:
+		var gy := _terrain_y(mp.x, mp.y)
+		var mast := Node3D.new()
+		mast.position = Vector3(mp.x, gy, mp.y)
+		var tower := MeshInstance3D.new()
+		var tm := CylinderMesh.new()
+		tm.top_radius = 0.16
+		tm.bottom_radius = 0.42
+		tm.height = 14.0
+		tm.radial_segments = 6
+		tower.mesh = tm
+		tower.material_override = pole_mat
+		tower.position = Vector3(0.0, 7.0, 0.0)
+		tower.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mast.add_child(tower)
+
+		var spinner := Node3D.new()
+		spinner.position = Vector3(0.0, 14.2, 0.0)
+		var bar := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(3.4, 0.55, 0.28)
+		bar.mesh = bm
+		bar.material_override = dish_mat
+		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spinner.add_child(bar)
+		mast.add_child(spinner)
+		_radars.append(spinner)
+
+		var beacon := MeshInstance3D.new()
+		var bs := SphereMesh.new()
+		bs.radius = 0.22
+		bs.height = 0.44
+		bs.radial_segments = 8
+		bs.rings = 4
+		beacon.mesh = bs
+		var bmat := StandardMaterial3D.new()
+		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bmat.albedo_color = Color(1.0, 0.14, 0.08)
+		bmat.emission_enabled = true
+		bmat.emission = Color(1.0, 0.12, 0.06)
+		bmat.emission_energy_multiplier = 4.5
+		beacon.material_override = bmat
+		beacon.position = Vector3(0.0, 15.1, 0.0)
+		beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mast.add_child(beacon)
+		_beacons.append(bmat)
+		add_child(mast)
+
+	# 3. Rising distant chimney / ruin smoke plume (1 lightweight GPU particle system)
+	var smoke := GPUParticles3D.new()
+	smoke.name = "AmbientSmokePlume"
+	smoke.amount = 18
+	smoke.lifetime = 7.5
+	smoke.preprocess = 4.0
+	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	smoke.visibility_aabb = AABB(Vector3(-24, -4, -24), Vector3(48, 46, 48))
+	var spm := ParticleProcessMaterial.new()
+	spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	spm.emission_sphere_radius = 1.2
+	spm.direction = Vector3(0.35, 1.0, 0.18).normalized()
+	spm.spread = 14.0
+	spm.gravity = Vector3(0.45, 0.35, 0.20)
+	spm.initial_velocity_min = 1.8
+	spm.initial_velocity_max = 3.2
+	spm.scale_min = 2.8
+	spm.scale_max = 6.5
+	spm.color = Color(0.55, 0.56, 0.58, 0.34)
+	smoke.process_material = spm
+	var squad := QuadMesh.new()
+	squad.size = Vector2(1.0, 1.0)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.billboard_keep_scale = true
+	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	smat.vertex_color_use_as_albedo = true
+	smat.albedo_color = Color(0.65, 0.66, 0.68, 0.32)
+	squad.material = smat
+	smoke.draw_pass_1 = squad
+	var sy := _terrain_y(-48.0, -72.0)
+	smoke.position = Vector3(-48.0, sy + 6.0, -72.0)
+	add_child(smoke)
