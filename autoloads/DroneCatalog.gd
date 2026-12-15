@@ -373,8 +373,8 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_3.glb",
 		"model_size": 0.147, "model_fit": false,
 		"fpv_cam_near": 0.012,
-		"fpv_cam_pos": Vector3(0.0, 0.064, -0.044), "fpv_cam_pitch": 17.5,
-		"fpv_quad_ufds": true, "fpv_show_airframe": true, "fpv_hide_chassis": true,
+		"fpv_cam_pos": Vector3(0.0, 0.042, -0.026), "fpv_cam_pitch": 14.5,
+		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},
 	{
@@ -427,9 +427,9 @@ const PRESETS := [
 		"model": "res://Assets/UmanFPV/drones/Uman_Freestyle_7.glb",
 		"model_size": 0.31, "model_fit": false,
 		"fpv_cam_near": 0.015,
-		# Lens sits ahead of the battery block (front edge ~-0.09); the old
-		# z=-0.044 put the camera inside the battery/body volume.
-		"fpv_cam_pos": Vector3(0.0, 0.058, -0.118), "fpv_cam_pitch": 14.0,
+		# Battery/chassis are hidden in FPV by apply_ufds_fpv_visibility, so
+		# z=-0.052 frames both spinning 7" front props cleanly in the lower corners.
+		"fpv_cam_pos": Vector3(0.0, 0.048, -0.052), "fpv_cam_pitch": 14.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
 		"keep_native_props": true, "uman_only": true,
 	},
@@ -1822,9 +1822,10 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			if pid == "komar" or pid == "shmel":
 				m.visible = false
 				continue
-			# Hide oversized prop ducts in FPV so the lower frame stays clear.
+			# Keep cinewhoop prop guards visible on freestyle_3 so both the front
+			# green ducts and spinning props frame the lower corners in FPV.
 			if lname.contains("duct"):
-				m.visible = false
+				m.visible = (pid == "freestyle_3")
 				continue
 			var is_front_hw := (lname.contains("_fl") or lname.contains("_fr")) \
 					and not lname.contains("screw") and not lname.contains("slot")
