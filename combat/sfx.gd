@@ -44,6 +44,10 @@ const SFX_PATHS := {
 	"shahed_engine_loop": "res://Assets/Audio/SFX/Vehicles/shahed_engine_loop.wav",
 	"kamikaze_engine_loop": "res://Assets/Audio/SFX/Vehicles/kamikaze_engine_loop.wav",
 	"artillery_distant": "res://Assets/Audio/SFX/Combat/artillery_distant.wav",
+	"kamikaze_warning": "res://Assets/Audio/SFX/Combat/kamikaze_warning.wav",
+	"kamikaze_fall": "res://Assets/Audio/SFX/Combat/kamikaze_fall.wav",
+	"prop_snap": "res://Assets/Audio/SFX/Drone/prop_snap.wav",
+	"air_brake": "res://Assets/Audio/SFX/Vehicles/air_brake.wav",
 	"weapon_reload": "res://Assets/Audio/SFX/Weapons/weapon_reload.wav",
 	"ammo_refill": "res://Assets/Audio/SFX/Weapons/ammo_refill.wav",
 	"payload_drop": "res://Assets/Audio/SFX/Weapons/payload_drop.wav",
@@ -1152,6 +1156,10 @@ static func wheel_roll_stream() -> AudioStreamWAV:
 static func air_brake_stream() -> AudioStreamWAV:
 	if _air_brake_cached != null:
 		return _air_brake_cached
+	var real_wav := _cached_asset("air_brake", _combat_sfx_streams, "air_brake")
+	if real_wav != null:
+		_air_brake_cached = real_wav
+		return _air_brake_cached
 	var rate := 22050
 	var count := int(rate * 0.34)
 	var data := PackedByteArray()
@@ -1508,6 +1516,10 @@ static func kamikaze_engine_stream(variant: int = 0) -> AudioStreamWAV:
 static func kamikaze_warning_stream() -> AudioStreamWAV:
 	if _kamikaze_warning_stream != null:
 		return _kamikaze_warning_stream
+	var real_wav := _cached_asset("kamikaze_warning", _combat_sfx_streams, "kamikaze_warning")
+	if real_wav != null:
+		_kamikaze_warning_stream = real_wav
+		return _kamikaze_warning_stream
 	var rate := 22050
 	var count := int(rate * 0.55)
 	var data := PackedByteArray()
@@ -1524,6 +1536,10 @@ static func kamikaze_warning_stream() -> AudioStreamWAV:
 ## Falling/whistling airframe after a kill — descending pitch, no loop.
 static func kamikaze_fall_stream() -> AudioStreamWAV:
 	if _kamikaze_fall_stream != null:
+		return _kamikaze_fall_stream
+	var real_wav := _cached_asset("kamikaze_fall", _combat_sfx_streams, "kamikaze_fall")
+	if real_wav != null:
+		_kamikaze_fall_stream = real_wav
 		return _kamikaze_fall_stream
 	var rate := 22050
 	var count := int(rate * 1.2)
@@ -2505,6 +2521,11 @@ static func prop_snap_stream(broken: bool = true) -> AudioStreamWAV:
 		return _prop_snap_stream
 	if (not broken) and _prop_chip_stream != null:
 		return _prop_chip_stream
+	var real_wav := _cached_asset("prop_snap", _drone_sfx_streams, "prop_snap")
+	if real_wav != null:
+		_prop_snap_stream = real_wav
+		_prop_chip_stream = real_wav
+		return real_wav
 	var rate := 22050
 	var dur := 0.22 if broken else 0.14
 	var count := int(float(rate) * dur)
