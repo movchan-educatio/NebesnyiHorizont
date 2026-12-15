@@ -1,30 +1,78 @@
 class_name FreestyleCourseProps
 extends RefCounted
 ## Populates every playable map with 56-64 large, themed, fly-through freestyle
-## obstacles built from 15 custom Blender PBR architectural .glb models
-## (arches, gantries, radar & watchtowers, jetways, container tunnels, flanged
-## pipe bridges, tower cranes, cooling portals, overpasses, skybridges,
-## scaffold towers, offshore helipad rings, flare booms, timber truss bridges)
-## with cached hollow two-sided trimesh collisions and smart spawn exclusions.
+## obstacles built from 60 custom Blender PBR architectural .glb models
+## (11-13 unique map-styled models per biome: Airport, Promzona, Ruins, Oil Rig,
+## Forest) with cached hollow two-sided trimesh collisions and smart exclusions.
 
 const PROP_BASE := "res://Assets/Props/Freestyle/"
 
 const ALL_MODELS: Array[String] = [
+	# Airport (13)
 	"fs_01_airport_gantry.glb",
 	"fs_02_airport_jetway.glb",
 	"fs_03_airport_hangar_arch.glb",
 	"fs_04_airport_radar_tower.glb",
+	"fs_16_ap_blast_deflector.glb",
+	"fs_17_ap_approach_lights.glb",
+	"fs_18_ap_fuel_farm.glb",
+	"fs_19_ap_atc_cab_frame.glb",
+	"fs_20_ap_baggage_overpass.glb",
+	"fs_21_ap_hangar_door_frame.glb",
+	"fs_22_ap_windsock_mast_arch.glb",
+	"fs_23_ap_deicing_boom.glb",
+	"fs_24_ap_cargo_loader_frame.glb",
+	# Promzona / Industrial (13)
 	"fs_05_ind_container_tunnel.glb",
 	"fs_06_ind_pipe_bridge.glb",
 	"fs_07_ind_tower_crane.glb",
 	"fs_08_ind_cooling_portal.glb",
+	"fs_25_ind_silo_bridge.glb",
+	"fs_26_ind_gantry_crane.glb",
+	"fs_27_ind_smokestack_pair.glb",
+	"fs_28_ind_conveyor_inclined.glb",
+	"fs_29_ind_transformer_portal.glb",
+	"fs_30_ind_boiler_frame.glb",
+	"fs_31_ind_hopper_bay.glb",
+	"fs_32_ind_pipe_manifold_arch.glb",
+	"fs_33_ind_water_tower.glb",
+	# Ruins / City (12)
 	"fs_09_ruins_overpass.glb",
 	"fs_10_ruins_skybridge.glb",
 	"fs_11_ruins_scaffold_tower.glb",
+	"fs_34_ruins_panel_arch.glb",
+	"fs_35_ruins_collapsed_stair.glb",
+	"fs_36_ruins_metro_portal.glb",
+	"fs_37_ruins_billboard_frame.glb",
+	"fs_38_ruins_brick_archway.glb",
+	"fs_39_ruins_elevator_shaft.glb",
+	"fs_40_ruins_pedestrian_truss.glb",
+	"fs_41_ruins_factory_sawtooth.glb",
+	"fs_42_ruins_tram_gantry.glb",
+	# Oil Rig / Offshore (11)
 	"fs_12_oilrig_helipad_ring.glb",
 	"fs_13_oilrig_flare_boom.glb",
+	"fs_43_oil_derrick_crown.glb",
+	"fs_44_oil_pedestal_crane.glb",
+	"fs_45_oil_jacket_truss.glb",
+	"fs_46_oil_separator_skid.glb",
+	"fs_47_oil_lifeboat_davit.glb",
+	"fs_48_oil_comms_mast.glb",
+	"fs_49_oil_catwalk_bridge.glb",
+	"fs_50_oil_riser_manifold.glb",
+	"fs_51_oil_vent_stack.glb",
+	# Forest / Woodland (11)
 	"fs_14_forest_timber_bridge.glb",
 	"fs_15_forest_watchtower.glb",
+	"fs_52_for_log_cabin_frame.glb",
+	"fs_53_for_stone_aqueduct.glb",
+	"fs_54_for_hunting_blind.glb",
+	"fs_55_for_logging_gantry.glb",
+	"fs_56_for_suspension_bridge.glb",
+	"fs_57_for_radio_relay.glb",
+	"fs_58_for_stone_gatehouse.glb",
+	"fs_59_for_zip_tower.glb",
+	"fs_60_for_dam_sluice_frame.glb",
 ]
 
 const THEME_POOLS: Dictionary = {
@@ -33,44 +81,70 @@ const THEME_POOLS: Dictionary = {
 		"fs_02_airport_jetway.glb",
 		"fs_03_airport_hangar_arch.glb",
 		"fs_04_airport_radar_tower.glb",
-		"fs_05_ind_container_tunnel.glb",
-		"fs_06_ind_pipe_bridge.glb",
-		"fs_08_ind_cooling_portal.glb",
+		"fs_16_ap_blast_deflector.glb",
+		"fs_17_ap_approach_lights.glb",
+		"fs_18_ap_fuel_farm.glb",
+		"fs_19_ap_atc_cab_frame.glb",
+		"fs_20_ap_baggage_overpass.glb",
+		"fs_21_ap_hangar_door_frame.glb",
+		"fs_22_ap_windsock_mast_arch.glb",
+		"fs_23_ap_deicing_boom.glb",
+		"fs_24_ap_cargo_loader_frame.glb",
 	],
 	"promzona": [
 		"fs_05_ind_container_tunnel.glb",
 		"fs_06_ind_pipe_bridge.glb",
 		"fs_07_ind_tower_crane.glb",
 		"fs_08_ind_cooling_portal.glb",
-		"fs_01_airport_gantry.glb",
-		"fs_09_ruins_overpass.glb",
-		"fs_11_ruins_scaffold_tower.glb",
+		"fs_25_ind_silo_bridge.glb",
+		"fs_26_ind_gantry_crane.glb",
+		"fs_27_ind_smokestack_pair.glb",
+		"fs_28_ind_conveyor_inclined.glb",
+		"fs_29_ind_transformer_portal.glb",
+		"fs_30_ind_boiler_frame.glb",
+		"fs_31_ind_hopper_bay.glb",
+		"fs_32_ind_pipe_manifold_arch.glb",
+		"fs_33_ind_water_tower.glb",
 	],
 	"ruins": [
 		"fs_09_ruins_overpass.glb",
 		"fs_10_ruins_skybridge.glb",
 		"fs_11_ruins_scaffold_tower.glb",
-		"fs_05_ind_container_tunnel.glb",
-		"fs_06_ind_pipe_bridge.glb",
-		"fs_07_ind_tower_crane.glb",
-		"fs_08_ind_cooling_portal.glb",
+		"fs_34_ruins_panel_arch.glb",
+		"fs_35_ruins_collapsed_stair.glb",
+		"fs_36_ruins_metro_portal.glb",
+		"fs_37_ruins_billboard_frame.glb",
+		"fs_38_ruins_brick_archway.glb",
+		"fs_39_ruins_elevator_shaft.glb",
+		"fs_40_ruins_pedestrian_truss.glb",
+		"fs_41_ruins_factory_sawtooth.glb",
+		"fs_42_ruins_tram_gantry.glb",
 	],
 	"oilrig": [
 		"fs_12_oilrig_helipad_ring.glb",
 		"fs_13_oilrig_flare_boom.glb",
-		"fs_01_airport_gantry.glb",
-		"fs_04_airport_radar_tower.glb",
-		"fs_05_ind_container_tunnel.glb",
-		"fs_06_ind_pipe_bridge.glb",
-		"fs_08_ind_cooling_portal.glb",
+		"fs_43_oil_derrick_crown.glb",
+		"fs_44_oil_pedestal_crane.glb",
+		"fs_45_oil_jacket_truss.glb",
+		"fs_46_oil_separator_skid.glb",
+		"fs_47_oil_lifeboat_davit.glb",
+		"fs_48_oil_comms_mast.glb",
+		"fs_49_oil_catwalk_bridge.glb",
+		"fs_50_oil_riser_manifold.glb",
+		"fs_51_oil_vent_stack.glb",
 	],
 	"forest": [
 		"fs_14_forest_timber_bridge.glb",
 		"fs_15_forest_watchtower.glb",
-		"fs_05_ind_container_tunnel.glb",
-		"fs_06_ind_pipe_bridge.glb",
-		"fs_09_ruins_overpass.glb",
-		"fs_11_ruins_scaffold_tower.glb",
+		"fs_52_for_log_cabin_frame.glb",
+		"fs_53_for_stone_aqueduct.glb",
+		"fs_54_for_hunting_blind.glb",
+		"fs_55_for_logging_gantry.glb",
+		"fs_56_for_suspension_bridge.glb",
+		"fs_57_for_radio_relay.glb",
+		"fs_58_for_stone_gatehouse.glb",
+		"fs_59_for_zip_tower.glb",
+		"fs_60_for_dam_sluice_frame.glb",
 	],
 }
 
@@ -94,7 +168,7 @@ static func populate(level: Node3D, theme: String, surface_h_fn: Callable,
 
 	var pool: Array = THEME_POOLS.get(theme, THEME_POOLS["promzona"])
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("freestyle_props_pbr_%s" % theme)
+	rng.seed = hash("freestyle_props_pbr60_%s" % theme)
 
 	var placed_xz: Array[Vector2] = []
 	var spawn_xz := Vector2(spawn_pos.x, spawn_pos.z)
@@ -147,8 +221,8 @@ static func populate(level: Node3D, theme: String, surface_h_fn: Callable,
 		placed_xz.append(p2)
 		placed += 1
 
-	print("[FreestyleCourseProps] theme=%s placed=%d PBR models (%d trimesh colliders)" % [
-		theme, placed, colliders_added
+	print("[FreestyleCourseProps] theme=%s placed=%d PBR models (%d unique in pool, %d trimesh colliders)" % [
+		theme, placed, pool.size(), colliders_added
 	])
 	return root
 
