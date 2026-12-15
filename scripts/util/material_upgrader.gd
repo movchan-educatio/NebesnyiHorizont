@@ -29,6 +29,7 @@ static var _detail_normal_tex: Texture2D = null
 static var _height_tex: Texture2D = null
 
 ## Cached seamless PBR texture families (Albedo + Normal + ORM).
+const SETS := PBR_SETS
 const PBR_SETS := {
 	"concrete": {
 		"pbr": "industrial_concrete",

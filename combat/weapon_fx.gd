@@ -35,6 +35,9 @@ static var _heat_smoke_pool: Array[GPUParticles3D] = []
 static var _blast_proc_mat: ParticleProcessMaterial = null
 static var _heat_proc_mat: ParticleProcessMaterial = null
 static var _last_blast_ms: int = -1000
+static var _world_flash_pool: Array[Node3D] = []
+static var _active_world_flashes: Array[Dictionary] = []
+const WORLD_FLASH_POOL_CAP := 24
 
 
 class _BallisticCasingRunner:
@@ -88,7 +91,31 @@ class _BallisticCasingRunner:
 			imp["vel"] = vel
 			imp["life"] = life
 
-		if WeaponFx._active_casing_states.is_empty() and WeaponFx._active_impacts.is_empty():
+		for i in range(WeaponFx._active_world_flashes.size() - 1, -1, -1):
+			var wf: Dictionary = WeaponFx._active_world_flashes[i]
+			var root_f := wf.get("node", null) as Node3D
+			var life := float(wf.get("life", 0.0)) - delta
+			if root_f == null or not is_instance_valid(root_f) or root_f.is_queued_for_deletion() or not root_f.is_inside_tree():
+				WeaponFx._active_world_flashes.remove_at(i)
+				continue
+			if life <= 0.0:
+				WeaponFx._active_world_flashes.remove_at(i)
+				WeaponFx._release_world_flash(root_f)
+				continue
+			var max_l := maxf(float(wf.get("max_life", 0.09)), 0.015)
+			var t := 1.0 - clampf(life / max_l, 0.0, 1.0)
+			var s0 := float(wf.get("s0", 1.0))
+			var s1 := float(wf.get("s1", 1.8))
+			root_f.scale = Vector3.ONE * lerpf(s0, s1, sqrt(t))
+			var omat := wf.get("outer_mat", null) as StandardMaterial3D
+			if omat != null:
+				omat.albedo_color.a = clampf((1.0 - t) * (1.0 - t * 0.4), 0.0, 1.0)
+			var cmat := wf.get("core_mat", null) as StandardMaterial3D
+			if cmat != null:
+				cmat.albedo_color.a = clampf(1.0 - t * 1.45, 0.0, 1.0)
+			wf["life"] = life
+
+		if WeaponFx._active_casing_states.is_empty() and WeaponFx._active_impacts.is_empty() and WeaponFx._active_world_flashes.is_empty():
 			set_physics_process(false)
 
 
@@ -917,6 +944,148 @@ static func spawn_impact_fx(parent: Node, world_pos: Vector3, normal: Vector3, i
 	_ensure_casing_runner(parent)
 
 
+
+
+static func _release_world_flash(node: Node3D) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	node.visible = false
+	if _world_flash_pool.size() < WORLD_FLASH_POOL_CAP:
+		_world_flash_pool.append(node)
+	else:
+		node.queue_free()
+
+
+## Pooled volumetric crossed-star muzzle flash + optional muzzle smoke puff for
+## enemy infantry, vehicles, tanks, and AA guns (replaces legacy SphereMesh balls).
+static func spawn_world_muzzle_flash(parent: Node, world_pos: Vector3, direction: Vector3,
+		scale_mult: float = 1.0, tint: Color = Color(1.0, 0.76, 0.28),
+		with_smoke: bool = true, duration: float = 0.095) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var pool_root: Node = parent
+	var node: Node3D = null
+	while not _world_flash_pool.is_empty() and node == null:
+		var cand: Node3D = _world_flash_pool.pop_back() as Node3D
+		if is_instance_valid(cand) and not cand.is_queued_for_deletion() and cand.is_inside_tree():
+			node = cand
+	var outer_mat: StandardMaterial3D = null
+	var core_mat: StandardMaterial3D = null
+	if node == null:
+		node = Node3D.new()
+		node.name = "VolMuzzleFlash"
+		var outer := MeshInstance3D.new()
+		outer.name = "Outer"
+		outer.mesh = _get_flash_mesh()
+		outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		outer_mat = StandardMaterial3D.new()
+		outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		outer_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		outer_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		outer_mat.albedo_texture = _get_flash_texture()
+		outer_mat.emission_enabled = true
+		outer.material_override = outer_mat
+		node.add_child(outer)
+
+		var core := MeshInstance3D.new()
+		core.name = "Core"
+		core.mesh = _get_flash_core_mesh()
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		core_mat = StandardMaterial3D.new()
+		core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		core_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		core_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		core_mat.albedo_texture = _get_flash_texture()
+		core_mat.emission_enabled = true
+		core_mat.emission = Color(1.0, 0.98, 0.88)
+		core_mat.emission_energy_multiplier = 9.5
+		core.material_override = core_mat
+		node.add_child(core)
+		pool_root.add_child(node)
+	else:
+		if node.get_parent() != parent:
+			node.reparent(parent, false)
+		var o_mi := node.get_node_or_null("Outer") as MeshInstance3D
+		var c_mi := node.get_node_or_null("Core") as MeshInstance3D
+		if o_mi != null:
+			outer_mat = o_mi.material_override as StandardMaterial3D
+		if c_mi != null:
+			core_mat = c_mi.material_override as StandardMaterial3D
+	if outer_mat != null:
+		outer_mat.albedo_color = Color(tint.r * 2.8, tint.g * 2.4, tint.b * 1.6, 1.0)
+		outer_mat.emission_enabled = false
+	if core_mat != null:
+		core_mat.albedo_color = Color(3.6, 3.4, 2.8, 1.0)
+		core_mat.emission_enabled = false
+	var fwd := direction.normalized() if direction.length_squared() > 0.0001 else Vector3.FORWARD
+	var up := Vector3.UP if absf(fwd.dot(Vector3.UP)) < 0.97 else Vector3.RIGHT
+	var b := Basis.looking_at(fwd, up) * Basis(Vector3.FORWARD, randf_range(0.0, TAU))
+	node.global_transform = Transform3D(b, world_pos)
+	var s0 := maxf(scale_mult, 0.35) * randf_range(0.88, 1.16)
+	node.scale = Vector3.ONE * s0
+	node.visible = true
+	_active_world_flashes.append({
+		"node": node,
+		"outer_mat": outer_mat,
+		"core_mat": core_mat,
+		"life": duration,
+		"max_life": duration,
+		"s0": s0,
+		"s1": s0 * 1.65,
+	})
+	if with_smoke:
+		if _impact_quad_mesh == null:
+			_impact_quad_mesh = QuadMesh.new()
+			_impact_quad_mesh.size = Vector2.ONE
+		var smoke_mi: MeshInstance3D = null
+		while not _impact_pool.is_empty() and smoke_mi == null:
+			var sc: MeshInstance3D = _impact_pool.pop_back() as MeshInstance3D
+			if sc != null and is_instance_valid(sc) and not sc.is_queued_for_deletion():
+				smoke_mi = sc
+		if smoke_mi == null and _active_impacts.size() < IMPACT_POOL_CAP:
+			smoke_mi = MeshInstance3D.new()
+			smoke_mi.name = "MuzzleSmokeFx"
+			smoke_mi.mesh = _impact_quad_mesh
+			smoke_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var sm := StandardMaterial3D.new()
+			sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			sm.billboard_keep_scale = true
+			sm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			smoke_mi.material_override = sm
+			pool_root.add_child(smoke_mi)
+		if smoke_mi != null:
+			if smoke_mi.get_parent() != parent:
+				smoke_mi.reparent(parent, false)
+			var smat := smoke_mi.material_override as StandardMaterial3D
+			if smat != null:
+				smat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+				smat.albedo_texture = _get_smoke_texture()
+				smat.albedo_color = Color(0.76, 0.74, 0.70, 0.44)
+				smat.emission_enabled = false
+			smoke_mi.global_position = world_pos + fwd * (0.18 * s0)
+			smoke_mi.scale = Vector3.ONE * (0.28 * s0)
+			smoke_mi.visible = true
+			var sdur := randf_range(0.28, 0.46)
+			_active_impacts.append({
+				"node": smoke_mi,
+				"vel": fwd * randf_range(2.2, 4.4) + Vector3.UP * randf_range(0.7, 1.6),
+				"life": sdur,
+				"max_life": sdur,
+				"scale_start": 0.28 * s0,
+				"scale_end": 1.25 * s0,
+				"alpha_start": 0.44,
+			})
+	_ensure_casing_runner(pool_root)
+
+
 static func clear_level_pools() -> void:
 	for c in _casing_pool:
 		if c != null and is_instance_valid(c):
@@ -929,6 +1098,11 @@ static func clear_level_pools() -> void:
 			imp.queue_free()
 	_impact_pool.clear()
 	_active_impacts.clear()
+	for wf in _world_flash_pool:
+		if wf != null and is_instance_valid(wf):
+			wf.queue_free()
+	_world_flash_pool.clear()
+	_active_world_flashes.clear()
 	if _casing_runner != null and is_instance_valid(_casing_runner):
 		_casing_runner.queue_free()
 	_casing_runner = null
@@ -944,6 +1118,7 @@ static func reset_level_counters() -> void:
 	_active_casings = 0
 	_active_casing_states.clear()
 	_active_impacts.clear()
+	_active_world_flashes.clear()
 	if _casing_runner != null and is_instance_valid(_casing_runner):
 		_casing_runner.set_physics_process(false)
 	_last_blast_ms = -1000

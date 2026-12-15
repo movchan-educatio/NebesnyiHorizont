@@ -644,13 +644,13 @@ func fire_once() -> bool:
 	WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
 	var heat_smoke := _muzzle_rig.get("heat_smoke", null) as GPUParticles3D
 	WeaponFxScript.update_heat_smoke(heat_smoke, _barrel_heat)
-	_flash_timer = _rng.randf_range(0.046, 0.055) if weapon_id != "mg" else _rng.randf_range(0.035, 0.044)
+	_flash_timer = _rng.randf_range(0.055, 0.068) if weapon_id != "mg" else _rng.randf_range(0.042, 0.052)
 	var fscale := float(spec.get("flash_scale", 1.35 if (weapon_id == "launcher" or weapon_id == "rocket") else (1.25 if weapon_id == "shotgun" else 0.85)))
 	var fwide := spec.get("flash_wide", Vector3.ONE) as Vector3
-	WeaponFxScript.trigger_muzzle_fx(_muzzle_rig, fscale, weapon_id != "mg", fwide)
+	WeaponFxScript.trigger_muzzle_fx(_muzzle_rig, fscale * 1.22, weapon_id != "mg", fwide)
 
 	var kick := 0.095 if (weapon_id == "launcher" or weapon_id == "rocket") else (0.074 if weapon_id == "shotgun" else 0.036)
-	_recoil_z_vel += kick * 24.0
+	_recoil_z_vel += kick * 28.5
 	_recoil_pitch_vel += kick * 5.2
 	var roll_dir := (1.0 if (_burst_count % 2 == 0) else -1.0) if weapon_id == "mg" else _rng.randf_range(-1.0, 1.0)
 	_recoil_roll_vel += roll_dir * kick * (4.8 if weapon_id == "mg" else 3.8)

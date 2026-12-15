@@ -104,6 +104,7 @@ const MLRS_ROCKETS := 6
 const RECON_ORBIT_RADIUS := 140.0
 const RECON_ORBIT_SPEED := 26.0
 const TracerScript = preload("res://combat/tracer.gd")
+const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
 const EnemyMarkingsScript = preload("res://combat/enemy_markings.gd")
@@ -2987,34 +2988,14 @@ func _spawn_muzzle_flash(pos: Vector3) -> void:
 	var parent := get_parent()
 	if parent == null:
 		return
+	var fwd := (-_barrel.global_transform.basis.z) if (_barrel != null and is_instance_valid(_barrel)) else (-global_transform.basis.z)
 	if kind == Kind.TANK:
 		ExplosionScript.spark_burst(parent, pos)
-	var radius := 0.34 if kind == Kind.TANK else 0.18
-	var sphere := SphereMesh.new()
-	sphere.radius = radius
-	sphere.height = radius * 2.0
-	sphere.radial_segments = 8
-	sphere.rings = 4
-	var flash := MeshInstance3D.new()
-	flash.mesh = sphere
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	material.albedo_color = Color(1.0, 0.78, 0.25, 0.95)
-	material.emission_enabled = true
-	material.emission = Color(1.0, 0.52, 0.10)
-	material.emission_energy_multiplier = 7.0
-	flash.material_override = material
-	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(flash)
-	flash.global_position = pos
-	var life := 0.12 if kind == Kind.TANK else 0.09
-	var tween := flash.create_tween()
-	tween.set_parallel(true)
-	tween.tween_property(flash, "scale", Vector3.ONE * 2.6, life)
-	tween.tween_property(material, "albedo_color", Color(1.0, 0.42, 0.05, 0.0), life)
-	tween.chain().tween_callback(flash.queue_free)
+		WeaponFxScript.spawn_world_muzzle_flash(parent, pos, fwd, 3.6, Color(1.0, 0.68, 0.18), true, 0.14)
+	elif kind in [Kind.BMP, Kind.APC, Kind.SAM]:
+		WeaponFxScript.spawn_world_muzzle_flash(parent, pos, fwd, 2.05, Color(1.0, 0.76, 0.26), true, 0.10)
+	else:
+		WeaponFxScript.spawn_world_muzzle_flash(parent, pos, fwd, 1.45, Color(1.0, 0.80, 0.30), true, 0.09)
 
 
 func _fire_at(target: Vector3) -> void:

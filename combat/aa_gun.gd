@@ -7,6 +7,7 @@ extends StaticBody3D
 signal destroyed(points: int)
 
 const TracerScript = preload("res://combat/tracer.gd")
+const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
 
@@ -223,7 +224,7 @@ func _fire() -> void:
 		TracerScript.acquire(tracer_parent, muzzle_pos, dir, tracer_speed, tracer_damage, self,
 				Color(1.0, 0.58, 0.16), 1.85, false, ["aa_tracer"])
 	CombatSfxScript.play_autocannon(get_parent(), muzzle_pos, -4.0)
-	_muzzle_flash(muzzle_pos)
+	WeaponFxScript.spawn_world_muzzle_flash(get_parent(), muzzle_pos, dir, 2.35, Color(1.0, 0.68, 0.18), true, 0.11)
 
 
 func _muzzle_flash(position: Vector3) -> void:

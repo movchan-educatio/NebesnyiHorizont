@@ -16,6 +16,7 @@ const SOLDIER_MODEL := "res://Assets/combat/rifleman.glb"
 const MOBILE_TARGET_SCALE := 1.20
 const GLOBAL_INFANTRY_SCALE := 1.80
 const TracerScript = preload("res://combat/tracer.gd")
+const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
 const HitFxScript = preload("res://combat/hit_fx.gd")
@@ -1560,8 +1561,8 @@ func _fire() -> void:
 						and _convoy_target.has_method("take_damage"):
 					_convoy_target.call("take_damage", tracer_damage * 0.40, hit.get("position"))
 	CombatSfxScript.play_rifle(get_parent(), muzzle_pos, -6.5)
-	_muzzle_flash(muzzle_pos)
-	_recoil = 0.065
+	_muzzle_flash_dir(muzzle_pos, dir)
+	_recoil = 0.115
 
 
 func _apply_recoil(delta: float) -> void:
@@ -1570,6 +1571,14 @@ func _apply_recoil(delta: float) -> void:
 	var target_z := _recoil
 	_model.position.z = lerpf(_model.position.z, target_z, clampf(delta * 20.0, 0.0, 1.0))
 	_recoil = move_toward(_recoil, 0.0, delta * 1.4)
+
+
+func _muzzle_flash_dir(pos: Vector3, dir: Vector3) -> void:
+	var scale_m := 1.45 if variant == "heavy" else (1.30 if variant == "sniper" else 1.10)
+	if _demo_visual:
+		scale_m *= 1.35
+	var col := Color(1.0, 0.56, 0.18) if variant == "heavy" else Color(1.0, 0.82, 0.34)
+	WeaponFxScript.spawn_world_muzzle_flash(get_parent(), pos, dir, scale_m, col, true, 0.16 if _demo_visual else 0.09)
 
 
 func _muzzle_flash(position: Vector3) -> void:

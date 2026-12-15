@@ -170,36 +170,60 @@ static func _get_shared_visuals(color: Color, width: float, friendly: bool = fal
 			int(round(color.b * 255.0)), width, 1 if friendly else 0, 1 if pellet else 0]
 	if _shared_visuals.has(key):
 		return _shared_visuals[key]
-	var core_mesh := BoxMesh.new()
-	var w_scale := clampf(width, 0.75, 1.25)
+	var w_scale := clampf(width, 0.75, 1.85)
+	# Tapered ballistic spearhead core (CylinderMesh rotated along Z via SurfaceTool)
+	var core_cyl := CylinderMesh.new()
+	core_cyl.radial_segments = 6
+	core_cyl.rings = 1
 	if friendly:
-		var core_d := (0.013 if pellet else 0.015) * w_scale
-		core_mesh.size = Vector3(core_d, core_d, 1.0)
+		var r_f := (0.011 if pellet else 0.015) * w_scale
+		core_cyl.top_radius = r_f * 1.15
+		core_cyl.bottom_radius = r_f * 0.18
+		core_cyl.height = 1.45 if not pellet else 1.05
 	else:
-		# Enemy tracers used to be ~4 m orange bars; keep them in the same
-		# ~0.7-1.1 m / ~0.025-0.04 m envelope as friendly rounds.
-		core_mesh.size = Vector3(0.032, 0.032, 0.85) * w_scale
+		var r_e := 0.024 * w_scale
+		core_cyl.top_radius = r_e * 1.25
+		core_cyl.bottom_radius = r_e * 0.15
+		core_cyl.height = 1.55 * clampf(w_scale, 0.85, 1.45)
+	var st_c := SurfaceTool.new()
+	st_c.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_c.append_from(core_cyl, 0, Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3.ZERO))
+	var core_mesh: Mesh = st_c.commit()
+
 	var core_mat := StandardMaterial3D.new()
 	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	core_mat.albedo_color = color.lerp(Color(1.0, 0.99, 0.92), 0.55) if friendly else color
+	core_mat.albedo_color = color.lerp(Color(1.0, 0.99, 0.94), 0.72 if friendly else 0.52)
 	core_mat.emission_enabled = true
-	core_mat.emission = color.lerp(Color(1.0, 0.97, 0.85), 0.45) if friendly else color
-	core_mat.emission_energy_multiplier = (6.0 if pellet else 7.2) if friendly else 3.6
+	core_mat.emission = color.lerp(Color(1.0, 0.98, 0.88), 0.62 if friendly else 0.42)
+	core_mat.emission_energy_multiplier = (8.5 if pellet else 10.8) if friendly else 8.6
 
-	var glow_mesh := BoxMesh.new()
+	var glow_cyl := CylinderMesh.new()
+	glow_cyl.radial_segments = 6
+	glow_cyl.rings = 1
 	if friendly:
-		var glow_d := (0.025 if pellet else 0.030) * w_scale
-		glow_mesh.size = Vector3(glow_d, glow_d, 1.18)
+		var rg_f := (0.032 if pellet else 0.044) * w_scale
+		glow_cyl.top_radius = rg_f * 1.1
+		glow_cyl.bottom_radius = rg_f * 0.12
+		glow_cyl.height = 1.85 if not pellet else 1.30
 	else:
-		glow_mesh.size = Vector3(0.055, 0.055, 0.95) * w_scale
+		var rg_e := 0.062 * w_scale
+		glow_cyl.top_radius = rg_e * 1.15
+		glow_cyl.bottom_radius = rg_e * 0.12
+		glow_cyl.height = 2.05 * clampf(w_scale, 0.85, 1.45)
+	var st_g := SurfaceTool.new()
+	st_g.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_g.append_from(glow_cyl, 0, Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3.ZERO))
+	var glow_mesh: Mesh = st_g.commit()
+
 	var glow_mat := StandardMaterial3D.new()
 	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	glow_mat.albedo_color = Color(color.r, color.g * 0.78, color.b * 0.35, 0.18 if friendly else 0.14)
+	glow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	glow_mat.albedo_color = Color(color.r, color.g * 0.82, color.b * 0.38, 0.34 if friendly else 0.30)
 	glow_mat.emission_enabled = true
 	glow_mat.emission = color
-	glow_mat.emission_energy_multiplier = 2.6 if friendly else 1.4
+	glow_mat.emission_energy_multiplier = 4.4 if friendly else 3.8
 
 	var entry := {
 		"core_mesh": core_mesh,
