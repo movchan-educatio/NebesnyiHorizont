@@ -1223,6 +1223,7 @@ func _build_root() -> void:
 	mp_top_btn.custom_minimum_size = Vector2(_ui_sz(88), _ui_sz(42))
 	VoltThemeScript.apply_button_variant(mp_top_btn, "ghost", 999, _gap(12), _gap(4))
 	mp_top_btn.pressed.connect(_open_multiplayer_lobby)
+	mp_top_btn.visible = false  # Hidden until online multiplayer testing is enabled
 	chips.add_child(mp_top_btn)
 
 	_lang_top_btn = _button("EN" if MenuUI.is_english() else "UA", 42, false, "ghost")
