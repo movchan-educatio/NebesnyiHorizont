@@ -482,7 +482,7 @@ func _ready() -> void:
 		Global.menu_settings["selected_mode"] = Global.PlayMode.TRAINING
 		Global.menu_settings["selected_special"] = 0
 	if Global.menu_settings.has("selected_mission"):
-		_selected_mission = clampi(int(Global.menu_settings["selected_mission"]), 1, 4)
+		_selected_mission = clampi(int(Global.menu_settings["selected_mission"]), 1, 20)
 	if Global.menu_settings.has("selected_special"):
 		_selected_special = clampi(int(Global.menu_settings["selected_special"]), 0, 13)
 	if _selected_special > 0 and not Progress.is_unlocked("mode_special_%d" % _selected_special):
@@ -3568,9 +3568,9 @@ func _build_mobile_mission_strip(parent: VBoxContainer, is_en: bool) -> void:
 	strip.add_theme_constant_override("separation", _gap(6))
 	_mission_bar.add_child(strip)
 
-	for m_id in range(1, 5):
+	for m_id in range(1, 21):
 		var unlocked := Global.is_mission_unlocked(m_id)
-		var b := _button("TAC-0%d" % m_id, 34, _selected_special == 0 and _selected_mission == m_id)
+		var b := _button("TAC-%02d" % m_id, 34, _selected_special == 0 and _selected_mission == m_id)
 		b.custom_minimum_size = Vector2(_ui_sz(82), _fs(34))
 		b.add_theme_font_size_override("font_size", _fs(13))
 		b.disabled = not unlocked
@@ -3610,7 +3610,7 @@ func _select_mobile_mission(mission_id: int, special_id: int) -> void:
 	else:
 		_pending_unlock_id = ""
 	if mission_id >= 1:
-		_selected_mission = clampi(mission_id, 1, 4)
+		_selected_mission = clampi(mission_id, 1, 20)
 	_selected_special = target_special
 	if _selected_special == 0 and not Global.is_mission_unlocked(_selected_mission):
 		_selected_mission = 1 if Global.campaign_is_complete() else Global.campaign_unlocked_mission()
@@ -3636,13 +3636,13 @@ func _refresh_mobile_mission_strip() -> void:
 		if db != null:
 			_apply_button_primary_style(db, int(Global.difficulty) == int(d_id))
 	var is_en := MenuUI.is_english()
-	for m_id in range(1, 5):
+	for m_id in range(1, 21):
 		var b: Button = _mission_buttons.get("tac:%d" % m_id, null) as Button
 		if b != null:
 			var unlocked := Global.is_mission_unlocked(m_id)
 			var mrec := Global.get_mission_record(m_id)
 			var m_stars := int(mrec.get("stars", 0)) if bool(mrec.get("completed", false)) else 0
-			b.text = ("TAC-0%d [%d*]" % [m_id, m_stars]) if m_stars > 0 else ("TAC-0%d" % m_id)
+			b.text = ("TAC-%02d [%d*]" % [m_id, m_stars]) if m_stars > 0 else ("TAC-%02d" % m_id)
 			b.icon = null if unlocked else MenuIcons.icon_lock(VoltThemeScript.YELLOW, 14)
 			b.disabled = not unlocked
 			b.modulate = Color(1, 1, 1, 1 if unlocked else 0.45)
@@ -3934,7 +3934,7 @@ func _open_mobile_briefing() -> void:
 				"BEST SCORE" if is_en else "РЕКОРД",
 				int(srec.get("best_score", 0)), int(srec.get("stars", 1))])
 	else:
-		var mid := clampi(_selected_mission, 1, 4)
+		var mid := clampi(_selected_mission, 1, 20)
 		var b: Dictionary = mm.BRIEFINGS.get(mid, {}) if mm != null else {}
 		var content: Dictionary = mm.BRIEFINGS_EN.get(mid, b) if (mm != null and is_en) else b
 		_briefing_title.text = "%s · %s" % [str(b.get("code", "TAC-0%d" % mid)), str(content.get("name", b.get("name", "")))]

@@ -9,6 +9,8 @@
 ## Also spawns moving vehicles, upgrades the environment (fog, glow, SSAO,
 ## ACES tonemap) and shows a start banner / results screen.
 extends "res://sceneries/Level.gd"
+const FreestylePropsScript := preload("res://scripts/util/freestyle_course_props.gd")
+const WinterSnowScript := preload("res://scripts/util/winter_snow_system.gd")
 
 const VEHICLE := preload("res://combat/vehicle.gd")
 const DESTRUCTIBLE := preload("res://combat/destructible_building.gd")
@@ -609,7 +611,7 @@ func _ready() -> void:
 		Global.drone_preset = int(OS.get_environment("DRONE_PRESET"))
 	if OS.has_environment("DRONE_COMBAT_MISSION"):
 		Global.play_mode = Global.PlayMode.COMBAT
-		Global.combat_mission = clampi(int(OS.get_environment("DRONE_COMBAT_MISSION")), 1, 4)
+		Global.combat_mission = clampi(int(OS.get_environment("DRONE_COMBAT_MISSION")), 1, 20)
 		Global.special_mission = 0
 	if OS.has_environment("DRONE_TUTORIAL"):
 		Global.play_mode = Global.PlayMode.TUTORIAL
@@ -627,7 +629,7 @@ func _ready() -> void:
 			Global.special_mission = 0
 	if OS.has_environment("DRONE_MAP"):
 		frontline_map = OS.get_environment("DRONE_MAP")
-	Global.combat_mission = clampi(Global.combat_mission, 1, 4)
+	Global.combat_mission = clampi(Global.combat_mission, 1, 20)
 
 	var intended_play_mode := Global.play_mode
 	var intended_combat_mission := Global.combat_mission
@@ -1779,7 +1781,7 @@ func _build_valley_props() -> void:
 					_queue_training_ring_spawn()
 		_:
 			if OS.has_environment("DRONE_COMBAT_MISSION"):
-				Global.combat_mission = clampi(int(OS.get_environment("DRONE_COMBAT_MISSION")), 1, 4)
+				Global.combat_mission = clampi(int(OS.get_environment("DRONE_COMBAT_MISSION")), 1, 20)
 			ValleySceneBuilderScript.build_valley_mountains(self, _ground_y, 195.0, 640.0)
 			ValleySceneBuilderScript.build_industrial_complex(self, Vector3(0.0, _ground_y, -55.0))
 			ValleySceneBuilderScript.build_combat_fortifications(self, Vector3(-40.0, _ground_y, -80.0), deg_to_rad(10.0))
@@ -2116,6 +2118,7 @@ func _load_map_async() -> void:
 		else:
 			builder.build_terrain(self, frontline_map, 0.0)
 		_prepare_bedrock_floor()
+		FreestylePropsScript.populate(self, "promzona", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 60, 52.0, 480.0)
 		return
 	if not ResourceLoader.exists(path):
 		print("[BigLevel] map not found: ", path)
@@ -3424,7 +3427,7 @@ func _setup_mission_phases() -> void:
 	var spawn := _clamp_ground_vec3(Vector3(respawn.global_position.x, 0.0, respawn.global_position.z)) \
 			if respawn != null else Vector3(10.0, 0.0, 140.0)
 	var recon_base := Vector3.ZERO
-	match Global.combat_mission:
+	match MissionCatalog.get_campaign_archetype(Global.combat_mission):
 		1:
 			recon_base = Vector3(-5.0, 0.0, 72.0)
 		2:
@@ -3461,8 +3464,8 @@ func _update_mission_phases(delta: float) -> void:
 			if drone.global_position.distance_to(_extract_point) <= 42.0:
 				_mission_phase_hold += delta
 				if _mission_phase_hold >= 3.0:
-					_finish_mission(_txt("МІСІЮ %d/4 ВИКОНАНО — ОПЕРАТОР ПОВЕРНУВСЯ!" % Global.combat_mission,
-							"MISSION %d/4 COMPLETE — OPERATOR RTB!" % Global.combat_mission))
+					_finish_mission(_txt("МІСІЮ %d/20 ВИКОНАНО — ОПЕРАТОР ПОВЕРНУВСЯ!" % Global.combat_mission,
+							"MISSION %d/20 COMPLETE — OPERATOR RTB!" % Global.combat_mission))
 			else:
 				_mission_phase_hold = maxf(_mission_phase_hold - delta * 2.0, 0.0)
 
@@ -3617,15 +3620,10 @@ func _special_mission_hint(mission_id: int) -> String:
 
 
 func _combat_mission_banner(m_id: int) -> String:
-	match m_id:
-		1:
-			return _txt("МІСІЯ 1/4: ЗНАЙТИ І ЗНИЩИТИ ПІХОТУ", "MISSION 1/4: LOCATE & DESTROY INFANTRY")
-		2:
-			return _txt("МІСІЯ 2/4: ЗНАЙТИ І ЗНИЩИТИ ТАНК І БТР", "MISSION 2/4: DESTROY TANK & APC")
-		3:
-			return _txt("МІСІЯ 3/4: ЗНИЩИТИ ГЕЛІКОПТЕР", "MISSION 3/4: DESTROY HELICOPTER")
-		_:
-			return _txt("МІСІЯ 4/4: ПЕРЕХОПИТИ УДАРНИЙ БПЛА", "MISSION 4/4: INTERCEPT STRIKE UAV")
+	var mid := clampi(m_id, 1, 20)
+	var spec := MissionCatalog.get_spec(Global.PlayMode.COMBAT, mid, 0, frontline_map, MenuUI.is_english(), Global.difficulty)
+	var title := str(spec.get("title", "COMBAT SORTIE")).to_upper()
+	return _txt("МІСІЯ %d/20: %s" % [mid, title], "MISSION %d/20: %s" % [mid, title])
 
 
 func _finish_mission(reason: String, failed: bool = false) -> void:
@@ -3699,8 +3697,8 @@ func _show_results(reason: String) -> void:
 				frontline_map, MenuUI.is_english(), Global.difficulty)
 		var r_reward := (" · +%d CR / +%d XP" % [int(r_spec.get("reward_coins", 0)), int(r_spec.get("reward_xp", 0))]) if not _mission_failed and not r_spec.is_empty() else ""
 		if Global.play_mode == Global.PlayMode.COMBAT and Global.special_mission == 0:
-			_results_kicker.text = _txt("МІСІЯ %d/4  //  ЗВІТ ВИЛЬОТУ%s" % [Global.combat_mission, r_reward],
-					"MISSION %d/4  //  SORTIE DEBRIEF%s" % [Global.combat_mission, r_reward])
+			_results_kicker.text = _txt("МІСІЯ %d/20  //  ЗВІТ ВИЛЬОТУ%s" % [Global.combat_mission, r_reward],
+					"MISSION %d/20  //  SORTIE DEBRIEF%s" % [Global.combat_mission, r_reward])
 		elif Global.play_mode == Global.PlayMode.COMBAT:
 			_results_kicker.text = _txt("СПЕЦОПЕРАЦІЯ  //  ЗВІТ ВИЛЬОТУ%s" % r_reward,
 					"SPECIAL OP  //  SORTIE DEBRIEF%s" % r_reward)
@@ -3797,26 +3795,26 @@ func _show_results(reason: String) -> void:
 					var stars_total := Global.campaign_stars_total()
 					if Global.campaign_is_complete():
 						campaign_line = _txt(
-							"КАМПАНІЯ        4/4 · ★ %d/12 · ЗАВЕРШЕНО\n" % stars_total,
-							"CAMPAIGN        4/4 · ★ %d/12 · COMPLETED\n" % stars_total)
+							"КАМПАНІЯ        20/20 · ★ %d/60 · ЗАВЕРШЕНО\n" % stars_total,
+							"CAMPAIGN        20/20 · ★ %d/60 · COMPLETED\n" % stars_total)
 						if _results_title != null:
 							_results_title.text = _txt(
 								"ОПЕРАЦІЮ ЗАВЕРШЕНО — КАМПАНІЮ ПРОЙДЕНО!",
 								"OPERATION COMPLETE — CAMPAIGN FINISHED!")
 					else:
 						campaign_line = _txt(
-							"КАМПАНІЯ        %d/4 · ★ %d/12 · ДАЛІ: TAC-0%d\n" % [
+							"КАМПАНІЯ        %d/20 · ★ %d/60 · ДАЛІ: TAC-%02d\n" % [
 								completed, stars_total, Global.campaign_unlocked_mission()],
-							"CAMPAIGN        %d/4 · ★ %d/12 · NEXT: TAC-0%d\n" % [
+							"CAMPAIGN        %d/20 · ★ %d/60 · NEXT: TAC-%02d\n" % [
 								completed, stars_total, Global.campaign_unlocked_mission()])
 	var can_next: bool = (Global.play_mode == Global.PlayMode.COMBAT \
 			and Global.special_mission == 0 and not _mission_failed \
-			and Global.combat_mission < 4 \
+			and Global.combat_mission < 20 \
 			and Global.is_mission_unlocked(Global.combat_mission + 1))
 	if _next_mission_btn != null:
 		_next_mission_btn.visible = can_next
 		_next_mission_btn.text = "%s TAC-0%d  →" % [
-			_txt("БРИФІНГ", "BRIEFING"), mini(Global.combat_mission + 1, 4)]
+			_txt("БРИФІНГ", "BRIEFING"), mini(Global.combat_mission + 1, 20)]
 	if _results_lb_btn != null:
 		_results_lb_btn.visible = (gc != null)
 	var diff_line := "%s %s (x%.2f)\n" % [
@@ -3985,7 +3983,7 @@ func _on_next_mission_pressed() -> void:
 		Audio.call("stop_radio")
 	Audio.prepare_for_map_load()
 	get_tree().paused = false
-	Global.combat_mission = clampi(Global.combat_mission + 1, 1, 4)
+	Global.combat_mission = clampi(Global.combat_mission + 1, 1, 20)
 	Global.chain_briefing_pending = true
 	if _results != null:
 		_results.visible = false
@@ -5673,9 +5671,9 @@ func _check_combat_mission_complete() -> void:
 		if Global.special_mission > 0:
 			_finish_special_success()
 			return
-		var msg := _txt("МІСІЮ %d/4 ВИКОНАНО!" % Global.combat_mission,
-				"MISSION %d/4 COMPLETE!" % Global.combat_mission)
-		if Global.combat_mission >= 4:
+		var msg := _txt("МІСІЮ %d/20 ВИКОНАНО!" % Global.combat_mission,
+				"MISSION %d/20 COMPLETE!" % Global.combat_mission)
+		if Global.combat_mission >= 20:
 			msg = _txt("БОЙОВУ КАМПАНІЮ 4/4 ПОВНІСТЮ ВИКОНАНО!",
 					"COMBAT CAMPAIGN 4/4 FULLY COMPLETED!")
 		_victory_scheduled = true
@@ -7988,6 +7986,35 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 ##   Mission 2: Find & destroy the T-72 Tank and BTR-90 APC (guarded by infantry).
 ##   Mission 3: Find & destroy the attack Helicopter (covered by mobile SAM).
 ##   Mission 4: Intercept & destroy high-speed Shahed-136 loitering munitions + escort.
+
+## Spawns mission-specific reinforcement squads & armor for extended campaign
+## missions (TAC-05..TAC-20) on any combat map (BigLevel, Airport, Ruins, Lis).
+func _spawn_extended_mission_reinforcements(mission_id: int) -> void:
+	var row := MissionCatalog.get_campaign_entry(mission_id)
+	var extra_inf := int(row.get("extra_inf", 0))
+	var extra_veh := int(row.get("extra_veh", 0))
+	if extra_inf <= 0 and extra_veh <= 0:
+		return
+	var variants := ["assault", "heavy", "sniper", "spetsnaz"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("ext_mission_%d_%s" % [mission_id, frontline_map])
+	for i in range(extra_inf):
+		var ang := (float(i) / maxf(float(extra_inf), 1.0)) * TAU + rng.randf_range(-0.35, 0.35)
+		var dist := rng.randf_range(160.0, 320.0)
+		var p := _special_ground_point(cos(ang) * dist, sin(ang) * dist)
+		var ivar: String = variants[(mission_id + i) % variants.size()]
+		var pang := rng.randf() * TAU
+		_add_mission_infantry(p, Vector3(cos(pang), 0.0, sin(pang)), rng.randf_range(14.0, 24.0), rng.randf_range(1.0, 1.3), true, ivar)
+	for v_i in range(extra_veh):
+		var ang := rng.randf_range(0.0, TAU)
+		var dist := rng.randf_range(190.0, 340.0)
+		var c := _special_ground_point(cos(ang) * dist, sin(ang) * dist)
+		var side := Vector3(-sin(ang), 0.0, cos(ang)) * 55.0
+		var box := [c - side, c + side, c + side + Vector3(0, 0, 22), c - side + Vector3(0, 0, 22)]
+		var kind := Vehicle.Kind.TANK if (mission_id >= 11 and v_i == 0) else Vehicle.Kind.APC
+		_add_vehicle(kind, box, rng.randf_range(4.8, 6.2), true, true)
+
+
 func _spawn_combat_mission(mission_id: int) -> void:
 	_mission_targets_total = 0
 	_mission_targets_destroyed = 0
@@ -7998,15 +8025,16 @@ func _spawn_combat_mission(mission_id: int) -> void:
 	_mission_offset = Vector3(randf_range(-28.0, 28.0), 0.0, randf_range(-22.0, 22.0))
 
 	if frontline_map == "promzona_plavni":
-		_spawn_promzona_combat_mission(mission_id)
+		_spawn_promzona_combat_mission(MissionCatalog.get_campaign_archetype(mission_id))
+		_spawn_extended_mission_reinforcements(mission_id)
 		if mission_id != 1:
 			_spawn_frontline_bonus_targets()
-		print("[BigLevel] spawned Promzona/Plavni Combat Mission %d/4 with %d required targets" % [
+		print("[BigLevel] spawned Promzona/Plavni Combat Mission %d/20 with %d required targets" % [
 			mission_id, _mission_targets_total
 		])
 		return
 
-	match mission_id:
+	match MissionCatalog.get_campaign_archetype(mission_id):
 		1:
 			# МІСІЯ 1: Знайти і знищити піхоту (Легка складність)
 			var sector_roll := randi() % 3
@@ -11694,8 +11722,8 @@ func _build_chain_briefing() -> void:
 
 	var progress := Label.new()
 	progress.text = _txt(
-		"КАМПАНІЯ %d/4 · ★ %d/12 · СКЛАДНІСТЬ: %s · ЛІМІТ: %s",
-		"CAMPAIGN %d/4 · ★ %d/12 · DIFFICULTY: %s · TIME LIMIT: %s") % [
+		"КАМПАНІЯ %d/20 · ★ %d/60 · СКЛАДНІСТЬ: %s · ЛІМІТ: %s",
+		"CAMPAIGN %d/20 · ★ %d/60 · DIFFICULTY: %s · TIME LIMIT: %s") % [
 		Global.campaign_completed_count(), Global.campaign_stars_total(),
 		Global.get_difficulty_name(), _format_countdown(Global.get_difficulty_time_limit())]
 	progress.add_theme_font_override("font", VoltThemeScript.font_mono())

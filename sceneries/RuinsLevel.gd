@@ -146,6 +146,8 @@ func _load_map_async() -> void:
 		await _yield_load_frame(82.0,
 				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
 		_setup_ruins_atmosphere_fx(_map_instance)
+		FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 60, 48.0, 460.0)
+		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
 
 
 func _load_map() -> void:
@@ -165,6 +167,8 @@ func _load_map() -> void:
 		_apply_ruins_materials(_map_instance)
 		_build_ruins_expanded_perimeter()
 		_setup_ruins_atmosphere_fx(_map_instance)
+		FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 60, 48.0, 460.0)
+		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
 
 
 func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
@@ -1279,7 +1283,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 	_offset_targets = false
 	_mission_offset = Vector3(randf_range(-8.0, 8.0), 0.0, randf_range(-8.0, 8.0))
 
-	match mission_id:
+	var _arch := MissionCatalog.get_campaign_archetype(mission_id)
+	match _arch:
 		1:
 			# Spread infantry across 4 distinct urban sectors of the 560 m ruins map.
 			var sectors := [
@@ -1394,6 +1399,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 		_spawn_frontline_bonus_targets()
 	print("[RuinsLevel] spawned Combat Mission %d/4 with %d required targets" % [mission_id, _mission_targets_total])
 
+
+	_spawn_extended_mission_reinforcements(mission_id)
 
 func _spawn_frontline_bonus_targets() -> void:
 	var spots := [

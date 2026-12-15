@@ -652,12 +652,12 @@ func _build_airport_world_core() -> void:
 	# instead of a magic absolute Y (-0.3 sat 0.65 m under the 0.35 m apron).
 	var apron_y := _surface_h(0.0, 0.0)
 	_load_airport_model("NewTerminal.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "NewTerminal")
-	_load_airport_model("ControlTower.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "ControlTower")
+	_load_airport_model("ControlTower.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "ControlTower", 1.15)
 	_load_airport_model("DepartureOverpass.glb", Vector3(0.0, apron_y - 0.95, 0.0), 0.0, true, "DepartureOverpass")
 	_load_airport_model("ContextBlocks.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "ContextBlocks")
-	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "OldTerminalRuins")
-	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade")
-	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, true, "HeroFacadeNorth")
+	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "OldTerminalRuins", 1.15)
+	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade", 1.28)
+	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, true, "HeroFacadeNorth", 1.28)
 	# The cab rides 40.35 m above the local surface (tower-top landmark):
 	# anchor that offset to the terrain/apron height at its footprint.
 	_load_airport_model("HeroCab.glb", Vector3(216.0, _surface_h(216.0, -4.0) + 40.35, -4.0), 0.3, true, "HeroCab", 1.0, false, false, true)
@@ -680,11 +680,11 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, true, "CollapsedHangar", 1.0, true)
 
 	# Clean fly-through Hangars A, B, C + apron fly-through hangars (open 21x6m bore, hollow trimesh)
-	_load_airport_model("Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, true, "Hangar_A")
-	_load_airport_model("Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, true, "Hangar_B")
-	_load_airport_model("Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, true, "Hangar_C")
-	_load_airport_model("Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, true, "Hangar_ApronWest")
-	_load_airport_model("Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, true, "Hangar_ApronNorth")
+	_load_airport_model("Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, true, "Hangar_A", 1.20)
+	_load_airport_model("Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, true, "Hangar_B", 1.20)
+	_load_airport_model("Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, true, "Hangar_C", 1.20)
+	_load_airport_model("Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, true, "Hangar_ApronWest", 1.18)
+	_load_airport_model("Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, true, "Hangar_ApronNorth", 1.18)
 
 	# PHGantryCrane is an overhead bridge crane (no ground legs; the model
 	# origin is the hook tip at its bottom, beam ~5 m above). It rides on
@@ -692,7 +692,7 @@ func _build_airport_world_structures() -> void:
 	# the hook bottom hangs 12 m above the measured surface at its footprint
 	# (clearance verified in qa_opencode_pass; was a hard-coded absolute
 	# y = 12.0 that floated/sank with DEM changes).
-	_load_airport_model("PHGantryCrane.glb", Vector3(35.0, _surface_h(35.0, 77.0) + 12.0, 77.0), PI * 0.5, true, "PHGantryCrane", 1.0, true)
+	_load_airport_model("PHGantryCrane.glb", Vector3(35.0, _surface_h(35.0, 77.0) + 19.0, 77.0), PI * 0.5, true, "PHGantryCrane", 1.15, true)
 
 	var watch_spots := [
 		[-1005.0, -1005.0, 0.78, "WatchTower_NW"],
@@ -712,7 +712,10 @@ func _build_airport_world_structures() -> void:
 		var cp: Vector3 = canopy_pos[ci]
 		var cyaw := 0.0 if (ci == 1 or ci == 2) else _airport_rng.randf_range(-0.3, 0.3)
 		_load_airport_model("Canopy.glb", Vector3(cp.x, _surface_h(cp.x, cp.z), cp.z),
-				cyaw, true, "Canopy_%d" % ci, 1.0, true)
+				cyaw, true, "Canopy_%d" % ci, 1.15, true)
+	# Wave 2: 64 large airport-themed freestyle structures + winter snowfall & vehicle snow tracks
+	FreestylePropsScript.populate(self, "airport", Callable(self, "_surface_h"), BUILDING_EXCLUSIONS, DEFAULT_SPAWN_POS, 64, 52.0, 520.0)
+	WinterSnowScript.attach(self, Callable(self, "_surface_h"), 1.05)
 
 	var mast_spots := [
 		Vector3(-255.0, 0.0, -355.0), Vector3(165.0, 0.0, -350.0),
@@ -1987,7 +1990,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 	_offset_targets = false
 	_mission_offset = Vector3(randf_range(-12.0, 12.0), 0.0, randf_range(-12.0, 12.0))
 
-	match mission_id:
+	var _arch := MissionCatalog.get_campaign_archetype(mission_id)
+	match _arch:
 		1:
 			# Spread infantry across 4 distant airport zones instead of one 20 m heap.
 			var sectors := [
@@ -2084,6 +2088,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 		_add_mission_infantry(_special_ground_point(460.0, -180.0), Vector3(0.0, 0.0, 1.0), 20.0, 1.65, false)
 	print("[Airport] spawned Combat Mission %d/4 with %d required targets" % [mission_id, _mission_targets_total])
 
+
+	_spawn_extended_mission_reinforcements(mission_id)
 
 func _spawn_special_mission(mission_id: int) -> void:
 	_mission_targets_total = 0

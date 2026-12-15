@@ -285,7 +285,7 @@ func _ready() -> void:
 		play_mode = PlayMode.TUTORIAL
 		menu_settings["selected_mode"] = PlayMode.TUTORIAL
 	if OS.has_environment("DRONE_COMBAT_MISSION"):
-		combat_mission = clampi(int(OS.get_environment("DRONE_COMBAT_MISSION")), 1, 4)
+		combat_mission = clampi(int(OS.get_environment("DRONE_COMBAT_MISSION")), 1, 20)
 	if OS.has_environment("DRONE_PRESET"):
 		drone_preset = clampi(int(OS.get_environment("DRONE_PRESET")), 0, maxi(DroneCatalog.count() - 1, 0))
 	# QA screenshot hook: enter the three-step combat lesson directly with the
@@ -474,11 +474,14 @@ func get_special_mission_record(mission_id: int) -> Dictionary:
 
 ## Sequential campaign gate: missions unlock only when the previous one is
 ## completed.  Returns the first incomplete mission (1..4).
+const CAMPAIGN_MISSION_COUNT := 20
+
+
 func campaign_unlocked_mission() -> int:
-	for mission_id in range(1, 5):
+	for mission_id in range(1, CAMPAIGN_MISSION_COUNT + 1):
 		if not bool(get_mission_record(mission_id).get("completed", false)):
 			return mission_id
-	return 4
+	return CAMPAIGN_MISSION_COUNT
 
 
 func is_mission_unlocked(mission_id: int) -> bool:
@@ -487,7 +490,7 @@ func is_mission_unlocked(mission_id: int) -> bool:
 
 func campaign_completed_count() -> int:
 	var count := 0
-	for mission_id in range(1, 5):
+	for mission_id in range(1, CAMPAIGN_MISSION_COUNT + 1):
 		if bool(get_mission_record(mission_id).get("completed", false)):
 			count += 1
 	return count
@@ -495,13 +498,13 @@ func campaign_completed_count() -> int:
 
 func campaign_stars_total() -> int:
 	var total := 0
-	for mission_id in range(1, 5):
+	for mission_id in range(1, CAMPAIGN_MISSION_COUNT + 1):
 		total += int(get_mission_record(mission_id).get("stars", 0))
 	return total
 
 
 func campaign_is_complete() -> bool:
-	return campaign_completed_count() >= 4
+	return campaign_completed_count() >= CAMPAIGN_MISSION_COUNT
 
 
 func is_tutorial_completed() -> bool:

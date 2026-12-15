@@ -112,6 +112,7 @@ func _load_map() -> void:
 		_map_instance.call("_build")
 	_neutralize_map_extras()
 	_build_lis_expanded_ring()
+	FreestylePropsScript.populate(self, "forest", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 58, 48.0, 460.0)
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
 
@@ -945,7 +946,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 	_offset_targets = false
 	_mission_offset = Vector3(randf_range(-14.0, 14.0), 0.0, randf_range(-14.0, 14.0))
 
-	match mission_id:
+	var _arch := MissionCatalog.get_campaign_archetype(mission_id)
+	match _arch:
 		1:
 			# Spread infantry across 4 distant forest ridges instead of one small circle.
 			var sectors := [
@@ -1071,6 +1073,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 		_spawn_frontline_bonus_targets()
 	print("[LisLevel] spawned Combat Mission %d/4 with %d required targets" % [mission_id, _mission_targets_total])
 
+
+	_spawn_extended_mission_reinforcements(mission_id)
 
 func _spawn_frontline_bonus_targets() -> void:
 	var spots := [

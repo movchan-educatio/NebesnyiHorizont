@@ -131,6 +131,7 @@ func _load_map() -> void:
 	if fallback_ground != null:
 		fallback_ground.visible = false
 	_build_expanded_offshore_ring()
+	FreestylePropsScript.populate(self, "oilrig", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 56, 56.0, 440.0)
 	_attach_atlas_materials()
 	_nudge_clear_hangar_gates()
 	_build_steel_colliders()

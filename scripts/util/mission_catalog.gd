@@ -73,79 +73,126 @@ static func get_spec(play_mode: int, mission_id: int, special_id: int,
 		spec["map_brief"] = map_brief
 		return spec
 
-	var cspec := _campaign_spec(clampi(mission_id, 1, 4), is_en)
+	var cspec := _campaign_spec(clampi(mission_id, 1, 20), is_en)
 	cspec["reward_coins"] = int(round(float(cspec["reward_coins"]) * diff_mult))
 	cspec["reward_xp"] = int(round(float(cspec["reward_xp"]) * diff_mult))
 	cspec["map_brief"] = map_brief
 	return cspec
 
 
+const CAMPAIGN_COUNT := 20
+
+const CAMPAIGN_TABLE := [
+	# 1..4: Core Campaign
+	{"id": 1,  "arch": 1, "extra_inf": 0, "extra_veh": 0, "diff_en": "Easy",   "diff_ua": "Легка",   "col": "79a58a", "coins": 180, "xp": 320,
+	 "en": "Trench & Sector Sweep",      "ua": "Зачистка опорного сектора",
+	 "win_en": "Neutralize all primary infantry targets.", "win_ua": "Знищити всі основні цілі піхоти в секторі."},
+	{"id": 2,  "arch": 2, "extra_inf": 0, "extra_veh": 0, "diff_en": "Medium", "diff_ua": "Середня", "col": "e2c276", "coins": 240, "xp": 440,
+	 "en": "Armor Column Strike",        "ua": "Удар по бронеколоні",
+	 "win_en": "Eliminate all primary armored vehicles.",  "win_ua": "Уразити всю основну бронетехніку колони."},
+	{"id": 3,  "arch": 3, "extra_inf": 0, "extra_veh": 0, "diff_en": "Hard",   "diff_ua": "Складна", "col": "e29a52", "coins": 300, "xp": 560,
+	 "en": "Air Defense & Gunship",      "ua": "Подавлення ППО і вертольота",
+	 "win_en": "Destroy SAM units and enemy gunship.",     "win_ua": "Ліквідувати ЗРК та ворожий гелікоптер."},
+	{"id": 4,  "arch": 4, "extra_inf": 0, "extra_veh": 0, "diff_en": "Hard",   "diff_ua": "Складна", "col": "c96f67", "coins": 340, "xp": 640,
+	 "en": "Deep Intercept · Shahed",    "ua": "Перехоплення ударних БПЛА",
+	 "win_en": "Intercept all hostile strike drones.",     "win_ua": "Перехопити всі ударні БПЛА на маршруті."},
+	# 5..8: Escalation
+	{"id": 5,  "arch": 1, "extra_inf": 2, "extra_veh": 0, "diff_en": "Easy",   "diff_ua": "Легка",   "col": "79a58a", "coins": 220, "xp": 400,
+	 "en": "Sniper Overwatch Sweep",     "ua": "Зачистка снайперських точок",
+	 "win_en": "Clear forward patrol & overwatch squads.", "win_ua": "Знешкодити патрулі та снайперські розрахунки."},
+	{"id": 6,  "arch": 2, "extra_inf": 2, "extra_veh": 0, "diff_en": "Medium", "diff_ua": "Середня", "col": "e2c276", "coins": 280, "xp": 520,
+	 "en": "Mechanized Vanguard",        "ua": "Механізований авангард",
+	 "win_en": "Destroy vanguard armor and escort squad.", "win_ua": "Знищити передову бронетехніку та супровід."},
+	{"id": 7,  "arch": 3, "extra_inf": 1, "extra_veh": 0, "diff_en": "Medium", "diff_ua": "Середня", "col": "e2c276", "coins": 320, "xp": 600,
+	 "en": "Low-Deck SEAD Corridor",     "ua": "Прорив коридору ППО",
+	 "win_en": "Suppress air-defense cover & air threat.", "win_ua": "Подавити прикриття ППО та повітряну ціль."},
+	{"id": 8,  "arch": 4, "extra_inf": 1, "extra_veh": 0, "diff_en": "Hard",   "diff_ua": "Складна", "col": "e29a52", "coins": 360, "xp": 680,
+	 "en": "High-Altitude Pursuit",      "ua": "Висотне перехоплення",
+	 "win_en": "Track and down hostile UAV wave.",         "win_ua": "Виявити й збити хвилю ворожих БПЛА."},
+	# 9..12: Mid-Campaign
+	{"id": 9,  "arch": 1, "extra_inf": 3, "extra_veh": 1, "diff_en": "Medium", "diff_ua": "Середня", "col": "e2c276", "coins": 350, "xp": 660,
+	 "en": "Forward Depot Raid",         "ua": "Рейд на передовий склад",
+	 "win_en": "Eliminate depot garrison and APC guard.",  "win_ua": "Знищити гарнізон складу та охоронний БТР."},
+	{"id": 10, "arch": 2, "extra_inf": 2, "extra_veh": 1, "diff_en": "Medium", "diff_ua": "Середня", "col": "e2c276", "coins": 380, "xp": 720,
+	 "en": "Supply Convoy Ambush",       "ua": "Засідка на колону постачання",
+	 "win_en": "Halt the convoy and destroy all armor.",   "win_ua": "Зупинити колону та знищити всю техніку."},
+	{"id": 11, "arch": 2, "extra_inf": 0, "extra_veh": 2, "diff_en": "Hard",   "diff_ua": "Складна", "col": "e29a52", "coins": 420, "xp": 800,
+	 "en": "Heavy Tank Breakthrough",    "ua": "Танковий прорив",
+	 "win_en": "Stop the heavy armored push.",             "win_ua": "Зупинити важку танкову групу на прориві."},
+	{"id": 12, "arch": 3, "extra_inf": 2, "extra_veh": 1, "diff_en": "Hard",   "diff_ua": "Складна", "col": "e29a52", "coins": 450, "xp": 860,
+	 "en": "Hunter-Killer Sortie",       "ua": "Полювання на авіацію",
+	 "win_en": "Neutralize gunship and ground escort.",    "win_ua": "Знищити гелікоптер і наземне прикриття."},
+	# 13..16: Veteran Ops
+	{"id": 13, "arch": 1, "extra_inf": 4, "extra_veh": 1, "diff_en": "Hard",   "diff_ua": "Складна", "col": "e29a52", "coins": 470, "xp": 900,
+	 "en": "Fortified Strongpoint",      "ua": "Штурм укріпрайону",
+	 "win_en": "Clear all entrenched squads and armor.",   "win_ua": "Зачистити укріпрайон від піхоти й техніки."},
+	{"id": 14, "arch": 4, "extra_inf": 2, "extra_veh": 1, "diff_en": "Hard",   "diff_ua": "Складна", "col": "e29a52", "coins": 500, "xp": 960,
+	 "en": "Drone Launch Site Strike",   "ua": "Удар по точці запуску БПЛА",
+	 "win_en": "Down strike UAVs and destroy launch team.","win_ua": "Збити ударні БПЛА та знищити розрахунок."},
+	{"id": 15, "arch": 2, "extra_inf": 3, "extra_veh": 2, "diff_en": "Ace",    "diff_ua": "Екстрим", "col": "c96f67", "coins": 540, "xp": 1050,
+	 "en": "Iron Fist Counterattack",    "ua": "Контратака бронегрупи",
+	 "win_en": "Break the reinforced armored column.",     "win_ua": "Розбити посилену бронегрупу на марші."},
+	{"id": 16, "arch": 3, "extra_inf": 3, "extra_veh": 1, "diff_en": "Ace",    "diff_ua": "Екстрим", "col": "c96f67", "coins": 580, "xp": 1120,
+	 "en": "No-Fly Zone Enforcement",    "ua": "Закрите небо",
+	 "win_en": "Clear gunship, SAM cover & ground guard.", "win_ua": "Знищити гелікоптер, ППО та наземну охорону."},
+	# 17..20: Ace Finale
+	{"id": 17, "arch": 4, "extra_inf": 3, "extra_veh": 1, "diff_en": "Ace",    "diff_ua": "Екстрим", "col": "c96f67", "coins": 610, "xp": 1180,
+	 "en": "Midnight Swarm Defense",     "ua": "Відбиття дронової хвилі",
+	 "win_en": "Intercept swarm drones & ground support.", "win_ua": "Перехопити рій БПЛА та наземну підтримку."},
+	{"id": 18, "arch": 2, "extra_inf": 4, "extra_veh": 2, "diff_en": "Ace",    "diff_ua": "Екстрим", "col": "c96f67", "coins": 650, "xp": 1260,
+	 "en": "Combined Arms Gauntlet",     "ua": "Загальновійськовий прорив",
+	 "win_en": "Destroy full mechanized assault group.",   "win_ua": "Знищити повну механізовану штурмову групу."},
+	{"id": 19, "arch": 3, "extra_inf": 4, "extra_veh": 2, "diff_en": "Ace",    "diff_ua": "Екстрим", "col": "c96f67", "coins": 700, "xp": 1380,
+	 "en": "Command Sector Collapse",    "ua": "Удар по командному вузлу",
+	 "win_en": "Eliminate HQ armor, air cover & guards.",  "win_ua": "Ліквідувати штабну техніку, авіацію й охорону."},
+	{"id": 20, "arch": 3, "extra_inf": 5, "extra_veh": 2, "diff_en": "Ace",    "diff_ua": "Екстрим", "col": "d94e4e", "coins": 800, "xp": 1600,
+	 "en": "Operation Sky Horizon",      "ua": "Операція «Небесний горизонт»",
+	 "win_en": "Complete the final combined-arms sortie.", "win_ua": "Знищити фінальне угруповання в секторі."},
+]
+
+
+static func get_campaign_entry(mission_id: int) -> Dictionary:
+	var idx := clampi(mission_id, 1, CAMPAIGN_COUNT) - 1
+	return CAMPAIGN_TABLE[idx]
+
+
+static func get_campaign_archetype(mission_id: int) -> int:
+	return int(get_campaign_entry(mission_id).get("arch", 1))
+
+
 static func _campaign_spec(mission_id: int, is_en: bool) -> Dictionary:
-	match mission_id:
+	var row := get_campaign_entry(mission_id)
+	var mid := int(row["id"])
+	var arch := int(row["arch"])
+	var stages_en: Array[String]
+	var stages_ua: Array[String]
+	match arch:
 		1:
-			return {
-				"code": "TAC-01",
-				"title": "Trench & Sector Sweep" if is_en else "Зачистка опорного сектора",
-				"difficulty": "Easy" if is_en else "Легка",
-				"color": Color("79a58a"),
-				"stages": [
-					"1. Recon forward patrol zones" if is_en else "1. Розвідка передових позицій",
-					"2. Neutralize hostile squad targets" if is_en else "2. Ураження живої сили противника",
-					"3. Confirm zero remaining threats" if is_en else "3. Підтвердження чистоти сектора",
-				],
-				"win_condition": "Neutralize all primary infantry targets." if is_en else "Знищити всі основні цілі піхоти в секторі.",
-				"fail_condition": "Time expires or all sortie airframes lost." if is_en else "Вичерпано час операції або втрачено всі борти.",
-				"reward_coins": 180,
-				"reward_xp": 320,
-			}
+			stages_en = ["1. Recon forward patrol zones", "2. Neutralize hostile squads", "3. Confirm sector clear"]
+			stages_ua = ["1. Розвідка передових позицій", "2. Ураження живої сили та підкріплень", "3. Підтвердження чистоти сектора"]
 		2:
-			return {
-				"code": "TAC-02",
-				"title": "Armor Column Strike" if is_en else "Удар по бронеколоні",
-				"difficulty": "Medium" if is_en else "Середня",
-				"color": Color("e2c276"),
-				"stages": [
-					"1. Track armor route & bypass AA" if is_en else "1. Пошук колони на марші в обхід ППО",
-					"2. Destroy MBT, IFV & APC vehicles" if is_en else "2. Знищення танка, БМП та БТР",
-					"3. Suppress escorting AA crews" if is_en else "3. Зачистка супроводу й завершення вильоту",
-				],
-				"win_condition": "Eliminate all primary armored vehicles." if is_en else "Уразити всю основну бронетехніку колони.",
-				"fail_condition": "Time expires or all sortie airframes lost." if is_en else "Вичерпано таймер місії або втрачено всі борти.",
-				"reward_coins": 260,
-				"reward_xp": 480,
-			}
+			stages_en = ["1. Track armor route & bypass AA", "2. Destroy MBT, IFV & APC vehicles", "3. Clear escorting units"]
+			stages_ua = ["1. Пошук колони на марші в обхід ППО", "2. Знищення танків, БМП та БТР", "3. Зачистка супроводу й завершення вильоту"]
 		3:
-			return {
-				"code": "TAC-03",
-				"title": "Air Defense & Gunship" if is_en else "Подавлення ППО і вертольота",
-				"difficulty": "Hard" if is_en else "Складна",
-				"color": Color("e29a52"),
-				"stages": [
-					"1. Evade SAM lock on low deck" if is_en else "1. Маневрування на гранично малій висоті",
-					"2. Destroy mobile SAM & SPAAG units" if is_en else "2. Знищення ЗРК та зенітних установок",
-					"3. Intercept patrolling gunship heli" if is_en else "3. Перехоплення ударного гелікоптера",
-				],
-				"win_condition": "Destroy all SAM systems and enemy helicopter." if is_en else "Ліквідувати ЗРК та ворожий гелікоптер.",
-				"fail_condition": "Air defense downs all airframes or timeout." if is_en else "Втрачено всі дрони від ППО або вичерпано час.",
-				"reward_coins": 340,
-				"reward_xp": 650,
-			}
+			stages_en = ["1. Evade SAM lock on low deck", "2. Destroy air-defense & armor cover", "3. Down patrolling gunship"]
+			stages_ua = ["1. Маневрування на гранично малій висоті", "2. Подавлення ППО та наземного прикриття", "3. Перехоплення ударного гелікоптера"]
 		_:
-			return {
-				"code": "TAC-04",
-				"title": "Deep Intercept · Shahed" if is_en else "Перехоплення ударних БПЛА",
-				"difficulty": "Ace" if is_en else "Екстрим",
-				"color": Color("c96f67"),
-				"stages": [
-					"1. Climb to patrol altitude corridor" if is_en else "1. Набір висоти на перехоплення маршрутів",
-					"2. Down high-speed Shahed / Delta-X UAVs" if is_en else "2. Збиття швидкісних ударних БПЛА",
-					"3. Clear supporting SAM & recon drone" if is_en else "3. Ліквідація ЗРК та БПЛА-розвідника",
-				],
-				"win_condition": "Intercept every strike UAV and air-defense battery." if is_en else "Знищити всі ударні БПЛА та прикриття ЗРК.",
-				"fail_condition": "Timeout or loss of all airframes." if is_en else "Вичерпано ліміт часу або втрачено всі дрони.",
-				"reward_coins": 460,
-				"reward_xp": 900,
-			}
+			stages_en = ["1. Climb to patrol altitude corridor", "2. Intercept hostile strike UAVs", "3. Neutralize remaining ground support"]
+			stages_ua = ["1. Набір висоти на перехоплення маршрутів", "2. Перехоплення ударних БПЛА", "3. Зачистка залишкових цілей"]
+	return {
+		"code": "TAC-%02d" % mid,
+		"title": str(row["en"]) if is_en else str(row["ua"]),
+		"difficulty": str(row["diff_en"]) if is_en else str(row["diff_ua"]),
+		"color": Color(str(row["col"])),
+		"stages": stages_en if is_en else stages_ua,
+		"win_condition": str(row["win_en"]) if is_en else str(row["win_ua"]),
+		"fail_condition": "Time expires or all sortie airframes lost." if is_en else "Вичерпано час операції або втрачено всі борти.",
+		"reward_coins": int(row["coins"]),
+		"reward_xp": int(row["xp"]),
+		"archetype": arch,
+		"extra_inf": int(row["extra_inf"]),
+		"extra_veh": int(row["extra_veh"]),
+	}
 
 
 static func _special_spec(special_id: int, is_en: bool) -> Dictionary:
