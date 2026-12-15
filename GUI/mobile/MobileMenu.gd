@@ -4438,39 +4438,50 @@ func _build_drone() -> void:
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for side in ["left", "right", "top", "bottom"]:
-		overlay.add_theme_constant_override("margin_%s" % side, _gap(14))
+		overlay.add_theme_constant_override("margin_%s" % side, _gap(10))
 	showroom_card.add_child(overlay)
 
 	var ov_box := VBoxContainer.new()
 	ov_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ov_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ov_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(ov_box)
 
 	# Top Specs Overlay
 	var info_panel := _panel(Color(0.031, 0.031, 0.036, 0.88), VoltThemeScript.BORDER_STRONG, 1, 12)
+	info_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ov_box.add_child(info_panel)
 
 	var info_v := VBoxContainer.new()
+	info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_v.add_theme_constant_override("separation", _gap(2))
 	info_panel.add_child(info_v)
 
 	var info_top := HBoxContainer.new()
+	info_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_v.add_child(info_top)
 
-	_hangar_drone_name = _label("«ГРІМ-7»", 22, VoltThemeScript.TEXT, VoltThemeScript.font_display())
+	_hangar_drone_name = _label("«ГРІМ-7»", 20, VoltThemeScript.TEXT, VoltThemeScript.font_display())
+	_hangar_drone_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hangar_drone_name.clip_text = true
+	_hangar_drone_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_top.add_child(_hangar_drone_name)
-
-	info_top.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
 	# Decorative 360° pill removed from Hangar (swipe orbit works directly).
 
-	_hangar_drone_tag = _label("ТАКТИЧНИЙ 8–10\" • FPV", 12, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	_hangar_drone_tag = _label("ТАКТИЧНИЙ 8–10\" • FPV", 11, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
+	_hangar_drone_tag.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hangar_drone_tag.clip_text = true
+	_hangar_drone_tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_v.add_child(_hangar_drone_tag)
 	_hangar_specs_lbl = _label("МАСА: 1400 г • TWR: 3.5:1 • МОТОРИ: 1350 KV",
-			11, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+			10, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+	_hangar_specs_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hangar_specs_lbl.clip_text = true
+	_hangar_specs_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_v.add_child(_hangar_specs_lbl)
 	info_v.add_child(_build_weapon_row("hangar"))
 	info_v.add_child(_build_perf_bars_row(_hangar_perf_bars))
@@ -4478,24 +4489,28 @@ func _build_drone() -> void:
 
 	ov_box.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
-	# Centered Bottom Selection Bar
+	# Centered Bottom Selection Bar (responsive width so buttons never clip on any phone)
 	var sel_bar := HBoxContainer.new()
+	sel_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sel_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	sel_bar.add_theme_constant_override("separation", _gap(10))
+	sel_bar.add_theme_constant_override("separation", _gap(8))
 	ov_box.add_child(sel_bar)
 
-	_hangar_select_btn = _button("ОБРАТИ ЦЕЙ ДРОН", 54, true)
-	_hangar_select_btn.custom_minimum_size = Vector2(_fs(340), _fs(54))
-	_hangar_select_btn.add_theme_constant_override("h_separation", _gap(8))
+	_hangar_select_btn = _button("ОБРАТИ ЦЕЙ ДРОН", 48, true)
+	_hangar_select_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hangar_select_btn.custom_minimum_size = Vector2(_fs(180), _fs(48))
+	_hangar_select_btn.clip_text = true
+	_hangar_select_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_hangar_select_btn.add_theme_constant_override("h_separation", _gap(6))
 	_hangar_select_btn.pressed.connect(_on_hangar_choose_pressed)
 	sel_bar.add_child(_hangar_select_btn)
 
-	var hangar_shell_btn := _button("", 54, false, "secondary")
+	var hangar_shell_btn := _button("", 48, false, "secondary")
 	hangar_shell_btn.name = "HangarShellSpinButton"
 	hangar_shell_btn.icon = MenuIcons.icon_rotate(VoltThemeScript.YELLOW, 20)
 	hangar_shell_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hangar_shell_btn.expand_icon = false
-	hangar_shell_btn.custom_minimum_size = Vector2(_ui_sz(50), _fs(54))
+	hangar_shell_btn.custom_minimum_size = Vector2(_ui_sz(48), _fs(48))
 	hangar_shell_btn.tooltip_text = "Скид гільз" if not is_en else "Roll & drop shells"
 	hangar_shell_btn.pressed.connect(func():
 		if _hangar_diorama != null and is_instance_valid(_hangar_diorama):
@@ -4753,8 +4768,9 @@ func _build_weapon_row(ctx: String = "flight") -> HBoxContainer:
 	var is_en := MenuUI.is_english()
 	var row := HBoxContainer.new()
 	row.name = "WeaponSelectorRow"
-	row.add_theme_constant_override("separation", _gap(6))
-	var title := _label("WEAPON:" if is_en else "ЗБРОЯ:", 11, VoltThemeScript.STONE_DIM,
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", _gap(4))
+	var title := _label("WEAPON:" if is_en else "ЗБРОЯ:", 10, VoltThemeScript.STONE_DIM,
 			VoltThemeScript.font_mono())
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(title)
@@ -4766,11 +4782,12 @@ func _build_weapon_row(ctx: String = "flight") -> HBoxContainer:
 		"rocket": "RKT" if is_en else "РАКЕТА",
 	}
 	for weapon_id in DroneWeaponsScript.ids():
-		var btn := _button(str(captions[weapon_id]), 32, false)
+		var btn := _button(str(captions[weapon_id]), 30, false)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(_ui_sz(44), _ui_sz(32))
-		btn.clip_text = false
-		btn.add_theme_font_size_override("font_size", _fs_small(11))
+		btn.custom_minimum_size = Vector2(0, _ui_sz(30))
+		btn.clip_text = true
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		btn.add_theme_font_size_override("font_size", _fs_small(10))
 		btn.pressed.connect(_on_weapon_selected.bind(weapon_id, ctx))
 		row.add_child(btn)
 		_weapon_buttons.append({"id": weapon_id, "btn": btn, "ctx": ctx, "row": row})
@@ -4798,7 +4815,7 @@ func _sync_weapon_selector_ui() -> void:
 		btn.modulate.a = 0.38 if locked_pod else 1.0
 		var shown_active := active if allowed else "none"
 		var variant := "primary" if wid == shown_active else "secondary"
-		VoltThemeScript.apply_button_variant(btn, variant, 10, _gap(8), _gap(4))
+		VoltThemeScript.apply_button_variant(btn, variant, 8, _gap(4), _gap(3))
 
 
 ## Re-seats the hangar model with the currently mounted pod so the whole

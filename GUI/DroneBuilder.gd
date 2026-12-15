@@ -341,7 +341,7 @@ func _build_ui() -> void:
 	btm_h.add_child(save_btn)
 
 	var launch_btn := Button.new()
-	launch_btn.text = "⚡ ТЕСТОВИЙ ВИЛІТ (БОЙОВИЙ ПОЛІГОН)"
+	launch_btn.text = "ТЕСТОВИЙ ВИЛІТ (БОЙОВИЙ ПОЛІГОН)"
 	launch_btn.custom_minimum_size = Vector2(0, 46)
 	launch_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var l_sb := StyleBoxFlat.new()
@@ -656,7 +656,7 @@ func _build_center_viewport() -> Control:
 	btn_spin.pressed.connect(func(): _auto_spin = not _auto_spin)
 	view_h.add_child(btn_spin)
 
-	var btn_props := MenuUI.button("⚡ ТЕСТ МОТОРІВ", 30)
+	var btn_props := MenuUI.button("ТЕСТ МОТОРІВ", 30)
 	btn_props.pressed.connect(func(): _props_spinning = not _props_spinning)
 	view_h.add_child(btn_props)
 
@@ -1080,13 +1080,13 @@ func _update_telemetry() -> void:
 			_badge_twr.text = "⚠️ CRITICAL OVERLOAD: UNCONTROLLABLE" if is_en else "⚠️ КРИТИЧНЕ ПЕРЕВАНТАЖЕННЯ: ВТРАТА КЕРОВАНОСТІ"
 			_badge_twr.add_theme_color_override("font_color", MenuUI.DANGER)
 		elif twr < 3.0:
-			_badge_twr.text = "⚡ HEAVY TACTICAL (HIGH INERTIA)" if is_en else "⚡ ТАКТИЧНИЙ ВАНТАЖНИЙ (ВИСОКА ІНЕРЦІЯ)"
+			_badge_twr.text = "HEAVY TACTICAL (HIGH INERTIA)" if is_en else "ТАКТИЧНИЙ ВАНТАЖНИЙ (ВИСОКА ІНЕРЦІЯ)"
 			_badge_twr.add_theme_color_override("font_color", MenuUI.WARN_AMBER)
 		elif twr < 6.0:
-			_badge_twr.text = "🚀 BALANCED / FREESTYLE (OPTIMAL RESPONSE)" if is_en else "🚀 ЗБАЛАНСОВАНИЙ / ФРІСТАЙЛ (ОПТИМАЛЬНА ДИНАМІКА)"
+			_badge_twr.text = "BALANCED / FREESTYLE (OPTIMAL RESPONSE)" if is_en else "ЗБАЛАНСОВАНИЙ / ФРІСТАЙЛ (ОПТИМАЛЬНА ДИНАМІКА)"
 			_badge_twr.add_theme_color_override("font_color", MenuUI.ACCENT)
 		else:
-			_badge_twr.text = "⚡⚡ EXTREME SPORT / RACING" if is_en else "⚡⚡ ЕКСТРЕМАЛЬНИЙ СПОРТ / РЕЙСИНГ"
+			_badge_twr.text = "EXTREME SPORT / RACING" if is_en else "ЕКСТРЕМАЛЬНИЙ СПОРТ / РЕЙСИНГ"
 			_badge_twr.add_theme_color_override("font_color", MenuUI.MIL_GREEN_LIGHT)
 
 	# Combat Profile Matrix

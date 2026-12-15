@@ -311,7 +311,7 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 				var cs := CollisionShape3D.new()
 				var tri := mi.mesh.create_trimesh_shape()
 				if tri is ConcavePolygonShape3D:
-					(tri as ConcavePolygonShape3D).backface_collision = false
+					(tri as ConcavePolygonShape3D).backface_collision = true
 				cs.shape = tri
 				cs.transform = mi.transform
 				col_body.add_child(cs)
@@ -485,8 +485,7 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 							or shape_lname.contains("floor") or shape_lname.contains("road"):
 						is_ground_shape = true
 					var tri := cs.shape as ConcavePolygonShape3D
-					if tri.backface_collision:
-						tri.backface_collision = false
+					tri.backface_collision = not is_ground_shape
 
 	# 2. Build exact hollow-preserving ConcavePolygonShape3D for hero structures
 	# that had collide=False in Blender (cooling tower, pipe tunnel, billboard, hall roofs)
@@ -568,7 +567,7 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 		var cs := CollisionShape3D.new()
 		cs.name = "ConcaveHull"
 		var cshape := ConcavePolygonShape3D.new()
-		cshape.backface_collision = false
+		cshape.backface_collision = true
 		cshape.set_faces(extra_tris)
 		cs.shape = cshape
 		struct_body.add_child(cs)

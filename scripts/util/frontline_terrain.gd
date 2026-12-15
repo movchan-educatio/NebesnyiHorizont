@@ -2023,6 +2023,19 @@ static func _build_mountain_backdrop(root: Node3D, map_name: String) -> void:
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi)
+	var mtn_faces := mesh.get_faces()
+	if not mtn_faces.is_empty():
+		var mtn_body := StaticBody3D.new()
+		mtn_body.name = "MountainBackdropCollision"
+		mtn_body.collision_layer = 1
+		mtn_body.collision_mask = 1
+		var mtn_cs := CollisionShape3D.new()
+		var mtn_tri := ConcavePolygonShape3D.new()
+		mtn_tri.backface_collision = true
+		mtn_tri.set_faces(mtn_faces)
+		mtn_cs.shape = mtn_tri
+		mtn_body.add_child(mtn_cs)
+		root.add_child(mtn_body)
 
 
 static func _pick_outer_horizon_point(rng: RandomNumberGenerator,
@@ -2676,8 +2689,8 @@ static func _get_or_build_surface_trimesh(mesh: Mesh, surface_idx: int) -> Conca
 		shape = sm.create_trimesh_shape() as ConcavePolygonShape3D
 	if shape == null:
 		return null
-	if shape.backface_collision:
-		shape.backface_collision = false
+	# Two-sided trimesh prevents drones clipping through single-sided building walls/roofs
+	shape.backface_collision = true
 	_trimesh_cache[key] = shape
 	return shape
 

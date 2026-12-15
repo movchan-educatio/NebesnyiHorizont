@@ -757,7 +757,7 @@ func _build_steel_colliders() -> void:
 			if world_faces.size() < 3:
 				continue
 			var tri := ConcavePolygonShape3D.new()
-			tri.backface_collision = false
+			tri.backface_collision = true
 			tri.set_faces(world_faces)
 			var sb := StaticBody3D.new()
 			sb.name = "WorldSteel_%s" % str(entry[0])
@@ -794,7 +794,7 @@ func _build_steel_colliders() -> void:
 				continue
 			built_entries.append([String(mi.name), world_faces])
 			var tri := ConcavePolygonShape3D.new()
-			tri.backface_collision = false
+			tri.backface_collision = true
 			tri.set_faces(world_faces)
 			var sb := StaticBody3D.new()
 			sb.name = "WorldSteel_%s" % mi.name
@@ -1075,7 +1075,7 @@ func _build_world_map_colliders(mc: Node, container: Node3D, to_level: Transform
 				continue
 			var ncon := ConcavePolygonShape3D.new()
 			ncon.set_faces(wf)
-			ncon.backface_collision = false
+			ncon.backface_collision = true
 			var ncs_con := CollisionShape3D.new()
 			ncs_con.name = "W_%s" % cs.name
 			ncs_con.shape = ncon
@@ -1118,7 +1118,7 @@ func _harden_rig_colliders(node: Node) -> void:
 		for cs_node in body.find_children("*", "CollisionShape3D", true, false):
 			var shape: Shape3D = (cs_node as CollisionShape3D).shape
 			if shape is ConcavePolygonShape3D:
-				(shape as ConcavePolygonShape3D).backface_collision = false
+				(shape as ConcavePolygonShape3D).backface_collision = true
 	for child in node.get_children():
 		_harden_rig_colliders(child)
 

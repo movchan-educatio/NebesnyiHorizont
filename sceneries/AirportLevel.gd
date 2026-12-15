@@ -867,10 +867,9 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 				var faces := merged.get_faces()
 				if not faces.is_empty():
 					var shape := ConcavePolygonShape3D.new()
-					# These shells have real thickness, so one-sided faces are
-					# enough: back-face collision doubled the BVH work and made
-					# the drone snag on hidden interior walls.
-					shape.backface_collision = false
+					# Keep ground surfaces single-sided; enforce two-sided collision on
+					# buildings/hangars/terminals so thin or inverted walls never allow clip-through.
+					shape.backface_collision = not (String(key) in ["Steppe", "ApronSlab", "Asphalt"])
 					shape.set_faces(faces)
 					var sb := StaticBody3D.new()
 					sb.name = mi2.name + "_Col"

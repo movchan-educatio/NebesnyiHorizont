@@ -235,6 +235,7 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 	col_body.collision_mask = 1
 	var col_shape := CollisionShape3D.new()
 	var concave := ConcavePolygonShape3D.new()
+	concave.backface_collision = true
 	concave.set_faces(outer_mesh.get_faces())
 	col_shape.shape = concave
 	col_body.add_child(col_shape)

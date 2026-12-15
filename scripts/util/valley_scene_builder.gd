@@ -227,6 +227,21 @@ static func build_valley_mountains(scene_root: Node3D, base_y: float = 0.0,
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	holder.add_child(mi)
 
+	# Solid two-sided trimesh collision so drones can never fly through the mountain ring
+	var m_faces := m_mesh.get_faces()
+	if not m_faces.is_empty():
+		var m_body := StaticBody3D.new()
+		m_body.name = "MountainRingCollision"
+		m_body.collision_layer = 1
+		m_body.collision_mask = 1
+		var m_cs := CollisionShape3D.new()
+		var m_tri := ConcavePolygonShape3D.new()
+		m_tri.backface_collision = true
+		m_tri.set_faces(m_faces)
+		m_cs.shape = m_tri
+		m_body.add_child(m_cs)
+		holder.add_child(m_body)
+
 	return holder
 
 

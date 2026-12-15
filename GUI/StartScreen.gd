@@ -417,7 +417,7 @@ func _build_home_action() -> void:
 
 	# Always-available first-strike training.  It is deliberately separate from
 	# the campaign mode tabs and never writes campaign mission records.
-	_quick_ct_btn = MenuUI.feel_button("🎯 БОЙОВЕ ТРЕНУВАННЯ: 3 КРОКИ", 58, false)
+	_quick_ct_btn = MenuUI.feel_button("БОЙОВЕ ТРЕНУВАННЯ: 3 КРОКИ", 58, false)
 	_quick_ct_btn.add_theme_font_size_override("font_size", 19)
 	_quick_ct_btn.add_theme_stylebox_override("normal",
 			MenuUI.feel_style(Color(0.16, 0.11, 0.04, 0.94), MenuUI.WARN_AMBER, 2, 1, 18, 10))
@@ -577,9 +577,9 @@ func _refresh_home_language() -> void:
 	if _quick_ct_btn != null:
 		var ct_done := Global.is_combat_training_completed()
 		_quick_ct_btn.text = ("✓ COMBAT TRAINING DONE · REPEAT" if ct_done \
-				else "🎯 COMBAT TRAINING: 3 STEPS") if is_en \
+				else "COMBAT TRAINING: 3 STEPS") if is_en \
 				else ("✓ БОЙОВЕ ТРЕНУВАННЯ ПРОЙДЕНО · ПОВТОРИТИ" if ct_done \
-				else "🎯 БОЙОВЕ ТРЕНУВАННЯ: 3 КРОКИ")
+				else "БОЙОВЕ ТРЕНУВАННЯ: 3 КРОКИ")
 	if _lang_btn != null:
 		_lang_btn.text = "🌐 EN → UA" if is_en else "🌐 UA → EN"
 	if _mode_bar_heading != null:

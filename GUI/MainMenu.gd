@@ -225,7 +225,7 @@ const BRIEFINGS := {
 		"time": "20:00 хв",
 		"diff": "ЕКСТРЕМ",
 		"desc": "Повітряне перехоплення високошвидкісної БПЛА-мішені «Дельта-Х».",
-		"intel": "Радіолокаційними постами полігону зафіксовано одиночний високошвидкісний БПЛА-мішень «Дельта-Х», що прямує на захищений енерговузол. Крейсерська швидкість 58–72 км/год за автопілотом. Час на реакцію обмежений.",
+		"intel": "Радіолокаційними постами полігону зафіксовано одиночний високошвидкісний БПЛА-мішень «Дельта-Х», що прямує на захищений енерговузол. Крейсерська швидкість 58–72 км/год по заданому маршруту. Час на реакцію обмежений.",
 		"tasks": [
 			"Вийти на точку рандеву з випередженням курсу цілі",
 			"Розігнати перехоплювач до максимальної швидкості у похилому пікіруванні",
@@ -780,7 +780,7 @@ func _build() -> void:
 	foot_spacer2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom_bar.add_child(foot_spacer2)
 
-	var help_btn := MenuUI.feel_button("📖 Довідка", 34, false)
+	var help_btn := MenuUI.feel_button("Довідка", 34, false)
 	help_btn.custom_minimum_size.x = 140
 	help_btn.pressed.connect(_go.bind(HELP_SCREEN))
 	bottom_bar.add_child(help_btn)
@@ -855,9 +855,9 @@ func _build_recon_card() -> Control:
 	# Explicit first-strike training: one tank, three steps, no campaign record.
 	var ct_done := Global.is_combat_training_completed()
 	_quick_ct_btn = MenuUI.feel_button(_ui_text(
-			"🎯 БОЙОВЕ ТРЕНУВАННЯ: 3 КРОКИ" if not ct_done \
+			"БОЙОВЕ ТРЕНУВАННЯ: 3 КРОКИ" if not ct_done \
 					else "✓ БОЙОВЕ ТРЕНУВАННЯ ПРОЙДЕНО · ПОВТОРИТИ",
-			"🎯 COMBAT TRAINING: 3 STEPS" if not ct_done \
+			"COMBAT TRAINING: 3 STEPS" if not ct_done \
 					else "✓ COMBAT TRAINING DONE · REPEAT"), 34, false)
 	_quick_ct_btn.add_theme_font_size_override("font_size", 11)
 	_quick_ct_btn.add_theme_color_override("font_color", MenuUI.FPV_AMBER)
@@ -2294,11 +2294,11 @@ func _update_drone_intel() -> void:
 	else:
 		ammo_text = ("%dx TACTICAL PAYLOAD" if is_en else "%dх ТАКТ. НАВАНТ.") % ammo
 	if is_en:
-		_drone_sub_lbl.text = "⚖️ MASS: %.2f kg  ·  ⚡ MOTORS: %d KV  ·  🚀 TWR: %.1f:1  ·  💣 %s" % [
+		_drone_sub_lbl.text = "MASS: %.2f kg  ·  MOTORS: %d KV  ·  TWR: %.1f:1  ·  %s" % [
 			total_mass, int(p.get("kv", 2200)), float(p.get("twr", 6.0)), ammo_text
 		]
 	else:
-		_drone_sub_lbl.text = "⚖️ Маса: %.2f кг  ·  ⚡ Мотори: %d KV  ·  🚀 Тяга: %.1f:1  ·  💣 %s" % [
+		_drone_sub_lbl.text = "Маса: %.2f кг  ·  Мотори: %d KV  ·  Тяга: %.1f:1  ·  %s" % [
 			total_mass, int(p.get("kv", 2200)), float(p.get("twr", 6.0)), ammo_text
 		]
 

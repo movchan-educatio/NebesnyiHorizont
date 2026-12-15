@@ -6734,8 +6734,8 @@ func _on_aa_gun_destroyed(points: int, gun: Node3D = null) -> void:
 func _on_vehicle_mobility_kill(_vehicle: Node3D) -> void:
 	Haptics.trigger_ui_tap()
 	CombatSfxScript.play_hitmarker(self, false)
-	_set_flash(_txt("⚡ ХІД ЗБИТО (MOBILITY KILL)! ЦІЛЬ ЗНЕРУХОМЛЕНО — ДОБИВАЙТЕ!",
-			"⚡ MOBILITY KILL! TARGET IMMOBILIZED — FINISH IT!"))
+	_set_flash(_txt("ХІД ЗБИТО! ЦІЛЬ ЗНЕРУХОМЛЕНО — ДОБИВАЙТЕ!",
+			"MOBILITY KILL! TARGET IMMOBILIZED — FINISH IT!"))
 
 
 func _spawn_special_strike(ew_breach: bool) -> void:

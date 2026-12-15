@@ -844,15 +844,16 @@ func apply_to_drone(drone: Node, index: int) -> void:
 			if body_col.shape.get_reference_count() > 1:
 				cyl = cyl.duplicate() as CylinderShape3D
 				body_col.shape = cyl
-			cyl.radius = clampf(maxf(dim.x, dim.z) * 0.5, 0.21, 0.80)
-			cyl.height = clampf(dim.y, 0.20, 0.65)
+			# Tight airframe collider so small & mid drones clear narrow arches/windows cleanly
+			cyl.radius = clampf(maxf(dim.x, dim.z) * 0.42, 0.12, 0.72)
+			cyl.height = clampf(dim.y * 0.85, 0.10, 0.55)
 		elif body_col.shape is BoxShape3D:
 			var box := body_col.shape as BoxShape3D
 			if body_col.shape.get_reference_count() > 1:
 				box = box.duplicate() as BoxShape3D
 				body_col.shape = box
-			box.size = Vector3(clampf(dim.x, 0.42, 1.60),
-					clampf(dim.y, 0.20, 0.65), clampf(dim.z, 0.42, 1.60))
+			box.size = Vector3(clampf(dim.x * 0.84, 0.24, 1.44),
+					clampf(dim.y * 0.85, 0.10, 0.55), clampf(dim.z * 0.84, 0.24, 1.44))
 	# If a live FPV rig is already attached, remember its authored offset before
 	# the anti-clip code starts nudging the camera away from nearby geometry.
 	var fpv_cam := drone.get_node_or_null("FPVCamera") as Camera3D
@@ -1698,6 +1699,10 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 				# Select the forward half of rotors relative to the drone's actual rotor span
 				# so scaled hexacopters (Baba Yaga) and offset-origin quads always show front props.
 				var is_front := (pv_pos.z < z_mid + 0.005) if z_span > 0.02 else (pv_pos.z <= 0.02)
+				# Hide the nose-center rotor on hexacopter heavy bombers (АТЛАНТ-6 / baba_yaga)
+				# so it never blocks the central FPV sightline; keep outer left/right front props.
+				if heavy_bomber and absf(pv_pos.x) < 0.25:
+					is_front = false
 				if pid == "wraith" or pid == "sokil_vtol" or bool(p.get("fixed_wing", false)):
 					is_front = false
 				pv.visible = is_front and show_fpv_props
