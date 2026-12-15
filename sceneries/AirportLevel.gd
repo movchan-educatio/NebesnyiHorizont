@@ -7,6 +7,7 @@ extends "res://sceneries/BigLevel.gd"
 
 const MAP_MODELS := "res://maps/airport_new/models/"
 const MAP_TEX := "res://maps/airport_new/textures/"
+const PbrMapGraphicsScript := preload("res://scripts/util/pbr_map_graphics.gd")
 const MAP_DATA := "res://maps/airport_new/data/"
 const LOWPOLY_PROPS := "res://Assets/handcrafted/props_lowpoly/"
 const FRONTLINE_DIR := "res://Assets/frontline/"
@@ -210,13 +211,7 @@ func _apply_airport_grade() -> void:
 		env.ssao_enabled = false
 		env.ssil_enabled = false
 		env.ssr_enabled = false
-		if mobile:
-			env.glow_enabled = false
-		else:
-			env.glow_enabled = QualityManagerScript.get_active_level() > QualityManagerScript.Level.LOW
-			env.glow_intensity = 0.24
-			env.glow_strength = 0.60
-			env.glow_bloom = 0.04
+		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "airport")
 
 	if sun != null:
 		sun.rotation_degrees = Vector3(-28.0, -56.0, 0.0)
@@ -579,6 +574,7 @@ func _flat_mat(mat_name: String, col: Color, rough: float = 0.92, metal: float =
 	m.roughness = rough
 	m.metallic = metal
 	m.metallic_specular = 0.12
+	PbrMapGraphicsScript.apply_markings_microdetail(m)
 	return m
 
 

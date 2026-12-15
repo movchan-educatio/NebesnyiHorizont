@@ -197,7 +197,7 @@ func _load_wav(res_path: String) -> AudioStream:
 		var s := ResourceLoader.load(res_path) as AudioStream
 		if s != null:
 			return s
-	if FileAccess.file_exists(res_path) and AudioStreamWAV.has_method("load_from_file"):
+	if FileAccess.file_exists(res_path) and ClassDB.class_has_method(&"AudioStreamWAV", &"load_from_file"):
 		return AudioStreamWAV.load_from_file(res_path)
 	return null
 

@@ -335,6 +335,17 @@ func load_graphics_settings() -> String:
 			if not sim_mobile12:
 				graphics_settings["defaults_version"] = 12
 				save_graphics_settings()
+		# v13: Apple Silicon Metal (iOS) defaults to MEDIUM PC-level preset with AF X8,
+		# 2048 soft shadows, HDR glow, and adaptive 60 FPS 3D scaling.
+		if defaults_version < 13:
+			var sim_mobile13 := OS.has_environment("MOBILE_UI") and not (OS.get_name() == "iOS" or OS.has_feature("mobile"))
+			if _is_mobile_platform() and not sim_mobile13:
+				graphics_settings["quality"] = QualityPreset.MEDIUM
+				graphics_settings["af"] = GameAF.X8
+				graphics_settings["shadows"] = Shadows.MEDIUM
+			if not sim_mobile13:
+				graphics_settings["defaults_version"] = 13
+				save_graphics_settings()
 		update_window_mode()
 		update_resolution()
 		update_msaa()
@@ -356,15 +367,15 @@ func load_graphics_settings() -> String:
 		text = "Could not open graphics configuration file."
 		text = "%s\nThe defaut settings will be loaded." % err
 	else:
-		# Fresh install: Desktop dedicated GPUs start HIGH, Intel UHD starts MEDIUM.
+		# Fresh install: Desktop dedicated GPUs start HIGH, Intel UHD & iOS Metal start MEDIUM.
 		var sim_mobile := OS.has_environment("MOBILE_UI") and not (OS.get_name() == "iOS" or OS.has_feature("mobile"))
 		var desktop_high := _is_dedicated_gpu() and not _is_mobile_platform()
-		var desktop_mid := not desktop_high and not _is_mobile_platform() and not _is_very_weak_gpu()
-		graphics_settings["defaults_version"] = 12
-		graphics_settings["quality"] = QualityPreset.HIGH if desktop_high else (QualityPreset.MEDIUM if desktop_mid else QualityPreset.LOW)
+		var mid_tier := not desktop_high and (_is_mobile_platform() or not _is_very_weak_gpu())
+		graphics_settings["defaults_version"] = 13
+		graphics_settings["quality"] = QualityPreset.HIGH if desktop_high else (QualityPreset.MEDIUM if mid_tier else QualityPreset.LOW)
 		graphics_settings["msaa"] = GameMSAA.OFF
-		graphics_settings["af"] = GameAF.X8 if desktop_high else (GameAF.X4 if desktop_mid else GameAF.X2)
-		graphics_settings["shadows"] = Shadows.HIGH if desktop_high else (Shadows.MEDIUM if desktop_mid else Shadows.LOW)
+		graphics_settings["af"] = GameAF.X8 if (desktop_high or _is_mobile_platform()) else (GameAF.X4 if mid_tier else GameAF.X2)
+		graphics_settings["shadows"] = Shadows.HIGH if desktop_high else (Shadows.MEDIUM if mid_tier else Shadows.LOW)
 		graphics_settings["vsync"] = true
 		graphics_settings["fps_limit"] = _mobile_refresh_cap(60) if _is_mobile_platform() else 60
 		graphics_settings["eco_mode"] = false

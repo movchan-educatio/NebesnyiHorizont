@@ -3,6 +3,7 @@ extends "res://sceneries/BigLevel.gd"
 ## Географія з maps/oil_rig (49 гейтів, 5 спавнів, WaterKillZone), усе інше —
 ## BigLevel. Бойові спавни навмисно заглушені, як в UmanLevel.
 
+const PbrMapGraphicsScript := preload("res://scripts/util/pbr_map_graphics.gd")
 const MAP_SCENE := "res://maps/oil_rig/oil_rig_map.tscn"
 const MapRuntimeScript = preload("res://maps/oil_rig/scripts/map_runtime.gd")
 const RIG_SCALE: float = 0.35
@@ -309,8 +310,7 @@ func _tune_map_environment() -> void:
 		env.volumetric_fog_density = 0.0
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
-		env.ssao_enabled = false
-		env.glow_enabled = false
+		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "oilrig")
 		var pano := PanoramaSkyMaterial.new()
 		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
 		var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) \

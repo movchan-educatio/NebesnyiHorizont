@@ -1443,7 +1443,7 @@ func _tune_map_environment() -> void:
 		env.fog_height_density = 0.0065
 		env.fog_aerial_perspective = maxf(env.fog_aerial_perspective, 0.35)
 		if OS.get_name() == "iOS" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
-			env.glow_enabled = false
+			env.glow_enabled = QualityManager.get_active_level() >= QualityManager.Level.MEDIUM and not QualityManager.is_eco_mode()
 		var old_vfill := get_node_or_null("FillLight")
 		if old_vfill != null:
 			old_vfill.queue_free()

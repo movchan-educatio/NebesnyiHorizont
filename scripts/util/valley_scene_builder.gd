@@ -2,6 +2,7 @@ class_name ValleySceneBuilder
 extends RefCounted
 
 const OPEN_TOWER := preload("res://scripts/util/open_tower.gd")
+const PBR_GRAPHICS := preload("res://scripts/util/pbr_map_graphics.gd")
 
 ## Builds photorealistic FPV simulator valley landmarks inspired by FeelFPV / TRYP:
 ## 1. Surrounding valley mountain ring & rolling grassy hills.
@@ -19,13 +20,19 @@ static func _make_pbr_mat(albedo: Color, roughness: float = 0.88, metallic: floa
 	m.albedo_color = albedo
 	m.roughness = roughness
 	m.metallic = metallic
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if not tex_path.is_empty() and ResourceLoader.exists(tex_path):
 		m.albedo_texture = load(tex_path)
+		m.uv1_triplanar = true
 		m.uv1_world_triplanar = true
 		m.uv1_scale = Vector3(triplanar_scale, triplanar_scale, triplanar_scale)
-	if not normal_path.is_empty() and ResourceLoader.exists(normal_path):
-		m.normal_enabled = true
-		m.normal_texture = load(normal_path)
+		if not normal_path.is_empty() and ResourceLoader.exists(normal_path):
+			m.normal_enabled = true
+			m.normal_texture = load(normal_path)
+	else:
+		var pbr_set := PBR_GRAPHICS.auto_pbr_set_for_surface(albedo, roughness, metallic)
+		if not pbr_set.is_empty():
+			PBR_GRAPHICS.apply_pbr_set(m, pbr_set, maxf(triplanar_scale, 0.20), 0.72, 0.50)
 	return m
 
 

@@ -191,22 +191,22 @@ static func params() -> Dictionary:
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": false, "fxaa": false}, true)
 			Level.MEDIUM:
-				p.merge({"scale_3d": 0.80, "min_scale": 0.55, "max_scale": 0.85,
+				p.merge({"scale_3d": 0.85, "min_scale": 0.66, "max_scale": 0.92,
 					"adaptive": true, "target_fps": mobile_target,
-					"grass_count": 1900, "grass_range": 24.0,
-					"veg_range": 740.0, "veg_density": 0.68, "mesh_lod": 1.35,
-					"shadow_splits": 2, "shadow_distance": 115.0, "shadow_atlas": 2048,
-					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+					"grass_count": 2100, "grass_range": 26.0,
+					"veg_range": 780.0, "veg_density": 0.72, "mesh_lod": 1.05,
+					"shadow_splits": 2, "shadow_distance": 140.0, "shadow_atlas": 2048,
+					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": true, "fxaa": false}, true)
 			Level.HIGH:
-				p.merge({"scale_3d": 0.80, "min_scale": 0.58, "max_scale": 0.86,
+				p.merge({"scale_3d": 0.90, "min_scale": 0.70, "max_scale": 0.96,
 					"adaptive": true, "target_fps": mobile_target,
-					"grass_count": 2600, "grass_range": 26.0,
-					"veg_range": 900.0, "veg_density": 0.76, "mesh_lod": 1.15,
-					"shadow_splits": 2, "shadow_distance": 135.0, "shadow_atlas": 2048,
-					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+					"grass_count": 2800, "grass_range": 30.0,
+					"veg_range": 940.0, "veg_density": 0.80, "mesh_lod": 0.90,
+					"shadow_splits": 3, "shadow_distance": 165.0, "shadow_atlas": 2048,
+					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": true, "fxaa": false}, true)

@@ -2,6 +2,7 @@ extends "res://sceneries/BigLevel.gd"
 ## Руїни (ruins) — урбанізована промислова локація (фрістайл крізь отвори/вікна/тунелі +
 ## усі 4 бойові місії, 13 спецоперацій, бойове тренування й туторіал).
 
+const PbrMapGraphicsScript := preload("res://scripts/util/pbr_map_graphics.gd")
 const MAP_SCENE := "res://maps/ruins/FPV_Ruins_Map.glb"
 const RUINS_HDRI_PATH := "res://maps/ruins/industrial_sunset_puresky.hdr"
 const RuinsRingsScript = preload("res://maps/ruins/scripts/ruins_freestyle_rings.gd")
@@ -1023,14 +1024,7 @@ func _tune_map_environment() -> void:
 			env.fog_sun_scatter = 0.44
 			env.fog_aerial_perspective = 0.44
 			env.fog_sky_affect = 0.32
-		env.glow_enabled = not lowspec
-		if not lowspec:
-			env.glow_normalized = true
-			env.glow_intensity = 0.28
-			env.glow_strength = 0.52
-			env.glow_bloom = 0.06
-			env.glow_hdr_threshold = 1.24
-			env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "ruins")
 
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
