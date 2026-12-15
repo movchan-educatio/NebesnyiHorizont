@@ -449,12 +449,13 @@ func _ready() -> void:
 	Audio.load_audio_settings()
 	Controls.load_input_map(true)
 	KeyboardControls.ensure_bindings()
-	Global.load_menu_settings()
+	var embedded := has_meta("embedded_pause")
+	if not embedded:
+		Global.load_menu_settings()
 	if Global.menu_settings.has("selected_map"):
 		var sm := str(Global.menu_settings["selected_map"])
 		if not sm.is_empty():
 			_selected_map = sm
-	var embedded := has_meta("embedded_pause")
 	if Global.menu_settings.has("selected_mode"):
 		_selected_mode = Global.sanitize_play_mode(int(Global.menu_settings["selected_mode"]))
 	else:
@@ -3232,9 +3233,14 @@ func _build_play() -> void:
 		var btn := _button(m_title, 46, int(m["id"]) == _selected_mode)
 		btn.pressed.connect(func():
 			var m_id := Global.sanitize_play_mode(int(m["id"]))
-			if (_is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset)) and m_id != Global.PlayMode.TRAINING:
+			if _is_freestyle_map(_selected_map) and m_id != Global.PlayMode.TRAINING:
 				m_id = Global.PlayMode.TRAINING
+			elif m_id == Global.PlayMode.COMBAT and not DroneCatalog.is_combat(Global.drone_preset):
+				DroneCatalog.apply(DroneCatalog.first_combat_index())
+				Global.menu_settings["drone_preset"] = Global.drone_preset
 			_selected_mode = m_id
+			Global.play_mode = _selected_mode
+			Global.menu_settings["selected_mode"] = _selected_mode
 			_update_play_modes(modes_row)
 		)
 		btn.set_meta("mode_id", int(m["id"]))
@@ -4107,8 +4113,13 @@ func _launch(combat_training: bool = false) -> void:
 		_selected_special = 0
 		Global.special_mission = 0
 		DroneCatalog.apply(1)
-	# Умань або фрістайл-дрони — тільки режим фрістайлу на обраній карті.
-	elif _is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset):
+	# Нафтова платформа — тільки фрістайл; на бойових картах у режимі БОЙОВІ авто-підбираємо бойовий дрон.
+	elif _is_freestyle_map(_selected_map):
+		_selected_mode = Global.PlayMode.TRAINING
+		Global.combat_training = false
+		_selected_special = 0
+		Global.special_mission = 0
+	elif _selected_mode != Global.PlayMode.COMBAT and DroneCatalog.is_uman(Global.drone_preset):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.combat_training = false
 		_selected_special = 0
@@ -4116,6 +4127,8 @@ func _launch(combat_training: bool = false) -> void:
 	_selected_mode = Global.sanitize_play_mode(_selected_mode)
 	Global.play_mode = _selected_mode
 	if _selected_mode == Global.PlayMode.COMBAT:
+		if not DroneCatalog.is_combat(Global.drone_preset):
+			DroneCatalog.apply(DroneCatalog.first_combat_index())
 		Global.special_mission = _selected_special
 		if _selected_special > 0:
 			Global.combat_mission = 1

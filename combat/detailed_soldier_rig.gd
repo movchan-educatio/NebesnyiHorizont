@@ -180,7 +180,7 @@ func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		# A huge margin kept skinned meshes alive offscreen; the rig re-anchors
 		# its feet in local space, so the normal small margin is safe.
-		mi.extra_cull_margin = 2.5
+		mi.extra_cull_margin = 3.8
 
 	_anim_player = _find_animation_player(model)
 	if _uses_authored_anims and _anim_player != null:

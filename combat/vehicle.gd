@@ -28,7 +28,7 @@ const MODEL_PATHS := {
 }
 const MOBILE_HELI_MODEL := "res://Assets/vehicles/apache_hecu_half-life_mobile.glb"
 const MOBILE_TARGET_SCALE := 1.20
-const GLOBAL_VEHICLE_SCALE := 1.20
+const GLOBAL_VEHICLE_SCALE := 1.80
 const VEHICLE_GROUND_BOUND := 152.0
 const VEHICLE_AIR_BOUND := 168.0
 const MODEL_SIZE := {
@@ -1263,7 +1263,8 @@ func _weak_spot_multiplier(hit_position: Vector3) -> float:
 	var best := 1.0
 	for spot in _weak_spots:
 		var world: Vector3 = to_global(spot["pos"])
-		if hit_position.distance_to(world) > float(spot["radius"]):
+		var scaled_radius: float = float(spot["radius"]) * maxf(_base_scale.x / 1.20, 1.0)
+		if hit_position.distance_to(world) > scaled_radius:
 			continue
 		best = maxf(best, float(spot["mult"]))
 		var id: String = spot["name"]
@@ -2974,7 +2975,7 @@ func _fire_at_unit(target: Node3D, dmg_scale: float = 1.0) -> void:
 func _muzzle_world() -> Vector3:
 	if _barrel != null and is_instance_valid(_barrel):
 		var b_fwd := -_barrel.global_transform.basis.z
-		var b_len := 2.8 if kind == Kind.TANK else 1.5
+		var b_len := (2.8 if kind == Kind.TANK else 1.5) * maxf(_base_scale.z / 1.20, 1.0)
 		return _barrel.global_position + b_fwd * b_len
 	var forward := -global_transform.basis.z
 	return global_position + Vector3.UP * _muzzle_height + forward * (_half_len * 0.6)

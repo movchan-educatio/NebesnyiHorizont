@@ -667,6 +667,10 @@ func _ready() -> void:
 	Global.special_mission = intended_special_mission
 	Global.drone_preset = intended_drone_preset
 	Global.difficulty = intended_difficulty
+	if Global.play_mode == Global.PlayMode.COMBAT or Global.combat_training:
+		var cs_check := get_node_or_null("CombatSystem")
+		if cs_check != null and cs_check.has_method("ensure_active"):
+			cs_check.call("ensure_active")
 	_apply_flight_hud_defaults()
 
 	var d := get_node_or_null("Drone") as Drone
@@ -10479,11 +10483,8 @@ func _prewarm_scene_rendering() -> void:
 	var sfx_script = load("res://combat/sfx.gd")
 	var need_combat_warm := Global.play_mode == Global.PlayMode.COMBAT \
 			or Global.combat_training or OS.has_environment("DRONE_PREWARM_TEST")
-	if sfx_script != null:
-		if need_combat_warm and not _session_combat_fx_warmed:
-			sfx_script.prewarm()
-		else:
-			sfx_script.race_stream("gate")
+	if sfx_script != null and not need_combat_warm:
+		sfx_script.race_stream("gate")
 	var vp := get_viewport()
 	var prev: Camera3D = vp.get_camera_3d() if vp != null else null
 	var cam := Camera3D.new()
@@ -10502,6 +10503,9 @@ func _prewarm_scene_rendering() -> void:
 		var prewarmer_script = load("res://scripts/util/shader_prewarmer.gd")
 		if prewarmer_script != null:
 			prewarm_rig = prewarmer_script.prewarm_all(self, cam)
+		await tree.process_frame
+		if not is_inside_tree() or not is_instance_valid(self) or not is_instance_valid(cam):
+			return
 		ReconKillCamScript.prewarm()
 		KamikazeDroneScript.prewarm()
 	var sweep_steps := 1 if (OS.get_name() in ["iOS", "Android"]) else 2

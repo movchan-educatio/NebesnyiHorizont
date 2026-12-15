@@ -21,9 +21,9 @@ const CombatSfxScript = preload("res://combat/sfx.gd")
 ## closes fast.  The old 4.8 m / 3.2 m spheres demanded a pixel-perfect hit on
 ## a 16.5 m helicopter and a 3.8 m Shahed, so campaign 3/4 were unwinnable in
 ## practice.  These envelopes cover the airframe silhouette and the rotor disc.
-const KAMIKAZE_RADIUS_HELI := 8.4
-const KAMIKAZE_RADIUS_SHAHED := 6.0
-const KAMIKAZE_RADIUS_VEHICLE := 4.2
+const KAMIKAZE_RADIUS_HELI := 12.6
+const KAMIKAZE_RADIUS_SHAHED := 9.0
+const KAMIKAZE_RADIUS_VEHICLE := 6.3
 
 const SPAWN_FIRE_GRACE := 4.0
 const SPAWN_GRACE_QA_ENVS: Array[String] = [
@@ -68,6 +68,18 @@ var _grace_timer := SPAWN_FIRE_GRACE
 var _grace_was_armed := false
 
 
+var _combat_initialized := false
+
+
+func ensure_active() -> void:
+	if _combat_initialized:
+		return
+	if Global.play_mode == Global.PlayMode.COMBAT or Global.combat_training:
+		set_process(true)
+		set_physics_process(true)
+		_ready()
+
+
 func _ready() -> void:
 	var p_parent := get_parent()
 	if Global.play_mode != Global.PlayMode.COMBAT and not Global.combat_training:
@@ -77,6 +89,9 @@ func _ready() -> void:
 		if combat_hud is CanvasLayer:
 			(combat_hud as CanvasLayer).visible = false
 		return
+	if _combat_initialized:
+		return
+	_combat_initialized = true
 	_drone = p_parent.get_node_or_null("Drone") as Drone if p_parent != null else null
 	_flight_controller = _drone.get_node_or_null("FlightController") as FlightController if _drone != null else null
 	_range = p_parent.get_node_or_null("CombatRange") if p_parent != null else null

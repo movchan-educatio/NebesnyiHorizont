@@ -152,12 +152,13 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 	for p in get_preload_manifest(map_id):
 		if not queue.has(p) and p != scene_path:
 			queue.append(p)
-	queue.append(scene_path)
 
-	var total_items := maxi(1, queue.size())
+	var total_items := maxi(1, queue.size() + 1)
 	var held_refs: Array = []
 	var target_scene_packed: PackedScene = null
-	const MAX_IN_FLIGHT := 6
+	# Keep in-flight count low on cold boot so iOS threaded loader never races
+	# scene_path against heavy GLB imports (which caused 1st-try combat load failures).
+	const MAX_IN_FLIGHT := 2
 
 	var next_idx := 0
 	var completed := 0
@@ -219,22 +220,65 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 			await tree.process_frame
 		guard_frames += 1
 
+	LoadingScreenScript.set_progress(tree, 48.0,
+			_tx("ЗАВАНТАЖЕННЯ СЦЕНИ МІСІЇ…", "LOADING MISSION SCENE…"))
+	progress_frames += 1
+	await tree.process_frame
+
+	# Load the target level scene cleanly AFTER map GLBs finish streaming so
+	# ResourceLoader never hits cold-cache threaded contention on the 1st sortie.
+	if ResourceLoader.has_cached(scene_path):
+		var cached_scn := ResourceLoader.load(scene_path)
+		if cached_scn is PackedScene:
+			target_scene_packed = cached_scn as PackedScene
+	else:
+		var scn_err := ResourceLoader.load_threaded_request(scene_path, "PackedScene", false)
+		if scn_err == OK:
+			var scn_guard := 0
+			while scn_guard < 900:
+				var st_scn := ResourceLoader.load_threaded_get_status(scene_path)
+				if st_scn == ResourceLoader.THREAD_LOAD_LOADED:
+					var res_scn := ResourceLoader.load_threaded_get(scene_path)
+					if res_scn is PackedScene:
+						target_scene_packed = res_scn as PackedScene
+					break
+				elif st_scn != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+					break
+				await tree.process_frame
+				scn_guard += 1
+		if target_scene_packed == null:
+			var sync_scn := ResourceLoader.load(scene_path)
+			if sync_scn is PackedScene:
+				target_scene_packed = sync_scn as PackedScene
+
 	LoadingScreenScript.set_progress(tree, 50.0,
 			_tx("ІНІЦІАЛІЗАЦІЯ СЦЕНИ ТА ГЕОМЕТРІЇ…", "INSTANTIATING LEVEL SCENE…"))
 	progress_frames += 1
 	await tree.process_frame
 
 	var prev_scene := tree.current_scene
+	var swap_err := ERR_CANT_OPEN
 	if target_scene_packed != null:
-		tree.change_scene_to_packed(target_scene_packed)
-	else:
-		tree.change_scene_to_file(scene_path)
+		swap_err = tree.change_scene_to_packed(target_scene_packed)
+	if swap_err != OK:
+		swap_err = tree.change_scene_to_file(scene_path)
 
-	# Wait for the new scene to become active.
+	# Wait for the new scene to become active (generous budget for 1st cold load).
 	var swap_wait := 0
-	while swap_wait < 60 and (tree.current_scene == null or tree.current_scene == prev_scene):
+	while swap_wait < 300 and (tree.current_scene == null or tree.current_scene == prev_scene):
 		await tree.process_frame
 		swap_wait += 1
+
+	# Guaranteed fallback if packed swap stalled on cold boot.
+	if tree.current_scene == null or tree.current_scene == prev_scene:
+		tree.change_scene_to_file(scene_path)
+		var retry_wait := 0
+		while retry_wait < 180 and (tree.current_scene == null or tree.current_scene == prev_scene):
+			await tree.process_frame
+			retry_wait += 1
+	if tree.current_scene == prev_scene and prev_scene != null and is_instance_valid(prev_scene):
+		if "_handing_off_loading" in prev_scene:
+			prev_scene.set("_handing_off_loading", false)
 
 	var new_scene := tree.current_scene
 	if new_scene != null and is_instance_valid(new_scene):
