@@ -468,7 +468,52 @@ func _setup_fpv_camera_for_preset() -> void:
 		cam.far = 2600.0
 
 
+func _flatten_ruins_dirt_spikes(map_root: Node3D) -> void:
+	# Flatten sharp low-poly dirt spikes inside the playable city (±280 m)
+	# so triangular mounds never block flight paths between piers and buildings.
+	for node in map_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var lname := String(mi.name).to_lower()
+		if not lname.begins_with("dirt"):
+			continue
+		var arr_mesh := mi.mesh as ArrayMesh
+		if arr_mesh == null:
+			continue
+		var changed := false
+		var new_mesh := ArrayMesh.new()
+		var xf := mi.global_transform
+		var xf_inv := xf.affine_inverse()
+		for s in range(arr_mesh.get_surface_count()):
+			var arrays := arr_mesh.surface_get_arrays(s)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var surf_changed := false
+			for vi in range(verts.size()):
+				var wp := xf * verts[vi]
+				if absf(wp.x) <= 280.0 and absf(wp.z) <= 280.0 and wp.y > 1.25:
+					wp.y = minf(1.25 + (wp.y - 1.25) * 0.10, 1.85)
+					verts[vi] = xf_inv * wp
+					surf_changed = true
+			if surf_changed:
+				arrays[Mesh.ARRAY_VERTEX] = verts
+				changed = true
+			var prim := arr_mesh.surface_get_primitive_type(s)
+			new_mesh.add_surface_from_arrays(prim, arrays)
+			var mat := arr_mesh.surface_get_material(s)
+			if mat != null:
+				new_mesh.surface_set_material(s, mat)
+		if changed:
+			mi.mesh = new_mesh
+			for ch in mi.get_children():
+				if ch is StaticBody3D:
+					for col in ch.get_children():
+						if col is CollisionShape3D and (col as CollisionShape3D).shape is ConcavePolygonShape3D:
+							((col as CollisionShape3D).shape as ConcavePolygonShape3D).set_faces(new_mesh.get_faces())
+
+
 func _setup_ruins_collisions(map_root: Node3D) -> void:
+	_flatten_ruins_dirt_spikes(map_root)
 	# 1. Harden COLLISION-colonly (ensure layer/mask 1 and solid two-sided triangles)
 	for sb in map_root.find_children("*", "StaticBody3D", true, false):
 		var body := sb as StaticBody3D
@@ -477,9 +522,12 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 		# Ground/terrain stays single-sided; walls, roofs and structures are two-sided
 		# so thin shells cannot be tunnelled. Openings stay open (trimesh, no fill).
 		var body_lname := String(body.name).to_lower()
+		var parent_lname := String(body.get_parent().name).to_lower() if body.get_parent() != null else ""
 		var is_ground := body_lname.contains("ground") or body_lname.contains("terrain") \
 				or body_lname.contains("floor") or body_lname.contains("road") \
-				or body_lname.contains("asphalt")
+				or body_lname.contains("asphalt") or body_lname.contains("dirt") \
+				or body_lname.contains("grass") or body_lname.contains("gravel") \
+				or parent_lname.begins_with("dirt")
 		for ch in body.get_children():
 			if ch is CollisionShape3D:
 				var cs := ch as CollisionShape3D
@@ -487,7 +535,8 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 					var is_ground_shape := is_ground
 					var shape_lname := String(cs.name).to_lower()
 					if shape_lname.contains("ground") or shape_lname.contains("terrain") \
-							or shape_lname.contains("floor") or shape_lname.contains("road"):
+							or shape_lname.contains("floor") or shape_lname.contains("road") \
+							or shape_lname.contains("dirt") or shape_lname.contains("grass"):
 						is_ground_shape = true
 					var tri := cs.shape as ConcavePolygonShape3D
 					tri.backface_collision = not is_ground_shape
