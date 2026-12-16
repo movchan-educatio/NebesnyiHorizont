@@ -9348,8 +9348,7 @@ static func _build_props(root: Node3D, map_name: String) -> void:
 		var pipe_mesh := first_item["mesh"] as Mesh
 		var tri_shape := pipe_mesh.create_trimesh_shape() if pipe_mesh != null else null
 		if tri_shape != null:
-			if tri_shape.backface_collision:
-				tri_shape.backface_collision = false
+			tri_shape.backface_collision = true
 			for item in hollow_xfs:
 				var item_data: Dictionary = item
 				var pipe_body := StaticBody3D.new()

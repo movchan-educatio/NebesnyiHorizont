@@ -428,8 +428,8 @@ func _enable_trimesh_backfaces(node: Node) -> void:
 		var cs := node as CollisionShape3D
 		if cs.shape is ConcavePolygonShape3D:
 			var tri := cs.shape as ConcavePolygonShape3D
-			if tri.backface_collision:
-				tri.backface_collision = false
+			var is_ground := _is_ground_name(cs.name) or (cs.get_parent() != null and _is_ground_name(cs.get_parent().name))
+			tri.backface_collision = not is_ground
 	for c in node.get_children():
 		_enable_trimesh_backfaces(c)
 
@@ -479,15 +479,14 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 				var tri := src.mesh.create_trimesh_shape() as ConcavePolygonShape3D
 				if tri == null:
 					return
-				if tri.backface_collision:
-					tri.backface_collision = false
+				tri.backface_collision = not _is_ground_name(src.name)
 				shape = tri
 			else:
 				var faces: PackedVector3Array = src.mesh.get_faces()
 				if faces.is_empty():
 					return
 				var tri := ConcavePolygonShape3D.new()
-				tri.backface_collision = false
+				tri.backface_collision = not _is_ground_name(src.name)
 				tri.set_faces(faces)
 				shape = tri
 		else:
@@ -600,7 +599,6 @@ func _harden_solid_bodies(node: Node) -> void:
 				var shape: Shape3D = (cs_node as CollisionShape3D).shape
 				if shape is ConcavePolygonShape3D:
 					var tri := shape as ConcavePolygonShape3D
-					if tri.backface_collision:
-						tri.backface_collision = false
+					tri.backface_collision = not _is_ground_name(body.name)
 	for c in node.get_children():
 		_harden_solid_bodies(c)

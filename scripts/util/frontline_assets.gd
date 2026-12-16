@@ -386,7 +386,7 @@ static func _fix_arch(inst: Node3D) -> void:
 				new_faces.append(p2)
 				new_faces.append(p3)
 			var clean_shape := ConcavePolygonShape3D.new()
-			clean_shape.backface_collision = false
+			clean_shape.backface_collision = true
 			clean_shape.set_faces(new_faces)
 			cs.shape = clean_shape
 

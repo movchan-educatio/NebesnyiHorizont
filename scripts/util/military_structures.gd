@@ -365,24 +365,24 @@ static func build_construction_skeleton_rubik(parent: Node3D, pos: Vector3, yaw:
 	_add_box(root, Vector3(w * 0.5, 0.42, d), Vector3(w * 0.25, h_floor, 0.0), concrete, true)
 	_add_box(root, Vector3(w * 0.5, 0.42, d * 0.3), Vector3(-w * 0.25, h_floor, d * 0.35), concrete, true)
 	_add_box(root, Vector3(w * 0.5, 0.42, d * 0.3), Vector3(-w * 0.25, h_floor, -d * 0.35), concrete, true)
-	_add_box(root, Vector3(0.25, 0.48, d * 0.4), Vector3(0.0, h_floor + 0.12, 0.0), hazard, false)
+	_add_box(root, Vector3(0.25, 0.48, d * 0.4), Vector3(0.0, h_floor + 0.12, 0.0), hazard, true)
 
 	# Floor 3 Slab with Large Right Vertical Dive Cutout (8m x 8m gap)
 	_add_box(root, Vector3(w * 0.5, 0.42, d), Vector3(-w * 0.25, h_floor * 2.0, 0.0), concrete, true)
 	_add_box(root, Vector3(w * 0.5, 0.42, d * 0.3), Vector3(w * 0.25, h_floor * 2.0, d * 0.35), concrete, true)
 	_add_box(root, Vector3(w * 0.5, 0.42, d * 0.3), Vector3(w * 0.25, h_floor * 2.0, -d * 0.35), concrete, true)
-	_add_box(root, Vector3(0.25, 0.48, d * 0.4), Vector3(0.0, h_floor * 2.0 + 0.12, 0.0), hazard, false)
+	_add_box(root, Vector3(0.25, 0.48, d * 0.4), Vector3(0.0, h_floor * 2.0 + 0.12, 0.0), hazard, true)
 
 	# Roof Slab with Huge Open Center Skylight (16m x 12m central dive hole from 17m altitude)
 	_add_box(root, Vector3(w, 0.42, 4.0), Vector3(0.0, total_h, d * 0.5 - 2.0), concrete, true)
 	_add_box(root, Vector3(w, 0.42, 4.0), Vector3(0.0, total_h, -d * 0.5 + 2.0), concrete, true)
 	_add_box(root, Vector3(4.0, 0.42, d - 8.0), Vector3(-w * 0.5 + 2.0, total_h, 0.0), concrete, true)
 	_add_box(root, Vector3(4.0, 0.42, d - 8.0), Vector3(w * 0.5 - 2.0, total_h, 0.0), concrete, true)
-	_add_box(root, Vector3(w - 8.0, 0.32, 0.32), Vector3(0.0, total_h + 0.2, d * 0.5 - 4.0), hazard, false)
-	_add_box(root, Vector3(w - 8.0, 0.32, 0.32), Vector3(0.0, total_h + 0.2, -d * 0.5 + 4.0), hazard, false)
+	_add_box(root, Vector3(w - 8.0, 0.32, 0.32), Vector3(0.0, total_h + 0.2, d * 0.5 - 4.0), hazard, true)
+	_add_box(root, Vector3(w - 8.0, 0.32, 0.32), Vector3(0.0, total_h + 0.2, -d * 0.5 + 4.0), hazard, true)
 	# Perimeter Safety Guardrails
-	_add_box(root, Vector3(w, 0.18, 0.18), Vector3(0.0, total_h + 1.1, d * 0.5), steel, false)
-	_add_box(root, Vector3(w, 0.18, 0.18), Vector3(0.0, total_h + 1.1, -d * 0.5), steel, false)
+	_add_box(root, Vector3(w, 0.18, 0.18), Vector3(0.0, total_h + 1.1, d * 0.5), steel, true)
+	_add_box(root, Vector3(w, 0.18, 0.18), Vector3(0.0, total_h + 1.1, -d * 0.5), steel, true)
 	return root
 
 
@@ -450,7 +450,7 @@ static func build_fpv_slalom_gate_course(parent: Node3D, pos: Vector3, yaw: floa
 		# Top hazard banner: the old dark camo banner vanished into the ground
 		# palette at range and read as a floating black slab.  Hazard stripes
 		# keep the gate readable from several hundred metres.
-		_add_box(root, Vector3(gate_w * 0.94, 0.75, 0.07), Vector3(gx, gate_h + 0.45, gz), hazard, false)
+		_add_box(root, Vector3(gate_w * 0.94, 0.75, 0.07), Vector3(gx, gate_h + 0.45, gz), hazard, true)
 		# Deep Base Anchor Piers (embedded 4.5m into terrain so never floating)
 		_add_box(root, Vector3(0.9, 4.5, 0.9), Vector3(gx - gate_w * 0.5, -2.0, gz), steel, true)
 		_add_box(root, Vector3(0.9, 4.5, 0.9), Vector3(gx + gate_w * 0.5, -2.0, gz), steel, true)
@@ -544,7 +544,7 @@ static func build_shipping_container_complex(parent: Node3D, pos: Vector3, yaw: 
 		# Floor
 		_add_box(root, Vector3(cw, 0.15, cl), Vector3(0.0, 0.08, cz), steel_blue, true)
 		# Entrance Hazard Perimeter
-		_add_box(root, Vector3(cw + 0.2, 0.2, 0.2), Vector3(0.0, ch, cz + (cl * 0.5 if i == 1 else -cl * 0.5)), hazard, false)
+		_add_box(root, Vector3(cw + 0.2, 0.2, 0.2), Vector3(0.0, ch, cz + (cl * 0.5 if i == 1 else -cl * 0.5)), hazard, true)
 
 	# Tier 2: Two Crosswise Containers with a 4.5m Gap Between Them
 	# Container Left (Tier 2)
@@ -665,8 +665,8 @@ static func build_high_voltage_pylon(parent: Node3D, pos: Vector3, yaw: float) -
 	_add_box(root, Vector3(18.0, 0.4, 0.4), Vector3(0.0, 21.0, 0.0), steel, true)
 	_add_box(root, Vector3(14.0, 0.4, 0.4), Vector3(0.0, 24.5, 0.0), steel, true)
 	# Hazard warning flags on tips
-	_add_box(root, Vector3(0.5, 0.5, 0.5), Vector3(-9.0, 21.0, 0.0), hazard, false)
-	_add_box(root, Vector3(0.5, 0.5, 0.5), Vector3(9.0, 21.0, 0.0), hazard, false)
+	_add_box(root, Vector3(0.5, 0.5, 0.5), Vector3(-9.0, 21.0, 0.0), hazard, true)
+	_add_box(root, Vector3(0.5, 0.5, 0.5), Vector3(9.0, 21.0, 0.0), hazard, true)
 	return root
 
 
@@ -710,8 +710,8 @@ static func build_damaged_hangar_arch(parent: Node3D, pos: Vector3, yaw: float) 
 	_add_box(root, Vector3(w * 0.5, 0.16, 9.0), Vector3(-w * 0.26, 8.4, -12.5), corrugated, true)
 	_add_box(root, Vector3(w * 0.5, 0.16, 9.0), Vector3(w * 0.26, 8.4, -12.5), corrugated, true)
 
-	_add_box(root, Vector3(w, 0.4, 0.4), Vector3(0.0, h, length * 0.5), hazard, false)
-	_add_box(root, Vector3(w, 0.4, 0.4), Vector3(0.0, h, -length * 0.5), hazard, false)
+	_add_box(root, Vector3(w, 0.4, 0.4), Vector3(0.0, h, length * 0.5), hazard, true)
+	_add_box(root, Vector3(w, 0.4, 0.4), Vector3(0.0, h, -length * 0.5), hazard, true)
 	return root
 
 
@@ -810,7 +810,7 @@ static func build_dragons_teeth_line(parent: Node3D, pos: Vector3, yaw: float) -
 		_add_box(root, Vector3(1.2, 0.7, 1.2), Vector3(px, 0.85, pz), concrete, true)
 		_add_box(root, Vector3(0.6, 0.6, 0.6), Vector3(px, 1.5, pz), concrete, true)
 	# Connecting Heavy Steel Cable
-	_add_box(root, Vector3(21.0, 0.08, 0.08), Vector3(0.0, 1.1, 0.0), rust, false)
+	_add_box(root, Vector3(21.0, 0.08, 0.08), Vector3(0.0, 1.1, 0.0), rust, true)
 	return root
 
 
@@ -863,7 +863,7 @@ static func build_sandbag_mortar_pit(parent: Node3D, pos: Vector3, yaw: float) -
 				Vector3(0.0, a, 0.0))
 
 	_add_box(root, Vector3(1.4, 0.8, 1.0), Vector3(1.8, 0.4, 1.0), wood, true)
-	_add_box(root, Vector3(3.5, 0.1, 9.5), Vector3(-2.4, 2.6, 0.0), camo, false)
+	_add_box(root, Vector3(3.5, 0.1, 9.5), Vector3(-2.4, 2.6, 0.0), camo, true)
 	return root
 
 
@@ -895,9 +895,9 @@ static func build_fuel_storage_revetment(parent: Node3D, pos: Vector3, yaw: floa
 
 	# Elevated Skybridge Catwalk between tanks (Height 5m, creates 3m wide fly-through slot underneath!)
 	_add_box(root, Vector3(3.0, 0.25, 1.4), Vector3(0.0, 5.2, 0.0), steel, true)
-	_add_box(root, Vector3(3.0, 0.9, 0.1), Vector3(0.0, 5.75, 0.7), steel, false)
-	_add_box(root, Vector3(3.0, 0.9, 0.1), Vector3(0.0, 5.75, -0.7), steel, false)
-	_add_box(root, Vector3(3.0, 0.3, 0.3), Vector3(0.0, 5.0, 0.0), hazard, false)
+	_add_box(root, Vector3(3.0, 0.9, 0.1), Vector3(0.0, 5.75, 0.7), steel, true)
+	_add_box(root, Vector3(3.0, 0.9, 0.1), Vector3(0.0, 5.75, -0.7), steel, true)
+	_add_box(root, Vector3(3.0, 0.3, 0.3), Vector3(0.0, 5.0, 0.0), hazard, true)
 	return root
 
 
@@ -960,7 +960,7 @@ static func build_military_container_hq(parent: Node3D, pos: Vector3, yaw: float
 	# Main 40ft Command Container
 	_add_box(root, Vector3(12.2, 2.6, 2.5), Vector3(0.0, 2.1, 0.0), camo, true)
 	# Upper Sunshade Camo Canopy (1.2m gap above roof!)
-	_add_box(root, Vector3(13.5, 0.1, 4.0), Vector3(0.0, 4.2, 0.0), camo, false)
+	_add_box(root, Vector3(13.5, 0.1, 4.0), Vector3(0.0, 4.2, 0.0), camo, true)
 	# Radio Whip Mast (12m high)
 	_add_cyl(root, 0.08, 12.0, Vector3(-5.5, 9.0, 1.2), steel, Vector3.ZERO, true)
 	return root
@@ -988,8 +988,8 @@ static func build_zu23_aa_emplacement(parent: Node3D, pos: Vector3, yaw: float) 
 
 	# Gun Mount Pedestal & Dual Barrels
 	_add_cyl(root, 0.9, 1.2, Vector3(0.0, 0.6, 0.0), steel, Vector3.ZERO, true)
-	_add_cyl(root, 0.08, 3.8, Vector3(-0.25, 2.2, 1.2), steel, Vector3(0.45, 0.0, 0.0), false)
-	_add_cyl(root, 0.08, 3.8, Vector3(0.25, 2.2, 1.2), steel, Vector3(0.45, 0.0, 0.0), false)
+	_add_cyl(root, 0.08, 3.8, Vector3(-0.25, 2.2, 1.2), steel, Vector3(0.45, 0.0, 0.0), true)
+	_add_cyl(root, 0.08, 3.8, Vector3(0.25, 2.2, 1.2), steel, Vector3(0.45, 0.0, 0.0), true)
 	return root
 
 
@@ -1058,7 +1058,7 @@ static func build_pipeline_overpass(parent: Node3D, pos: Vector3, yaw: float) ->
 	_add_box(root, Vector3(1.2, h, 1.2), Vector3(span * 0.5, h * 0.5, 0.0), steel, true)
 	# Heavy Overhead Pipe (Diameter 1.2m at Y=6.5m)
 	_add_cyl(root, 0.6, span, Vector3(0.0, h, 0.0), rust, Vector3(0.0, 0.0, PI * 0.5), true)
-	_add_box(root, Vector3(span, 0.3, 0.3), Vector3(0.0, h - 0.9, 0.0), hazard, false)
+	_add_box(root, Vector3(span, 0.3, 0.3), Vector3(0.0, h - 0.9, 0.0), hazard, true)
 	return root
 
 
@@ -1078,7 +1078,7 @@ static func build_concrete_blast_wall_lane(parent: Node3D, pos: Vector3, yaw: fl
 		var pz := float(i - 2) * 8.0
 		var px := (float(i % 2) - 0.5) * 6.0
 		_add_box(root, Vector3(5.5, 8.5, 0.8), Vector3(px, 1.75 - 2.5, pz), concrete, true)
-		_add_box(root, Vector3(5.5, 0.3, 0.65), Vector3(px, 3.5, pz), hazard, false)
+		_add_box(root, Vector3(5.5, 0.3, 0.65), Vector3(px, 3.5, pz), hazard, true)
 	return root
 
 
@@ -1197,7 +1197,7 @@ static func build_artillery_firing_position(parent: Node3D, pos: Vector3, yaw: f
 	_add_box(root, Vector3(1.2, 1.8, 10.0), Vector3(-5.5, 0.9, 0.0), sandbag, true)
 	_add_box(root, Vector3(1.2, 1.8, 10.0), Vector3(5.5, 0.9, 0.0), sandbag, true)
 	# Camo canopy over rear
-	_add_box(root, Vector3(11.0, 0.1, 5.0), Vector3(0.0, 3.0, -2.5), camo, false)
+	_add_box(root, Vector3(11.0, 0.1, 5.0), Vector3(0.0, 3.0, -2.5), camo, true)
 	return root
 
 
@@ -1245,9 +1245,9 @@ static func build_military_arch_portal(parent: Node3D, pos: Vector3, yaw: float)
 
 	# Overhead Command Catwalk
 	_add_box(root, Vector3(27.0, 2.2, 4.0), Vector3(0.0, h + 1.1, 0.0), concrete, true)
-	_add_box(root, Vector3(9.0, 0.4, 0.4), Vector3(-5.75, h - 0.5, 0.0), hazard, false)
-	_add_box(root, Vector3(9.0, 0.4, 0.4), Vector3(5.75, h - 0.5, 0.0), hazard, false)
-	_add_box(root, Vector3(27.0, 1.2, 0.14), Vector3(0.0, h + 2.8, 1.9), steel, false)
+	_add_box(root, Vector3(9.0, 0.4, 0.4), Vector3(-5.75, h - 0.5, 0.0), hazard, true)
+	_add_box(root, Vector3(9.0, 0.4, 0.4), Vector3(5.75, h - 0.5, 0.0), hazard, true)
+	_add_box(root, Vector3(27.0, 1.2, 0.14), Vector3(0.0, h + 2.8, 1.9), steel, true)
 	return root
 
 
@@ -1284,8 +1284,8 @@ static func build_scaffolding_freestyle_cube(parent: Node3D, pos: Vector3, yaw: 
 	_add_box(root, Vector3(size * 0.5, 0.14, size * 0.5), Vector3(size * 0.25, 4.56, size * 0.25), wood, true)
 	_add_box(root, Vector3(size * 0.5, 0.14, size * 0.5), Vector3(size * 0.25, 9.06, -size * 0.25), wood, true)
 	_add_box(root, Vector3(size * 0.5, 0.14, size * 0.5), Vector3(-size * 0.25, 13.56, size * 0.25), wood, true)
-	_add_box(root, Vector3(size * 0.5, 0.28, 0.14), Vector3(-size * 0.25, 4.75, 0.0), hazard, false)
-	_add_box(root, Vector3(size * 0.5, 0.28, 0.14), Vector3(size * 0.25, 9.25, 0.0), hazard, false)
+	_add_box(root, Vector3(size * 0.5, 0.28, 0.14), Vector3(-size * 0.25, 4.75, 0.0), hazard, true)
+	_add_box(root, Vector3(size * 0.5, 0.28, 0.14), Vector3(size * 0.25, 9.25, 0.0), hazard, true)
 	return root
 
 
@@ -1312,11 +1312,11 @@ static func build_communication_mast_guyed(parent: Node3D, pos: Vector3, yaw: fl
 		var pz: float = cos(float(a)) * 15.0
 		_add_box(root, Vector3(2.0, 5.0, 2.0), Vector3(px, -1.9, pz), concrete, true)
 		# Guy cable
-		_add_box(root, Vector3(0.08, 0.08, 16.0), Vector3(px * 0.5, h * 0.35, pz * 0.5), steel, false)
+		_add_box(root, Vector3(0.08, 0.08, 16.0), Vector3(px * 0.5, h * 0.35, pz * 0.5), steel, true)
 
 	# High Warning Beacons (Hazard stripes at top 6m)
-	_add_box(root, Vector3(0.8, 1.5, 0.8), Vector3(0.0, h - 2.0, 0.0), hazard, false)
-	_add_box(root, Vector3(0.8, 1.5, 0.8), Vector3(0.0, h, 0.0), hazard, false)
+	_add_box(root, Vector3(0.8, 1.5, 0.8), Vector3(0.0, h - 2.0, 0.0), hazard, true)
+	_add_box(root, Vector3(0.8, 1.5, 0.8), Vector3(0.0, h, 0.0), hazard, true)
 	return root
 
 
@@ -1345,8 +1345,8 @@ static func build_sam_battery_gantry(parent: Node3D, pos: Vector3, yaw: float) -
 
 	# Overhead Steel Cross-Gantry & Lower Hazard Arch (10.2m x 7.2m open pass-through)
 	_add_box(root, Vector3(14.0, 1.3, 4.8), Vector3(0.0, 14.5, 0.0), steel, true)
-	_add_box(root, Vector3(10.6, 0.5, 0.5), Vector3(0.0, 7.6, 2.1), hazard, false)
-	_add_box(root, Vector3(10.6, 0.5, 0.5), Vector3(0.0, 7.6, -2.1), hazard, false)
+	_add_box(root, Vector3(10.6, 0.5, 0.5), Vector3(0.0, 7.6, 2.1), hazard, true)
+	_add_box(root, Vector3(10.6, 0.5, 0.5), Vector3(0.0, 7.6, -2.1), hazard, true)
 
 	# Launcher Cradle Platform at Y=8.5m + 4 Angled Olive/Rust Missile Tubes
 	_add_box(root, Vector3(9.6, 0.9, 5.2), Vector3(0.0, 8.6, 0.0), camo, true)
@@ -1382,7 +1382,7 @@ static func build_fortified_helipad_hangar(parent: Node3D, pos: Vector3, yaw: fl
 	# Armored Roof Wings with Wide Open Central Skylight (10m x 18m dive hole!)
 	for sz in [-1.0, 1.0]:
 		_add_box(root, Vector3(w + 0.6, 0.6, 10.0), Vector3(0.0, h, sz * 10.0), concrete, true)
-		_add_box(root, Vector3(w - 3.0, 0.4, 0.4), Vector3(0.0, h - 0.5, sz * 5.0), hazard, false)
+		_add_box(root, Vector3(w - 3.0, 0.4, 0.4), Vector3(0.0, h - 0.5, sz * 5.0), hazard, true)
 	# Internal Overhead Gantry Crane Beam at Y=8.5m for Inverted / Under-Arch Passes
 	_add_box(root, Vector3(19.0, 0.9, 1.0), Vector3(0.0, 8.5, 0.0), hazard, true)
 	_add_box(root, Vector3(2.4, 1.8, 2.4), Vector3(0.0, 7.3, 0.0), steel, true)
@@ -1411,7 +1411,7 @@ static func build_bailey_truss_bridge(parent: Node3D, pos: Vector3, yaw: float) 
 	# Deep Concrete Abutments Leaving 23m Wide x 5.8m High Open Span Underneath
 	for sz in [-1.0, 1.0]:
 		_add_box(root, Vector3(bw + 1.6, 12.0, 4.6), Vector3(0.0, 0.2, sz * 14.0), concrete, true)
-		_add_box(root, Vector3(bw - 1.0, 0.4, 0.4), Vector3(0.0, deck_y + truss_h - 0.3, sz * (span * 0.5)), hazard, false)
+		_add_box(root, Vector3(bw - 1.0, 0.4, 0.4), Vector3(0.0, deck_y + truss_h - 0.3, sz * (span * 0.5)), hazard, true)
 
 	# Bridge Roadway Deck (Steel Stringers + Wood Planking)
 	_add_box(root, Vector3(bw, 0.6, span), Vector3(0.0, deck_y, 0.0), steel, true)
@@ -1464,7 +1464,7 @@ static func build_heavy_radar_gci_complex(parent: Node3D, pos: Vector3, yaw: flo
 	_add_box(root, Vector3(14.0, 5.2, 0.45),
 			Vector3(0.0, base_y + tower_h + 4.4, 0.0), steel, true,
 			Vector3(-0.18, 0.0, 0.0))
-	_add_box(root, Vector3(14.0, 0.4, 0.5), Vector3(0.0, base_y + tower_h + 6.9, -0.45), hazard, false)
+	_add_box(root, Vector3(14.0, 0.4, 0.5), Vector3(0.0, base_y + tower_h + 6.9, -0.45), hazard, true)
 	return root
 
 
@@ -1495,8 +1495,8 @@ static func build_artillery_bunker_complex(parent: Node3D, pos: Vector3, yaw: fl
 	# Upper Armored Command Span Over Central Tunnel + Spotting Cupola
 	_add_box(root, Vector3(26.0, 1.6, 13.0), Vector3(0.0, 6.3, 0.0), concrete, true)
 	_add_cyl(root, 2.6, 2.0, Vector3(0.0, 8.1, -1.5), steel, Vector3.ZERO, true)
-	_add_box(root, Vector3(7.5, 0.4, 0.4), Vector3(0.0, 5.3, 6.6), hazard, false)
-	_add_box(root, Vector3(7.5, 0.4, 0.4), Vector3(0.0, 5.3, -6.6), hazard, false)
+	_add_box(root, Vector3(7.5, 0.4, 0.4), Vector3(0.0, 5.3, 6.6), hazard, true)
+	_add_box(root, Vector3(7.5, 0.4, 0.4), Vector3(0.0, 5.3, -6.6), hazard, true)
 	return root
 
 
@@ -1541,7 +1541,7 @@ static func build_park_pergola_arches(parent: Node3D, pos: Vector3, yaw: float) 
 			# Dark steel shoe where timber meets stone.
 			_add_box(arch, Vector3(1.05, 0.35, 1.05), Vector3(px, height - 0.25, 0.0), steel, true)
 			# Hazard trim on the inner face of each upright.
-			_add_box(arch, Vector3(0.12, 1.1, 0.16), Vector3(px - side * 0.5, 1.5, 0.0), hazard, false)
+			_add_box(arch, Vector3(0.12, 1.1, 0.16), Vector3(px - side * 0.5, 1.5, 0.0), hazard, true)
 
 		# Wide top timber lintel - the clear Split-S bar.
 		_add_box(arch, Vector3(half_w * 2.0 + 1.1, 0.5, 0.85),
@@ -1586,8 +1586,8 @@ static func build_park_tunnel_pipes(parent: Node3D, pos: Vector3, yaw: float) ->
 		_add_box(root, Vector3(1.2, 8.6, 1.2), Vector3(side * 8.7, 1.4, -6.4), limestone, true)
 		_add_box(root, Vector3(1.2, 4.0, 1.2), Vector3(side * 8.7, -1.6, -6.4), limestone, true)
 	_add_box(root, Vector3(18.6, 0.7, 1.1), Vector3(0.0, 5.7, -6.4), timber, true)
-	_add_box(root, Vector3(18.6, 0.3, 0.3), Vector3(0.0, 6.25, -6.4), steel, false)
-	_add_box(root, Vector3(1.0, 0.25, 0.25), Vector3(0.0, 5.7, -6.4), hazard, false)
+	_add_box(root, Vector3(18.6, 0.3, 0.3), Vector3(0.0, 6.25, -6.4), steel, true)
+	_add_box(root, Vector3(1.0, 0.25, 0.25), Vector3(0.0, 5.7, -6.4), hazard, true)
 	return root
 
 
@@ -1621,8 +1621,8 @@ static func build_park_gazebo_tower(parent: Node3D, pos: Vector3, yaw: float) ->
 		_add_box(root, Vector3(1.75, 0.45, 7.5), Vector3(-half, y_lvl, 0.0), timber, true)
 		# Open guardrail strips (non-colliding hazard trim).
 		for side in [-1.0, 1.0]:
-			_add_box(root, Vector3(half * 2.0, 0.16, 0.16), Vector3(0.0, y_lvl + 1.1, side * half), hazard, false)
-			_add_box(root, Vector3(0.16, 0.16, half * 2.0), Vector3(side * half, y_lvl + 1.1, 0.0), hazard, false)
+			_add_box(root, Vector3(half * 2.0, 0.16, 0.16), Vector3(0.0, y_lvl + 1.1, side * half), hazard, true)
+			_add_box(root, Vector3(0.16, 0.16, half * 2.0), Vector3(side * half, y_lvl + 1.1, 0.0), hazard, true)
 
 	# Top octagonal open-ring oculus (4.5 m clear inner aperture).
 	var r_in := 2.25
@@ -1669,10 +1669,10 @@ static func build_park_split_s_frames(parent: Node3D, pos: Vector3, yaw: float) 
 			_add_box(frame, Vector3(1.1, 4.2, 1.1), Vector3(px, -1.8, 0.0), limestone, true)
 			_add_box(frame, Vector3(0.55, h, 0.55), Vector3(px, h * 0.5, 0.0), timber, true)
 			_add_box(frame, Vector3(0.7, 0.3, 0.7), Vector3(px, h - 0.2, 0.0), steel, true)
-			_add_box(frame, Vector3(0.14, 1.0, 0.16), Vector3(px - side * 0.32, 1.4, 0.0), hazard, false)
+			_add_box(frame, Vector3(0.14, 1.0, 0.16), Vector3(px - side * 0.32, 1.4, 0.0), hazard, true)
 		# Clear top bar for Split-S / Trippy spins.
 		_add_box(frame, Vector3(w + 0.9, 0.5, 0.8), Vector3(0.0, h, 0.0), timber, true)
-		_add_box(frame, Vector3(w + 0.9, 0.22, 0.22), Vector3(0.0, h + 0.35, 0.0), hazard, false)
+		_add_box(frame, Vector3(w + 0.9, 0.22, 0.22), Vector3(0.0, h + 0.35, 0.0), hazard, true)
 	return root
 
 

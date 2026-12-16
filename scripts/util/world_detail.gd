@@ -955,7 +955,7 @@ static func _forklift(root: Node3D, p: Vector2, yaw: float) -> void:
 	wheel_mesh.radial_segments = 12
 	# Chassis and counterweight.
 	_box(root, Vector3(p.x, y + 0.55, p.y), Vector3(2.2, 1.1, 1.2), yellow, yaw, true)
-	_box(root, Vector3(p.x, y + 1.25, p.y), Vector3(0.9, 0.5, 1.2), dark, yaw, false)
+	_box(root, Vector3(p.x, y + 1.25, p.y), Vector3(0.9, 0.5, 1.2), dark, yaw, true)
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
 			var w := MeshInstance3D.new()
@@ -969,12 +969,12 @@ static func _forklift(root: Node3D, p: Vector2, yaw: float) -> void:
 		for sz in [-0.42, 0.42]:
 			_box(root, Vector3(p.x, y + 1.85, p.y) + basis * Vector3(sx, 0, sz),
 					Vector3(0.09, 1.6, 0.09), steel, yaw, false)
-	_box(root, Vector3(p.x, y + 2.65, p.y), Vector3(1.9, 0.12, 1.3), yellow, yaw, false)
+	_box(root, Vector3(p.x, y + 2.65, p.y), Vector3(1.9, 0.12, 1.3), yellow, yaw, true)
 	# Mast, forks and hydraulic ram.
 	var mast_p := Vector3(p.x, y, p.y) + basis * Vector3(1.25, 0, 0)
-	_box(root, mast_p + Vector3(0, 1.7, 0), Vector3(0.18, 3.4, 0.9), steel, yaw, false)
-	_box(root, mast_p + basis * Vector3(0.35, 0.18, 0), Vector3(0.9, 0.10, 0.18), steel, yaw, false)
-	_box(root, mast_p + basis * Vector3(0.35, 0.18, 0.55), Vector3(0.9, 0.10, 0.18), steel, yaw, false)
+	_box(root, mast_p + Vector3(0, 1.7, 0), Vector3(0.18, 3.4, 0.9), steel, yaw, true)
+	_box(root, mast_p + basis * Vector3(0.35, 0.18, 0), Vector3(0.9, 0.10, 0.18), steel, yaw, true)
+	_box(root, mast_p + basis * Vector3(0.35, 0.18, 0.55), Vector3(0.9, 0.10, 0.18), steel, yaw, true)
 	_cyl(root, mast_p + basis * Vector3(-0.35, 1.6, 0), 0.08, 2.2, steel)
 
 
@@ -1182,7 +1182,7 @@ static func _forecourt(root: Node3D, center: Vector2, factor: float = 1.0) -> vo
 			dmi.position = sp + Vector3(0, 0, side * 0.65)
 			dmi.rotation = Vector3(PI * 0.5, 0, 0)
 			root.add_child(dmi)
-		_box(root, sp, Vector3(0.12, 0.12, 1.3), steel, 0, false)
+		_box(root, sp, Vector3(0.12, 0.12, 1.3), steel, 0, true)
 	# Sandbag position facing the gate.
 	_asset_on(root, center + Vector2(8.0, 0.0), "sandbag_wall", 1.0)
 
@@ -1218,7 +1218,7 @@ static func _floodlight(root: Node3D, p: Vector2) -> void:
 	lamp_mat.emission_enabled = true
 	lamp_mat.emission = Color(1.0, 0.72, 0.40)
 	lamp_mat.emission_energy_multiplier = 2.8
-	_box(root, Vector3(p.x, y + 10.32, p.y), Vector3(0.72, 0.10, 0.42), lamp_mat, 0, false)
+	_box(root, Vector3(p.x, y + 10.32, p.y), Vector3(0.72, 0.10, 0.42), lamp_mat, 0, true)
 	var light := OmniLight3D.new()
 	light.position = Vector3(p.x, y + 10.0, p.y)
 	light.omni_range = 36.0
@@ -1236,9 +1236,9 @@ static func _guard_hut(root: Node3D, p: Vector2) -> void:
 	var dark := FT._mat(Color(0.045, 0.045, 0.04), 0.9)
 	_box(root, Vector3(p.x, y + 0.20, p.y), Vector3(4.2, 0.4, 3.6), concrete, 0, true)
 	_box(root, Vector3(p.x, y + 1.7, p.y), Vector3(3.6, 2.9, 3.2), concrete, 0, true)
-	_box(root, Vector3(p.x, y + 3.3, p.y), Vector3(4.0, 0.25, 3.6), rust, 0, false)
-	_box(root, Vector3(p.x - 1.82, y + 2.0, p.y), Vector3(0.08, 1.2, 1.8), dark, 0, false)
-	_box(root, Vector3(p.x, y + 1.0, p.y + 1.62), Vector3(1.0, 2.0, 0.08), wood, 0, false)
+	_box(root, Vector3(p.x, y + 3.3, p.y), Vector3(4.0, 0.25, 3.6), rust, 0, true)
+	_box(root, Vector3(p.x - 1.82, y + 2.0, p.y), Vector3(0.08, 1.2, 1.8), dark, 0, true)
+	_box(root, Vector3(p.x, y + 1.0, p.y + 1.62), Vector3(1.0, 2.0, 0.08), wood, 0, true)
 	# Small stove pipe.
 	_cyl(root, Vector3(p.x + 1.2, y + 4.1, p.y + 0.8), 0.12, 1.6, rust)
 
@@ -1258,8 +1258,8 @@ static func _tank_cluster(root: Node3D, p: Vector2) -> void:
 		var tz := p.y + float(k % 2) * 4.0
 		var ty := _h(tx, tz)
 		_cyl(tank_root, Vector3(tx, ty + 4.5, tz), 3.2, 9.0, steel, true)
-		_cyl(tank_root, Vector3(tx, ty + 9.1, tz), 3.3, 0.4, rust, false)
-		_cyl(tank_root, Vector3(tx, ty + 9.5, tz), 1.1, 0.8, steel, false)
+		_cyl(tank_root, Vector3(tx, ty + 9.1, tz), 3.3, 0.4, rust, true)
+		_cyl(tank_root, Vector3(tx, ty + 9.5, tz), 1.1, 0.8, steel, true)
 		for band in range(3):
 			_cyl(tank_root, Vector3(tx, ty + 1.8 + float(band) * 2.8, tz), 3.3, 0.18,
 					rust, false)
@@ -1333,14 +1333,14 @@ static func _watchtower(root: Node3D, p: Vector2) -> void:
 		for sz in [-1.0, 1.0]:
 			_box(root, Vector3(p.x + sx * 1.6, y + 9.0, p.y + sz * 1.6),
 					Vector3(0.12, 2.0, 0.12), wood, 0, true)
-	_box(root, Vector3(p.x, y + 10.05, p.y), Vector3(4.2, 0.18, 4.2), rust, 0, false)
-	_box(root, Vector3(p.x, y + 10.2, p.y), Vector3(2.4, 0.8, 2.4), dark, 0, false)
+	_box(root, Vector3(p.x, y + 10.05, p.y), Vector3(4.2, 0.18, 4.2), rust, 0, true)
+	_box(root, Vector3(p.x, y + 10.2, p.y), Vector3(2.4, 0.8, 2.4), dark, 0, true)
 	# Sandbag parapet and a searchlight.
 	for i in range(6):
 		_box(root, Vector3(p.x - 1.7 + float(i) * 0.68, y + 8.5, p.y + 1.7),
 				Vector3(0.65, 0.55, 0.45), FT._pbr("sandbag", Color(0.52, 0.48, 0.34), 0.18),
 				0, false)
-	_box(root, Vector3(p.x + 1.9, y + 8.8, p.y), Vector3(0.6, 0.5, 0.6), rust, 0, false)
+	_box(root, Vector3(p.x + 1.9, y + 8.8, p.y), Vector3(0.6, 0.5, 0.6), rust, 0, true)
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(p.x, y + 9.2, p.y)
 	lamp.omni_range = 24.0
@@ -1401,12 +1401,12 @@ static func _hall_roof_details(root: Node3D, c: Vector2, half: Vector2,
 		# Missing panels: one dark hole per run, like the authored interior.
 		var miss := int(round(absf(float(zoff)) * 10.0)) % 4
 		var mx := c.x - half.x * 0.42 + float(miss) * half.x * 0.28
-		_box(root, Vector3(mx, arch + 0.27, z), Vector3(half.x * 0.2, 0.06, 2.1), dark, 0, false)
+		_box(root, Vector3(mx, arch + 0.27, z), Vector3(half.x * 0.2, 0.06, 2.1), dark, 0, true)
 	# Ridge vents.
 	for i in range(5):
 		var vx := c.x - half.x * 0.65 + float(i) * half.x * 0.32
 		_cyl(root, Vector3(vx, gy + roof_h + 1.0, c.y), 0.55, 1.8, frame)
-		_box(root, Vector3(vx, gy + roof_h + 1.95, c.y), Vector3(1.3, 0.10, 1.3), dark, 0, false)
+		_box(root, Vector3(vx, gy + roof_h + 1.95, c.y), Vector3(1.3, 0.10, 1.3), dark, 0, true)
 
 
 ## Dresses the short end walls.  These are the first thing a pilot sees when
@@ -1699,7 +1699,7 @@ static func _dress_loading_dock(root: Node3D, map_name: String, p: Vector2,
 		var cx := p.x - length * 0.45 + float(i) * (length * 0.9 /
 				float(maxi(1, int(maxf(3.0, round(length / 9.0))) - 1)))
 		_box(root, Vector3(cx, gy + 3.0, p.y - 2.2), Vector3(0.16, 6.0, 0.16), steel, 0, true)
-	_box(root, Vector3(p.x, gy + 6.1, p.y - 1.4), Vector3(length, 0.18, 5.2), rust, 0, false)
+	_box(root, Vector3(p.x, gy + 6.1, p.y - 1.4), Vector3(length, 0.18, 5.2), rust, 0, true)
 	# Dock bumpers, crates and barrels.
 	for i in range(int(maxf(4.0, round(10.0 * factor)))):
 		var bx := p.x + _rng.randf_range(-length * 0.45, length * 0.45)
@@ -2220,8 +2220,8 @@ static func _dress_wetlands(root: Node3D, _map_name: String, factor: float) -> v
 	if _free(pump.x, pump.y, 8.0):
 		var gy := _h(pump.x, pump.y)
 		_box(root, Vector3(pump.x, gy + 0.9, pump.y), Vector3(3.0, 1.8, 3.0), concrete, 0.0, true)
-		_cyl(root, Vector3(pump.x, gy + 2.2, pump.y), 0.7, 1.2, steel, false)
-		_cyl(root, Vector3(pump.x, gy + 2.9, pump.y), 0.35, 0.8, steel, false)
+		_cyl(root, Vector3(pump.x, gy + 2.2, pump.y), 0.7, 1.2, steel, true)
+		_cyl(root, Vector3(pump.x, gy + 2.9, pump.y), 0.35, 0.8, steel, true)
 		FT.reserve_area(pump, 7.0)
 		_used_sites.append(pump)
 	var stack := Vector2(-110.0, -76.0)
@@ -2338,7 +2338,7 @@ static func _wind_pump(root: Node3D, p: Vector2) -> void:
 			mi.transform = Transform3D(b, Vector3(p.x + sx * 1.3, y + 3.5, p.y + sz * 1.3))
 			root.add_child(mi)
 	_box(root, Vector3(p.x, y + 7.2, p.y), Vector3(3.1, 0.18, 3.1), rust)
-	_cyl(root, Vector3(p.x, y + 7.8, p.y), 0.16, 1.2, steel, false)
+	_cyl(root, Vector3(p.x, y + 7.8, p.y), 0.16, 1.2, steel, true)
 	var wheel := MeshInstance3D.new()
 	var fan := CylinderMesh.new()
 	fan.top_radius = 2.8
@@ -2351,7 +2351,7 @@ static func _wind_pump(root: Node3D, p: Vector2) -> void:
 	wheel.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	root.add_child(wheel)
 	# Tail vane.
-	_box(root, Vector3(p.x, y + 7.9, p.y - 3.0), Vector3(0.1, 1.3, 3.4), steel, 0, false)
+	_box(root, Vector3(p.x, y + 7.9, p.y - 3.0), Vector3(0.1, 1.3, 3.4), steel, 0, true)
 	for i in range(8):
 		var a := TAU * float(i) / 8.0
 		_box(root, Vector3(p.x + cos(a) * 1.6, y + 8.3, p.y + 0.25 + sin(a) * 1.6),
@@ -2423,10 +2423,10 @@ static func _bus_stop(root: Node3D, p: Vector2, yaw: float) -> void:
 	for sx in [-1.1, 1.1]:
 		_box(root, Vector3(p.x + sx, y + 1.45, p.y - 0.6), Vector3(0.16, 2.5, 0.16), wood, yaw, true)
 	_box(root, Vector3(p.x, y + 2.75, p.y - 0.6), Vector3(3.0, 0.15, 2.5), concrete, yaw, true)
-	_box(root, Vector3(p.x, y + 0.85, p.y - 1.05), Vector3(3.8, 0.1, 0.45), wood, yaw, false)
+	_box(root, Vector3(p.x, y + 0.85, p.y - 1.05), Vector3(3.8, 0.1, 0.45), wood, yaw, true)
 	# A faded poster board and bench.
 	_box(root, Vector3(p.x + 2.2, y + 1.4, p.y - 0.2), Vector3(0.12, 1.8, 1.1), dark, yaw, true)
-	_box(root, Vector3(p.x - 0.6, y + 0.7, p.y - 0.3), Vector3(1.6, 0.12, 0.5), wood, yaw, false)
+	_box(root, Vector3(p.x - 0.6, y + 0.7, p.y - 0.3), Vector3(1.6, 0.12, 0.5), wood, yaw, true)
 
 
 static func _pond(root: Node3D, center: Vector2, radius: float, factor: float) -> void:
@@ -2723,7 +2723,7 @@ static func _silos(root: Node3D, p: Vector2, count: int) -> void:
 		for k in range(10):
 			_box(root, Vector3(x, y + 1.0 + float(k) * 1.7, z + 3.7),
 					Vector3(0.7, 0.08, 0.08), steel, 0, false)
-		_cyl(root, Vector3(x, y + 8.0, z - 3.85), 0.22, 16.0, steel, false)
+		_cyl(root, Vector3(x, y + 8.0, z - 3.85), 0.22, 16.0, steel, true)
 
 
 static func _boardwalk(root: Node3D, start: Vector2, length: float, yaw: float,
