@@ -1489,29 +1489,30 @@ func _tune_map_environment() -> void:
 				sun.light_color = Color(0.95, 0.84, 0.72)
 				sun.light_volumetric_fog_energy = 3.4
 		"promzona_plavni":
-			# Balanced clear coastal-industrial grade: cool haze over the canal
-			# and marsh, warm concrete and steel in the north yard.
-			env.fog_light_color = Color(0.60, 0.68, 0.72)
-			env.fog_light_energy = 0.54
-			env.fog_density = 0.00026
-			env.fog_aerial_perspective = 0.48
-			env.volumetric_fog_density = 0.0014
-			env.ambient_light_energy = 0.97
-			env.ambient_light_sky_contribution = 0.77
-			env.tonemap_exposure = 1.21
-			amb_col = Color(0.45, 0.56, 0.65)
-			bg_energy = 1.03
-			contrast = 1.05
-			saturation = 1.09
+			# Crisp sunlit Ukrainian Dnipro industrial-marsh grade: vivid sunlit
+			# birch/grass greens, clear blue-silver river mist, punchy industrial steel.
+			env.fog_light_color = Color(0.74, 0.82, 0.90)
+			env.fog_light_energy = 0.68
+			env.fog_density = 0.00028
+			env.fog_aerial_perspective = 0.50
+			env.volumetric_fog_density = 0.0012
+			env.ambient_light_energy = 0.92
+			env.ambient_light_sky_contribution = 0.80
+			env.tonemap_exposure = 1.12
+			env.adjustment_enabled = true
+			amb_col = Color(0.56, 0.68, 0.80)
+			bg_energy = 1.06
+			contrast = 1.10
+			saturation = 1.15
 			fog_h = _ground_y + 14.0
-			fog_h_dens = 0.0110
-			fill_col = Color(0.54, 0.68, 0.86)
-			fill_energy = 0.57
+			fog_h_dens = 0.0090
+			fill_col = Color(0.60, 0.74, 0.90)
+			fill_energy = 0.58
 			if sun != null:
 				sun.rotation_degrees = Vector3(-33.0, 50.0, 0.0)
-				sun.light_energy = 2.92
-				sun.light_color = Color(0.96, 0.86, 0.70)
-				sun.light_volumetric_fog_energy = 3.4
+				sun.light_energy = 2.85
+				sun.light_color = Color(1.0, 0.92, 0.78)
+				sun.light_volumetric_fog_energy = 3.2
 		"village":
 			env.fog_light_color = Color(0.77, 0.76, 0.68)
 			env.fog_light_energy = 0.52
@@ -8530,11 +8531,11 @@ func _spawn_vegetation(density: int, min_radius: float, max_radius: float,
 	# Palette of physically calibrated linear-friendly birch & deciduous foliage tones
 	# matching the reference visual (deep forest green, birch green, sunlit lime, golden birch, russet autumn):
 	var foliage_palette := [
-		Color(0.050, 0.105, 0.028), # deep birch green
-		Color(0.072, 0.140, 0.036), # natural summer green
-		Color(0.110, 0.185, 0.048), # sunlit lime-green
-		Color(0.150, 0.135, 0.042), # golden yellow birch
-		Color(0.120, 0.072, 0.030), # autumn amber-russet
+		Color(0.24, 0.40, 0.14), # deep birch green
+		Color(0.30, 0.48, 0.17), # natural summer green
+		Color(0.40, 0.56, 0.21), # sunlit lime-green
+		Color(0.56, 0.50, 0.20), # golden yellow birch
+		Color(0.50, 0.31, 0.14), # autumn amber-russet
 	]
 
 	# 1. Curated hero silver birches around the Industrial Complex and Train

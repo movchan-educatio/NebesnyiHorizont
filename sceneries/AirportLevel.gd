@@ -211,19 +211,34 @@ func _apply_airport_grade() -> void:
 		env.ssao_enabled = false
 		env.ssil_enabled = false
 		env.ssr_enabled = false
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_sky_contribution = 0.80
+		env.ambient_light_color = Color(0.66, 0.76, 0.88)
+		env.ambient_light_energy = 0.64
+		env.tonemap_exposure = 1.05
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.01
+		env.adjustment_contrast = 1.10
+		env.adjustment_saturation = 1.12
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_density = 0.00024
+		env.fog_light_color = Color(0.78, 0.86, 0.94)
+		env.fog_aerial_perspective = 0.40
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "airport")
 		MaterialUpgrader.upgrade(self, "airport")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "airport", -11.0)
 		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.15)
-		var _lw := LivingWorld.new()
-		_lw.name = "LivingWorld"
-		add_child(_lw)
-		_lw.setup("airport", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
+		if get_node_or_null("LivingWorld") == null:
+			var _lw := LivingWorld.new()
+			_lw.name = "LivingWorld"
+			add_child(_lw)
+			_lw.setup("airport", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
 
 	if sun != null:
 		sun.rotation_degrees = Vector3(-28.0, -56.0, 0.0)
-		sun.light_color = QualityManagerScript.DAYLIGHT_SUN_COLOR
-		sun.light_energy = 1.90
+		sun.light_color = Color(1.0, 0.96, 0.88)
+		sun.light_energy = 2.28
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
 		if we != null and we.environment != null:

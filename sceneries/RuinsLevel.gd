@@ -998,17 +998,17 @@ func _tune_map_environment() -> void:
 		env.background_mode = Environment.BG_SKY
 		env.background_energy_multiplier = 0.85
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.65
-		env.ambient_light_color = Color(0.50, 0.56, 0.68)
-		env.ambient_light_energy = 0.50
+		env.ambient_light_sky_contribution = 0.72
+		env.ambient_light_color = Color(0.62, 0.68, 0.78)
+		env.ambient_light_energy = 0.62
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 1.00
+		env.tonemap_exposure = 1.02
 		env.tonemap_white = 5.8
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.05
-		env.adjustment_saturation = 1.07
+		env.adjustment_contrast = 1.11
+		env.adjustment_saturation = 0.91
 		env.volumetric_fog_enabled = false
 		env.volumetric_fog_density = 0.0
 		env.fog_height_density = 0.0
@@ -1028,16 +1028,17 @@ func _tune_map_environment() -> void:
 		MaterialUpgrader.upgrade(self, "ruins")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "ruins", -10.5)
 		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.35)
-		var _lw := LivingWorld.new()
-		_lw.name = "LivingWorld"
-		add_child(_lw)
-		_lw.setup("ruins", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
+		if get_node_or_null("LivingWorld") == null:
+			var _lw := LivingWorld.new()
+			_lw.name = "LivingWorld"
+			add_child(_lw)
+			_lw.setup("ruins", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
 
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
 		sun.rotation_degrees = Vector3(-25.0, 20.0, 0.0)
-		sun.light_color = Color(1.0, 0.84, 0.64)
-		sun.light_energy = 2.60
+		sun.light_color = Color(1.0, 0.89, 0.74)
+		sun.light_energy = 2.40
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
 		var fpv := get_node_or_null("Drone/FPVCamera") as Camera3D

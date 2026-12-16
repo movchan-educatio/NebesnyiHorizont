@@ -310,13 +310,13 @@ func _tune_map_environment() -> void:
 		env.volumetric_fog_density = 0.0
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
-		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "oilrig")
 		MaterialUpgrader.upgrade(self, "oilrig")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "oilrig", -9.5)
-		var _lw := LivingWorld.new()
-		_lw.name = "LivingWorld"
-		add_child(_lw)
-		_lw.setup("oilrig", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
+		if get_node_or_null("LivingWorld") == null:
+			var _lw := LivingWorld.new()
+			_lw.name = "LivingWorld"
+			add_child(_lw)
+			_lw.setup("oilrig", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
 		var pano := PanoramaSkyMaterial.new()
 		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
 		var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) \
@@ -328,12 +328,27 @@ func _tune_map_environment() -> void:
 		sky.sky_material = pano
 		env.sky = sky
 		env.background_mode = Environment.BG_SKY
-		env.background_energy_multiplier = 1.0
-		env.background_color = Color(0.53, 0.70, 0.86, 1.0)
+		env.background_energy_multiplier = 0.96
+		env.background_color = Color(0.46, 0.64, 0.82, 1.0)
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_sky_contribution = 0.74
+		env.ambient_light_color = Color(0.54, 0.70, 0.86)
+		env.ambient_light_energy = 0.56
+		env.tonemap_exposure = 1.02
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.0
+		env.adjustment_contrast = 1.11
+		env.adjustment_saturation = 1.12
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_density = 0.00024
+		env.fog_light_color = Color(0.68, 0.80, 0.90)
+		env.fog_aerial_perspective = 0.45
+		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "oilrig")
 	if sun != null:
 		sun.rotation_degrees = Vector3(-36.0, 120.0, 0.0)
-		sun.light_energy = 1.95
-		sun.light_color = QualityManagerScript.DAYLIGHT_SUN_COLOR
+		sun.light_energy = 2.25
+		sun.light_color = Color(1.0, 0.96, 0.89)
 		QualityManagerScript.apply_sun(sun)
 		if we != null and we.environment != null:
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)

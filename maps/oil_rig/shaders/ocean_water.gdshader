@@ -8,9 +8,9 @@ render_mode blend_mix, depth_draw_opaque, cull_back;
 uniform sampler2D wave_a;
 uniform sampler2D wave_b;
 uniform sampler2D foam_mask;
-uniform vec3 deep_color : source_color = vec3(0.010, 0.060, 0.120);
-uniform vec3 shallow_color : source_color = vec3(0.030, 0.400, 0.430);
-uniform vec3 foam_color : source_color = vec3(0.86, 0.95, 0.96);
+uniform vec3 deep_color : source_color = vec3(0.006, 0.034, 0.084);
+uniform vec3 shallow_color : source_color = vec3(0.022, 0.148, 0.228);
+uniform vec3 foam_color : source_color = vec3(0.82, 0.90, 0.94);
 uniform vec3 sun_dir = vec3(-0.42, 0.78, -0.30);
 uniform float wave_speed = 0.032;
 uniform float world_size = 2400.0; // foam mask covers +/-1200 m
@@ -34,8 +34,8 @@ void fragment() {
 	vec3 V = normalize(CAMERA_POSITION_WORLD - v_world);
 	float facing = clamp(dot(vec3(0.0, 1.0, 0.0), V), 0.0, 1.0);
 	float fres = pow(1.0 - facing, 3.2);
-	vec3 col = mix(deep_color, shallow_color, clamp(0.10 + fres * 0.86, 0.0, 1.0));
-	col = mix(col, vec3(0.54, 0.72, 0.88), fres * 0.42);
+	vec3 col = mix(deep_color, shallow_color, clamp(0.08 + fres * 0.62, 0.0, 1.0));
+	col = mix(col, vec3(0.32, 0.50, 0.68), fres * 0.38);
 
 	vec3 L = normalize(sun_dir);
 	vec3 H = normalize(L + V);
@@ -49,7 +49,7 @@ void fragment() {
 	col = mix(col, foam_color, clamp(foam, 0.0, 1.0) * 0.92);
 
 	float horizon_fade = smoothstep(950.0, 2600.0, dist);
-	vec3 horizon_col = vec3(0.60, 0.72, 0.82);
+	vec3 horizon_col = vec3(0.46, 0.60, 0.74);
 	col = mix(col, horizon_col, horizon_fade);
 
 	ALBEDO = col;

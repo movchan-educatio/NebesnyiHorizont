@@ -42,7 +42,7 @@ func setup(p_map: String, p_drone: Node3D, p_quality: int = 0, p_ground_y: float
 	_quality = p_quality
 	_ground_y = p_ground_y
 	_rng.randomize()
-	_bird_count = 18 if _quality == 0 else (24 if _quality == 1 else 28)
+	_bird_count = 6 if _quality == 0 else 8
 	_build_bird_flock()
 	_build_downwash()
 	_build_flyover_mesh()
@@ -98,7 +98,7 @@ func _build_bird_flock() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = _build_bird_mesh()
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.14, 0.13, 0.12)
+	mat.albedo_color = Color(0.32, 0.30, 0.28)
 	mat.roughness = 0.85
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mm.mesh.surface_set_material(0, mat)
@@ -106,18 +106,18 @@ func _build_bird_flock() -> void:
 	_birds_mmi.multimesh = mm
 	add_child(_birds_mmi)
 
-	var anchor := Vector3(_rng.randf_range(-60.0, 60.0), 0.0, _rng.randf_range(-60.0, 60.0))
+	var anchor := Vector3(_rng.randf_range(-90.0, 90.0), 0.0, _rng.randf_range(-110.0, -45.0))
 	for i in range(_bird_count):
 		var a := float(i) / float(maxi(_bird_count, 1)) * TAU
-		var rad := _rng.randf_range(12.0, 38.0)
+		var rad := _rng.randf_range(14.0, 26.0)
 		var pos := Vector3(anchor.x + cos(a) * rad, 0.0, anchor.z + sin(a) * rad)
-		pos.y = _terrain_y(pos.x, pos.z) + _rng.randf_range(18.0, 44.0)
+		pos.y = _terrain_y(pos.x, pos.z) + _rng.randf_range(52.0, 82.0)
 		_birds.append({
 			"anchor": anchor,
 			"angle": a,
 			"radius": rad,
-			"speed": _rng.randf_range(0.24, 0.42),
-			"alt": _rng.randf_range(18.0, 44.0),
+			"speed": _rng.randf_range(0.18, 0.30),
+			"alt": _rng.randf_range(52.0, 82.0),
 			"bob_phase": _rng.randf() * TAU,
 			"scale": _rng.randf_range(0.85, 1.35),
 			"pos": pos,

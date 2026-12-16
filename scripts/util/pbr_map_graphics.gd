@@ -109,35 +109,35 @@ static func apply_ios_pc_grade(env: Environment, sun: DirectionalLight3D = null,
 	env.adjustment_enabled = true
 	match biome:
 		"oilrig":
-			env.tonemap_exposure = 1.04
+			env.tonemap_exposure = 1.02
 			env.tonemap_white = 5.6
-			env.adjustment_brightness = 1.01
-			env.adjustment_contrast = 1.08
+			env.adjustment_brightness = 1.00
+			env.adjustment_contrast = 1.11
 			env.adjustment_saturation = 1.12
 		"airport":
+			env.tonemap_exposure = 1.05
+			env.tonemap_white = 5.8
+			env.adjustment_brightness = 1.01
+			env.adjustment_contrast = 1.10
+			env.adjustment_saturation = 1.12
+		"ruins":
+			env.tonemap_exposure = 1.02
+			env.tonemap_white = 5.8
+			env.adjustment_brightness = 1.00
+			env.adjustment_contrast = 1.11
+			env.adjustment_saturation = 0.90
+		"forest":
 			env.tonemap_exposure = 1.08
 			env.tonemap_white = 5.8
 			env.adjustment_brightness = 1.02
-			env.adjustment_contrast = 1.07
-			env.adjustment_saturation = 1.10
-		"ruins":
-			env.tonemap_exposure = 1.03
-			env.tonemap_white = 5.8
-			env.adjustment_brightness = 1.01
 			env.adjustment_contrast = 1.08
-			env.adjustment_saturation = 1.09
-		"forest":
-			env.tonemap_exposure = 1.06
-			env.tonemap_white = 5.8
-			env.adjustment_brightness = 1.01
-			env.adjustment_contrast = 1.07
-			env.adjustment_saturation = 1.13
+			env.adjustment_saturation = 1.15
 		_:
-			env.tonemap_exposure = 1.07
+			env.tonemap_exposure = 1.08
 			env.tonemap_white = 5.8
 			env.adjustment_brightness = 1.01
-			env.adjustment_contrast = 1.07
-			env.adjustment_saturation = 1.11
+			env.adjustment_contrast = 1.10
+			env.adjustment_saturation = 1.14
 
 	var allow_glow := (qlevel >= QUALITY_MANAGER.Level.MEDIUM) and not eco \
 			and not OS.has_environment("QA_NO_GLOW")

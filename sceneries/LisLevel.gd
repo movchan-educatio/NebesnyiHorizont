@@ -477,21 +477,34 @@ func _tune_map_environment() -> void:
 		env.fog_height_density = 0.0
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
-		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "forest")
 		MaterialUpgrader.upgrade(self, "forest")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "forest", -10.5)
-		var _lw := LivingWorld.new()
-		_lw.name = "LivingWorld"
-		add_child(_lw)
-		_lw.setup("lis_forest_freestyle", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
+		if get_node_or_null("LivingWorld") == null:
+			var _lw := LivingWorld.new()
+			_lw.name = "LivingWorld"
+			add_child(_lw)
+			_lw.setup("lis_forest_freestyle", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_sky_contribution = 0.45
+		env.ambient_light_color = Color(0.56, 0.68, 0.78)
+		env.ambient_light_energy = 0.88
+		env.tonemap_exposure = 1.08
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.02
+		env.adjustment_contrast = 1.08
+		env.adjustment_saturation = 1.15
 		if _weather != 3:
 			env.fog_enabled = true
 			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-			env.fog_density = 0.00040
-			env.fog_aerial_perspective = 0.46
-			env.fog_sky_affect = 0.32
+			env.fog_density = 0.00034
+			env.fog_light_color = Color(0.76, 0.86, 0.94)
+			env.fog_aerial_perspective = 0.48
+			env.fog_sky_affect = 0.30
+		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "forest")
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
+		sun.light_energy = 2.28
+		sun.light_color = Color(1.0, 0.93, 0.80)
 		sun.light_volumetric_fog_energy = 0.0
 
 
