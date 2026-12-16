@@ -84,6 +84,7 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 		var g_str := str(g)
 		tracer._extra_groups.append(g_str)
 		tracer.add_to_group(g_str)
+	tracer.process_mode = Node.PROCESS_MODE_PAUSABLE
 	tracer.visible = true
 	tracer.set_physics_process(true)
 	if not _active_tracers.has(tracer):
@@ -160,8 +161,17 @@ func release_to_pool() -> void:
 		return
 	_pooled = true
 	if get_parent() != root:
-		call_deferred("reparent", root, false)
+		call_deferred("_deferred_park_in_pool", root)
 	_pool.append(self)
+
+
+func _deferred_park_in_pool(root: Node) -> void:
+	if not _pooled or not is_inside_tree():
+		return
+	if root == null or not is_instance_valid(root) or not root.is_inside_tree():
+		return
+	if get_parent() != root:
+		reparent(root, false)
 
 
 static func _get_shared_visuals(color: Color, width: float, friendly: bool = false,
@@ -299,6 +309,9 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 		from_shooter: CollisionObject3D, inherit_vel: Vector3 = Vector3.ZERO) -> void:
 	global_position = origin
 	_first_step = true
+	if direction.length_squared() < 0.0001 or speed < 0.5:
+		release_to_pool()
+		return
 	velocity = direction.normalized() * speed + inherit_vel
 	damage = hit_damage
 	shooter = from_shooter

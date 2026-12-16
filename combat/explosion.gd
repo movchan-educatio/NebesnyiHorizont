@@ -935,8 +935,15 @@ static func _release_sparks(sparks: GPUParticles3D) -> void:
 	if root == null or _spark_pool.size() >= SPARK_POOL_CAP:
 		sparks.queue_free()
 		return
+	var rel_gen := int(sparks.get_meta("spark_gen", 0))
 	if sparks.get_parent() != root:
-		sparks.call_deferred("reparent", root, false)
+		var sid := sparks.get_instance_id()
+		var rid := root.get_instance_id()
+		(func() -> void:
+			var sn := instance_from_id(sid) as Node
+			var rn := instance_from_id(rid) as Node
+			if sn != null and rn != null and sn.is_inside_tree() and rn.is_inside_tree() and int(sn.get_meta("spark_gen", 0)) == rel_gen and sn.get_parent() != rn:
+				sn.reparent(rn, false)).call_deferred()
 	_spark_pool.append(sparks)
 
 

@@ -733,14 +733,26 @@ static func _ensure_shell_resources() -> void:
 
 static func _ensure_casing_runner(parent: Node) -> void:
 	if _casing_runner != null and is_instance_valid(_casing_runner) and _casing_runner.is_inside_tree():
+		_casing_runner.process_mode = Node.PROCESS_MODE_PAUSABLE
 		_casing_runner.set_physics_process(true)
 		return
-	var root := ExplosionScript.vfx_pool_root(parent)
-	if root == null or not is_instance_valid(root):
+	var tree: SceneTree = null
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
+		tree = parent.get_tree()
+	if tree == null:
+		tree = Engine.get_main_loop() as SceneTree
+	if tree == null or tree.root == null:
+		return
+	var existing := tree.root.get_node_or_null("BallisticFxRunner")
+	if existing != null and is_instance_valid(existing):
+		_casing_runner = existing
+		_casing_runner.process_mode = Node.PROCESS_MODE_PAUSABLE
+		_casing_runner.set_physics_process(true)
 		return
 	var runner := _BallisticCasingRunner.new()
 	runner.name = "BallisticFxRunner"
-	root.add_child(runner)
+	runner.process_mode = Node.PROCESS_MODE_PAUSABLE
+	tree.root.add_child(runner)
 	_casing_runner = runner
 	_casing_runner.set_physics_process(true)
 
@@ -794,8 +806,15 @@ static func _release_casing(casing: Node3D) -> void:
 	if _casing_pool.size() >= CASING_POOL_CAP:
 		casing.queue_free()
 		return
+	casing.set_meta("wf_pooled", true)
 	if casing.get_parent() != root:
-		casing.call_deferred("reparent", root, false)
+		var cid := casing.get_instance_id()
+		var rid := root.get_instance_id()
+		(func() -> void:
+			var cn := instance_from_id(cid) as Node
+			var rn := instance_from_id(rid) as Node
+			if cn != null and rn != null and cn.is_inside_tree() and rn.is_inside_tree() and bool(cn.get_meta("wf_pooled", false)) and cn.get_parent() != rn:
+				cn.reparent(rn, false)).call_deferred()
 	_casing_pool.append(casing)
 
 
@@ -832,6 +851,7 @@ static func spawn_shell_casing(parent: Node, world_pos: Vector3, basis: Basis,
 			brass_head.mesh = _shell_shotgun_brass_mesh
 			brass_head.material_override = _shell_brass_mat
 			brass_head.position = Vector3(0.0, 0.0, -0.022)
+	casing.set_meta("wf_pooled", false)
 	casing.visible = true
 	casing.global_position = world_pos
 	casing.rotation = Vector3.ZERO
@@ -862,8 +882,15 @@ static func _release_impact_fx(mi: MeshInstance3D) -> void:
 	if _impact_pool.size() >= IMPACT_POOL_CAP:
 		mi.queue_free()
 		return
+	mi.set_meta("wf_pooled", true)
 	if mi.get_parent() != root:
-		mi.call_deferred("reparent", root, false)
+		var mid := mi.get_instance_id()
+		var rid := root.get_instance_id()
+		(func() -> void:
+			var mn := instance_from_id(mid) as Node
+			var rn := instance_from_id(rid) as Node
+			if mn != null and rn != null and mn.is_inside_tree() and rn.is_inside_tree() and bool(mn.get_meta("wf_pooled", false)) and mn.get_parent() != rn:
+				mn.reparent(rn, false)).call_deferred()
 	_impact_pool.append(mi)
 
 
@@ -912,6 +939,7 @@ static func spawn_impact_fx(parent: Node, world_pos: Vector3, normal: Vector3, i
 			mat.emission_energy_multiplier = 4.0
 			mi.global_position = world_pos + n_dir * 0.06
 			mi.scale = Vector3.ONE * 0.34
+			mi.set_meta("wf_pooled", false)
 			mi.visible = true
 			_active_impacts.append({
 				"node": mi,
@@ -930,6 +958,7 @@ static func spawn_impact_fx(parent: Node, world_pos: Vector3, normal: Vector3, i
 			var jitter := Vector3(randf_range(-0.45, 0.45), randf_range(0.15, 0.55), randf_range(-0.45, 0.45))
 			mi.global_position = world_pos + n_dir * 0.08 + jitter * 0.08
 			mi.scale = Vector3.ONE * 0.20
+			mi.set_meta("wf_pooled", false)
 			mi.visible = true
 			var dur := randf_range(0.26, 0.38)
 			_active_impacts.append({
@@ -947,13 +976,24 @@ static func spawn_impact_fx(parent: Node, world_pos: Vector3, normal: Vector3, i
 
 
 static func _release_world_flash(node: Node3D) -> void:
-	if node == null or not is_instance_valid(node):
+	if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
 		return
 	node.visible = false
-	if _world_flash_pool.size() < WORLD_FLASH_POOL_CAP:
-		_world_flash_pool.append(node)
-	else:
+	var root := ExplosionScript.vfx_pool_root(node)
+	_world_flash_pool = _world_flash_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	if root == null or not is_instance_valid(root) or _world_flash_pool.size() >= WORLD_FLASH_POOL_CAP:
 		node.queue_free()
+		return
+	node.set_meta("wf_pooled", true)
+	if node.get_parent() != root:
+		var nid := node.get_instance_id()
+		var rid := root.get_instance_id()
+		(func() -> void:
+			var nn := instance_from_id(nid) as Node
+			var rn := instance_from_id(rid) as Node
+			if nn != null and rn != null and nn.is_inside_tree() and rn.is_inside_tree() and bool(nn.get_meta("wf_pooled", false)) and nn.get_parent() != rn:
+				nn.reparent(rn, false)).call_deferred()
+	_world_flash_pool.append(node)
 
 
 ## Pooled volumetric crossed-star muzzle flash + optional muzzle smoke puff for
@@ -1029,6 +1069,7 @@ static func spawn_world_muzzle_flash(parent: Node, world_pos: Vector3, direction
 	node.global_transform = Transform3D(b, world_pos)
 	var s0 := maxf(scale_mult, 0.35) * randf_range(0.88, 1.16)
 	node.scale = Vector3.ONE * s0
+	node.set_meta("wf_pooled", false)
 	node.visible = true
 	_active_world_flashes.append({
 		"node": node,
@@ -1072,6 +1113,7 @@ static func spawn_world_muzzle_flash(parent: Node, world_pos: Vector3, direction
 				smat.emission_enabled = false
 			smoke_mi.global_position = world_pos + fwd * (0.18 * s0)
 			smoke_mi.scale = Vector3.ONE * (0.28 * s0)
+			smoke_mi.set_meta("wf_pooled", false)
 			smoke_mi.visible = true
 			var sdur := randf_range(0.28, 0.46)
 			_active_impacts.append({
@@ -1091,17 +1133,29 @@ static func clear_level_pools() -> void:
 		if c != null and is_instance_valid(c):
 			(c as Node).queue_free()
 	_casing_pool.clear()
+	for st in _active_casing_states:
+		var cn := st.get("node", null) as Node
+		if cn != null and is_instance_valid(cn):
+			cn.queue_free()
 	_active_casing_states.clear()
 	_active_casings = 0
 	for imp in _impact_pool:
 		if imp != null and is_instance_valid(imp):
 			imp.queue_free()
 	_impact_pool.clear()
+	for imp_st in _active_impacts:
+		var im := imp_st.get("node", null) as Node
+		if im != null and is_instance_valid(im):
+			im.queue_free()
 	_active_impacts.clear()
 	for wf in _world_flash_pool:
 		if wf != null and is_instance_valid(wf):
 			wf.queue_free()
 	_world_flash_pool.clear()
+	for wf_st in _active_world_flashes:
+		var wn := wf_st.get("node", null) as Node
+		if wn != null and is_instance_valid(wn):
+			wn.queue_free()
 	_active_world_flashes.clear()
 	if _casing_runner != null and is_instance_valid(_casing_runner):
 		_casing_runner.queue_free()
