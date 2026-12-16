@@ -479,7 +479,7 @@ func _tune_map_environment() -> void:
 		env.sdfgi_enabled = false
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "forest")
 		MaterialUpgrader.upgrade(self, "forest")
-		MapAmbiencePlayer.attach(self, "forest", -10.5)
+		preload("res://scripts/util/map_ambience_player.gd").attach(self, "forest", -10.5)
 		var _lw := LivingWorld.new()
 		_lw.name = "LivingWorld"
 		add_child(_lw)

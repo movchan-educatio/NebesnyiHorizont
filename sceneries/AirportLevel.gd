@@ -213,7 +213,7 @@ func _apply_airport_grade() -> void:
 		env.ssr_enabled = false
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "airport")
 		MaterialUpgrader.upgrade(self, "airport")
-		MapAmbiencePlayer.attach(self, "airport", -11.0)
+		preload("res://scripts/util/map_ambience_player.gd").attach(self, "airport", -11.0)
 		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.15)
 		var _lw := LivingWorld.new()
 		_lw.name = "LivingWorld"

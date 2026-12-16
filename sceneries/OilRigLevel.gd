@@ -312,7 +312,7 @@ func _tune_map_environment() -> void:
 		env.sdfgi_enabled = false
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "oilrig")
 		MaterialUpgrader.upgrade(self, "oilrig")
-		MapAmbiencePlayer.attach(self, "oilrig", -9.5)
+		preload("res://scripts/util/map_ambience_player.gd").attach(self, "oilrig", -9.5)
 		var _lw := LivingWorld.new()
 		_lw.name = "LivingWorld"
 		add_child(_lw)

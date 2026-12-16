@@ -21,15 +21,16 @@ var _base_db: float = -11.0
 var _drone_ref: WeakRef = null
 
 
-static func attach(level: Node, biome: String, base_db: float = -11.0) -> MapAmbiencePlayer:
+static func attach(level: Node, biome: String, base_db: float = -11.0) -> Node:
 	if level == null or not is_instance_valid(level):
 		return null
 	if DisplayServer.get_name() == "headless":
 		return null
-	var existing := level.get_node_or_null("MapAmbiencePlayer") as MapAmbiencePlayer
+	var existing := level.get_node_or_null("MapAmbiencePlayer")
 	if existing != null:
 		return existing
-	var node := MapAmbiencePlayer.new()
+	var cls := load("res://scripts/util/map_ambience_player.gd") as GDScript
+	var node: Node = cls.new()
 	node.name = "MapAmbiencePlayer"
 	node._base_db = base_db
 	level.add_child(node)
