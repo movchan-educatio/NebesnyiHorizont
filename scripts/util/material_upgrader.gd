@@ -258,15 +258,17 @@ static func _classify(sm: StandardMaterial3D, names: String) -> String:
 			or key.contains("sandbag") or key.contains("rubble") or key.contains("bridge") \
 			or key.contains("hangar") or key.contains("pillar") or key.contains("checkpoint"):
 		return "concrete"
-	# Color/material heuristic fallback so ZERO opaque map props are missed
-	if sm.metallic >= 0.35:
-		return "metal" if sm.albedo_color.s < 0.22 else "painted_metal"
-	if sm.albedo_color.r > sm.albedo_color.g * 1.18 and sm.albedo_color.g > sm.albedo_color.b * 1.15 \
-			and sm.albedo_color.v < 0.70 and sm.roughness >= 0.72:
-		return "wood"
-	if sm.albedo_color.s < 0.16 and sm.albedo_color.v <= 0.38:
-		return "asphalt"
-	return "concrete"
+	# Only apply heuristic PBR fallback to genuinely untextured flat props
+	if sm.albedo_texture == null and not sm.vertex_color_use_as_albedo:
+		if sm.metallic >= 0.35:
+			return "metal" if sm.albedo_color.s < 0.22 else "painted_metal"
+		if sm.albedo_color.r > sm.albedo_color.g * 1.18 and sm.albedo_color.g > sm.albedo_color.b * 1.15 \
+				and sm.albedo_color.v < 0.70 and sm.roughness >= 0.72:
+			return "wood"
+		if sm.albedo_color.s < 0.16 and sm.albedo_color.v <= 0.38:
+			return "asphalt"
+		return "concrete"
+	return "" 
 
 
 static func _upgrade_one(src: StandardMaterial3D, cat: String, high: bool) -> StandardMaterial3D:
@@ -310,7 +312,11 @@ static func _upgrade_one(src: StandardMaterial3D, cat: String, high: bool) -> St
 		# Gently lift dark tints so PBR albedo texture detail stays crisp
 		out.albedo_color = out.albedo_color.lerp(Color(1.0, 1.0, 1.0, out.albedo_color.a), 0.24)
 
-	# Always supply normal map micro-relief when missing
+	# Preserve authored UV-mapped GLB textures cleanly (only tune anisotropy/roughness; never slap mismatched normals onto UV atlases)
+	if has_authored_albedo:
+		return out
+
+	# Supply normal map micro-relief on untextured props
 	if not has_authored_normal and nrm_tex != null:
 		out.normal_enabled = true
 		out.normal_texture = nrm_tex
@@ -545,11 +551,11 @@ static func _get_weather_mat(sm: StandardMaterial3D, cat: String, map_name: Stri
 			grime_col = Color(0.16, 0.16, 0.17)
 			grime_str = 0.50
 			streak_str = 0.28
-			snow_amt = 0.62
+			snow_amt = 0.26
 		"airport":
 			grime_col = Color(0.22, 0.22, 0.21)
 			grime_str = 0.38
-			snow_amt = 0.28
+			snow_amt = 0.16
 		"city", "course":
 			grime_col = Color(0.24, 0.23, 0.21)
 			grime_str = 0.38

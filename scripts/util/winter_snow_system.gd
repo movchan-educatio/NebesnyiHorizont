@@ -34,8 +34,7 @@ static func attach(level: Node3D, surface_h_fn: Callable, intensity: float = 1.0
 	sys._surface_h_fn = surface_h_fn
 	level.add_child(sys)
 	sys._setup_snow_particles(intensity)
-	sys._apply_ground_and_roof_snow(level)
-	sys._build_snowdrifts(level)
+	# Keep authored PBR terrain/building textures crisp (no milky bleaching or SphereMesh pancakes)
 	sys._setup_vehicle_tracks()
 	sys._setup_audio()
 	return sys

@@ -1032,7 +1032,6 @@ func _tune_map_environment() -> void:
 		_lw.name = "LivingWorld"
 		add_child(_lw)
 		_lw.setup("ruins", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
-		MaterialUpgrader.apply_arch_weathering(self, "ruins", null, 300.0, 0.0, true)
 
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun != null:
