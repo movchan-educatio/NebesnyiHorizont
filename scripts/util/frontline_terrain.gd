@@ -3319,16 +3319,16 @@ static func _ground_material(map_name: String) -> ShaderMaterial:
 			"normal_strength": 1.0,
 		},
 		"promzona_plavni": {
-			"grass_tint": Color(0.58, 0.74, 0.39),
-			"dirt_tint": Color(0.76, 0.69, 0.54),
-			"rock_tint": Color(0.86, 0.87, 0.79),
-			"mud_tint": Color(0.58, 0.61, 0.44),
-			"map_edge_tint": Color(0.21, 0.25, 0.16),
-			"detail_scale": 0.29,
-			"macro_scale": 0.016,
-			"grass_bias": 0.28,
-			"macro_contrast": 0.32,
-			"normal_strength": 1.0,
+			"grass_tint": Color(0.42, 0.58, 0.30),
+			"dirt_tint": Color(0.72, 0.65, 0.52),
+			"rock_tint": Color(0.84, 0.85, 0.78),
+			"mud_tint": Color(0.54, 0.57, 0.42),
+			"map_edge_tint": Color(0.20, 0.25, 0.15),
+			"detail_scale": 0.34,
+			"macro_scale": 0.018,
+			"grass_bias": 0.24,
+			"macro_contrast": 0.38,
+			"normal_strength": 1.15,
 		},
 	}
 	var conf: Dictionary = cfg.get(map_name, cfg["steppe"])
@@ -3412,7 +3412,8 @@ static func _mobile_ground_palette(map_name: String, source: Dictionary) -> Dict
 			conf["mud_tint"] = Color(0.49, 0.56, 0.45)
 			conf["macro_contrast"] = 0.38
 		"promzona_plavni":
-			conf["grass_tint"] = Color(0.52, 0.70, 0.42)
+			conf["grass_tint"] = Color(0.42, 0.58, 0.30)
+			conf["macro_contrast"] = 0.38
 			conf["dirt_tint"] = Color(0.68, 0.64, 0.53)
 			conf["mud_tint"] = Color(0.47, 0.54, 0.42)
 			conf["macro_contrast"] = 0.36

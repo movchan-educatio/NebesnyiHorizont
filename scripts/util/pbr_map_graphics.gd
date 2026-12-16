@@ -158,9 +158,10 @@ static func apply_ios_pc_grade(env: Environment, sun: DirectionalLight3D = null,
 		env.volumetric_fog_enabled = false
 
 	if sun != null:
-		sun.shadow_bias = clampf(sun.shadow_bias, 0.015, 0.025)
-		sun.shadow_normal_bias = clampf(sun.shadow_normal_bias, 0.22, 0.34)
+		sun.shadow_bias = clampf(maxf(sun.shadow_bias, 0.11), 0.10, 0.18)
+		sun.shadow_normal_bias = clampf(maxf(sun.shadow_normal_bias, 1.65), 1.40, 2.20)
 		if mobile:
+			sun.directional_shadow_max_distance = minf(sun.directional_shadow_max_distance, 420.0)
 			sun.directional_shadow_blend_splits = true
 
 

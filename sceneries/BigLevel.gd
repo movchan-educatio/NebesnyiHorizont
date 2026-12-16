@@ -1427,13 +1427,12 @@ func _tune_map_environment() -> void:
 		env.ssr_enabled = false
 		env.volumetric_fog_enabled = false
 		if sun != null:
-			sun.shadow_bias = 0.02
-			sun.shadow_normal_bias = 0.30
+			sun.shadow_bias = 0.042
+			sun.shadow_normal_bias = 0.90
+			sun.directional_shadow_max_distance = minf(sun.directional_shadow_max_distance, 420.0)
 	if sun != null:
-		sun.shadow_bias = clampf(sun.shadow_bias, 0.015, 0.025)
-		# A large normal bias detaches shadows from small street props on the
-		# flat Promzona/Airport ground; keep it in the tight 0.2-0.35 band.
-		sun.shadow_normal_bias = clampf(sun.shadow_normal_bias, 0.2, 0.35)
+		sun.shadow_bias = clampf(maxf(sun.shadow_bias, 0.11), 0.10, 0.18)
+		sun.shadow_normal_bias = clampf(maxf(sun.shadow_normal_bias, 1.65), 1.40, 2.20)
 	if QualityManager.get_active_level() != QualityManager.Level.LOW:
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
@@ -2124,7 +2123,10 @@ func _load_map_async() -> void:
 		else:
 			builder.build_terrain(self, frontline_map, 0.0)
 		_prepare_bedrock_floor()
-		FreestylePropsScript.populate(self, "promzona", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 60, 52.0, 480.0)
+		var _prom_excl: Array = FrontlineTerrainScript.structure_exclusions()
+		var _prom_site: Dictionary = FrontlineTerrainScript.HALL_SITES.get(frontline_map, {})
+		var _prom_sp2: Vector2 = _prom_site.get("spawn", Vector2.ZERO)
+		FreestylePropsScript.populate(self, "promzona", Callable(self, "_terrain_height_at"), _prom_excl, Vector3(_prom_sp2.x, 0.0, _prom_sp2.y), 60, 52.0, 480.0)
 		return
 	if not ResourceLoader.exists(path):
 		print("[BigLevel] map not found: ", path)

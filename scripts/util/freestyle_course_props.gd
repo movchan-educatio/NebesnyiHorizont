@@ -534,6 +534,10 @@ static func _is_excluded(x: float, z: float, exclusions: Array) -> bool:
 			if x >= float(ex[0]) - 12.0 and x <= float(ex[2]) + 12.0 \
 					and z >= float(ex[1]) - 12.0 and z <= float(ex[3]) + 12.0:
 				return true
+		elif ex is Rect2:
+			var r: Rect2 = (ex as Rect2).grow(10.0)
+			if r.has_point(Vector2(x, z)):
+				return true
 		elif ex is Vector3:
 			if Vector2(x, z).distance_to(Vector2((ex as Vector3).x, (ex as Vector3).z)) < 24.0:
 				return true

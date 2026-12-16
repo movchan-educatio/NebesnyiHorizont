@@ -147,7 +147,7 @@ func _load_map_async() -> void:
 		await _yield_load_frame(82.0,
 				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
 		_setup_ruins_atmosphere_fx(_map_instance)
-		FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 60, 48.0, 460.0)
+		FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0)
 		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
 
 
@@ -168,7 +168,7 @@ func _load_map() -> void:
 		_apply_ruins_materials(_map_instance)
 		_build_ruins_expanded_perimeter()
 		_setup_ruins_atmosphere_fx(_map_instance)
-		FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 60, 48.0, 460.0)
+		FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0)
 		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
 
 
@@ -203,17 +203,17 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		var x0 := float(q[0]); var z0 := float(q[1])
 		var x1 := float(q[2]); var z1 := float(q[3])
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x0, z0) * 0.05); st.add_vertex(Vector3(x0, -0.04, z0))
+		st.set_uv(Vector2(x0, z0) * 0.16); st.add_vertex(Vector3(x0, -0.04, z0))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x1, z0) * 0.05); st.add_vertex(Vector3(x1, -0.04, z0))
+		st.set_uv(Vector2(x1, z0) * 0.16); st.add_vertex(Vector3(x1, -0.04, z0))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x1, z1) * 0.05); st.add_vertex(Vector3(x1, -0.04, z1))
+		st.set_uv(Vector2(x1, z1) * 0.16); st.add_vertex(Vector3(x1, -0.04, z1))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x0, z0) * 0.05); st.add_vertex(Vector3(x0, -0.04, z0))
+		st.set_uv(Vector2(x0, z0) * 0.16); st.add_vertex(Vector3(x0, -0.04, z0))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x1, z1) * 0.05); st.add_vertex(Vector3(x1, -0.04, z1))
+		st.set_uv(Vector2(x1, z1) * 0.16); st.add_vertex(Vector3(x1, -0.04, z1))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x0, z1) * 0.05); st.add_vertex(Vector3(x0, -0.04, z1))
+		st.set_uv(Vector2(x0, z1) * 0.16); st.add_vertex(Vector3(x0, -0.04, z1))
 	var ground_mesh := st.commit()
 	ground_mesh.surface_set_material(0, dirt_mat)
 	var gmi := MeshInstance3D.new()
@@ -864,6 +864,12 @@ func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int
 		var diff_t := _get_ruins_tex(slug, "diff")
 		if diff_t != null:
 			mat.albedo_texture = diff_t
+		if mname in ["dirt", "gravel", "grass", "floor", "asphalt", "road", "pavement", "debris"]:
+			mat.uv1_triplanar = true
+			mat.uv1_world_triplanar = true
+			mat.uv1_triplanar_sharpness = 4.0
+			mat.uv1_scale = Vector3(0.24, 0.24, 0.24)
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		if qlevel > QualityManager.Level.LOW or mname in ["brick", "concrete", "concrete2", "asphalt", "rust", "rust2", "roof", "container"]:
 			var nor_t := _get_ruins_tex(slug, "nor")
 			if nor_t != null:
@@ -1109,6 +1115,23 @@ func _spawn_ground_height(x: float, z: float) -> float:
 
 static func _in_train_corridor(x: float, z: float, margin: float = 8.0) -> bool:
 	return x >= -240.0 and x <= 42.0 and absf(z - 112.0) < margin
+
+
+func _build_freestyle_exclusions() -> Array:
+	var excl: Array = []
+	# Full railway track corridor with generous clearance so no arch or wall ever intersects the train
+	excl.append([-254.0, 88.0, 56.0, 136.0])
+	for box in BUILDING_EXCLUSIONS:
+		excl.append(box)
+	for box in _outer_building_exclusions:
+		excl.append(box)
+	for r in _paved_road_exclusions:
+		excl.append(r)
+	for fire_pos in BARREL_FIRES_GODOT:
+		excl.append(fire_pos)
+	for wp in RuinsRingsScript.waypoints():
+		excl.append(wp)
+	return excl
 
 
 func _in_building_footprint(x: float, z: float, pad: float = 2.5) -> bool:
