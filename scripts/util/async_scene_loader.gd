@@ -21,6 +21,7 @@ const SHARED_SHADERS: Array[String] = [
 	"res://shaders/prop_detail.gdshader",
 	"res://shaders/arch_weathering.gdshader",
 	"res://shaders/cinematic_overlay.gdshader",
+	"res://shaders/gopro_optics.gdshader",
 	"res://shaders/terrain_pbr.gdshader",
 	"res://shaders/terrain_pbr_lite.gdshader",
 	"res://shaders/terrain_flat.gdshader",

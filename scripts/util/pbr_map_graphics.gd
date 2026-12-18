@@ -110,45 +110,38 @@ static func apply_ios_pc_grade(env: Environment, sun: DirectionalLight3D = null,
 	match biome:
 		"oilrig":
 			env.tonemap_exposure = 1.02
-			env.tonemap_white = 5.6
+			env.tonemap_white = 6.2
 			env.adjustment_brightness = 1.00
 			env.adjustment_contrast = 1.11
 			env.adjustment_saturation = 1.12
 		"airport":
 			env.tonemap_exposure = 1.05
-			env.tonemap_white = 5.8
+			env.tonemap_white = 6.2
 			env.adjustment_brightness = 1.01
 			env.adjustment_contrast = 1.10
 			env.adjustment_saturation = 1.12
 		"ruins":
 			env.tonemap_exposure = 1.02
-			env.tonemap_white = 5.8
+			env.tonemap_white = 6.2
 			env.adjustment_brightness = 1.00
 			env.adjustment_contrast = 1.11
 			env.adjustment_saturation = 0.90
 		"forest":
 			env.tonemap_exposure = 1.08
-			env.tonemap_white = 5.8
+			env.tonemap_white = 6.2
 			env.adjustment_brightness = 1.02
 			env.adjustment_contrast = 1.08
 			env.adjustment_saturation = 1.15
 		_:
 			env.tonemap_exposure = 1.08
-			env.tonemap_white = 5.8
+			env.tonemap_white = 6.2
 			env.adjustment_brightness = 1.01
 			env.adjustment_contrast = 1.10
 			env.adjustment_saturation = 1.14
 
 	var allow_glow := (qlevel >= QUALITY_MANAGER.Level.MEDIUM) and not eco \
 			and not OS.has_environment("QA_NO_GLOW")
-	env.glow_enabled = allow_glow
-	if allow_glow:
-		env.glow_normalized = true
-		env.glow_intensity = 0.28
-		env.glow_strength = 0.62
-		env.glow_bloom = 0.08
-		env.glow_hdr_threshold = 1.12
-		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	QUALITY_MANAGER.apply_selective_glow(env, allow_glow)
 
 	if mobile:
 		env.ssao_enabled = false

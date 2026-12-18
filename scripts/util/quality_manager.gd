@@ -441,7 +441,7 @@ static func apply_daylight_preset(env: Environment, sun: DirectionalLight3D = nu
 		env.ambient_light_energy = DAYLIGHT_AMBIENT_ENERGY
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_white = 5.6
+		env.tonemap_white = 6.2
 		env.tonemap_exposure = 1.06 if is_mobile_renderer() else 1.03
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
@@ -460,6 +460,29 @@ static func apply_daylight_preset(env: Environment, sun: DirectionalLight3D = nu
 	if sun != null:
 		sun.light_color = DAYLIGHT_SUN_COLOR
 		sun.light_energy = DAYLIGHT_SUN_ENERGY
+
+
+static func apply_selective_glow(env: Environment, allow_glow: bool) -> void:
+	if env == null:
+		return
+	env.glow_enabled = allow_glow
+	if not allow_glow:
+		return
+	env.glow_normalized = true
+	env.set_glow_level(0, 0.70)
+	env.set_glow_level(1, 0.85)
+	env.set_glow_level(2, 0.45)
+	env.set_glow_level(3, 0.18)
+	env.set_glow_level(4, 0.05)
+	env.set_glow_level(5, 0.0)
+	env.set_glow_level(6, 0.0)
+	env.glow_bloom = 0.0
+	env.glow_intensity = 0.44
+	env.glow_strength = 0.95
+	env.glow_hdr_threshold = 1.42
+	env.glow_hdr_scale = 1.85
+	env.glow_hdr_luminance_cap = 16.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 
 
 static func _restore_sky(env: Environment) -> void:
@@ -518,29 +541,11 @@ static func apply_environment(env: Environment) -> void:
 		env.volumetric_fog_enabled = p["volumetric_fog"]
 	apply_daylight_preset(env)
 	if mobile or eco:
-		# Subtle mobile bloom only on MEDIUM/HIGH when Eco mode is off.
-		env.glow_enabled = (not eco) and bool(p["glow"]) and get_active_level() != Level.LOW
-		if env.glow_enabled:
-			env.glow_normalized = true
-			env.glow_bloom = 0.04
-			env.glow_intensity = 0.22
-			env.glow_hdr_threshold = 1.25
-			env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+		# Subtle high-threshold selective bloom only on MEDIUM/HIGH when Eco mode is off.
+		apply_selective_glow(env, (not eco) and bool(p["glow"]) and get_active_level() != Level.LOW)
 	else:
 		env.fog_sun_scatter = 0.30
-		env.glow_enabled = bool(p["glow"])
-		if env.glow_enabled:
-			env.glow_normalized = true
-			env.set_glow_level(1, 0.35)
-			env.set_glow_level(2, 0.80)
-			env.set_glow_level(3, 0.50)
-			env.set_glow_level(4, 0.22)
-			env.set_glow_level(5, 0.08)
-			env.glow_bloom = 0.08
-			env.glow_intensity = 0.42
-			env.glow_hdr_threshold = 1.12
-			env.glow_hdr_scale = 2.0
-			env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+		apply_selective_glow(env, bool(p["glow"]))
 	if p["volumetric_fog"]:
 		# Height fog over the steppe: dense near the ground, thin at altitude,
 		# 650 m of volumetric haze and crisp god rays through tree lines.
