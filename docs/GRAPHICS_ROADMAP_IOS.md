@@ -18,7 +18,7 @@ Visual bar: GoPro Hero 12 / Uncrashed / Tryp FPV / Warzone Mobile level realism.
 
 ## Phase 1 — Global Systems (Shared Across All 5 Maps)
 
-- [ ] **1.1 GoPro Optics & Cinematic Post-Processing**
+- [x] **1.1 GoPro Optics & Cinematic Post-Processing** (`6b445931`)
   - Target files: `drone/FPVCamera/FPVCamera.gd`, `scripts/util/quality_manager.gd`, `default_env.tres` (and a lightweight 1-pass camera overlay shader < 0.3 ms on Metal).
   - Configure `AgX` Filmic tonemapping + high-threshold selective `Glow/Bloom` (sun specular, fire, tracers, industrial lights only).
   - Add dynamic **Sun Lens Flare / Anamorphic Glare** occluded by geometry raycast.
