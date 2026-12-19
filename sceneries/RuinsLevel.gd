@@ -6,6 +6,7 @@ const PbrMapGraphicsScript := preload("res://scripts/util/pbr_map_graphics.gd")
 const MAP_SCENE := "res://maps/ruins/FPV_Ruins_Map.glb"
 const RUINS_HDRI_PATH := "res://maps/ruins/industrial_sunset_puresky.hdr"
 const RuinsRingsScript = preload("res://maps/ruins/scripts/ruins_freestyle_rings.gd")
+const RuinsAaaVisualsScript := preload("res://maps/ruins/scripts/ruins_aaa_visuals.gd")
 const DEFAULT_SPAWN := Vector3(25.0, 0.14, 72.0)
 
 const RUINS_TEX_SLUGS := {
@@ -84,6 +85,7 @@ static func clear_static_caches() -> void:
 	_ruins_sky_mat = null
 	_ruins_tex_cache.clear()
 	_ruins_extra_tris_cache = PackedVector3Array()
+	RuinsAaaVisualsScript.clear_static_caches()
 
 var _map_instance: Node3D = null
 var _sky_fill_light: DirectionalLight3D = null
@@ -767,6 +769,10 @@ static func _get_ruins_tex(slug: String, kind: String) -> Texture2D:
 	return tex
 
 
+func _get_ruins_tex_inst(slug: String, kind: String) -> Texture2D:
+	return _get_ruins_tex(slug, kind)
+
+
 const NON_SHADOW_MATS := {
 	"dirt": true, "grass": true, "gravel": true, "asphalt": true, "road": true,
 	"pavement": true, "puddle": true, "water": true, "smoke": true, "fire": true,
@@ -794,6 +800,7 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 
 		var shadow_dist := 125.0 if eco_or_low else 220.0
 		var all_non_shadow := is_effect or dist > shadow_dist
+		var has_arch_shadow_mat := false
 		if not all_non_shadow:
 			all_non_shadow = true
 			for s in range(mi.mesh.get_surface_count()):
@@ -801,9 +808,13 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 				var sn := String(sm.resource_name).to_lower() if sm != null else ""
 				if not NON_SHADOW_MATS.has(sn):
 					all_non_shadow = false
-					break
+				if sn in ["brick", "concrete", "concrete2", "roof"]:
+					has_arch_shadow_mat = true
 		if all_non_shadow:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif has_arch_shadow_mat:
+			# Double-sided shadow casting prevents light leaks through thin ruined walls/arches.
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 		if nname.contains("grass") or nname.contains("fern") or nname.contains("bush"):
 			mi.visibility_range_end = 260.0 if eco_or_low else 360.0
 			mi.visibility_range_end_margin = 24.0
@@ -825,10 +836,23 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 			if mname.is_empty():
 				continue
 			if not upgraded.has(mname):
-				var clone := mat.duplicate() as StandardMaterial3D
-				_upgrade_ruins_material(clone, mname, qlevel)
-				upgraded[mname] = clone
-			mi.set_surface_override_material(s, upgraded[mname] as StandardMaterial3D)
+				if mname in ["brick", "concrete", "concrete2", "roof"]:
+					var slug := String(RUINS_TEX_SLUGS.get(mname, ""))
+					var diff_t: Texture2D = _get_ruins_tex(slug, "diff") if not slug.is_empty() else null
+					if diff_t == null:
+						diff_t = mat.albedo_texture
+					var nor_t: Texture2D = _get_ruins_tex(slug, "nor") if not slug.is_empty() else null
+					if nor_t == null:
+						nor_t = mat.normal_texture
+					var rough_t: Texture2D = _get_ruins_tex(slug, "rough") if (not slug.is_empty() and qlevel > QualityManager.Level.LOW) else null
+					if rough_t == null and qlevel > QualityManager.Level.LOW:
+						rough_t = mat.roughness_texture
+					upgraded[mname] = RuinsAaaVisualsScript.make_wall_weathering_material(mname, diff_t, nor_t, rough_t, qlevel)
+				else:
+					var clone := mat.duplicate() as StandardMaterial3D
+					_upgrade_ruins_material(clone, mname, qlevel)
+					upgraded[mname] = clone
+			mi.set_surface_override_material(s, upgraded[mname] as Material)
 		if has_puddle and mi.mesh.get_surface_count() == 1:
 			mi.position.y += 0.014
 	if not OS.has_environment("QA_NO_OCCLUDERS"):
@@ -863,16 +887,18 @@ func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int
 		return
 	if mname == "puddle" or mname == "water":
 		mat.vertex_color_use_as_albedo = false
-		mat.albedo_color = Color(0.032, 0.038, 0.044, 1.0)
-		mat.roughness = 0.18
+		mat.albedo_color = Color(0.018, 0.024, 0.032, 1.0)
+		if mat.albedo_texture == null:
+			mat.albedo_texture = RuinsAaaVisualsScript.get_white_1x1_tex()
+		mat.roughness = 0.065
 		mat.metallic = 0.0
-		mat.metallic_specular = 0.22
+		mat.metallic_specular = 0.56
 		mat.clearcoat_enabled = false
 		var pnor := _get_ruins_tex("asphalt_02", "nor")
 		if pnor != null:
 			mat.normal_texture = pnor
 			mat.normal_enabled = true
-			mat.normal_scale = 0.18
+			mat.normal_scale = 0.05
 		return
 	if mname == "lamp":
 		mat.emission_enabled = true
@@ -934,6 +960,8 @@ func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int
 			if rough_t != null:
 				mat.roughness_texture = rough_t
 	var is_metal_mat := mname.contains("rust") or mname.contains("metal") or mname.contains("steel") or mname.contains("container")
+	if mname == "rust" or mname == "rust2":
+		mat.albedo_color = Color(0.76, 0.75, 0.74, 1.0)
 	if not is_metal_mat:
 		mat.metallic_specular = minf(mat.metallic_specular, 0.16)
 		mat.roughness = maxf(mat.roughness, 0.86)
@@ -972,6 +1000,38 @@ func _setup_ruins_atmosphere_fx(map_root: Node3D) -> void:
 		hl.omni_range = 18.0
 		hl.shadow_enabled = false
 		loco.add_child(hl)
+
+	RuinsAaaVisualsScript.build_ruins_aaa_pass(
+		map_root,
+		get_node_or_null("Sun") as DirectionalLight3D,
+		Callable(self, "_find_ground_y"),
+		Callable(self, "_is_rubble_spot_clear"),
+		QualityManager.get_active_level(),
+		QualityManager.is_eco_mode(),
+		Callable(self, "_get_ruins_tex_inst")
+	)
+
+
+func _is_rubble_spot_clear(px: float, pz: float) -> bool:
+	var p2 := Vector2(px, pz)
+	if p2.distance_to(Vector2(DEFAULT_SPAWN.x, DEFAULT_SPAWN.z)) < 12.0:
+		return false
+	if p2.distance_to(Vector2(21.0, 72.0)) < 12.0:
+		return false
+	if p2.distance_to(Vector2(15.0, 4.0)) < 12.0:
+		return false
+	if _in_train_corridor(px, pz, 11.5):
+		return false
+	for rb in _paved_road_exclusions:
+		if (rb as Rect2).has_point(p2):
+			return false
+	if _in_building_footprint(px, pz, -0.3):
+		return false
+	for wp in RuinsRingsScript.waypoints():
+		var wpv: Vector3 = wp
+		if p2.distance_to(Vector2(wpv.x, wpv.z)) < 5.5:
+			return false
+	return true
 
 
 func _spawn_barrel_embers(parent: Node3D, pos: Vector3, idx: int) -> void:
@@ -1033,7 +1093,9 @@ func _process(delta: float) -> void:
 
 func _tune_map_environment() -> void:
 	super._tune_map_environment()
-	var lowspec := QualityManager.get_active_level() == QualityManager.Level.LOW
+	var qlevel := QualityManager.get_active_level()
+	var eco := QualityManager.is_eco_mode()
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if we != null and we.environment != null:
 		var env := we.environment
@@ -1048,38 +1110,9 @@ func _tune_map_environment() -> void:
 			if _ruins_sky_mat != null:
 				env.sky.sky_material = _ruins_sky_mat
 				env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
-				env.sky.set_meta("lowspec_sky_sun_azimuth", 200.0)
-		env.sky_rotation = Vector3(0.0, deg_to_rad(100.0), 0.0)
-		env.background_mode = Environment.BG_SKY
-		env.background_energy_multiplier = 0.85
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.72
-		env.ambient_light_color = Color(0.62, 0.68, 0.78)
-		env.ambient_light_energy = 0.62
-		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 1.02
-		env.tonemap_white = 5.8
-		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.11
-		env.adjustment_saturation = 0.91
-		env.volumetric_fog_enabled = false
-		env.volumetric_fog_density = 0.0
-		env.fog_height_density = 0.0
-		env.ssr_enabled = false
-		env.sdfgi_enabled = false
-		env.ssao_enabled = false
-		if _weather != 3:
-			env.fog_enabled = true
-			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-			env.fog_density = 0.00044
-			env.fog_light_color = Color(0.84, 0.72, 0.56)
-			env.fog_light_energy = 0.82
-			env.fog_sun_scatter = 0.44
-			env.fog_aerial_perspective = 0.44
-			env.fog_sky_affect = 0.32
-		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "ruins")
+				# Peak sun pixel u=0.6006 in industrial_sunset_puresky.hdr -> 323.8 deg azimuth.
+				env.sky.set_meta("lowspec_sky_sun_azimuth", 323.8)
+		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "ruins")
 		MaterialUpgrader.upgrade(self, "ruins")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "ruins", -10.5)
 		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.35)
@@ -1087,27 +1120,107 @@ func _tune_map_environment() -> void:
 			var _lw := LivingWorld.new()
 			_lw.name = "LivingWorld"
 			add_child(_lw)
-			_lw.setup("ruins", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
+			_lw.setup("ruins", get_node_or_null("Drone") as Node3D, qlevel, 0.0)
 
-	var sun := get_node_or_null("Sun") as DirectionalLight3D
+		# Phase 2.1 Ruins muted cinematic AgX color grade + cool shadow ambient (post-grade override).
+		_apply_ruins_agx_grade(env)
+
 	if sun != null:
-		sun.rotation_degrees = Vector3(-25.0, 20.0, 0.0)
-		sun.light_color = Color(1.0, 0.89, 0.74)
-		sun.light_energy = 2.40
+		sun.rotation_degrees = Vector3(-16.5, 122.0, 0.0)
+		sun.light_color = Color(1.0, 0.81, 0.58)
+		sun.light_energy = 2.65
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
+		if not OS.has_environment("QA_NO_SHADOW"):
+			if qlevel == QualityManager.Level.LOW or eco:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				sun.directional_shadow_max_distance = 90.0
+				sun.directional_shadow_split_1 = 0.24
+				sun.directional_shadow_fade_start = 0.82
+				sun.directional_shadow_blend_splits = false
+				sun.shadow_bias = 0.025
+				sun.shadow_normal_bias = 1.05
+				sun.shadow_blur = 0.90
+			else:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				sun.directional_shadow_max_distance = 180.0 if qlevel == QualityManager.Level.HIGH else 175.0
+				sun.directional_shadow_split_1 = 0.12
+				sun.directional_shadow_split_2 = 0.34
+				sun.directional_shadow_split_3 = 0.66
+				sun.directional_shadow_fade_start = 0.86
+				sun.directional_shadow_blend_splits = true
+				sun.shadow_bias = 0.020 if qlevel == QualityManager.Level.HIGH else 0.022
+				sun.shadow_normal_bias = 0.92 if qlevel == QualityManager.Level.HIGH else 0.98
+				sun.shadow_blur = 0.90
 		var fpv := get_node_or_null("Drone/FPVCamera") as Camera3D
-		if fpv != null and QualityManager.get_active_level() == QualityManager.Level.LOW and fpv.far > 1100.0:
+		if fpv != null and qlevel == QualityManager.Level.LOW and fpv.far > 1100.0:
 			fpv.far = 1100.0
 		if we != null and we.environment != null:
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 
-	var old_fill := get_node_or_null("RuinsSkyFill")
-	if old_fill != null:
-		old_fill.queue_free()
-	if _sky_fill_light != null and is_instance_valid(_sky_fill_light):
-		_sky_fill_light.queue_free()
-		_sky_fill_light = null
+	# Cool shadowless sky fill for blue-slate contrast against low warm sunlight.
+	var fill := get_node_or_null("RuinsSkyFill") as DirectionalLight3D
+	if fill == null:
+		fill = DirectionalLight3D.new()
+		fill.name = "RuinsSkyFill"
+		add_child(fill)
+	_sky_fill_light = fill
+	fill.shadow_enabled = false
+	fill.rotation_degrees = Vector3(-42.0, (sun.rotation_degrees.y if sun != null else 122.0) + 180.0, 0.0)
+	fill.light_color = Color(0.56, 0.72, 0.96)
+	fill.light_energy = 0.68
+	fill.light_specular = 0.16
+	fill.light_volumetric_fog_energy = 0.0
+
+	if _map_instance != null:
+		RuinsAaaVisualsScript.sync_to_sun_and_quality(_map_instance, sun, qlevel, eco)
+
+
+func _apply_ruins_agx_grade(env: Environment) -> void:
+	if env == null:
+		return
+	env.background_mode = Environment.BG_SKY
+	env.background_energy_multiplier = 0.88
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.46
+	env.ambient_light_color = Color(0.46, 0.60, 0.80)
+	env.ambient_light_energy = 0.82
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.00
+	env.tonemap_white = 6.6
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.00
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 0.86
+	env.adjustment_color_correction = RuinsAaaVisualsScript.get_cinematic_agx_lut()
+	# Hard Rule 1: keep all Forward+/heavy screen-space passes strictly disabled on iOS Mobile.
+	env.volumetric_fog_enabled = false
+	env.volumetric_fog_density = 0.0
+	env.fog_height_density = 0.0
+	env.ssr_enabled = false
+	env.sdfgi_enabled = false
+	env.ssil_enabled = false
+	env.ssao_enabled = false
+	if _weather != 3:
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_density = 0.00050
+		env.fog_light_color = Color(0.70, 0.68, 0.66)
+		env.fog_light_energy = 0.85
+		env.fog_sun_scatter = 0.56
+		env.fog_aerial_perspective = 0.48
+		env.fog_sky_affect = 0.30
+
+
+func _apply_weather() -> void:
+	super._apply_weather()
+	# BigLevel._apply_weather() resets tonemap_exposure/saturation on clear day;
+	# restore Ruins 2.1 muted cinematic AgX grade without touching BigLevel.gd.
+	if _weather == 0:
+		var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+		if we != null and we.environment != null:
+			_apply_ruins_agx_grade(we.environment)
 
 
 func _authored_freestyle_waypoints() -> Array:

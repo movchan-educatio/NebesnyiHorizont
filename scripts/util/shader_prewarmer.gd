@@ -14,6 +14,8 @@ const _WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const _DownwashRippleShader: Shader = preload("res://shaders/downwash_ripple.gdshader")
 const _ShockwaveRingShader: Shader = preload("res://shaders/shockwave_ring.gdshader")
 const _PropBlurDiscShader: Shader = preload("res://shaders/prop_blur_disc.gdshader")
+const _LightShaftAdditiveShader: Shader = preload("res://shaders/light_shaft_additive.gdshader")
+const _RuinsWallWeatheringShader: Shader = preload("res://shaders/ruins_wall_weathering.gdshader")
 
 
 static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
@@ -82,6 +84,8 @@ static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
 		[_DownwashRippleShader, {"progress": 0.45, "intensity": 0.05, "seed": 1.0}],
 		[_ShockwaveRingShader, {"progress": 0.35, "intensity": 0.05, "seed": 1.0}],
 		[_PropBlurDiscShader, {"rpm_norm": 0.5, "base_alpha": 0.05, "near_fade": 1.0}],
+		[_LightShaftAdditiveShader, {"intensity": 0.02, "depth_fade_distance": 2.4}],
+		[_RuinsWallWeatheringShader, {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}],
 	]:
 		var sh_mi := MeshInstance3D.new()
 		sh_mi.mesh = warm_plane
