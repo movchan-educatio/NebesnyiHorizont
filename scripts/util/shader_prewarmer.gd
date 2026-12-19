@@ -11,6 +11,9 @@ const _HitFxScript = preload("res://combat/hit_fx.gd")
 const _TracerScript = preload("res://combat/tracer.gd")
 const _PayloadScript = preload("res://combat/payload.gd")
 const _WeaponFxScript = preload("res://combat/weapon_fx.gd")
+const _DownwashRippleShader: Shader = preload("res://shaders/downwash_ripple.gdshader")
+const _ShockwaveRingShader: Shader = preload("res://shaders/shockwave_ring.gdshader")
+const _PropBlurDiscShader: Shader = preload("res://shaders/prop_blur_disc.gdshader")
 
 
 static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
@@ -62,10 +65,53 @@ static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
 	flame.material_override = fmat
 	rig.add_child(flame)
 
-	# 2. Explosion additive fire / alpha smoke / crater clod / unshaded glow
+	# 2. Explosion additive fire / alpha smoke / crater clod / unshaded glow / sparks
 	_add_warm_quad(rig, _ExplosionScript._particle_quad(0.95, Color(1.0, 0.55, 0.15), true))
 	_add_warm_quad(rig, _ExplosionScript._particle_quad(1.7, Color(0.5, 0.5, 0.5), false))
 	_add_warm_quad(rig, _ExplosionScript._particle_quad(0.35, Color(1.0, 0.7, 0.2), true))
+	_add_warm_quad(rig, _ExplosionScript._fire_puff_quad())
+	_add_warm_quad(rig, _ExplosionScript._smoke_puff_quad())
+	_add_warm_quad(rig, _ExplosionScript._smoke_col_quad())
+	_add_warm_quad(rig, _ExplosionScript._spark_streak_quad(0.045, 0.34, 3.4))
+	_add_warm_quad(rig, _ExplosionScript._spark_streak_quad(0.075, 0.68, 4.2))
+
+	# 2b. Downwash ripple, shockwave ring, and propeller motion-blur shaders
+	var warm_plane := PlaneMesh.new()
+	warm_plane.size = Vector2(0.5, 0.5)
+	for entry in [
+		[_DownwashRippleShader, {"progress": 0.45, "intensity": 0.05, "seed": 1.0}],
+		[_ShockwaveRingShader, {"progress": 0.35, "intensity": 0.05, "seed": 1.0}],
+		[_PropBlurDiscShader, {"rpm_norm": 0.5, "base_alpha": 0.05, "near_fade": 1.0}],
+	]:
+		var sh_mi := MeshInstance3D.new()
+		sh_mi.mesh = warm_plane
+		sh_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var smat := ShaderMaterial.new()
+		smat.shader = entry[0] as Shader
+		var params: Dictionary = entry[1]
+		for k in params.keys():
+			smat.set_shader_parameter(str(k), params[k])
+		sh_mi.material_override = smat
+		rig.add_child(sh_mi)
+
+	# 2c. Crater decal pipeline prewarm (compiles Metal Decal shader behind LoadingScreen)
+	var warm_decal := Decal.new()
+	warm_decal.texture_albedo = _ExplosionScript._ensure_crater_texture()
+	warm_decal.size = Vector3(0.4, 0.4, 0.4)
+	warm_decal.cull_mask = 1
+	warm_decal.albedo_mix = 0.05
+	rig.add_child(warm_decal)
+
+	# 2d. Barrel heat-smoke wisp + tracer core/glow pipelines
+	if _WeaponFxScript != null:
+		_add_warm_quad(rig, _WeaponFxScript._get_heat_wisp_quad())
+	var tracer_vis: Dictionary = _TracerScript._get_shared_visuals(Color(1.0, 0.94, 0.68), 0.85, true, false)
+	for key_pair in [["core_mesh", "core_mat"], ["glow_mesh", "glow_mat"]]:
+		var t_mi := MeshInstance3D.new()
+		t_mi.mesh = tracer_vis.get(key_pair[0], null) as Mesh
+		t_mi.material_override = tracer_vis.get(key_pair[1], null) as Material
+		t_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rig.add_child(t_mi)
 
 	var clod := MeshInstance3D.new()
 	clod.mesh = _DestructionFxScript.debris_mesh()

@@ -16,6 +16,7 @@ static var _heat_shader: Shader = null
 static var _smoke_tex: ImageTexture = null
 static var _flash_tex: ImageTexture = null
 static var _smoke_quad: QuadMesh = null
+static var _heat_wisp_quad: QuadMesh = null
 static var _flash_mesh: ArrayMesh = null
 static var _flash_core_mesh: ArrayMesh = null
 static var _shell_brass_mesh: CylinderMesh = null
@@ -222,6 +223,22 @@ static func _get_smoke_quad() -> QuadMesh:
 	return _smoke_quad
 
 
+static func _get_heat_wisp_quad() -> QuadMesh:
+	if _heat_wisp_quad == null:
+		_heat_wisp_quad = QuadMesh.new()
+		_heat_wisp_quad.size = Vector2(0.22, 0.22)
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		mat.billboard_keep_scale = true
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.vertex_color_use_as_albedo = true
+		mat.albedo_texture = _get_smoke_texture()
+		_heat_wisp_quad.material = mat
+	return _heat_wisp_quad
+
+
 static func _get_flash_mesh() -> ArrayMesh:
 	if _flash_mesh != null:
 		return _flash_mesh
@@ -402,24 +419,34 @@ static func _get_heat_proc_material() -> ParticleProcessMaterial:
 		return _heat_proc_mat
 	var hproc := ParticleProcessMaterial.new()
 	hproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	hproc.emission_sphere_radius = 0.02
+	hproc.emission_sphere_radius = 0.015
 	hproc.direction = Vector3(0.0, 1.0, -0.15)
-	hproc.spread = 20.0
-	hproc.initial_velocity_min = 0.40
-	hproc.initial_velocity_max = 0.95
-	hproc.gravity = Vector3(0.0, 1.35, 0.0)
-	hproc.damping_min = 0.4
-	hproc.damping_max = 0.9
-	hproc.scale_min = 0.28
+	hproc.spread = 15.0
+	hproc.initial_velocity_min = 0.22
+	hproc.initial_velocity_max = 0.56
+	hproc.gravity = Vector3(0.0, 0.65, 0.0)
+	hproc.damping_min = 0.55
+	hproc.damping_max = 1.15
+	hproc.scale_min = 0.35
 	hproc.scale_max = 0.72
+	var sc_curve := Curve.new()
+	sc_curve.add_point(Vector2(0.0, 0.28))
+	sc_curve.add_point(Vector2(0.35, 0.95))
+	sc_curve.add_point(Vector2(1.0, 1.78))
+	var sc_tex := CurveTexture.new()
+	sc_tex.curve = sc_curve
+	hproc.scale_curve = sc_tex
 	hproc.angle_min = -180.0
 	hproc.angle_max = 180.0
+	hproc.angular_velocity_min = -32.0
+	hproc.angular_velocity_max = 32.0
 	var hgrad := Gradient.new()
-	hgrad.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+	hgrad.offsets = PackedFloat32Array([0.0, 0.16, 0.55, 1.0])
 	hgrad.colors = PackedColorArray([
-		Color(0.45, 0.46, 0.48, 0.80),
-		Color(0.72, 0.74, 0.76, 0.50),
-		Color(0.55, 0.57, 0.60, 0.0),
+		Color(0.78, 0.82, 0.86, 0.00),
+		Color(0.76, 0.79, 0.84, 0.26),
+		Color(0.68, 0.71, 0.75, 0.14),
+		Color(0.60, 0.63, 0.66, 0.00),
 	])
 	var htex := GradientTexture1D.new()
 	htex.gradient = hgrad
@@ -463,15 +490,15 @@ static func _acquire_heat_smoke_particles() -> GPUParticles3D:
 	if heat_smoke == null:
 		heat_smoke = GPUParticles3D.new()
 		heat_smoke.name = "BarrelHeatSmoke"
-		heat_smoke.amount = 16 if _is_mobile_perf() else 24
-		heat_smoke.lifetime = 1.85
+		heat_smoke.amount = 14 if _is_mobile_perf() else 22
+		heat_smoke.lifetime = 2.05
 		heat_smoke.one_shot = false
 		heat_smoke.local_coords = false
 		heat_smoke.emitting = false
 		heat_smoke.amount_ratio = 0.0
 		heat_smoke.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
 		heat_smoke.process_material = _get_heat_proc_material()
-		heat_smoke.draw_pass_1 = _get_smoke_quad()
+		heat_smoke.draw_pass_1 = _get_heat_wisp_quad()
 	heat_smoke.amount_ratio = 0.0
 	return heat_smoke
 
@@ -617,13 +644,17 @@ static func build_muzzle_rig(anchor: Node3D, flash_scale: float = 1.0,
 	}
 
 
-static func update_heat_smoke(heat_smoke: GPUParticles3D, heat: float) -> void:
+static func update_heat_smoke(heat_smoke: GPUParticles3D, heat: float,
+		post_burst_linger: float = 0.0, airspeed: float = 0.0) -> void:
 	if heat_smoke == null or not is_instance_valid(heat_smoke):
 		return
-	var active := heat > 0.08
+	var smoke_drive := clampf(maxf((heat - 0.10) * 1.25, post_burst_linger * 0.42), 0.0, 1.0)
+	var air_atten := lerpf(1.0, 0.38, clampf((airspeed - 12.0) / 28.0, 0.0, 1.0))
+	var eff := smoke_drive * air_atten
+	var active := eff > 0.05
 	heat_smoke.emitting = active
 	if active:
-		heat_smoke.amount_ratio = clampf((heat - 0.06) * 1.35, 0.20, 1.0)
+		heat_smoke.amount_ratio = clampf(eff, 0.14, 1.0)
 	else:
 		heat_smoke.amount_ratio = 0.0
 
@@ -778,8 +809,75 @@ static func _build_casing_node() -> Node3D:
 	return casing
 
 
+static func _build_impact_node() -> MeshInstance3D:
+	if _impact_quad_mesh == null:
+		_impact_quad_mesh = QuadMesh.new()
+		_impact_quad_mesh.size = Vector2.ONE
+	var mi := MeshInstance3D.new()
+	mi.name = "ImpactFx"
+	mi.mesh = _impact_quad_mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mi.material_override = m
+	return mi
+
+
+static func _build_world_flash_node() -> Node3D:
+	var node := Node3D.new()
+	node.name = "VolMuzzleFlash"
+	var outer := MeshInstance3D.new()
+	outer.name = "Outer"
+	outer.mesh = _get_flash_mesh()
+	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var outer_mat := StandardMaterial3D.new()
+	outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	outer_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	outer_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	outer_mat.albedo_texture = _get_flash_texture()
+	outer_mat.emission_enabled = true
+	outer.material_override = outer_mat
+	node.add_child(outer)
+
+	var core := MeshInstance3D.new()
+	core.name = "Core"
+	core.mesh = _get_flash_core_mesh()
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var core_mat := StandardMaterial3D.new()
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	core_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	core_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	core_mat.albedo_texture = _get_flash_texture()
+	core_mat.emission_enabled = true
+	core_mat.emission = Color(1.0, 0.98, 0.88)
+	core_mat.emission_energy_multiplier = 9.5
+	core.material_override = core_mat
+	node.add_child(core)
+	return node
+
+
 static func prewarm(parent: Node = null) -> void:
+	_get_heat_shader()
+	_get_smoke_texture()
+	_get_flash_texture()
+	_get_smoke_quad()
+	_get_heat_wisp_quad()
+	_get_flash_mesh()
+	_get_flash_core_mesh()
+	_get_blast_proc_material()
+	_get_heat_proc_material()
 	_ensure_shell_resources()
+	if _impact_quad_mesh == null:
+		_impact_quad_mesh = QuadMesh.new()
+		_impact_quad_mesh.size = Vector2.ONE
 	if DisplayServer.get_name() == "headless":
 		return
 	var root := ExplosionScript.vfx_pool_root(parent)
@@ -791,6 +889,36 @@ static func prewarm(parent: Node = null) -> void:
 		casing.visible = false
 		root.add_child(casing)
 		_casing_pool.append(casing)
+	_blast_pool = _blast_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	while _blast_pool.size() < 2:
+		var blast := _acquire_blast_particles()
+		blast.visible = false
+		blast.emitting = false
+		blast.process_mode = Node.PROCESS_MODE_DISABLED
+		root.add_child(blast)
+		_blast_pool.append(blast)
+	_heat_smoke_pool = _heat_smoke_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	while _heat_smoke_pool.size() < 2:
+		var hs := _acquire_heat_smoke_particles()
+		hs.visible = false
+		hs.emitting = false
+		hs.process_mode = Node.PROCESS_MODE_DISABLED
+		root.add_child(hs)
+		_heat_smoke_pool.append(hs)
+	_impact_pool = _impact_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	while _impact_pool.size() < 6:
+		var imp := _build_impact_node()
+		imp.visible = false
+		imp.set_meta("wf_pooled", true)
+		root.add_child(imp)
+		_impact_pool.append(imp)
+	_world_flash_pool = _world_flash_pool.filter(func(n) -> bool: return is_instance_valid(n))
+	while _world_flash_pool.size() < 6:
+		var wf := _build_world_flash_node()
+		wf.visible = false
+		wf.set_meta("wf_pooled", true)
+		root.add_child(wf)
+		_world_flash_pool.append(wf)
 
 
 static func _release_casing(casing: Node3D) -> void:

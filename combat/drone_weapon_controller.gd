@@ -35,6 +35,7 @@ var _rocket_mat: StandardMaterial3D = null
 var _rocket_smoke_mat: StandardMaterial3D = null
 
 var _barrel_heat := 0.0
+var _post_burst_smoke_timer := 0.0
 var _flash_timer := 0.0
 var _recoil_z := 0.0
 var _recoil_z_vel := 0.0
@@ -92,6 +93,7 @@ func setup(p_drone: Node3D, p_level: Node) -> void:
 	_ammo = _max_ammo
 	_cooldown = 0.0
 	_barrel_heat = 0.0
+	_post_burst_smoke_timer = 0.0
 	_flash_timer = 0.0
 	_recoil_z = 0.0
 	_recoil_z_vel = 0.0
@@ -289,8 +291,11 @@ func _step_weapon_fx(delta: float) -> void:
 	if _barrel_heat > 0.0:
 		_barrel_heat = maxf(_barrel_heat - cool_rate * delta, 0.0)
 		WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
+	if _post_burst_smoke_timer > 0.0:
+		_post_burst_smoke_timer = maxf(_post_burst_smoke_timer - delta, 0.0)
+	var airspeed := (drone as RigidBody3D).linear_velocity.length() if (drone is RigidBody3D) else 0.0
 	var heat_smoke := _muzzle_rig.get("heat_smoke", null) as GPUParticles3D
-	WeaponFxScript.update_heat_smoke(heat_smoke, _barrel_heat)
+	WeaponFxScript.update_heat_smoke(heat_smoke, _barrel_heat, clampf(_post_burst_smoke_timer / 2.6, 0.0, 1.0), airspeed)
 
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(_flash_timer - delta, 0.0)
@@ -641,9 +646,14 @@ func fire_once() -> bool:
 	# Heat, barrel smoke, volumetric flash, light, recoil & ejected brass/hull.
 	var heat_add := 0.36 if weapon_id == "shotgun" else (0.56 if (weapon_id == "launcher" or weapon_id == "rocket") else 0.125)
 	_barrel_heat = clampf(_barrel_heat + heat_add, 0.0, 1.0)
+	if weapon_id == "mg":
+		_post_burst_smoke_timer = maxf(_post_burst_smoke_timer, 3.2 if _burst_count >= 2 else 1.4)
+	else:
+		_post_burst_smoke_timer = maxf(_post_burst_smoke_timer, 2.6)
+	var fire_airspeed := (drone as RigidBody3D).linear_velocity.length() if (drone is RigidBody3D) else 0.0
 	WeaponFxScript.set_heat(_heat_mats, _barrel_heat)
 	var heat_smoke := _muzzle_rig.get("heat_smoke", null) as GPUParticles3D
-	WeaponFxScript.update_heat_smoke(heat_smoke, _barrel_heat)
+	WeaponFxScript.update_heat_smoke(heat_smoke, _barrel_heat, clampf(_post_burst_smoke_timer / 2.6, 0.0, 1.0), fire_airspeed)
 	_flash_timer = _rng.randf_range(0.055, 0.068) if weapon_id != "mg" else _rng.randf_range(0.042, 0.052)
 	var fscale := float(spec.get("flash_scale", 1.35 if (weapon_id == "launcher" or weapon_id == "rocket") else (1.25 if weapon_id == "shotgun" else 0.85)))
 	var fwide := spec.get("flash_wide", Vector3.ONE) as Vector3

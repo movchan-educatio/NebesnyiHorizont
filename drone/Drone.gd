@@ -5,6 +5,11 @@ class_name Drone
 signal respawned
 signal transform_updated(transform)
 
+const DOWNWASH_RIPPLE_SHADER: Shader = preload("res://shaders/downwash_ripple.gdshader")
+const ExplosionScript = preload("res://combat/explosion.gd")
+const DOWNWASH_MAX_ALT := 4.0
+const DOWNWASH_RIPPLE_POOL_SIZE := 4
+
 
 var motors := []
 @onready var flight_controller := $FlightController
@@ -200,6 +205,20 @@ var _corner_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZE
 var _ground_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 var _wall_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 var _floor_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
+var _downwash_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
+var _downwash_root: Node3D = null
+var _downwash_dust_gp: GPUParticles3D = null
+var _downwash_spray_gp: GPUParticles3D = null
+var _downwash_ripples: Array[Dictionary] = []
+var _downwash_probe_timer := 0.0
+var _downwash_ripple_timer := 0.0
+var _downwash_over_water := false
+var _downwash_surface_pos := Vector3.ZERO
+var _downwash_agl := 999.0
+var _downwash_strength := 0.0
+var _downwash_preview_active := false
+var _downwash_preview_throttle := 0.75
+var _sun_ref: WeakRef = null
 
 ## Scratch axes for the FPV lens sweep, plus the last settled camera pose so a
 ## stationary view can skip the extra wall/floor rays without losing clearance.
@@ -241,7 +260,7 @@ func _ready() -> void:
 	_anticlip_rest_query.collision_mask = 1
 	_anticlip_rest_query.collide_with_areas = false
 	_anticlip_rest_query.exclude = [get_rid()]
-	for q in [_centre_ray_q, _corner_ray_q, _ground_ray_q, _wall_ray_q, _floor_ray_q, _sweep_ray_q]:
+	for q in [_centre_ray_q, _corner_ray_q, _ground_ray_q, _wall_ray_q, _floor_ray_q, _sweep_ray_q, _downwash_ray_q]:
 		q.exclude = [get_rid()]
 		q.collide_with_areas = false
 	# Landing-assist rays keep the default "all layers" mask; the ground, wall
@@ -250,6 +269,7 @@ func _ready() -> void:
 	_wall_ray_q.collision_mask = 1
 	_floor_ray_q.collision_mask = 1
 	_sweep_ray_q.collision_mask = 1
+	_downwash_ray_q.collision_mask = 1
 	# Never let the body fall asleep: a sleeping rigid body stops receiving
 	# _integrate_forces, so the motors would compute no thrust and the drone
 	# would ignore the sticks.
@@ -366,7 +386,7 @@ func _process(delta: float) -> void:
 		if _fpv_camera_cached == null or not is_instance_valid(_fpv_camera_cached) or _fpv_camera_cached.get_parent() != self:
 			_fpv_camera_cached = get_node_or_null("FPVCamera") as Camera3D
 		var is_fpv_view := _fpv_camera_cached != null and _fpv_camera_cached.current and not bool(_fpv_camera_cached.get_meta("bomb_view_active", false))
-		_update_fpv_prop_blur_safe(_drone_model, _rpms, _fpv_camera_cached, is_fpv_view)
+		_update_fpv_prop_blur_safe(_drone_model, _rpms, _fpv_camera_cached, is_fpv_view, delta)
 		if is_fpv_view and _fpv_camera_cached != null and is_instance_valid(_fpv_camera_cached):
 			if not _fpv_camera_cached.has_meta("_dyn_base_fov"):
 				_fpv_camera_cached.set_meta("_dyn_base_fov", _fpv_camera_cached.fov)
@@ -406,6 +426,7 @@ func _process(delta: float) -> void:
 				global_basis * (Vector3.DOWN), (linear_velocity) * global_basis.z / 10,
 				Color(0, 0, 10))
 
+	_update_downwash_vfx(delta)
 	_update_fpv_camera_anticlip()
 
 
@@ -1993,8 +2014,343 @@ func _notify_prop_damage(motor_idx: int, new_state: int, world_pos: Vector3) -> 
 	propeller_damaged.emit(motor_idx, new_state, world_pos)
 
 
-func _update_fpv_prop_blur_safe(model: Node3D, rpms: Array, fpv_c: Camera3D, is_fpv_view: bool) -> void:
-	DroneCatalog.DronePropellerSystem.update_fpv_prop_blur(model, rpms, is_fpv_view)
+func set_downwash_preview(active: bool, throttle_val: float = 0.75) -> void:
+	_downwash_preview_active = active
+	_downwash_preview_throttle = clampf(throttle_val, 0.0, 1.0)
+	_downwash_probe_timer = 0.0
+	if _fpv_camera_cached != null and is_instance_valid(_fpv_camera_cached) \
+			and _fpv_camera_cached.has_method("set_downwash_override"):
+		_fpv_camera_cached.call("set_downwash_override", active, _downwash_preview_throttle)
+
+
+func _ensure_downwash_vfx() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return false
+	if not is_inside_tree():
+		return false
+	var host := get_parent()
+	if host == null or not is_instance_valid(host) or not host.is_inside_tree():
+		return false
+	if _downwash_root != null and is_instance_valid(_downwash_root) and _downwash_root.is_inside_tree():
+		if _downwash_root.get_parent() != host:
+			_downwash_root.reparent(host, false)
+		return true
+
+	_downwash_root = Node3D.new()
+	_downwash_root.name = "RotorDownwashVfx"
+	host.add_child(_downwash_root)
+	_downwash_root.global_position = Vector3.ZERO
+
+	var low_q := QualityManager.get_active_level() == QualityManager.Level.LOW or QualityManager.is_eco_mode()
+	var puff_tex := ExplosionScript._smoke_puff_texture()
+
+	# Pooled ground dust plume (< 4 m over dirt/concrete/deck)
+	var dust_gp := GPUParticles3D.new()
+	dust_gp.name = "RotorDownwashDust"
+	dust_gp.amount = 16 if low_q else 28
+	dust_gp.lifetime = 0.68
+	dust_gp.local_coords = false
+	dust_gp.emitting = false
+	dust_gp.visibility_aabb = AABB(Vector3(-8, -3, -8), Vector3(16, 7, 16))
+	var dproc := ParticleProcessMaterial.new()
+	dproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	dproc.emission_ring_radius = 0.38
+	dproc.emission_ring_inner_radius = 0.08
+	dproc.emission_ring_height = 0.05
+	dproc.emission_ring_axis = Vector3.UP
+	dproc.direction = Vector3(1.0, 0.14, 0.0)
+	dproc.spread = 180.0
+	dproc.flatness = 0.90
+	dproc.initial_velocity_min = 0.9
+	dproc.initial_velocity_max = 2.3
+	dproc.radial_accel_min = 0.6
+	dproc.radial_accel_max = 1.6
+	dproc.damping_min = 2.2
+	dproc.damping_max = 3.8
+	dproc.gravity = Vector3(0.0, 0.20, 0.0)
+	dproc.scale_min = 0.38
+	dproc.scale_max = 0.90
+	var d_curve := Curve.new()
+	d_curve.add_point(Vector2(0.0, 0.42))
+	d_curve.add_point(Vector2(0.45, 1.05))
+	d_curve.add_point(Vector2(1.0, 1.65))
+	var d_curve_tex := CurveTexture.new()
+	d_curve_tex.curve = d_curve
+	dproc.scale_curve = d_curve_tex
+	dproc.angle_min = -180.0
+	dproc.angle_max = 180.0
+	var dgrad := Gradient.new()
+	dgrad.offsets = PackedFloat32Array([0.0, 0.22, 0.65, 1.0])
+	dgrad.colors = PackedColorArray([
+		Color(0.62, 0.54, 0.42, 0.0),
+		Color(0.60, 0.52, 0.41, 0.38),
+		Color(0.56, 0.49, 0.39, 0.19),
+		Color(0.52, 0.46, 0.37, 0.0),
+	])
+	var dtex := GradientTexture1D.new()
+	dtex.gradient = dgrad
+	dproc.color_ramp = dtex
+	dust_gp.process_material = dproc
+	var dust_quad := QuadMesh.new()
+	dust_quad.size = Vector2(0.62, 0.62)
+	var dust_mat := StandardMaterial3D.new()
+	dust_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dust_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	dust_mat.billboard_keep_scale = true
+	dust_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	dust_mat.vertex_color_use_as_albedo = true
+	dust_mat.albedo_texture = puff_tex
+	dust_quad.material = dust_mat
+	dust_gp.draw_pass_1 = dust_quad
+	_downwash_root.add_child(dust_gp)
+	_downwash_dust_gp = dust_gp
+
+	# Pooled water spray mist (< 4 m over river/ocean)
+	var spray_gp := GPUParticles3D.new()
+	spray_gp.name = "RotorDownwashWaterSpray"
+	spray_gp.amount = 16 if low_q else 26
+	spray_gp.lifetime = 0.58
+	spray_gp.local_coords = false
+	spray_gp.emitting = false
+	spray_gp.visibility_aabb = AABB(Vector3(-8, -3, -8), Vector3(16, 7, 16))
+	var sproc := ParticleProcessMaterial.new()
+	sproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	sproc.emission_ring_radius = 0.35
+	sproc.emission_ring_inner_radius = 0.08
+	sproc.emission_ring_height = 0.04
+	sproc.emission_ring_axis = Vector3.UP
+	sproc.direction = Vector3(1.0, 0.32, 0.0)
+	sproc.spread = 180.0
+	sproc.flatness = 0.74
+	sproc.initial_velocity_min = 1.1
+	sproc.initial_velocity_max = 2.4
+	sproc.damping_min = 2.4
+	sproc.damping_max = 4.0
+	sproc.gravity = Vector3(0.0, -2.6, 0.0)
+	sproc.scale_min = 0.28
+	sproc.scale_max = 0.78
+	sproc.angle_min = -180.0
+	sproc.angle_max = 180.0
+	var wgrad := Gradient.new()
+	wgrad.offsets = PackedFloat32Array([0.0, 0.24, 0.65, 1.0])
+	wgrad.colors = PackedColorArray([
+		Color(0.86, 0.93, 0.97, 0.0),
+		Color(0.84, 0.92, 0.96, 0.34),
+		Color(0.80, 0.89, 0.94, 0.14),
+		Color(0.78, 0.87, 0.92, 0.0),
+	])
+	var wtex := GradientTexture1D.new()
+	wtex.gradient = wgrad
+	sproc.color_ramp = wtex
+	spray_gp.process_material = sproc
+	var spray_quad := QuadMesh.new()
+	spray_quad.size = Vector2(0.55, 0.55)
+	var spray_mat := StandardMaterial3D.new()
+	spray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spray_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	spray_mat.billboard_keep_scale = true
+	spray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	spray_mat.vertex_color_use_as_albedo = true
+	spray_mat.albedo_texture = puff_tex
+	spray_quad.material = spray_mat
+	spray_gp.draw_pass_1 = spray_quad
+	_downwash_root.add_child(spray_gp)
+	_downwash_spray_gp = spray_gp
+
+	# Pooled expanding water-ripple ring meshes
+	_downwash_ripples.clear()
+	var ripple_plane := PlaneMesh.new()
+	ripple_plane.size = Vector2(2.0, 2.0)
+	for i in range(DOWNWASH_RIPPLE_POOL_SIZE):
+		var mi := MeshInstance3D.new()
+		mi.name = "RotorDownwashRipple%d" % i
+		mi.mesh = ripple_plane
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		var rmat := ShaderMaterial.new()
+		rmat.shader = DOWNWASH_RIPPLE_SHADER
+		rmat.set_shader_parameter("progress", 0.0)
+		rmat.set_shader_parameter("intensity", 0.0)
+		rmat.set_shader_parameter("seed", float(i) * 11.3)
+		mi.material_override = rmat
+		_downwash_root.add_child(mi)
+		_downwash_ripples.append({
+			"mesh": mi,
+			"mat": rmat,
+			"active": false,
+			"age": 0.0,
+			"duration": 0.95,
+			"start_radius": 0.85,
+			"max_radius": 3.4,
+			"intensity": 0.0,
+		})
+	return true
+
+
+func _update_downwash_vfx(delta: float) -> void:
+	if not _ensure_downwash_vfx():
+		return
+	var armed: bool = (flight_controller != null and flight_controller.state_armed and visible and not freeze)
+	var active: bool = (armed or _downwash_preview_active) and not is_jet
+	var mass_scale := clampf(sqrt(mass / 0.75), 0.78, 1.75)
+
+	if not active:
+		_downwash_strength = 0.0
+		_downwash_dust_gp.emitting = false
+		_downwash_spray_gp.emitting = false
+	else:
+		var throttle := _downwash_preview_throttle if _downwash_preview_active else 0.0
+		if not _downwash_preview_active and flight_controller != null and not flight_controller.input.is_empty():
+			throttle = clampf(float(flight_controller.input[0]), 0.0, 1.0)
+		var avg_rpm_norm := 0.0
+		if not motors.is_empty():
+			var r_sum := 0.0
+			for m in motors:
+				if m != null:
+					r_sum += absf(float(m.rpm)) / maxf(float(m.MAX_RPM), 1.0)
+			avg_rpm_norm = clampf(r_sum / float(motors.size()), 0.0, 1.0)
+
+		_downwash_probe_timer -= delta
+		if _downwash_probe_timer <= 0.0:
+			_downwash_probe_timer = 0.05
+			_downwash_strength = 0.0
+			_downwash_agl = 999.0
+			var w3d := get_world_3d()
+			var space := w3d.direct_space_state if w3d != null else null
+			if space != null:
+				var gp := global_position
+				_downwash_ray_q.from = gp + Vector3.UP * 0.10
+				_downwash_ray_q.to = gp + Vector3.DOWN * (DOWNWASH_MAX_ALT + 0.5)
+				var hit := space.intersect_ray(_downwash_ray_q)
+				var water_y := -1000.0
+				var tree := get_tree()
+				var scene := tree.current_scene if tree != null else null
+				if scene != null and scene.has_method("_map_water_level"):
+					water_y = float(scene.call("_map_water_level"))
+				var h_water := gp.y - water_y
+				var found := false
+				if water_y > -500.0 and h_water >= 0.05 and h_water < DOWNWASH_MAX_ALT \
+						and (hit.is_empty() or (hit["position"] as Vector3).y < water_y + 0.08):
+					_downwash_over_water = true
+					_downwash_surface_pos = Vector3(gp.x, water_y + 0.04, gp.z)
+					_downwash_agl = h_water
+					found = true
+				elif not hit.is_empty() and (hit["normal"] as Vector3).y > 0.55:
+					var hp: Vector3 = hit["position"]
+					var agl := gp.y - hp.y
+					if agl >= 0.0 and agl < DOWNWASH_MAX_ALT:
+						_downwash_over_water = false
+						_downwash_surface_pos = hp + Vector3.UP * 0.10
+						_downwash_agl = agl
+						found = true
+				if found:
+					var prox := pow(clampf(1.0 - _downwash_agl / DOWNWASH_MAX_ALT, 0.0, 1.0), 1.35)
+					var drive := clampf(maxf(throttle, avg_rpm_norm), 0.18, 1.0)
+					_downwash_strength = prox * drive
+
+		if _downwash_strength > 0.04:
+			if not _downwash_over_water:
+				_downwash_dust_gp.global_position = _downwash_surface_pos
+				_downwash_dust_gp.scale = Vector3.ONE * mass_scale
+				_downwash_dust_gp.amount_ratio = clampf(_downwash_strength, 0.14, 1.0)
+				_downwash_dust_gp.emitting = true
+				_downwash_spray_gp.emitting = false
+				if _downwash_agl < 2.2 and _fpv_camera_cached != null \
+						and is_instance_valid(_fpv_camera_cached) \
+						and _fpv_camera_cached.has_method("trigger_lens_splash"):
+					_fpv_camera_cached.call("trigger_lens_splash", 0.0, clampf(_downwash_strength * 0.28, 0.0, 0.30))
+			else:
+				_downwash_spray_gp.global_position = _downwash_surface_pos + Vector3.UP * 0.06
+				_downwash_spray_gp.scale = Vector3.ONE * mass_scale
+				_downwash_spray_gp.amount_ratio = clampf(_downwash_strength, 0.16, 1.0)
+				_downwash_spray_gp.emitting = true
+				_downwash_dust_gp.emitting = false
+				_downwash_ripple_timer -= delta
+				if _downwash_ripple_timer <= 0.0:
+					_downwash_ripple_timer = lerpf(0.36, 0.20, _downwash_strength)
+					_spawn_downwash_ripple(_downwash_surface_pos, mass_scale, _downwash_strength)
+				if _downwash_agl < 2.4 and _fpv_camera_cached != null \
+						and is_instance_valid(_fpv_camera_cached) \
+						and _fpv_camera_cached.has_method("trigger_lens_splash"):
+					_fpv_camera_cached.call("trigger_lens_splash", clampf(_downwash_strength * 0.42, 0.0, 0.45), 0.0)
+		else:
+			_downwash_dust_gp.emitting = false
+			_downwash_spray_gp.emitting = false
+
+	# Step pooled water-ripple rings
+	for slot in _downwash_ripples:
+		if not bool(slot["active"]):
+			continue
+		var age := float(slot["age"]) + delta
+		var dur := maxf(float(slot["duration"]), 0.1)
+		var mi := slot["mesh"] as MeshInstance3D
+		if age >= dur or mi == null or not is_instance_valid(mi):
+			slot["active"] = false
+			if mi != null and is_instance_valid(mi):
+				mi.visible = false
+			continue
+		slot["age"] = age
+		var t := clampf(age / dur, 0.0, 1.0)
+		var r := lerpf(float(slot["start_radius"]), float(slot["max_radius"]), 1.0 - pow(1.0 - t, 1.8))
+		mi.scale = Vector3(r, 1.0, r)
+		var rmat := slot["mat"] as ShaderMaterial
+		if rmat != null:
+			rmat.set_shader_parameter("progress", t)
+			rmat.set_shader_parameter("intensity", float(slot["intensity"]))
+
+
+func _spawn_downwash_ripple(surface_pos: Vector3, mass_scale: float, strength: float) -> void:
+	for slot in _downwash_ripples:
+		if bool(slot["active"]):
+			continue
+		var mi := slot["mesh"] as MeshInstance3D
+		var rmat := slot["mat"] as ShaderMaterial
+		if mi == null or not is_instance_valid(mi) or rmat == null:
+			continue
+		slot["active"] = true
+		slot["age"] = 0.0
+		slot["duration"] = lerpf(1.05, 0.82, strength)
+		slot["start_radius"] = 0.45 * mass_scale
+		slot["max_radius"] = (1.85 + strength * 0.85) * mass_scale
+		slot["intensity"] = clampf(0.28 + strength * 0.32, 0.22, 0.58)
+		mi.global_position = surface_pos
+		mi.rotation = Vector3(0.0, randf() * TAU, 0.0)
+		mi.scale = Vector3(float(slot["start_radius"]), 1.0, float(slot["start_radius"]))
+		mi.visible = true
+		rmat.set_shader_parameter("progress", 0.0)
+		rmat.set_shader_parameter("intensity", float(slot["intensity"]))
+		rmat.set_shader_parameter("seed", randf() * 64.0)
+		return
+
+
+func _resolve_scene_sun() -> DirectionalLight3D:
+	if _sun_ref != null:
+		var cached: Object = _sun_ref.get_ref()
+		if cached is DirectionalLight3D and is_instance_valid(cached) and (cached as Node).is_inside_tree():
+			return cached as DirectionalLight3D
+	var tree := get_tree()
+	var scene := tree.current_scene if tree != null else null
+	if scene == null:
+		return null
+	var sun := scene.get_node_or_null("Sun") as DirectionalLight3D
+	if sun == null:
+		sun = scene.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if sun != null:
+		_sun_ref = weakref(sun)
+	return sun
+
+
+func _update_fpv_prop_blur_safe(model: Node3D, rpms: Array, fpv_c: Camera3D, is_fpv_view: bool,
+		delta: float = 0.016) -> void:
+	var sun_dir := Vector3(0.45, 0.72, 0.52)
+	var sun_col := Color(1.0, 0.95, 0.86)
+	var sun := _resolve_scene_sun()
+	if sun != null and sun.is_visible_in_tree():
+		sun_dir = sun.global_transform.basis.z.normalized()
+		sun_col = sun.light_color
+	DroneCatalog.DronePropellerSystem.update_fpv_prop_blur(model, rpms, is_fpv_view, sun_dir, sun_col, delta)
 	if model == null or not is_instance_valid(model):
 		return
 	var pivots = model.get_meta("prop_pivots", null)
@@ -2031,15 +2387,24 @@ func _update_fpv_prop_blur_safe(model: Node3D, rpms: Array, fpv_c: Camera3D, is_
 			var best_safe := maxf(z_safe, x_safe)
 			var s := clampf(best_safe, 0.65, 1.0)
 			disk.scale = Vector3(s, 1.0, s)
-			if best_safe < 0.65 and disk.material_override is StandardMaterial3D:
-				var sm := disk.material_override as StandardMaterial3D
+			if best_safe < 0.65:
 				var fade := clampf((best_safe - 0.20) / 0.45, 0.45, 1.0)
-				sm.albedo_color.a *= fade
+				if disk.material_override is ShaderMaterial:
+					(disk.material_override as ShaderMaterial).set_shader_parameter("near_fade", fade)
+				elif disk.material_override is StandardMaterial3D:
+					var sm := disk.material_override as StandardMaterial3D
+					sm.albedo_color.a *= fade
 		else:
 			disk.scale = Vector3.ONE
 
 
 func _exit_tree() -> void:
+	if _downwash_root != null and is_instance_valid(_downwash_root):
+		_downwash_root.queue_free()
+	_downwash_root = null
+	_downwash_dust_gp = null
+	_downwash_spray_gp = null
+	_downwash_ripples.clear()
 	if _propwash_audio != null and is_instance_valid(_propwash_audio):
 		_propwash_audio.stop()
 		_propwash_audio.stream = null
@@ -2058,6 +2423,8 @@ func _exit_tree() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
+		if _downwash_root != null and is_instance_valid(_downwash_root) and _downwash_root.get_parent() == null:
+			_downwash_root.free()
 		if control_profile != null and is_instance_valid(control_profile) and control_profile.get_parent() == null:
 			control_profile.free()
 		if hud != null and is_instance_valid(hud) and hud.get_parent() == null:

@@ -126,7 +126,9 @@ static func prewarm(parent: Node, count: int = 16) -> void:
 	var root := ExplosionScript.vfx_pool_root(parent)
 	if root == null:
 		return
-	_get_shared_visuals(Color(1.0, 0.94, 0.55), 1.0)
+	_get_shared_visuals(Color(1.0, 0.94, 0.55), 1.0, false, false)
+	_get_shared_visuals(Color(1.0, 0.94, 0.68), 0.85, true, false)
+	_get_shared_visuals(Color(1.0, 0.86, 0.46), 0.72, true, true)
 	while _pool.size() < mini(count, POOL_CAP):
 		var tracer := AATracer.new()
 		root.add_child(tracer)
@@ -230,7 +232,7 @@ static func _get_shared_visuals(color: Color, width: float, friendly: bool = fal
 	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	glow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	glow_mat.albedo_color = Color(color.r, color.g * 0.82, color.b * 0.38, 0.34 if friendly else 0.30)
+	glow_mat.albedo_color = Color(color.r, color.g * 0.82, color.b * 0.38, 0.28 if friendly else 0.26)
 	glow_mat.emission_enabled = true
 	glow_mat.emission = color
 	glow_mat.emission_energy_multiplier = 4.4 if friendly else 3.8
@@ -519,7 +521,7 @@ func _physics_process(delta: float) -> void:
 					elif scene != null and is_instance_valid(scene) and scene.has_method("notify_weapon_hit"):
 						scene.call("notify_weapon_hit", killed)
 			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
-				ExplosionScript.spark_burst(scene, point)
+				ExplosionScript.spark_burst(scene, point, hit_normal)
 				WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, target != null)
 		elif collider is Drone:
 			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
@@ -530,7 +532,7 @@ func _physics_process(delta: float) -> void:
 						source_pos = (shooter as Node3D).global_position
 					combat.call("damage_drone", damage, point, source_pos)
 		elif scene != null and is_instance_valid(scene) and scene.is_inside_tree():
-			ExplosionScript.spark_burst(scene, point)
+			ExplosionScript.spark_burst(scene, point, hit_normal)
 			WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, false)
 		release_to_pool()
 		return

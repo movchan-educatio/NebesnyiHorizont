@@ -45,6 +45,7 @@ const MOTOR_TINTS := [
 	Color(0.10, 0.11, 0.12),
 ]
 const PARTS_PATH := "res://Assets/Drones/drone_parts.glb"
+const PROP_BLUR_SHADER: Shader = preload("res://shaders/prop_blur_disc.gdshader")
 ## Must stay in sync with PROFILES in tools/blender_drone_parts.py.
 const PROP_BLADES := [3, 3, 3, 2, 2, 3, 3, 3, 4, 4, 4, 3, 3, 2, 2, 3]
 const PROP_INTACT := 0
@@ -95,6 +96,7 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 			pusher.set_meta("spin_axis", Vector3(0.0, 0.0, 1.0))
 			pusher.add_to_group("drone_prop_pivot")
 			_ensure_double_sided_prop(pusher)
+			_attach_fpv_blur_disk(pusher, prop_d, tint_from_p(p, preset_index), 0.0)
 			pivots.append(pusher)
 			if OS.has_environment("PROP_DEBUG"):
 				print("[PROP-PUSHER] preset=", preset_index, " node=", pusher.name)
@@ -128,6 +130,7 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 			hex_prop.set_meta("spin_axis", Vector3.UP)
 			hex_prop.add_to_group("drone_prop_pivot")
 			_ensure_double_sided_prop(hex_prop)
+			_attach_fpv_blur_disk(hex_prop, prop_d, tint_from_p(p, preset_index), 0.0)
 			pivots.append(hex_prop)
 		if pivots.size() == 6:
 			model.set_meta("prop_pivots", pivots)
@@ -642,6 +645,8 @@ static func tint_from_p(p: Dictionary, preset_index: int) -> Color:
 
 
 static var _fpv_blur_tex_cache: Dictionary = {}
+static var _prop_blur_plane_cache: Dictionary = {}
+static var _prop_spin_phase := 0.0
 
 
 static func _get_fpv_blur_texture(tint: Color) -> GradientTexture2D:
@@ -730,9 +735,72 @@ static func _measure_pivot_blade_radius_and_y(pivot: Node3D, fallback_r: float, 
 	return Vector2(out_r, out_y)
 
 
-static func _attach_fpv_blur_disk(_pivot: Node3D, _prop_d: float, _tint: Color, _y_off: float = 0.0) -> void:
-	# Blur discs around propellers are disabled by design; keep crisp 3D spinning blades only.
-	return
+static func _get_prop_blur_plane(radius: float) -> PlaneMesh:
+	var key := "%.3f" % radius
+	if _prop_blur_plane_cache.has(key):
+		return _prop_blur_plane_cache[key] as PlaneMesh
+	var pm := PlaneMesh.new()
+	var d := radius * 2.02
+	pm.size = Vector2(d, d)
+	_prop_blur_plane_cache[key] = pm
+	return pm
+
+
+static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_off: float = 0.0) -> void:
+	if pivot == null or not is_instance_valid(pivot):
+		return
+	if pivot.get_node_or_null("FpvPropBlurDisk") != null:
+		return
+	var fallback_r := maxf(prop_d * 0.0254 * 0.36, 0.03)
+	var spin_axis: Vector3 = pivot.get_meta("spin_axis", Vector3.UP)
+	var is_pusher_axis := absf(spin_axis.z) > 0.7
+	var radius := fallback_r
+	var disk_y := y_off
+	if not is_pusher_axis:
+		var measured := _measure_pivot_blade_radius_and_y(pivot, fallback_r, y_off)
+		radius = maxf(measured.x, 0.03)
+		disk_y = measured.y
+
+	var disk := MeshInstance3D.new()
+	disk.name = "FpvPropBlurDisk"
+	disk.mesh = _get_prop_blur_plane(radius)
+	disk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	disk.visible = false
+	if is_pusher_axis:
+		disk.position = Vector3.ZERO
+		disk.rotation.x = PI * 0.5
+	else:
+		disk.position = Vector3(0.0, disk_y, 0.0)
+
+	var body_tint := tint
+	var lum := body_tint.get_luminance()
+	if lum < 0.22:
+		body_tint = body_tint.lightened((0.22 - lum) * 1.25)
+	var tip_tint := body_tint.lightened(0.45)
+
+	var blade_cnt := 3.0
+	var model_cur: Node = pivot.get_parent()
+	while model_cur != null:
+		if model_cur.has_meta("preset_index"):
+			var p_idx := int(model_cur.get_meta("preset_index", 0))
+			var p_dict := DroneCatalog.preset(p_idx)
+			var prof_i := _profile_index_for(p_dict, p_idx)
+			blade_cnt = float(clampi(int(p_dict.get("blades", PROP_BLADES[prof_i])), 2, 4))
+			break
+		model_cur = model_cur.get_parent()
+
+	var smat := ShaderMaterial.new()
+	smat.shader = PROP_BLUR_SHADER
+	smat.set_shader_parameter("prop_color", body_tint)
+	smat.set_shader_parameter("tip_color", tip_tint)
+	smat.set_shader_parameter("blade_count", blade_cnt)
+	smat.set_shader_parameter("rpm_norm", 0.0)
+	smat.set_shader_parameter("spin_phase", 0.0)
+	smat.set_shader_parameter("base_alpha", 0.38)
+	smat.set_shader_parameter("near_fade", 1.0)
+	smat.set_shader_parameter("chipped", 0.0)
+	disk.material_override = smat
+	pivot.add_child(disk)
 
 
 static func _is_blade_mesh(mi: MeshInstance3D, pivot: Node3D) -> bool:
@@ -763,19 +831,51 @@ static func _set_pivot_blades_visible(pivot: Node3D, show_blades: bool) -> void:
 				mi.visible = show_blades
 
 
-static func update_fpv_prop_blur(model: Node3D, _rpms: Array, _is_fpv: bool) -> void:
+static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool,
+		sun_dir: Vector3 = Vector3(0.45, 0.72, 0.52),
+		sun_color: Color = Color(1.0, 0.95, 0.86),
+		delta: float = 0.016) -> void:
 	if model == null or not is_instance_valid(model):
 		return
-	# Blur discs removed; ensure any legacy disk stays hidden while 3D blades stay visible.
-	for raw_pv in model.get_meta("prop_pivots", []):
-		var pv := raw_pv as Node3D
+	_prop_spin_phase = fmod(_prop_spin_phase + maxf(delta, 0.0) * 34.0, TAU * 10.0)
+	var sun_n := sun_dir.normalized() if sun_dir.length_squared() > 0.0001 else Vector3(0.45, 0.72, 0.52)
+	var sun_v := Vector3(sun_color.r, sun_color.g, sun_color.b)
+	var blade_hide_rpm := 4200.0 if is_fpv else 6000.0
+	var pivots = model.get_meta("prop_pivots", [])
+	for idx in range(pivots.size()):
+		var pv := pivots[idx] as Node3D
 		if pv == null or not is_instance_valid(pv):
 			continue
-		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
-		if disk != null:
-			disk.visible = false
 		var dmg_state := int(pv.get_meta("prop_damage_state", PROP_INTACT))
-		_set_pivot_blades_visible(pv, dmg_state < PROP_BROKEN and pv.visible)
+		var disk := pv.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D
+		if dmg_state >= PROP_BROKEN or not pv.visible:
+			if disk != null:
+				disk.visible = false
+			if dmg_state >= PROP_BROKEN:
+				_set_pivot_blades_visible(pv, false)
+			continue
+		var slot := int(pv.get_meta("motor_slot", idx % maxi(rpms.size(), 1)))
+		var rpm := 0.0
+		if not rpms.is_empty():
+			rpm = absf(float(rpms[slot % rpms.size()]))
+		if rpm < 1200.0 or disk == null:
+			if disk != null:
+				disk.visible = false
+			_set_pivot_blades_visible(pv, true)
+			continue
+		var rpm_t := clampf((rpm - 1200.0) / 10000.0, 0.0, 1.0)
+		disk.visible = true
+		_set_pivot_blades_visible(pv, rpm < blade_hide_rpm)
+		var smat := disk.material_override as ShaderMaterial
+		if smat != null:
+			var spin_dir := float(pv.get_meta("spin_dir", 1.0))
+			smat.set_shader_parameter("rpm_norm", rpm_t)
+			smat.set_shader_parameter("spin_phase", _prop_spin_phase * spin_dir + float(slot) * 1.37)
+			smat.set_shader_parameter("sun_dir", sun_n)
+			smat.set_shader_parameter("sun_color", sun_v)
+			smat.set_shader_parameter("base_alpha", (0.32 if is_fpv else 0.44) * smoothstep(0.0, 0.35, rpm_t))
+			smat.set_shader_parameter("chipped", 1.0 if dmg_state == PROP_CHIPPED else 0.0)
+			smat.set_shader_parameter("near_fade", 1.0)
 
 
 static func _align_resting_front_props(model: Node3D, pivots: Array[Node3D], preset_index: int) -> void:
