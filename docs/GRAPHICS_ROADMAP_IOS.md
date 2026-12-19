@@ -41,7 +41,7 @@ Visual bar: GoPro Hero 12 / Uncrashed / Tryp FPV / Warzone Mobile level realism.
 
 ## Phase 2 — Per-Map AAA Visual Pass (60 FPS Budget)
 
-- [ ] **2.1 Ruins (`sceneries/RuinsLevel.gd`)**
+- [x] **2.1 Ruins (`sceneries/RuinsLevel.gd`)** (`8da2479f`)
   - Dramatic low warm sun + cool shadow fill + crisp close-range `PSSM` shadows (0–180 m) for flickering light through broken walls/arches.
   - Fake volumetric **God Rays / Light Shafts** (additive depth-faded meshes) streaming through broken roofs and windows.
   - Ground dirt gradient on lower 1.2 m of walls, soot decals above windows, pooled brick/rebar rubble (`MultiMesh`), 2–3 `ReflectionProbe`s.
