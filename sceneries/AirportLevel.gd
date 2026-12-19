@@ -16,6 +16,7 @@ const VegAssetsScript := preload("res://scripts/util/vegetation_assets.gd")
 const GRASS_SHADER := preload("res://Assets/grass_wind.gdshader")
 const FreecourseScript := preload("res://scripts/util/freestyle_course.gd")
 const AirportRingsScript := preload("res://maps/airport_new/scripts/airport_freestyle_rings.gd")
+const AirportAaaVisualsScript := preload("res://maps/airport_new/scripts/airport_aaa_visuals.gd")
 
 const DEFAULT_SPAWN_POS := Vector3(0.0, 2.8, -175.0)
 const DEFAULT_SPAWN_YAW := PI
@@ -72,6 +73,8 @@ var _taxi_polys: Array = []
 var _apron_bounds: Array[Rect2] = []
 var _taxi_bounds: Array[Rect2] = []
 var _airport_world_built := false
+var _airport_materials_upgraded := false
+var _sky_fill_light: DirectionalLight3D = null
 var _airport_rng := RandomNumberGenerator.new()
 var _grass_hide_attempts := 0
 
@@ -84,6 +87,7 @@ static func clear_static_caches() -> void:
 	_cached_taxi_bounds.clear()
 	_cached_hm_med = 0.0
 	_cached_hm_bounds = Vector4(-1000.0, 1000.0, -1000.0, 1000.0)
+	AirportAaaVisualsScript.clear_static_caches()
 
 
 func _in_building_footprint(x: float, z: float, pad: float = 0.0) -> bool:
@@ -152,6 +156,12 @@ func _load_map_async() -> void:
 	await _maybe_yield_load(93.0,
 			"STEPPE GRASS…" if en else "СТЕПОВА ТРАВА…")
 	_build_airport_steppe_grass()
+	AirportAaaVisualsScript.build_airport_aaa_pass(
+			self,
+			get_node_or_null("Sun") as DirectionalLight3D,
+			Callable(self, "_surface_h"),
+			QualityManagerScript.get_active_level(),
+			QualityManagerScript.is_eco_mode())
 	_apply_airport_grade()
 	await _maybe_yield_load(96.0,
 			"FINALIZING AIRPORT…" if en else "ФІНАЛІЗАЦІЯ АЕРОПОРТУ…")
@@ -166,6 +176,12 @@ func _load_map() -> void:
 	_build_airport_props_multimesh()
 	_build_airport_trees()
 	_build_airport_steppe_grass()
+	AirportAaaVisualsScript.build_airport_aaa_pass(
+			self,
+			get_node_or_null("Sun") as DirectionalLight3D,
+			Callable(self, "_surface_h"),
+			QualityManagerScript.get_active_level(),
+			QualityManagerScript.is_eco_mode())
 	_apply_airport_grade()
 
 
@@ -175,7 +191,8 @@ func _tune_map_environment() -> void:
 
 
 func _apply_airport_grade() -> void:
-	var mobile := QualityManagerScript.is_mobile_renderer()
+	var qlevel := QualityManagerScript.get_active_level()
+	var eco := QualityManagerScript.is_eco_mode()
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if we != null and we.environment != null:
@@ -205,28 +222,11 @@ func _apply_airport_grade() -> void:
 		env.sky = sky
 		QualityManagerScript.apply_daylight_preset(env, sun)
 		env.background_energy_multiplier = 1.02
-		env.volumetric_fog_enabled = false
-		env.volumetric_fog_density = 0.0
-		env.sdfgi_enabled = false
-		env.ssao_enabled = false
-		env.ssil_enabled = false
-		env.ssr_enabled = false
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.80
-		env.ambient_light_color = Color(0.66, 0.76, 0.88)
-		env.ambient_light_energy = 0.64
-		env.tonemap_exposure = 1.05
-		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.01
-		env.adjustment_contrast = 1.10
-		env.adjustment_saturation = 1.12
-		env.fog_enabled = true
-		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_density = 0.00024
-		env.fog_light_color = Color(0.78, 0.86, 0.94)
-		env.fog_aerial_perspective = 0.40
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "airport")
-		MaterialUpgrader.upgrade(self, "airport")
+		_apply_airport_agx_grade(env)
+		if not _airport_materials_upgraded:
+			_airport_materials_upgraded = true
+			MaterialUpgrader.upgrade(self, "airport")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "airport", -11.0)
 		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.15)
 		if get_node_or_null("LivingWorld") == null:
@@ -236,16 +236,100 @@ func _apply_airport_grade() -> void:
 			_lw.setup("airport", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
 
 	if sun != null:
-		sun.rotation_degrees = Vector3(-28.0, -56.0, 0.0)
-		sun.light_color = Color(1.0, 0.96, 0.88)
-		sun.light_energy = 2.28
+		sun.rotation_degrees = Vector3(-23.5, -56.0, 0.0)
+		sun.light_color = Color(1.0, 0.93, 0.81)
+		sun.light_energy = 2.48
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
+		if not OS.has_environment("QA_NO_SHADOW"):
+			if qlevel == QualityManager.Level.LOW or eco:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				sun.directional_shadow_max_distance = 100.0
+				sun.directional_shadow_split_1 = 0.24
+				sun.directional_shadow_fade_start = 0.82
+				sun.directional_shadow_blend_splits = false
+				sun.shadow_bias = 0.030
+				sun.shadow_normal_bias = 1.10
+				sun.shadow_blur = 0.90
+			else:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				sun.directional_shadow_max_distance = 220.0
+				sun.directional_shadow_split_1 = 0.11
+				sun.directional_shadow_split_2 = 0.32
+				sun.directional_shadow_split_3 = 0.64
+				sun.directional_shadow_fade_start = 0.86
+				sun.directional_shadow_blend_splits = true
+				sun.shadow_bias = 0.025
+				sun.shadow_normal_bias = 1.05
+				sun.shadow_blur = 0.90
 		if we != null and we.environment != null:
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)
-	var fill := get_node_or_null("FillLight") as DirectionalLight3D
-	if fill != null:
-		fill.queue_free()
+
+	var old_fill := get_node_or_null("FillLight") as DirectionalLight3D
+	if old_fill != null:
+		old_fill.queue_free()
+
+	# Cool shadowless sky bounce fill for rich shadow/sun contrast inside open hangars.
+	var sky_fill := get_node_or_null("AirportSkyFill") as DirectionalLight3D
+	if sky_fill == null:
+		sky_fill = DirectionalLight3D.new()
+		sky_fill.name = "AirportSkyFill"
+		add_child(sky_fill)
+	_sky_fill_light = sky_fill
+	sky_fill.shadow_enabled = false
+	sky_fill.rotation_degrees = Vector3(-40.0, (sun.rotation_degrees.y if sun != null else -56.0) + 180.0, 0.0)
+	sky_fill.light_color = Color(0.58, 0.75, 0.98)
+	sky_fill.light_energy = 0.56
+	sky_fill.light_specular = 0.14
+	sky_fill.light_volumetric_fog_energy = 0.0
+
+	AirportAaaVisualsScript.sync_to_sun_and_quality(self, sun, qlevel, eco)
+
+
+func _apply_airport_agx_grade(env: Environment) -> void:
+	if env == null:
+		return
+	env.background_mode = Environment.BG_SKY
+	env.background_energy_multiplier = 1.02
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.68
+	env.ambient_light_color = Color(0.56, 0.69, 0.86)
+	env.ambient_light_energy = 0.72
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.03
+	env.tonemap_white = 6.4
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.00
+	env.adjustment_contrast = 1.10
+	env.adjustment_saturation = 1.04
+	env.adjustment_color_correction = AirportAaaVisualsScript.get_cinematic_agx_lut()
+	# Hard Rule 1: keep all Forward+/heavy screen-space passes strictly disabled on iOS Mobile.
+	env.volumetric_fog_enabled = false
+	env.volumetric_fog_density = 0.0
+	env.fog_height_density = 0.0
+	env.sdfgi_enabled = false
+	env.ssao_enabled = false
+	env.ssil_enabled = false
+	env.ssr_enabled = false
+	if _weather != 3:
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_density = 0.00042
+		env.fog_light_color = Color(0.76, 0.83, 0.91)
+		env.fog_light_energy = 0.96
+		env.fog_sun_scatter = 0.26
+		env.fog_aerial_perspective = 0.58
+		env.fog_sky_affect = 0.20
+
+
+func _apply_weather() -> void:
+	super._apply_weather()
+	if _weather == 0:
+		var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+		if we != null and we.environment != null:
+			_apply_airport_agx_grade(we.environment)
+	AirportAaaVisualsScript.sync_rain_wetness(_mats, 0.85 if _weather == 1 else 0.0)
 
 
 func _hide_legacy_grass() -> void:
@@ -601,25 +685,53 @@ func _flat_mat(mat_name: String, col: Color, rough: float = 0.92, metal: float =
 
 
 func _build_airport_materials() -> void:
-	# Strictly matte concrete/asphalt/steppe with balanced albedo to avoid blown highlights
-	_mats["Concrete"] = _pbr_mat("PBR_Concrete", "concrete", Color(0.72, 0.70, 0.66), 0.38, 0.95, 0.10, 0.0, 0.68)
-	_mats["ConcreteDark"] = _pbr_mat("PBR_ConcreteDark", "concrete", Color(0.56, 0.55, 0.52), 0.36, 0.96, 0.09, 0.0, 0.72)
-	_mats["ConcreteSlab"] = _pbr_mat("PBR_ConcreteSlab", "concrete", Color(0.70, 0.69, 0.65), 0.11, 0.95, 0.10, 0.0, 0.76)
-	_mats["ConcreteLight"] = _pbr_mat("PBR_ConcreteLight", "concrete", Color(0.76, 0.74, 0.70), 0.38, 0.94, 0.10, 0.0, 0.65)
-	_mats["ApronSlab"] = _pbr_mat("PBR_ApronSlab", "concrete", Color(0.68, 0.67, 0.64), 0.075, 0.96, 0.08, 0.0, 0.78)
-	_mats["Asphalt"] = _pbr_mat("PBR_Asphalt", "asphalt", Color(0.46, 0.47, 0.49), 0.042, 0.94, 0.10, 0.0, 0.72)
-	_mats["Steppe"] = _pbr_mat("PBR_Steppe", "steppe", Color(0.56, 0.56, 0.44), 0.032, 0.98, 0.06, 0.0, 0.62)
+	var qlevel := QualityManagerScript.get_active_level()
+	var conc_alb := load(MAP_TEX + "concrete_albedo.png") as Texture2D
+	var conc_nrm := load(MAP_TEX + "concrete_normal.png") as Texture2D
+	var conc_orm := load(MAP_TEX + "concrete_orm.png") as Texture2D
+	var asp_alb := load(MAP_TEX + "asphalt_albedo.png") as Texture2D
+	var asp_nrm := load(MAP_TEX + "asphalt_normal.png") as Texture2D
+	var asp_orm := load(MAP_TEX + "asphalt_orm.png") as Texture2D
+	var stp_alb := load(MAP_TEX + "steppe_albedo.png") as Texture2D
+	var stp_nrm := load(MAP_TEX + "steppe_normal.png") as Texture2D
+	var stp_orm := load(MAP_TEX + "steppe_orm.png") as Texture2D
+	var rst_alb := load(MAP_TEX + "rustmetal_albedo.png") as Texture2D
+	var rst_nrm := load(MAP_TEX + "rustmetal_normal.png") as Texture2D
+	var rst_orm := load(MAP_TEX + "rustmetal_orm.png") as Texture2D
+
+	# Phase 2.2 high-contrast PBR ShaderMaterials (matte concrete 0.85, painted metal hangars 0.38, puddles 0.07)
+	_mats["Concrete"] = AirportAaaVisualsScript.make_airport_surface_material("Concrete", conc_alb, conc_nrm, conc_orm, qlevel)
+	_mats["ConcreteDark"] = AirportAaaVisualsScript.make_airport_surface_material("ConcreteDark", conc_alb, conc_nrm, conc_orm, qlevel)
+	_mats["ConcreteSlab"] = AirportAaaVisualsScript.make_airport_surface_material("ConcreteSlab", conc_alb, conc_nrm, conc_orm, qlevel)
+	_mats["ConcreteLight"] = AirportAaaVisualsScript.make_airport_surface_material("ConcreteLight", conc_alb, conc_nrm, conc_orm, qlevel)
+	_mats["ApronSlab"] = AirportAaaVisualsScript.make_airport_surface_material("ApronSlab", conc_alb, conc_nrm, conc_orm, qlevel)
+	_mats["Asphalt"] = AirportAaaVisualsScript.make_airport_surface_material("Asphalt", asp_alb, asp_nrm, asp_orm, qlevel)
+	_mats["Steppe"] = AirportAaaVisualsScript.make_airport_surface_material("Steppe", stp_alb, stp_nrm, stp_orm, qlevel)
+	_mats["HangarPaintedCladding"] = AirportAaaVisualsScript.make_airport_surface_material("HangarPaintedCladding", rst_alb, rst_nrm, rst_orm, qlevel)
+	_mats["HangarPaintedFrame"] = AirportAaaVisualsScript.make_airport_surface_material("HangarPaintedFrame", rst_alb, rst_nrm, rst_orm, qlevel)
+	_mats["FuelTankPainted"] = AirportAaaVisualsScript.make_airport_surface_material("FuelTankPainted", rst_alb, rst_nrm, rst_orm, qlevel)
+
+	# Weathered rusted metal kept for wrecks, collapsed hangar, scaffolds & masts
 	_mats["RustSteel"] = _pbr_mat("PBR_RustSteel", "rustmetal", Color(0.70, 0.63, 0.57), 0.42, 0.84, 0.24, 0.42, 0.50)
 	_mats["CorrugatedRust"] = _pbr_mat("PBR_CorrugatedRust", "rustmetal", Color(0.76, 0.69, 0.63), 0.28, 0.86, 0.22, 0.34, 0.52)
 	_mats["DarkSteel"] = _pbr_mat("PBR_DarkSteel", "rustmetal", Color(0.40, 0.39, 0.39), 0.45, 0.82, 0.26, 0.45, 0.45)
-	_mats["MarkingWhite"] = _flat_mat("MarkingWhite", Color(0.92, 0.91, 0.87), 0.92, 0.0)
-	_mats["MarkingYellow"] = _flat_mat("MarkingYellow", Color(0.92, 0.72, 0.14), 0.92, 0.0)
+
+	# Crisp paint markings with dedicated aggregate texture so MaterialUpgrader preserves bright paint
+	var paint_tex := AirportAaaVisualsScript.get_marking_paint_tex()
+	var m_white := _flat_mat("MarkingWhite", Color(0.91, 0.90, 0.86), 0.84, 0.0)
+	m_white.albedo_texture = paint_tex
+	var m_yellow := _flat_mat("MarkingYellow", Color(0.90, 0.69, 0.14), 0.84, 0.0)
+	m_yellow.albedo_texture = paint_tex
+	_mats["MarkingWhite"] = m_white
+	_mats["MarkingYellow"] = m_yellow
+
 	var glass := StandardMaterial3D.new()
 	glass.resource_name = "PBR_BrokenGlass"
-	glass.albedo_color = Color(0.56, 0.68, 0.76, 0.48)
+	glass.albedo_color = Color(0.20, 0.31, 0.41, 0.60)
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.metallic = 0.75
-	glass.roughness = 0.18
+	glass.metallic = 0.24
+	glass.metallic_specular = 0.88
+	glass.roughness = 0.07
 	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mats["BrokenGlass"] = glass
 
@@ -790,10 +902,9 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 			var sm := mi.mesh.surface_get_material(s)
 			var key := String(sm.resource_name) if sm != null else ""
 			if ground_floor_only and (key == "MarkingWhite" or key == "MarkingYellow" or m_lower.contains("crater") or m_lower.contains("lifted")):
-				# Keep GLB's own crater/lifted slab geometry out of the crisp asphalt runway surface;
-				# markings will be rendered cleanly by _build_runway_markings().
-				if m_lower.contains("crater") or m_lower.contains("lifted"):
-					continue
+				# Skip GLB's own duplicate markings, craters and lifted slabs so
+				# _build_runway_markings() renders single crisp ICAO markings.
+				continue
 			if not groups.has(key):
 				groups[key] = {
 					"v": PackedVector3Array(), "n": PackedVector3Array(),
@@ -853,7 +964,15 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 		if g2["mat"] != null:
 			merged.surface_set_material(0, g2["mat"])
 		if not node_name.begins_with("PH"):
-			mi2.set_surface_override_material(0, _mats.get(key, _mats["Concrete"]))
+			var mapped_mat: Material = _mats.get(key, _mats["Concrete"])
+			if node_name.begins_with("Hangar_"):
+				if key == "CorrugatedRust":
+					mapped_mat = _mats["HangarPaintedCladding"]
+				elif key == "RustSteel":
+					mapped_mat = _mats["HangarPaintedFrame"]
+			elif node_name == "FuelTanks" and key == "CorrugatedRust":
+				mapped_mat = _mats["FuelTankPainted"]
+			mi2.set_surface_override_material(0, mapped_mat)
 		if ground_floor_only:
 			mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi2.visibility_range_end = 2600.0
@@ -862,6 +981,10 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 			mi2.visibility_range_end = 780.0
 			mi2.visibility_range_end_margin = 60.0
 		else:
+			if node_name.begins_with("Hangar_") or node_name == "NewTerminal" \
+					or node_name == "ControlTower" or node_name.begins_with("HeroFacade"):
+				# Double-sided shadow casting prevents light leaks through thin roof/wall panels.
+				mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 			mi2.visibility_range_end = 2200.0
 		add_child(mi2)
 		if with_colliders and not no_col_mats.has(String(key)):
@@ -1043,7 +1166,7 @@ func _build_airport_occluders() -> void:
 	add_occ.call("Occ_ControlTower", Vector3(216.0, 18.0, -4.0), Vector3(6.5, 32.0, 6.5), 0.3)
 	add_occ.call("Occ_FuelTanks", Vector3(250.0, _surface_h(250.0, -300.0) + 3.5, -300.0), Vector3(12.0, 6.0, 12.0), 0.3)
 	add_occ.call("Occ_Substation", Vector3(-350.0, _surface_h(-350.0, 120.0) + 2.6, 120.0), Vector3(12.0, 4.5, 8.5), 0.4)
-	# Hangar side walls only (leave 21x6m central fly-through bores 100% open)
+	# Hangar solid lower side walls only (local Z = +-15.6 scaled; leaves X bore and clerestory open)
 	for hspec in [
 		["A", Vector2(340.0, -185.0), 0.35],
 		["B", Vector2(625.0, 40.0), -0.20],
@@ -1052,12 +1175,12 @@ func _build_airport_occluders() -> void:
 		var htag: String = hspec[0]
 		var hc: Vector2 = hspec[1]
 		var hyaw: float = float(hspec[2])
-		var hy := _surface_h(hc.x, hc.y) + 3.0
+		var hy := _surface_h(hc.x, hc.y) + 2.2
 		var hbasis := Basis(Vector3.UP, hyaw)
 		for side_idx in [-1.0, 1.0]:
-			var off := hbasis * Vector3(11.2 * float(side_idx), 0.0, 0.0)
+			var off := hbasis * Vector3(0.0, 0.0, 15.6 * float(side_idx))
 			add_occ.call("Occ_Hangar_%s_%s" % [htag, "L" if side_idx < 0.0 else "R"],
-					Vector3(hc.x, hy, hc.y) + off, Vector3(1.0, 5.0, 25.0), hyaw)
+					Vector3(hc.x, hy, hc.y) + off, Vector3(44.0, 4.2, 0.5), hyaw)
 
 
 # ------------------------------------------------------------------ runway & apron markings
@@ -1072,30 +1195,35 @@ func _build_runway_markings() -> void:
 	box_mesh.size = Vector3.ONE
 
 	var add_mark := func(st: SurfaceTool, center: Vector3, size: Vector3, yaw: float) -> void:
-		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(size), center)
+		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled_local(size), center)
 		st.append_from(box_mesh, 0, xf)
 
-	# Runway 08/26 surface is centered at (0, -675), length 2150 m, width 59 m.
-	var rwy_y := 0.21
-	# Crisp edge stripes + centerline dashes
+	# Runway 08/26 surface is centered at (0, -675), top asphalt at y = 0.12.
+	var rwy_y := 0.148
+	# Crisp edge stripes + threshold end bars + centerline dashes (clear of 08/26 numerals)
 	for s in [-28.2, 28.2]:
 		var sv := float(s)
 		var ex := sin(rwy_ang) * sv
 		var ez := -675.0 + cos(rwy_ang) * sv
-		add_mark.call(st_white, Vector3(ex, rwy_y, ez), Vector3(2130.0, 0.03, 0.95), rwy_ang)
-	for lx in range(-900, 901, 40):
+		add_mark.call(st_white, Vector3(ex, rwy_y, ez), Vector3(2130.0, 0.022, 0.95), rwy_ang)
+	for end_x in [-1040.0, 1040.0]:
+		var end_xv := float(end_x)
+		var bx := end_xv * cos(rwy_ang)
+		var bz := -675.0 - end_xv * sin(rwy_ang)
+		add_mark.call(st_white, Vector3(bx, rwy_y, bz), Vector3(1.8, 0.022, 56.4), rwy_ang)
+	for lx in range(-880, 881, 40):
 		var cx := float(lx) * cos(rwy_ang)
 		var cz := -675.0 - float(lx) * sin(rwy_ang)
-		add_mark.call(st_white, Vector3(cx, rwy_y, cz), Vector3(22.0, 0.03, 1.15), rwy_ang)
+		add_mark.call(st_white, Vector3(cx, rwy_y, cz), Vector3(22.0, 0.022, 1.15), rwy_ang)
 
-	# Threshold piano keys (both ends: 08 west, 26 east)
-	for side_x in [-1010.0, 1010.0]:
+	# Threshold piano keys (both ends: 08 west, 26 east, placed 13 m ahead of 08/26 numerals)
+	for side_x in [-982.0, 982.0]:
 		var sxv := float(side_x)
 		for k in range(10):
 			var off := -22.5 + float(k) * 5.0
 			var px := sxv * cos(rwy_ang) + sin(rwy_ang) * off
 			var pz := -675.0 - sxv * sin(rwy_ang) + cos(rwy_ang) * off
-			add_mark.call(st_white, Vector3(px, rwy_y, pz), Vector3(32.0, 0.03, 2.2), rwy_ang)
+			add_mark.call(st_white, Vector3(px, rwy_y, pz), Vector3(32.0, 0.022, 2.2), rwy_ang)
 
 	# Touchdown zone paired markings & aiming point bars
 	for sgn in [-1.0, 1.0]:
@@ -1104,30 +1232,31 @@ func _build_runway_markings() -> void:
 			var asv := float(aim_s)
 			var ax := (sgnv * 740.0) * cos(rwy_ang) + sin(rwy_ang) * asv
 			var az := -675.0 - (sgnv * 740.0) * sin(rwy_ang) + cos(rwy_ang) * asv
-			add_mark.call(st_white, Vector3(ax, rwy_y, az), Vector3(44.0, 0.03, 6.2), rwy_ang)
+			add_mark.call(st_white, Vector3(ax, rwy_y, az), Vector3(44.0, 0.022, 6.2), rwy_ang)
 		for tdz_x in [860.0, 800.0, 660.0, 600.0]:
 			for tdz_s in [-11.5, 11.5]:
 				var tsv := float(tdz_s)
 				var tx := (sgnv * float(tdz_x)) * cos(rwy_ang) + sin(rwy_ang) * tsv
 				var tz := -675.0 - (sgnv * float(tdz_x)) * sin(rwy_ang) + cos(rwy_ang) * tsv
-				add_mark.call(st_white, Vector3(tx, rwy_y, tz), Vector3(22.0, 0.03, 2.6), rwy_ang)
+				add_mark.call(st_white, Vector3(tx, rwy_y, tz), Vector3(22.0, 0.022, 2.6), rwy_ang)
 
-	# Runway designation numbers: "08" on west end (-940), "26" on east end (+940)
+	# Runway designation numbers: "08" on west end (-945), "26" on east end (+945)
 	_append_runway_number(st_white, box_mesh, -945.0, -675.0, rwy_y, rwy_ang, "08", 1.0)
 	_append_runway_number(st_white, box_mesh, 945.0, -675.0, rwy_y, rwy_ang, "26", -1.0)
 
-	# Yellow apron taxi guidelines & parking stands on Apron K
-	var apron_y := 0.45
+	# Yellow apron taxi guidelines & parking stands flush on Apron K (y = 0.35)
+	var apron_y := 0.372
 	for gz in [-120.0, -189.0, -258.0]:
-		add_mark.call(st_yellow, Vector3(-40.0, apron_y, gz), Vector3(410.0, 0.03, 0.75), 0.0)
+		add_mark.call(st_yellow, Vector3(-40.0, apron_y, gz), Vector3(410.0, 0.022, 0.75), 0.0)
 	for sx in range(-180, 141, 64):
 		for sz in [-120.0, -189.0, -258.0]:
-			add_mark.call(st_yellow, Vector3(float(sx), apron_y, sz), Vector3(1.2, 0.03, 14.0), 0.0)
-			add_mark.call(st_yellow, Vector3(float(sx), apron_y, sz + 8.5), Vector3(7.0, 0.03, 0.9), 0.0)
+			add_mark.call(st_yellow, Vector3(float(sx), apron_y, sz), Vector3(1.2, 0.022, 14.0), 0.0)
+			add_mark.call(st_yellow, Vector3(float(sx), apron_y, sz + 8.5), Vector3(7.0, 0.022, 0.9), 0.0)
 
-	# Hold-short lines along Apron L -> runway taxiway axis
-	add_mark.call(st_yellow, Vector3(40.0, 0.36, -540.0), Vector3(68.0, 0.03, 0.9), 0.0)
-	add_mark.call(st_yellow, Vector3(40.0, 0.36, -542.4), Vector3(68.0, 0.03, 0.9), 0.0)
+	# Hold-short lines & Apron K -> Runway lead-in centerline (taxiway top y = 0.30)
+	add_mark.call(st_yellow, Vector3(40.0, 0.322, -540.0), Vector3(68.0, 0.022, 0.9), 0.0)
+	add_mark.call(st_yellow, Vector3(40.0, 0.322, -542.4), Vector3(68.0, 0.022, 0.9), 0.0)
+	add_mark.call(st_yellow, Vector3(40.0, 0.322, -460.0), Vector3(0.65, 0.022, 340.0), 0.0)
 
 	for pair in [[st_white, _mats["MarkingWhite"], "RunwayMarkingsWhite"],
 			[st_yellow, _mats["MarkingYellow"], "RunwayMarkingsYellow"]]:
@@ -1175,7 +1304,7 @@ func _append_runway_number(st: SurfaceTool, box_mesh: BoxMesh, cx: float, cz: fl
 				continue
 			var lp: Vector3 = segs[si][0] + Vector3(0.0, 0.0, lat_off)
 			var sz: Vector3 = segs[si][1]
-			var xf := Transform3D(basis_rwy.scaled(sz), origin + basis_rwy * lp)
+			var xf := Transform3D(basis_rwy.scaled_local(sz), origin + basis_rwy * lp)
 			st.append_from(box_mesh, 0, xf)
 
 

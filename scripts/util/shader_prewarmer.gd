@@ -16,6 +16,8 @@ const _ShockwaveRingShader: Shader = preload("res://shaders/shockwave_ring.gdsha
 const _PropBlurDiscShader: Shader = preload("res://shaders/prop_blur_disc.gdshader")
 const _LightShaftAdditiveShader: Shader = preload("res://shaders/light_shaft_additive.gdshader")
 const _RuinsWallWeatheringShader: Shader = preload("res://shaders/ruins_wall_weathering.gdshader")
+const _AirportSurfacePbrShader: Shader = preload("res://shaders/airport_surface_pbr.gdshader")
+const _AirportHeatHazeShader: Shader = preload("res://shaders/airport_heat_haze.gdshader")
 
 
 static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
@@ -86,6 +88,8 @@ static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
 		[_PropBlurDiscShader, {"rpm_norm": 0.5, "base_alpha": 0.05, "near_fade": 1.0}],
 		[_LightShaftAdditiveShader, {"intensity": 0.02, "depth_fade_distance": 2.4}],
 		[_RuinsWallWeatheringShader, {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}],
+		[_AirportSurfacePbrShader, {"use_planar_xz": true, "has_normal_tex": false, "has_orm_tex": false, "expansion_joint_strength": 0.5, "puddle_strength": 0.3}],
+		[_AirportHeatHazeShader, {"base_alpha": 0.15, "shimmer_strength": 0.15}],
 	]:
 		var sh_mi := MeshInstance3D.new()
 		sh_mi.mesh = warm_plane
