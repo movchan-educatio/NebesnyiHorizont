@@ -47,7 +47,7 @@ Visual bar: GoPro Hero 12 / Uncrashed / Tryp FPV / Warzone Mobile level realism.
   - Ground dirt gradient on lower 1.2 m of walls, soot decals above windows, pooled brick/rebar rubble (`MultiMesh`), 2–3 `ReflectionProbe`s.
   - Muted cinematic AgX color grade (avoid oversaturated orange brick on Metal).
 
-- [ ] **2.2 Airport (`sceneries/AirportLevel.gd`)**
+- [x] **2.2 Airport (`sceneries/AirportLevel.gd`)** (`2bbbd40b`)
   - Crisp runway markings with dark tire skid decals at touchdown zones, concrete expansion cracks, oil stains near hangars.
   - Sun **God Rays** through open hangar gates, 2–3 `ReflectionProbe`s (inside hangars + wet apron), subtle horizon heat haze/aerial perspective.
   - High contrast between matte concrete (`roughness 0.85`), painted metal hangars (`0.38`), and glass/puddles (`0.06–0.12`).
