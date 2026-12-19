@@ -25,7 +25,7 @@ Visual bar: GoPro Hero 12 / Uncrashed / Tryp FPV / Warzone Mobile level realism.
   - Add subtle edge chromatic aberration (outer 8%) + dynamic speed vignette during dives.
   - Add brief water-droplet / dust lens effect when flying low over water, in rain, or through explosion smoke.
 
-- [ ] **1.2 Next-Gen Mobile Terrain Shader + Puddles + Downwash Grass**
+- [x] **1.2 Next-Gen Mobile Terrain Shader + Puddles + Downwash Grass** (`4a727d0e`)
   - Target files: `Assets/terrain_pbr_lite.gdshader` (or active terrain shader), `scripts/util/frontline_terrain.gd`, `Assets/tree_wind.gdshader` / grass shader.
   - 4-layer PBR splatting (grass, dry soil/road, rock via `slope blending`, wet shore) + 2-scale **World-Space Macro Variation** to eliminate tiling from 30–200 m altitude.
   - **Procedural Puddle Mask** on flat asphalt/concrete/dirt (`roughness = 0.04`, darker albedo, sky/probe reflections, subtle ripples).
