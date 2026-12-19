@@ -670,11 +670,13 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 		grass.visible = allow_grass
 		grass.visibility_range_end = float(p["grass_range"])
 		grass.visibility_range_end_margin = clampf(float(p["grass_range"]) * 0.26, 3.0, 8.0)
+		grass.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	var grass_far := scene_root.get_node_or_null("DenseGrassFar") as MultiMeshInstance3D
 	if grass_far != null:
 		grass_far.visible = allow_grass
 		grass_far.visibility_range_end = float(p["grass_range"])
 		grass_far.visibility_range_end_margin = clampf(float(p["grass_range"]) * 0.26, 3.0, 8.0)
+		grass_far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	_apply_multimesh_visibility_recursive(scene_root, float(p["veg_range"]), float(p["grass_range"]))
 	# Re-arm the adaptive resolution when the player switches presets mid-flight.
 	var governor := scene_root.get_node_or_null("PerformanceGovernor")
@@ -710,6 +712,10 @@ static func _apply_multimesh_visibility_recursive(root: Node, veg_range: float, 
 		if String(mmi.name).to_lower().contains("grass"):
 			mmi.visibility_range_end = grass_range if base_vis <= 0.0 \
 					else minf(base_vis, maxf(grass_range, base_vis * (0.70 if cur_lvl == Level.LOW else 1.0)))
+			# Clean grass fade-out at the range end instead of a hard pop.
+			if mmi.visibility_range_end > 0.0:
+				mmi.visibility_range_end_margin = clampf(mmi.visibility_range_end * 0.2, 3.0, 10.0)
+				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		else:
 			mmi.visibility_range_end = veg_range if base_vis <= 0.0 else minf(base_vis, veg_range)
 		if mmi.visibility_range_end > 0.0 and mmi.visibility_range_end_margin <= 0.0:

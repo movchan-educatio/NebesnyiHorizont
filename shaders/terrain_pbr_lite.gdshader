@@ -39,6 +39,7 @@ uniform float grass_bias : hint_range(-1.0, 1.0) = 0.0;
 uniform float mud_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float wet_height = -999.0;
 uniform float wet_falloff : hint_range(0.5, 30.0) = 4.0;
+uniform float shore_width : hint_range(0.2, 6.0) = 0.65;
 uniform float normal_strength : hint_range(0.0, 2.0) = 0.95;
 uniform float grass_roughness : hint_range(0.0, 1.0) = 0.94;
 uniform float dirt_roughness : hint_range(0.0, 1.0) = 0.93;
@@ -47,6 +48,8 @@ uniform float mud_roughness : hint_range(0.0, 1.0) = 0.78;
 uniform float macro_contrast : hint_range(0.0, 1.0) = 0.28;
 uniform float cloud_shadow_strength : hint_range(0.0, 0.5) = 0.16;
 uniform float rain_wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float far_macro_strength : hint_range(0.0, 1.0) = 0.55;
+uniform float puddle_amount : hint_range(0.0, 1.0) = 0.2;
 
 varying vec3 v_world;
 varying vec3 v_world_normal;
@@ -99,7 +102,9 @@ void fragment() {
 	float grass_w = smoothstep(0.30, 0.74, macro * 0.72 + grain * 0.28 + grass_bias);
 	float dirt_w = (1.0 - grass_w) * (0.35 + grain * 0.65);
 	float rock_w = smoothstep(0.18, 0.52, slope + (grain - 0.5) * 0.12);
-	float mud_w = (1.0 - smoothstep(wet_height, wet_height + wet_falloff, v_world.y)) * mud_amount;
+	float has_water = step(-900.0, wet_height);
+	float shore_band = (1.0 - smoothstep(wet_height + 0.02, wet_height + shore_width + (grain - 0.5) * 0.28, v_world.y)) * has_water;
+	float mud_w = max((1.0 - smoothstep(wet_height, wet_height + wet_falloff, v_world.y)) * mud_amount, shore_band * 0.82);
 
 	grass_w *= 1.0 - rock_w;
 	dirt_w *= 1.0 - rock_w;
@@ -131,15 +136,22 @@ void fragment() {
 	float micro_lum = mix(0.93, 1.07, clamp(proc_macro * 0.60 + micro_var * 0.40, 0.0, 1.0))
 			* (1.0 + (micro_c - 0.5) * 0.10 * micro_fade);
 	vec3 hue_mod = mix(vec3(0.96, 1.02, 0.96), vec3(1.04, 0.99, 0.95), macro_b);
-	albedo *= macro_lum * micro_lum * hue_mod;
+	// Second, ~210 m world-space macro scale kills repeat from 30-200 m altitude.
+	float view_far_t = smoothstep(30.0, 200.0, view_dist);
+	float macro_far = value_noise(v_world.xz * 0.0048 + vec2(41.3, 7.9));
+	float far_strength = far_macro_strength * (0.35 + 0.65 * view_far_t);
+	float far_lum = mix(1.0, mix(0.84, 1.13, macro_far), far_strength);
+	vec3 far_hue = mix(vec3(1.0), mix(vec3(0.95, 1.03, 0.94), vec3(1.05, 0.98, 0.92), macro_far), far_strength);
+	albedo *= macro_lum * micro_lum * hue_mod * far_lum * far_hue;
 
 	// Baked cavity/trench/crater/roadside-verge AO + damp lowland wetness
-	float lowland = 1.0 - smoothstep(wet_height - 0.15, wet_height + 0.95, v_world.y);
-	float wet = clamp((mud_w * 0.45 + lowland * (0.65 + cavity * 0.45)) * mud_amount, 0.0, 0.65);
+	float lowland = 1.0 - smoothstep(wet_height - 0.15, wet_height + 0.85, v_world.y);
+	float wet = clamp((mud_w * 0.35 + lowland * (0.45 + cavity * 0.35)) * mud_amount, 0.0, 0.55);
 	// Rain wetness is driven from BigLevel._sync_terrain_and_water_shaders();
 	// the shader used to ignore it, so storms left the terrain bone dry.
 	wet = clamp(max(wet, rain_wetness * 0.62), 0.0, 0.75);
-	albedo *= mix(1.0, 0.72, wet);
+	wet = max(wet, shore_band * 0.72);
+	albedo *= mix(1.0, 0.70, wet);
 	albedo = mix(albedo, albedo * vec3(0.95, 0.94, 0.93), cavity * 0.30);
 	albedo *= mix(1.0, 0.86, cavity) * (1.0 + ridge * 0.03);
 	// Carry textured grass & dirt across the 192 m border into HorizonRing so
@@ -166,6 +178,22 @@ void fragment() {
 			smoothstep(0.28, 0.78, cloud_w));
 	albedo *= cloud_mul;
 
+	// Cheap procedural puddles on flat dry soil / road (two value-noise taps + vertex grain).
+	float puddle_noise = value_noise(v_world.xz * 0.10 + vec2(3.1, 7.7)) * 0.48
+			+ value_noise(v_world.xz * 0.33 + vec2(11.4, -5.2)) * 0.32
+			+ grain * 0.20;
+	float flat_mask = smoothstep(0.14, 0.03, slope);
+	float bare_ground = smoothstep(0.22, 0.58, dirt_w + mud_w * 0.85 + cavity * 0.55 + rain_wetness * 0.25);
+	float puddle_field = puddle_noise * 0.82 + cavity * 0.18;
+	float puddle_amt = clamp(puddle_amount + rain_wetness * 0.42 + wet * 0.25, 0.0, 0.90);
+	float p_lo = mix(0.70, 0.50, puddle_amt);
+	float puddle_raw = smoothstep(p_lo, p_lo + 0.12, puddle_field)
+			* flat_mask * bare_ground * (1.0 - shore_band) * (1.0 - edge_blend * 0.9);
+	float puddle = smoothstep(0.30, 0.72, puddle_raw);
+	float puddle_rim = smoothstep(0.05, 0.50, puddle_raw);
+	albedo *= mix(1.0, 0.72, puddle_rim);
+	albedo = mix(albedo, albedo * vec3(0.42, 0.45, 0.48), puddle);
+
 	ALBEDO = albedo;
 	AO = mix(mix(1.0, 0.85, cavity), 1.0, edge_blend);
 	AO_LIGHT_AFFECT = 0.35;
@@ -181,7 +209,11 @@ void fragment() {
 	n_mud.xy = vec2(n_mud.x * 0.966 + n_mud.y * 0.259, -n_mud.x * 0.259 + n_mud.y * 0.966);
 	vec3 n = n_grass * grass_w + n_dirt * dirt_w + n_rock * rock_w + n_mud * mud_w;
 	n.xy += vec2(micro_c - 0.5, grain - 0.5) * (0.055 * micro_fade);
-	n.xy *= normal_strength * (1.0 - edge_blend * 0.85);
+	n.xy *= normal_strength * (1.0 - edge_blend * 0.85) * (1.0 - puddle * 0.97);
+	if (puddle > 0.01) {
+		vec2 ripple = vec2(sin(v_world.x * 3.1 + TIME * 1.7), cos(v_world.z * 2.7 + TIME * 1.3)) * 0.025;
+		n.xy += ripple * puddle * micro_fade;
+	}
 	n.z = max(n.z, 0.25);
 	NORMAL_MAP = normalize(n) * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = mix(1.18, 0.22, edge_blend);
@@ -192,8 +224,11 @@ void fragment() {
 	base_rough = clamp(base_rough + (tex_luma - 0.48) * 0.24
 			+ (micro_c - 0.5) * 0.09 * micro_fade - cavity * 0.08, 0.18, 0.98);
 	float seam_rough = grass_roughness * edge_grass_w + dirt_roughness * (1.0 - edge_grass_w);
-	ROUGHNESS = clamp(mix(mix(base_rough, 0.44, wet * 0.75), seam_rough, edge_blend), 0.36, 1.0);
-	SPECULAR = mix(mix(0.32, 0.46, wet), 0.24, edge_blend);
+	float surface_rough = clamp(mix(mix(base_rough, 0.54, wet * 0.65), seam_rough, edge_blend), 0.34, 1.0);
+	surface_rough = mix(surface_rough, 0.36, shore_band * 0.72);
+	surface_rough = mix(surface_rough, 0.46, puddle_rim * 0.65);
+	ROUGHNESS = mix(surface_rough, 0.04, puddle);
+	SPECULAR = mix(mix(mix(0.28, 0.42, wet), 0.24, edge_blend), 0.92, puddle);
 	METALLIC = 0.0;
 }
 

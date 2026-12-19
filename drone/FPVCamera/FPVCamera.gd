@@ -46,6 +46,10 @@ var _dust_amount := 0.0
 var _droplet_drift_x := 0.0
 var _droplet_slide := 0.0
 var _cached_exclude_rid: RID = RID()
+var _downwash_throttle := 0.0
+var _downwash_active := false
+var _downwash_override_active := false
+var _downwash_override_throttle := 0.0
 
 @onready var render_quad: MeshInstance3D = null
 var mat: ShaderMaterial = null
@@ -198,8 +202,52 @@ func _process(delta: float) -> void:
 				(cameras[3] as Camera3D).rotate_object_local(Vector3.RIGHT, -PI / 2)
 				(cameras[4] as Camera3D).rotate_object_local(Vector3.RIGHT, PI / 2)
 	_update_gopro_optics(delta)
+	_update_downwash_globals(delta)
 	if not _fisheye_active and _optics_mat == null:
 		set_process(false)
+
+
+func set_downwash_override(active: bool, throttle_val: float = 0.0) -> void:
+	_downwash_override_active = active
+	_downwash_override_throttle = clampf(throttle_val, 0.0, 1.0)
+	if active:
+		_downwash_throttle = _downwash_override_throttle
+		var p := get_parent() as Node3D
+		if p != null and p.is_inside_tree():
+			RenderingServer.global_shader_parameter_set(&"drone_world_pos", p.global_position)
+			RenderingServer.global_shader_parameter_set(&"drone_throttle", _downwash_throttle)
+			_downwash_active = true
+
+
+func _update_downwash_globals(delta: float) -> void:
+	# Only the player's drone (the parent of this camera) drives grass downwash.
+	var p := get_parent() as Node3D
+	if p == null or not p.is_inside_tree():
+		return
+	var thr := 0.0
+	if _downwash_override_active:
+		thr = _downwash_override_throttle
+	else:
+		var fc_var: Variant = p.get("flight_controller")
+		if fc_var is Object and fc_var != null:
+			var fc_obj := fc_var as Object
+			var armed_var: Variant = fc_obj.get("state_armed")
+			var is_armed := bool(armed_var) if armed_var != null else false
+			if is_armed:
+				var inp_var: Variant = fc_obj.get("input")
+				if inp_var is Array:
+					var inp_arr := inp_var as Array
+					if not inp_arr.is_empty():
+						thr = clampf(float(inp_arr[0]), 0.0, 1.0)
+				elif inp_var is PackedFloat32Array:
+					var inp_p := inp_var as PackedFloat32Array
+					if not inp_p.is_empty():
+						thr = clampf(inp_p[0], 0.0, 1.0)
+				thr = maxf(thr, 0.14)
+	_downwash_throttle = lerpf(_downwash_throttle, thr, 1.0 - exp(-maxf(delta, 0.001) * 6.0))
+	RenderingServer.global_shader_parameter_set(&"drone_world_pos", p.global_position)
+	RenderingServer.global_shader_parameter_set(&"drone_throttle", _downwash_throttle)
+	_downwash_active = true
 
 
 func _setup_gopro_optics() -> void:
@@ -463,6 +511,10 @@ func _on_fisheye_msaa_changed() -> void:
 
 
 func _exit_tree() -> void:
+	if _downwash_active:
+		_downwash_active = false
+		RenderingServer.global_shader_parameter_set(&"drone_world_pos", Vector3(0.0, -10000.0, 0.0))
+		RenderingServer.global_shader_parameter_set(&"drone_throttle", 0.0)
 	if Graphics.fisheye_mode_changed.is_connected(_on_fisheye_mode_changed):
 		Graphics.fisheye_mode_changed.disconnect(_on_fisheye_mode_changed)
 	if Graphics.fisheye_resolution_changed.is_connected(_on_fisheye_resolution_changed):

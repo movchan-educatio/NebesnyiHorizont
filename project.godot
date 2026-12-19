@@ -264,3 +264,14 @@ lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=2
 quality/filters/anisotropic_filter_level=4
 quality/reflections/atlas_size=1024
 quality/filters/msaa=0
+
+[shader_globals]
+
+drone_world_pos={
+"type": "vec3",
+"value": Vector3(0, -10000, 0)
+}
+drone_throttle={
+"type": "float",
+"value": 0.0
+}

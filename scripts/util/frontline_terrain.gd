@@ -3362,6 +3362,18 @@ static func _ground_material(map_name: String) -> ShaderMaterial:
 		mat.set_shader_parameter("wet_falloff", 4.6)
 	else:
 		mat.set_shader_parameter("wet_falloff", 4.0)
+	# Procedural puddles on flat soil / road, wet shoreline band width and the
+	# far (~210 m) macro variation that hides texture repeat from altitude.
+	var puddles := {"steppe": 0.14, "village": 0.24, "industrial": 0.32,
+			"wetlands": 0.36, "promzona_plavni": 0.36}
+	var shores := {"village": 0.60, "wetlands": 0.95, "promzona_plavni": 0.72}
+	if uniforms.has("puddle_amount"):
+		mat.set_shader_parameter("puddle_amount", float(puddles.get(map_name, 0.18)))
+	if uniforms.has("shore_width"):
+		mat.set_shader_parameter("shore_width", float(shores.get(map_name, 0.65)))
+	if uniforms.has("far_macro_strength"):
+		mat.set_shader_parameter("far_macro_strength",
+				0.62 if map_name == "promzona_plavni" else 0.55)
 	if uniforms.has("cloud_shadow_strength"):
 		# The drifting cloud term is pure arithmetic in the fragment shader: no
 		# texture reads and no extra draw calls.  Desktop presets previously
