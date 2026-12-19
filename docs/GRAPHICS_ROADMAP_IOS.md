@@ -31,7 +31,7 @@ Visual bar: GoPro Hero 12 / Uncrashed / Tryp FPV / Warzone Mobile level realism.
   - **Procedural Puddle Mask** on flat asphalt/concrete/dirt (`roughness = 0.04`, darker albedo, sky/probe reflections, subtle ripples).
   - **Interactive Rotor Downwash Grass:** pass global uniform `drone_world_pos` and `drone_throttle` into grass `MultiMesh` vertex shader so grass bends radially under the drone below 6 m + wind sway, with clean `visibility_range_end` fade.
 
-- [ ] **1.3 Cinematic Flight & Combat VFX (Pooled)**
+- [x] **1.3 Cinematic Flight & Combat VFX (Pooled)** (`a7a1da6a`)
   - Target files: `combat/explosion.gd`, `combat/weapon_fx.gd`, `combat/tracer.gd`, `drone/Drone.gd`.
   - **Rotor Downwash VFX:** pooled dust plume over dirt/concrete and water spray ripples when hovering/flying < 4 m.
   - **Realistic Explosions:** short dynamic flash light (0.25 s illuminating nearby surfaces), spark burst, shockwave ring, tall dark smoke column (30–50 m), and persistent **scorch/crater decal** on the ground.
