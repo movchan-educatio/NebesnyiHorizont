@@ -648,9 +648,6 @@ func _hide_completion() -> void:
 
 func _go_to_menu() -> void:
 	_hide_completion()
-	var mm = load("res://scripts/util/memory_manager.gd")
-	if mm != null and mm.has_method("prepare_for_map_switch"):
-		mm.call("prepare_for_map_switch", "menu", true)
 	# Phone builds boot into the finger-sized tactical menu; desktop uses the
 	# cinematic terminal.  Returning to the wrong one after training was a
 	# regression on iOS.
@@ -662,6 +659,9 @@ func _go_to_menu() -> void:
 	if sl != null and sl.has_method("start_menu_load"):
 		sl.call("start_menu_load", path)
 		return
+	var mm = load("res://scripts/util/memory_manager.gd")
+	if mm != null and mm.has_method("prepare_for_map_switch"):
+		mm.call("prepare_for_map_switch", "menu", true)
 	get_tree().change_scene_to_file(path)
 
 

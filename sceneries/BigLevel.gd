@@ -442,6 +442,9 @@ func _set_loading_render_suspended(suspended: bool) -> void:
 		var gnd := get_node_or_null("Ground") as Node3D
 		if gnd != null and is_instance_valid(gnd):
 			gnd.visible = _saved_ground_visible
+			var fg_mesh := gnd.get_node_or_null("MeshInstance3D") as VisualInstance3D
+			if fg_mesh != null:
+				fg_mesh.visible = false
 		if not _sun_shadow_restored:
 			var sun_r := get_node_or_null("Sun") as DirectionalLight3D
 			if sun_r != null and is_instance_valid(sun_r):
@@ -623,6 +626,13 @@ func _exit_tree() -> void:
 	MemoryManagerScript.on_level_exit(_get_current_map_id())
 	_ghost_record_samples.clear()
 	super._exit_tree()
+
+
+func _enter_tree() -> void:
+	visible = false
+	var fg_mesh := get_node_or_null("Ground/MeshInstance3D") as VisualInstance3D
+	if fg_mesh != null:
+		fg_mesh.visible = false
 
 
 func _ready() -> void:
@@ -856,6 +866,8 @@ func _ready() -> void:
 	_upgrade_environment()
 	QualityManagerScript.apply_to_scene(self)
 	_tune_map_environment()
+	_setup_fpv_camera_for_preset()
+	_refresh_model_visibility()
 	var t_gfx_ms := Time.get_ticks_msec() - t_step
 	t_step = Time.get_ticks_msec()
 	await _maybe_yield_load(92.0,
@@ -890,14 +902,20 @@ func _ready() -> void:
 	t_step = Time.get_ticks_msec()
 	await _maybe_yield_load(94.0,
 			"ЗАПУСК МІСІЇ…" if not MenuUI.is_english() else "LAUNCHING MISSION…")
-	if not _is_mobile_prewarm_os() and _render_suspended_for_load:
-		# Reveal world for desktop PrewarmCamera so shader sweep sees real geometry.
+	var has_loading_ov := get_tree() != null and get_tree().root != null \
+			and get_tree().root.get_node_or_null("GlobalLoadingOverlay") != null
+	if not _is_mobile_prewarm_os() and _render_suspended_for_load and has_loading_ov:
+		# Reveal world only while GlobalLoadingOverlay covers the viewport so
+		# desktop PrewarmCamera sees real geometry without flashing an unbuilt scene.
 		visible = true
 		if _map_root != null and is_instance_valid(_map_root):
 			_map_root.visible = true
 		var gnd_pw := get_node_or_null("Ground") as Node3D
 		if gnd_pw != null and is_instance_valid(gnd_pw):
 			gnd_pw.visible = _saved_ground_visible
+			var fg_pw := gnd_pw.get_node_or_null("MeshInstance3D") as VisualInstance3D
+			if fg_pw != null:
+				fg_pw.visible = false
 	if not _defer_loading_dismiss:
 		await _dismiss_global_loading_overlay()
 		if not is_inside_tree() or not is_instance_valid(self):
@@ -3786,8 +3804,16 @@ func _mission_title() -> String:
 			if Global.combat_training:
 				return _txt("БОЙОВЕ ТРЕНУВАННЯ: 3 КРОКИ ДО ПЕРШОГО УРАЖЕННЯ",
 						"COMBAT TRAINING: 3 STEPS TO YOUR FIRST HIT")
-			return _txt("ФРІСТАЙЛ: пролетіть усі 24 ворота",
-					"FREESTYLE: Fly through all 24 gates")
+			var gate_total := _rings_total
+			if gate_total <= 0:
+				var rt: Variant = get("_rig_gate_triggers")
+				if rt is Array:
+					gate_total = (rt as Array).size()
+			if gate_total > 0:
+				return _txt("ФРІСТАЙЛ: пролетіть усі %d ворота" % gate_total,
+						"FREESTYLE: Fly through all %d gates" % gate_total)
+			return _txt("ФРІСТАЙЛ: пролетіть усі ворота",
+					"FREESTYLE: Fly through all gates")
 		_:
 			return _combat_mission_banner(Global.combat_mission)
 
@@ -10614,6 +10640,8 @@ func _sync_fpv_drone_model(reset_ammo: bool = false, reattach_sensor: bool = fal
 	var live_model := d.get_node_or_null("DroneModel") as Node3D
 	var model_changed := (_model_root == null or not is_instance_valid(_model_root) or _model_root != live_model)
 	_model_root = live_model
+	if _model_root != null:
+		DroneCatalog.sync_body_collider_to_model(d, _model_root, Global.drone_preset)
 	var cam := d.get_node_or_null("FPVCamera") as Camera3D
 	var saved_tilt_x := 0.0
 	var has_saved_tilt := false
@@ -13117,6 +13145,7 @@ func _hide_drone_visuals(node: Node) -> void:
 		# motors spin, which put big red discs in front of the FPV camera.
 		# Freeze its visual state here; the flight model is unaffected.
 		var prop := node as Propeller
+		prop.suppressed = true
 		prop.set_process(false)
 		prop.set_visibility(false)
 		var disk := prop.get_node_or_null("PropBlurDisk") as VisualInstance3D

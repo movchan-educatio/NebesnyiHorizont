@@ -260,7 +260,9 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		var r: Rect2 = rb
 		_paved_road_exclusions.append(r.grow(5.0))
 		var c := r.get_center()
-		var xf := Transform3D(Basis().scaled(Vector3(r.size.x, 0.06, r.size.y)), Vector3(c.x, 0.01, c.y))
+		# Offset north-south strips slightly above east-west strips to prevent coplanar z-fighting.
+		var ry := 0.014 if r.size.y > r.size.x else 0.010
+		var xf := Transform3D(Basis().scaled(Vector3(r.size.x, 0.06, r.size.y)), Vector3(c.x, ry, c.y))
 		rst.append_from(box_m, 0, xf)
 	var road_mesh := rst.commit()
 	road_mesh.surface_set_material(0, road_mat)
@@ -311,6 +313,10 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		inst.position = Vector3(pos2.x, 0.08, pos2.y)
 		inst.rotation.y = yaw
 		peri_root.add_child(inst)
+		for existing_cs in inst.find_children("*", "CollisionShape3D", true, false):
+			var ecs := existing_cs as CollisionShape3D
+			if ecs != null and ecs.shape is ConcavePolygonShape3D:
+				(ecs.shape as ConcavePolygonShape3D).backface_collision = true
 		var col_body := StaticBody3D.new()
 		col_body.collision_layer = 1
 		col_body.collision_mask = 1
@@ -429,8 +435,9 @@ func _build_ruins_cc0_props(peri_root: Node3D) -> void:
 		if not batches.has(prop_id):
 			var arr: Array[Transform3D] = []
 			batches[prop_id] = arr
+		var py := gy + CC0PropLibrary.get_ground_y_offset(prop_id, sc) - 0.03
 		(batches[prop_id] as Array[Transform3D]).append(
-			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, gy - 0.03, pz)))
+			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, py, pz)))
 		placed_pts.append(Vector2(px, pz))
 
 	# 1. Outer & perimeter yard containers + barriers + utility equipment
@@ -470,6 +477,7 @@ func _build_ruins_cc0_props(peri_root: Node3D) -> void:
 		var xfs: Array[Transform3D] = batches[pid]
 		var vis := 540.0 if pid == "shipping_container_cc0" else 380.0
 		CC0PropLibrary.spawn_multimesh(props_root, "RuinsCC0_" + pid, pid, xfs, vis, false)
+		CC0PropLibrary.add_multimesh_colliders(props_root, "RuinsCC0_" + pid + "_Col", pid, xfs)
 	print("[RUINS] CC0 props placed: %d instances across %d batches" % [placed_pts.size(), batches.size()])
 
 
@@ -534,24 +542,13 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 		var body := sb as StaticBody3D
 		body.collision_layer = 1
 		body.collision_mask = 1
-		var body_lname := String(body.name).to_lower()
-		var parent_lname := String(body.get_parent().name).to_lower() if body.get_parent() != null else ""
-		var is_ground := body_lname.contains("ground") or body_lname.contains("terrain") \
-				or body_lname.contains("floor") or body_lname.contains("road") \
-				or body_lname.contains("asphalt") or body_lname.contains("dirt") \
-				or body_lname.contains("grass") or body_lname.contains("gravel") \
-				or parent_lname.begins_with("dirt")
 		for ch in body.get_children():
 			if ch is CollisionShape3D:
 				var cs := ch as CollisionShape3D
 				if cs.shape is ConcavePolygonShape3D:
-					var is_ground_shape := is_ground
-					var shape_lname := String(cs.name).to_lower()
-					if shape_lname.contains("ground") or shape_lname.contains("terrain") \
-							or shape_lname.contains("floor") or shape_lname.contains("road") \
-							or shape_lname.contains("dirt") or shape_lname.contains("grass"):
-						is_ground_shape = true
-					(cs.shape as ConcavePolygonShape3D).backface_collision = not is_ground_shape
+					# Enforce two-sided collision on ground, dirt mounds/hills, and
+					# structures so high-speed FPV dives never tunnel into hills or slabs.
+					(cs.shape as ConcavePolygonShape3D).backface_collision = true
 
 	var extra_tris := PackedVector3Array()
 	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
@@ -561,7 +558,7 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v1_%s.bin" % stamp
+		cache_path = "user://terrain_cache/ruins_extra_tris_v2_%s.bin" % stamp
 		if not _ruins_extra_tris_cache.is_empty():
 			extra_tris = _ruins_extra_tris_cache
 		elif FileAccess.file_exists(cache_path):
@@ -573,9 +570,11 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 					extra_tris = loaded
 					_ruins_extra_tris_cache = extra_tris
 	if extra_tris.is_empty():
+		# Keep raised dirt/grass/gravel hills & rubble mounds (c.y >= 0.25) solid
+		# so the drone can never fly inside terrain mounds on Ruins.
 		var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
-			"dirt": true, "grass": true, "asphalt": true, "road": true,
-			"pavement": true, "gravel": true, "wild_rooibos_bush": true,
+			"asphalt": true, "road": true,
+			"pavement": true, "wild_rooibos_bush": true,
 			"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
 			"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
 			"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
@@ -1295,11 +1294,11 @@ func _tune_map_environment() -> void:
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
 		if not OS.has_environment("QA_NO_SHADOW"):
-			if qlevel == QualityManager.Level.LOW or eco:
+			if qlevel == QualityManager.Level.LOW or eco or QualityManager.is_mobile_renderer():
 				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun.directional_shadow_max_distance = 90.0
+				sun.directional_shadow_max_distance = 90.0 if (qlevel == QualityManager.Level.LOW or eco) else 125.0
 				sun.directional_shadow_split_1 = 0.24
-				sun.directional_shadow_fade_start = 0.82
+				sun.directional_shadow_fade_start = 0.84
 				sun.directional_shadow_blend_splits = false
 				sun.shadow_bias = 0.025
 				sun.shadow_normal_bias = 1.05
@@ -1316,8 +1315,11 @@ func _tune_map_environment() -> void:
 				sun.shadow_normal_bias = 0.92 if qlevel == QualityManager.Level.HIGH else 0.98
 				sun.shadow_blur = 0.90
 		var fpv := get_node_or_null("Drone/FPVCamera") as Camera3D
-		if fpv != null and qlevel == QualityManager.Level.LOW and fpv.far > 1100.0:
-			fpv.far = 1100.0
+		if fpv != null:
+			if qlevel == QualityManager.Level.LOW and fpv.far > 1100.0:
+				fpv.far = 1100.0
+			elif QualityManager.is_mobile_renderer() and fpv.far > 1400.0:
+				fpv.far = 1400.0
 		if we != null and we.environment != null:
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 
@@ -1525,8 +1527,9 @@ func _guard_drone_above_terrain() -> void:
 		_guard_probe_xz = xz
 		_guard_probe_y = _find_ground_y(p.x, p.z)
 	var gy := _guard_probe_y
-	if p.y < gy + 0.02:
-		drone.global_position = Vector3(p.x, gy + 0.14, p.z)
+	var bottom_ext := float(drone.call("_body_bottom_extent")) if drone.has_method("_body_bottom_extent") else 0.12
+	if p.y < gy + bottom_ext - 0.01:
+		drone.global_position = Vector3(p.x, gy + bottom_ext + 0.02, p.z)
 		var lv := drone.linear_velocity
 		if lv.y < 0.0:
 			drone.linear_velocity = Vector3(lv.x, 0.0, lv.z)

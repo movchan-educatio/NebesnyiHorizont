@@ -1087,14 +1087,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var resting_on_ground: bool = on_ground and (throttle_cmd <= 0.08 or not flight_controller.state_armed or basis.y.dot(Vector3.UP) < 0.25)
 	var start_pos := state.transform.origin
 	var body_space := state.get_space_state()
-	var half_y := _body_half_height()
+	var bottom_ext := _body_bottom_extent()
+	var body_r := _body_radius()
 	if not resting_on_ground:
-		# Sweep a small sphere along the integrated motion so a fast frame
-		# cannot tunnel a skid through a thin wall or straight into the ground.
+		# Sweep a sphere sized to the airframe so a fast frame cannot tunnel
+		# skids, arms, or belly payload into a wall or straight into the ground.
 		var motion := pos - start_pos
 		if motion.length_squared() > 1e-8 and body_space != null:
-			_sweep_sphere.radius = clampf(minf(frame_dimensions.x, frame_dimensions.y) * 0.44,
-					0.08, maxf(half_y - 0.01, 0.16))
+			_sweep_sphere.radius = clampf(minf(body_r * 0.85, bottom_ext * 0.95), 0.11, 0.35)
 			_sweep_query.transform = Transform3D(Basis.IDENTITY, start_pos)
 			_sweep_query.motion = motion
 			var hit_frac := body_space.cast_motion(_sweep_query)
@@ -1143,7 +1143,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				var skip_ray := tdir.dot(rn) >= 0.0 \
 						or (motion.y > 0.0 and on_ground and rn.y < -0.35)
 				if not skip_ray:
-					var safe_len := maxf(rdist - _sweep_sphere.radius - 0.02, 0.0)
+					var clearance := lerpf(body_r * 0.82, bottom_ext, absf(rn.y))
+					var safe_len := maxf(rdist - maxf(_sweep_sphere.radius, clearance) - 0.015, 0.0)
 					if safe_len < travel_len:
 						pos = start_pos + tdir * safe_len
 					var rvn := lin_vel.dot(rn)
@@ -1162,12 +1163,12 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	# may only graze, so the airframe never settles inside the collider.
 	if body_space != null:
 		_ground_ray_q.from = start_pos + Vector3.UP * 0.25
-		_ground_ray_q.to = pos - Vector3.UP * (half_y + 0.06)
+		_ground_ray_q.to = pos - Vector3.UP * (bottom_ext + 0.06)
 		if body_space.intersect_ray_into(_ground_ray_q, _ray_result):
 			var gnorm: Vector3 = _ray_result.normal
 			var hy: float = _ray_result.position.y
 			if gnorm.y > 0.45 and hy <= start_pos.y + 0.05:
-				pos.y = maxf(pos.y, hy + half_y + 0.01)
+				pos.y = maxf(pos.y, hy + bottom_ext + 0.015)
 				lin_vel.y = maxf(lin_vel.y, 0.0)
 				if resting_on_ground:
 					lin_vel.x = move_toward(lin_vel.x, 0.0, 12.0 * state.step)
@@ -1203,6 +1204,22 @@ func _body_half_height() -> float:
 		if col.shape is BoxShape3D:
 			return (col.shape as BoxShape3D).size.y * 0.5
 	return 0.15
+
+
+func _body_bottom_extent() -> float:
+	var col := get_node_or_null("BodyCol") as CollisionShape3D
+	return clampf(_body_half_height() - (col.position.y if col != null else 0.0), 0.10, 0.85)
+
+
+func _body_radius() -> float:
+	var col := get_node_or_null("BodyCol") as CollisionShape3D
+	if col != null:
+		if col.shape is CylinderShape3D:
+			return clampf((col.shape as CylinderShape3D).radius, 0.16, 0.85)
+		if col.shape is BoxShape3D:
+			var sz := (col.shape as BoxShape3D).size
+			return clampf(maxf(sz.x, sz.z) * 0.5, 0.16, 0.85)
+	return 0.18
 
 
 ## Fold one landing-assist ground hit into the reusable accumulators.  The old
@@ -1251,7 +1268,7 @@ func _update_fpv_camera_anticlip() -> void:
 	# Keep the camera locked to its authored UFDS rig on the airframe when
 	# upright; only pull back inside solid geometry using a compact sphere
 	# radius so ground takeoffs and walls never rip the lens upward out of frame.
-	_anticlip_sphere.radius = maxf(cam.near + 0.015, 0.032)
+	_anticlip_sphere.radius = maxf(cam.near + 0.022, 0.042)
 	_anticlip_query.transform = Transform3D(Basis.IDENTITY, anchor)
 	_anticlip_query.motion = offset
 	var hit := space.cast_motion(_anticlip_query)
@@ -1260,15 +1277,14 @@ func _update_fpv_camera_anticlip() -> void:
 		cam_world = anchor + offset * maxf(float(hit[0]) - 0.02, 0.0)
 
 	var cam_basis := cam.global_transform.basis
-	if not upright:
-		_floor_ray_q.from = anchor + Vector3.UP * 0.45
-		_floor_ray_q.to = anchor - Vector3.UP * 1.4
-		if space.intersect_ray_into(_floor_ray_q, _ray_result):
-			var hy: float = _ray_result.position.y
-			cam_world.y = maxf(cam_world.y, hy + cam.near + 0.05)
+	_floor_ray_q.from = anchor + Vector3.UP * 0.45
+	_floor_ray_q.to = anchor - Vector3.UP * 1.4
+	if space.intersect_ray_into(_floor_ray_q, _ray_result):
+		var hy: float = _ray_result.position.y
+		cam_world.y = maxf(cam_world.y, hy + 0.085)
 
 	# Tight rest check prevents the lens embedding inside a solid wall/terrain collider.
-	_anticlip_rest_sphere.radius = maxf(cam.near + 0.018, 0.035)
+	_anticlip_rest_sphere.radius = maxf(cam.near + 0.025, 0.048)
 	_anticlip_rest_query.transform = Transform3D(Basis.IDENTITY, cam_world)
 	var rest := space.get_rest_info(_anticlip_rest_query)
 	if not rest.is_empty():

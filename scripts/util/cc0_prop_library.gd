@@ -174,6 +174,110 @@ static func get_aabb(prop_id: String) -> AABB:
 	return _aabb_cache.get(prop_id, AABB()) as AABB
 
 
+static func get_ground_y_offset(prop_id: String, scale_f: float = 1.0) -> float:
+	var aabb := get_aabb(prop_id)
+	if aabb.size.length_squared() <= 0.0001:
+		return 0.0
+	return -aabb.position.y * scale_f
+
+
+static func _is_cylindrical_prop(prop_id: String) -> bool:
+	return prop_id in [
+		"street_lamp_02",
+		"tree_stump_01",
+		"tree_stump_02",
+		"barrel_01",
+		"barrel_02",
+		"barrel_03",
+		"barrel_stove",
+		"propane_tank",
+	]
+
+
+static func add_multimesh_colliders(parent: Node3D, node_name: String, prop_id: String,
+		xforms: Array[Transform3D], shrink: float = 0.90) -> StaticBody3D:
+	if parent == null or xforms.is_empty():
+		return null
+	var aabb := get_aabb(prop_id)
+	if aabb.size.length_squared() <= 0.0001:
+		return null
+	var use_cyl := _is_cylindrical_prop(prop_id)
+	var sb := StaticBody3D.new()
+	sb.name = node_name
+	sb.collision_layer = 1
+	sb.collision_mask = 1
+	var center := aabb.get_center()
+	for xf in xforms:
+		if xf.basis.x.length_squared() < 0.0001:
+			continue
+		var sc := xf.basis.get_scale().abs()
+		var sx := maxf(float(roundi(aabb.size.x * sc.x * shrink * 20.0)) / 20.0, 0.25)
+		var sy := maxf(float(roundi(aabb.size.y * sc.y * shrink * 20.0)) / 20.0, 0.25)
+		var sz := maxf(float(roundi(aabb.size.z * sc.z * shrink * 20.0)) / 20.0, 0.25)
+		var shape: Shape3D = null
+		if use_cyl:
+			var rad := maxf(float(roundi(maxf(sx, sz) * 0.45 * 20.0)) / 20.0, 0.15)
+			var skey := "mmcol|%s|cyl|%d|%d|0" % [prop_id, roundi(rad * 20.0), roundi(sy * 20.0)]
+			shape = _shape_cache.get(skey, null) as Shape3D
+			if shape == null:
+				var cyl := CylinderShape3D.new()
+				cyl.radius = rad
+				cyl.height = sy
+				shape = cyl
+				_shape_cache[skey] = shape
+		else:
+			var skey := "mmcol|%s|box|%d|%d|%d" % [prop_id, roundi(sx * 20.0), roundi(sy * 20.0), roundi(sz * 20.0)]
+			shape = _shape_cache.get(skey, null) as Shape3D
+			if shape == null:
+				var bs := BoxShape3D.new()
+				bs.size = Vector3(sx, sy, sz)
+				shape = bs
+				_shape_cache[skey] = shape
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		cs.transform = Transform3D(xf.basis.orthonormalized(), xf.origin + xf.basis * center)
+		sb.add_child(cs)
+	if sb.get_child_count() == 0:
+		sb.free()
+		return null
+	parent.add_child(sb)
+	return sb
+
+
+static func add_mesh_multimesh_box_colliders(parent: Node3D, node_name: String, aabb: AABB,
+		xforms: Array[Transform3D], shrink: float = 0.90) -> StaticBody3D:
+	if parent == null or xforms.is_empty() or aabb.size.length_squared() <= 0.0001:
+		return null
+	var sb := StaticBody3D.new()
+	sb.name = node_name
+	sb.collision_layer = 1
+	sb.collision_mask = 1
+	var center := aabb.get_center()
+	for xf in xforms:
+		if xf.basis.x.length_squared() < 0.0001:
+			continue
+		var sc := xf.basis.get_scale().abs()
+		var sx := maxf(float(roundi(aabb.size.x * sc.x * shrink * 20.0)) / 20.0, 0.25)
+		var sy := maxf(float(roundi(aabb.size.y * sc.y * shrink * 20.0)) / 20.0, 0.25)
+		var sz := maxf(float(roundi(aabb.size.z * sc.z * shrink * 20.0)) / 20.0, 0.25)
+		var skey := "mmcol_mesh|box|%d|%d|%d" % [roundi(sx * 20.0), roundi(sy * 20.0), roundi(sz * 20.0)]
+		var shape: Shape3D = _shape_cache.get(skey, null) as Shape3D
+		if shape == null:
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(sx, sy, sz)
+			shape = bs
+			_shape_cache[skey] = shape
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		cs.transform = Transform3D(xf.basis.orthonormalized(), xf.origin + xf.basis * center)
+		sb.add_child(cs)
+	if sb.get_child_count() == 0:
+		sb.free()
+		return null
+	parent.add_child(sb)
+	return sb
+
+
 static func spawn_multimesh(parent: Node3D, node_name: String, prop_id: String,
 		xforms: Array[Transform3D], vis_end: float = 420.0,
 		cast_shadows: bool = false, mat_override: Material = null) -> MultiMeshInstance3D:

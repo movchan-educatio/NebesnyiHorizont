@@ -133,6 +133,9 @@ func _load_map_async() -> void:
 	var en := MenuUI.is_english()
 	var t_ap_start := Time.get_ticks_msec()
 	var t_ap := t_ap_start
+	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
+	if fallback_ground != null:
+		fallback_ground.visible = false
 	_prepare_bedrock_floor()
 	await _maybe_yield_load(54.0,
 			"HEIGHTFIELD & DEM…" if en else "ПОБУДОВА РЕЛЬЄФУ АЕРОПОРТУ…")
@@ -195,6 +198,9 @@ func _load_map_async() -> void:
 
 
 func _load_map() -> void:
+	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
+	if fallback_ground != null:
+		fallback_ground.visible = false
 	_prepare_bedrock_floor()
 	_build_heightfield()
 	_build_airport_materials()
@@ -268,11 +274,11 @@ func _apply_airport_grade() -> void:
 		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
 		if not OS.has_environment("QA_NO_SHADOW"):
-			if qlevel == QualityManager.Level.LOW or eco:
+			if qlevel == QualityManager.Level.LOW or eco or QualityManager.is_mobile_renderer():
 				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun.directional_shadow_max_distance = 100.0
+				sun.directional_shadow_max_distance = 100.0 if (qlevel == QualityManager.Level.LOW or eco) else 135.0
 				sun.directional_shadow_split_1 = 0.24
-				sun.directional_shadow_fade_start = 0.82
+				sun.directional_shadow_fade_start = 0.84
 				sun.directional_shadow_blend_splits = false
 				sun.shadow_bias = 0.030
 				sun.shadow_normal_bias = 1.10
@@ -1530,6 +1536,29 @@ func _spawn_mm_batch(batch_name: String, mesh: Mesh, xforms: Array[Transform3D],
 
 
 func _build_airport_props_multimesh() -> void:
+	# Ground helper that prefers exact ApronAndRunway physics surface over polygon estimate,
+	# ignoring nearby prop/wreck colliders so crates never perch on top of truck wrecks.
+	var _exact_y := func(px: float, pz: float) -> float:
+		var est := _surface_h(px, pz)
+		var sp := get_world_3d().direct_space_state
+		if sp != null:
+			var rq := PhysicsRayQueryParameters3D.create(Vector3(px, est + 2.5, pz), Vector3(px, est - 3.5, pz))
+			rq.collision_mask = 1
+			var excl: Array[RID] = []
+			for _i in range(6):
+				rq.exclude = excl
+				var h := sp.intersect_ray(rq)
+				if h.is_empty():
+					break
+				var col_obj: Object = h.get("collider")
+				if col_obj is Node and String((col_obj as Node).name).begins_with("ApronAndRunway"):
+					return (h["position"] as Vector3).y
+				if col_obj is CollisionObject3D:
+					excl.append((col_obj as CollisionObject3D).get_rid())
+				else:
+					break
+		return est
+
 	# 1. CC0 covered vehicles along south terminal parking & access road
 	if CC0PropLibrary.has_prop("covered_car"):
 		var car_xfs: Array[Transform3D] = []
@@ -1542,15 +1571,18 @@ func _build_airport_props_multimesh() -> void:
 				if _is_in_freestyle_clear_zone(sx, sz, 2.0):
 					continue
 				var yaw := _airport_rng.randf_range(-0.18, 0.18)
-				car_xfs.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(sx, _surface_h(sx, sz) - 0.04, sz)))
+				var car_yoff := CC0PropLibrary.get_ground_y_offset("covered_car", 1.0)
+				car_xfs.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(sx, _exact_y.call(sx, sz) + car_yoff - 0.04, sz)))
 		for i in range(12):
 			var rx := _airport_rng.randf_range(-240.0, 240.0)
 			var rz := _airport_rng.randf_range(176.0, 198.0)
 			if _is_in_freestyle_clear_zone(rx, rz, 2.0):
 				continue
+			var car_yoff2 := CC0PropLibrary.get_ground_y_offset("covered_car", 1.0)
 			car_xfs.append(Transform3D(Basis(Vector3.UP, _airport_rng.randf_range(0.0, TAU)),
-					Vector3(rx, _surface_h(rx, rz) - 0.04, rz)))
+					Vector3(rx, _exact_y.call(rx, rz) + car_yoff2 - 0.04, rz)))
 		CC0PropLibrary.spawn_multimesh(self, "AirportCars_MM", "covered_car", car_xfs, 580.0, false)
+		CC0PropLibrary.add_multimesh_colliders(self, "AirportCars_MM_Col", "covered_car", car_xfs)
 
 	# 2. Truck & APC wrecks with weathered PBR rusty painted metal (replaces black vertex silhouette)
 	var wreck_mat := CC0PropLibrary.make_pbr_material(
@@ -1568,15 +1600,18 @@ func _build_airport_props_multimesh() -> void:
 		var info := _extract_first_mesh_from_glb(String(wreck_spec[0]))
 		if not info.is_empty():
 			var xfs: Array[Transform3D] = []
-			var yoff: float = -float((info["aabb"] as AABB).position.y)
+			var waabb: AABB = info["aabb"] as AABB
+			var yoff: float = -float(waabb.position.y)
 			for pt in wreck_spec[2]:
 				var wx: float = float(pt[0])
 				var wz: float = float(pt[1])
 				if _is_in_hangar_corridor(wx, wz, 14.0):
 					continue
 				xfs.append(Transform3D(Basis(Vector3.UP, float(pt[2])).scaled(Vector3.ONE * 1.15),
-						Vector3(wx, _surface_h(wx, wz) + yoff - 0.05, wz)))
-			_spawn_mm_batch(String(wreck_spec[1]), info["mesh"] as Mesh, xfs, wreck_mat, 640.0, false)
+						Vector3(wx, _exact_y.call(wx, wz) + yoff * 1.15 - 0.05, wz)))
+			var wname := String(wreck_spec[1])
+			_spawn_mm_batch(wname, info["mesh"] as Mesh, xfs, wreck_mat, 640.0, false)
+			CC0PropLibrary.add_mesh_multimesh_box_colliders(self, wname + "_Col", waabb, xfs)
 
 	# 3. CC0 Cargo Shipping Containers
 	if CC0PropLibrary.has_prop("shipping_container_cc0"):
@@ -1591,16 +1626,18 @@ func _build_airport_props_multimesh() -> void:
 					continue
 				var sc := _airport_rng.randf_range(0.95, 1.15)
 				cxfs.append(Transform3D(Basis(Vector3.UP, _airport_rng.randf_range(-0.18, 0.18)).scaled(Vector3.ONE * sc),
-						Vector3(cx, _surface_h(cx, cz) - 0.04, cz)))
+						Vector3(cx, _exact_y.call(cx, cz) + CC0PropLibrary.get_ground_y_offset("shipping_container_cc0", sc) - 0.04, cz)))
 		for extra in [[295.0, -305.0, 0.3], [315.0, -290.0, 1.2], [442.0, -145.0, -0.4], [462.0, -165.0, 0.8]]:
 			var ex: float = float(extra[0])
 			var ez: float = float(extra[1])
 			if _is_in_hangar_corridor(ex, ez, 14.0) or _is_in_freestyle_clear_zone(ex, ez, 4.0):
 				continue
 			cxfs.append(Transform3D(Basis(Vector3.UP, float(extra[2])),
-					Vector3(ex, _surface_h(ex, ez) - 0.04, ez)))
+					Vector3(ex, _exact_y.call(ex, ez) + CC0PropLibrary.get_ground_y_offset("shipping_container_cc0", 1.0) - 0.04, ez)))
+		var cont_shadows := (not QualityManager.is_mobile_renderer()) and QualityManager.get_active_level() != QualityManager.Level.LOW
 		CC0PropLibrary.spawn_multimesh(self, "AirportContainers_MM",
-				"shipping_container_cc0", cxfs, 680.0, true)
+				"shipping_container_cc0", cxfs, 680.0, cont_shadows)
+		CC0PropLibrary.add_multimesh_colliders(self, "AirportContainers_MM_Col", "shipping_container_cc0", cxfs)
 
 	# 4. CC0 Concrete Barriers, Sandbags, Crates, Utility Boxes, Street Lamps, Barrels, Chainlink, Boulders
 	var cc0_batches := [
@@ -1683,32 +1720,14 @@ func _build_airport_props_multimesh() -> void:
 			var iyaw: float = float(item[2])
 			var isc: float = float(item[3]) * mult
 			xfs.append(Transform3D(Basis(Vector3.UP, iyaw).scaled(Vector3.ONE * isc),
-					Vector3(ix, _surface_h(ix, iz) - 0.04, iz)))
+					Vector3(ix, _exact_y.call(ix, iz) + CC0PropLibrary.get_ground_y_offset(slug, isc) - 0.04, iz)))
 		CC0PropLibrary.spawn_multimesh(self, bname, slug, xfs, float(spec[2]), bool(spec[3]))
-		if bname in ["AirportRubbleRocks_MM", "AirportJerseyBarriers_MM", "AirportSandbags_MM", "AirportCrates_MM"]:
-			var aabb := CC0PropLibrary.get_aabb(slug)
-			if aabb.size.length_squared() > 0.001 and not xfs.is_empty():
-				var mm_col := StaticBody3D.new()
-				mm_col.name = bname + "_Col"
-				mm_col.collision_layer = 1
-				mm_col.collision_mask = 1
-				for xf in xfs:
-					var sc_vec := xf.basis.get_scale()
-					var cs := CollisionShape3D.new()
-					var bs := BoxShape3D.new()
-					bs.size = Vector3(
-							maxf(aabb.size.x * sc_vec.x * 0.88, 0.35),
-							maxf(aabb.size.y * sc_vec.y * 0.88, 0.35),
-							maxf(aabb.size.z * sc_vec.z * 0.88, 0.35))
-					cs.shape = bs
-					var rot_basis := xf.basis.orthonormalized()
-					cs.transform = Transform3D(rot_basis, xf.origin + xf.basis * aabb.get_center())
-					mm_col.add_child(cs)
-				add_child(mm_col)
+		CC0PropLibrary.add_multimesh_colliders(self, bname + "_Col", slug, xfs, 0.88)
 
 	var bb_info := _extract_first_mesh_from_glb(LOWPOLY_PROPS + "billboard_ruined.glb")
 	if not bb_info.is_empty():
-		var bby: float = -float((bb_info["aabb"] as AABB).position.y)
+		var bbaabb: AABB = bb_info["aabb"] as AABB
+		var bby: float = -float(bbaabb.position.y)
 		var bbxfs: Array[Transform3D] = []
 		for item in coords_by_batch["AirportBillboards_MM"]:
 			var ix: float = float(item[0]); var iz: float = float(item[1])
@@ -1716,6 +1735,7 @@ func _build_airport_props_multimesh() -> void:
 			bbxfs.append(Transform3D(Basis(Vector3.UP, iyaw).scaled(Vector3.ONE * isc),
 					Vector3(ix, _surface_h(ix, iz) + bby * isc - 0.04, iz)))
 		_spawn_mm_batch("AirportBillboards_MM", bb_info["mesh"] as Mesh, bbxfs, wreck_mat, 620.0, false)
+		CC0PropLibrary.add_mesh_multimesh_box_colliders(self, "AirportBillboards_MM_Col", bbaabb, bbxfs)
 
 	# 5. Lightweight procedural MultiMesh perimeter fence (9.0 m segment = ~32 tris, open at runway 08/26 ends)
 	var fence_mesh := _build_perimeter_fence_mesh()
@@ -2246,8 +2266,9 @@ func _guard_drone_above_airport_surface() -> void:
 	if absf(p.x) > 2200.0 or absf(p.z) > 2200.0:
 		return
 	var surf_y := _surface_h(p.x, p.z)
-	if p.y < surf_y + 0.04:
-		drone.global_position = Vector3(p.x, surf_y + 0.14, p.z)
+	var bottom_ext := float(drone.call("_body_bottom_extent")) if drone.has_method("_body_bottom_extent") else 0.12
+	if p.y < surf_y + bottom_ext - 0.01:
+		drone.global_position = Vector3(p.x, surf_y + bottom_ext + 0.02, p.z)
 		var lv := drone.linear_velocity
 		if lv.y < 0.0:
 			drone.linear_velocity = Vector3(lv.x, 0.0, lv.z)

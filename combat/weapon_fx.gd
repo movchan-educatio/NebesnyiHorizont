@@ -466,39 +466,49 @@ static func _pop_particle_pool(pool: Array[GPUParticles3D]) -> GPUParticles3D:
 	return null
 
 
+static func _create_blast_particles() -> GPUParticles3D:
+	var blast := GPUParticles3D.new()
+	blast.name = "MuzzleBlastPuff"
+	# Fixed capacity avoids iOS Metal buffer reallocation stalls on rapid MG bursts.
+	blast.amount = 14 if _is_mobile_perf() else 20
+	blast.lifetime = 0.55
+	blast.one_shot = true
+	blast.explosiveness = 0.92
+	blast.local_coords = false
+	blast.emitting = false
+	blast.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
+	blast.process_material = _get_blast_proc_material()
+	blast.draw_pass_1 = _get_smoke_quad()
+	return blast
+
+
 static func _acquire_blast_particles() -> GPUParticles3D:
 	var blast := _pop_particle_pool(_blast_pool)
 	if blast == null:
-		blast = GPUParticles3D.new()
-		blast.name = "MuzzleBlastPuff"
-		# Fixed capacity avoids iOS Metal buffer reallocation stalls on rapid MG bursts.
-		blast.amount = 14 if _is_mobile_perf() else 20
-		blast.lifetime = 0.55
-		blast.one_shot = true
-		blast.explosiveness = 0.92
-		blast.local_coords = false
-		blast.emitting = false
-		blast.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
-		blast.process_material = _get_blast_proc_material()
-		blast.draw_pass_1 = _get_smoke_quad()
+		blast = _create_blast_particles()
 	blast.amount_ratio = 1.0
 	return blast
+
+
+static func _create_heat_smoke_particles() -> GPUParticles3D:
+	var heat_smoke := GPUParticles3D.new()
+	heat_smoke.name = "BarrelHeatSmoke"
+	heat_smoke.amount = 14 if _is_mobile_perf() else 22
+	heat_smoke.lifetime = 2.05
+	heat_smoke.one_shot = false
+	heat_smoke.local_coords = false
+	heat_smoke.emitting = false
+	heat_smoke.amount_ratio = 0.0
+	heat_smoke.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
+	heat_smoke.process_material = _get_heat_proc_material()
+	heat_smoke.draw_pass_1 = _get_heat_wisp_quad()
+	return heat_smoke
 
 
 static func _acquire_heat_smoke_particles() -> GPUParticles3D:
 	var heat_smoke := _pop_particle_pool(_heat_smoke_pool)
 	if heat_smoke == null:
-		heat_smoke = GPUParticles3D.new()
-		heat_smoke.name = "BarrelHeatSmoke"
-		heat_smoke.amount = 14 if _is_mobile_perf() else 22
-		heat_smoke.lifetime = 2.05
-		heat_smoke.one_shot = false
-		heat_smoke.local_coords = false
-		heat_smoke.emitting = false
-		heat_smoke.amount_ratio = 0.0
-		heat_smoke.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
-		heat_smoke.process_material = _get_heat_proc_material()
-		heat_smoke.draw_pass_1 = _get_heat_wisp_quad()
+		heat_smoke = _create_heat_smoke_particles()
 	heat_smoke.amount_ratio = 0.0
 	return heat_smoke
 
@@ -893,7 +903,7 @@ static func prewarm(parent: Node = null) -> void:
 		_casing_pool.append(casing)
 	_blast_pool = _blast_pool.filter(func(n) -> bool: return is_instance_valid(n))
 	while _blast_pool.size() < 2:
-		var blast := _acquire_blast_particles()
+		var blast := _create_blast_particles()
 		blast.visible = false
 		blast.emitting = false
 		blast.process_mode = Node.PROCESS_MODE_DISABLED
@@ -901,7 +911,7 @@ static func prewarm(parent: Node = null) -> void:
 		_blast_pool.append(blast)
 	_heat_smoke_pool = _heat_smoke_pool.filter(func(n) -> bool: return is_instance_valid(n))
 	while _heat_smoke_pool.size() < 2:
-		var hs := _acquire_heat_smoke_particles()
+		var hs := _create_heat_smoke_particles()
 		hs.visible = false
 		hs.emitting = false
 		hs.process_mode = Node.PROCESS_MODE_DISABLED

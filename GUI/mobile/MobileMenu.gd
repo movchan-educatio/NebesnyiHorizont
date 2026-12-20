@@ -162,6 +162,7 @@ var _radio: Node = null
 var _radio_skeleton: Skeleton3D = null
 var _radio_viewport: SubViewport = null
 var _radio_camera: Camera3D = null
+var _radio_3d_loaded: bool = false
 var _stick_readout: Label = null
 var _source_status: Label
 var _channel_options: Dictionary = {}
@@ -193,6 +194,7 @@ var _weapon_buttons: Array[Dictionary] = []
 var _hangar_camera: Camera3D = null
 var _hangar_diorama: Node3D = null
 var _hangar_pad_rotator: Node3D = null
+var _hangar_3d_built: bool = false
 var _hangar_drone_name: Label = null
 var _hangar_drone_tag: Label = null
 var _hangar_specs_lbl: Label = null
@@ -1388,15 +1390,21 @@ func _make_screen(name: String) -> Control:
 	return s
 
 
+func _is_real_mobile_hw() -> bool:
+	return OS.get_name() in ["iOS", "Android"] \
+			or OS.has_feature("ios") or OS.has_feature("mobile")
+
+
 func _set_viewport_3d_active(vp: SubViewport, active: bool) -> void:
 	if vp == null or not is_instance_valid(vp):
 		return
 	vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if active else SubViewport.UPDATE_DISABLED
 	if active:
-		var eco := Graphics.is_eco_mode()
+		var eco := Graphics.is_eco_mode() or _is_real_mobile_hw()
 		vp.scaling_3d_scale = 0.75 if eco else 1.0
 		vp.msaa_3d = Viewport.MSAA_DISABLED if eco else Viewport.MSAA_2X
 		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if eco else Viewport.SCREEN_SPACE_AA_FXAA
+		vp.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if eco else Viewport.ANISOTROPY_8X
 	for child in vp.get_children():
 		if child is Node3D:
 			(child as Node3D).visible = active
@@ -1411,6 +1419,10 @@ func _sync_3d_viewports() -> void:
 	var hero_on := vis and _current == "main"
 	var hangar_on := vis and _current == "drone"
 	var radio_on := vis and _current == "controls"
+	if hangar_on:
+		_ensure_hangar_3d_world()
+	if radio_on:
+		_ensure_radio_3d_loaded()
 	_set_viewport_3d_active(_hero_viewport, hero_on)
 	_set_viewport_3d_active(_hangar_viewport, hangar_on)
 	_set_viewport_3d_active(_radio_viewport, radio_on)
@@ -1440,6 +1452,7 @@ func _show(name: String) -> void:
 	_apply_masthead_layout()
 	_update_nav_capsule()
 	if name == "controls":
+		_ensure_radio_3d_loaded()
 		var elrs := get_node_or_null("/root/ElrsWifiInput")
 		if elrs != null and elrs.has_method("ensure_started"):
 			elrs.call("ensure_started", true)
@@ -1454,6 +1467,7 @@ func _show(name: String) -> void:
 			_update_map_cards(_maps_row)
 		_refresh_mobile_mission_strip()
 	if name == "drone":
+		_ensure_hangar_3d_world()
 		if is_visible_in_tree() and _hangar_preview_idx != Global.drone_preset:
 			_hangar_preview_idx = Global.drone_preset
 			_load_hangar_model(_hangar_preview_idx)
@@ -1652,10 +1666,11 @@ func _build_3d_hero() -> Control:
 	_hero_viewport = SubViewport.new()
 	_hero_viewport.own_world_3d = true
 	_hero_viewport.transparent_bg = true
-	_hero_viewport.msaa_3d = Viewport.MSAA_DISABLED if Graphics.is_eco_mode() else Viewport.MSAA_2X
-	_hero_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if Graphics.is_eco_mode() else Viewport.SCREEN_SPACE_AA_FXAA
-	_hero_viewport.scaling_3d_scale = 1.0
-	_hero_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
+	var hero_low_aa := Graphics.is_eco_mode() or _is_real_mobile_hw()
+	_hero_viewport.msaa_3d = Viewport.MSAA_DISABLED if hero_low_aa else Viewport.MSAA_2X
+	_hero_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if hero_low_aa else Viewport.SCREEN_SPACE_AA_FXAA
+	_hero_viewport.scaling_3d_scale = 0.75 if hero_low_aa else 1.0
+	_hero_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if hero_low_aa else Viewport.ANISOTROPY_8X
 	_hero_viewport.use_debanding = true
 	_hero_viewport.positional_shadow_atlas_size = 1024
 	_hero_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
@@ -2450,26 +2465,16 @@ func _build_controls() -> void:
 	_radio_viewport = radio_vp
 	radio_vp.own_world_3d = true
 	radio_vp.transparent_bg = true
-	radio_vp.msaa_3d = Viewport.MSAA_DISABLED if Graphics.is_eco_mode() else Viewport.MSAA_2X
-	radio_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if Graphics.is_eco_mode() else Viewport.SCREEN_SPACE_AA_FXAA
-	radio_vp.scaling_3d_scale = 1.0
-	radio_vp.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
+	var radio_low_aa := Graphics.is_eco_mode() or _is_real_mobile_hw()
+	radio_vp.msaa_3d = Viewport.MSAA_DISABLED if radio_low_aa else Viewport.MSAA_2X
+	radio_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if radio_low_aa else Viewport.SCREEN_SPACE_AA_FXAA
+	radio_vp.scaling_3d_scale = 0.75 if radio_low_aa else 1.0
+	radio_vp.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if radio_low_aa else Viewport.ANISOTROPY_8X
 	radio_vp.use_debanding = true
 	radio_vp.handle_input_locally = false
-	radio_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	radio_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	radio_holder.add_child(radio_vp)
-
-	var radio_scn = load("res://GUI/ControlsMenuRadioTransmitter.tscn")
-	if radio_scn != null:
-		_radio = radio_scn.instantiate()
-		_radio.set_meta("studio_env", true)
-		radio_vp.add_child(_radio)
-		_radio.set("accept_input", false)
-		var rim_tx := DirectionalLight3D.new()
-		rim_tx.light_energy = 0.55
-		rim_tx.light_color = VoltThemeScript.YELLOW
-		_radio.add_child(rim_tx)
-		rim_tx.look_at_from_position(Vector3(-1.4, 0.8, -1.6), Vector3.ZERO, Vector3.UP)
+	_radio_3d_loaded = false
 
 	# Clean tactical stick telemetry readout (ZERO 2D circular overlays!)
 	_stick_readout = _label("ГАЗ: 0%  •  РИСКАННЯ: +0%  •  ТАНГАЖ: +0%  •  КРЕН: +0%",
@@ -4448,16 +4453,24 @@ func _build_drone() -> void:
 	_hangar_viewport = SubViewport.new()
 	_hangar_viewport.own_world_3d = true
 	_hangar_viewport.transparent_bg = true
-	_hangar_viewport.msaa_3d = Viewport.MSAA_DISABLED if Graphics.is_eco_mode() else Viewport.MSAA_2X
-	_hangar_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if Graphics.is_eco_mode() else Viewport.SCREEN_SPACE_AA_FXAA
-	_hangar_viewport.scaling_3d_scale = 1.0
-	_hangar_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
+	var hangar_low_aa := Graphics.is_eco_mode() or _is_real_mobile_hw()
+	_hangar_viewport.msaa_3d = Viewport.MSAA_DISABLED if hangar_low_aa else Viewport.MSAA_2X
+	_hangar_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if hangar_low_aa else Viewport.SCREEN_SPACE_AA_FXAA
+	_hangar_viewport.scaling_3d_scale = 0.75 if hangar_low_aa else 1.0
+	_hangar_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if hangar_low_aa else Viewport.ANISOTROPY_8X
 	_hangar_viewport.use_debanding = true
 	_hangar_viewport.positional_shadow_atlas_size = 1024
-	_hangar_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	_hangar_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_hangar_container.add_child(_hangar_viewport)
 
-	_setup_hangar_3d_world()
+	_hangar_camera = Camera3D.new()
+	_hangar_camera.fov = 30.0
+	_hangar_camera.current = true
+	_hangar_viewport.add_child(_hangar_camera)
+
+	_hangar_holder = Node3D.new()
+	_hangar_viewport.add_child(_hangar_holder)
+	_hangar_3d_built = false
 
 	# Overlay UI on top of 3D Showroom
 	var overlay := MarginContainer.new()
@@ -4545,9 +4558,35 @@ func _build_drone() -> void:
 	)
 	sel_bar.add_child(hangar_shell_btn)
 
-	if not is_pause_mode:
-		_load_hangar_model(_hangar_preview_idx)
 	_update_hangar_info(_hangar_preview_idx)
+
+
+func _ensure_radio_3d_loaded() -> void:
+	if _radio_3d_loaded:
+		return
+	if _radio_viewport == null or not is_instance_valid(_radio_viewport):
+		return
+	_radio_3d_loaded = true
+	var radio_scn = load("res://GUI/ControlsMenuRadioTransmitter.tscn")
+	if radio_scn != null:
+		_radio = radio_scn.instantiate()
+		_radio.set_meta("studio_env", true)
+		_radio_viewport.add_child(_radio)
+		_radio.set("accept_input", false)
+		var rim_tx := DirectionalLight3D.new()
+		rim_tx.light_energy = 0.55
+		rim_tx.light_color = VoltThemeScript.YELLOW
+		_radio.add_child(rim_tx)
+		rim_tx.look_at_from_position(Vector3(-1.4, 0.8, -1.6), Vector3.ZERO, Vector3.UP)
+
+
+func _ensure_hangar_3d_world() -> void:
+	if _hangar_3d_built:
+		return
+	if _hangar_viewport == null or not is_instance_valid(_hangar_viewport):
+		return
+	_hangar_3d_built = true
+	_setup_hangar_3d_world()
 
 
 func _setup_hangar_3d_world() -> void:
@@ -4622,13 +4661,6 @@ func _setup_hangar_3d_world() -> void:
 	_hangar_pad_rotator = _add_tactical_podium_details(_hangar_viewport, -0.1770, 0.50)
 	_hangar_diorama = MenuDioramaStageScript.attach(_hangar_viewport, -0.1770, 0.50, Vector2(0.48, 0.76), false)
 
-	_hangar_camera = Camera3D.new()
-	_hangar_camera.fov = 30.0
-	_hangar_camera.current = true
-	_hangar_viewport.add_child(_hangar_camera)
-
-	_hangar_holder = Node3D.new()
-	_hangar_viewport.add_child(_hangar_holder)
 	_fit_hangar_camera()
 
 
@@ -4683,6 +4715,7 @@ func _add_tactical_podium_details(vp: Node, top_y: float, radius: float) -> Node
 
 
 func _load_hangar_model(preset_idx: int) -> void:
+	_ensure_hangar_3d_world()
 	if _hangar_holder == null or not is_instance_valid(_hangar_holder):
 		return
 	_hangar_load_token += 1
@@ -6709,6 +6742,7 @@ func _reset_screen_refs() -> void:
 	_radio_skeleton = null
 	_radio_viewport = null
 	_radio_camera = null
+	_radio_3d_loaded = false
 	_stick_readout = null
 	_source_status = null
 	_arm_status_label = null
@@ -6723,6 +6757,7 @@ func _reset_screen_refs() -> void:
 	_hangar_camera = null
 	_hangar_diorama = null
 	_hangar_pad_rotator = null
+	_hangar_3d_built = false
 	_hangar_watermark = null
 	_hangar_drone_name = null
 	_hangar_drone_tag = null

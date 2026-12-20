@@ -126,7 +126,7 @@ static func get_active_level() -> int:
 static func is_mobile_renderer() -> bool:
 	return RenderingServer.get_current_rendering_method() == "mobile" \
 			or MenuUI.is_mobile_ui() or OS.has_feature("mobile") \
-			or OS.get_name() == "iOS"
+			or OS.has_feature("ios") or OS.get_name() == "iOS"
 
 
 static func is_eco_mode() -> bool:
@@ -191,25 +191,25 @@ static func params() -> Dictionary:
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": false, "fxaa": false}, true)
 			Level.MEDIUM:
-				p.merge({"scale_3d": 0.85, "min_scale": 0.66, "max_scale": 0.92,
+				p.merge({"scale_3d": 0.75, "min_scale": 0.55, "max_scale": 0.82,
+					"adaptive": true, "target_fps": mobile_target,
+					"grass_count": 1600, "grass_range": 22.0,
+					"veg_range": 680.0, "veg_density": 0.60, "mesh_lod": 1.35,
+					"shadow_splits": 2, "shadow_distance": 115.0, "shadow_atlas": 1024,
+					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+					"msaa": Viewport.MSAA_DISABLED,
+					"ssao": false, "ssil": false, "volumetric_fog": false,
+					"glow": false, "fxaa": false}, true)
+			Level.HIGH:
+				p.merge({"scale_3d": 0.80, "min_scale": 0.58, "max_scale": 0.86,
 					"adaptive": true, "target_fps": mobile_target,
 					"grass_count": 2100, "grass_range": 26.0,
-					"veg_range": 780.0, "veg_density": 0.72, "mesh_lod": 1.05,
-					"shadow_splits": 2, "shadow_distance": 140.0, "shadow_atlas": 2048,
-					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
+					"veg_range": 780.0, "veg_density": 0.70, "mesh_lod": 1.15,
+					"shadow_splits": 2, "shadow_distance": 135.0, "shadow_atlas": 1024,
+					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 					"msaa": Viewport.MSAA_DISABLED,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
-					"glow": true, "fxaa": false}, true)
-			Level.HIGH:
-				p.merge({"scale_3d": 0.90, "min_scale": 0.70, "max_scale": 0.96,
-					"adaptive": true, "target_fps": mobile_target,
-					"grass_count": 2800, "grass_range": 30.0,
-					"veg_range": 940.0, "veg_density": 0.80, "mesh_lod": 0.90,
-					"shadow_splits": 3, "shadow_distance": 165.0, "shadow_atlas": 2048,
-					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
-					"msaa": Viewport.MSAA_DISABLED,
-					"ssao": false, "ssil": false, "volumetric_fog": false,
-					"glow": true, "fxaa": false}, true)
+					"glow": false, "fxaa": false}, true)
 	if is_eco_mode():
 		var eco_scale := 0.75
 		var eco_min := 0.60
@@ -326,15 +326,16 @@ static func apply_viewport(vp: Viewport) -> void:
 	vp.mesh_lod_threshold = p["mesh_lod"]
 	# Lower-cost global effect quality; half-size SSAO/SSIL are visually
 	# indistinguishable for soft contact shadows.
-	RenderingServer.environment_set_ssao_quality(p["ssao_quality"], true, 0.5, 2, 50.0, 300.0)
-	RenderingServer.environment_set_ssil_quality(
-			p.get("ssil_quality", RenderingServer.ENV_SSIL_QUALITY_LOW),
-			true, 0.5, 2, 50.0, 300.0)
-	if bool(p["volumetric_fog"]):
-		RenderingServer.environment_set_volumetric_fog_volume_size(64, 48)
-	else:
-		RenderingServer.environment_set_volumetric_fog_volume_size(48, 32)
-	RenderingServer.environment_set_volumetric_fog_filter_active(true)
+	if not is_mobile_renderer():
+		RenderingServer.environment_set_ssao_quality(p["ssao_quality"], true, 0.5, 2, 50.0, 300.0)
+		RenderingServer.environment_set_ssil_quality(
+				p.get("ssil_quality", RenderingServer.ENV_SSIL_QUALITY_LOW),
+				true, 0.5, 2, 50.0, 300.0)
+		if bool(p["volumetric_fog"]):
+			RenderingServer.environment_set_volumetric_fog_volume_size(64, 48)
+		else:
+			RenderingServer.environment_set_volumetric_fog_volume_size(48, 32)
+		RenderingServer.environment_set_volumetric_fog_filter_active(true)
 	RenderingServer.directional_shadow_atlas_set_size(int(p["shadow_atlas"]), true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(p["soft_shadow"])
 	RenderingServer.positional_soft_shadow_filter_set_quality(p["soft_shadow"])
@@ -371,8 +372,8 @@ const SKY_SUN_AZIMUTH_COMPACT := 298.8
 
 
 static func _is_phone_profile() -> bool:
-	return OS.get_name() == "iOS" or OS.has_feature("mobile") \
-			or OS.has_environment("MOBILE_UI")
+	return OS.get_name() == "iOS" or OS.has_feature("ios") \
+			or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI")
 
 
 static func _use_hi_res_sky() -> bool:

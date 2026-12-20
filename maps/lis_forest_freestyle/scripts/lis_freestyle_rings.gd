@@ -206,12 +206,21 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 		if ch is Marker3D:
 			var m := ch as Marker3D
 			var r := float(m.get_meta("radius", 4.6))
+			var fwd := -m.global_transform.basis.z.normalized()
+			var p_a := m.global_position - fwd * 12.0
+			var p_b := m.global_position + fwd * 12.0
+			var seg_a := Vector2(p_a.x, p_a.z)
+			var seg_b := Vector2(p_b.x, p_b.z)
 			gate_list.append({
 				"pos": m.global_position,
 				"xz": Vector2(m.global_position.x, m.global_position.z),
 				"r_clear": maxf(clear_radius, r + 3.8),
 				"r_clear_sq": maxf(clear_radius, r + 3.8) * maxf(clear_radius, r + 3.8),
 				"r_gate": r,
+				"p_a": p_a,
+				"p_b": p_b,
+				"seg_a": seg_a,
+				"seg_ab": seg_b - seg_a,
 			})
 	if gate_list.is_empty():
 		return 0
@@ -225,7 +234,7 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 			continue
 		var is_tree := String(mmi_node.name).contains("pine") or String(mmi_node.name).contains("fir") \
 				or String(mmi_node.name).contains("trunk")
-		var tree_h := 17.0 if is_tree else 4.0
+		var tree_h := 20.0 if is_tree else 4.0
 		var mmi_xf := mmi_node.global_transform
 		var cached_meta: Variant = mmi_node.get_meta("instance_transforms", null)
 		var cached_list: Array = cached_meta if cached_meta is Array else []
@@ -239,15 +248,28 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 			for g in gate_list:
 				var gpos: Vector3 = g["pos"]
 				var gr: float = float(g["r_gate"])
+				var hit_center := false
 				if wxz.distance_squared_to(g["xz"] as Vector2) < float(g["r_clear_sq"]):
 					# Clear ground props near gate and conifers whose trunk/crown overlaps gate elevation
-					if gpos.y - gr - 3.5 <= wpos.y + tree_h and wpos.y <= gpos.y + gr + 2.5:
-						mm.set_instance_transform(idx, zero_xf)
-						if idx < cached_list.size():
-							cached_list[idx] = zero_xf
-							meta_dirty = true
-						cleared += 1
-						break
+					if gpos.y - gr - 3.8 <= wpos.y + tree_h and wpos.y <= gpos.y + gr + 2.5:
+						hit_center = true
+				var hit_corridor := false
+				if not hit_center:
+					var seg_a: Vector2 = g["seg_a"]
+					var seg_ab: Vector2 = g["seg_ab"]
+					var ab_len_sq := seg_ab.length_squared()
+					var t := clampf((wxz - seg_a).dot(seg_ab) / ab_len_sq, 0.0, 1.0) if ab_len_sq > 0.001 else 0.5
+					var c3: Vector3 = (g["p_a"] as Vector3).lerp(g["p_b"] as Vector3, t)
+					if wxz.distance_to(Vector2(c3.x, c3.z)) < 5.5:
+						if c3.y - 3.8 <= wpos.y + tree_h and wpos.y <= c3.y + 3.8:
+							hit_corridor = true
+				if hit_center or hit_corridor:
+					mm.set_instance_transform(idx, zero_xf)
+					if idx < cached_list.size():
+						cached_list[idx] = zero_xf
+						meta_dirty = true
+					cleared += 1
+					break
 		if meta_dirty:
 			mmi_node.set_meta("instance_transforms", cached_list)
 	if cleared > 0:

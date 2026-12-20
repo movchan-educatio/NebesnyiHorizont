@@ -73,7 +73,8 @@ void fragment() {
 	// ---- Analytic SDF foam rings around 4 main platforms & central Tanker_31 ----
 	float foam = 0.0;
 	float under_rig_ao = 1.0;
-	if (max(abs(v_world.x), abs(v_world.z)) < 350.0) {
+	// Analytic SDF foam rings only where camera can actually resolve them.
+	if (dist < 650.0 && max(abs(v_world.x), abs(v_world.z)) < 350.0) {
 		// Fold all 4 platforms centered at (+/-157.5, +/-157.5) into one positive quadrant.
 		vec2 q = abs(abs(v_world.xz) - vec2(157.5, 157.5));
 		float d_rig = 999.0;

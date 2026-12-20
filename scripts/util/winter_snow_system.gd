@@ -42,12 +42,15 @@ static func attach(level: Node3D, surface_h_fn: Callable, intensity: float = 1.0
 
 func _setup_snow_particles(intensity: float) -> void:
 	var eco := Graphics != null and Graphics.has_method("is_eco_mode") and Graphics.is_eco_mode()
-	var count := int(roundf((260.0 if eco else 540.0) * clampf(intensity, 0.5, 1.6)))
+	var mobile := QualityManager.is_mobile_renderer()
+	var low_or_eco := eco or mobile or QualityManager.get_active_level() == QualityManager.Level.LOW
+	var base_count := 220.0 if mobile else (260.0 if eco else 540.0)
+	var count := int(roundf(base_count * clampf(intensity, 0.5, 1.6)))
 	var p := GPUParticles3D.new()
 	p.name = "SnowfallParticles"
 	p.amount = maxi(count, 120)
 	p.lifetime = 5.4
-	p.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"]) else 2.5
+	p.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"] or mobile) else 2.5
 	p.visibility_aabb = AABB(Vector3(-42, -24, -42), Vector3(84, 48, 84))
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -61,7 +64,7 @@ func _setup_snow_particles(intensity: float) -> void:
 	pm.initial_velocity_max = 2.2
 	pm.scale_min = 0.07
 	pm.scale_max = 0.16
-	pm.turbulence_enabled = true
+	pm.turbulence_enabled = not low_or_eco
 	pm.turbulence_noise_strength = 0.85
 	pm.turbulence_noise_scale = 2.5
 	p.process_material = pm
@@ -81,8 +84,8 @@ func _setup_snow_particles(intensity: float) -> void:
 	add_child(p)
 	_snow_particles = p
 
-	# Second wide-volume distant snowfall layer for rich PC-grade winter depth
-	if not eco:
+	# Second wide-volume distant snowfall layer for rich PC-grade winter depth (skip on mobile/eco)
+	if not eco and not mobile:
 		var pf := GPUParticles3D.new()
 		pf.name = "SnowfallFarParticles"
 		pf.amount = int(roundf(340.0 * clampf(intensity, 0.5, 1.6)))

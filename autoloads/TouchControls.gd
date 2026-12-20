@@ -1363,11 +1363,9 @@ func _layout() -> void:
 	_drawer.position = Vector2.ZERO
 	_drawer.size = vs
 	if _layout_editor_root != null:
-		_layout_editor_root.position = Vector2.ZERO
-		_layout_editor_root.size = vs
+		_layout_editor_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if _layout_preview_bg != null:
-		_layout_preview_bg.position = Vector2.ZERO
-		_layout_preview_bg.size = vs
+		_layout_preview_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		if _layout_editing:
 			_layout_preview_bg.queue_redraw()
 	var notch := _hud_safe_vector(vs)

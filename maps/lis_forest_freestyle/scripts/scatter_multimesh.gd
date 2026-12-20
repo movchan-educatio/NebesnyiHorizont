@@ -277,7 +277,9 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 
 	var q := QualityManager.get_active_level()
 	var eco_or_low := (q == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
-	var range_end: float = float(VIS_RANGE.get(mid, 300.0)) * (0.78 if eco_or_low else 1.0)
+	var is_grass := (mid == "grass_medium_01" or mid == "grass_medium_02")
+	var range_end: float = (19.0 if eco_or_low else 22.0) if is_grass \
+			else float(VIS_RANGE.get(mid, 300.0)) * (0.78 if eco_or_low else 1.0)
 	for key in buckets.keys():
 		var list: Array = buckets[key]
 		if list.is_empty():

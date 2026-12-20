@@ -30,7 +30,7 @@ var graphics_settings_path := "%s/Graphics.cfg" % Global.config_dir
 
 var graphics_settings := {"quality": QualityPreset.LOW,
 		"window_mode": WindowMode.FULLSCREEN,
-		"defaults_version": 12,
+		"defaults_version": 14,
 		"resolution": "100",
 		"msaa": GameMSAA.OFF,
 		"af": GameAF.X2,
@@ -104,8 +104,9 @@ func _is_dedicated_gpu() -> bool:
 
 
 func _is_mobile_platform() -> bool:
-	return OS.get_name() == "iOS" or OS.has_feature("mobile") \
-			or OS.has_environment("MOBILE_UI")
+	return OS.get_name() == "iOS" or OS.get_name() == "Android" \
+			or OS.has_feature("ios") or OS.has_feature("android") \
+			or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI")
 
 
 func _mobile_refresh_cap(requested: int) -> int:
@@ -346,6 +347,22 @@ func load_graphics_settings() -> String:
 			if not sim_mobile13:
 				graphics_settings["defaults_version"] = 13
 				save_graphics_settings()
+		# v14 (Godot 4.8 mobile renderer): ensure iOS never stays stuck on a saved
+		# pre-4.8 HIGH preset ([ВИС] -> 10-18 FPS) and align mobile shadows/AF to
+		# the 1024 atlas + AF X4 budget.
+		if defaults_version < 14:
+			var sim_mobile14 := OS.has_environment("MOBILE_UI") and not (
+					OS.get_name() in ["iOS", "Android"] or OS.has_feature("ios") or OS.has_feature("mobile"))
+			if _is_mobile_platform() and not sim_mobile14:
+				if int(graphics_settings.get("quality", QualityPreset.MEDIUM)) >= QualityPreset.HIGH:
+					graphics_settings["quality"] = QualityPreset.MEDIUM
+				graphics_settings["msaa"] = GameMSAA.OFF
+				graphics_settings["af"] = GameAF.X4 if int(graphics_settings.get("quality", QualityPreset.MEDIUM)) >= QualityPreset.MEDIUM else GameAF.X2
+				graphics_settings["shadows"] = Shadows.LOW
+				graphics_settings["fps_limit"] = _mobile_refresh_cap(60)
+			if not sim_mobile14:
+				graphics_settings["defaults_version"] = 14
+				save_graphics_settings()
 		update_window_mode()
 		update_resolution()
 		update_msaa()
@@ -368,14 +385,15 @@ func load_graphics_settings() -> String:
 		text = "%s\nThe defaut settings will be loaded." % err
 	else:
 		# Fresh install: Desktop dedicated GPUs start HIGH, Intel UHD & iOS Metal start MEDIUM.
-		var sim_mobile := OS.has_environment("MOBILE_UI") and not (OS.get_name() == "iOS" or OS.has_feature("mobile"))
+		var sim_mobile := OS.has_environment("MOBILE_UI") and not (
+				OS.get_name() in ["iOS", "Android"] or OS.has_feature("ios") or OS.has_feature("mobile"))
 		var desktop_high := _is_dedicated_gpu() and not _is_mobile_platform()
 		var mid_tier := not desktop_high and (_is_mobile_platform() or not _is_very_weak_gpu())
-		graphics_settings["defaults_version"] = 13
+		graphics_settings["defaults_version"] = 14
 		graphics_settings["quality"] = QualityPreset.HIGH if desktop_high else (QualityPreset.MEDIUM if mid_tier else QualityPreset.LOW)
 		graphics_settings["msaa"] = GameMSAA.OFF
-		graphics_settings["af"] = GameAF.X8 if (desktop_high or _is_mobile_platform()) else (GameAF.X4 if mid_tier else GameAF.X2)
-		graphics_settings["shadows"] = Shadows.HIGH if desktop_high else (Shadows.MEDIUM if mid_tier else Shadows.LOW)
+		graphics_settings["af"] = GameAF.X8 if desktop_high else (GameAF.X4 if mid_tier else GameAF.X2)
+		graphics_settings["shadows"] = Shadows.HIGH if desktop_high else (Shadows.LOW if _is_mobile_platform() else (Shadows.MEDIUM if mid_tier else Shadows.LOW))
 		graphics_settings["vsync"] = true
 		graphics_settings["fps_limit"] = _mobile_refresh_cap(60) if _is_mobile_platform() else 60
 		graphics_settings["eco_mode"] = false
@@ -495,6 +513,8 @@ func update_shadows(viewport: Viewport = null) -> void:
 			viewport.positional_shadow_atlas_quad_1 = 4
 			viewport.positional_shadow_atlas_quad_2 = 5
 			viewport.positional_shadow_atlas_quad_3 = 6
+	if _is_mobile_platform():
+		viewport.positional_shadow_atlas_size = mini(viewport.positional_shadow_atlas_size, 1024)
 	emit_signal("shadows_updated")
 
 
@@ -650,6 +670,7 @@ func set_eco_mode(enabled: bool, persist: bool = true) -> void:
 func reset_to_defaults() -> void:
 	var desktop_high := _is_dedicated_gpu() and not _is_mobile_platform()
 	var desktop_mid := not desktop_high and not _is_mobile_platform() and not _is_very_weak_gpu()
+	graphics_settings["defaults_version"] = 14
 	graphics_settings["quality"] = QualityPreset.HIGH if desktop_high else (QualityPreset.MEDIUM if desktop_mid else QualityPreset.LOW)
 	graphics_settings["window_mode"] = WindowMode.FULLSCREEN
 	graphics_settings["resolution"] = "100"
@@ -693,7 +714,7 @@ func apply_quality_preset(level: int) -> void:
 		QualityPreset.MEDIUM:
 			graphics_settings["msaa"] = GameMSAA.OFF
 			graphics_settings["af"] = GameAF.X2 if eco else GameAF.X4
-			graphics_settings["shadows"] = Shadows.LOW if eco else Shadows.MEDIUM
+			graphics_settings["shadows"] = Shadows.LOW if (eco or _is_mobile_platform()) else Shadows.MEDIUM
 			graphics_settings["vsync"] = true
 			graphics_settings["fps_limit"] = 45 if eco else 60
 		QualityPreset.HIGH:

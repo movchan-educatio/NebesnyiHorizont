@@ -204,6 +204,15 @@ func _show_menu_curtain(tree: SceneTree) -> void:
 	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	rect.mouse_filter = Control.MOUSE_FILTER_STOP
 	layer.add_child(rect)
+	var lbl := Label.new()
+	lbl.text = _tx("ПОВЕРНЕННЯ В МЕНЮ…", "RETURNING TO MENU…")
+	lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 22)
+	lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.84, 0.82))
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(lbl)
 	tree.root.add_child(layer)
 	_menu_curtain = layer
 
@@ -217,6 +226,14 @@ func _free_menu_curtain() -> void:
 func _suspend_outgoing_scene_3d(scene: Node) -> void:
 	if scene == null or not is_instance_valid(scene):
 		return
+	scene.process_mode = Node.PROCESS_MODE_DISABLED
+	if scene is Node3D:
+		(scene as Node3D).visible = false
+	for heavy_name in ["MapRoot", "WorldEnvironment", "Sun", "DirectionalLight3D",
+			"DenseGrassFoliage", "DenseGrassFar", "Drone"]:
+		var heavy := scene.get_node_or_null(heavy_name) as Node3D
+		if heavy != null and is_instance_valid(heavy):
+			heavy.visible = false
 	for ch in scene.find_children("*", "SubViewport", true, false):
 		var svp := ch as SubViewport
 		if svp == null or not is_instance_valid(svp):

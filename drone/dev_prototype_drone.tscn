@@ -1,4 +1,4 @@
-[gd_scene load_steps=21 format=2]
+[gd_scene load_steps=22 format=2]
 
 [ext_resource path="res://drone/Propeller.tscn" type="PackedScene" id=1]
 [ext_resource path="res://drone/Drone.gd" type="Script" id=2]
@@ -8,6 +8,7 @@
 [ext_resource path="res://Assets/Drones/Parts/Frames/dev_prototype/LeftRed.material" type="Material" id=6]
 [ext_resource path="res://Assets/Drones/Parts/Frames/dev_prototype/DroneBody.material" type="Material" id=7]
 [ext_resource path="res://Assets/Drones/Parts/Motors/Motor1/Motor1.glb" type="PackedScene" id=8]
+[ext_resource path="res://drone/Motor.gd" type="Script" id=9]
 
 
 
@@ -164,6 +165,7 @@ transform = Transform3D( 1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0,
 
 [node name="Motor1" parent="." instance=ExtResource( 8 )]
 transform = Transform3D( 1, 0, 0, 0, 1, 0, 0, 0, 1, -0.4, 0.13, -0.4 )
+script = ExtResource( 9 )
 MAX_TORQUE = 10000.0
 RPM_ACCELERATION = 50000.0
 MIN_POWER = 5
@@ -179,6 +181,7 @@ num_blades = 2
 
 [node name="Motor2" parent="." instance=ExtResource( 8 )]
 transform = Transform3D( 1, 0, 0, 0, 1, 0, 0, 0, 1, 0.4, 0.13, -0.4 )
+script = ExtResource( 9 )
 clockwise = false
 MAX_TORQUE = 10000.0
 RPM_ACCELERATION = 50000.0
@@ -195,6 +198,7 @@ num_blades = 2
 
 [node name="Motor3" parent="." instance=ExtResource( 8 )]
 transform = Transform3D( 1, 0, 0, 0, 1, 0, 0, 0, 1, 0.4, 0.13, 0.4 )
+script = ExtResource( 9 )
 MAX_TORQUE = 10000.0
 RPM_ACCELERATION = 50000.0
 MIN_POWER = 5
@@ -210,6 +214,7 @@ num_blades = 2
 
 [node name="Motor4" parent="." instance=ExtResource( 8 )]
 transform = Transform3D( 1, 0, 0, 0, 1, 0, 0, 0, 1, -0.4, 0.13, 0.4 )
+script = ExtResource( 9 )
 clockwise = false
 MAX_TORQUE = 10000.0
 RPM_ACCELERATION = 50000.0

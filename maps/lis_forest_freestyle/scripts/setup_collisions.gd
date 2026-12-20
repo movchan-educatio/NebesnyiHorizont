@@ -576,9 +576,7 @@ func _enable_trimesh_backfaces(node: Node) -> void:
 	if node is CollisionShape3D:
 		var cs := node as CollisionShape3D
 		if cs.shape is ConcavePolygonShape3D:
-			var tri := cs.shape as ConcavePolygonShape3D
-			var is_ground := _is_ground_name(cs.name) or (cs.get_parent() != null and _is_ground_name(cs.get_parent().name))
-			tri.backface_collision = not is_ground
+			(cs.shape as ConcavePolygonShape3D).backface_collision = true
 	for c in node.get_children():
 		_enable_trimesh_backfaces(c)
 
@@ -624,7 +622,6 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 	var shape: Shape3D = _shape_cache.get(key, null) as Shape3D
 	if shape == null:
 		if use_trimesh:
-			var want_bf := not _is_ground_name(src.name)
 			var dkey := src.mesh.resource_path if not src.mesh.resource_path.is_empty() \
 					else "%s|%d|%s" % [src.name, src.mesh.get_surface_count(), str(src.mesh.get_aabb())]
 			var cached_faces: Variant = _trimesh_disk_cache.get(dkey, null)
@@ -638,7 +635,7 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 			if faces.is_empty():
 				return
 			var tri := ConcavePolygonShape3D.new()
-			tri.backface_collision = want_bf
+			tri.backface_collision = true
 			tri.set_faces(faces)
 			shape = tri
 		else:
@@ -708,8 +705,12 @@ func _add_scatter_trunk_colliders() -> void:
 		body.collision_layer = 1
 		body.collision_mask = 1
 		body.transform = mmi.transform
+		var cached_meta: Variant = mmi.get_meta("instance_transforms", null)
+		var cached_list: Array = cached_meta if cached_meta is Array else []
 		for i in range(mm.instance_count):
-			var xf := mm.get_instance_transform(i)
+			var xf: Transform3D = cached_list[i] if i < cached_list.size() else mm.get_instance_transform(i)
+			if xf.basis.x.length_squared() < 0.0001:
+				continue
 			var s := xf.basis.get_scale().y
 			var h := clampf(aabb.size.y * s, 1.2, 18.0)
 			var radius := clampf(maxf(aabb.size.x, aabb.size.z) * 0.5 * s * 0.72, 0.12, 1.1)
@@ -751,8 +752,7 @@ func _harden_solid_bodies(node: Node) -> void:
 				var shape: Shape3D = (cs_node as CollisionShape3D).shape
 				if shape is ConcavePolygonShape3D:
 					var tri := shape as ConcavePolygonShape3D
-					var want_bf := not (_is_ground_name(cs_node.name) or _is_ground_name(body.name))
-					if tri.backface_collision != want_bf:
-						tri.backface_collision = want_bf
+					if not tri.backface_collision:
+						tri.backface_collision = true
 	for c in node.get_children():
 		_harden_solid_bodies(c)

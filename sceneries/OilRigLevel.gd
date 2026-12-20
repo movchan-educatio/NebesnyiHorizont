@@ -77,6 +77,20 @@ func _ready() -> void:
 	super._ready()
 
 
+func _on_map_instance_before_add(instance: Node) -> void:
+	if instance == null:
+		return
+	for cam in instance.find_children("FPVCamera", "Camera3D", true, false):
+		var c := cam as Camera3D
+		c.current = false
+		c.set_process(false)
+		c.set_process_unhandled_input(false)
+	for we in instance.find_children("WorldEnvironment", "WorldEnvironment", true, false):
+		(we as WorldEnvironment).environment = null
+	for light in instance.find_children("Sun", "DirectionalLight3D", true, false):
+		(light as DirectionalLight3D).visible = false
+
+
 func _load_map_async() -> void:
 	var en := MenuUI.is_english()
 	await super._load_map_async()
@@ -347,9 +361,9 @@ func _tune_map_environment() -> void:
 		sun.light_color = Color(1.0, 0.92, 0.80)
 		sun.light_volumetric_fog_energy = 0.0
 		if not OS.has_environment("QA_NO_SHADOW"):
-			if qlevel == QualityManager.Level.LOW or eco:
+			if qlevel == QualityManager.Level.LOW or eco or QualityManager.is_mobile_renderer():
 				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun.directional_shadow_max_distance = 115.0
+				sun.directional_shadow_max_distance = 115.0 if (qlevel == QualityManager.Level.LOW or eco) else 145.0
 				sun.directional_shadow_split_1 = 0.26
 				sun.directional_shadow_fade_start = 0.84
 				sun.directional_shadow_blend_splits = false
@@ -585,11 +599,15 @@ func _spawn_oilrig_cc0_deck_batches(hits: Array[Vector3]) -> void:
 		if not batches.has(pid):
 			var arr: Array[Transform3D] = []
 			batches[pid] = arr
+		var py := pos.y + CC0PropLibrary.get_ground_y_offset(pid, sc) - 0.02
 		(batches[pid] as Array[Transform3D]).append(
-			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), pos - Vector3(0.0, 0.02, 0.0)))
+			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(pos.x, py, pos.z)))
 	for pid in batches.keys():
-		CC0PropLibrary.spawn_multimesh(deck_root, "OilRigDeck_" + String(pid), String(pid),
+		var p_str := String(pid)
+		CC0PropLibrary.spawn_multimesh(deck_root, "OilRigDeck_" + p_str, p_str,
 				batches[pid], 420.0, false)
+		if p_str != "lifebuoy":
+			CC0PropLibrary.add_multimesh_colliders(deck_root, "OilRigDeck_" + p_str + "_Col", p_str, batches[pid])
 
 	if CC0PropLibrary.has_prop("ocean_buoy"):
 		var buoy_xfs: Array[Transform3D] = []

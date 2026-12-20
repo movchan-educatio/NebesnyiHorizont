@@ -839,21 +839,22 @@ func apply_to_drone(drone: Node, index: int) -> void:
 	var body_col := drone.get_node_or_null("BodyCol") as CollisionShape3D
 	if body_col != null:
 		var dim: Vector3 = p.get("dimensions", Vector3(0.42, 0.20, 0.42))
+		body_col.position.y = 0.0
 		if body_col.shape is CylinderShape3D:
 			var cyl := body_col.shape as CylinderShape3D
 			if body_col.shape.get_reference_count() > 1:
 				cyl = cyl.duplicate() as CylinderShape3D
 				body_col.shape = cyl
-			# Tight airframe collider so small & mid drones clear narrow arches/windows cleanly
-			cyl.radius = clampf(maxf(dim.x, dim.z) * 0.42, 0.12, 0.72)
-			cyl.height = clampf(dim.y * 0.85, 0.10, 0.55)
+			# Match collider footprint to the full airframe so skids/arms never sink into surfaces.
+			cyl.radius = clampf(maxf(dim.x, dim.z) * 0.52, 0.16, 0.85)
+			cyl.height = clampf(maxf(dim.y * 1.15, 0.18), 0.18, 0.72)
 		elif body_col.shape is BoxShape3D:
 			var box := body_col.shape as BoxShape3D
 			if body_col.shape.get_reference_count() > 1:
 				box = box.duplicate() as BoxShape3D
 				body_col.shape = box
-			box.size = Vector3(clampf(dim.x * 0.84, 0.24, 1.44),
-					clampf(dim.y * 0.85, 0.10, 0.55), clampf(dim.z * 0.84, 0.24, 1.44))
+			box.size = Vector3(clampf(dim.x * 1.04, 0.30, 1.70),
+					clampf(maxf(dim.y * 1.15, 0.18), 0.18, 0.72), clampf(dim.z * 1.04, 0.30, 1.70))
 	# If a live FPV rig is already attached, remember its authored offset before
 	# the anti-clip code starts nudging the camera away from nearby geometry.
 	var fpv_cam := drone.get_node_or_null("FPVCamera") as Camera3D
@@ -1235,7 +1236,81 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
 	_mount_active_weapon(model, index)
+	if parent is Drone:
+		sync_body_collider_to_model(parent, model, index)
 	return model
+
+
+## Fit the live drone BodyCol to the real visual model AABB so skids, arms and
+## belly payloads stay above floors and outside walls/obstacles on contact.
+func sync_body_collider_to_model(drone: Node, model: Node3D, _index: int = -1) -> void:
+	if drone == null or model == null or not is_instance_valid(drone) or not is_instance_valid(model):
+		return
+	var body_col := drone.get_node_or_null("BodyCol") as CollisionShape3D
+	if body_col == null or body_col.shape == null:
+		return
+	var drone_xform_inv := Transform3D.IDENTITY
+	if drone is Node3D and (drone as Node3D).is_inside_tree() and model.is_inside_tree():
+		drone_xform_inv = (drone as Node3D).global_transform.affine_inverse()
+	var box := AABB()
+	var first := true
+	var stack: Array[Node] = [model]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		for ch in cur.get_children():
+			stack.append(ch)
+		if not (cur is MeshInstance3D):
+			continue
+		var mi := cur as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		if mi.name == "FpvPropBlurDisk" or mi.name == "VolumetricMuzzleFlash" or mi.name == "MuzzleFlashCore":
+			continue
+		var rel_xf := Transform3D.IDENTITY
+		if mi.is_inside_tree() and drone is Node3D and (drone as Node3D).is_inside_tree():
+			rel_xf = drone_xform_inv * mi.global_transform
+		else:
+			rel_xf = _mesh_xf_in(mi, drone)
+		var ma := mi.mesh.get_aabb()
+		for ci in range(8):
+			var pt := rel_xf * ma.get_endpoint(ci)
+			if first:
+				box = AABB(pt, Vector3.ZERO)
+				first = false
+			else:
+				box = box.expand(pt)
+	if first:
+		return
+	var vis_r := clampf(maxf(maxf(absf(box.position.x), absf(box.end.x)), maxf(absf(box.position.z), absf(box.end.z))) * 0.90, 0.16, 0.85)
+	var vis_bot := maxf(-box.position.y, 0.08)
+	var vis_top := maxf(box.end.y, 0.08)
+	var total_h := clampf(vis_bot + vis_top + 0.02, 0.18, 1.35)
+	var center_y := clampf((vis_top - vis_bot) * 0.5, -0.25, 0.25)
+	if body_col.shape is CylinderShape3D:
+		var cyl := body_col.shape as CylinderShape3D
+		if body_col.shape.get_reference_count() > 1:
+			cyl = cyl.duplicate() as CylinderShape3D
+			body_col.shape = cyl
+		cyl.radius = clampf(maxf(cyl.radius, vis_r), 0.16, 0.85)
+		cyl.height = total_h
+		body_col.position.y = center_y
+	elif body_col.shape is BoxShape3D:
+		var bshape := body_col.shape as BoxShape3D
+		if body_col.shape.get_reference_count() > 1:
+			bshape = bshape.duplicate() as BoxShape3D
+			body_col.shape = bshape
+		bshape.size = Vector3(maxf(bshape.size.x, vis_r * 2.0), total_h, maxf(bshape.size.z, vis_r * 2.0))
+		body_col.position.y = center_y
+
+
+func _mesh_xf_in(node: Node3D, ancestor: Node) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
 
 
 func is_vtol(index: int) -> bool:

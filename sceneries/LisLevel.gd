@@ -78,6 +78,15 @@ func _on_map_instance_before_add(instance: Node) -> void:
 	var scatter := instance.get_node_or_null("ScatterMultiMesh")
 	if scatter != null and "defer_auto_build" in scatter:
 		scatter.set("defer_auto_build", true)
+	for cam in instance.find_children("FPVCamera", "Camera3D", true, false):
+		var c := cam as Camera3D
+		c.current = false
+		c.set_process(false)
+		c.set_process_unhandled_input(false)
+	for we in instance.find_children("WorldEnvironment", "WorldEnvironment", true, false):
+		(we as WorldEnvironment).environment = null
+	for light in instance.find_children("Sun", "DirectionalLight3D", true, false):
+		(light as DirectionalLight3D).visible = false
 
 
 func _load_map_async() -> void:
@@ -378,6 +387,10 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 					inst.position = Vector3(p2.x, gy + 0.15, p2.y)
 					inst.rotation.y = float(op[2])
 					ring_root.add_child(inst)
+					for existing_cs in inst.find_children("*", "CollisionShape3D", true, false):
+						var ecs := existing_cs as CollisionShape3D
+						if ecs != null and ecs.shape is ConcavePolygonShape3D:
+							(ecs.shape as ConcavePolygonShape3D).backface_collision = true
 					var obody := StaticBody3D.new()
 					obody.collision_layer = 1
 					obody.collision_mask = 1
@@ -434,11 +447,20 @@ func _build_lis_cc0_camp_props(retry: int = 0) -> void:
 	_map_instance.add_child(camp_root)
 
 	var gate_pts: Array[Vector3] = []
+	var gate_segs: Array[Dictionary] = []
 	var gates_node := _map_instance.get_node_or_null("FPVGates")
 	if gates_node != null:
 		for ch in gates_node.get_children():
 			if ch is Node3D:
-				gate_pts.append((ch as Node3D).global_position)
+				var gn := ch as Node3D
+				gate_pts.append(gn.global_position)
+				var gfwd := -gn.global_transform.basis.z.normalized()
+				var ga := gn.global_position - gfwd * 10.0
+				var gb := gn.global_position + gfwd * 10.0
+				gate_segs.append({
+					"a": Vector2(ga.x, ga.z),
+					"ab": Vector2(gb.x - ga.x, gb.z - ga.z),
+				})
 	for wp in COURSE_WAYPOINTS:
 		gate_pts.append(wp as Vector3)
 
@@ -456,39 +478,48 @@ func _build_lis_cc0_camp_props(retry: int = 0) -> void:
 			return
 		if Vector2(px, pz).distance_to(Vector2(DEFAULT_SPAWN.x, DEFAULT_SPAWN.z)) < 12.0:
 			return
+		var p2 := Vector2(px, pz)
 		for gp in gate_pts:
-			if Vector2(px, pz).distance_to(Vector2(gp.x, gp.z)) < 10.5:
+			if p2.distance_to(Vector2(gp.x, gp.z)) < 11.5:
+				return
+		for gs in gate_segs:
+			var sa: Vector2 = gs["a"]
+			var sab: Vector2 = gs["ab"]
+			var lsq := sab.length_squared()
+			var t := clampf((p2 - sa).dot(sab) / lsq, 0.0, 1.0) if lsq > 0.001 else 0.5
+			if p2.distance_to(sa + sab * t) < 11.5:
 				return
 		for prev in placed:
 			if Vector2(px, pz).distance_to(prev) < min_sep:
 				return
 		var gy := NAN
-		if absf(px) > 300.0 or absf(pz) > 300.0:
-			gy = _lis_outer_height(px, pz)
-		else:
-			var grid_y := LisAaaVisualsScript.sample_terrain_height(px, pz)
-			if grid_y > -900.0:
-				var grid_nrm := LisAaaVisualsScript.sample_terrain_normal(px, pz)
-				if grid_nrm.y < 0.80:
-					return
-				gy = grid_y
-			elif space != null:
-				var rq := PhysicsRayQueryParameters3D.create(Vector3(px, 85.0, pz), Vector3(px, -30.0, pz))
-				rq.collision_mask = 1
-				var hit := space.intersect_ray(rq)
-				if hit.is_empty():
-					return
+		if space != null:
+			var rq := PhysicsRayQueryParameters3D.create(Vector3(px, 120.0, pz), Vector3(px, -35.0, pz))
+			rq.collision_mask = 1
+			var hit := space.intersect_ray(rq)
+			if not hit.is_empty():
 				var nrm := hit["normal"] as Vector3
 				if nrm.y < 0.80:
 					return
 				gy = float((hit["position"] as Vector3).y)
+		if is_nan(gy):
+			if absf(px) > 300.0 or absf(pz) > 300.0:
+				gy = _lis_outer_height(px, pz)
+			else:
+				var grid_y := LisAaaVisualsScript.sample_terrain_height(px, pz)
+				if grid_y > -900.0:
+					var grid_nrm := LisAaaVisualsScript.sample_terrain_normal(px, pz)
+					if grid_nrm.y < 0.80:
+						return
+					gy = grid_y
 		if is_nan(gy) or gy < LisWaterMaskScript.WATER_LEVEL + 0.8:
 			return
 		if not batches.has(prop_id):
 			var arr: Array[Transform3D] = []
 			batches[prop_id] = arr
+		var py := gy + CC0PropLibrary.get_ground_y_offset(prop_id, sc) - 0.04
 		(batches[prop_id] as Array[Transform3D]).append(
-			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, gy - 0.04, pz)))
+			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, py, pz)))
 		placed.append(Vector2(px, pz))
 
 	# Camp / clearing clusters around playable clearings & course trails
@@ -526,6 +557,8 @@ func _build_lis_cc0_camp_props(retry: int = 0) -> void:
 		var pid := String(prop_id)
 		var vis := 360.0 if pid in ["boulder_01", "tree_stump_01", "concrete_road_barrier"] else 280.0
 		CC0PropLibrary.spawn_multimesh(camp_root, "LisCC0_" + pid, pid, batches[pid], vis, false)
+		if pid in ["wooden_crate_02", "wooden_military_crate", "barrel_01", "concrete_road_barrier", "portable_generator", "boulder_01", "rock_07", "tree_stump_01"]:
+			CC0PropLibrary.add_multimesh_colliders(camp_root, "LisCC0_" + pid + "_Col", pid, batches[pid])
 	print("[LIS] CC0 camp & nature props placed: %d instances (%d types)" % [placed.size(), batches.size()])
 
 
@@ -569,9 +602,9 @@ func _tune_map_environment() -> void:
 		sun.light_color = Color(1.0, 0.91, 0.75)
 		sun.light_volumetric_fog_energy = 0.0
 		if not OS.has_environment("QA_NO_SHADOW"):
-			if qlevel == QualityManager.Level.LOW or eco:
+			if qlevel == QualityManager.Level.LOW or eco or QualityManager.is_mobile_renderer():
 				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun.directional_shadow_max_distance = 115.0
+				sun.directional_shadow_max_distance = 115.0 if (qlevel == QualityManager.Level.LOW or eco) else 140.0
 				sun.directional_shadow_split_1 = 0.26
 				sun.directional_shadow_fade_start = 0.84
 				sun.directional_shadow_blend_splits = false
@@ -947,13 +980,14 @@ func _guard_drone_above_terrain() -> void:
 	# 0.5 s instead of one every physics frame.
 	var now := Time.get_ticks_msec()
 	var xz := Vector2(p.x, p.z)
-	if now - _guard_probe_ms >= 500 or _guard_probe_xz.distance_squared_to(xz) > 9.0:
+	if now - _guard_probe_ms >= 100 or _guard_probe_xz.distance_squared_to(xz) > 2.25:
 		_guard_probe_ms = now
 		_guard_probe_xz = xz
 		_guard_probe_y = _find_ground_y(p.x, p.z, p.y + 1.0)
 	var gy := _guard_probe_y
-	if p.y < gy - 1.2:
-		drone.global_position = Vector3(p.x, gy + 1.2, p.z)
+	var bottom_ext := float(drone.call("_body_bottom_extent")) if drone.has_method("_body_bottom_extent") else 0.12
+	if p.y < gy + bottom_ext - 0.01:
+		drone.global_position = Vector3(p.x, gy + bottom_ext + 0.02, p.z)
 		var lv := drone.linear_velocity
 		if lv.y < 0.0:
 			drone.linear_velocity = Vector3(lv.x, 0.0, lv.z)
