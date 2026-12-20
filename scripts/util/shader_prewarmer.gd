@@ -24,9 +24,6 @@ const _MAP_SHADER_PATHS := {
 	"ruins_wall_weathering": "res://shaders/ruins_wall_weathering.gdshader",
 	"airport_surface_pbr": "res://shaders/airport_surface_pbr.gdshader",
 	"airport_heat_haze": "res://shaders/airport_heat_haze.gdshader",
-	"promzona_river_water": "res://shaders/promzona_river_water.gdshader",
-	"promzona_ground_mist": "res://shaders/promzona_ground_mist.gdshader",
-	"promzona_industrial_slab": "res://shaders/promzona_industrial_slab.gdshader",
 	"lis_dirt_trail": "res://shaders/lis_dirt_trail.gdshader",
 	"lis_terrain": "res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader",
 	"lis_river": "res://maps/lis_forest_freestyle/shaders/lis_river.gdshader",
@@ -64,10 +61,6 @@ static func _shader_specs_for_map(map_id: String) -> Array:
 		"airport":
 			raw_specs.append([_MAP_SHADER_PATHS["airport_surface_pbr"], {"use_planar_xz": true, "has_normal_tex": false, "has_orm_tex": false, "expansion_joint_strength": 0.5, "puddle_strength": 0.3}])
 			raw_specs.append([_MAP_SHADER_PATHS["airport_heat_haze"], {"base_alpha": 0.15, "shimmer_strength": 0.15}])
-		"promzona_plavni":
-			raw_specs.append([_MAP_SHADER_PATHS["promzona_river_water"], {"sky_amount": 0.62, "ripple_strength": 0.42}])
-			raw_specs.append([_MAP_SHADER_PATHS["promzona_ground_mist"], {"base_alpha": 0.145, "mist_alpha_scale": 1.0}])
-			raw_specs.append([_MAP_SHADER_PATHS["promzona_industrial_slab"], {"use_planar_xz": true, "has_albedo_tex": false, "has_normal_tex": false, "joint_strength": 0.8}])
 		"lis_forest_freestyle":
 			raw_specs.append([_MAP_SHADER_PATHS["lis_dirt_trail"], {"water_level": -12.0, "rain_wetness": 0.0}])
 			raw_specs.append([_MAP_SHADER_PATHS["lis_terrain"], {"water_level": -12.0, "rain_wetness": 0.0, "has_dirt_tex": false}])
@@ -82,9 +75,6 @@ static func _shader_specs_for_map(map_id: String) -> Array:
 			raw_specs.append([_MAP_SHADER_PATHS["ruins_wall_weathering"], {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}])
 			raw_specs.append([_MAP_SHADER_PATHS["airport_surface_pbr"], {"use_planar_xz": true, "has_normal_tex": false, "has_orm_tex": false, "expansion_joint_strength": 0.5, "puddle_strength": 0.3}])
 			raw_specs.append([_MAP_SHADER_PATHS["airport_heat_haze"], {"base_alpha": 0.15, "shimmer_strength": 0.15}])
-			raw_specs.append([_MAP_SHADER_PATHS["promzona_river_water"], {"sky_amount": 0.62, "ripple_strength": 0.42}])
-			raw_specs.append([_MAP_SHADER_PATHS["promzona_ground_mist"], {"base_alpha": 0.145, "mist_alpha_scale": 1.0}])
-			raw_specs.append([_MAP_SHADER_PATHS["promzona_industrial_slab"], {"use_planar_xz": true, "has_albedo_tex": false, "has_normal_tex": false, "joint_strength": 0.8}])
 			raw_specs.append([_MAP_SHADER_PATHS["lis_dirt_trail"], {"water_level": -12.0, "rain_wetness": 0.0}])
 			raw_specs.append([_MAP_SHADER_PATHS["lis_terrain"], {"water_level": -12.0, "rain_wetness": 0.0, "has_dirt_tex": false}])
 			raw_specs.append([_MAP_SHADER_PATHS["lis_river"], {"rain_wetness": 0.0}])

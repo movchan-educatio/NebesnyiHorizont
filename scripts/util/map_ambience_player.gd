@@ -7,9 +7,6 @@ extends Node
 const TRACKS := {
 	"forest": "res://Assets/Audio/SFX/Ambience/amb_lis_forest.wav",
 	"lis_forest_freestyle": "res://Assets/Audio/SFX/Ambience/amb_lis_forest.wav",
-	"industrial": "res://Assets/Audio/SFX/Ambience/amb_promzona_industrial.wav",
-	"promzona": "res://Assets/Audio/SFX/Ambience/amb_promzona_industrial.wav",
-	"wetlands": "res://Assets/Audio/SFX/Ambience/amb_promzona_industrial.wav",
 	"airport": "res://Assets/Audio/SFX/Ambience/amb_airport_tarmac.wav",
 	"ruins": "res://Assets/Audio/SFX/Ambience/amb_ruins_winter.wav",
 	"steppe": "res://Assets/Audio/SFX/Ambience/amb_ruins_winter.wav",
@@ -41,7 +38,7 @@ static func attach(level: Node, biome: String, base_db: float = -11.0) -> Node:
 func _start_biome(biome: String, drone: Node3D) -> void:
 	_drone_ref = weakref(drone) if drone != null else null
 	var key := biome.to_lower()
-	var path: String = String(TRACKS.get(key, TRACKS["promzona"]))
+	var path: String = String(TRACKS.get(key, TRACKS["ruins"]))
 	if not ResourceLoader.exists(path):
 		return
 	var stream := ResourceLoader.load(path) as AudioStream

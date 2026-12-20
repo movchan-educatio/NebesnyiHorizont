@@ -657,20 +657,20 @@ func _on_quick_tutorial_pressed() -> void:
 	_selected_home_mode = Global.PlayMode.TUTORIAL
 	Global.set_play_mode(Global.PlayMode.TUTORIAL)
 	Global.menu_settings["selected_mode"] = Global.PlayMode.TUTORIAL
-	Global.menu_settings["selected_map"] = "promzona_plavni"
+	Global.menu_settings["selected_map"] = "ruins"
 	Global.save_menu_settings()
 	Audio.prepare_for_map_load()
 	var sl := get_node_or_null("/root/SceneLoader")
 	if sl != null and sl.has_method("start_level_load"):
-		sl.call("start_level_load", "res://sceneries/PromzonaPlavniLevel.tscn",
-				"promzona_plavni", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
+		sl.call("start_level_load", "res://sceneries/RuinsLevel.tscn",
+				"ruins", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
 		return
 	var async_loader := load("res://scripts/util/async_scene_loader.gd")
 	if async_loader != null:
-		async_loader.call("load_level_async", get_tree(), "res://sceneries/PromzonaPlavniLevel.tscn",
-				"promzona_plavni", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
+		async_loader.call("load_level_async", get_tree(), "res://sceneries/RuinsLevel.tscn",
+				"ruins", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
 		return
-	get_tree().change_scene_to_file("res://sceneries/PromzonaPlavniLevel.tscn")
+	get_tree().change_scene_to_file("res://sceneries/RuinsLevel.tscn")
 
 
 func _on_quick_combat_training_pressed() -> void:
@@ -680,7 +680,7 @@ func _on_quick_combat_training_pressed() -> void:
 	Global.set_play_mode(Global.PlayMode.TRAINING)
 	Global.special_mission = 0
 	Global.menu_settings["selected_mode"] = Global.PlayMode.TRAINING
-	Global.menu_settings["selected_map"] = "promzona_plavni"
+	Global.menu_settings["selected_map"] = "ruins"
 	# GRIM-7M: combat airframe with a physical payload release, ideal for the
 	# first "find, hover, drop" lesson.
 	DroneCatalog.apply(1)
@@ -688,15 +688,15 @@ func _on_quick_combat_training_pressed() -> void:
 	Audio.prepare_for_map_load()
 	var sl := get_node_or_null("/root/SceneLoader")
 	if sl != null and sl.has_method("start_level_load"):
-		sl.call("start_level_load", "res://sceneries/PromzonaPlavniLevel.tscn",
-				"promzona_plavni", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
+		sl.call("start_level_load", "res://sceneries/RuinsLevel.tscn",
+				"ruins", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
 		return
 	var async_loader := load("res://scripts/util/async_scene_loader.gd")
 	if async_loader != null:
-		async_loader.call("load_level_async", get_tree(), "res://sceneries/PromzonaPlavniLevel.tscn",
-				"promzona_plavni", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
+		async_loader.call("load_level_async", get_tree(), "res://sceneries/RuinsLevel.tscn",
+				"ruins", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
 		return
-	get_tree().change_scene_to_file("res://sceneries/PromzonaPlavniLevel.tscn")
+	get_tree().change_scene_to_file("res://sceneries/RuinsLevel.tscn")
 
 
 func _place(control: Control, rect: Rect2) -> void:

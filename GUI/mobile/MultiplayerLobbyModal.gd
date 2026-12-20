@@ -23,7 +23,7 @@ var _room_code_lbl: Label = null
 var _room_players_lbl: Label = null
 var _start_match_btn: Button = null
 
-const MAP_IDS: Array[String] = ["airport", "lis", "ruins", "oil_rig", "promzona"]
+const MAP_IDS: Array[String] = ["airport", "lis", "ruins", "oil_rig"]
 const MODE_IDS: Array[String] = ["freestyle", "race", "combat"]
 const NET_MODES: Array[String] = ["online", "lan"]
 

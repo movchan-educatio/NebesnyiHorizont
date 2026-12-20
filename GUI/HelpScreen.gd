@@ -120,7 +120,7 @@ const MODES_TEXT := """[b]БОЙОВІ МІСІЇ (КАМПАНІЯ 1–4)[/b]
 Пульт: B — повторити модуль, Start — довідка.
 
 [b]ФРІСТАЙЛ / ВІЛЬНИЙ ПОЛІТ[/b]
-5 карт для вільного польоту: Нафтова платформа, Ліс, Промзона + Плавні, Аеропорт, Руїни. Практика стіків, 24 неонових воріт і Привид.
+4 карти для вільного польоту: Нафтова платформа, Ліс, Аеропорт, Руїни. Практика стіків, 24 неонових воріт і Привид.
 
 [b]ЗЛІТ[/b]
 Бойові БПЛА стартують з тактичної пускової бочки.
@@ -347,22 +347,22 @@ func _launch_tutorial() -> void:
 	Global.chain_briefing_pending = false
 	var sl := get_node_or_null("/root/SceneLoader")
 	if sl != null and sl.has_method("start_level_load"):
-		sl.call("start_level_load", "res://sceneries/PromzonaPlavniLevel.tscn",
-				"promzona_plavni", Global.PlayMode.TUTORIAL, 0, Global.get_difficulty_name(), false)
+		sl.call("start_level_load", "res://sceneries/RuinsLevel.tscn",
+				"ruins", Global.PlayMode.TUTORIAL, 0, Global.get_difficulty_name(), false)
 		return
 	var async_loader := load("res://scripts/util/async_scene_loader.gd")
 	if async_loader != null:
-		async_loader.call("load_level_async", get_tree(), "res://sceneries/PromzonaPlavniLevel.tscn",
-				"promzona_plavni", Global.PlayMode.TUTORIAL, 0, Global.get_difficulty_name(), false)
+		async_loader.call("load_level_async", get_tree(), "res://sceneries/RuinsLevel.tscn",
+				"ruins", Global.PlayMode.TUTORIAL, 0, Global.get_difficulty_name(), false)
 		return
 	# Same persistent loading card as the main menu, including the authored
 	# battlefield photograph, so the tutorial does not flash a black screen.
 	var overlay: Dictionary = LoadingScreen.build(Global.PlayMode.TUTORIAL, 0,
-			"promzona_plavni", Global.get_difficulty_name(), true)
+			"ruins", Global.get_difficulty_name(), true)
 	get_tree().root.add_child(overlay["layer"])
 	LoadingScreen.set_progress(get_tree(), 25.0)
 	await get_tree().process_frame
-	get_tree().change_scene_to_file("res://sceneries/PromzonaPlavniLevel.tscn")
+	get_tree().change_scene_to_file("res://sceneries/RuinsLevel.tscn")
 
 
 func _go_back() -> void:

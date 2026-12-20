@@ -46,7 +46,6 @@ const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 const RainLensOverlayScript = preload("res://scripts/util/rain_lens_overlay.gd")
 const DroneWeaponControllerScript = preload("res://combat/drone_weapon_controller.gd")
 const LivingWorldScript = preload("res://scripts/util/living_world.gd")
-const PromzonaAaaVisualsScript := preload("res://scripts/util/promzona_aaa_visuals.gd")
 const OperatorLaunchControllerScript := preload("res://scripts/util/operator_launch_controller.gd")
 const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
@@ -1821,7 +1820,6 @@ func _tune_map_environment() -> void:
 		env.fog_light_energy = 0.72
 		env.fog_sun_scatter = 0.24
 		env.tonemap_exposure = 1.02
-		env.adjustment_color_correction = PromzonaAaaVisualsScript.get_cinematic_agx_lut()
 		env.glow_enabled = QualityManager.get_active_level() >= QualityManager.Level.MEDIUM and not QualityManager.is_eco_mode()
 		env.glow_hdr_threshold = 1.25
 		env.glow_intensity = 0.24
@@ -1887,9 +1885,6 @@ func _tune_map_environment() -> void:
 		env.ambient_light_color = amb_col
 	QualityManager.align_sky_to_sun(env, sun)
 	_sync_terrain_and_water_shaders(sun)
-	if frontline_map == "promzona_plavni":
-		PromzonaAaaVisualsScript.sync_to_sun_and_quality(
-				self, sun, _weather, QualityManager.get_active_level(), QualityManager.is_eco_mode())
 
 
 func _sync_terrain_and_water_shaders(sun: DirectionalLight3D = null) -> void:
@@ -2340,8 +2335,6 @@ func _load_map_async() -> void:
 				await FreestylePropsScript.populate_async(self, "promzona", Callable(self, "_terrain_height_at"), _prom_excl, Vector3(_prom_sp2.x, 0.0, _prom_sp2.y), 60, 52.0, 480.0, Callable(self, "_maybe_yield_load"))
 			else:
 				FreestylePropsScript.populate(self, "promzona", Callable(self, "_terrain_height_at"), _prom_excl, Vector3(_prom_sp2.x, 0.0, _prom_sp2.y), 60, 52.0, 480.0)
-			if frontline_map == "promzona_plavni":
-				PromzonaAaaVisualsScript.upgrade_freestyle_slabs(self, _ground_y, QualityManager.get_active_level())
 		return
 	if not ResourceLoader.exists(path):
 		print("[BigLevel] map not found: ", path)
@@ -6210,9 +6203,6 @@ func _apply_weather() -> void:
 		(horizon.material_override as ShaderMaterial).set_shader_parameter("haze_color", haze_col)
 	if _vision_material != null:
 		_vision_material.set_shader_parameter("night_gain", night_gain_val)
-	if frontline_map == "promzona_plavni":
-		PromzonaAaaVisualsScript.sync_to_sun_and_quality(
-				self, _lightning_light, _weather, QualityManager.get_active_level(), QualityManager.is_eco_mode())
 	var fpv_ov := get_node_or_null("FPVOverlay")
 	if fpv_ov != null and fpv_ov.get("_material") is ShaderMaterial:
 		(fpv_ov.get("_material") as ShaderMaterial).set_shader_parameter("night_gain", night_gain_val)

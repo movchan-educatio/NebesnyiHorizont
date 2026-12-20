@@ -40,7 +40,6 @@ var _knob_tex: Texture2D
 const MAP_META := [
 	{"id": "oilrig", "name": "НАФТОВА ПЛАТФОРМА", "name_en": "OIL RIG", "tag": "ФРІСТАЙЛ", "tag_en": "FREESTYLE", "diff": "ЛЕГКА", "diff_en": "EASY", "col": "79a58a"},
 	{"id": "lis_forest_freestyle", "name": "ЛІС", "name_en": "FOREST", "tag": "ВСІ МІСІЇ", "tag_en": "ALL MISSIONS", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "79a58a"},
-	{"id": "promzona_plavni", "name": "ПРОМЗОНА + ПЛАВНІ", "name_en": "INDUSTRIAL & WETLANDS", "tag": "РУЇНИ + ПЛАВНІ", "tag_en": "RUINS + MARSHES", "diff": "СКЛАДНА", "diff_en": "HARD", "col": "c96f67"},
 	{"id": "airport", "name": "АЕРОПОРТ", "name_en": "AIRPORT", "tag": "ВСІ МІСІЇ", "tag_en": "ALL MISSIONS", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "e2c276"},
 	{"id": "ruins", "name": "РУЇНИ", "name_en": "RUINS", "tag": "ФРІСТАЙЛ + БОЙОВІ", "tag_en": "FREESTYLE + COMBAT", "diff": "СКЛАДНА", "diff_en": "HARD", "col": "e29a52"},
 ]
@@ -1800,7 +1799,7 @@ func _build_3d_hero() -> Control:
 	tut_btn.add_theme_font_size_override("font_size", _fs_small(14))
 	tut_btn.pressed.connect(func():
 		_selected_mode = Global.PlayMode.TUTORIAL
-		_selected_map = "promzona_plavni"
+		_selected_map = "ruins"
 		if DroneCatalog.is_uman(Global.drone_preset):
 			DroneCatalog.apply(0)
 		_launch()
@@ -3371,8 +3370,6 @@ func _build_play() -> void:
 
 		var img_id := str(mp["id"])
 		var map_img_path: String = "res://Assets/Branding/mobile_map_%s.png" % img_id
-		if not ResourceLoader.exists(map_img_path) and img_id == "promzona_plavni":
-			map_img_path = "res://Assets/Branding/mobile_map_industrial.png"
 		var map_tex: Texture2D = _safe_texture(map_img_path)
 		if map_tex != null:
 			var img_frame := PanelContainer.new()
@@ -4141,7 +4138,7 @@ func _launch(combat_training: bool = false) -> void:
 		# Unified proving ground + GRIM-7M (a combat airframe with a real
 		# payload release).  The guide replaces the freestyle ring course.
 		_selected_mode = Global.PlayMode.TRAINING
-		_selected_map = "promzona_plavni"
+		_selected_map = "ruins"
 		_selected_special = 0
 		Global.special_mission = 0
 		DroneCatalog.apply(1)
@@ -4170,10 +4167,10 @@ func _launch(combat_training: bool = false) -> void:
 			Global.combat_mission = _selected_mission
 	else:
 		Global.special_mission = 0
-	# The non-airport tutorial strip lives on the unified industrial/wetlands map.
+	# The non-airport tutorial strip lives on the Ruins map.
 	if _selected_mode == Global.PlayMode.TUTORIAL and not _is_freestyle_map(_selected_map) \
 			and _selected_map != "airport" and _selected_map != "ruins":
-		_selected_map = "promzona_plavni"
+		_selected_map = "ruins"
 	Global.menu_settings["selected_map"] = _selected_map
 	Global.menu_settings["selected_mode"] = _selected_mode
 	Global.menu_settings["selected_mission"] = _selected_mission
@@ -4181,13 +4178,12 @@ func _launch(combat_training: bool = false) -> void:
 	Global.menu_settings["drone_preset"] = Global.drone_preset
 	Global.save_menu_settings()
 	var scenes := {
-		"promzona_plavni": "res://sceneries/PromzonaPlavniLevel.tscn",
 		"airport": "res://sceneries/AirportLevel.tscn",
 		"oilrig": "res://sceneries/OilRigLevel.tscn",
 		"lis_forest_freestyle": "res://sceneries/LisLevel.tscn",
 		"ruins": "res://sceneries/RuinsLevel.tscn",
 	}
-	var launch_map := "promzona_plavni" if (_selected_mode == Global.PlayMode.TUTORIAL and not _is_freestyle_map(_selected_map) and _selected_map != "airport" and _selected_map != "ruins") else _selected_map
+	var launch_map := "ruins" if (_selected_mode == Global.PlayMode.TUTORIAL and not _is_freestyle_map(_selected_map) and _selected_map != "airport" and _selected_map != "ruins") else _selected_map
 	var path: String = scenes.get(launch_map, "res://sceneries/LisLevel.tscn")
 
 	# Ensure QuadSettings has the active mobile rate profile applied for flight

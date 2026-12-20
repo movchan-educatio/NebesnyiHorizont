@@ -26,7 +26,6 @@ const MAP_SCENES := {
 	"lis": "res://sceneries/LisLevel.tscn",
 	"ruins": "res://sceneries/RuinsLevel.tscn",
 	"oil_rig": "res://sceneries/OilRigLevel.tscn",
-	"promzona": "res://sceneries/PromzonaPlavniLevel.tscn",
 }
 
 const MAP_LABELS := {
@@ -34,7 +33,6 @@ const MAP_LABELS := {
 	"lis": ["ЛІС (ФРІСТАЙЛ)", "FOREST FREESTYLE"],
 	"ruins": ["РУЇНИ", "RUINS"],
 	"oil_rig": ["НАФТОВА ПЛАТФОРМА", "OIL RIG"],
-	"promzona": ["ПРОМЗОНА", "INDUSTRIAL ZONE"],
 }
 
 var _connected: bool = false
