@@ -56,7 +56,7 @@ Visual bar: GoPro Hero 12 / Uncrashed / Tryp FPV / Warzone Mobile level realism.
   - Rich river reflection + wet shoreline transition, subtle morning **Height Fog / Ground Mist** hovering over water and lowlands.
   - Dense batched shoreline reeds and dry grass (`MultiMesh`), rusted streaks and damp stains on industrial slabs, 2 `ReflectionProbe`s.
 
-- [ ] **2.4 Forest / Lis (`sceneries/LisLevel.gd`)**
+- [x] **2.4 Forest / Lis (`sceneries/LisLevel.gd`)** (`055557d4`)
   - Cool alpine sky fill in shadowed valleys + blue aerial perspective between distant ridges.
   - Batched forest floor undergrowth (ferns, rocks, fallen logs via `MultiMesh` with fade), dirt trails, subtle **God Rays** filtering through canopy gaps.
 
