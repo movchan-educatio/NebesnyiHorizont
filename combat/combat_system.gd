@@ -844,11 +844,14 @@ func can_take_damage() -> bool:
 ## enemies cannot fire at a pilot who has just entered the arena.  Disabled
 ## whenever a QA or DEMO environment flag is active.
 func is_spawn_protected() -> bool:
+	var lvl := get_parent()
+	if lvl != null and lvl.has_method("is_operator_launch_active") \
+			and bool(lvl.call("is_operator_launch_active")):
+		return true
 	if _spawn_grace_qa_disabled():
 		return false
 	if _grace_timer > 0.0:
 		return true
-	var lvl := get_parent()
 	if lvl != null and (lvl.get("_mission_started") == true) and not (lvl.get("_mission_finished") == true):
 		var mt = lvl.get("_mission_time")
 		if mt != null and float(mt) < SPAWN_FIRE_GRACE:

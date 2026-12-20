@@ -1621,6 +1621,11 @@ func _move_along_route(delta: float) -> void:
 		_step = 0.0
 		return
 	var is_escort := is_in_group("escort_convoy") or not hostile
+	if is_escort:
+		var lvl_esc := _find_level_scene()
+		if lvl_esc != null and lvl_esc.has_method("is_operator_launch_active") \
+				and bool(lvl_esc.call("is_operator_launch_active")):
+			return
 	if is_escort and _escort_goal_seek and _waypoints.size() > 0:
 		# Emergency mode: drive straight at the final checkpoint.  The convoy is
 		# kinematic and the route generator has already sanitised the corridor;
@@ -2034,7 +2039,7 @@ func _move_recon_orbit(delta: float) -> void:
 ## MLRS: never snipes the player; periodically lofts a cosmetic 6-rocket
 ## salvo with smoke trails toward the far horizon.
 func _update_mlrs_salvo(delta: float) -> void:
-	if not hostile or is_destroyed or _combat_disabled():
+	if not hostile or is_destroyed or _combat_disabled() or _spawn_fire_grace_active():
 		return
 	if _player_dist > 700.0:
 		return

@@ -98,6 +98,7 @@ var menu_settings := {"haptics_enabled": true, "drone_preset": 0,
 		"selected_map": "promzona_plavni", "difficulty": 1, "drone_weapon": "none",
 		"radio_chatter_mode": 2,
 		"fiber_optic_mode": false,
+		"operator_first_person_launch": true,
 		"touch_floating_sticks": false, "touch_left_spring": false,
 		"touch_input_mode": "auto",
 		"touch_sensitivity": 1.0, "touch_expo": 0.20,
@@ -305,6 +306,15 @@ func get_drone_weapon() -> String:
 	return raw if raw in ["none", "shotgun", "mg", "launcher", "rocket"] else "none"
 
 
+func is_operator_first_person_launch_enabled() -> bool:
+	var env := OS.get_environment("DRONE_OPERATOR_LAUNCH").strip_edges().to_lower()
+	if env == "1" or env == "true":
+		return true
+	if env == "0" or env == "false":
+		return false
+	return bool(menu_settings.get("operator_first_person_launch", true))
+
+
 func menu_settings_path() -> String:
 	return "%s/Menu.cfg" % config_dir
 
@@ -334,6 +344,7 @@ func load_menu_settings() -> void:
 		raw_w = "none"
 	menu_settings["drone_weapon"] = raw_w
 	menu_settings["fiber_optic_mode"] = bool(menu_settings.get("fiber_optic_mode", false))
+	menu_settings["operator_first_person_launch"] = bool(menu_settings.get("operator_first_person_launch", true))
 	menu_settings["touch_floating_sticks"] = bool(menu_settings.get("touch_floating_sticks", false))
 	menu_settings["touch_left_spring"] = bool(menu_settings.get("touch_left_spring", false))
 	var raw_tim := str(menu_settings.get("touch_input_mode", "auto")).to_lower()

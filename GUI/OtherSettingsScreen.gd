@@ -169,6 +169,17 @@ func _build() -> void:
 	box.add_child(sim_grid)
 	_refresh_sim_controls()
 
+	var fp_launch_chk := CheckButton.new()
+	fp_launch_chk.text = "Старт від 1-ї особи (місії)"
+	fp_launch_chk.tooltip_text = "Оператор тримає обраний дрон у руках, ставить його на землю й одягає FPV-окуляри перед зльотом (лише бойові місії)."
+	fp_launch_chk.button_pressed = bool(Global.menu_settings.get("operator_first_person_launch", true)) if Global != null else true
+	fp_launch_chk.toggled.connect(func(on: bool) -> void:
+		if Global != null:
+			Global.menu_settings["operator_first_person_launch"] = on
+			Global.save_menu_settings()
+	)
+	box.add_child(fp_launch_chk)
+
 	box.add_child(MenuUI.hline())
 	box.add_child(MenuUI.section("ПОГОДА ТА ОПТИКА"))
 	var w_row := HBoxContainer.new()
@@ -370,6 +381,16 @@ func _build_mobile() -> void:
 		toggle.toggled.connect(_on_sim_toggled.bind(key))
 		_sim_toggles[key] = toggle
 		sim_box.add_child(toggle)
+	var fp_launch_mob := CheckButton.new()
+	fp_launch_mob.text = "Старт від 1-ї особи (місії)"
+	fp_launch_mob.tooltip_text = "Оператор тримає обраний дрон у руках, ставить його на землю й одягає FPV-окуляри перед зльотом (лише бойові місії)."
+	fp_launch_mob.button_pressed = bool(Global.menu_settings.get("operator_first_person_launch", true)) if Global != null else true
+	fp_launch_mob.toggled.connect(func(on: bool) -> void:
+		if Global != null:
+			Global.menu_settings["operator_first_person_launch"] = on
+			Global.save_menu_settings()
+	)
+	sim_box.add_child(fp_launch_mob)
 
 	# --- HUD card ---------------------------------------------------------
 	var hud_card := _mobile_card(content)

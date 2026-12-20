@@ -98,6 +98,11 @@ const EN_TEXT: Dictionary = {
 	"FPV СИМУЛЯТОР · v1.18.0": "FPV SIMULATOR · v1.18.0",
 	"FPV СИМУЛЯТОР · v1.19.0": "FPV SIMULATOR · v1.19.0",
 	"FPV СИМУЛЯТОР · v1.20.0": "FPV SIMULATOR · v1.20.0",
+	"Старт від 1-ї особи (місії)": "First-person launch (missions)",
+	"Старт від 1-ї особи": "First-person launch",
+	"Оператор тримає обраний дрон у руках, ставить його на землю й одягає FPV-окуляри перед зльотом (лише бойові місії).": "Operator holds the selected drone, places it on the ground, and puts on FPV goggles before takeoff (combat missions only).",
+	"ПОСТАВИТИ ДРОН": "PLACE DRONE",
+	"ШВИДКИЙ СТАРТ": "QUICK START",
 
 	# First-flight / first-strike onboarding entries
 	"🎓 ШВИДКИЙ СТАРТ: ПЕРШИЙ ПОЛІТ (ANGLE)": "🎓 QUICK START: FIRST FLIGHT (ANGLE)",

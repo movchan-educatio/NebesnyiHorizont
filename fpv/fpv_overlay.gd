@@ -130,6 +130,10 @@ func _process(delta: float) -> void:
 	if _material == null:
 		return
 	var p_lvl := get_parent()
+	if p_lvl != null and p_lvl.has_method("is_operator_launch_active") \
+			and bool(p_lvl.call("is_operator_launch_active")):
+		visible = false
+		return
 	var vis_ov: Variant = p_lvl.get("_vision_overlay") if p_lvl != null else null
 	var tac_active := vis_ov is CanvasItem and (vis_ov as CanvasItem).visible
 	if tac_active:

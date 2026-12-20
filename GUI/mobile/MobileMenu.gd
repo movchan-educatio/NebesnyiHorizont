@@ -5270,6 +5270,24 @@ func _build_settings_tab_sim() -> void:
 		row.add_child(sw)
 		grid.add_child(row)
 
+	var fp_launch_row := HBoxContainer.new()
+	fp_launch_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var fp_launch_lbl := _label(
+			("First-person launch" if compact else "First-person launch (missions)") if is_en \
+			else ("Старт від 1-ї особи" if compact else "Старт від 1-ї особи (місії)"),
+			16 if compact else 17, VoltThemeScript.TEXT)
+	fp_launch_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fp_launch_row.add_child(fp_launch_lbl)
+	var fp_launch_val := bool(Global.menu_settings.get("operator_first_person_launch", true)) if Global != null else true
+	var fp_launch_sw := ToggleSwitch.new(fp_launch_val)
+	fp_launch_sw.toggled.connect(func(on: bool):
+		if Global != null:
+			Global.menu_settings["operator_first_person_launch"] = on
+			Global.save_menu_settings()
+	)
+	fp_launch_row.add_child(fp_launch_sw)
+	sv.add_child(fp_launch_row)
+
 	sv.add_child(_label(("TOUCH HUD" if is_en else "СЕНСОРНИЙ HUD") if compact \
 			else ("СЕНСОРНЕ КЕРУВАННЯ (TOUCH)" if not is_en else "TOUCH CONTROLS"),
 			16 if compact else 18, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))

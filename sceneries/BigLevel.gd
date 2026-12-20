@@ -47,6 +47,7 @@ const RainLensOverlayScript = preload("res://scripts/util/rain_lens_overlay.gd")
 const DroneWeaponControllerScript = preload("res://combat/drone_weapon_controller.gd")
 const LivingWorldScript = preload("res://scripts/util/living_world.gd")
 const PromzonaAaaVisualsScript := preload("res://scripts/util/promzona_aaa_visuals.gd")
+const OperatorLaunchControllerScript := preload("res://scripts/util/operator_launch_controller.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -312,6 +313,7 @@ var _active_dropped_payloads := 0
 var _pending_post_drop_rearm := false
 var _kill_cam_paused_drone := false
 var _drone_switcher: Node = null
+var _operator_launch: Node = null
 var _freestyle_landmark_aabbs: Array[AABB] = []
 var _pending_airframe_fail := false
 var _victory_scheduled := false
@@ -541,6 +543,8 @@ func _get_current_map_id() -> String:
 
 
 func _exit_tree() -> void:
+	if _operator_launch != null and is_instance_valid(_operator_launch) and _operator_launch.has_method("cleanup"):
+		_operator_launch.call("cleanup")
 	if _kill_cam != null and is_instance_valid(_kill_cam):
 		_kill_cam.cancel()
 	var vp := get_viewport()
@@ -843,6 +847,11 @@ func _ready() -> void:
 
 	print("[BigLevel] ready complete mode=", Global.play_mode,
 			" flytest=", OS.has_environment("DRONE_FLYTEST"))
+	if _should_use_operator_launch():
+		_operator_launch = OperatorLaunchControllerScript.new()
+		_operator_launch.name = "OperatorLaunchController"
+		add_child(_operator_launch)
+		_operator_launch.call("begin", self)
 	is_level_ready = true
 	level_load_completed.emit()
 	if OS.has_environment("DRONE_HIDE_NODE"):
@@ -11363,7 +11372,40 @@ func _execute_drop_rearm() -> void:
 	_respawn_and_rearm()
 
 
+func is_operator_launch_active() -> bool:
+	return _operator_launch != null and is_instance_valid(_operator_launch) \
+			and _operator_launch.has_method("is_active") \
+			and bool(_operator_launch.call("is_active"))
+
+
+func _should_use_operator_launch() -> bool:
+	if Global == null:
+		return false
+	if Global.play_mode != Global.PlayMode.COMBAT:
+		return false
+	if Global.combat_training or Global.game_mode == Global.GameMode.RACE:
+		return false
+	if not Global.is_operator_first_person_launch_enabled():
+		return false
+	var env_override := OS.get_environment("DRONE_OPERATOR_LAUNCH").strip_edges().to_lower()
+	if env_override == "1" or env_override == "true":
+		return true
+	for qa_env in ["DRONE_AUTOTEST", "DRONE_AUTOTEST_COMBAT", "DRONE_FULLTEST",
+			"DRONE_FLYTEST", "DRONE_STABILITY_TEST", "DRONE_PAYLOAD_TEST",
+			"DRONE_KAMIKAZE_TEST", "DRONE_DROP_TEST", "DRONE_RETRY_TEST",
+			"DRONE_SHOT_TEST", "DRONE_MISSION_DEMO", "DRONE_EXPLOSION_DEMO",
+			"DRONE_DROP_DEMO", "DRONE_WINDOW_DEMO", "DRONE_CRANE_DEMO",
+			"DRONE_STATION_DEMO", "DRONE_PAUSE_DEMO", "DRONE_PAUSE_TEST",
+			"DRONE_DIAG", "DRONE_SCREENSHOT", "DRONE_SHOWCASE", "DRONE_CLEAN_SHOT",
+			"DRONE_BOMBER_TEST", "DRONE_HYDRO_RAM_TEST"]:
+		if OS.has_environment(qa_env):
+			return false
+	return true
+
+
 func open_drone_switcher() -> void:
+	if is_operator_launch_active():
+		return
 	if _mission_finished:
 		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
@@ -11867,13 +11909,15 @@ func _close_chain_briefing() -> void:
 		_chain_brief.visible = false
 	if _chain_brief_layer != null:
 		_chain_brief_layer.visible = false
-	if _briefing_hid_touch and _touch_controls != null:
+	if _briefing_hid_touch and _touch_controls != null and not is_operator_launch_active():
 		_briefing_hid_touch = false
 		if _touch_controls.has_method("set_enabled"):
 			_touch_controls.call("set_enabled", true)
 		elif _touch_controls is CanvasLayer:
 			(_touch_controls as CanvasLayer).visible = true
 	get_tree().paused = false
+	if is_operator_launch_active():
+		return
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	if _is_mobile_runtime():
 		_set_flash(_txt("АРМ — УВІМКНУТИ ДВИГУНИ · ПІСЛЯ АРМУ ПОЧНЕТЬСЯ МІСІЯ",
@@ -12174,7 +12218,8 @@ func _process(delta: float) -> void:
 	# Safety net: if a menu transition leaves the flight HUD hidden while the
 	# game is live, restore it on the next frame.  Pause/results/clean-shot
 	# intentionally hide it only while paused or with _osd_visible=false.
-	if _hud != null and _osd_visible and not get_tree().paused and not _hud.visible:
+	if _hud != null and _osd_visible and not get_tree().paused and not _hud.visible \
+			and not is_operator_launch_active():
 		_hud.visible = true
 	if _kill_streak > 0:
 		_kill_streak_timer -= delta
@@ -12611,6 +12656,19 @@ func _input(event: InputEvent) -> void:
 	if _chain_brief != null and _chain_brief.visible:
 		# The chain briefing is a modal UI; do not arm, pause, drop or change
 		# vision while the player is reading it.
+		return
+	if is_operator_launch_active():
+		if event.is_action("pause_menu") and event.is_pressed() and not event.is_echo():
+			var op_tree := get_tree()
+			if op_tree != null and not op_tree.paused and pause_menu != null:
+				op_tree.paused = true
+				if pause_menu.has_method("show_menu"):
+					pause_menu.show_menu(true)
+				else:
+					pause_menu.visible = true
+				Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+			elif pause_menu != null and pause_menu.visible and pause_menu.can_resume:
+				pause_menu.emit_signal("resumed")
 		return
 	super._input(event)
 	if event is InputEventKey and event.is_pressed() and not event.is_echo() \
