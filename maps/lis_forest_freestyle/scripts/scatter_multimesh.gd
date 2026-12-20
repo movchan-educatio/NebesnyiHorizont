@@ -10,7 +10,7 @@ const CHUNK_SIZE: float = 85.0
 const CONIFERS := ["pine_tall", "pine_mid", "pine_slim", "fir_dense"]
 
 const VIS_RANGE := {
-	"pine_tall": 440.0, "pine_mid": 400.0, "fir_dense": 380.0, "pine_slim": 400.0,
+	"pine_tall": 540.0, "pine_mid": 480.0, "fir_dense": 460.0, "pine_slim": 480.0,
 	"boulder_01": 220.0, "rock_07": 200.0, "rock_09": 200.0,
 	"tree_stump_01": 115.0, "tree_stump_02": 115.0,
 	"fern_02": 75.0, "shrub_01": 105.0, "shrub_02": 105.0,
@@ -244,7 +244,11 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 			# Keep conifer trunks matched to crown draw distance (visibility is measured
 			# from chunk centroid, and cropping trunks earlier left floating crowns).
 			mmi.visibility_range_end = range_end
-			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+			if mid != "grass_medium_01" and mid != "grass_medium_02":
+				mmi.visibility_range_end_margin = 35.0 if CONIFERS.has(mid) else 18.0
+				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			else:
+				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			var keep_shadow := CONIFERS.has(mid) and mi == 0 and not eco_or_low
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if keep_shadow \
 					else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

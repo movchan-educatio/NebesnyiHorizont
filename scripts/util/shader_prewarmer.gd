@@ -21,6 +21,9 @@ const _AirportHeatHazeShader: Shader = preload("res://shaders/airport_heat_haze.
 const _PromzonaRiverWaterShader: Shader = preload("res://shaders/promzona_river_water.gdshader")
 const _PromzonaGroundMistShader: Shader = preload("res://shaders/promzona_ground_mist.gdshader")
 const _PromzonaIndustrialSlabShader: Shader = preload("res://shaders/promzona_industrial_slab.gdshader")
+const _LisDirtTrailShader: Shader = preload("res://shaders/lis_dirt_trail.gdshader")
+const _LisTerrainShader: Shader = preload("res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader")
+const _LisRiverShader: Shader = preload("res://maps/lis_forest_freestyle/shaders/lis_river.gdshader")
 
 
 static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
@@ -96,6 +99,9 @@ static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
 		[_PromzonaRiverWaterShader, {"sky_amount": 0.62, "ripple_strength": 0.42}],
 		[_PromzonaGroundMistShader, {"base_alpha": 0.145, "mist_alpha_scale": 1.0}],
 		[_PromzonaIndustrialSlabShader, {"use_planar_xz": true, "has_albedo_tex": false, "has_normal_tex": false, "joint_strength": 0.8}],
+		[_LisDirtTrailShader, {"water_level": -12.0, "rain_wetness": 0.0}],
+		[_LisTerrainShader, {"water_level": -12.0, "rain_wetness": 0.0, "has_dirt_tex": false}],
+		[_LisRiverShader, {"rain_wetness": 0.0}],
 	]:
 		var sh_mi := MeshInstance3D.new()
 		sh_mi.mesh = warm_plane

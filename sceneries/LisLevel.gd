@@ -7,6 +7,7 @@ const PbrMapGraphicsScript := preload("res://scripts/util/pbr_map_graphics.gd")
 const MAP_SCENE := "res://maps/lis_forest_freestyle/lis_freestyle_map.tscn"
 const LisWaterMaskScript = preload("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd")
 const LisRingsScript = preload("res://maps/lis_forest_freestyle/scripts/lis_freestyle_rings.gd")
+const LisAaaVisualsScript := preload("res://maps/lis_forest_freestyle/scripts/lis_aaa_visuals.gd")
 const DEFAULT_SPAWN := Vector3(-176.0, 9.0, 205.0)
 
 ## Маршрут із восьми зон карти (див. Spawn_Z01…Z08 у вихідній сцені).
@@ -18,6 +19,7 @@ const COURSE_WAYPOINTS := [
 
 var _map_instance: Node3D = null
 var _water_mask: LisWaterMask = null
+var _sky_fill_light: DirectionalLight3D = null
 var _lis_outpost_exclusions: Array[Rect2] = []
 var _lis_edge_xp: PackedFloat32Array = PackedFloat32Array()
 var _lis_edge_xm: PackedFloat32Array = PackedFloat32Array()
@@ -42,7 +44,7 @@ func _scatter_legacy_map(_instance: Node3D) -> void:
 
 
 static func clear_static_caches() -> void:
-	pass
+	LisAaaVisualsScript.clear_static_caches()
 
 
 func _exit_tree() -> void:
@@ -52,6 +54,7 @@ func _exit_tree() -> void:
 	_lis_edge_zp.clear()
 	_lis_edge_zm.clear()
 	_water_mask = null
+	_sky_fill_light = null
 	_map_instance = null
 	super._exit_tree()
 
@@ -94,6 +97,20 @@ func _load_map_async() -> void:
 			"RIVER MASK & HYDROPHYSICS…" if en else "РІЧКОВА МАСКА Й ГІДРОФІЗИКА…")
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
+	await _yield_load_frame(80.0,
+			"FOREST UNDERGROWTH & OPTICS…" if en else "ЛІСОВИЙ ПІДЛІСОК ТА ОПТИКА…")
+	LisAaaVisualsScript.build_lis_aaa_pass(
+			_map_instance,
+			get_node_or_null("Sun") as DirectionalLight3D,
+			LisWaterMaskScript.WATER_LEVEL,
+			QualityManager.get_active_level(),
+			QualityManager.is_eco_mode())
+	LisAaaVisualsScript.sync_to_sun_and_quality(
+			_map_instance,
+			get_node_or_null("Sun") as DirectionalLight3D,
+			_weather,
+			QualityManager.get_active_level(),
+			QualityManager.is_eco_mode())
 	await _yield_load_frame(82.0,
 			"FINALIZING FOREST…" if en else "ФІНАЛІЗАЦІЯ ЛІСУ…")
 
@@ -116,6 +133,18 @@ func _load_map() -> void:
 	FreestylePropsScript.populate(self, "forest", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 58, 48.0, 460.0)
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
+	LisAaaVisualsScript.build_lis_aaa_pass(
+			_map_instance,
+			get_node_or_null("Sun") as DirectionalLight3D,
+			LisWaterMaskScript.WATER_LEVEL,
+			QualityManager.get_active_level(),
+			QualityManager.is_eco_mode())
+	LisAaaVisualsScript.sync_to_sun_and_quality(
+			_map_instance,
+			get_node_or_null("Sun") as DirectionalLight3D,
+			_weather,
+			QualityManager.get_active_level(),
+			QualityManager.is_eco_mode())
 
 
 func _sample_lis_border_y(edge_arr: PackedFloat32Array, coord: float) -> float:
@@ -469,43 +498,131 @@ func _neutralize_map_extras() -> void:
 
 func _tune_map_environment() -> void:
 	super._tune_map_environment()
+	var qlevel := QualityManager.get_active_level()
+	var eco := QualityManager.is_eco_mode()
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if we != null and we.environment != null:
 		var env := we.environment
-		env.volumetric_fog_enabled = false
-		env.volumetric_fog_density = 0.0
-		env.fog_height_density = 0.0
-		env.ssr_enabled = false
-		env.sdfgi_enabled = false
 		MaterialUpgrader.upgrade(self, "forest")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "forest", -10.5)
 		if get_node_or_null("LivingWorld") == null:
 			var _lw := LivingWorld.new()
 			_lw.name = "LivingWorld"
 			add_child(_lw)
-			_lw.setup("lis_forest_freestyle", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.45
-		env.ambient_light_color = Color(0.56, 0.68, 0.78)
-		env.ambient_light_energy = 0.88
-		env.tonemap_exposure = 1.08
-		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.02
-		env.adjustment_contrast = 1.08
-		env.adjustment_saturation = 1.15
-		if _weather != 3:
-			env.fog_enabled = true
-			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-			env.fog_density = 0.00034
-			env.fog_light_color = Color(0.76, 0.86, 0.94)
-			env.fog_aerial_perspective = 0.48
-			env.fog_sky_affect = 0.30
-		PbrMapGraphicsScript.apply_ios_pc_grade(env, get_node_or_null("Sun") as DirectionalLight3D, "forest")
-	var sun := get_node_or_null("Sun") as DirectionalLight3D
+			_lw.setup("lis_forest_freestyle", get_node_or_null("Drone") as Node3D, qlevel, 0.0)
+		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "forest")
+		# Phase 2.4 Forest / Lis cool alpine sky fill & blue aerial perspective (post-grade override).
+		_apply_lis_alpine_grade(env)
+
 	if sun != null:
-		sun.light_energy = 2.28
-		sun.light_color = Color(1.0, 0.93, 0.80)
+		sun.rotation_degrees = Vector3(-23.5, 118.8, 0.0)
+		sun.light_energy = 2.68
+		sun.light_color = Color(1.0, 0.91, 0.75)
 		sun.light_volumetric_fog_energy = 0.0
+		if not OS.has_environment("QA_NO_SHADOW"):
+			if qlevel == QualityManager.Level.LOW or eco:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				sun.directional_shadow_max_distance = 115.0
+				sun.directional_shadow_split_1 = 0.26
+				sun.directional_shadow_fade_start = 0.84
+				sun.directional_shadow_blend_splits = false
+			else:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				sun.directional_shadow_max_distance = 240.0 if qlevel == QualityManager.Level.HIGH else 220.0
+				sun.directional_shadow_split_1 = 0.11
+				sun.directional_shadow_split_2 = 0.30
+				sun.directional_shadow_split_3 = 0.60
+				sun.directional_shadow_fade_start = 0.86
+				sun.directional_shadow_blend_splits = true
+			sun.shadow_bias = 0.11
+			sun.shadow_normal_bias = 1.65
+			sun.shadow_blur = 0.95
+		if we != null and we.environment != null:
+			QualityManager.align_sky_to_sun(we.environment, sun)
+
+	# Cool shadowless alpine sky fill light to lift deep valley shadows into crisp slate-blue.
+	var fill := get_node_or_null("LisSkyFill") as DirectionalLight3D
+	if fill == null:
+		fill = DirectionalLight3D.new()
+		fill.name = "LisSkyFill"
+		add_child(fill)
+	_sky_fill_light = fill
+	fill.shadow_enabled = false
+	fill.directional_shadow_max_distance = 0.0
+	fill.rotation_degrees = Vector3(-44.0, (sun.rotation_degrees.y if sun != null else 118.8) + 180.0, 0.0)
+	fill.light_color = Color(0.50, 0.72, 0.98)
+	fill.light_energy = 0.58
+	fill.light_specular = 0.12
+	fill.light_volumetric_fog_energy = 0.0
+
+	if _map_instance != null:
+		LisAaaVisualsScript.sync_to_sun_and_quality(_map_instance, sun, _weather, qlevel, eco)
+
+
+func _apply_lis_alpine_grade(env: Environment) -> void:
+	if env == null:
+		return
+	env.background_mode = Environment.BG_SKY
+	env.background_energy_multiplier = 0.92
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.58
+	env.ambient_light_color = Color(0.48, 0.67, 0.90)
+	env.ambient_light_energy = 0.88
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.04
+	env.tonemap_white = 6.2
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.01
+	env.adjustment_contrast = 1.09
+	env.adjustment_saturation = 1.08
+	env.adjustment_color_correction = LisAaaVisualsScript.get_alpine_agx_lut()
+	# Hard Rule 1: keep all Forward+/heavy screen-space passes strictly disabled on iOS Mobile.
+	env.volumetric_fog_enabled = false
+	env.volumetric_fog_density = 0.0
+	env.fog_height_density = 0.0
+	env.ssr_enabled = false
+	env.sdfgi_enabled = false
+	env.ssil_enabled = false
+	env.ssao_enabled = false
+	if _weather != 3:
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_density = 0.00056
+		env.fog_light_color = Color(0.55, 0.74, 0.95)
+		env.fog_light_energy = 0.94
+		env.fog_sun_scatter = 0.40
+		env.fog_aerial_perspective = 0.74
+		env.fog_sky_affect = 0.22
+
+
+func _apply_weather() -> void:
+	super._apply_weather()
+	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if _weather == 0 and we != null and we.environment != null:
+		_apply_lis_alpine_grade(we.environment)
+	if _sky_fill_light != null and is_instance_valid(_sky_fill_light):
+		match _weather:
+			1:
+				_sky_fill_light.light_color = Color(0.54, 0.68, 0.88)
+				_sky_fill_light.light_energy = 0.38
+			2:
+				_sky_fill_light.light_color = Color(0.42, 0.54, 0.76)
+				_sky_fill_light.light_energy = 0.24
+			3:
+				_sky_fill_light.light_color = Color(0.32, 0.50, 0.86)
+				_sky_fill_light.light_energy = 0.26
+			4:
+				_sky_fill_light.light_color = Color(0.76, 0.68, 0.56)
+				_sky_fill_light.light_energy = 0.30
+			_:
+				_sky_fill_light.light_color = Color(0.50, 0.72, 0.98)
+				_sky_fill_light.light_energy = 0.58
+	if _map_instance != null:
+		LisAaaVisualsScript.sync_to_sun_and_quality(
+				_map_instance, sun, _weather, QualityManager.get_active_level(), QualityManager.is_eco_mode())
 
 
 func _authored_freestyle_waypoints() -> Array:

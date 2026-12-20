@@ -67,6 +67,7 @@ static func _purge_map_caches(map_id: String) -> void:
 			_call_if_cached("res://sceneries/OilRigLevel.gd", "clear_static_caches")
 		"lis_forest_freestyle":
 			_call_if_cached("res://sceneries/LisLevel.gd", "clear_static_caches")
+			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_aaa_visuals.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/setup_collisions.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/scatter_multimesh.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd", "clear_static_caches")

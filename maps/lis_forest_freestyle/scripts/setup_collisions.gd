@@ -196,6 +196,10 @@ func _apply_terrain_and_river_shaders() -> void:
 	var floor_nor := _stex("res://Assets/cc0_textures/brown_mud_leaves_01/brown_mud_leaves_01_nor_gl.jpg")
 	if floor_nor != null:
 		t_mat.set_shader_parameter("tex_floor_nor", floor_nor)
+	var dirt_tex := _stex("res://Assets/cc0_textures/brown_mud_leaves_01/brown_mud_leaves_01_diff.jpg")
+	if dirt_tex != null:
+		t_mat.set_shader_parameter("tex_dirt", dirt_tex)
+		t_mat.set_shader_parameter("has_dirt_tex", true)
 	var cliff_nor := _stex("res://Assets/cc0_textures/hangar_concrete_floor/hangar_concrete_floor_nor_gl.jpg")
 	if cliff_nor != null:
 		t_mat.set_shader_parameter("tex_cliff_nor", cliff_nor)
@@ -291,6 +295,9 @@ func _fix_foliage_materials(node: Node) -> void:
 					m.alpha_scissor_threshold = 0.48
 					m.cull_mode = BaseMaterial3D.CULL_DISABLED
 					m.metallic_specular = 0.14
+					if nm.contains("fern") or nm.contains("shrub"):
+						m.backlight_enabled = true
+						m.backlight = Color(0.24, 0.38, 0.14)
 	for c in node.get_children():
 		_fix_foliage_materials(c)
 

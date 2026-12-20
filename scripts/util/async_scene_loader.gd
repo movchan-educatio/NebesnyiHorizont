@@ -37,6 +37,7 @@ const SHARED_SHADERS: Array[String] = [
 	"res://shaders/terrain_flat.gdshader",
 	"res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader",
 	"res://maps/lis_forest_freestyle/shaders/lis_river.gdshader",
+	"res://shaders/lis_dirt_trail.gdshader",
 	"res://maps/oil_rig/shaders/ocean_water.gdshader",
 ]
 
