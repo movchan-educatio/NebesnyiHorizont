@@ -29,6 +29,7 @@ var _dry_ground_accum := 0.0
 var _guard_probe_ms := 0
 var _guard_probe_xz := Vector2(1.0e20, 1.0e20)
 var _guard_probe_y := 0.0
+var _lis_materials_upgraded := false
 
 
 func _map_path() -> String:
@@ -529,7 +530,9 @@ func _tune_map_environment() -> void:
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if we != null and we.environment != null:
 		var env := we.environment
-		MaterialUpgrader.upgrade(self, "forest")
+		if not _lis_materials_upgraded:
+			_lis_materials_upgraded = true
+			MaterialUpgrader.upgrade(self, "forest")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "forest", -10.5)
 		if get_node_or_null("LivingWorld") == null:
 			var _lw := LivingWorld.new()

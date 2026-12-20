@@ -878,6 +878,8 @@ static func prewarm(parent: Node = null) -> void:
 	if _impact_quad_mesh == null:
 		_impact_quad_mesh = QuadMesh.new()
 		_impact_quad_mesh.size = Vector2.ONE
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
 	if DisplayServer.get_name() == "headless":
 		return
 	var root := ExplosionScript.vfx_pool_root(parent)

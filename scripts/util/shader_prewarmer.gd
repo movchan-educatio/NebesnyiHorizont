@@ -12,82 +12,107 @@ const _HitFxScript = preload("res://combat/hit_fx.gd")
 const _TracerScript = preload("res://combat/tracer.gd")
 const _PayloadScript = preload("res://combat/payload.gd")
 const _WeaponFxScript = preload("res://combat/weapon_fx.gd")
-const _DownwashRippleShader: Shader = preload("res://shaders/downwash_ripple.gdshader")
-const _ShockwaveRingShader: Shader = preload("res://shaders/shockwave_ring.gdshader")
-const _PropBlurDiscShader: Shader = preload("res://shaders/prop_blur_disc.gdshader")
-const _LightShaftAdditiveShader: Shader = preload("res://shaders/light_shaft_additive.gdshader")
-const _RuinsWallWeatheringShader: Shader = preload("res://shaders/ruins_wall_weathering.gdshader")
-const _AirportSurfacePbrShader: Shader = preload("res://shaders/airport_surface_pbr.gdshader")
-const _AirportHeatHazeShader: Shader = preload("res://shaders/airport_heat_haze.gdshader")
-const _PromzonaRiverWaterShader: Shader = preload("res://shaders/promzona_river_water.gdshader")
-const _PromzonaGroundMistShader: Shader = preload("res://shaders/promzona_ground_mist.gdshader")
-const _PromzonaIndustrialSlabShader: Shader = preload("res://shaders/promzona_industrial_slab.gdshader")
-const _LisDirtTrailShader: Shader = preload("res://shaders/lis_dirt_trail.gdshader")
-const _LisTerrainShader: Shader = preload("res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader")
-const _LisRiverShader: Shader = preload("res://maps/lis_forest_freestyle/shaders/lis_river.gdshader")
-const _OilRigOceanShader: Shader = preload("res://maps/oil_rig/shaders/ocean_water.gdshader")
-const _OilRigSteelPbrShader: Shader = preload("res://shaders/oilrig_steel_pbr.gdshader")
-const _OilRigBeaconDomeShader: Shader = preload("res://shaders/oilrig_beacon_dome.gdshader")
-const _OilRigBeaconGlowShader: Shader = preload("res://shaders/oilrig_beacon_glow.gdshader")
+
+const _SHARED_SHADER_PATHS := {
+	"downwash_ripple": "res://shaders/downwash_ripple.gdshader",
+	"shockwave_ring": "res://shaders/shockwave_ring.gdshader",
+	"prop_blur_disc": "res://shaders/prop_blur_disc.gdshader",
+	"light_shaft_additive": "res://shaders/light_shaft_additive.gdshader",
+}
+
+const _MAP_SHADER_PATHS := {
+	"ruins_wall_weathering": "res://shaders/ruins_wall_weathering.gdshader",
+	"airport_surface_pbr": "res://shaders/airport_surface_pbr.gdshader",
+	"airport_heat_haze": "res://shaders/airport_heat_haze.gdshader",
+	"promzona_river_water": "res://shaders/promzona_river_water.gdshader",
+	"promzona_ground_mist": "res://shaders/promzona_ground_mist.gdshader",
+	"promzona_industrial_slab": "res://shaders/promzona_industrial_slab.gdshader",
+	"lis_dirt_trail": "res://shaders/lis_dirt_trail.gdshader",
+	"lis_terrain": "res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader",
+	"lis_river": "res://maps/lis_forest_freestyle/shaders/lis_river.gdshader",
+	"oilrig_ocean": "res://maps/oil_rig/shaders/ocean_water.gdshader",
+	"oilrig_steel_pbr": "res://shaders/oilrig_steel_pbr.gdshader",
+	"oilrig_beacon_dome": "res://shaders/oilrig_beacon_dome.gdshader",
+	"oilrig_beacon_glow": "res://shaders/oilrig_beacon_glow.gdshader",
+}
 
 static var _core_vfx_warmed := false
 static var _warmed_maps: Dictionary = {}
 
 
+static func _is_mobile_os() -> bool:
+	return (OS.get_name() in ["iOS", "Android"]) or OS.has_environment("QA_SIMULATE_IOS")
+
+
+static func _load_shader_if_exists(path: String) -> Shader:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	return ResourceLoader.load(path) as Shader
+
+
 static func _shader_specs_for_map(map_id: String) -> Array:
 	var key := map_id.strip_edges().to_lower()
-	var specs: Array = [
-		[_DownwashRippleShader, {"progress": 0.45, "intensity": 0.05, "seed": 1.0}],
-		[_ShockwaveRingShader, {"progress": 0.35, "intensity": 0.05, "seed": 1.0}],
-		[_PropBlurDiscShader, {"rpm_norm": 0.5, "base_alpha": 0.05, "near_fade": 1.0}],
-		[_LightShaftAdditiveShader, {"intensity": 0.02, "depth_fade_distance": 2.4}],
+	var raw_specs: Array = [
+		[_SHARED_SHADER_PATHS["downwash_ripple"], {"progress": 0.45, "intensity": 0.05, "seed": 1.0}],
+		[_SHARED_SHADER_PATHS["shockwave_ring"], {"progress": 0.35, "intensity": 0.05, "seed": 1.0}],
+		[_SHARED_SHADER_PATHS["prop_blur_disc"], {"rpm_norm": 0.5, "base_alpha": 0.05, "near_fade": 1.0}],
+		[_SHARED_SHADER_PATHS["light_shaft_additive"], {"intensity": 0.02, "depth_fade_distance": 2.4}],
 	]
 	match key:
 		"ruins":
-			specs.append([_RuinsWallWeatheringShader, {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}])
+			raw_specs.append([_MAP_SHADER_PATHS["ruins_wall_weathering"], {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}])
 		"airport":
-			specs.append([_AirportSurfacePbrShader, {"use_planar_xz": true, "has_normal_tex": false, "has_orm_tex": false, "expansion_joint_strength": 0.5, "puddle_strength": 0.3}])
-			specs.append([_AirportHeatHazeShader, {"base_alpha": 0.15, "shimmer_strength": 0.15}])
+			raw_specs.append([_MAP_SHADER_PATHS["airport_surface_pbr"], {"use_planar_xz": true, "has_normal_tex": false, "has_orm_tex": false, "expansion_joint_strength": 0.5, "puddle_strength": 0.3}])
+			raw_specs.append([_MAP_SHADER_PATHS["airport_heat_haze"], {"base_alpha": 0.15, "shimmer_strength": 0.15}])
 		"promzona_plavni":
-			specs.append([_PromzonaRiverWaterShader, {"sky_amount": 0.62, "ripple_strength": 0.42}])
-			specs.append([_PromzonaGroundMistShader, {"base_alpha": 0.145, "mist_alpha_scale": 1.0}])
-			specs.append([_PromzonaIndustrialSlabShader, {"use_planar_xz": true, "has_albedo_tex": false, "has_normal_tex": false, "joint_strength": 0.8}])
+			raw_specs.append([_MAP_SHADER_PATHS["promzona_river_water"], {"sky_amount": 0.62, "ripple_strength": 0.42}])
+			raw_specs.append([_MAP_SHADER_PATHS["promzona_ground_mist"], {"base_alpha": 0.145, "mist_alpha_scale": 1.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["promzona_industrial_slab"], {"use_planar_xz": true, "has_albedo_tex": false, "has_normal_tex": false, "joint_strength": 0.8}])
 		"lis_forest_freestyle":
-			specs.append([_LisDirtTrailShader, {"water_level": -12.0, "rain_wetness": 0.0}])
-			specs.append([_LisTerrainShader, {"water_level": -12.0, "rain_wetness": 0.0, "has_dirt_tex": false}])
-			specs.append([_LisRiverShader, {"rain_wetness": 0.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["lis_dirt_trail"], {"water_level": -12.0, "rain_wetness": 0.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["lis_terrain"], {"water_level": -12.0, "rain_wetness": 0.0, "has_dirt_tex": false}])
+			raw_specs.append([_MAP_SHADER_PATHS["lis_river"], {"rain_wetness": 0.0}])
 		"oilrig":
-			specs.append([_OilRigOceanShader, {"rain_wetness": 0.0, "use_legacy_foam_mask": false}])
-			specs.append([_OilRigSteelPbrShader, {"is_deck_atlas": true, "rain_wetness": 0.0, "puddle_coverage": 0.4}])
-			specs.append([_OilRigBeaconDomeShader, {"brightness_scale": 1.0}])
-			specs.append([_OilRigBeaconGlowShader, {"brightness_scale": 1.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["oilrig_ocean"], {"rain_wetness": 0.0, "use_legacy_foam_mask": false}])
+			raw_specs.append([_MAP_SHADER_PATHS["oilrig_steel_pbr"], {"is_deck_atlas": true, "rain_wetness": 0.0, "puddle_coverage": 0.4}])
+			raw_specs.append([_MAP_SHADER_PATHS["oilrig_beacon_dome"], {"brightness_scale": 1.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["oilrig_beacon_glow"], {"brightness_scale": 1.0}])
 		"":
 			# Backwards-compatible fallback when caller omits map_id.
-			specs.append([_RuinsWallWeatheringShader, {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}])
-			specs.append([_AirportSurfacePbrShader, {"use_planar_xz": true, "has_normal_tex": false, "has_orm_tex": false, "expansion_joint_strength": 0.5, "puddle_strength": 0.3}])
-			specs.append([_AirportHeatHazeShader, {"base_alpha": 0.15, "shimmer_strength": 0.15}])
-			specs.append([_PromzonaRiverWaterShader, {"sky_amount": 0.62, "ripple_strength": 0.42}])
-			specs.append([_PromzonaGroundMistShader, {"base_alpha": 0.145, "mist_alpha_scale": 1.0}])
-			specs.append([_PromzonaIndustrialSlabShader, {"use_planar_xz": true, "has_albedo_tex": false, "has_normal_tex": false, "joint_strength": 0.8}])
-			specs.append([_LisDirtTrailShader, {"water_level": -12.0, "rain_wetness": 0.0}])
-			specs.append([_LisTerrainShader, {"water_level": -12.0, "rain_wetness": 0.0, "has_dirt_tex": false}])
-			specs.append([_LisRiverShader, {"rain_wetness": 0.0}])
-			specs.append([_OilRigOceanShader, {"rain_wetness": 0.0, "use_legacy_foam_mask": false}])
-			specs.append([_OilRigSteelPbrShader, {"is_deck_atlas": true, "rain_wetness": 0.0, "puddle_coverage": 0.4}])
-			specs.append([_OilRigBeaconDomeShader, {"brightness_scale": 1.0}])
-			specs.append([_OilRigBeaconGlowShader, {"brightness_scale": 1.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["ruins_wall_weathering"], {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}])
+			raw_specs.append([_MAP_SHADER_PATHS["airport_surface_pbr"], {"use_planar_xz": true, "has_normal_tex": false, "has_orm_tex": false, "expansion_joint_strength": 0.5, "puddle_strength": 0.3}])
+			raw_specs.append([_MAP_SHADER_PATHS["airport_heat_haze"], {"base_alpha": 0.15, "shimmer_strength": 0.15}])
+			raw_specs.append([_MAP_SHADER_PATHS["promzona_river_water"], {"sky_amount": 0.62, "ripple_strength": 0.42}])
+			raw_specs.append([_MAP_SHADER_PATHS["promzona_ground_mist"], {"base_alpha": 0.145, "mist_alpha_scale": 1.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["promzona_industrial_slab"], {"use_planar_xz": true, "has_albedo_tex": false, "has_normal_tex": false, "joint_strength": 0.8}])
+			raw_specs.append([_MAP_SHADER_PATHS["lis_dirt_trail"], {"water_level": -12.0, "rain_wetness": 0.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["lis_terrain"], {"water_level": -12.0, "rain_wetness": 0.0, "has_dirt_tex": false}])
+			raw_specs.append([_MAP_SHADER_PATHS["lis_river"], {"rain_wetness": 0.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["oilrig_ocean"], {"rain_wetness": 0.0, "use_legacy_foam_mask": false}])
+			raw_specs.append([_MAP_SHADER_PATHS["oilrig_steel_pbr"], {"is_deck_atlas": true, "rain_wetness": 0.0, "puddle_coverage": 0.4}])
+			raw_specs.append([_MAP_SHADER_PATHS["oilrig_beacon_dome"], {"brightness_scale": 1.0}])
+			raw_specs.append([_MAP_SHADER_PATHS["oilrig_beacon_glow"], {"brightness_scale": 1.0}])
+	var specs: Array = []
+	for entry in raw_specs:
+		var sh := _load_shader_if_exists(str(entry[0]))
+		if sh != null:
+			specs.append([sh, entry[1]])
 	return specs
 
 
 static func prewarm_cpu_only(level: Node) -> void:
-	_ExplosionScript.prewarm(level)
+	var pool_target: Node = null if _is_mobile_os() else level
+	_ExplosionScript.prewarm(pool_target)
 	_DestructionFxScript.prewarm(null)
-	_HitFxScript.prewarm(level)
-	_TracerScript.prewarm(level, 16)
+	_HitFxScript.prewarm(pool_target)
+	if pool_target == null:
+		_TracerScript._get_shared_visuals(Color(1.0, 0.94, 0.68), 0.85, true, false)
+	else:
+		_TracerScript.prewarm(pool_target, 16)
 	if _PayloadScript != null:
-		_PayloadScript.prewarm(level)
+		_PayloadScript.prewarm(pool_target)
 	if _WeaponFxScript != null:
-		_WeaponFxScript.prewarm(level)
+		_WeaponFxScript.prewarm(pool_target)
 
 
 static func _make_rig(cam: Camera3D, rig_name: String) -> Node3D:
@@ -155,12 +180,13 @@ static func _populate_batch_shaders(rig: Node3D, specs: Array) -> void:
 
 
 static func _populate_batch_particles_and_decals(rig: Node3D) -> void:
-	var warm_decal := Decal.new()
-	warm_decal.texture_albedo = _ExplosionScript._ensure_crater_texture()
-	warm_decal.size = Vector3(0.4, 0.4, 0.4)
-	warm_decal.cull_mask = 1
-	warm_decal.albedo_mix = 0.05
-	rig.add_child(warm_decal)
+	if not _is_mobile_os():
+		var warm_decal := Decal.new()
+		warm_decal.texture_albedo = _ExplosionScript._ensure_crater_texture()
+		warm_decal.size = Vector3(0.4, 0.4, 0.4)
+		warm_decal.cull_mask = 1
+		warm_decal.albedo_mix = 0.05
+		rig.add_child(warm_decal)
 
 	if _WeaponFxScript != null:
 		_add_warm_quad(rig, _WeaponFxScript._get_heat_wisp_quad())
@@ -178,17 +204,18 @@ static func _populate_batch_particles_and_decals(rig: Node3D) -> void:
 	clod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rig.add_child(clod)
 
-	for additive in [true, false]:
-		var gp := GPUParticles3D.new()
-		gp.amount = 1
-		gp.lifetime = 0.2
-		gp.one_shot = true
-		gp.emitting = true
-		var pm := ParticleProcessMaterial.new()
-		pm.gravity = Vector3.ZERO
-		gp.process_material = pm
-		gp.draw_pass_1 = _ExplosionScript._particle_quad(0.3, Color(1.0, 0.6, 0.2), additive)
-		rig.add_child(gp)
+	if not _is_mobile_os():
+		for additive in [true, false]:
+			var gp := GPUParticles3D.new()
+			gp.amount = 1
+			gp.lifetime = 0.2
+			gp.one_shot = true
+			gp.emitting = true
+			var pm := ParticleProcessMaterial.new()
+			pm.gravity = Vector3.ZERO
+			gp.process_material = pm
+			gp.draw_pass_1 = _ExplosionScript._particle_quad(0.3, Color(1.0, 0.6, 0.2), additive)
+			rig.add_child(gp)
 
 
 ## Frame-budgeted, map-scoped shader prewarm. Renders 1 tiny batch per frame so
@@ -200,31 +227,39 @@ static func prewarm_budgeted(level: Node, cam: Camera3D, map_id: String = "",
 	var batches_run := 0
 	var map_key := map_id.strip_edges().to_lower()
 
+	var mobile_os := _is_mobile_os()
+	var pool_target: Node = null if mobile_os else level
+
 	# CPU-side pools & procedural textures (yield if slice exceeds budget).
+	# On iOS/Android we only build CPU textures/materials here (pass null) and
+	# let heavy node pools initialize lazily after mission start.
 	var t_slice := Time.get_ticks_usec()
-	_ExplosionScript.prewarm(level)
+	_ExplosionScript.prewarm(pool_target)
 	_DestructionFxScript.prewarm(null)
-	_HitFxScript.prewarm(level)
+	_HitFxScript.prewarm(pool_target)
 	if tree != null and float(Time.get_ticks_usec() - t_slice) >= budget_ms * 1000.0:
 		await tree.process_frame
 		t_slice = Time.get_ticks_usec()
-	_TracerScript.prewarm(level, 16)
+	if pool_target == null:
+		_TracerScript._get_shared_visuals(Color(1.0, 0.94, 0.68), 0.85, true, false)
+	else:
+		_TracerScript.prewarm(pool_target, 16)
 	if _PayloadScript != null:
-		_PayloadScript.prewarm(level)
+		_PayloadScript.prewarm(pool_target)
 	if _WeaponFxScript != null:
-		_WeaponFxScript.prewarm(level)
+		_WeaponFxScript.prewarm(pool_target)
 
-	if cam == null or not is_instance_valid(cam) or not cam.is_inside_tree() \
+	if mobile_os or cam == null or not is_instance_valid(cam) or not cam.is_inside_tree() \
 			or tree == null or DisplayServer.get_name() == "headless":
 		_core_vfx_warmed = true
 		if not map_key.is_empty():
 			_warmed_maps[map_key] = true
 		return {"worst_frame_ms": worst_ms, "batches": batches_run}
 
-	var batches: Array[Callable] = []
+	var batch_steps: Array[Dictionary] = []
 	if not _core_vfx_warmed:
-		batches.append(func(r: Node3D) -> void: _populate_batch_vfx(r))
-		batches.append(func(r: Node3D) -> void: _populate_batch_particles_and_decals(r))
+		batch_steps.append({"kind": "vfx"})
+		batch_steps.append({"kind": "particles_decals"})
 
 	if map_key.is_empty() or not _warmed_maps.has(map_key):
 		var specs := _shader_specs_for_map(map_key)
@@ -232,13 +267,20 @@ static func prewarm_budgeted(level: Node, cam: Camera3D, map_id: String = "",
 		const CHUNK := 4
 		for start_i in range(0, specs.size(), CHUNK):
 			var sub: Array = specs.slice(start_i, mini(start_i + CHUNK, specs.size()))
-			batches.append(func(r: Node3D) -> void: _populate_batch_shaders(r, sub))
+			batch_steps.append({"kind": "shaders", "specs": sub})
 
-	for bi in range(batches.size()):
+	for bi in range(batch_steps.size()):
 		if not is_instance_valid(level) or not is_instance_valid(cam) or not cam.is_inside_tree():
 			break
+		var step: Dictionary = batch_steps[bi]
 		var rig := _make_rig(cam, "VfxGpuPrewarmBatch_%d" % bi)
-		batches[bi].call(rig)
+		match str(step.get("kind", "")):
+			"vfx":
+				_populate_batch_vfx(rig)
+			"particles_decals":
+				_populate_batch_particles_and_decals(rig)
+			"shaders":
+				_populate_batch_shaders(rig, step.get("specs", []) as Array)
 		var t0 := Time.get_ticks_usec()
 		await tree.process_frame
 		worst_ms = maxf(worst_ms, float(Time.get_ticks_usec() - t0) / 1000.0)

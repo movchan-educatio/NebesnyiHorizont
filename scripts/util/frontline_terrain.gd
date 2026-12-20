@@ -7370,7 +7370,7 @@ static func _add_hall_lighting(root: Node3D, hall: Node3D, site: Dictionary,
 	dust.position = Vector3(center.x, floor_y + 7.0, center.y)
 	dust.amount = 260
 	dust.lifetime = 14.0
-	dust.preprocess = 8.0
+	dust.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"]) else 8.0
 	dust.visibility_aabb = AABB(Vector3(-half.x, -8.0, -half.y),
 			Vector3(half.x * 2.0, 18.0, half.y * 2.0))
 	var pm := ParticleProcessMaterial.new()

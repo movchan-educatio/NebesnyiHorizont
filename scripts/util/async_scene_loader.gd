@@ -64,13 +64,16 @@ const CORE_SCENES: Array[String] = [
 	"res://fpv/fpv_overlay.tscn",
 ]
 
-const READY_TIMEOUT_MS := 20000
+const READY_TIMEOUT_MS := 10000
+const READY_HARD_CAP_MS := 45000
+const STREAM_STALL_TIMEOUT_MS := 6000
 
 static var _loaded_shader_paths: Dictionary = {}
 static var _warm_shader_refs: Array = []
 static var _core_scene_refs: Array = []
 static var _core_scenes_pinned := false
 static var _is_loading := false
+static var _load_started_ms: int = 0
 static var _last_load_metrics: Dictionary = {}
 
 
@@ -134,6 +137,7 @@ static func get_preload_manifest(map_id: String) -> PackedStringArray:
 			]
 		"oilrig":
 			candidates = [
+				"res://maps/oil_rig/oil_rig_map.tscn",
 				"res://maps/oil_rig/assets/platform_core.glb",
 				"res://maps/oil_rig/assets/helipad.glb",
 				"res://maps/oil_rig/assets/derrick.glb",
@@ -165,14 +169,65 @@ static func _tx(ua: String, en: String) -> String:
 	return en if MenuUI.is_english() else ua
 
 
+static func _suspend_outgoing_scene_3d(scene: Node) -> void:
+	if scene == null or not is_instance_valid(scene):
+		return
+	for ch in scene.find_children("*", "SubViewport", true, false):
+		var svp := ch as SubViewport
+		if svp == null or not is_instance_valid(svp):
+			continue
+		svp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		for sub_ch in svp.get_children():
+			if sub_ch is Node3D:
+				(sub_ch as Node3D).visible = false
+
+
+static func _ensure_active_flight_or_operator_camera(scene: Node, force_recovery: bool) -> void:
+	if scene == null or not is_instance_valid(scene):
+		return
+	var stray_pw := scene.get_node_or_null("PrewarmCamera")
+	if stray_pw != null and is_instance_valid(stray_pw):
+		stray_pw.queue_free()
+	if force_recovery:
+		for ch in scene.find_children("*", "ReflectionProbe", true, false):
+			var rp := ch as ReflectionProbe
+			if rp != null and is_instance_valid(rp) and rp.has_meta("stagger_probe_target_visible"):
+				rp.set_meta("stagger_probe_baked", true)
+				rp.visible = bool(rp.get_meta("stagger_probe_target_visible", true))
+		if "is_level_ready" in scene:
+			scene.set("is_level_ready", true)
+	var op := scene.get_node_or_null("OperatorLaunchController")
+	if op != null and is_instance_valid(op) and op.has_method("is_active") and bool(op.call("is_active")):
+		if op.has_method("get_operator_camera"):
+			var op_cam := op.call("get_operator_camera") as Camera3D
+			if op_cam != null and is_instance_valid(op_cam):
+				op_cam.current = true
+				return
+	var drone := scene.get_node_or_null("Drone") as Node3D
+	if drone != null and is_instance_valid(drone):
+		drone.visible = true
+	var fpv_cam := scene.get_node_or_null("Drone/FPVCamera") as Camera3D
+	if fpv_cam != null and is_instance_valid(fpv_cam):
+		fpv_cam.current = true
+	if force_recovery and "_hud" in scene:
+		var hud_node = scene.get("_hud")
+		if hud_node is CanvasLayer and is_instance_valid(hud_node):
+			(hud_node as CanvasLayer).visible = true
+
+
 static func load_level_async(tree: SceneTree, scene_path: String, map_id: String,
 		mode: int, mission_id: int, difficulty: String = "",
 		_is_retry: bool = false) -> void:
 	if tree == null or tree.root == null:
 		return
 	if _is_loading:
-		return
+		if Time.get_ticks_msec() - _load_started_ms > READY_HARD_CAP_MS:
+			push_warning("[AsyncSceneLoader] stale _is_loading lock detected — resetting")
+			_is_loading = false
+		else:
+			return
 	_is_loading = true
+	_load_started_ms = Time.get_ticks_msec()
 	# Never block process_frame / physics_frame awaits on a stale paused tree.
 	tree.paused = false
 	var t_start_ms := Time.get_ticks_msec()
@@ -200,6 +255,7 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 			_tx("ОЧИЩЕННЯ ПАМ'ЯТІ ПЕРЕД СТАРТОМ…", "PURGING PREVIOUS MAP CACHES…"))
 	progress_frames += 1
 	await tree.process_frame
+	_suspend_outgoing_scene_3d(tree.current_scene)
 
 	MemoryManagerScript.prepare_for_map_switch(map_id, false)
 	var purge_ms := Time.get_ticks_msec() - t_stage_ms
@@ -229,7 +285,20 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 	var completed := 0
 	var in_flight: Array[String] = []
 	var guard_frames := 0
+	var last_manifest_progress_ms := Time.get_ticks_msec()
 	while (next_idx < queue.size() or not in_flight.is_empty()) and guard_frames < 1800:
+		if not in_flight.is_empty() and Time.get_ticks_msec() - last_manifest_progress_ms >= STREAM_STALL_TIMEOUT_MS:
+			push_warning("[AsyncSceneLoader] manifest stream stalled map=%s — falling back to sync load" % map_id)
+			for sp_rem in in_flight:
+				var sync_fb := ResourceLoader.load(sp_rem)
+				if sync_fb != null:
+					held_refs.append(sync_fb)
+					if sp_rem == scene_path and sync_fb is PackedScene:
+						target_scene_packed = sync_fb as PackedScene
+				completed += 1
+			in_flight.clear()
+			last_manifest_progress_ms = Time.get_ticks_msec()
+			continue
 		# Top up sliding window so background loader stays saturated without waiting on slow items
 		while next_idx < queue.size() and in_flight.size() < MAX_IN_FLIGHT:
 			var req_path := queue[next_idx]
@@ -241,6 +310,7 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 					if req_path == scene_path and cached is PackedScene:
 						target_scene_packed = cached as PackedScene
 				completed += 1
+				last_manifest_progress_ms = Time.get_ticks_msec()
 				continue
 			var err := ResourceLoader.load_threaded_request(req_path, "", false)
 			if err == OK:
@@ -252,6 +322,7 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 					if req_path == scene_path and fallback is PackedScene:
 						target_scene_packed = fallback as PackedScene
 				completed += 1
+				last_manifest_progress_ms = Time.get_ticks_msec()
 
 		var still_loading: Array[String] = []
 		var partial := 0.0
@@ -268,6 +339,7 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 					if p == scene_path and res is PackedScene:
 						target_scene_packed = res as PackedScene
 				completed += 1
+				last_manifest_progress_ms = Time.get_ticks_msec()
 			else:
 				var sync_res := ResourceLoader.load(p)
 				if sync_res != null:
@@ -275,6 +347,7 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 					if p == scene_path and sync_res is PackedScene:
 						target_scene_packed = sync_res as PackedScene
 				completed += 1
+				last_manifest_progress_ms = Time.get_ticks_msec()
 
 		in_flight = still_loading
 		var pct := 12.0 + clampf((float(completed) + partial) / float(total_items), 0.0, 1.0) * 36.0
@@ -302,7 +375,8 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 		var scn_err := ResourceLoader.load_threaded_request(scene_path, "PackedScene", false)
 		if scn_err == OK:
 			var scn_guard := 0
-			while scn_guard < 900:
+			var scn_deadline_ms := Time.get_ticks_msec() + STREAM_STALL_TIMEOUT_MS
+			while scn_guard < 900 and Time.get_ticks_msec() < scn_deadline_ms:
 				var st_scn := ResourceLoader.load_threaded_get_status(scene_path)
 				if st_scn == ResourceLoader.THREAD_LOAD_LOADED:
 					var res_scn := ResourceLoader.load_threaded_get(scene_path)
@@ -356,14 +430,20 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 	var timed_out := false
 	if new_scene != null and is_instance_valid(new_scene):
 		var ready_deadline_ms := Time.get_ticks_msec() + READY_TIMEOUT_MS
+		var hard_deadline_ms := Time.get_ticks_msec() + READY_HARD_CAP_MS
+		var last_seen_pct := float(new_scene.get("_load_progress_pct")) if "_load_progress_pct" in new_scene else -1.0
 		var ready_wait := 0
 		while is_instance_valid(new_scene) \
 				and ("is_level_ready" in new_scene) and not (new_scene.get("is_level_ready") == true):
-			if Time.get_ticks_msec() >= ready_deadline_ms:
+			var now_ms := Time.get_ticks_msec()
+			var cur_pct := float(new_scene.get("_load_progress_pct")) if "_load_progress_pct" in new_scene else -1.0
+			if cur_pct > last_seen_pct + 0.05:
+				last_seen_pct = cur_pct
+				ready_deadline_ms = mini(now_ms + READY_TIMEOUT_MS, hard_deadline_ms)
+			if now_ms >= ready_deadline_ms or now_ms >= hard_deadline_ms:
 				timed_out = true
-				var last_pct := float(new_scene.get("_load_progress_pct")) if "_load_progress_pct" in new_scene else -1.0
-				push_warning("[AsyncSceneLoader] level_ready timeout map=%s after %dms at %.1f%% — forcing finalization" % [
-					map_id, READY_TIMEOUT_MS, last_pct])
+				push_warning("[AsyncSceneLoader] level_ready timeout map=%s after stall=%dms (total=%dms) at %.1f%% — forcing finalization" % [
+					map_id, READY_TIMEOUT_MS, now_ms - t_stage_ms, cur_pct])
 				break
 			await tree.process_frame
 			ready_wait += 1
@@ -375,14 +455,19 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 	held_refs.clear()
 	target_scene_packed = null
 
-	LoadingScreenScript.set_progress(tree, 100.0,
-			_tx("СИСТЕМИ ГОТОВІ · ЗАПУСК ПОЛЬОТУ", "SYSTEMS READY · LAUNCHING SORTIE"))
-	progress_frames += 1
-	await tree.process_frame
+	_ensure_active_flight_or_operator_camera(new_scene, timed_out)
+	if not timed_out:
+		LoadingScreenScript.set_progress(tree, 100.0,
+				_tx("СИСТЕМИ ГОТОВІ · ЗАПУСК ПОЛЬОТУ", "SYSTEMS READY · LAUNCHING SORTIE"))
+		progress_frames += 1
+		await tree.process_frame
 
 	if audio_node != null and is_instance_valid(audio_node) and audio_node.has_method("finish_map_load"):
-		audio_node.call("finish_map_load", 0.35)
-	LoadingScreenScript.fade_out_and_free(tree, 0.12)
+		audio_node.call("finish_map_load", 0.0 if timed_out else 0.35)
+	if timed_out:
+		LoadingScreenScript.force_close(tree)
+	else:
+		LoadingScreenScript.fade_out_and_free(tree, 0.12)
 
 	var total_ms := Time.get_ticks_msec() - t_start_ms
 	print("[LOAD_TIMING] AsyncSceneLoader map=%s total=%dms purge=%dms shaders=%dms manifest=%dms pack=%dms swap=%dms ready=%dms timeout=%s" % [
@@ -408,8 +493,13 @@ static func load_menu_async(tree: SceneTree, menu_scene_path: String) -> void:
 	if tree == null or tree.root == null:
 		return
 	if _is_loading:
-		return
+		if Time.get_ticks_msec() - _load_started_ms > READY_HARD_CAP_MS:
+			push_warning("[AsyncSceneLoader] stale _is_loading lock detected in load_menu_async — resetting")
+			_is_loading = false
+		else:
+			return
 	_is_loading = true
+	_load_started_ms = Time.get_ticks_msec()
 	tree.paused = false
 	var audio_node := tree.root.get_node_or_null("Audio")
 	if audio_node != null and audio_node.has_method("stop_radio"):

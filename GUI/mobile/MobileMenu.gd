@@ -4191,9 +4191,15 @@ func _launch(combat_training: bool = false) -> void:
 	var active_tab: String = "touch" if (tc != null and (tc.get("touch_mode") == true)) else "radio"
 	_sync_profile_to_quad(active_tab)
 
-	# Stop menu ambient / music and release showroom GLBs before loading level.
+	# Stop menu ambient / music, pause 3D viewports, and release prefetch before loading level.
+	Global.chain_briefing_pending = false
 	Audio.prepare_for_map_load()
 	DroneCatalog.flush_prefetch()
+	if _prefetch_timer != null and is_instance_valid(_prefetch_timer):
+		_prefetch_timer.stop()
+	_set_viewport_3d_active(_hero_viewport, false)
+	_set_viewport_3d_active(_hangar_viewport, false)
+	_set_viewport_3d_active(_radio_viewport, false)
 	_async_load_active = false
 	_async_load_path = ""
 	_handing_off_loading = true

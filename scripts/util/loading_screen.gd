@@ -243,6 +243,8 @@ static func fade_out_and_free(tree: SceneTree, duration: float = 0.20) -> void:
 	var lroot := overlay.get_meta("loading_root", null) as Control
 	if lroot != null and is_instance_valid(lroot) and DisplayServer.get_name() != "headless" and duration > 0.01:
 		var tw := lroot.create_tween()
+		tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+		overlay.set_meta("fade_tween", tw)
 		tw.tween_property(lroot, "modulate:a", 0.0, duration)
 		tw.tween_callback(func() -> void:
 			if is_instance_valid(overlay):
@@ -250,6 +252,19 @@ static func fade_out_and_free(tree: SceneTree, duration: float = 0.20) -> void:
 		)
 	else:
 		overlay.queue_free()
+
+
+static func force_close(tree: SceneTree) -> void:
+	if tree == null or tree.root == null:
+		return
+	for ch in tree.root.get_children():
+		if ch != null and is_instance_valid(ch) and (String(ch.name).begins_with("GlobalLoadingOverlay") or ch.has_meta("loading_root")):
+			if ch.has_meta("fade_tween"):
+				var tw = ch.get_meta("fade_tween", null)
+				if tw is Tween and (tw as Tween).is_valid():
+					(tw as Tween).kill()
+			tree.root.remove_child(ch)
+			ch.queue_free()
 
 
 static func _title(mode: int) -> String:

@@ -95,6 +95,7 @@ var _paved_road_exclusions: Array = []
 var _guard_probe_ms := 0
 var _guard_probe_xz := Vector2(1.0e20, 1.0e20)
 var _guard_probe_y := 0.0
+var _ruins_materials_upgraded := false
 
 
 func _map_path() -> String:
@@ -1114,7 +1115,9 @@ func _tune_map_environment() -> void:
 				# Peak sun pixel u=0.6006 in industrial_sunset_puresky.hdr -> 323.8 deg azimuth.
 				env.sky.set_meta("lowspec_sky_sun_azimuth", 323.8)
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "ruins")
-		MaterialUpgrader.upgrade(self, "ruins")
+		if not _ruins_materials_upgraded:
+			_ruins_materials_upgraded = true
+			MaterialUpgrader.upgrade(self, "ruins")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "ruins", -10.5)
 		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.35)
 		if get_node_or_null("LivingWorld") == null:

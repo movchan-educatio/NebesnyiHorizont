@@ -653,18 +653,25 @@ func _on_toggle_language() -> void:
 
 func _on_quick_tutorial_pressed() -> void:
 	Global.combat_training = false
+	Global.chain_briefing_pending = false
 	_selected_home_mode = Global.PlayMode.TUTORIAL
 	Global.set_play_mode(Global.PlayMode.TUTORIAL)
 	Global.menu_settings["selected_mode"] = Global.PlayMode.TUTORIAL
 	Global.menu_settings["selected_map"] = "promzona_plavni"
 	Global.save_menu_settings()
 	Audio.prepare_for_map_load()
+	var async_loader := load("res://scripts/util/async_scene_loader.gd")
+	if async_loader != null:
+		async_loader.call("load_level_async", get_tree(), "res://sceneries/PromzonaPlavniLevel.tscn",
+				"promzona_plavni", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
+		return
 	get_tree().change_scene_to_file("res://sceneries/PromzonaPlavniLevel.tscn")
 
 
 func _on_quick_combat_training_pressed() -> void:
 	_selected_home_mode = Global.PlayMode.TRAINING
 	Global.combat_training = true
+	Global.chain_briefing_pending = false
 	Global.set_play_mode(Global.PlayMode.TRAINING)
 	Global.special_mission = 0
 	Global.menu_settings["selected_mode"] = Global.PlayMode.TRAINING
@@ -674,6 +681,11 @@ func _on_quick_combat_training_pressed() -> void:
 	DroneCatalog.apply(1)
 	Global.save_menu_settings()
 	Audio.prepare_for_map_load()
+	var async_loader := load("res://scripts/util/async_scene_loader.gd")
+	if async_loader != null:
+		async_loader.call("load_level_async", get_tree(), "res://sceneries/PromzonaPlavniLevel.tscn",
+				"promzona_plavni", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
+		return
 	get_tree().change_scene_to_file("res://sceneries/PromzonaPlavniLevel.tscn")
 
 

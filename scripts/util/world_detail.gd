@@ -999,7 +999,7 @@ static func _burning_barrel(root: Node3D, p: Vector2) -> void:
 	var smoke := GPUParticles3D.new()
 	smoke.amount = 28
 	smoke.lifetime = 5.0
-	smoke.preprocess = 2.0
+	smoke.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"]) else 2.0
 	smoke.position = Vector3(p.x, y + 1.2, p.y)
 	smoke.visibility_aabb = AABB(Vector3(-8, -2, -8), Vector3(16, 14, 16))
 	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

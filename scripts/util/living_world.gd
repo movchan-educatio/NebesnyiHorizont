@@ -423,7 +423,7 @@ func _build_ambient_props() -> void:
 	smoke.name = "AmbientSmokePlume"
 	smoke.amount = 18
 	smoke.lifetime = 7.5
-	smoke.preprocess = 4.0
+	smoke.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"]) else 4.0
 	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smoke.visibility_aabb = AABB(Vector3(-24, -4, -24), Vector3(48, 46, 48))
 	var spm := ParticleProcessMaterial.new()

@@ -11,6 +11,12 @@ extends RefCounted
 const QUALITY_MANAGER = preload("res://scripts/util/quality_manager.gd")
 const MOTION_BLUR_SCRIPT = preload("res://scripts/util/motion_blur.gd")
 
+static var _default_sky_mat: PanoramaSkyMaterial = null
+
+
+static func clear_caches() -> void:
+	_default_sky_mat = null
+
 static func setup_world_environment(env: Environment) -> void:
 	if env == null:
 		return
@@ -24,9 +30,12 @@ static func setup_world_environment(env: Environment) -> void:
 	var mobile_sky := OS.get_name() == "iOS" or OS.has_feature("mobile") \
 			or OS.has_environment("MOBILE_UI")
 	if ResourceLoader.exists(hdr_path):
-		var pano_mat := PanoramaSkyMaterial.new()
-		pano_mat.panorama = load(hdr_path)
-		env.sky.sky_material = pano_mat
+		if _default_sky_mat == null:
+			var pano_mat := PanoramaSkyMaterial.new()
+			pano_mat.panorama = load(hdr_path)
+			_default_sky_mat = pano_mat
+		env.sky.sky_material = _default_sky_mat
+		env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		# The 1k panorama is not perfectly seamless. On phones, turn its seam
 		# behind the usual starting heading instead of showing it down the nose.
 		if mobile_sky and not OS.has_environment("QA_NO_MOBILE_SKY_ROTATION"):
@@ -272,7 +281,7 @@ static func _spawn_air_dust(cam: Camera3D) -> void:
 	particles.name = "AirDust"
 	particles.amount = 36
 	particles.lifetime = 7.0
-	particles.preprocess = 3.0
+	particles.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"]) else 3.0
 	particles.local_coords = true
 	particles.position = Vector3(0.0, 0.0, -2.0)
 	particles.visibility_aabb = AABB(Vector3(-18.0, -9.0, -18.0), Vector3(36.0, 18.0, 36.0))

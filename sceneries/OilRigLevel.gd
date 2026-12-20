@@ -20,12 +20,15 @@ const ORDERED_GATE_INDICES: Array[int] = [
 ]
 
 static var _rig_steel_faces_cache: Array = []
+static var _oilrig_sky_mat: PanoramaSkyMaterial = null
 
 var _map_instance: Node3D = null
+var _oilrig_materials_upgraded := false
 
 
 static func clear_static_caches() -> void:
 	_rig_steel_faces_cache.clear()
+	_oilrig_sky_mat = null
 	OilRigAaaVisualsScript.clear_static_caches()
 var _sky_fill_light: DirectionalLight3D = null
 var _water_zone: Area3D = null
@@ -313,23 +316,29 @@ func _tune_map_environment() -> void:
 	if we != null and we.environment != null:
 		var env := we.environment
 		QualityManagerScript.apply_daylight_preset(env, sun)
-		MaterialUpgrader.upgrade(self, "oilrig")
+		if not _oilrig_materials_upgraded:
+			_oilrig_materials_upgraded = true
+			MaterialUpgrader.upgrade(self, "oilrig")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "oilrig", -9.5)
 		if get_node_or_null("LivingWorld") == null:
 			var _lw := LivingWorld.new()
 			_lw.name = "LivingWorld"
 			add_child(_lw)
 			_lw.setup("oilrig", get_node_or_null("Drone") as Node3D, qlevel, 0.0)
-		var pano := PanoramaSkyMaterial.new()
-		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
-		var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) \
-				else load("res://maps/oil_rig/textures/kloofendal_sky.png") as Texture2D
-		pano.panorama = sky_tex
-		pano.filter = true
-		var sky := Sky.new()
-		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
-		sky.sky_material = pano
-		env.sky = sky
+		if _oilrig_sky_mat == null:
+			var pano := PanoramaSkyMaterial.new()
+			var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
+			var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) \
+					else load("res://maps/oil_rig/textures/kloofendal_sky.png") as Texture2D
+			pano.panorama = sky_tex
+			pano.filter = true
+			_oilrig_sky_mat = pano
+		if env.sky == null:
+			var sky := Sky.new()
+			sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+			env.sky = sky
+		env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+		env.sky.sky_material = _oilrig_sky_mat
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "oilrig")
 		_apply_oilrig_north_sea_grade(env, qlevel, eco)
 	if sun != null:

@@ -47,7 +47,7 @@ func _setup_snow_particles(intensity: float) -> void:
 	p.name = "SnowfallParticles"
 	p.amount = maxi(count, 120)
 	p.lifetime = 5.4
-	p.preprocess = 2.5
+	p.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"]) else 2.5
 	p.visibility_aabb = AABB(Vector3(-42, -24, -42), Vector3(84, 48, 84))
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -87,7 +87,7 @@ func _setup_snow_particles(intensity: float) -> void:
 		pf.name = "SnowfallFarParticles"
 		pf.amount = int(roundf(340.0 * clampf(intensity, 0.5, 1.6)))
 		pf.lifetime = 6.8
-		pf.preprocess = 3.0
+		pf.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"]) else 3.0
 		pf.visibility_aabb = AABB(Vector3(-85, -36, -85), Vector3(170, 72, 170))
 		pf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var pmf := pm.duplicate() as ParticleProcessMaterial
