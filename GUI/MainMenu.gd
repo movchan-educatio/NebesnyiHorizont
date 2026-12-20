@@ -97,6 +97,7 @@ var _quick_ct_btn: Button = null
 var _foot_status_lbl: Label = null
 var _settings_overlay: Control = null
 var _mode_copy: Dictionary = {}
+var _lang_toggle_busy := false
 
 # Tactical Mission Briefing Modal references
 var _briefing_modal: Control = null
@@ -1486,12 +1487,12 @@ func _update_selection_ui() -> void:
 				else:
 					_launch_btn.text = "▶  START MISSION" if is_en else "▶  ПОЧАТИ МІСІЮ"
 
-	if _launch_btn != null and _selected_mode != Global.PlayMode.TUTORIAL:
+	if _launch_btn != null and is_instance_valid(_launch_btn) and _selected_mode != Global.PlayMode.TUTORIAL:
 		# Make the destination map explicit: the mission buttons and the map
 		# picker are separate, and the old menu gave no clue which scene loads.
 		_launch_btn.text += "  ·  " + str(_selected_map).to_upper()
 	var mc_spec := MissionCatalog.get_spec(_selected_mode, _selected_mission, _selected_special, _selected_map, is_en, Global.difficulty)
-	if _map_obj_lbl != null and not mc_spec.is_empty():
+	if _map_obj_lbl != null and is_instance_valid(_map_obj_lbl) and not mc_spec.is_empty():
 		var stages_arr: Array = mc_spec.get("stages", [])
 		var stage_str := " → ".join(PackedStringArray(stages_arr))
 		_map_obj_lbl.text = "%s\n%s\n%s: %s | %s: %s" % [
@@ -1500,27 +1501,27 @@ func _update_selection_ui() -> void:
 			"WIN" if is_en else "ПЕРЕМОГА", str(mc_spec.get("win_condition", "")),
 			"FAIL" if is_en else "ПОРАЗКА", str(mc_spec.get("fail_condition", "")),
 		]
-	if _map_stats_lbl != null and not mc_spec.is_empty():
+	if _map_stats_lbl != null and is_instance_valid(_map_stats_lbl) and not mc_spec.is_empty():
 		_map_stats_lbl.text += ("  •  +%d CR · +%d XP" if is_en else "  •  +%d МОН. · +%d XP") % [
 			int(mc_spec.get("reward_coins", 0)), int(mc_spec.get("reward_xp", 0))]
-	if _daily_lbl != null:
+	if _daily_lbl != null and is_instance_valid(_daily_lbl):
 		var dc := Global.get_daily_challenge()
 		var dc_title := str(dc.get("title_en" if is_en else "title_ua", dc.get("title_uk", "")))
 		var dc_status := ("DONE" if is_en else "ВИКОНАНО") if bool(dc.get("completed", false)) else ("+%d PTS" if is_en else "+%d ОЧК.") % int(dc.get("bonus_score", 500))
 		_daily_lbl.text = ("★ DAILY: %s · %s" if is_en else "★ ВИКЛИК ДНЯ: %s · %s") % [dc_title, dc_status]
-	if _quick_tut_btn != null:
+	if _quick_tut_btn != null and is_instance_valid(_quick_tut_btn):
 		_quick_tut_btn.visible = not Global.is_tutorial_completed()
 		_quick_tut_btn.text = "🎓 QUICK START: FIRST FLIGHT (ANGLE)" if is_en else "🎓 ШВИДКИЙ СТАРТ: ПЕРШИЙ ПОЛІТ (ANGLE)"
-	if _gc_btn != null:
+	if _gc_btn != null and is_instance_valid(_gc_btn):
 		var gc_ready := Global.is_game_center_available()
 		_gc_btn.text = "🏆 GC" if is_en else "🏆 Рейтинг"
 		_gc_btn.tooltip_text = Global.get_leaderboard_summary(is_en)
 		_gc_btn.modulate = Color.WHITE if gc_ready else Color(0.82, 0.90, 0.85, 0.85)
-	if _lang_btn != null:
+	if _lang_btn != null and is_instance_valid(_lang_btn):
 		_lang_btn.text = "🌐 EN → UA" if is_en else "🌐 UA → EN"
-	if _top_title_lbl != null:
+	if _top_title_lbl != null and is_instance_valid(_top_title_lbl):
 		_top_title_lbl.text = "SORTIE SETUP" if is_en else "Підготовка до вильоту"
-	if _foot_status_lbl != null:
+	if _foot_status_lbl != null and is_instance_valid(_foot_status_lbl):
 		_foot_status_lbl.text = "SKY HORIZON · TACTICAL FPV SIMULATOR · v1.20.0" if is_en else "SKY HORIZON · ТАКТИЧНИЙ FPV-СИМУЛЯТОР · v1.20.0"
 
 	# На фрістайл-карті Умань або з фрістайл-дронами доступний виключно Фрістайл.
@@ -2772,10 +2773,18 @@ func _open_hud_editor() -> void:
 
 
 func _on_toggle_language() -> void:
+	if _lang_toggle_busy:
+		return
+	_lang_toggle_busy = true
 	LocScript.toggle_language()
-	_refresh_mode_button_labels()
-	# _update_selection_ui() already localizes the whole tree.
-	_update_selection_ui()
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc != null and is_instance_valid(tc) and tc.has_method("_refresh_language_labels"):
+		tc.call("_refresh_language_labels")
+	if is_instance_valid(self):
+		_refresh_mode_button_labels()
+		# _update_selection_ui() already localizes the whole tree.
+		_update_selection_ui()
+	_lang_toggle_busy = false
 
 
 func _open_settings_overlay() -> void:

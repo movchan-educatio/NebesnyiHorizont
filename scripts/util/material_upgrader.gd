@@ -16,7 +16,7 @@ extends RefCounted
 
 const TEX_ROOT := "res://Assets/frontline/"
 const HALL_ROOT := "res://Assets/frontline/industrial_hall/"
-const PBR_ROOT := "res://Assets/Textures/PBR/"
+const PBR_ROOT := "res://Assets/textures/PBR/"
 
 const ARCH_WEATHER_SHADER := preload("res://shaders/arch_weathering.gdshader")
 const ARCH_WEATHER_DOUBLE_SHADER := preload("res://shaders/arch_weathering_double.gdshader")

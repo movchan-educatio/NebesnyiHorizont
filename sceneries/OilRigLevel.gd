@@ -108,6 +108,7 @@ func _load_map_async() -> void:
 	_setup_oilrig_gate_triggers()
 	await _yield_load_frame(76.0,
 			"DECK PROPS & BUOYS…" if en else "ОБЛАДНАННЯ ПАЛУБИ…")
+	get_tree().paused = false
 	await get_tree().physics_frame
 	await _build_oilrig_cc0_deck_props_async()
 	await _yield_load_frame(80.0,

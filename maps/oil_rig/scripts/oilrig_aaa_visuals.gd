@@ -12,6 +12,7 @@ extends RefCounted
 const STEEL_PBR_SHADER := preload("res://shaders/oilrig_steel_pbr.gdshader")
 const BEACON_DOME_SHADER := preload("res://shaders/oilrig_beacon_dome.gdshader")
 const BEACON_GLOW_SHADER := preload("res://shaders/oilrig_beacon_glow.gdshader")
+const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
 const FLAME_OUTER_MAT_PATH := "res://maps/oil_rig/materials/flame_outer.tres"
 const FLAME_CORE_MAT_PATH := "res://maps/oil_rig/materials/flame.tres"
 
@@ -341,7 +342,7 @@ static func _build_reflection_probes(root: Node3D, is_low: bool) -> void:
 		p.cull_mask = 1
 		var hero := bool(sp["hero"])
 		p.set_meta("hero", hero)
-		p.visible = hero or (not is_low)
+		ReflectionProbeStaggerScript.register_probe(p, hero or (not is_low))
 		probes_root.add_child(p)
 
 
@@ -611,7 +612,7 @@ static func sync_to_sun_and_quality(level_root: Node3D, map_instance: Node3D,
 		for ch in probes_root.get_children():
 			var p := ch as ReflectionProbe
 			if p != null:
-				p.visible = bool(p.get_meta("hero", true)) or (not is_low)
+				ReflectionProbeStaggerScript.sync_probe_visibility(p, bool(p.get_meta("hero", true)) or (not is_low))
 
 	var omni_root := level_root.find_child("OilRigDeckFloodlights", true, false)
 	if omni_root != null:

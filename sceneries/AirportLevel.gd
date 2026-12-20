@@ -60,6 +60,8 @@ static var _cached_apron_polys: Array = []
 static var _cached_taxi_polys: Array = []
 static var _cached_apron_bounds: Array[Rect2] = []
 static var _cached_taxi_bounds: Array[Rect2] = []
+static var _airport_sky_mat: PanoramaSkyMaterial = null
+static var _airport_model_cache: Dictionary = {}
 
 var _mats: Dictionary = {}
 var _hm_grid: Array = []
@@ -87,6 +89,8 @@ static func clear_static_caches() -> void:
 	_cached_taxi_bounds.clear()
 	_cached_hm_med = 0.0
 	_cached_hm_bounds = Vector4(-1000.0, 1000.0, -1000.0, 1000.0)
+	_airport_sky_mat = null
+	_airport_model_cache.clear()
 	AirportAaaVisualsScript.clear_static_caches()
 
 
@@ -127,43 +131,66 @@ func _ready() -> void:
 
 func _load_map_async() -> void:
 	var en := MenuUI.is_english()
+	var t_ap_start := Time.get_ticks_msec()
+	var t_ap := t_ap_start
 	_prepare_bedrock_floor()
-	await _maybe_yield_load(55.0,
+	await _maybe_yield_load(54.0,
 			"HEIGHTFIELD & DEM…" if en else "ПОБУДОВА РЕЛЬЄФУ АЕРОПОРТУ…")
 	_build_heightfield()
-	await _maybe_yield_load(60.0,
+	var t_hf := Time.get_ticks_msec() - t_ap
+	t_ap = Time.get_ticks_msec()
+	await _maybe_yield_load(58.0,
 			"AIRPORT PBR MATERIALS…" if en else "МАТЕРІАЛИ АЕРОПОРТУ…")
 	_build_airport_materials()
-	await _maybe_yield_load(64.0,
+	var t_mats := Time.get_ticks_msec() - t_ap
+	t_ap = Time.get_ticks_msec()
+	await _maybe_yield_load(61.0,
 			"TERMINAL & RUNWAY…" if en else "ТЕРМІНАЛ ТА ЗЛІТНА СМУГА…")
 	if _airport_world_built:
 		return
 	_airport_world_built = true
 	_airport_rng.seed = 480736
 	_build_airport_world_core()
-	await _maybe_yield_load(74.0,
+	var t_core := Time.get_ticks_msec() - t_ap
+	t_ap = Time.get_ticks_msec()
+	await _maybe_yield_load(67.0,
 			"HANGARS & INFRASTRUCTURE…" if en else "АНГАРИ ТА ІНФРАСТРУКТУРА…")
 	_build_airport_world_structures()
-	await _maybe_yield_load(80.0,
+	var t_structs := Time.get_ticks_msec() - t_ap
+	t_ap = Time.get_ticks_msec()
+	await _maybe_yield_load(71.0,
 			"RUNWAY MARKINGS…" if en else "РОЗМІТКА ЗПС ТА ПЕРОНУ…")
 	_build_runway_markings()
-	await _maybe_yield_load(84.0,
+	var t_mark := Time.get_ticks_msec() - t_ap
+	t_ap = Time.get_ticks_msec()
+	await _maybe_yield_load(74.0,
 			"AIRPORT PROPS…" if en else "ОБ'ЄКТИ АЕРОПОРТУ…")
 	_build_airport_props_multimesh()
-	await _maybe_yield_load(89.0,
+	var t_props := Time.get_ticks_msec() - t_ap
+	t_ap = Time.get_ticks_msec()
+	await _maybe_yield_load(77.0,
 			"VEGETATION & TREES…" if en else "РОСЛИННІСТЬ ТА ДЕРЕВА…")
 	_build_airport_trees()
-	await _maybe_yield_load(93.0,
+	var t_trees := Time.get_ticks_msec() - t_ap
+	t_ap = Time.get_ticks_msec()
+	await _maybe_yield_load(79.0,
 			"STEPPE GRASS…" if en else "СТЕПОВА ТРАВА…")
 	_build_airport_steppe_grass()
+	var t_grass := Time.get_ticks_msec() - t_ap
+	t_ap = Time.get_ticks_msec()
 	AirportAaaVisualsScript.build_airport_aaa_pass(
 			self,
 			get_node_or_null("Sun") as DirectionalLight3D,
 			Callable(self, "_surface_h"),
 			QualityManagerScript.get_active_level(),
 			QualityManagerScript.is_eco_mode())
-	_apply_airport_grade()
-	await _maybe_yield_load(96.0,
+	var t_aaa := Time.get_ticks_msec() - t_ap
+	print("[LOAD_TIMING] Airport total=%dms hf=%dms mats=%dms core=%dms structs=%dms markings=%dms props=%dms trees=%dms grass=%dms aaa=%dms" % [
+		Time.get_ticks_msec() - t_ap_start, t_hf, t_mats, t_core, t_structs, t_mark, t_props, t_trees, t_grass, t_aaa
+	])
+	# _apply_airport_grade() runs once inside BigLevel._tune_map_environment() right
+	# after QualityManager.apply_to_scene(), avoiding duplicate sky/material/LivingWorld work.
+	await _maybe_yield_load(82.0,
 			"FINALIZING AIRPORT…" if en else "ФІНАЛІЗАЦІЯ АЕРОПОРТУ…")
 
 
@@ -199,25 +226,29 @@ func _apply_airport_grade() -> void:
 		var env := we.environment
 		env.background_mode = Environment.BG_SKY
 		var sky := Sky.new()
-		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
-		var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) else null
-		if sky_tex != null:
-			var pm := PanoramaSkyMaterial.new()
-			pm.panorama = sky_tex
-			pm.filter = true
-			sky.sky_material = pm
+		if _airport_sky_mat != null:
+			sky.sky_material = _airport_sky_mat
 		else:
-			var sm := ProceduralSkyMaterial.new()
-			sm.sky_top_color = Color(0.24, 0.44, 0.68)
-			sm.sky_horizon_color = Color(0.88, 0.76, 0.60)
-			sm.sky_curve = 0.14
-			sm.sky_energy_multiplier = 0.96
-			sm.ground_bottom_color = Color(0.30, 0.27, 0.21)
-			sm.ground_horizon_color = Color(0.82, 0.72, 0.56)
-			sm.ground_curve = 0.10
-			sm.sun_angle_max = 6.0
-			sm.sun_curve = 0.05
-			sky.sky_material = sm
+			var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
+			var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) else null
+			if sky_tex != null:
+				var pm := PanoramaSkyMaterial.new()
+				pm.panorama = sky_tex
+				pm.filter = true
+				_airport_sky_mat = pm
+				sky.sky_material = pm
+			else:
+				var sm := ProceduralSkyMaterial.new()
+				sm.sky_top_color = Color(0.24, 0.44, 0.68)
+				sm.sky_horizon_color = Color(0.88, 0.76, 0.60)
+				sm.sky_curve = 0.14
+				sm.sky_energy_multiplier = 0.96
+				sm.ground_bottom_color = Color(0.30, 0.27, 0.21)
+				sm.ground_horizon_color = Color(0.82, 0.72, 0.56)
+				sm.ground_curve = 0.10
+				sm.sun_angle_max = 6.0
+				sm.sun_curve = 0.05
+				sky.sky_material = sm
 		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		env.sky = sky
 		QualityManagerScript.apply_daylight_preset(env, sun)
@@ -229,11 +260,6 @@ func _apply_airport_grade() -> void:
 			MaterialUpgrader.upgrade(self, "airport")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "airport", -11.0)
 		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.15)
-		if get_node_or_null("LivingWorld") == null:
-			var _lw := LivingWorld.new()
-			_lw.name = "LivingWorld"
-			add_child(_lw)
-			_lw.setup("airport", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
 
 	if sun != null:
 		sun.rotation_degrees = Vector3(-23.5, -56.0, 0.0)
@@ -372,6 +398,41 @@ func _build_heightfield() -> void:
 		_taxi_bounds = _cached_taxi_bounds
 		return
 
+	var use_hf_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var hf_cache_path := "user://terrain_cache/airport_hf_v1_%d_%d.bin" % [
+		FileAccess.get_modified_time(MAP_DATA + "dem_wide.json"),
+		FileAccess.get_modified_time(MAP_DATA + "geo_wide.json"),
+	]
+	if use_hf_cache and FileAccess.file_exists(hf_cache_path):
+		var cf := FileAccess.open(hf_cache_path, FileAccess.READ)
+		if cf != null:
+			var loaded: Variant = cf.get_var(false)
+			cf.close()
+			if loaded is Dictionary:
+				var d: Dictionary = loaded
+				_hm_grid = d.get("hm_grid", [])
+				_hm_med = float(d.get("hm_med", 0.0))
+				var hb: Vector4 = d.get("hm_bounds", Vector4(-1000.0, 1000.0, -1000.0, 1000.0))
+				_hm_x0 = hb.x; _hm_x1 = hb.y; _hm_y0 = hb.z; _hm_y1 = hb.w
+				_apron_polys = d.get("apron_polys", [])
+				_taxi_polys = d.get("taxi_polys", [])
+				var ab_raw: Array = d.get("apron_bounds", [])
+				var tb_raw: Array = d.get("taxi_bounds", [])
+				_apron_bounds.clear()
+				for r in ab_raw:
+					_apron_bounds.append(r as Rect2)
+				_taxi_bounds.clear()
+				for r in tb_raw:
+					_taxi_bounds.append(r as Rect2)
+				_cached_hm_grid = _hm_grid
+				_cached_hm_med = _hm_med
+				_cached_hm_bounds = hb
+				_cached_apron_polys = _apron_polys
+				_cached_taxi_polys = _taxi_polys
+				_cached_apron_bounds = _apron_bounds
+				_cached_taxi_bounds = _taxi_bounds
+				return
+
 	var f := FileAccess.open(MAP_DATA + "dem_wide.json", FileAccess.READ)
 	if f != null:
 		var dem: Variant = JSON.parse_string(f.get_as_text())
@@ -462,6 +523,20 @@ func _build_heightfield() -> void:
 	_cached_taxi_polys = _taxi_polys
 	_cached_apron_bounds = _apron_bounds
 	_cached_taxi_bounds = _taxi_bounds
+	if use_hf_cache and not _hm_grid.is_empty():
+		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+		var wcf := FileAccess.open(hf_cache_path, FileAccess.WRITE)
+		if wcf != null:
+			wcf.store_var({
+				"hm_grid": _hm_grid,
+				"hm_med": _hm_med,
+				"hm_bounds": _cached_hm_bounds,
+				"apron_polys": _apron_polys,
+				"taxi_polys": _taxi_polys,
+				"apron_bounds": _apron_bounds,
+				"taxi_bounds": _taxi_bounds,
+			})
+			wcf.close()
 
 
 func _terrain_h(x: float, z_godot: float) -> float:
@@ -554,22 +629,25 @@ func _is_on_paved_surface(x: float, z_godot: float, margin: float = 0.0) -> bool
 		if _in_poly_xy(x, ny, _taxi_polys[idx]):
 			return true
 	if margin > 0.1:
-		for off in [Vector2(margin, 0), Vector2(-margin, 0), Vector2(0, margin), Vector2(0, -margin)]:
-			var px: float = x + off.x
-			var py: float = ny + off.y
-			for idx in range(_apron_polys.size()):
-				if idx < _apron_bounds.size():
-					var b := _apron_bounds[idx]
-					if px < b.position.x or px > b.end.x or py < b.position.y or py > b.end.y:
-						continue
-				if _in_poly_xy(px, py, _apron_polys[idx]):
+		for idx in range(_apron_polys.size()):
+			if idx < _apron_bounds.size():
+				var b := _apron_bounds[idx]
+				if x < b.position.x - margin or x > b.end.x + margin \
+						or ny < b.position.y - margin or ny > b.end.y + margin:
+					continue
+			var poly: PackedVector2Array = _apron_polys[idx]
+			for off in [Vector2(margin, 0), Vector2(-margin, 0), Vector2(0, margin), Vector2(0, -margin)]:
+				if _in_poly_xy(x + off.x, ny + off.y, poly):
 					return true
-			for idx in range(_taxi_polys.size()):
-				if idx < _taxi_bounds.size():
-					var b := _taxi_bounds[idx]
-					if px < b.position.x or px > b.end.x or py < b.position.y or py > b.end.y:
-						continue
-				if _in_poly_xy(px, py, _taxi_polys[idx]):
+		for idx in range(_taxi_polys.size()):
+			if idx < _taxi_bounds.size():
+				var b := _taxi_bounds[idx]
+				if x < b.position.x - margin or x > b.end.x + margin \
+						or ny < b.position.y - margin or ny > b.end.y + margin:
+					continue
+			var poly: PackedVector2Array = _taxi_polys[idx]
+			for off in [Vector2(margin, 0), Vector2(-margin, 0), Vector2(0, margin), Vector2(0, -margin)]:
+				if _in_poly_xy(x + off.x, ny + off.y, poly):
 					return true
 	# Runway 08/26 strip (incl. shoulder buffer)
 	var rwy_ang := deg_to_rad(0.8)
@@ -866,23 +944,23 @@ func _build_airport_world_structures() -> void:
 	_build_airport_occluders()
 
 
-func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_colliders: bool,
-		node_name: String, scl := 1.0, minor_prop: bool = false, ground_floor_only: bool = false,
-		primitive_collider: bool = false) -> void:
+func _get_cached_airport_model(file: String, ground_floor_only: bool) -> Array:
+	var cache_key := "%s|%d" % [file, 1 if ground_floor_only else 0]
+	if _airport_model_cache.has(cache_key):
+		return _airport_model_cache[cache_key] as Array
 	var path := MAP_MODELS + file
 	if not ResourceLoader.exists(path):
 		push_warning("[Airport] missing model: " + path)
-		return
+		_airport_model_cache[cache_key] = []
+		return []
 	var packed := load(path) as PackedScene
 	if packed == null:
-		return
+		_airport_model_cache[cache_key] = []
+		return []
 	var inst := packed.instantiate() as Node3D
 	if inst == null:
-		return
-	inst.position = pos
-	inst.rotation.y = rot_y
-	inst.scale = Vector3.ONE * scl
-	add_child(inst)
+		_airport_model_cache[cache_key] = []
+		return []
 
 	var parts: Array[MeshInstance3D] = []
 	var stack: Array[Node] = [inst]
@@ -894,9 +972,13 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 			parts.append(n as MeshInstance3D)
 
 	var groups := {}
-	var root_inv := global_transform.affine_inverse()
 	for mi in parts:
-		var gt: Transform3D = root_inv * mi.global_transform
+		var gt: Transform3D = mi.transform
+		var pnode: Node = mi.get_parent()
+		while pnode != null and pnode != inst:
+			if pnode is Node3D:
+				gt = (pnode as Node3D).transform * gt
+			pnode = pnode.get_parent()
 		var m_lower := String(mi.name).to_lower()
 		for s in range(mi.mesh.get_surface_count()):
 			var sm := mi.mesh.surface_get_material(s)
@@ -906,63 +988,53 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 				# _build_runway_markings() renders single crisp ICAO markings.
 				continue
 			if not groups.has(key):
-				groups[key] = {
-					"v": PackedVector3Array(), "n": PackedVector3Array(),
-					"uv": PackedVector2Array(), "idx": PackedInt32Array(), "mat": sm,
-				}
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				groups[key] = {"st": st, "mat": sm, "count": 0}
 			var g: Dictionary = groups[key]
-			var arrays := mi.mesh.surface_get_arrays(s)
-			if arrays.is_empty():
-				continue
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var gv: PackedVector3Array = g["v"]
-			var gn: PackedVector3Array = g["n"]
-			var guv: PackedVector2Array = g["uv"]
-			var gidx: PackedInt32Array = g["idx"]
-			var base := gv.size()
-			for v in verts:
-				gv.append(gt * v)
-			if arrays.size() > Mesh.ARRAY_NORMAL and arrays[Mesh.ARRAY_NORMAL] != null:
-				for nv in arrays[Mesh.ARRAY_NORMAL]:
-					gn.append((gt.basis * nv).normalized())
-			else:
-				for _v in verts:
-					gn.append(Vector3.UP)
-			if arrays.size() > Mesh.ARRAY_TEX_UV and arrays[Mesh.ARRAY_TEX_UV] != null:
-				for uv in arrays[Mesh.ARRAY_TEX_UV]:
-					guv.append(uv)
-			else:
-				for _v in verts:
-					guv.append(Vector2.ZERO)
-			if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null:
-				for ix in arrays[Mesh.ARRAY_INDEX]:
-					gidx.append(base + int(ix))
-			else:
-				for vi in range(verts.size()):
-					gidx.append(base + vi)
-			g["v"] = gv
-			g["n"] = gn
-			g["uv"] = guv
-			g["idx"] = gidx
+			(g["st"] as SurfaceTool).append_from(mi.mesh, s, gt)
+			g["count"] = int(g["count"]) + 1
 
-	var no_col_mats := ["MarkingWhite", "MarkingYellow", "BrokenGlass"]
+	var entries: Array = []
 	for key in groups.keys():
 		var g2: Dictionary = groups[key]
-		if (g2["v"] as PackedVector3Array).is_empty():
+		if int(g2["count"]) == 0:
 			continue
-		var arr: Array = []
-		arr.resize(Mesh.ARRAY_MAX)
-		arr[Mesh.ARRAY_VERTEX] = g2["v"]
-		arr[Mesh.ARRAY_NORMAL] = g2["n"]
-		arr[Mesh.ARRAY_TEX_UV] = g2["uv"]
-		arr[Mesh.ARRAY_INDEX] = g2["idx"]
-		var merged := ArrayMesh.new()
-		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		var mi2 := MeshInstance3D.new()
-		mi2.name = "%s_%s" % [node_name, String(key) if key != "" else "Mat"]
-		mi2.mesh = merged
+		var merged := (g2["st"] as SurfaceTool).commit()
+		if merged == null or merged.get_surface_count() == 0:
+			continue
 		if g2["mat"] != null:
 			merged.surface_set_material(0, g2["mat"])
+		entries.append({
+			"key": String(key),
+			"mesh": merged,
+			"aabb": merged.get_aabb(),
+			"shape_2s": null,
+			"shape_1s": null,
+		})
+	inst.free()
+	_airport_model_cache[cache_key] = entries
+	return entries
+
+
+func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_colliders: bool,
+		node_name: String, scl := 1.0, minor_prop: bool = false, ground_floor_only: bool = false,
+		primitive_collider: bool = false) -> void:
+	var entries := _get_cached_airport_model(file, ground_floor_only)
+	if entries.is_empty():
+		return
+	var no_col_mats := ["MarkingWhite", "MarkingYellow", "BrokenGlass"]
+	for entry_v in entries:
+		var entry: Dictionary = entry_v
+		var key: String = entry["key"]
+		var merged: ArrayMesh = entry["mesh"]
+		var aabb: AABB = entry["aabb"]
+		var mi2 := MeshInstance3D.new()
+		mi2.name = "%s_%s" % [node_name, key if key != "" else "Mat"]
+		mi2.mesh = merged
+		mi2.position = pos
+		mi2.rotation.y = rot_y
+		mi2.scale = Vector3.ONE * scl
 		if not node_name.begins_with("PH"):
 			var mapped_mat: Material = _mats.get(key, _mats["Concrete"])
 			if node_name.begins_with("Hangar_"):
@@ -987,9 +1059,8 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 				mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 			mi2.visibility_range_end = 2200.0
 		add_child(mi2)
-		if with_colliders and not no_col_mats.has(String(key)):
+		if with_colliders and not no_col_mats.has(key):
 			if primitive_collider:
-				var aabb := merged.get_aabb()
 				var sb := StaticBody3D.new()
 				sb.name = mi2.name + "_Col"
 				sb.collision_layer = 1
@@ -1007,14 +1078,20 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 				cs.position = aabb.get_center()
 				sb.add_child(cs)
 				mi2.add_child(sb)
-			elif not ground_floor_only or String(key) in ["Steppe", "ApronSlab", "Asphalt"]:
-				var faces := merged.get_faces()
-				if not faces.is_empty():
-					var shape := ConcavePolygonShape3D.new()
-					# Keep ground surfaces single-sided; enforce two-sided collision on
-					# buildings/hangars/terminals so thin or inverted walls never allow clip-through.
-					shape.backface_collision = not (String(key) in ["Steppe", "ApronSlab", "Asphalt"])
-					shape.set_faces(faces)
+			elif not ground_floor_only or key in ["Steppe", "ApronSlab", "Asphalt"]:
+				var is_ground := key in ["Steppe", "ApronSlab", "Asphalt"]
+				var skey := "shape_1s" if is_ground else "shape_2s"
+				var shape := entry[skey] as ConcavePolygonShape3D
+				if shape == null:
+					var faces := merged.get_faces()
+					if not faces.is_empty():
+						shape = ConcavePolygonShape3D.new()
+						# Keep ground surfaces single-sided; enforce two-sided collision on
+						# buildings/hangars/terminals so thin or inverted walls never allow clip-through.
+						shape.backface_collision = not is_ground
+						shape.set_faces(faces)
+						entry[skey] = shape
+				if shape != null:
 					var sb := StaticBody3D.new()
 					sb.name = mi2.name + "_Col"
 					sb.collision_layer = 1
@@ -1023,9 +1100,6 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 					cs.shape = shape
 					sb.add_child(cs)
 					mi2.add_child(sb)
-	if inst.get_parent() != null:
-		inst.get_parent().remove_child(inst)
-	inst.free()
 
 
 func _spawn_airport_glb_multimesh(file: String, xfs: Array[Transform3D], node_name: String,
@@ -1064,59 +1138,22 @@ func _spawn_airport_glb_multimesh(file: String, xfs: Array[Transform3D], node_na
 			var sm := mi.mesh.surface_get_material(s)
 			var key := String(sm.resource_name) if sm != null else ""
 			if not groups.has(key):
-				groups[key] = {
-					"v": PackedVector3Array(), "n": PackedVector3Array(),
-					"uv": PackedVector2Array(), "idx": PackedInt32Array(), "mat": sm,
-				}
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				groups[key] = {"st": st, "mat": sm, "count": 0}
 			var g: Dictionary = groups[key]
-			var arrays := mi.mesh.surface_get_arrays(s)
-			if arrays.is_empty():
-				continue
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var gv: PackedVector3Array = g["v"]
-			var gn: PackedVector3Array = g["n"]
-			var guv: PackedVector2Array = g["uv"]
-			var gidx: PackedInt32Array = g["idx"]
-			var base := gv.size()
-			for v in verts:
-				gv.append(gt * v)
-			if arrays.size() > Mesh.ARRAY_NORMAL and arrays[Mesh.ARRAY_NORMAL] != null:
-				for nv in arrays[Mesh.ARRAY_NORMAL]:
-					gn.append((gt.basis * nv).normalized())
-			else:
-				for _v in verts:
-					gn.append(Vector3.UP)
-			if arrays.size() > Mesh.ARRAY_TEX_UV and arrays[Mesh.ARRAY_TEX_UV] != null:
-				for uv in arrays[Mesh.ARRAY_TEX_UV]:
-					guv.append(uv)
-			else:
-				for _v in verts:
-					guv.append(Vector2.ZERO)
-			if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null:
-				for ix in arrays[Mesh.ARRAY_INDEX]:
-					gidx.append(base + int(ix))
-			else:
-				for vi in range(verts.size()):
-					gidx.append(base + vi)
-			g["v"] = gv
-			g["n"] = gn
-			g["uv"] = guv
-			g["idx"] = gidx
+			(g["st"] as SurfaceTool).append_from(mi.mesh, s, gt)
+			g["count"] = int(g["count"]) + 1
 
 	var combined_aabb := AABB()
 	var has_aabb := false
 	for key in groups.keys():
 		var g2: Dictionary = groups[key]
-		if (g2["v"] as PackedVector3Array).is_empty():
+		if int(g2["count"]) == 0:
 			continue
-		var arr: Array = []
-		arr.resize(Mesh.ARRAY_MAX)
-		arr[Mesh.ARRAY_VERTEX] = g2["v"]
-		arr[Mesh.ARRAY_NORMAL] = g2["n"]
-		arr[Mesh.ARRAY_TEX_UV] = g2["uv"]
-		arr[Mesh.ARRAY_INDEX] = g2["idx"]
-		var merged := ArrayMesh.new()
-		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var merged := (g2["st"] as SurfaceTool).commit()
+		if merged == null or merged.get_surface_count() == 0:
+			continue
 		var maabb := merged.get_aabb()
 		combined_aabb = maabb if not has_aabb else combined_aabb.merge(maabb)
 		has_aabb = true

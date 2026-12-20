@@ -63,6 +63,36 @@ static var _god_ray_window_mat: ShaderMaterial = null
 static var _heat_haze_mat: ShaderMaterial = null
 
 
+static var _tex_disk_cache_loaded := false
+static var _tex_disk_cache: Dictionary = {}
+const AIRPORT_TEX_CACHE_PATH := "user://terrain_cache/airport_aaa_tex_v1.bin"
+
+
+static func _ensure_tex_disk_cache() -> void:
+	if _tex_disk_cache_loaded:
+		return
+	_tex_disk_cache_loaded = true
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		return
+	if FileAccess.file_exists(AIRPORT_TEX_CACHE_PATH):
+		var f := FileAccess.open(AIRPORT_TEX_CACHE_PATH, FileAccess.READ)
+		if f != null:
+			var loaded: Variant = f.get_var(false)
+			f.close()
+			if loaded is Dictionary:
+				_tex_disk_cache = loaded
+
+
+static func _save_tex_disk_cache() -> void:
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		return
+	DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+	var f := FileAccess.open(AIRPORT_TEX_CACHE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_var(_tex_disk_cache)
+		f.close()
+
+
 static func clear_static_caches() -> void:
 	_mat_cache.clear()
 	_agx_lut = null
@@ -75,6 +105,8 @@ static func clear_static_caches() -> void:
 	_god_ray_gate_mat = null
 	_god_ray_window_mat = null
 	_heat_haze_mat = null
+	_tex_disk_cache_loaded = false
+	_tex_disk_cache.clear()
 
 
 static func get_cinematic_agx_lut() -> GradientTexture1D:
@@ -118,15 +150,31 @@ static func _vnoise2(x: float, y: float) -> float:
 static func get_marking_paint_tex() -> ImageTexture:
 	if _marking_paint_tex != null:
 		return _marking_paint_tex
+	_ensure_tex_disk_cache()
 	var sz := 128
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var cached_bytes: Variant = _tex_disk_cache.get("marking", null)
+	if cached_bytes is PackedByteArray and (cached_bytes as PackedByteArray).size() == sz * sz * 4:
+		var cimg := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, cached_bytes as PackedByteArray)
+		_marking_paint_tex = ImageTexture.create_from_image(cimg)
+		return _marking_paint_tex
+	var bytes := PackedByteArray()
+	bytes.resize(sz * sz * 4)
+	var inv_sz := 1.0 / float(sz)
+	var off := 0
 	for py in range(sz):
+		var v := float(py) * inv_sz
 		for px in range(sz):
-			var u := float(px) / float(sz)
-			var v := float(py) / float(sz)
+			var u := float(px) * inv_sz
 			var n := _vnoise2(u * 14.0, v * 14.0) * 0.6 + _vnoise2(u * 36.0 + 4.1, v * 36.0 + 2.7) * 0.4
-			var val := lerpf(0.93, 1.0, n)
-			img.set_pixel(px, py, Color(val, val, val, 1.0))
+			var b := clampi(int(lerpf(0.93, 1.0, n) * 255.0), 0, 255)
+			bytes[off] = b
+			bytes[off + 1] = b
+			bytes[off + 2] = b
+			bytes[off + 3] = 255
+			off += 4
+	_tex_disk_cache["marking"] = bytes
+	_save_tex_disk_cache()
+	var img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, bytes)
 	_marking_paint_tex = ImageTexture.create_from_image(img)
 	return _marking_paint_tex
 
@@ -304,10 +352,19 @@ static func make_airport_surface_material(preset: String, albedo_tex: Texture2D,
 static func _ensure_tire_skid_textures() -> void:
 	if _skid_albedo_tex != null and _skid_orm_tex != null:
 		return
+	_ensure_tex_disk_cache()
 	var w := 512
 	var h := 256
-	var alb := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var orm := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var expected := w * h * 4
+	var c_alb: Variant = _tex_disk_cache.get("skid_alb", null)
+	var c_orm: Variant = _tex_disk_cache.get("skid_orm", null)
+	if c_alb is PackedByteArray and c_orm is PackedByteArray \
+			and (c_alb as PackedByteArray).size() == expected and (c_orm as PackedByteArray).size() == expected:
+		_skid_albedo_tex = ImageTexture.create_from_image(
+				Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, c_alb as PackedByteArray))
+		_skid_orm_tex = ImageTexture.create_from_image(
+				Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, c_orm as PackedByteArray))
+		return
 	# Wheel track centers across V (24 m runway touchdown swath): dual main bogies + center nose wheel.
 	var tracks: Array[Array] = [
 		[0.31, 0.022, 0.82],
@@ -320,44 +377,108 @@ static func _ensure_tire_skid_textures() -> void:
 		[0.24, 0.018, 0.40], # wider crosswind drift touchdowns
 		[0.76, 0.018, 0.40],
 	]
-	for py in range(h):
-		var v := float(py) / float(h - 1)
+	var inv_wm1 := 1.0 / float(w - 1)
+	var inv_hm1 := 1.0 / float(h - 1)
+	var num_tracks := tracks.size()
+	var end_fade_arr := PackedFloat32Array()
+	end_fade_arr.resize(w)
+	var t_center := PackedFloat32Array()
+	var t_tw := PackedFloat32Array()
+	var t_wt := PackedFloat32Array()
+	t_center.resize(num_tracks)
+	t_tw.resize(num_tracks)
+	t_wt.resize(num_tracks)
+	var drift_table: Array[PackedFloat32Array] = []
+	var start_table: Array[PackedFloat32Array] = []
+	for ti in range(num_tracks):
+		var tr: Array = tracks[ti]
+		var tc := float(tr[0])
+		t_center[ti] = tc
+		t_tw[ti] = float(tr[1])
+		t_wt[ti] = float(tr[2])
+		var d_arr := PackedFloat32Array()
+		var s_arr := PackedFloat32Array()
+		d_arr.resize(w)
+		s_arr.resize(w)
 		for px in range(w):
-			var u := float(px) / float(w - 1)
-			var end_fade := smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.84, 1.0, u))
+			var u := float(px) * inv_wm1
+			if ti == 0:
+				end_fade_arr[px] = smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.84, 1.0, u))
+			d_arr[px] = tc + (_vnoise2(u * 4.5 + tc * 19.0, tc * 7.3) - 0.5) * 0.036
+			s_arr[px] = _vnoise2(tc * 23.0 + 2.1, u * 3.8) * 0.72
+		drift_table.append(d_arr)
+		start_table.append(s_arr)
+	var alb_bytes := PackedByteArray()
+	var orm_bytes := PackedByteArray()
+	alb_bytes.resize(expected)
+	orm_bytes.resize(expected)
+	var off := 0
+	for py in range(h):
+		var v := float(py) * inv_hm1
+		for px in range(w):
+			var u := float(px) * inv_wm1
+			var end_fade := end_fade_arr[px]
 			var scrub := _vnoise2(u * 26.0 + 1.3, v * 10.0 + 5.1) * 0.55 + _vnoise2(u * 72.0, v * 48.0) * 0.45
+			var scrub_42 := scrub * 0.42
 			var streak_a := 0.0
-			for tr in tracks:
-				var tc := float(tr[0])
-				var tw := float(tr[1])
-				var wt := float(tr[2])
-				var drift := (_vnoise2(u * 4.5 + tc * 19.0, tc * 7.3) - 0.5) * 0.036
-				var dist := absf(v - (tc + drift))
-				var band := 1.0 - smoothstep(tw * 0.25, tw * 1.35, dist)
-				var start_var := _vnoise2(tc * 23.0 + 2.1, u * 3.8)
-				var touch_burst := smoothstep(0.18, 0.82, start_var * 0.72 + scrub * 0.42)
-				streak_a = maxf(streak_a, band * wt * touch_burst)
+			for ti in range(num_tracks):
+				var tw := t_tw[ti]
+				var dist := absf(v - drift_table[ti][px])
+				if dist < tw * 1.35:
+					var band := 1.0 - smoothstep(tw * 0.25, tw * 1.35, dist)
+					var touch_burst := smoothstep(0.18, 0.82, start_table[ti][px] + scrub_42)
+					streak_a = maxf(streak_a, band * t_wt[ti] * touch_burst)
 			var a := clampf(streak_a * end_fade * 0.96, 0.0, 0.95)
 			var c := lerpf(0.022, 0.055, 1.0 - scrub)
-			alb.set_pixel(px, py, Color(c, c * 0.99, c * 0.97, a))
+			var ab := clampi(int(a * 255.0), 0, 255)
+			alb_bytes[off] = clampi(int(c * 255.0), 0, 255)
+			alb_bytes[off + 1] = clampi(int(c * 0.99 * 255.0), 0, 255)
+			alb_bytes[off + 2] = clampi(int(c * 0.97 * 255.0), 0, 255)
+			alb_bytes[off + 3] = ab
 			var rough_v := lerpf(0.82, 0.62, clampf(a * 1.15, 0.0, 1.0))
-			orm.set_pixel(px, py, Color(1.0, rough_v, 0.0, a))
-	_skid_albedo_tex = ImageTexture.create_from_image(alb)
-	_skid_orm_tex = ImageTexture.create_from_image(orm)
+			orm_bytes[off] = 255
+			orm_bytes[off + 1] = clampi(int(rough_v * 255.0), 0, 255)
+			orm_bytes[off + 2] = 0
+			orm_bytes[off + 3] = ab
+			off += 4
+	_tex_disk_cache["skid_alb"] = alb_bytes
+	_tex_disk_cache["skid_orm"] = orm_bytes
+	_save_tex_disk_cache()
+	_skid_albedo_tex = ImageTexture.create_from_image(
+			Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, alb_bytes))
+	_skid_orm_tex = ImageTexture.create_from_image(
+			Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, orm_bytes))
 
 
 static func _ensure_oil_stain_textures() -> void:
 	if _oil_albedo_tex != null and _oil_orm_tex != null:
 		return
+	_ensure_tex_disk_cache()
 	var sz := 256
-	var alb := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-	var orm := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var expected := sz * sz * 4
+	var c_alb: Variant = _tex_disk_cache.get("oil_alb", null)
+	var c_orm: Variant = _tex_disk_cache.get("oil_orm", null)
+	if c_alb is PackedByteArray and c_orm is PackedByteArray \
+			and (c_alb as PackedByteArray).size() == expected and (c_orm as PackedByteArray).size() == expected:
+		_oil_albedo_tex = ImageTexture.create_from_image(
+				Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, c_alb as PackedByteArray))
+		_oil_orm_tex = ImageTexture.create_from_image(
+				Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, c_orm as PackedByteArray))
+		return
+	var alb_bytes := PackedByteArray()
+	var orm_bytes := PackedByteArray()
+	alb_bytes.resize(expected)
+	orm_bytes.resize(expected)
+	var inv_sm1 := 1.0 / float(sz - 1)
+	var off := 0
 	for py in range(sz):
-		var v := float(py) / float(sz - 1)
+		var v := float(py) * inv_sm1
+		var dv := (v - 0.5) * 2.0
+		var dv2 := dv * dv
 		for px in range(sz):
-			var u := float(px) / float(sz - 1)
-			var p := Vector2(u - 0.5, v - 0.5) * 2.0
-			var r := p.length()
+			var u := float(px) * inv_sm1
+			var du := (u - 0.5) * 2.0
+			var r := sqrt(du * du + dv2)
 			var n1 := _vnoise2(u * 5.2 + 2.4, v * 5.2 + 8.1)
 			var n2 := _vnoise2(u * 12.8 + 9.7, v * 12.8 + 1.9)
 			var n3 := _vnoise2(u * 26.0 + 4.5, v * 26.0 + 6.3)
@@ -366,27 +487,48 @@ static func _ensure_oil_stain_textures() -> void:
 			var outer := (1.0 - smoothstep(lobe - 0.24, lobe + 0.08, r)) * (1.0 - smoothstep(0.86, 1.0, r))
 			var core := (1.0 - smoothstep(lobe * 0.22, lobe * 0.62, r)) * outer
 			var a := clampf(outer * (0.68 + 0.42 * fbm), 0.0, 0.88)
-			# Dark brownish grease rim -> near-black viscous oil core
-			var cr := lerpf(0.095, 0.022, core)
-			var cg := lerpf(0.082, 0.020, core)
-			var cb := lerpf(0.062, 0.024, core)
-			alb.set_pixel(px, py, Color(cr, cg, cb, a))
-			var rgh := lerpf(0.76, 0.14, core)
-			orm.set_pixel(px, py, Color(1.0, rgh, 0.05, a))
-	_oil_albedo_tex = ImageTexture.create_from_image(alb)
-	_oil_orm_tex = ImageTexture.create_from_image(orm)
+			var ab := clampi(int(a * 255.0), 0, 255)
+			alb_bytes[off] = clampi(int(lerpf(0.095, 0.022, core) * 255.0), 0, 255)
+			alb_bytes[off + 1] = clampi(int(lerpf(0.082, 0.020, core) * 255.0), 0, 255)
+			alb_bytes[off + 2] = clampi(int(lerpf(0.062, 0.024, core) * 255.0), 0, 255)
+			alb_bytes[off + 3] = ab
+			orm_bytes[off] = 255
+			orm_bytes[off + 1] = clampi(int(lerpf(0.76, 0.14, core) * 255.0), 0, 255)
+			orm_bytes[off + 2] = 12
+			orm_bytes[off + 3] = ab
+			off += 4
+	_tex_disk_cache["oil_alb"] = alb_bytes
+	_tex_disk_cache["oil_orm"] = orm_bytes
+	_save_tex_disk_cache()
+	_oil_albedo_tex = ImageTexture.create_from_image(
+			Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, alb_bytes))
+	_oil_orm_tex = ImageTexture.create_from_image(
+			Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, orm_bytes))
 
 
 static func _ensure_crack_patch_texture() -> void:
 	if _crack_albedo_tex != null:
 		return
+	_ensure_tex_disk_cache()
 	var sz := 256
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var expected := sz * sz * 4
+	var c_crack: Variant = _tex_disk_cache.get("crack", null)
+	if c_crack is PackedByteArray and (c_crack as PackedByteArray).size() == expected:
+		_crack_albedo_tex = ImageTexture.create_from_image(
+				Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, c_crack as PackedByteArray))
+		return
+	var bytes := PackedByteArray()
+	bytes.resize(expected)
+	var inv_sm1 := 1.0 / float(sz - 1)
+	var off := 0
 	for py in range(sz):
-		var v := float(py) / float(sz - 1)
+		var v := float(py) * inv_sm1
+		var dv := (v - 0.5) * 2.0
+		var dv2 := dv * dv
 		for px in range(sz):
-			var u := float(px) / float(sz - 1)
-			var d := Vector2(u - 0.5, v - 0.5).length() * 2.0
+			var u := float(px) * inv_sm1
+			var du := (u - 0.5) * 2.0
+			var d := sqrt(du * du + dv2)
 			var edge_fade := 1.0 - smoothstep(0.55, 0.96, d)
 			var warp_x := (_vnoise2(u * 6.0 + 3.1, v * 6.0 + 7.4) - 0.5) * 0.16
 			var warp_y := (_vnoise2(u * 6.0 + 11.2, v * 6.0 + 2.9) - 0.5) * 0.16
@@ -397,8 +539,15 @@ static func _ensure_crack_patch_texture() -> void:
 			var tar_halo := smoothstep(0.76, 0.96, n_a) * 0.22
 			var a := clampf((maxf(c_main, c_branch) + tar_halo) * edge_fade, 0.0, 0.86)
 			var shade := lerpf(0.08, 0.03, c_main)
-			img.set_pixel(px, py, Color(shade, shade * 0.98, shade * 0.95, a))
-	_crack_albedo_tex = ImageTexture.create_from_image(img)
+			bytes[off] = clampi(int(shade * 255.0), 0, 255)
+			bytes[off + 1] = clampi(int(shade * 0.98 * 255.0), 0, 255)
+			bytes[off + 2] = clampi(int(shade * 0.95 * 255.0), 0, 255)
+			bytes[off + 3] = clampi(int(a * 255.0), 0, 255)
+			off += 4
+	_tex_disk_cache["crack"] = bytes
+	_save_tex_disk_cache()
+	_crack_albedo_tex = ImageTexture.create_from_image(
+			Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, bytes))
 
 
 static func _compute_sun_ray_dir(sun: DirectionalLight3D) -> Vector3:
@@ -749,6 +898,9 @@ static func _build_god_rays(parent: Node3D, sun: DirectionalLight3D,
 		add_shaft.call(tpos, 2.4, 6.2, len_t, "terminal", false, Vector3.ZERO, Vector3.ZERO, 0.0, false, 1.0)
 
 
+const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
+
+
 static func _build_reflection_probes(parent: Node3D, surface_fn: Callable, is_low: bool) -> void:
 	var probes_root := Node3D.new()
 	probes_root.name = "AirportReflectionProbes"
@@ -767,6 +919,7 @@ static func _build_reflection_probes(parent: Node3D, surface_fn: Callable, is_lo
 	p_apron.enable_shadows = false
 	p_apron.blend_distance = 14.0
 	p_apron.cull_mask = 1
+	ReflectionProbeStaggerScript.register_probe(p_apron, true)
 	probes_root.add_child(p_apron)
 
 	var hw_y := float(surface_fn.call(-155.0, -135.0)) if surface_fn.is_valid() else 0.35
@@ -786,6 +939,7 @@ static func _build_reflection_probes(parent: Node3D, surface_fn: Callable, is_lo
 	p_hw.enable_shadows = false
 	p_hw.blend_distance = 5.0
 	p_hw.cull_mask = 1
+	ReflectionProbeStaggerScript.register_probe(p_hw, true)
 	probes_root.add_child(p_hw)
 
 	var ha_y := float(surface_fn.call(340.0, -185.0)) if surface_fn.is_valid() else 0.35
@@ -805,7 +959,7 @@ static func _build_reflection_probes(parent: Node3D, surface_fn: Callable, is_lo
 	p_ha.enable_shadows = false
 	p_ha.blend_distance = 5.0
 	p_ha.cull_mask = 1
-	p_ha.visible = not is_low
+	ReflectionProbeStaggerScript.register_probe(p_ha, not is_low)
 	probes_root.add_child(p_ha)
 
 
@@ -880,7 +1034,7 @@ static func sync_to_sun_and_quality(level_root: Node3D, sun: DirectionalLight3D,
 
 	var p_ha := level_root.find_child("AirportReflectionProbe_HangarA", true, false) as ReflectionProbe
 	if p_ha != null:
-		p_ha.visible = not is_low
+		ReflectionProbeStaggerScript.sync_probe_visibility(p_ha, not is_low)
 
 	var haze := level_root.find_child("AirportHorizonHeatHaze", true, false) as MeshInstance3D
 	if haze != null:

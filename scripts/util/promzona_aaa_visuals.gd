@@ -27,6 +27,34 @@ static var _damp_decal_orm: ImageTexture = null
 static var _slab_mat_cache: Dictionary = {}
 static var _water_mat: ShaderMaterial = null
 static var _mist_mat: ShaderMaterial = null
+static var _tex_disk_cache_loaded := false
+static var _tex_disk_cache: Dictionary = {}
+const PROMZONA_TEX_CACHE_PATH := "user://terrain_cache/promzona_aaa_tex_v1.bin"
+
+
+static func _ensure_tex_disk_cache() -> void:
+	if _tex_disk_cache_loaded:
+		return
+	_tex_disk_cache_loaded = true
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		return
+	if FileAccess.file_exists(PROMZONA_TEX_CACHE_PATH):
+		var f := FileAccess.open(PROMZONA_TEX_CACHE_PATH, FileAccess.READ)
+		if f != null:
+			var loaded: Variant = f.get_var(false)
+			f.close()
+			if loaded is Dictionary:
+				_tex_disk_cache = loaded
+
+
+static func _save_tex_disk_cache() -> void:
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		return
+	DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+	var f := FileAccess.open(PROMZONA_TEX_CACHE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_var(_tex_disk_cache)
+		f.close()
 
 
 static func clear_static_caches() -> void:
@@ -41,6 +69,8 @@ static func clear_static_caches() -> void:
 	_slab_mat_cache.clear()
 	_water_mat = null
 	_mist_mat = null
+	_tex_disk_cache_loaded = false
+	_tex_disk_cache.clear()
 
 
 static func get_cinematic_agx_lut() -> GradientTexture1D:
@@ -783,57 +813,102 @@ static func _build_ground_mist(parent: Node3D, level: Node3D, is_low: bool) -> v
 static func _ensure_rust_streak_textures() -> void:
 	if _rust_decal_albedo != null and _rust_decal_orm != null:
 		return
+	_ensure_tex_disk_cache()
 	var sz := 256
-	var alb := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var expected := sz * sz * 4
 	var orm := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	# Matte iron-oxide rust (roughness ~ 0.88)
+	orm.fill(Color(0.68, 0.88, 0.0, 1.0))
+	var c_alb: Variant = _tex_disk_cache.get("rust_alb", null)
+	if c_alb is PackedByteArray and (c_alb as PackedByteArray).size() == expected:
+		_rust_decal_albedo = ImageTexture.create_from_image(
+				Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, c_alb as PackedByteArray))
+		_rust_decal_orm = ImageTexture.create_from_image(orm)
+		return
+	var alb_bytes := PackedByteArray()
+	alb_bytes.resize(expected)
+	var inv_sz := 1.0 / float(sz)
+	var off := 0
 	for py in range(sz):
-		var v := float(py) / float(sz)
+		var v := float(py) * inv_sz
+		var edge_v := smoothstep(0.0, 0.14, v) * (1.0 - smoothstep(0.55, 1.0, v))
+		var v_32 := v * 3.2
+		var v_65 := v * 6.5
+		var v_28 := v * 28.0 + 5.7
+		var thresh_lo := 0.28 + v * 0.24
 		for px in range(sz):
-			var u := float(px) / float(sz)
+			var u := float(px) * inv_sz
 			var dx := absf(u - 0.5) * 2.0
 			var edge_x := 1.0 - smoothstep(0.55, 1.0, dx)
-			var edge_top := smoothstep(0.0, 0.14, v)
-			var edge_bot := 1.0 - smoothstep(0.55, 1.0, v)
-			var n_finger := _vnoise2(u * 14.0 + 2.3, v * 3.2) * 0.65 + _vnoise2(u * 29.0 + 7.1, v * 6.5) * 0.35
-			var n_fine := _vnoise2(u * 42.0, v * 28.0 + 5.7)
-			var finger := smoothstep(0.28 + v * 0.24, 0.82, n_finger)
-			var a := clampf(finger * edge_x * edge_top * edge_bot * (0.78 + 0.22 * n_fine), 0.0, 0.90)
+			var n_finger := _vnoise2(u * 14.0 + 2.3, v_32) * 0.65 + _vnoise2(u * 29.0 + 7.1, v_65) * 0.35
+			var n_fine := _vnoise2(u * 42.0, v_28)
+			var finger := smoothstep(thresh_lo, 0.82, n_finger)
+			var a := clampf(finger * edge_x * edge_v * (0.78 + 0.22 * n_fine), 0.0, 0.90)
 			var dark := lerpf(0.52, 1.0, n_fine)
-			var r := lerpf(0.24, 0.44, n_finger) * dark
-			var g := lerpf(0.11, 0.20, n_finger) * dark
-			var b := lerpf(0.05, 0.09, n_finger) * dark
-			alb.set_pixel(px, py, Color(r, g, b, a))
-			# Matte iron-oxide rust (roughness ~ 0.88)
-			orm.set_pixel(px, py, Color(0.68, 0.88, 0.0, 1.0))
-	_rust_decal_albedo = ImageTexture.create_from_image(alb)
+			alb_bytes[off] = clampi(int(lerpf(0.24, 0.44, n_finger) * dark * 255.0), 0, 255)
+			alb_bytes[off + 1] = clampi(int(lerpf(0.11, 0.20, n_finger) * dark * 255.0), 0, 255)
+			alb_bytes[off + 2] = clampi(int(lerpf(0.05, 0.09, n_finger) * dark * 255.0), 0, 255)
+			alb_bytes[off + 3] = clampi(int(a * 255.0), 0, 255)
+			off += 4
+	_tex_disk_cache["rust_alb"] = alb_bytes
+	_save_tex_disk_cache()
+	_rust_decal_albedo = ImageTexture.create_from_image(
+			Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, alb_bytes))
 	_rust_decal_orm = ImageTexture.create_from_image(orm)
 
 
 static func _ensure_damp_stain_textures() -> void:
 	if _damp_decal_albedo != null and _damp_decal_orm != null:
 		return
+	_ensure_tex_disk_cache()
 	var sz := 256
-	var alb := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-	var orm := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var expected := sz * sz * 4
+	var c_alb: Variant = _tex_disk_cache.get("damp_alb", null)
+	var c_orm: Variant = _tex_disk_cache.get("damp_orm", null)
+	if c_alb is PackedByteArray and c_orm is PackedByteArray \
+			and (c_alb as PackedByteArray).size() == expected and (c_orm as PackedByteArray).size() == expected:
+		_damp_decal_albedo = ImageTexture.create_from_image(
+				Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, c_alb as PackedByteArray))
+		_damp_decal_orm = ImageTexture.create_from_image(
+				Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, c_orm as PackedByteArray))
+		return
+	var alb_bytes := PackedByteArray()
+	var orm_bytes := PackedByteArray()
+	alb_bytes.resize(expected)
+	orm_bytes.resize(expected)
+	var inv_sz := 1.0 / float(sz)
+	var off := 0
 	for py in range(sz):
-		var v := float(py) / float(sz)
+		var v := float(py) * inv_sz
+		var dv := (v - 0.5) * 2.0
+		var dv2 := dv * dv
 		for px in range(sz):
-			var u := float(px) / float(sz)
+			var u := float(px) * inv_sz
 			var du := (u - 0.5) * 2.0
-			var dv := (v - 0.5) * 2.0
-			var dist := sqrt(du * du + dv * dv)
+			var dist := sqrt(du * du + dv2)
 			var n1 := _vnoise2(u * 5.2 + 1.9, v * 5.2 + 3.7)
 			var n2 := _vnoise2(u * 13.0 + 8.3, v * 13.0 - 4.1)
 			var mask := clampf(1.0 - smoothstep(0.32, 0.96, dist + (n1 - 0.5) * 0.42 + (n2 - 0.5) * 0.18), 0.0, 1.0)
 			var core := smoothstep(0.45, 0.88, mask)
 			var a := clampf(mask * 0.78, 0.0, 0.78)
 			var lum := lerpf(0.22, 0.10, core)
-			alb.set_pixel(px, py, Color(lum * 0.95, lum * 1.00, lum * 0.96, a))
+			alb_bytes[off] = clampi(int(lum * 0.95 * 255.0), 0, 255)
+			alb_bytes[off + 1] = clampi(int(lum * 255.0), 0, 255)
+			alb_bytes[off + 2] = clampi(int(lum * 0.96 * 255.0), 0, 255)
+			alb_bytes[off + 3] = clampi(int(a * 255.0), 0, 255)
 			# Glossy wet core (0.10-0.18 roughness) tapering to damp rim (0.42)
-			var rough := lerpf(0.42, 0.12, core)
-			orm.set_pixel(px, py, Color(lerpf(0.85, 0.58, core), rough, 0.0, 1.0))
-	_damp_decal_albedo = ImageTexture.create_from_image(alb)
-	_damp_decal_orm = ImageTexture.create_from_image(orm)
+			orm_bytes[off] = clampi(int(lerpf(0.85, 0.58, core) * 255.0), 0, 255)
+			orm_bytes[off + 1] = clampi(int(lerpf(0.42, 0.12, core) * 255.0), 0, 255)
+			orm_bytes[off + 2] = 0
+			orm_bytes[off + 3] = 255
+			off += 4
+	_tex_disk_cache["damp_alb"] = alb_bytes
+	_tex_disk_cache["damp_orm"] = orm_bytes
+	_save_tex_disk_cache()
+	_damp_decal_albedo = ImageTexture.create_from_image(
+			Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, alb_bytes))
+	_damp_decal_orm = ImageTexture.create_from_image(
+			Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, orm_bytes))
 
 
 static func _compute_node_aabb(node: Node3D) -> AABB:
@@ -998,6 +1073,9 @@ static func _build_slab_weather_decals(parent: Node3D, height_fn: Callable, is_l
 	add_vert.call(Vector3(-140.0, nh_gy + 4.4, -120.0), Vector3(1.0, 0.0, 0.0), 7.0, 7.2, true, 0.78, false)
 
 
+const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
+
+
 static func _build_reflection_probes(parent: Node3D, base_y: float) -> void:
 	var probes_root := Node3D.new()
 	probes_root.name = "PromzonaReflectionProbes"
@@ -1016,6 +1094,7 @@ static func _build_reflection_probes(parent: Node3D, base_y: float) -> void:
 	p_canal.box_projection = true
 	p_canal.enable_shadows = false
 	p_canal.cull_mask = 1
+	ReflectionProbeStaggerScript.register_probe(p_canal, true)
 	probes_root.add_child(p_canal)
 
 	var p_yard := ReflectionProbe.new()
@@ -1031,6 +1110,7 @@ static func _build_reflection_probes(parent: Node3D, base_y: float) -> void:
 	p_yard.box_projection = true
 	p_yard.enable_shadows = false
 	p_yard.cull_mask = 1
+	ReflectionProbeStaggerScript.register_probe(p_yard, true)
 	probes_root.add_child(p_yard)
 
 

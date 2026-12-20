@@ -48,6 +48,7 @@ const DroneWeaponControllerScript = preload("res://combat/drone_weapon_controlle
 const LivingWorldScript = preload("res://scripts/util/living_world.gd")
 const PromzonaAaaVisualsScript := preload("res://scripts/util/promzona_aaa_visuals.gd")
 const OperatorLaunchControllerScript := preload("res://scripts/util/operator_launch_controller.gd")
+const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -646,10 +647,17 @@ func _ready() -> void:
 
 	_map_root = get_node_or_null("MapRoot") as Node3D
 	_triggers = get_node_or_null("Triggers") as Node3D
-	MemoryManagerScript.set_active_map_id(_get_current_map_id())
+	var t_ready_start := Time.get_ticks_msec()
+	var t_step := t_ready_start
+	var map_timing_id := _get_current_map_id()
+	MemoryManagerScript.set_active_map_id(map_timing_id)
 	_set_load_progress(52.0,
 			"ЗАВАНТАЖЕННЯ РЕЛЬЄФУ…" if not MenuUI.is_english() else "LOADING TERRAIN…")
 	await _load_map_async()
+	var t_map_ms := Time.get_ticks_msec() - t_step
+	t_step = Time.get_ticks_msec()
+	# Ensure tree is unpaused before awaiting physics_frame so loading can never hang.
+	get_tree().paused = false
 	# Let the freshly instantiated map register its collision before probing it.
 	await get_tree().physics_frame
 	if _is_authored_glb_map():
@@ -664,6 +672,8 @@ func _ready() -> void:
 				if not probe_hit.is_empty():
 					break
 			await get_tree().physics_frame
+	var t_probe_ms := Time.get_ticks_msec() - t_step
+	t_step = Time.get_ticks_msec()
 
 	# PauseMenu defers MobileMenu._ready(), which reloads Menu.cfg / HUD.cfg on
 	# frame 1 and can clobber env-var or menu-chosen flight mode/preset/HUD.
@@ -695,6 +705,8 @@ func _ready() -> void:
 		_mission_offset = Vector3(randf_range(-28.0, 28.0), 0.0,
 				randf_range(-22.0, 22.0))
 	_place_drone_over_ground()
+	var t_place_ms := Time.get_ticks_msec() - t_step
+	t_step = Time.get_ticks_msec()
 	if d != null and not has_meta("disable_procedural_grass"):
 		var g_cnt := int(QualityManagerScript.get_value("grass_count", 2200))
 		var g_rad := float(QualityManagerScript.get_value("grass_range", 75.0))
@@ -728,6 +740,8 @@ func _ready() -> void:
 			var grass_center := Vector3(d.global_position.x, _ground_y,
 					d.global_position.z)
 			fg.prime(grass_center)
+	var t_grass_ms := Time.get_ticks_msec() - t_step
+	t_step = Time.get_ticks_msec()
 	_hide_drone_visuals(d)
 	var preset_drone := get_node_or_null("Drone")
 	if preset_drone != null:
@@ -762,13 +776,15 @@ func _ready() -> void:
 			var qlvl := QualityManager.get_active_level()
 			ambient.rate_scale = 2.4 if qlvl == QualityManager.Level.LOW else (1.5 if qlvl == QualityManager.Level.MEDIUM else 1.0)
 			add_child(ambient)
-	if not OS.has_environment("QA_NO_AMBIENT"):
+	if not OS.has_environment("QA_NO_AMBIENT") and get_node_or_null("LivingWorld") == null:
 		_living_world = LivingWorldScript.new()
 		_living_world.name = "LivingWorld"
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, frontline_map if frontline_map != "" else "promzona", -11.0)
 		add_child(_living_world)
 		_living_world.call("setup", frontline_map, get_node_or_null("Drone") as Node3D,
 				QualityManagerScript.get_active_level(), _ground_y)
+	var t_props_ms := Time.get_ticks_msec() - t_step
+	t_step = Time.get_ticks_msec()
 	_set_load_progress(83.0,
 			"РОЗМІЩЕННЯ ТЕХНІКИ ТА ЦІЛЕЙ…" if not MenuUI.is_english() else "SPAWNING UNITS & TARGETS…")
 	# Valley closed scenic railway loop, moving train, and railway station
@@ -786,6 +802,8 @@ func _ready() -> void:
 			"ОПТИМІЗАЦІЯ ГРАФІКИ…" if not MenuUI.is_english() else "OPTIMIZING GRAPHICS…")
 	QualityManagerScript.apply_to_scene(self)
 	_tune_map_environment()
+	var t_gfx_ms := Time.get_ticks_msec() - t_step
+	t_step = Time.get_ticks_msec()
 	await _maybe_yield_load(92.0,
 			"ПІДГОТОВКА HUD ТА АУДІО…" if not MenuUI.is_english() else "PREPARING HUD & AUDIO…")
 	CombatSfx.prewarm()
@@ -811,12 +829,20 @@ func _ready() -> void:
 	_setup_weather()
 	_setup_vision_overlay()
 	_apply_osd_colors()
-	await _maybe_yield_load(98.0,
+	var t_hud_ms := Time.get_ticks_msec() - t_step
+	t_step = Time.get_ticks_msec()
+	await _maybe_yield_load(94.0,
 			"ЗАПУСК МІСІЇ…" if not MenuUI.is_english() else "LAUNCHING MISSION…")
 	if not _defer_loading_dismiss:
 		await _dismiss_global_loading_overlay()
 		if not is_inside_tree() or not is_instance_valid(self):
 			return
+	else:
+		await ReflectionProbeStaggerScript.activate_staggered(self, get_tree())
+		if not is_inside_tree() or not is_instance_valid(self):
+			return
+	var t_prewarm_ms := Time.get_ticks_msec() - t_step
+	t_step = Time.get_ticks_msec()
 	# Mission entry always shows the flight HUD.  A stale "OSD off" from an
 	# earlier session used to hide every label after returning from the menu.
 	_osd_visible = true
@@ -847,11 +873,35 @@ func _ready() -> void:
 
 	print("[BigLevel] ready complete mode=", Global.play_mode,
 			" flytest=", OS.has_environment("DRONE_FLYTEST"))
+	var t_op_start := Time.get_ticks_msec()
 	if _should_use_operator_launch():
-		_operator_launch = OperatorLaunchControllerScript.new()
-		_operator_launch.name = "OperatorLaunchController"
-		add_child(_operator_launch)
-		_operator_launch.call("begin", self)
+		var op_node: Node = OperatorLaunchControllerScript.new()
+		if op_node != null:
+			op_node.name = "OperatorLaunchController"
+			add_child(op_node)
+			var op_ok := false
+			if op_node.has_method("begin"):
+				op_ok = bool(op_node.call("begin", self))
+			if op_ok:
+				_operator_launch = op_node
+			else:
+				push_warning("[BigLevel] OperatorLaunchController.begin failed — skipping cleanly to avoid 95% hang")
+				op_node.queue_free()
+				_operator_launch = null
+				var fallback_drone := get_node_or_null("Drone") as Node3D
+				if fallback_drone != null:
+					fallback_drone.visible = true
+				var fallback_cam := get_node_or_null("Drone/FPVCamera") as Camera3D
+				if fallback_cam != null:
+					fallback_cam.current = true
+				if _hud != null and is_instance_valid(_hud):
+					_hud.visible = true
+	var t_op_ms := Time.get_ticks_msec() - t_op_start
+	var t_total_ms := Time.get_ticks_msec() - t_ready_start
+	print("[LOAD_TIMING] BigLevel map=%s total=%dms map=%dms probe=%dms place=%dms grass=%dms props=%dms gfx=%dms hud=%dms prewarm=%dms op_launch=%dms" % [
+		map_timing_id, t_total_ms, t_map_ms, t_probe_ms, t_place_ms, t_grass_ms, t_props_ms, t_gfx_ms, t_hud_ms, t_prewarm_ms, t_op_ms])
+	_set_load_progress(100.0,
+			"ГОТОВО ДО ВИЛЬОТУ" if not MenuUI.is_english() else "READY FOR TAKEOFF")
 	is_level_ready = true
 	level_load_completed.emit()
 	if OS.has_environment("DRONE_HIDE_NODE"):
@@ -1410,7 +1460,7 @@ func _biome() -> Dictionary:
 
 
 func _upgrade_environment() -> void:
-	VisualEnhancer.apply_to_scene(self)
+	VisualEnhancer.apply_to_scene(self, false)
 
 
 ## Per-map atmosphere: the same reference grade, tuned so the four maps do not
@@ -10512,6 +10562,7 @@ func _dismiss_global_loading_overlay() -> void:
 			await _prewarm_scene_rendering()
 			if not is_inside_tree() or not is_instance_valid(self):
 				return
+		await ReflectionProbeStaggerScript.activate_staggered(self, tree)
 		return
 	# Pay the shader/texture/shadow-cascade upload cost while the loading card
 	# is still covering the screen.  Without this the first frame after the
@@ -10524,6 +10575,11 @@ func _dismiss_global_loading_overlay() -> void:
 		await _prewarm_scene_rendering()
 		if not is_inside_tree() or not is_instance_valid(self):
 			return
+	# Activate ReflectionProbes strictly 1 per frame AFTER shader prewarm so iOS Metal
+	# never renders 2-4 cubemaps in the same frame as PSO compilation (100% probes kept).
+	await ReflectionProbeStaggerScript.activate_staggered(self, tree)
+	if not is_inside_tree() or not is_instance_valid(self):
+		return
 	if is_instance_valid(overlay) and bool(overlay.get_meta("managed_by_async_loader", false)):
 		return
 	_set_load_progress(100.0,
@@ -10547,7 +10603,7 @@ func _prewarm_scene_rendering() -> void:
 	if _session_prewarmed_keys.has(cache_key) and not OS.has_environment("DRONE_PREWARM_TEST"):
 		return
 	var warm_text := "КОМПІЛЯЦІЯ ШЕЙДЕРІВ…" if not MenuUI.is_english() else "WARMING SHADERS…"
-	_set_load_progress(86.0, warm_text)
+	_set_load_progress(95.0, warm_text)
 	var drone := get_node_or_null("Drone") as Drone
 	if drone == null or not is_instance_valid(drone):
 		return
@@ -10567,16 +10623,16 @@ func _prewarm_scene_rendering() -> void:
 	cam.current = true
 	var eye := drone.global_position + Vector3(0.0, 18.0, 0.0)
 	var worst_ms := 0.0
-	var warm_explosion: Node = null
-	var prewarm_rig: Node3D = null
+	var prewarmer_script = load("res://scripts/util/shader_prewarmer.gd")
+	if prewarmer_script != null:
+		var pw_res: Dictionary = await prewarmer_script.prewarm_budgeted(self, cam, _prewarm_map_id(), 40.0)
+		worst_ms = maxf(worst_ms, float(pw_res.get("worst_frame_ms", 0.0)))
+	if not is_inside_tree() or not is_instance_valid(self) or not is_instance_valid(cam):
+		if cam != null and is_instance_valid(cam):
+			cam.queue_free()
+		return
 	if not _session_combat_fx_warmed:
 		_session_combat_fx_warmed = true
-		var prewarmer_script = load("res://scripts/util/shader_prewarmer.gd")
-		if prewarmer_script != null:
-			prewarm_rig = prewarmer_script.prewarm_all(self, cam)
-		await tree.process_frame
-		if not is_inside_tree() or not is_instance_valid(self) or not is_instance_valid(cam):
-			return
 		ReconKillCamScript.prewarm()
 		KamikazeDroneScript.prewarm()
 	var sweep_steps := 1 if (OS.get_name() in ["iOS", "Android"]) else 2
@@ -10584,23 +10640,17 @@ func _prewarm_scene_rendering() -> void:
 		var yaw := TAU * float(i) / float(sweep_steps)
 		cam.global_position = eye
 		cam.look_at(eye + Vector3(sin(yaw) * 320.0, -58.0, cos(yaw) * 320.0), Vector3.UP)
-		_set_load_progress(88.0 + float(i + 1) * 4.5, warm_text)
+		_set_load_progress(95.5 + float(i + 1) * 1.25, warm_text)
 		var t0 := Time.get_ticks_usec()
 		await tree.process_frame
 		if not is_inside_tree() or not is_instance_valid(self) \
 				or not is_instance_valid(cam):
-			if prewarm_rig != null and is_instance_valid(prewarm_rig):
-				prewarm_rig.queue_free()
 			if cam != null and is_instance_valid(cam):
 				cam.queue_free()
 			return
 		worst_ms = maxf(worst_ms, float(Time.get_ticks_usec() - t0) / 1000.0)
-	if prewarm_rig != null and is_instance_valid(prewarm_rig):
-		prewarm_rig.queue_free()
-	if warm_explosion != null and is_instance_valid(warm_explosion):
-		warm_explosion.queue_free()
-	_set_load_progress(98.0, warm_text)
-	print("[PREWARM] compact_sweep worst_frame_ms=%.1f" % worst_ms)
+	_set_load_progress(98.5, warm_text)
+	print("[PREWARM] compact_budgeted_sweep map=%s worst_frame_ms=%.1f" % [_prewarm_map_id(), worst_ms])
 	if prev != null and is_instance_valid(prev):
 		prev.current = true
 	elif is_instance_valid(drone):

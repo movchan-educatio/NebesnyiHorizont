@@ -205,7 +205,7 @@ static func enhance_camera(cam: Camera3D) -> void:
 	attrs.exposure_multiplier = 1.0
 
 
-static func apply_to_scene(scene_root: Node3D) -> void:
+static func apply_to_scene(scene_root: Node3D, apply_quality: bool = true) -> void:
 	if scene_root == null:
 		return
 	var world_env := scene_root.get_node_or_null("WorldEnvironment") as WorldEnvironment
@@ -254,7 +254,8 @@ static func apply_to_scene(scene_root: Node3D) -> void:
 		_spawn_air_dust(cam)
 
 	# Apply active graphics quality tier (LOW / MEDIUM / HIGH)
-	QUALITY_MANAGER.apply_to_scene(scene_root)
+	if apply_quality:
+		QUALITY_MANAGER.apply_to_scene(scene_root)
 
 	# Adaptive internal resolution keeps the 120 FPS target on weaker GPUs.
 	if scene_root.get_node_or_null("PerformanceGovernor") == null:

@@ -23,6 +23,22 @@ const AUTHORED_LOOP_ANIMS := ["Idle_Ready", "Walk_Terrain", "Sprint_Terrain",
 const AUTHORED_ONESHOT_ANIMS := ["Hit_React", "Death_Collapse"]
 
 static var _stripped_mesh_cache: Dictionary = {}
+static var _scene_cache: Dictionary = {}
+static var _shared_anim_library: AnimationLibrary = null
+
+
+static func _load_scene_cached(path: String) -> PackedScene:
+	if _scene_cache.has(path):
+		return _scene_cache[path] as PackedScene
+	var packed := load(path) as PackedScene
+	if packed != null:
+		_scene_cache[path] = packed
+	return packed
+
+
+static func clear_static_caches() -> void:
+	_scene_cache.clear()
+	_shared_anim_library = null
 
 static func normalize_variant_id(raw: String) -> String:
 	var v := raw.strip_edges().to_lower()
@@ -143,7 +159,7 @@ func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 	_uses_authored_anims = path == ASSAULT_MODEL_PATH \
 			or path == HEAVY_MODEL_PATH or path == SNIPER_MODEL_PATH
 	_legacy_spetsnaz = path == SPETSNAZ_MODEL_PATH
-	var packed := load(path) as PackedScene
+	var packed := _load_scene_cached(path)
 	if packed == null:
 		push_warning("[DetailSoldier] missing " + path)
 		return false
@@ -543,13 +559,16 @@ func _ensure_clip_preview() -> void:
 	clip_player.name = "ClipPreview"
 	add_child(clip_player)
 	var library := AnimationLibrary.new()
-	for clip_name in ["Idle", "Walk", "Run", "Aim", "Fire", "Reload", "Hit", "Death"]:
-		var path := "res://Assets/combat/animations/soldier_%s.tres" % clip_name
-		if ResourceLoader.exists(path):
-			var clip := load(path) as Animation
-			if clip != null:
-				library.add_animation(clip_name, clip)
-	clip_player.add_animation_library("soldier", library)
+	if _shared_anim_library == null:
+		var built_lib := AnimationLibrary.new()
+		for clip_name in ["Idle", "Walk", "Run", "Aim", "Fire", "Reload", "Hit", "Death"]:
+			var path := "res://Assets/combat/animations/soldier_%s.tres" % clip_name
+			if ResourceLoader.exists(path):
+				var clip := load(path) as Animation
+				if clip != null:
+					built_lib.add_animation(clip_name, clip)
+		_shared_anim_library = built_lib
+	clip_player.add_animation_library("soldier", _shared_anim_library)
 
 
 func preview_clip(clip_name: String, speed: float = 1.0) -> bool:

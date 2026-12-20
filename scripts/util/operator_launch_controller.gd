@@ -88,6 +88,30 @@ void fragment() {
 }
 """
 
+static var _arms_scene_cache: PackedScene = null
+static var _relay_scene_cache: PackedScene = null
+static var _audio_cache: Dictionary = {}
+static var _goggles_shader_cache: Shader = null
+
+
+static func clear_static_caches() -> void:
+	_arms_scene_cache = null
+	_relay_scene_cache = null
+	_audio_cache.clear()
+	_goggles_shader_cache = null
+
+
+static func _load_audio_cached(path: String) -> AudioStream:
+	if _audio_cache.has(path):
+		return _audio_cache[path] as AudioStream
+	if not ResourceLoader.exists(path):
+		return null
+	var st := load(path) as AudioStream
+	if st != null:
+		_audio_cache[path] = st
+	return st
+
+
 var state: int = State.OPERATOR_HOLDING
 var _active := false
 var _level: Node3D = null
@@ -347,16 +371,16 @@ static func compute_held_fit_for_preset(preset_idx: int) -> Dictionary:
 	var model := DroneCatalog.attach_model(tmp, preset_idx, false)
 	var fit := compute_model_fit(model, preset_idx)
 	fit["model_valid"] = model != null
-	tmp.free()
+	tmp.queue_free()
 	return fit
 
 
 # ---------------------------------------------------------------------------
 # Lifecycle
 # ---------------------------------------------------------------------------
-func begin(level: Node3D) -> void:
+func begin(level: Node3D) -> bool:
 	if _active or level == null or not is_instance_valid(level):
-		return
+		return false
 	_level = level
 	_active = true
 	state = State.OPERATOR_HOLDING
@@ -364,6 +388,10 @@ func begin(level: Node3D) -> void:
 	_drone = level.get_node_or_null("Drone") as Node3D
 	_respawn = level.get_node_or_null("Respawn") as Node3D
 	_fpv_cam = _drone.get_node_or_null("FPVCamera") as Camera3D if _drone != null else null
+	if _drone == null or not is_instance_valid(_drone):
+		push_warning("[OperatorLaunchController] Drone node missing — aborting operator launch safely")
+		_active = false
+		return false
 	_touch_controls = get_node_or_null("/root/TouchControls")
 	_use_touch_ui = OS.get_name() == "iOS" or OS.has_feature("mobile") \
 			or OS.has_environment("TOUCH_CONTROLS") or OS.has_environment("MOBILE_UI") \
@@ -408,6 +436,17 @@ func begin(level: Node3D) -> void:
 	_build_preview_rig()
 	_build_ui()
 
+	if _operator_cam == null or not is_instance_valid(_operator_cam) \
+			or _viewmodel_rig == null or _preview_root == null or _ui_layer == null:
+		push_warning("[OperatorLaunchController] Incomplete rig — restoring FPV camera and skipping")
+		cleanup()
+		_set_level_flight_ui_visible(true)
+		if _drone != null and is_instance_valid(_drone):
+			_drone.visible = true
+		if _fpv_cam != null and is_instance_valid(_fpv_cam):
+			_fpv_cam.current = true
+		return false
+
 	if DisplayServer.get_name() != "headless" and not _use_touch_ui:
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
@@ -416,6 +455,7 @@ func begin(level: Node3D) -> void:
 	set_physics_process(true)
 	set_process_input(true)
 	set_process_unhandled_input(false)
+	return true
 
 
 func cleanup() -> void:
@@ -465,10 +505,9 @@ func _set_level_flight_ui_visible(vis: bool) -> void:
 func _build_audio() -> void:
 	_audio_footsteps.clear()
 	for p in FOOTSTEP_PATHS:
-		if ResourceLoader.exists(p):
-			var st := load(p) as AudioStream
-			if st != null:
-				_audio_footsteps.append(st)
+		var st := _load_audio_cached(p)
+		if st != null:
+			_audio_footsteps.append(st)
 
 	_sfx_player = AudioStreamPlayer.new()
 	_sfx_player.name = "OperatorSfxPlayer"
@@ -478,15 +517,13 @@ func _build_audio() -> void:
 	_static_player = AudioStreamPlayer.new()
 	_static_player.name = "VtxStaticPlayer"
 	_static_player.bus = &"Master"
-	if ResourceLoader.exists(VTX_STATIC_PATH):
-		_static_player.stream = load(VTX_STATIC_PATH) as AudioStream
+	_static_player.stream = _load_audio_cached(VTX_STATIC_PATH)
 	add_child(_static_player)
 
 	_esc_player = AudioStreamPlayer.new()
 	_esc_player.name = "EscBeepPlayer"
 	_esc_player.bus = &"Master"
-	if ResourceLoader.exists(ESC_ARM_PATH):
-		_esc_player.stream = load(ESC_ARM_PATH) as AudioStream
+	_esc_player.stream = _load_audio_cached(ESC_ARM_PATH)
 	add_child(_esc_player)
 
 
@@ -590,13 +627,13 @@ func _build_viewmodel() -> void:
 
 
 func _instantiate_arms_glb() -> Node3D:
-	if ResourceLoader.exists(ARMS_GLB_PATH):
-		var packed := load(ARMS_GLB_PATH) as PackedScene
-		if packed != null:
-			var inst := packed.instantiate() as Node3D
-			if inst != null:
-				_disable_shadows_recursive(inst)
-				return inst
+	if _arms_scene_cache == null and ResourceLoader.exists(ARMS_GLB_PATH):
+		_arms_scene_cache = load(ARMS_GLB_PATH) as PackedScene
+	if _arms_scene_cache != null:
+		var inst := _arms_scene_cache.instantiate() as Node3D
+		if inst != null:
+			_disable_shadows_recursive(inst)
+			return inst
 	push_warning("[OperatorLaunchController] Missing tactical arms GLB: " + ARMS_GLB_PATH)
 	return Node3D.new()
 
@@ -656,14 +693,24 @@ func _build_preview_rig() -> void:
 	_preview_drone_holder.name = "PreviewDroneHolder"
 	_preview_root.add_child(_preview_drone_holder)
 
-	_preview_drone_model = DroneCatalog.attach_model(_preview_drone_holder, _preset_idx, false)
-	var p := DroneCatalog.preset(_preset_idx)
-	var has_wh := int(p.get("payload", 0)) > 0 and not bool(p.get("has_drop", false))
-	var has_wpn := _level != null and _level.has_method("_has_mounted_weapon") and bool(_level.call("_has_mounted_weapon"))
-	if _preview_drone_model != null:
-		DroneCatalog.apply_ufds_fpv_visibility(_preview_drone_model, _preset_idx, Vector3.ZERO, true, has_wh, has_wpn)
-		_prepare_static_model(_preview_drone_model)
-		_make_preview_materials_subtle(_preview_drone_model)
+	# Reuse the already-attached held drone model instead of parsing/attaching the GLB a 3rd time.
+	if _held_drone_model != null and is_instance_valid(_held_drone_model):
+		_preview_drone_model = _held_drone_model.duplicate() as Node3D
+		if _preview_drone_model != null:
+			_preview_drone_holder.add_child(_preview_drone_model)
+			_preview_drone_model.position = Vector3.ZERO
+			if _held_scale > 0.001:
+				_preview_drone_model.scale = _held_drone_model.scale / _held_scale
+			_make_preview_materials_subtle(_preview_drone_model)
+	else:
+		_preview_drone_model = DroneCatalog.attach_model(_preview_drone_holder, _preset_idx, false)
+		var p := DroneCatalog.preset(_preset_idx)
+		var has_wh := int(p.get("payload", 0)) > 0 and not bool(p.get("has_drop", false))
+		var has_wpn := _level != null and _level.has_method("_has_mounted_weapon") and bool(_level.call("_has_mounted_weapon"))
+		if _preview_drone_model != null:
+			DroneCatalog.apply_ufds_fpv_visibility(_preview_drone_model, _preset_idx, Vector3.ZERO, true, has_wh, has_wpn)
+			_prepare_static_model(_preview_drone_model)
+			_make_preview_materials_subtle(_preview_drone_model)
 	_preview_drone_holder.position = Vector3(0.0, _preview_ground_lift, 0.0)
 
 	_ground_ring = MeshInstance3D.new()
@@ -937,10 +984,12 @@ func _build_ui() -> void:
 	_goggles_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_goggles_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_goggles_rect.visible = false
-	var sh := Shader.new()
-	sh.code = GOGGLES_SHADER_CODE
+	if _goggles_shader_cache == null:
+		var sh := Shader.new()
+		sh.code = GOGGLES_SHADER_CODE
+		_goggles_shader_cache = sh
 	_goggles_mat = ShaderMaterial.new()
-	_goggles_mat.shader = sh
+	_goggles_mat.shader = _goggles_shader_cache
 	_goggles_mat.set_shader_parameter("blackout", 0.0)
 	_goggles_mat.set_shader_parameter("static_amount", 0.0)
 	_goggles_rect.material = _goggles_mat

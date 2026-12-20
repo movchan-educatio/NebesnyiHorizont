@@ -142,6 +142,7 @@ func _load_map_async() -> void:
 		await _yield_load_frame(70.0,
 				"INDUSTRIAL DISTRICTS…" if en else "ПРОМИСЛОВІ РАЙОНИ…")
 		var peri_root := _build_ruins_expanded_perimeter(false)
+		get_tree().paused = false
 		await get_tree().physics_frame
 		await _yield_load_frame(76.0,
 				"RUINS PROPS…" if en else "ДЕТАЛІ РУЇН…")

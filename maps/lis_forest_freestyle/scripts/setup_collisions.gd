@@ -18,6 +18,10 @@ static var _convex_disk_cache: Dictionary = {}
 static var _convex_cache_loaded := false
 static var _convex_cache_dirty := false
 static var _convex_cache_path := ""
+static var _trimesh_disk_cache: Dictionary = {}
+static var _trimesh_cache_loaded := false
+static var _trimesh_cache_dirty := false
+static var _trimesh_cache_path := ""
 
 
 static func clear_static_caches() -> void:
@@ -28,6 +32,44 @@ static func clear_static_caches() -> void:
 	_convex_cache_loaded = false
 	_convex_cache_dirty = false
 	_convex_cache_path = ""
+	_trimesh_disk_cache.clear()
+	_trimesh_cache_loaded = false
+	_trimesh_cache_dirty = false
+	_trimesh_cache_path = ""
+
+
+static func _load_trimesh_disk_cache() -> void:
+	if _trimesh_cache_loaded:
+		return
+	_trimesh_cache_loaded = true
+	_trimesh_cache_dirty = false
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		return
+	_trimesh_cache_path = "user://terrain_cache/lis_trimesh_v1_%d_%d.bin" % [
+		FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/structures.glb"),
+		FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/freestyle_protos.glb"),
+	]
+	if FileAccess.file_exists(_trimesh_cache_path):
+		var f := FileAccess.open(_trimesh_cache_path, FileAccess.READ)
+		if f != null:
+			var loaded: Variant = f.get_var(false)
+			f.close()
+			if loaded is Dictionary:
+				_trimesh_disk_cache = loaded
+
+
+static func _flush_trimesh_disk_cache() -> void:
+	if not _trimesh_cache_dirty or _trimesh_cache_path.is_empty():
+		return
+	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+		_trimesh_cache_dirty = false
+		return
+	DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+	var f := FileAccess.open(_trimesh_cache_path, FileAccess.WRITE)
+	if f != null:
+		f.store_var(_trimesh_disk_cache)
+		f.close()
+	_trimesh_cache_dirty = false
 
 
 static func _load_convex_disk_cache() -> void:
@@ -81,23 +123,36 @@ func _build() -> void:
 	if _built:
 		return
 	_built = true
+	var t_b0 := Time.get_ticks_msec()
 	_load_convex_disk_cache()
+	_load_trimesh_disk_cache()
 	var gates_node := LisRingsScript.build_markers(self)
 	var scatter_node := get_node_or_null("ScatterMultiMesh") as Node3D
 	LisRingsScript.clear_scatter_near_gates(scatter_node, gates_node, 8.5)
 	_hide_kit_prototypes()
 	_batch_bank_rocks()
 	_apply_terrain_and_river_shaders()
+	var t_b1 := Time.get_ticks_msec()
 	_fix_foliage_materials(self)
 	_tune_materials(self)
 	_upgrade_structure_materials(self)
 	_optimize_freestyle_lods()
+	var t_b2 := Time.get_ticks_msec()
 	var existing := _count_bodies(self)
 	_walk(self)
+	var t_walk := Time.get_ticks_msec() - t_b2
+	var t_t0 := Time.get_ticks_msec()
 	_add_scatter_trunk_colliders()
-	_enable_trimesh_backfaces(self)
+	var t_trunks := Time.get_ticks_msec() - t_t0
+	var t_h0 := Time.get_ticks_msec()
 	_harden_solid_bodies(self)
+	var t_harden := Time.get_ticks_msec() - t_h0
 	_flush_convex_disk_cache()
+	_flush_trimesh_disk_cache()
+	var t_b3 := Time.get_ticks_msec()
+	print("[LIS-TIMING] total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms harden=%dms cols=%dms" % [
+		t_b3 - t_b0, t_b1 - t_b0, t_b2 - t_b1, t_walk, t_trunks, t_harden, t_b3 - t_b2
+	])
 	print("[LIS] collisions: %d prebuilt (-colonly) + %d runtime, foliage alpha-scissor" % [existing, bodies_created])
 
 
@@ -251,7 +306,7 @@ func _count_bodies(node: Node) -> int:
 		n += _count_bodies(c)
 	return n
 
-func _fix_foliage_materials(node: Node) -> void:
+func _fix_foliage_materials(node: Node, seen: Dictionary = {}) -> void:
 	var mesh: Mesh = null
 	if node is MeshInstance3D:
 		mesh = (node as MeshInstance3D).mesh
@@ -262,6 +317,10 @@ func _fix_foliage_materials(node: Node) -> void:
 		for i in range(mesh.get_surface_count()):
 			var m: Material = mesh.surface_get_material(i)
 			if m is BaseMaterial3D:
+				var mid := m.get_instance_id()
+				if seen.has(mid):
+					continue
+				seen[mid] = true
 				var nm: String = m.resource_name.to_lower()
 				if nm.contains("needle") or nm.contains("fir") or nm.contains("pine"):
 					var card_alb := _stex("res://Assets/cc0_textures/fir_tree_01/lis_fir_branch_card.png")
@@ -299,7 +358,7 @@ func _fix_foliage_materials(node: Node) -> void:
 						m.backlight_enabled = true
 						m.backlight = Color(0.24, 0.38, 0.14)
 	for c in node.get_children():
-		_fix_foliage_materials(c)
+		_fix_foliage_materials(c, seen)
 
 
 ## The authored GLB materials are neutral white over a brown gravel texture.
@@ -482,20 +541,23 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 	var shape: Shape3D = _shape_cache.get(key, null) as Shape3D
 	if shape == null:
 		if use_trimesh:
-			if src.mesh.get_surface_count() == 1:
-				var tri := src.mesh.create_trimesh_shape() as ConcavePolygonShape3D
-				if tri == null:
-					return
-				tri.backface_collision = not _is_ground_name(src.name)
-				shape = tri
-			else:
-				var faces: PackedVector3Array = src.mesh.get_faces()
-				if faces.is_empty():
-					return
-				var tri := ConcavePolygonShape3D.new()
-				tri.backface_collision = not _is_ground_name(src.name)
-				tri.set_faces(faces)
-				shape = tri
+			var want_bf := not _is_ground_name(src.name)
+			var dkey := src.mesh.resource_path if not src.mesh.resource_path.is_empty() \
+					else "%s|%d|%s" % [src.name, src.mesh.get_surface_count(), str(src.mesh.get_aabb())]
+			var cached_faces: Variant = _trimesh_disk_cache.get(dkey, null)
+			var faces: PackedVector3Array = cached_faces as PackedVector3Array \
+					if cached_faces is PackedVector3Array else PackedVector3Array()
+			if faces.is_empty():
+				faces = src.mesh.get_faces()
+				if not faces.is_empty():
+					_trimesh_disk_cache[dkey] = faces
+					_trimesh_cache_dirty = true
+			if faces.is_empty():
+				return
+			var tri := ConcavePolygonShape3D.new()
+			tri.backface_collision = want_bf
+			tri.set_faces(faces)
+			shape = tri
 		else:
 			var cached_pts: Variant = _convex_disk_cache.get(key, null)
 			if cached_pts is PackedVector3Array and not (cached_pts as PackedVector3Array).is_empty():
@@ -606,6 +668,8 @@ func _harden_solid_bodies(node: Node) -> void:
 				var shape: Shape3D = (cs_node as CollisionShape3D).shape
 				if shape is ConcavePolygonShape3D:
 					var tri := shape as ConcavePolygonShape3D
-					tri.backface_collision = not _is_ground_name(body.name)
+					var want_bf := not (_is_ground_name(cs_node.name) or _is_ground_name(body.name))
+					if tri.backface_collision != want_bf:
+						tri.backface_collision = want_bf
 	for c in node.get_children():
 		_harden_solid_bodies(c)

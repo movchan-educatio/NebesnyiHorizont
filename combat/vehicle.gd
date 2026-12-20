@@ -309,6 +309,20 @@ static var _track_texture: ImageTexture = null
 static var _wheel_texture: ImageTexture = null
 static var _vehicle_normal: NoiseTexture2D = null
 static var _vehicle_camo: NoiseTexture2D = null
+static var _scene_cache: Dictionary = {}
+
+
+static func _load_scene_cached(path: String) -> PackedScene:
+	if _scene_cache.has(path):
+		return _scene_cache[path] as PackedScene
+	var packed := load(path) as PackedScene
+	if packed != null:
+		_scene_cache[path] = packed
+	return packed
+
+
+static func clear_static_caches() -> void:
+	_scene_cache.clear()
 
 
 func _ready() -> void:
@@ -603,7 +617,7 @@ func _add_collider(size: Vector3, pos: Vector3) -> void:
 
 # ------------------------------------------------------------------ model
 func _build_from_model(path: String, target: float) -> bool:
-	var packed := load(path) as PackedScene
+	var packed := _load_scene_cached(path)
 	if packed == null:
 		return false
 	var model := packed.instantiate() as Node3D

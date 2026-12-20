@@ -47,6 +47,7 @@ var _news_labels: Array[Label] = []
 var _author_lbl: Label = null
 var _nav_heading: Control = null
 var _social_btns: Array[Button] = []
+var _lang_toggle_busy := false
 
 
 ## Small monochrome vector icons keep the navigation rows visually identical
@@ -568,30 +569,34 @@ func _make_nav_entry(uk_title: String, en_title: String, uk_desc: String,
 
 func _refresh_home_language() -> void:
 	var is_en := MenuUI.is_english()
-	if _brand_project != null:
+	if _brand_project != null and is_instance_valid(_brand_project):
 		_brand_project.text = "TACTICAL FPV FLIGHT SIMULATOR" if is_en else "ТАКТИЧНИЙ FPV-СИМУЛЯТОР"
-	if _brand_title != null:
+	if _brand_title != null and is_instance_valid(_brand_title):
 		_brand_title.text = "SKY HORIZON"
-	if _brand_subtitle != null:
+	if _brand_subtitle != null and is_instance_valid(_brand_subtitle):
 		_brand_subtitle.text = "TUTORIAL  ·  COMBAT TRAINING  ·  TACTICAL MISSIONS" if is_en else "ТУТОРІАЛ  ·  БОЙОВЕ ТРЕНУВАННЯ  ·  БОЙОВИЙ РЕЖИМ"
-	if _quick_ct_btn != null:
+	if _quick_ct_btn != null and is_instance_valid(_quick_ct_btn):
 		var ct_done := Global.is_combat_training_completed()
 		_quick_ct_btn.text = ("✓ COMBAT TRAINING DONE · REPEAT" if ct_done \
 				else "COMBAT TRAINING: 3 STEPS") if is_en \
 				else ("✓ БОЙОВЕ ТРЕНУВАННЯ ПРОЙДЕНО · ПОВТОРИТИ" if ct_done \
 				else "БОЙОВЕ ТРЕНУВАННЯ: 3 КРОКИ")
-	if _lang_btn != null:
+	if _lang_btn != null and is_instance_valid(_lang_btn):
 		_lang_btn.text = "🌐 EN → UA" if is_en else "🌐 UA → EN"
-	if _mode_bar_heading != null:
+	if _mode_bar_heading != null and is_instance_valid(_mode_bar_heading):
 		_mode_bar_heading.text = "FLIGHT MODE (ORDER: TUTORIAL → FREESTYLE → COMBAT)" if is_en else "РЕЖИМ ПОЛЬОТУ"
 	for entry in _nav_entries:
-		(entry["title"] as Label).text = str(entry["en_title"] if is_en else entry["uk_title"])
-		(entry["detail"] as Label).text = str(entry["en_desc"] if is_en else entry["uk_desc"])
-	if _home_action_btn != null:
+		var t_lbl := entry.get("title") as Label
+		var d_lbl := entry.get("detail") as Label
+		if t_lbl != null and is_instance_valid(t_lbl):
+			t_lbl.text = str(entry["en_title"] if is_en else entry["uk_title"])
+		if d_lbl != null and is_instance_valid(d_lbl):
+			d_lbl.text = str(entry["en_desc"] if is_en else entry["uk_desc"])
+	if _home_action_btn != null and is_instance_valid(_home_action_btn):
 		_home_action_btn.text = "OPEN SORTIE DECK" if is_en else "ПЕРЕЙТИ ДО МІСІЙ"
-	if _quick_tut_btn != null:
+	if _quick_tut_btn != null and is_instance_valid(_quick_tut_btn):
 		_quick_tut_btn.text = "▶ QUICK START: TUTORIAL" if is_en else "▶ ШВИДКИЙ СТАРТ: ТУТОРІАЛ"
-	if _daily_badge_lbl != null:
+	if _daily_badge_lbl != null and is_instance_valid(_daily_badge_lbl):
 		var dc := Global.get_daily_challenge()
 		var dc_done := "[DONE] " if bool(dc.get("completed", false)) else ""
 		# Daily-challenge templates use title_ua (see Global.get_daily_challenge);
@@ -616,25 +621,34 @@ func _refresh_home_language() -> void:
 	]
 	var active_lines := news_lines_en if is_en else news_lines_uk
 	for i in range(mini(_news_labels.size(), active_lines.size())):
-		_news_labels[i].text = active_lines[i]
-	if _author_lbl != null:
+		if is_instance_valid(_news_labels[i]):
+			_news_labels[i].text = active_lines[i]
+	if _author_lbl != null and is_instance_valid(_author_lbl):
 		_author_lbl.text = "Author: Serhii · @matilda.poetry" if is_en else "Автор: Сергій · @matilda.poetry"
-	if _status_label != null:
+	if _status_label != null and is_instance_valid(_status_label):
 		var campaign_done := Global.campaign_completed_count()
 		var campaign_stars := Global.campaign_stars_total()
 		if is_en:
 			_status_label.text = "FPV SIMULATOR · VERSION 1.20.0 · CAMPAIGN %d/4 · ★ %d/12" % [campaign_done, campaign_stars]
 		else:
 			_status_label.text = "FPV-СИМУЛЯТОР · ВЕРСІЯ 1.20.0 · КАМПАНІЯ %d/4 · ★ %d/12" % [campaign_done, campaign_stars]
-	if _mode_prompt != null:
+	if _mode_prompt != null and is_instance_valid(_mode_prompt):
 		_mode_prompt.text = "SELECT FLIGHT MODE" if is_en else "ОБЕРІТЬ РЕЖИМ ПОЛЬОТУ"
 	_refresh_home_mode()
 
 
 func _on_toggle_language() -> void:
+	if _lang_toggle_busy:
+		return
+	_lang_toggle_busy = true
 	Loc.toggle_language()
-	_refresh_home_language()
-	MenuUI.localize_tree(self)
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc != null and is_instance_valid(tc) and tc.has_method("_refresh_language_labels"):
+		tc.call("_refresh_language_labels")
+	if is_instance_valid(self):
+		_refresh_home_language()
+		MenuUI.localize_tree(self)
+	_lang_toggle_busy = false
 
 
 func _on_quick_tutorial_pressed() -> void:

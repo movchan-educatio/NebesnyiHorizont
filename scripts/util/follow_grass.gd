@@ -199,11 +199,6 @@ func _populate_all_chunks() -> void:
 	var flat_y := _clear_center.y
 	if is_frontline:
 		water = FT.water_level(map_name)
-		grid.resize(side * side)
-		for gz in range(-cells, cells + 1):
-			for gx in range(-cells, cells + 1):
-				grid[(gz + cells) * side + (gx + cells)] = FT.mesh_surface_height(map_name,
-						float(gx) * step, float(gz) * step)
 	else:
 		grid = _build_legacy_ground_grid(cells, step, flat_y)
 		_legacy_ground = grid
@@ -281,7 +276,8 @@ func _populate_all_chunks() -> void:
 					continue
 				if is_frontline and FT.is_grass_forbidden(map_name, wx, wz):
 					continue
-				var wy := _sample_arena_grid(grid, side, cells, step, wx, wz)
+				var wy := FT.mesh_surface_height(map_name, wx, wz) if is_frontline \
+						else _sample_arena_grid(grid, side, cells, step, wx, wz)
 				if is_frontline:
 					if wy < water + 0.12:
 						continue

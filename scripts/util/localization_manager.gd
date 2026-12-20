@@ -179,6 +179,8 @@ static func get_language_code() -> String:
 
 
 static func t(key: String) -> String:
+	if key.is_empty():
+		return ""
 	if not _initialized:
 		initialize()
 	var d = DICT.get(key)

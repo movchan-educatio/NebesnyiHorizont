@@ -115,6 +115,15 @@ var _hero_loading_preset: int = -1
 var _hero_loading_badge: PanelContainer = null
 var _hero_loading_lbl: Label = null
 var _hero_perf_bars: Dictionary = {}
+var _hero_tut_btn: Button = null
+var _hero_updates_hdr: Label = null
+var _hero_dc_lbl: Label = null
+var _hero_track_lbl: Label = null
+var _hero_play_btn: Button = null
+var _ctrl_dead_lbl: Label = null
+var _ctrl_smooth_lbl: Label = null
+var _hangar_filter_btns: Dictionary = {}
+var _hangar_shell_btn: Button = null
 var _is_dragging_hero := false
 
 # --- Sortie Setup (Play) ---
@@ -206,6 +215,7 @@ var _tilt_rows: Dictionary = {}
 var _rebuilding_screens := false
 var _rebuild_generation := 0
 var _lang_toggle_busy := false
+var _gfx_refresh_pending := false
 var _last_lang_toggle_msec := 0
 var _handing_off_loading := false
 var _async_load_active := false
@@ -1314,6 +1324,8 @@ func _build_nav_capsule(parent: HBoxContainer) -> void:
 		btn.tooltip_text = str(it["en" if MenuUI.is_english() else "ua"])
 		btn.set_meta("nav_id", sid)
 		btn.set_meta("ico_kind", ico_kind)
+		btn.set_meta("ua", str(it["ua"]))
+		btn.set_meta("en", str(it["en"]))
 		btn.pressed.connect(func(): _show(sid))
 		vb.add_child(btn)
 		_nav_buttons[sid] = btn
@@ -1412,11 +1424,15 @@ func _show(name: String) -> void:
 	if not _screens.has(name):
 		return
 	for key in _screens.keys():
-		(_screens[key] as Control).visible = str(key) == name
+		var scr := _screens[key] as Control
+		if scr != null and is_instance_valid(scr):
+			scr.visible = str(key) == name
 	_current = name
-	_bg_blur.visible = name != "main"
-	_back_btn.visible = name != "main"
-	if _top_brand != null:
+	if _bg_blur != null and is_instance_valid(_bg_blur):
+		_bg_blur.visible = name != "main"
+	if _back_btn != null and is_instance_valid(_back_btn):
+		_back_btn.visible = name != "main"
+	if _top_brand != null and is_instance_valid(_top_brand):
 		_top_brand.visible = true
 	_apply_masthead_layout()
 	_update_nav_capsule()
@@ -1429,9 +1445,9 @@ func _show(name: String) -> void:
 		if is_visible_in_tree() and _hero_loaded_preset != Global.drone_preset and _hero_loading_preset != Global.drone_preset:
 			_load_hero_model(Global.drone_preset)
 	if name == "play":
-		if _play_modes_row != null:
+		if _play_modes_row != null and is_instance_valid(_play_modes_row):
 			_update_play_modes(_play_modes_row)
-		if _maps_row != null:
+		if _maps_row != null and is_instance_valid(_maps_row):
 			_update_map_cards(_maps_row)
 		_refresh_mobile_mission_strip()
 	if name == "drone":
@@ -1441,9 +1457,12 @@ func _show(name: String) -> void:
 		_update_hangar_list_styles()
 		_sync_weapon_selector_ui()
 		call_deferred("_fit_hangar_camera")
-	_screen_scrim.color = Color(0.031, 0.031, 0.034, 0.68 if name == "main" else 0.80)
+	if _screen_scrim != null and is_instance_valid(_screen_scrim):
+		_screen_scrim.color = Color(0.031, 0.031, 0.034, 0.68 if name == "main" else 0.80)
 	_update_status()
-	VoltThemeScript.animate_pop_in(_screens[name] as Control, 0.18)
+	var active_scr := _screens.get(name, null) as Control
+	if active_scr != null and is_instance_valid(active_scr):
+		VoltThemeScript.animate_pop_in(active_scr, 0.18)
 	_sync_3d_viewports()
 
 
@@ -1456,33 +1475,33 @@ func _on_mobile_viewport_resized() -> void:
 
 
 func _apply_masthead_layout() -> void:
-	if _masthead == null:
+	if _masthead == null or not is_instance_valid(_masthead):
 		return
 	var compact := _vsize().x < 700.0
-	if _main_logo != null:
+	if _main_logo != null and is_instance_valid(_main_logo):
 		_main_logo.add_theme_font_size_override("font_size",
 				_fs(14 if compact else 17))
-	if _main_hero != null:
+	if _main_hero != null and is_instance_valid(_main_hero):
 		_main_hero.visible = true
-	if _top_brand != null:
+	if _top_brand != null and is_instance_valid(_top_brand):
 		_top_brand.visible = true
 		var sub_lbl := _top_brand.find_child("TopBrandSub", true, false) as Label
-		if sub_lbl != null:
+		if sub_lbl != null and is_instance_valid(sub_lbl):
 			sub_lbl.visible = _vsize().x >= 620.0
 	_update_nav_capsule()
-	if _gc_top_btn != null:
+	if _gc_top_btn != null and is_instance_valid(_gc_top_btn):
 		var gc_label := ("GC" if Global.is_game_center_available() else "RECORDS") \
 				if MenuUI.is_english() else "РЕКОРДИ"
 		_gc_top_btn.text = "" if compact else gc_label
 		_gc_top_btn.custom_minimum_size = Vector2(_ui_sz(52 if compact else (126 if MenuUI.is_english() else 138)),
 				_ui_sz(42))
-	if _elrs_chip != null:
+	if _elrs_chip != null and is_instance_valid(_elrs_chip):
 		_elrs_chip.visible = not compact
-	if _input_chip != null:
+	if _input_chip != null and is_instance_valid(_input_chip):
 		_input_chip.visible = not compact
-	if _back_btn != null:
+	if _back_btn != null and is_instance_valid(_back_btn):
 		_back_btn.custom_minimum_size = Vector2(_ui_sz(106 if compact else 138), _ui_sz(44))
-	if _chips != null:
+	if _chips != null and is_instance_valid(_chips):
 		_chips.add_theme_constant_override("separation", _gap(6))
 
 
@@ -1539,7 +1558,7 @@ var _cached_elrs_node: Node = null
 
 
 func _update_status() -> void:
-	if _elrs_label == null:
+	if _elrs_label == null or not is_instance_valid(_elrs_label):
 		return
 	if _cached_elrs_node == null or not is_instance_valid(_cached_elrs_node):
 		_cached_elrs_node = get_node_or_null("/root/ElrsWifiInput")
@@ -1557,21 +1576,21 @@ func _update_status() -> void:
 	if is_active:
 		_elrs_label.text = MenuUI.translate_text("ELRS: ПОТІК")
 		_elrs_label.add_theme_color_override("font_color", VoltThemeScript.GOOD)
-		if _elrs_dot != null:
+		if _elrs_dot != null and is_instance_valid(_elrs_dot):
 			_elrs_dot.color = VoltThemeScript.GOOD
-		if _elrs_chip != null:
+		if _elrs_chip != null and is_instance_valid(_elrs_chip):
 			_elrs_chip.add_theme_stylebox_override("panel", _elrs_pill_active)
-		if _input_label != null:
+		if _input_label != null and is_instance_valid(_input_label):
 			_input_label.text = MenuUI.translate_text("ВХІД: ELRS (RC)")
 			_input_label.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 	else:
 		_elrs_label.text = MenuUI.translate_text(status if not status.is_empty() else "ELRS: ВИМК.")
 		_elrs_label.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
-		if _elrs_dot != null:
+		if _elrs_dot != null and is_instance_valid(_elrs_dot):
 			_elrs_dot.color = VoltThemeScript.STONE_DIM
-		if _elrs_chip != null:
+		if _elrs_chip != null and is_instance_valid(_elrs_chip):
 			_elrs_chip.add_theme_stylebox_override("panel", _elrs_pill_idle)
-		if _input_label != null:
+		if _input_label != null and is_instance_valid(_input_label):
 			_input_label.text = MenuUI.translate_text("ВХІД: СЕНСОР")
 			_input_label.add_theme_color_override("font_color", VoltThemeScript.STONE)
 
@@ -1769,6 +1788,7 @@ func _build_3d_hero() -> Control:
 	var tut_txt := ("TUTORIAL" if is_en else "ТУТОРІАЛ") if not tut_need \
 			else ("TUTORIAL · START" if is_en else "ТУТОРІАЛ · СТАРТ")
 	var tut_btn := _button(tut_txt, 44, tut_need, "primary" if tut_need else "ghost")
+	_hero_tut_btn = tut_btn
 	tut_btn.icon = MenuIcons.icon_school(VoltThemeScript.TEXT_DARK if tut_need else VoltThemeScript.YELLOW, 20)
 	tut_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	tut_btn.expand_icon = false
@@ -1805,6 +1825,7 @@ func _build_3d_hero() -> Control:
 	var hdr_lbl := Label.new()
 	hdr_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hdr_lbl.text = "UPDATES // v1.20.0" if is_en else "ОНОВЛЕННЯ // v1.20.0"
+	_hero_updates_hdr = hdr_lbl
 	hdr_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
 	hdr_lbl.add_theme_font_size_override("font_size", _fs_small(10))
 	hdr_lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
@@ -1839,6 +1860,10 @@ func _build_3d_hero() -> Control:
 		cl.add_theme_font_size_override("font_size", _fs_small(10 if idx_c == 0 else 9.5))
 		cl.add_theme_color_override("font_color", VoltThemeScript.YELLOW if idx_c == 0 else VoltThemeScript.STONE_DIM)
 		chg_v.add_child(cl)
+		if idx_c == 0:
+			_hero_dc_lbl = cl
+		else:
+			_hero_track_lbl = cl
 
 	# Keep center open for 3D drone showcase & 360° touch drag
 	v.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
@@ -1897,6 +1922,7 @@ func _build_3d_hero() -> Control:
 
 	var play_text := "ПРОДОВЖИТИ ПОЛІТ" if is_pause_mode else "ПОЧАТИ ВИЛІТ"
 	var play_btn := _button(play_text, 54, true, "primary")
+	_hero_play_btn = play_btn
 	play_btn.icon = MenuIcons.icon_play(VoltThemeScript.TEXT_DARK, 22)
 	play_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	play_btn.expand_icon = false
@@ -2341,20 +2367,20 @@ func _on_hero_gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _is_dragging_hero:
 		var mm := event as InputEventMouseMotion
 		var dyaw := mm.relative.x * 0.012
-		if _hero_holder != null:
+		if _hero_holder != null and is_instance_valid(_hero_holder):
 			_hero_holder.rotation.y += dyaw
-		if _hero_pad_rotator != null:
+		if _hero_pad_rotator != null and is_instance_valid(_hero_pad_rotator):
 			_hero_pad_rotator.rotation.y += dyaw
-		if _hero_diorama != null:
+		if _hero_diorama != null and is_instance_valid(_hero_diorama):
 			_hero_diorama.apply_swipe_spin(dyaw)
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
 		var dyaw := sd.relative.x * 0.012
-		if _hero_holder != null:
+		if _hero_holder != null and is_instance_valid(_hero_holder):
 			_hero_holder.rotation.y += dyaw
-		if _hero_pad_rotator != null:
+		if _hero_pad_rotator != null and is_instance_valid(_hero_pad_rotator):
 			_hero_pad_rotator.rotation.y += dyaw
-		if _hero_diorama != null:
+		if _hero_diorama != null and is_instance_valid(_hero_diorama):
 			_hero_diorama.apply_swipe_spin(dyaw)
 
 
@@ -2473,6 +2499,7 @@ func _build_controls() -> void:
 	var dead_txt := "Deadzone: %d%%" if MenuUI.is_english() else "Мертва зона: %d%%"
 	var dead_lbl := _label(dead_txt % int(round(Controls.stick_deadzone * 100.0)),
 			11, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+	_ctrl_dead_lbl = dead_lbl
 	dead_lbl.custom_minimum_size.x = _fs(118)
 	dead_row.add_child(dead_lbl)
 	dead_row.add_child(_slider(Controls.stick_deadzone, 0.0, 0.15, 0.01, func(val: float):
@@ -2486,6 +2513,7 @@ func _build_controls() -> void:
 	var smooth_txt := "Smoothing: %.2f" if MenuUI.is_english() else "Згладжування: %.2f"
 	var smooth_lbl := _label(smooth_txt % Controls.stick_smoothing,
 			11, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+	_ctrl_smooth_lbl = smooth_lbl
 	smooth_lbl.custom_minimum_size.x = _fs(118)
 	smooth_row.add_child(smooth_lbl)
 	smooth_row.add_child(_slider(Controls.stick_smoothing, 0.0, 0.35, 0.01, func(val: float):
@@ -2672,7 +2700,7 @@ func _refresh_action_options() -> void:
 		return
 	for action in _action_options.keys():
 		var opt: OptionButton = _action_options[action]
-		if opt == null:
+		if opt == null or not is_instance_valid(opt):
 			continue
 		var ch := int(elrs.get_action_channel(action))
 		var selected_idx := 0
@@ -4266,6 +4294,7 @@ func _build_drone() -> void:
 	left_col.add_child(filter_row)
 
 	var filter_btns := {}
+	_hangar_filter_btns.clear()
 	var filter_defs := [
 		["all", "ALL" if is_en else "УСІ"],
 		["combat", "COMBAT" if is_en else "БОЙОВІ"],
@@ -4274,13 +4303,16 @@ func _build_drone() -> void:
 	for fd in filter_defs:
 		var fk := str(fd[0])
 		var fb := _button(str(fd[1]), 40, fk == "all")
+		fb.set_meta("ua", "УСІ" if fk == "all" else ("БОЙОВІ" if fk == "combat" else "ФРІСТАЙЛ"))
+		fb.set_meta("en", "ALL" if fk == "all" else ("COMBAT" if fk == "combat" else "FREESTYLE"))
 		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		fb.add_theme_font_size_override("font_size", _fs(13))
 		fb.pressed.connect(func():
 			for key_f in filter_btns.keys():
 				var btn_f: Button = filter_btns[key_f]
-				VoltThemeScript.apply_button_variant(btn_f, "primary" if str(key_f) == fk else "secondary", 8)
-			if _hangar_list_container != null:
+				if btn_f != null and is_instance_valid(btn_f):
+					VoltThemeScript.apply_button_variant(btn_f, "primary" if str(key_f) == fk else "secondary", 8)
+			if _hangar_list_container != null and is_instance_valid(_hangar_list_container):
 				for row_c in _hangar_list_container.get_children():
 					if row_c is Button:
 						var didx: int = int(row_c.get_meta("drone_idx", -1))
@@ -4291,6 +4323,7 @@ func _build_drone() -> void:
 		)
 		filter_row.add_child(fb)
 		filter_btns[fk] = fb
+		_hangar_filter_btns[fk] = fb
 
 	var list_card := _panel(VoltThemeScript.SURFACE, VoltThemeScript.BORDER, 1, 14)
 	list_card.custom_minimum_size.x = _fs(340)
@@ -4520,6 +4553,7 @@ func _build_drone() -> void:
 	sel_bar.add_child(_hangar_select_btn)
 
 	var hangar_shell_btn := _button("", 48, false, "secondary")
+	_hangar_shell_btn = hangar_shell_btn
 	hangar_shell_btn.name = "HangarShellSpinButton"
 	hangar_shell_btn.icon = MenuIcons.icon_rotate(VoltThemeScript.YELLOW, 20)
 	hangar_shell_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -4813,17 +4847,21 @@ func _sync_weapon_selector_ui() -> void:
 	var active := Global.get_drone_weapon()
 	var hangar_idx := _hangar_preview_idx if _hangar_preview_idx >= 0 else Global.drone_preset
 	for i in range(_weapon_buttons.size() - 1, -1, -1):
-		var btn := _weapon_buttons[i]["btn"] as Button
-		if btn == null or not is_instance_valid(btn):
+		var raw_btn: Variant = _weapon_buttons[i].get("btn", null)
+		if raw_btn == null or not is_instance_valid(raw_btn):
+			_weapon_buttons.remove_at(i)
+			continue
+		var btn := raw_btn as Button
+		if btn == null:
 			_weapon_buttons.remove_at(i)
 			continue
 		var wid := str(_weapon_buttons[i]["id"])
 		var ctx := str(_weapon_buttons[i].get("ctx", "flight"))
 		var craft_idx := hangar_idx if ctx == "hangar" else Global.drone_preset
 		var allowed := DroneCatalog.weapon_allowed(craft_idx)
-		var wrow := _weapon_buttons[i].get("row", null) as Control
-		if wrow != null and is_instance_valid(wrow):
-			wrow.visible = allowed
+		var raw_row: Variant = _weapon_buttons[i].get("row", null)
+		if raw_row != null and is_instance_valid(raw_row) and raw_row is Control:
+			(raw_row as Control).visible = allowed
 		var locked_pod := not allowed and wid != "none"
 		btn.disabled = locked_pod
 		btn.modulate.a = 0.38 if locked_pod else 1.0
@@ -5072,20 +5110,20 @@ func _on_hangar_gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _is_dragging_hangar:
 		var mm := event as InputEventMouseMotion
 		var dyaw := mm.relative.x * 0.012
-		if _hangar_holder != null:
+		if _hangar_holder != null and is_instance_valid(_hangar_holder):
 			_hangar_holder.rotation.y += dyaw
-		if _hangar_pad_rotator != null:
+		if _hangar_pad_rotator != null and is_instance_valid(_hangar_pad_rotator):
 			_hangar_pad_rotator.rotation.y += dyaw
-		if _hangar_diorama != null:
+		if _hangar_diorama != null and is_instance_valid(_hangar_diorama):
 			_hangar_diorama.apply_swipe_spin(dyaw)
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
 		var dyaw := sd.relative.x * 0.012
-		if _hangar_holder != null:
+		if _hangar_holder != null and is_instance_valid(_hangar_holder):
 			_hangar_holder.rotation.y += dyaw
-		if _hangar_pad_rotator != null:
+		if _hangar_pad_rotator != null and is_instance_valid(_hangar_pad_rotator):
 			_hangar_pad_rotator.rotation.y += dyaw
-		if _hangar_diorama != null:
+		if _hangar_diorama != null and is_instance_valid(_hangar_diorama):
 			_hangar_diorama.apply_swipe_spin(dyaw)
 
 
@@ -5157,13 +5195,15 @@ func _build_settings() -> void:
 
 func _switch_settings_tab() -> void:
 	for tab_id in _settings_panels.keys():
-		var p: Control = _settings_panels[tab_id]
-		p.visible = (tab_id == _settings_tab)
+		var p: Control = _settings_panels[tab_id] as Control
+		if p != null and is_instance_valid(p):
+			p.visible = (tab_id == _settings_tab)
 	for tab_id in _settings_tab_buttons.keys():
-		var b: Button = _settings_tab_buttons[tab_id]
-		var is_active: bool = (tab_id == _settings_tab)
-		VoltThemeScript.apply_button_variant(b, "primary" if is_active else "secondary", 10)
-		b.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		var b: Button = _settings_tab_buttons[tab_id] as Button
+		if b != null and is_instance_valid(b):
+			var is_active: bool = (tab_id == _settings_tab)
+			VoltThemeScript.apply_button_variant(b, "primary" if is_active else "secondary", 10)
+			b.modulate = Color(1.0, 1.0, 1.0, 1.0)
 
 
 func _build_settings_tab_sim() -> void:
@@ -5464,9 +5504,10 @@ func _sync_hud_sliders() -> void:
 
 func _refresh_sim_toggles() -> void:
 	for key in _sim_toggles.keys():
-		var sw: ToggleSwitch = _sim_toggles[key]
-		sw.set_pressed_no_signal(bool(GameSettings.hud_config.get(key, true)))
-		sw.queue_redraw()
+		var sw: ToggleSwitch = _sim_toggles[key] as ToggleSwitch
+		if sw != null and is_instance_valid(sw):
+			sw.set_pressed_no_signal(bool(GameSettings.hud_config.get(key, true)))
+			sw.queue_redraw()
 
 
 func _build_settings_tab_hud() -> void:
@@ -6006,10 +6047,27 @@ func _build_settings_tab_gfx() -> void:
 
 
 func _refresh_gfx_tab() -> void:
-	if _settings_panels.has("gfx") and is_instance_valid(_settings_panels["gfx"]):
-		_settings_panels["gfx"].queue_free()
+	if _gfx_refresh_pending:
+		return
+	_gfx_refresh_pending = true
+	call_deferred("_refresh_gfx_tab_deferred")
+
+
+func _refresh_gfx_tab_deferred() -> void:
+	_gfx_refresh_pending = false
+	if not is_inside_tree() or not is_instance_valid(self) \
+			or _settings_body_container == null or not is_instance_valid(_settings_body_container):
+		return
+	if _settings_panels.has("gfx"):
+		var old_gfx: Node = _settings_panels["gfx"] as Node
 		_settings_panels.erase("gfx")
+		if old_gfx != null and is_instance_valid(old_gfx):
+			if old_gfx.get_parent() != null:
+				old_gfx.get_parent().remove_child(old_gfx)
+			old_gfx.queue_free()
 	_build_settings_tab_gfx()
+	if _settings_panels.has("gfx") and is_instance_valid(_settings_panels["gfx"]):
+		MenuUI.localize_tree(_settings_panels["gfx"])
 	_switch_settings_tab()
 
 
@@ -6433,17 +6491,183 @@ func _open_elrs_guide_modal() -> void:
 
 
 func _on_toggle_language() -> void:
-	var now := Time.get_ticks_msec()
-	if _rebuilding_screens or _lang_toggle_busy or (now - _last_lang_toggle_msec) < 300:
+	if _rebuilding_screens or _lang_toggle_busy:
 		return
-	_last_lang_toggle_msec = now
 	_lang_toggle_busy = true
 	Loc.toggle_language()
 	# Keep the in-game touch overlay in sync with the menu language.
 	var tc := get_node_or_null("/root/TouchControls")
-	if tc != null and tc.has_method("_refresh_language_labels"):
+	if tc != null and is_instance_valid(tc) and tc.has_method("_refresh_language_labels"):
 		tc.call("_refresh_language_labels")
-	call_deferred("_rebuild_screens")
+	# Never destroy live 3D SubViewports on language change (iOS Metal crash / OOM).
+	call_deferred("_apply_language_in_place")
+
+
+func _refresh_masthead_and_nav_language() -> void:
+	var is_en := MenuUI.is_english()
+	if _lang_top_btn != null and is_instance_valid(_lang_top_btn):
+		_lang_top_btn.text = "EN" if is_en else "UA"
+	if _back_btn != null and is_instance_valid(_back_btn):
+		_back_btn.text = " " + MenuUI.translate_text("НАЗАД")
+	if _coin_label != null and is_instance_valid(_coin_label):
+		_coin_label.text = str(maxi(0, Progress.coins))
+	if _gc_top_btn != null and is_instance_valid(_gc_top_btn):
+		_gc_top_btn.tooltip_text = Global.get_leaderboard_summary(is_en)
+	if _top_brand != null and is_instance_valid(_top_brand):
+		var logo_lbl := _top_brand.find_child("TopBrandLogo", true, false) as Label
+		var sub_lbl := _top_brand.find_child("TopBrandSub", true, false) as Label
+		if logo_lbl != null and is_instance_valid(logo_lbl):
+			logo_lbl.text = "SKY HORIZON"
+		if sub_lbl != null and is_instance_valid(sub_lbl):
+			sub_lbl.text = "TACTICAL FPV SIMULATOR" if is_en \
+					else "ТАКТИЧНИЙ FPV-СИМУЛЯТОР"
+	for sid in _nav_buttons.keys():
+		var nb := _nav_buttons[sid] as Button
+		if nb != null and is_instance_valid(nb):
+			var tip_key := "en" if is_en else "ua"
+			if nb.has_meta(tip_key):
+				nb.tooltip_text = str(nb.get_meta(tip_key))
+
+
+## Refresh all 3D screens in-place without tearing down SubViewports, and
+## rebuild only lightweight pure-2D screens (play/rates/settings) atomically.
+func _apply_language_in_place() -> void:
+	if not is_inside_tree() or not is_instance_valid(self) \
+			or _content == null or not is_instance_valid(_content):
+		_lang_toggle_busy = false
+		return
+	if _rebuilding_screens:
+		_lang_toggle_busy = false
+		return
+	var embedded := has_meta("embedded_pause")
+	var keep := _current
+	var keep_settings_tab := _settings_tab
+	var is_en := MenuUI.is_english()
+
+	# 1. Rebuild ONLY pure-2D screens (zero SubViewport destruction / reallocation).
+	var pure_2d_screens: Array = ["rates", "settings"] if embedded else ["play", "rates", "settings"]
+	for sname in pure_2d_screens:
+		if _screens.has(sname):
+			var old_scr: Node = _screens[sname] as Node
+			_screens.erase(sname)
+			if old_scr != null and is_instance_valid(old_scr):
+				if old_scr.get_parent() != null:
+					old_scr.get_parent().remove_child(old_scr)
+				old_scr.queue_free()
+
+	if _briefing_modal != null and is_instance_valid(_briefing_modal):
+		if _briefing_modal.get_parent() != null:
+			_briefing_modal.get_parent().remove_child(_briefing_modal)
+		_briefing_modal.queue_free()
+	_briefing_modal = null
+	_briefing_title = null
+	_briefing_body = null
+	_kropyva_panel = null
+	_kropyva_canvas = null
+	_briefing_fiber_btn = null
+	_briefing_flank_btn = null
+	_mission_intel_panel = null
+	_mission_intel_title = null
+	_mission_intel_stages = null
+	_mission_intel_rules = null
+	_mission_intel_reward = null
+	_maps_row = null
+	_play_modes_row = null
+	_mission_row = null
+	_mission_bar = null
+	_diff_bar = null
+	_briefing_btn = null
+	_play_caption = null
+	_play_daily_lbl = null
+	_map_cards.clear()
+	_mission_buttons.clear()
+	_diff_buttons.clear()
+	for wi in range(_weapon_buttons.size() - 1, -1, -1):
+		var w_entry: Dictionary = _weapon_buttons[wi]
+		var w_btn: Variant = w_entry.get("btn", null)
+		if str(w_entry.get("ctx", "")) != "hangar" or w_btn == null or not is_instance_valid(w_btn):
+			_weapon_buttons.remove_at(wi)
+	_rate_curve = null
+	_rate_status = null
+	_settings_body_container = null
+	_fps_slider_hud = null
+	_fps_label_hud = null
+	_hud_global_scale_slider = null
+	_hud_global_scale_lbl = null
+	_hud_global_opacity_slider = null
+	_hud_global_opacity_lbl = null
+	_settings_tilt_slider = null
+	_settings_tilt_lbl = null
+	_settings_panels.clear()
+	_settings_tab_buttons.clear()
+	_sim_toggles.clear()
+	_hud_toggles.clear()
+	_quality_buttons.clear()
+
+	_settings_tab = keep_settings_tab
+	if not embedded:
+		_build_play()
+	_build_rates()
+	_build_settings()
+
+	# 2. Refresh live 3D screens ("main", "controls", "drone") strictly in-place.
+	if not embedded:
+		if _hero_loading_lbl != null and is_instance_valid(_hero_loading_lbl):
+			_hero_loading_lbl.text = "LOADING 3D..." if is_en else "ЗАВАНТАЖЕННЯ 3D..."
+		if _hero_tut_btn != null and is_instance_valid(_hero_tut_btn):
+			var tut_need := not Global.is_tutorial_completed()
+			_hero_tut_btn.text = ("TUTORIAL" if is_en else "ТУТОРІАЛ") if not tut_need \
+					else ("TUTORIAL · START" if is_en else "ТУТОРІАЛ · СТАРТ")
+		if _hero_updates_hdr != null and is_instance_valid(_hero_updates_hdr):
+			_hero_updates_hdr.text = "UPDATES // v1.20.0" if is_en else "ОНОВЛЕННЯ // v1.20.0"
+		if _hero_dc_lbl != null and is_instance_valid(_hero_dc_lbl):
+			var dc := Global.get_daily_challenge()
+			var dc_title := str(dc.get("title_en" if is_en else "title_ua", dc.get("title_uk", "")))
+			_hero_dc_lbl.text = ("DAILY CHALLENGE: %s (+%d)" if is_en else "ВИКЛИК ДНЯ: %s (+%d)") % [
+				dc_title, int(dc.get("bonus_score", 500))]
+		if _hero_track_lbl != null and is_instance_valid(_hero_track_lbl):
+			var trec := Global.get_training_record(str(Global.menu_settings.get("selected_map", "oilrig")))
+			var course_short := "Track: gates S–B" if is_en else "Траса: ворота S–B"
+			if bool(trec.get("completed", false)):
+				course_short = ("Best: %.1fs · %d★ [%s]" if is_en else "Рекорд: %.1f с · %d★ [%s]") % [
+					float(trec.get("best_time", 0.0)), int(trec.get("stars", 1)),
+					str(trec.get("rank", trec.get("best_rank", "B")))]
+			_hero_track_lbl.text = "%s · %s" % [course_short, "Gamepads, ELRS Wi-Fi, UA/EN" if is_en else "Геймпади, ELRS Wi-Fi, UA/EN"]
+		if _hero_play_btn != null and is_instance_valid(_hero_play_btn):
+			_hero_play_btn.text = ("CONTINUE FLIGHT" if is_en else "ПРОДОВЖИТИ ПОЛІТ") if is_pause_mode \
+					else ("START SORTIE" if is_en else "ПОЧАТИ ВИЛІТ")
+		_update_hero_drone_info(Global.drone_preset)
+
+		for fk in _hangar_filter_btns.keys():
+			var fb := _hangar_filter_btns[fk] as Button
+			if fb != null and is_instance_valid(fb):
+				fb.text = str(fb.get_meta("en" if is_en else "ua", fb.text))
+		if _hangar_shell_btn != null and is_instance_valid(_hangar_shell_btn):
+			_hangar_shell_btn.tooltip_text = "Roll & drop shells" if is_en else "Скид гільз"
+		_update_hangar_info(_hangar_preview_idx)
+		_update_hangar_list_styles()
+		_sync_weapon_selector_ui()
+		_refresh_tilt_row("hangar")
+
+	if _ctrl_dead_lbl != null and is_instance_valid(_ctrl_dead_lbl):
+		_ctrl_dead_lbl.text = ("Deadzone: %d%%" if is_en else "Мертва зона: %d%%") % int(round(Controls.stick_deadzone * 100.0))
+	if _ctrl_smooth_lbl != null and is_instance_valid(_ctrl_smooth_lbl):
+		_ctrl_smooth_lbl.text = ("Smoothing: %.2f" if is_en else "Згладжування: %.2f") % Controls.stick_smoothing
+	if _stick_readout != null and is_instance_valid(_stick_readout):
+		_last_stick_readout_text = ""
+
+	# 3. Refresh masthead, nav capsule tooltips, status chips, and remaining static labels.
+	_last_elrs_status_key = ""
+	_refresh_masthead_and_nav_language()
+	MenuUI.localize_tree(self)
+	_apply_masthead_layout()
+	var target_screen := keep if _screens.has(keep) else ("settings" if embedded else "main")
+	if target_screen == "settings":
+		_switch_settings_tab()
+	_show(target_screen)
+	_update_status()
+	_update_nav_capsule()
+	_lang_toggle_busy = false
 
 
 func _reset_screen_refs() -> void:
@@ -6486,7 +6710,22 @@ func _reset_screen_refs() -> void:
 	_briefing_fiber_btn = null
 	_briefing_flank_btn = null
 	_play_caption = null
+	_mission_intel_panel = null
+	_mission_intel_title = null
+	_mission_intel_stages = null
+	_mission_intel_rules = null
+	_mission_intel_reward = null
 	_play_daily_lbl = null
+	_hero_tut_btn = null
+	_hero_updates_hdr = null
+	_hero_dc_lbl = null
+	_hero_track_lbl = null
+	_hero_play_btn = null
+	_ctrl_dead_lbl = null
+	_ctrl_smooth_lbl = null
+	_hangar_filter_btns.clear()
+	_hangar_shell_btn = null
+	_tilt_rows.clear()
 	_radio = null
 	_radio_skeleton = null
 	_radio_viewport = null
@@ -6581,28 +6820,19 @@ func _rebuild_screens() -> void:
 			_rebuilding_screens = false
 			_lang_toggle_busy = false
 			return
-	_build_main()
-	_build_play()
+	var embedded := has_meta("embedded_pause")
+	if not embedded:
+		_build_main()
+		_build_play()
 	_build_controls()
 	_build_rates()
-	_build_drone()
+	if not embedded:
+		_build_drone()
 	_build_settings()
-	if _lang_top_btn != null and is_instance_valid(_lang_top_btn):
-		_lang_top_btn.text = "EN" if MenuUI.is_english() else "UA"
-	if _back_btn != null and is_instance_valid(_back_btn):
-		_back_btn.text = " " + MenuUI.translate_text("НАЗАД")
-	if _coin_label != null and is_instance_valid(_coin_label):
-		_coin_label.text = str(maxi(0, Progress.coins))
-	if _top_brand != null and is_instance_valid(_top_brand):
-		var logo_lbl := _top_brand.find_child("TopBrandLogo", true, false) as Label
-		var sub_lbl := _top_brand.find_child("TopBrandSub", true, false) as Label
-		if logo_lbl != null:
-			logo_lbl.text = "SKY HORIZON"
-		if sub_lbl != null:
-			sub_lbl.text = "TACTICAL FPV SIMULATOR" if MenuUI.is_english() \
-					else "ТАКТИЧНИЙ FPV-СИМУЛЯТОР"
+	_last_elrs_status_key = ""
+	_refresh_masthead_and_nav_language()
 	_apply_masthead_layout()
-	_show(keep)
+	_show(keep if _screens.has(keep) else ("settings" if embedded else "main"))
 	_update_status()
 	_update_nav_capsule()
 	MenuUI.localize_tree(self)

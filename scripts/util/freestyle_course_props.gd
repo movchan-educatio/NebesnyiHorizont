@@ -515,9 +515,12 @@ static func _extract_parts(node: Node, parent_xform: Transform3D, parts: Array) 
 			var is_decor := ("emit_" in nlow) or ("glass_" in nlow) or (mi.mesh.get_aabb().size.length() < 0.12)
 			var shape: Shape3D = null
 			if not is_decor:
-				shape = mi.mesh.create_trimesh_shape()
-				if shape is ConcavePolygonShape3D:
-					(shape as ConcavePolygonShape3D).backface_collision = true
+				var faces := mi.mesh.get_faces()
+				if not faces.is_empty():
+					var tri := ConcavePolygonShape3D.new()
+					tri.backface_collision = true
+					tri.set_faces(faces)
+					shape = tri
 			parts.append({
 				"mesh": mi.mesh,
 				"xform": cur_xform,

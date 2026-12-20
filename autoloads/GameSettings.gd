@@ -174,6 +174,9 @@ func load_hud_config() -> void:
 			Global.show_error_popup(scene, text)
 
 
+var _emitting_hud_config := false
+
+
 func save_hud_config() -> void:
 	var config := ConfigFile.new()
 	var err := config.load(game_settings_path)
@@ -185,7 +188,10 @@ func save_hud_config() -> void:
 		for tk in camera_tilt_overrides.keys():
 			config.set_value("camera_tilt", String(tk), float(camera_tilt_overrides[tk]))
 		var _discard = config.save(game_settings_path)
-		emit_signal("hud_config_updated")
+		if not _emitting_hud_config:
+			_emitting_hud_config = true
+			emit_signal("hud_config_updated")
+			_emitting_hud_config = false
 	else:
 		Global.log_error(err, "Error while saving HUD config.")
 

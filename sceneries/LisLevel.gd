@@ -71,7 +71,11 @@ func _ready() -> void:
 
 func _load_map_async() -> void:
 	var en := MenuUI.is_english()
+	var t_l0 := Time.get_ticks_msec()
+	var t_l := t_l0
 	await super._load_map_async()
+	var t_sup := Time.get_ticks_msec() - t_l
+	t_l = Time.get_ticks_msec()
 	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
 	if fallback_ground != null:
 		fallback_ground.visible = false
@@ -85,18 +89,27 @@ func _load_map_async() -> void:
 		await _yield_load_frame(56.0,
 				"FOREST SCATTER & COLLISIONS…" if en else "ЛІСОВИЙ МАСИВ ТА КОЛІЗІЇ…")
 		_map_instance.call("_build")
+	var t_bld := Time.get_ticks_msec() - t_l
+	t_l = Time.get_ticks_msec()
 	_neutralize_map_extras()
 	await _yield_load_frame(63.0,
 			"OUTER FOREST PERIMETER…" if en else "РОЗШИРЕНИЙ ПЕРИМЕТР ЛІСУ…")
 	_build_lis_expanded_ring(false)
+	var t_ring := Time.get_ticks_msec() - t_l
+	t_l = Time.get_ticks_msec()
+	get_tree().paused = false
 	await get_tree().physics_frame
 	await _yield_load_frame(70.0,
 			"FOREST CAMP PROPS…" if en else "ТАБІРНІ ОБ'ЄКТИ ЛІСУ…")
 	_build_lis_cc0_camp_props()
+	var t_cc0 := Time.get_ticks_msec() - t_l
+	t_l = Time.get_ticks_msec()
 	await _yield_load_frame(76.0,
 			"RIVER MASK & HYDROPHYSICS…" if en else "РІЧКОВА МАСКА Й ГІДРОФІЗИКА…")
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
+	var t_wat := Time.get_ticks_msec() - t_l
+	t_l = Time.get_ticks_msec()
 	await _yield_load_frame(80.0,
 			"FOREST UNDERGROWTH & OPTICS…" if en else "ЛІСОВИЙ ПІДЛІСОК ТА ОПТИКА…")
 	LisAaaVisualsScript.build_lis_aaa_pass(
@@ -111,6 +124,10 @@ func _load_map_async() -> void:
 			_weather,
 			QualityManager.get_active_level(),
 			QualityManager.is_eco_mode())
+	var t_aaa := Time.get_ticks_msec() - t_l
+	print("[LOAD_TIMING] Lis total=%dms super_load=%dms build=%dms ring=%dms cc0=%dms water=%dms aaa=%dms" % [
+		Time.get_ticks_msec() - t_l0, t_sup, t_bld, t_ring, t_cc0, t_wat, t_aaa
+	])
 	await _yield_load_frame(82.0,
 			"FINALIZING FOREST…" if en else "ФІНАЛІЗАЦІЯ ЛІСУ…")
 
@@ -390,6 +407,7 @@ func _build_lis_cc0_camp_props(retry: int = 0) -> void:
 	if space == null and retry < 2:
 		call_deferred("_build_lis_cc0_camp_props", retry + 1)
 		return
+	LisAaaVisualsScript.ensure_terrain_grid(_map_instance)
 	var camp_root := Node3D.new()
 	camp_root.name = "LisCC0Props"
 	_map_instance.add_child(camp_root)
@@ -426,16 +444,23 @@ func _build_lis_cc0_camp_props(retry: int = 0) -> void:
 		var gy := NAN
 		if absf(px) > 300.0 or absf(pz) > 300.0:
 			gy = _lis_outer_height(px, pz)
-		elif space != null:
-			var rq := PhysicsRayQueryParameters3D.create(Vector3(px, 85.0, pz), Vector3(px, -30.0, pz))
-			rq.collision_mask = 1
-			var hit := space.intersect_ray(rq)
-			if hit.is_empty():
-				return
-			var nrm := hit["normal"] as Vector3
-			if nrm.y < 0.80:
-				return
-			gy = float((hit["position"] as Vector3).y)
+		else:
+			var grid_y := LisAaaVisualsScript.sample_terrain_height(px, pz)
+			if grid_y > -900.0:
+				var grid_nrm := LisAaaVisualsScript.sample_terrain_normal(px, pz)
+				if grid_nrm.y < 0.80:
+					return
+				gy = grid_y
+			elif space != null:
+				var rq := PhysicsRayQueryParameters3D.create(Vector3(px, 85.0, pz), Vector3(px, -30.0, pz))
+				rq.collision_mask = 1
+				var hit := space.intersect_ray(rq)
+				if hit.is_empty():
+					return
+				var nrm := hit["normal"] as Vector3
+				if nrm.y < 0.80:
+					return
+				gy = float((hit["position"] as Vector3).y)
 		if is_nan(gy) or gy < LisWaterMaskScript.WATER_LEVEL + 0.8:
 			return
 		if not batches.has(prop_id):

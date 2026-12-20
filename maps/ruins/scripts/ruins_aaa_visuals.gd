@@ -12,6 +12,7 @@ extends RefCounted
 
 const LIGHT_SHAFT_SHADER := preload("res://shaders/light_shaft_additive.gdshader")
 const WALL_WEATHER_SHADER := preload("res://shaders/ruins_wall_weathering.gdshader")
+const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
 
 ## Verified broken roof holes, skylight tears, and window/gate openings in FPV_Ruins_Map.glb.
 const GOD_RAY_APERTURES: Array[Dictionary] = [
@@ -760,6 +761,7 @@ static func _build_reflection_probes(parent: Node3D, is_low: bool) -> void:
 	p1.enable_shadows = false
 	p1.blend_distance = 8.0
 	p1.cull_mask = 1
+	ReflectionProbeStaggerScript.register_probe(p1, true)
 	probes_root.add_child(p1)
 
 	var p2 := ReflectionProbe.new()
@@ -775,6 +777,7 @@ static func _build_reflection_probes(parent: Node3D, is_low: bool) -> void:
 	p2.enable_shadows = false
 	p2.blend_distance = 8.0
 	p2.cull_mask = 1
+	ReflectionProbeStaggerScript.register_probe(p2, true)
 	probes_root.add_child(p2)
 
 	var p3 := ReflectionProbe.new()
@@ -792,7 +795,7 @@ static func _build_reflection_probes(parent: Node3D, is_low: bool) -> void:
 	p3.enable_shadows = false
 	p3.blend_distance = 8.0
 	p3.cull_mask = 1
-	p3.visible = not is_low
+	ReflectionProbeStaggerScript.register_probe(p3, not is_low)
 	probes_root.add_child(p3)
 
 
@@ -826,4 +829,4 @@ static func sync_to_sun_and_quality(map_root: Node3D, sun: DirectionalLight3D,
 
 	var p3 := map_root.find_child("RuinsReflectionProbe_Hall1Interior", true, false) as ReflectionProbe
 	if p3 != null:
-		p3.visible = not is_low
+		ReflectionProbeStaggerScript.sync_probe_visibility(p3, not is_low)

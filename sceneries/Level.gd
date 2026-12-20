@@ -23,8 +23,11 @@ var _level_rain_lens: CanvasLayer = null
 
 
 func _ready() -> void:
-	# Standardize lighting, ACES tonemap, SSAO, soft shadows, ground shader, and SuperView FOV
-	VisualEnhancer.apply_to_scene(self)
+	# Standardize lighting, ACES tonemap, SSAO, soft shadows, ground shader, and SuperView FOV.
+	# BigLevel subclasses run VisualEnhancer + QualityManager after async map build so we
+	# skip the redundant early pass here (eliminates 2 extra QualityManager passes per load).
+	if not has_method("_load_map_async"):
+		VisualEnhancer.apply_to_scene(self)
 
 	# Apply the saved radio/gamepad mapping in every level, not only BigLevel;
 	# without this a direct scene launch kept the project's default bindings.

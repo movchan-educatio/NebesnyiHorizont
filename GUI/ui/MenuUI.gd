@@ -1021,6 +1021,8 @@ static func is_english() -> bool:
 
 
 static func translate_text(text: String) -> String:
+	if text.is_empty():
+		return text
 	if is_english():
 		return str(EN_TEXT.get(text, text))
 	if _en_to_ua_cache.is_empty():
@@ -1030,7 +1032,9 @@ static func translate_text(text: String) -> String:
 
 
 static func localize_tree(root: Node) -> void:
-	if root == null:
+	if root == null or not is_instance_valid(root) or root.is_queued_for_deletion():
+		return
+	if root is SubViewport:
 		return
 	if root is ScrollContainer and is_mobile_ui():
 		# Keyboard/gamepad focus moves the active control into view, and the
@@ -1056,7 +1060,8 @@ static func localize_tree(root: Node) -> void:
 		if not line_edit.placeholder_text.is_empty():
 			line_edit.placeholder_text = translate_text(line_edit.placeholder_text)
 	for child in root.get_children():
-		localize_tree(child)
+		if is_instance_valid(child) and not child.is_queued_for_deletion():
+			localize_tree(child)
 
 
 class _TacticalBackdrop extends Control:

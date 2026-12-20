@@ -14,6 +14,7 @@ extends RefCounted
 const LIGHT_SHAFT_SHADER := preload("res://shaders/light_shaft_additive.gdshader")
 const DIRT_TRAIL_SHADER := preload("res://shaders/lis_dirt_trail.gdshader")
 const LisWaterMaskScript := preload("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd")
+const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
 
 const PROTO_DIR := "res://maps/lis_forest_freestyle/meshes/"
 const SCATTER_JSON := "res://maps/lis_forest_freestyle/scatter_transforms.json"
@@ -147,6 +148,10 @@ static func _build_terrain_sampler(map_root: Node3D) -> void:
 					normals[cell] = wn if wn.y > 0.0 else Vector3.UP
 	_terr_heights = heights
 	_terr_normals = normals
+
+
+static func ensure_terrain_grid(map_root: Node3D) -> void:
+	_build_terrain_sampler(map_root)
 
 
 static func sample_terrain_height(x: float, z: float) -> float:
@@ -316,6 +321,35 @@ static func _collect_exclusions(map_root: Node3D) -> Dictionary:
 	return {"gates": gate_pts, "rects": struct_rects}
 
 
+static func _build_trail_spatial_hash(spine: PackedVector2Array, cell_sz: float = 16.0) -> Dictionary:
+	var buckets: Dictionary = {}
+	for i in range(spine.size()):
+		var p := spine[i]
+		var key := Vector2i(floori(p.x / cell_sz), floori(p.y / cell_sz))
+		if not buckets.has(key):
+			buckets[key] = PackedVector2Array()
+		var arr: PackedVector2Array = buckets[key]
+		arr.append(p)
+		buckets[key] = arr
+	return buckets
+
+
+static func _is_near_trail_hashed(px: float, pz: float, buckets: Dictionary, min_dist_sq: float, cell_sz: float = 16.0) -> bool:
+	var cx := floori(px / cell_sz)
+	var cz := floori(pz / cell_sz)
+	var pt := Vector2(px, pz)
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var key := Vector2i(cx + dx, cz + dz)
+			if not buckets.has(key):
+				continue
+			var arr: PackedVector2Array = buckets[key]
+			for i in range(arr.size()):
+				if pt.distance_squared_to(arr[i]) < min_dist_sq:
+					return true
+	return false
+
+
 static func _dist_to_trail_sq(px: float, pz: float, spine: PackedVector2Array) -> float:
 	var best_d2 := 1.0e12
 	var pt := Vector2(px, pz)
@@ -327,7 +361,8 @@ static func _dist_to_trail_sq(px: float, pz: float, spine: PackedVector2Array) -
 
 
 static func _is_clear_for_undergrowth(px: float, pz: float, py: float, water_level: float,
-		excl: Dictionary, trail_spine: PackedVector2Array, min_trail_dist: float) -> bool:
+		excl: Dictionary, trail_spine: PackedVector2Array, min_trail_dist: float,
+		trail_buckets: Dictionary = {}) -> bool:
 	if absf(px) > 286.0 or absf(pz) > 286.0:
 		return false
 	if py < water_level + 2.2:
@@ -346,7 +381,11 @@ static func _is_clear_for_undergrowth(px: float, pz: float, py: float, water_lev
 		if r.has_point(p2):
 			return false
 	if min_trail_dist > 0.0 and not trail_spine.is_empty():
-		if _dist_to_trail_sq(px, pz, trail_spine) < min_trail_dist * min_trail_dist:
+		var d2_lim := min_trail_dist * min_trail_dist
+		if not trail_buckets.is_empty():
+			if _is_near_trail_hashed(px, pz, trail_buckets, d2_lim):
+				return false
+		elif _dist_to_trail_sq(px, pz, trail_spine) < d2_lim:
 			return false
 	return true
 
@@ -485,6 +524,7 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 
 	_load_conifer_points()
 	var excl := _collect_exclusions(map_root)
+	var trail_buckets := _build_trail_spatial_hash(trail_spine, 16.0)
 
 	var fern_mesh := _load_proto_mesh("fern_02")
 	var rock1_mesh := _load_proto_mesh("rock_moss_set_01")
@@ -534,7 +574,7 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 		var nrm := sample_terrain_normal(anc.x, anc.y)
 		if nrm.y < 0.84:
 			continue
-		if not _is_clear_for_undergrowth(anc.x, anc.y, gy, water_level, excl, trail_spine, 3.8):
+		if not _is_clear_for_undergrowth(anc.x, anc.y, gy, water_level, excl, trail_spine, 3.8, trail_buckets):
 			continue
 		var yaw := rng.randf_range(0.0, TAU)
 		var sc := rng.randf_range(0.85, 1.38)
@@ -571,7 +611,7 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 			var fx := anc.x + dir.x * along - dir.y * lat
 			var fz := anc.y + dir.y * along + dir.x * lat
 			var fgy := sample_terrain_height(fx, fz)
-			if fgy > -900.0 and _is_clear_for_undergrowth(fx, fz, fgy, water_level, excl, trail_spine, 2.8):
+			if fgy > -900.0 and _is_clear_for_undergrowth(fx, fz, fgy, water_level, excl, trail_spine, 2.8, trail_buckets):
 				var fnrm := sample_terrain_normal(fx, fz)
 				var fsc := rng.randf_range(1.15, 2.05)
 				fern_xfs.append(Transform3D(
@@ -585,7 +625,7 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 		fern_tries += 1
 		var anc: Vector2 = pick_anchor.call()
 		var gy := sample_terrain_height(anc.x, anc.y)
-		if gy < -900.0 or not _is_clear_for_undergrowth(anc.x, anc.y, gy, water_level, excl, trail_spine, 3.0):
+		if gy < -900.0 or not _is_clear_for_undergrowth(anc.x, anc.y, gy, water_level, excl, trail_spine, 3.0, trail_buckets):
 			continue
 		var clump := rng.randi_range(3, 6)
 		for _c in range(clump):
@@ -596,7 +636,7 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 			var fx := anc.x + cos(ang) * rad
 			var fz := anc.y + sin(ang) * rad
 			var fgy := sample_terrain_height(fx, fz)
-			if fgy < -900.0 or not _is_clear_for_undergrowth(fx, fz, fgy, water_level, excl, trail_spine, 2.8):
+			if fgy < -900.0 or not _is_clear_for_undergrowth(fx, fz, fgy, water_level, excl, trail_spine, 2.8, trail_buckets):
 				continue
 			var fnrm := sample_terrain_normal(fx, fz)
 			if fnrm.y < 0.72:
@@ -613,7 +653,7 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 		rock_tries += 1
 		var anc: Vector2 = pick_anchor.call()
 		var gy := sample_terrain_height(anc.x, anc.y)
-		if gy < -900.0 or not _is_clear_for_undergrowth(anc.x, anc.y, gy, water_level, excl, trail_spine, 3.6):
+		if gy < -900.0 or not _is_clear_for_undergrowth(anc.x, anc.y, gy, water_level, excl, trail_spine, 3.6, trail_buckets):
 			continue
 		var nrm := sample_terrain_normal(anc.x, anc.y)
 		if nrm.y < 0.66:
@@ -635,7 +675,7 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 		shrub_tries += 1
 		var anc: Vector2 = pick_anchor.call()
 		var gy := sample_terrain_height(anc.x, anc.y)
-		if gy < -900.0 or not _is_clear_for_undergrowth(anc.x, anc.y, gy, water_level, excl, trail_spine, 4.0):
+		if gy < -900.0 or not _is_clear_for_undergrowth(anc.x, anc.y, gy, water_level, excl, trail_spine, 4.0, trail_buckets):
 			continue
 		var nrm := sample_terrain_normal(anc.x, anc.y)
 		if nrm.y < 0.78:
@@ -772,6 +812,7 @@ static func _build_reflection_probes(parent: Node3D, is_low: bool) -> void:
 	p1.enable_shadows = false
 	p1.blend_distance = 12.0
 	p1.cull_mask = 1
+	ReflectionProbeStaggerScript.register_probe(p1, true)
 	probes_root.add_child(p1)
 
 	var p2 := ReflectionProbe.new()
@@ -789,7 +830,7 @@ static func _build_reflection_probes(parent: Node3D, is_low: bool) -> void:
 	p2.enable_shadows = false
 	p2.blend_distance = 12.0
 	p2.cull_mask = 1
-	p2.visible = not is_low
+	ReflectionProbeStaggerScript.register_probe(p2, not is_low)
 	probes_root.add_child(p2)
 
 
@@ -868,4 +909,4 @@ static func sync_to_sun_and_quality(map_root: Node3D, sun: DirectionalLight3D,
 
 	var p2 := map_root.find_child("LisReflectionProbe_WestForest", true, false) as ReflectionProbe
 	if p2 != null:
-		p2.visible = not is_low
+		ReflectionProbeStaggerScript.sync_probe_visibility(p2, not is_low)

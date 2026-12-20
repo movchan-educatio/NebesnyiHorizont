@@ -191,6 +191,7 @@ static var _geo_mem_cache: Dictionary = {}   # cache_file_path -> Dictionary(key
 static var _geo_active_path := ""
 static var _geo_active: Dictionary = {}
 static var _geo_dirty := false
+static var _geo_build_in_progress := false
 static var _hall_pad_cache: Dictionary = {}
 static var _trench_bounds_cache: Dictionary = {}
 static var _crater_bounds_cache: Dictionary = {}
@@ -223,6 +224,7 @@ static func _geo_cache_begin(map_name: String) -> void:
 	_geo_active_path = path
 	_geo_active = {}
 	_geo_dirty = false
+	_geo_build_in_progress = true
 	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
 		return
 	if _geo_mem_cache.has(path):
@@ -240,7 +242,9 @@ static func _geo_cache_begin(map_name: String) -> void:
 
 ## Flushes dirty geometry arrays and removes stale cache files.
 static func _geo_cache_end() -> void:
+	_geo_build_in_progress = false
 	if _geo_active_path == "":
+		print("[FrontlineTerrain] geo cache skipped: active_path empty")
 		return
 	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
 		_geo_active = {}
@@ -248,13 +252,20 @@ static func _geo_cache_end() -> void:
 		_geo_dirty = false
 		return
 	if _geo_dirty:
-		DirAccess.make_dir_recursive_absolute(TERRAIN_CACHE_DIR)
+		var mk_err := DirAccess.make_dir_recursive_absolute(TERRAIN_CACHE_DIR)
+		if mk_err != OK and mk_err != ERR_ALREADY_EXISTS:
+			push_warning("[FrontlineTerrain] terrain cache mkdir failed (%d): %s" % [mk_err, TERRAIN_CACHE_DIR])
 		var f := FileAccess.open(_geo_active_path, FileAccess.WRITE)
 		if f != null:
 			f.store_var(_geo_active)
+			var werr := f.get_error()
 			f.close()
+			if werr != OK:
+				push_warning("[FrontlineTerrain] terrain cache write error (%d): %s" % [werr, _geo_active_path])
+			else:
+				print("[FrontlineTerrain] saved terrain cache: ", _geo_active_path.get_file(), " keys=", _geo_active.size())
 		else:
-			push_warning("[FrontlineTerrain] terrain cache write failed: " + _geo_active_path)
+			push_warning("[FrontlineTerrain] terrain cache write failed (%d): %s" % [FileAccess.get_open_error(), _geo_active_path])
 		_geo_dirty = false
 	var dir := DirAccess.open(TERRAIN_CACHE_DIR)
 	if dir != null:
@@ -676,7 +687,7 @@ static func build_terrain(level: Node3D, map_name: String, base_y: float) -> voi
 			var ox := -outer_size * 0.5 + float(cx) * outer_chunk
 			var oz := -outer_size * 0.5 + float(cz) * outer_chunk
 			outer_meshes.append(_build_chunk(root, map_name, ox, oz, outer_chunk,
-					outer_cells, ground_mat))
+					outer_cells, ground_mat, false))
 
 	# Inner high-resolution patch.
 	var inner_chunk := inner_size / float(inner_chunks)
@@ -686,11 +697,11 @@ static func build_terrain(level: Node3D, map_name: String, base_y: float) -> voi
 			var ox := -inner_size * 0.5 + float(cx) * inner_chunk
 			var oz := -inner_size * 0.5 + float(cz) * inner_chunk
 			inner_meshes.append(_build_chunk(root, map_name, ox, oz, inner_chunk,
-					INNER_CELLS, ground_mat))
+					INNER_CELLS, ground_mat, false))
 
 	# One visual mesh for the whole outer ring and one for the inner patch.
-	_merge_visual_chunks(root, outer_meshes, ground_mat)
-	_merge_visual_chunks(root, inner_meshes, ground_mat)
+	_merge_visual_chunks(root, outer_meshes, ground_mat, "merged_outer")
+	_merge_visual_chunks(root, inner_meshes, ground_mat, "merged_inner")
 
 	_build_horizon_ring(root, map_name, ground_mat)
 	_build_mountain_backdrop(root, map_name)
@@ -795,10 +806,14 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 		yield_cb: Callable = Callable()) -> void:
 	if map_name == "":
 		return
+	var t_ft_start := Time.get_ticks_msec()
+	var t_ft := t_ft_start
 	var en := MenuUI.is_english()
 	_current_map = map_name
 	_geo_cache_begin(map_name)
 	_ensure_height_grids(map_name)
+	var t_hgrids := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
 	_hero_tree_slots["oak"].clear()
 	_hero_tree_slots["pine"].clear()
 	_placed_tree_positions.clear()
@@ -827,8 +842,10 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 	var outer_cells := 32 if map_name == "promzona_plavni" \
 			else maxi(16, OUTER_CELLS / 2)
 
-	await _yield_step(yield_cb, 54.0,
+	await _yield_step(yield_cb, 53.0,
 			"STREAMS TERRAIN CHUNKS…" if en else "ПОБУДОВА ЧАНКІВ РЕЛЬЄФУ…")
+	var need_outer_merge := not _has_merged_cache("merged_outer")
+	var need_inner_merge := not _has_merged_cache("merged_inner")
 	var outer_chunk := outer_size / float(OUTER_CHUNKS)
 	var outer_meshes: Array = []
 	for cz in range(OUTER_CHUNKS):
@@ -838,8 +855,8 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 			var ox := -outer_size * 0.5 + float(cx) * outer_chunk
 			var oz := -outer_size * 0.5 + float(cz) * outer_chunk
 			outer_meshes.append(_build_chunk(root, map_name, ox, oz, outer_chunk,
-					outer_cells, ground_mat))
-		await _yield_step(yield_cb, 55.0 + float(cz) * 1.2,
+					outer_cells, ground_mat, false, need_outer_merge))
+		await _yield_step(yield_cb, 54.0 + float(cz) * 0.8,
 				"BUILDING TERRAIN…" if en else "ГЕНЕРАЦІЯ РЕЛЬЄФУ…")
 
 	var inner_chunk := inner_size / float(inner_chunks)
@@ -849,13 +866,17 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 			var ox := -inner_size * 0.5 + float(cx) * inner_chunk
 			var oz := -inner_size * 0.5 + float(cz) * inner_chunk
 			inner_meshes.append(_build_chunk(root, map_name, ox, oz, inner_chunk,
-					INNER_CELLS, ground_mat))
-		await _yield_step(yield_cb, 65.0 + float(cz) * 1.2,
+					INNER_CELLS, ground_mat, false, need_inner_merge))
+		await _yield_step(yield_cb, 61.0 + float(cz) * 0.8,
 				"TERRAIN COLLIDERS…" if en else "КОЛІЗІЇ РЕЛЬЄФУ…")
+	var t_chunks := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
 
-	_merge_visual_chunks(root, outer_meshes, ground_mat)
-	_merge_visual_chunks(root, inner_meshes, ground_mat)
-	await _yield_step(yield_cb, 70.0,
+	_merge_visual_chunks(root, outer_meshes, ground_mat, "merged_outer")
+	_merge_visual_chunks(root, inner_meshes, ground_mat, "merged_inner")
+	var t_merge := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
+	await _yield_step(yield_cb, 65.0,
 			"WATER, ROADS & TRENCHES…" if en else "ВОДА, ДОРОГИ Й ОКОПИ…")
 
 	_build_horizon_ring(root, map_name, ground_mat)
@@ -865,7 +886,9 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 	_build_roads(root, map_name)
 	_build_trenches(root, map_name)
 	_build_crater_marks(root, map_name)
-	await _yield_step(yield_cb, 75.0,
+	var t_wr := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
+	await _yield_step(yield_cb, 68.0,
 			"PLACING BUILDINGS & LANDMARKS…" if en else "РОЗМІЩЕННЯ БУДІВЕЛЬ…")
 
 	_build_hall_sites(root, map_name)
@@ -874,7 +897,9 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 	_spawn_handcrafted_assets(root, map_name)
 	_build_unique_pois(root, map_name)
 	_build_mobile_hero_landmarks(root, map_name)
-	await _yield_step(yield_cb, 80.0,
+	var t_bld := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
+	await _yield_step(yield_cb, 71.0,
 			"LANDMARKS & FORTIFICATIONS…" if en else "УКРІПЛЕННЯ Й ОРІЄНТИРИ…")
 
 	_build_landmarks(root, map_name)
@@ -892,7 +917,9 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 	_dress_handcrafted_sites(root, map_name)
 	_add_wall_decals(root, map_name)
 	_add_map_mist(root, map_name)
-	await _yield_step(yield_cb, 85.0,
+	var t_lm := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
+	await _yield_step(yield_cb, 74.0,
 			"SCATTERING PROPS & VEGETATION…" if en else "РОСЛИННІСТЬ І ДЕТАЛІ…")
 
 	if _is_mobile_platform() and not OS.has_environment("QA_NO_MOBILE_PATCHES"):
@@ -913,7 +940,9 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 		var detail = load("res://scripts/util/world_detail.gd")
 		if detail != null:
 			detail.build(root, map_name, 0.0)
-	await _yield_step(yield_cb, 90.0,
+	var t_props := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
+	await _yield_step(yield_cb, 77.0,
 			"TREELINES & BATCHING…" if en else "ЛІСОСМУГИ Й БАТЧІНГ…")
 
 	_build_far_impostors(root, map_name)
@@ -945,6 +974,8 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 			arch_upgrader.apply_arch_weathering(root, map_name,
 					height_map_tex(map_name), outer_half, base_y, true)
 		_apply_prop_detail_weathering(root, map_name, base_y)
+	var t_batch := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
 	if map_name == "promzona_plavni":
 		PROMZONA_AAA.apply_to_terrain(
 				root, level, base_y,
@@ -954,9 +985,15 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 				func(x: float, z: float, pad: float) -> bool: return _structure_clear_zone(map_name, x, z, pad))
 	_add_smoke_plumes(root, map_name, base_y)
 	flush_contact_shadows(root)
+	var t_aaa := Time.get_ticks_msec() - t_ft
+	t_ft = Time.get_ticks_msec()
 	_geo_cache_end()
-	await _yield_step(yield_cb, 94.0,
+	var t_csave := Time.get_ticks_msec() - t_ft
+	await _yield_step(yield_cb, 80.0,
 			"FINALIZING TERRAIN…" if en else "ФІНАЛІЗАЦІЯ ЛАНДШАФТУ…")
+	print("[LOAD_TIMING] FrontlineTerrain map=%s total=%dms hgrids=%dms chunks=%dms merge=%dms water_roads=%dms buildings=%dms landmarks=%dms props=%dms batch=%dms aaa=%dms cache_save=%dms" % [
+		map_name, Time.get_ticks_msec() - t_ft_start, t_hgrids, t_chunks, t_merge, t_wr, t_bld, t_lm, t_props, t_batch, t_aaa, t_csave
+	])
 	print("[FrontlineTerrain] built async ", map_name, " (", outer_size, " m clipmap, reserved=",
 			get_reserved_structures(root).size(), ")")
 
@@ -1689,8 +1726,20 @@ static func _crater_offset(map_name: String, x: float, z: float) -> float:
 # ===========================================================================
 #  Ground mesh + collision
 # ===========================================================================
+static func _has_merged_cache(cache_key: String) -> bool:
+	if cache_key.is_empty():
+		return false
+	var cached: Dictionary = _geo_get(cache_key)
+	return cached.has("verts") and cached["verts"] is PackedVector3Array \
+			and cached.has("normals") and cached["normals"] is PackedVector3Array \
+			and cached.has("uvs") and cached["uvs"] is PackedVector2Array \
+			and cached.has("colors") and cached["colors"] is PackedColorArray \
+			and cached.has("indices") and cached["indices"] is PackedInt32Array
+
+
 static func _build_chunk(root: Node3D, map_name: String, ox: float, oz: float,
-		size: float, cells: int, mat: Material) -> MeshInstance3D:
+		size: float, cells: int, mat: Material, create_visual: bool = true,
+		include_visual_data: bool = true) -> Variant:
 	var step := size / float(cells)
 	var stride := cells + 3
 	var key := "chunk|%.3f|%.3f|%.3f|%d" % [ox, oz, size, cells]
@@ -1824,26 +1873,27 @@ static func _build_chunk(root: Node3D, map_name: String, ox: float, oz: float,
 			"colors": colors, "indices": indices, "faces": faces,
 		})
 
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, mat)
-
 	var body := StaticBody3D.new()
 	body.position = Vector3(ox, 0.0, oz)
 	body.collision_layer = 1
 	body.collision_mask = 1
 	body.add_to_group("terrain_collision")
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	body.add_child(mi)
+	var mi: MeshInstance3D = null
+	if create_visual:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		arrays[Mesh.ARRAY_COLOR] = colors
+		arrays[Mesh.ARRAY_INDEX] = indices
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(0, mat)
+		mi = MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		body.add_child(mi)
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = false
 	shape.set_faces(faces)
@@ -1851,13 +1901,100 @@ static func _build_chunk(root: Node3D, map_name: String, ox: float, oz: float,
 	cs.shape = shape
 	body.add_child(cs)
 	root.add_child(body)
-	return mi
+	if create_visual:
+		return mi
+	if not include_visual_data:
+		return {}
+	return {
+		"offset": Vector3(ox, 0.0, oz),
+		"verts": verts, "normals": normals, "uvs": uvs,
+		"colors": colors, "indices": indices,
+	}
 
 
 ## Merges the visual meshes of several terrain chunks into one draw call.
 ## Collision bodies stay per chunk, so physics culling is unchanged.
-static func _merge_visual_chunks(root: Node3D, meshes: Array, mat: Material) -> void:
+static func _merge_visual_chunks(root: Node3D, meshes: Array, mat: Material,
+		cache_key: String = "") -> void:
+	if not cache_key.is_empty() and _has_merged_cache(cache_key):
+		var cached: Dictionary = _geo_get(cache_key)
+		var c_arrays := []
+		c_arrays.resize(Mesh.ARRAY_MAX)
+		c_arrays[Mesh.ARRAY_VERTEX] = cached["verts"]
+		c_arrays[Mesh.ARRAY_NORMAL] = cached["normals"]
+		c_arrays[Mesh.ARRAY_TEX_UV] = cached["uvs"]
+		c_arrays[Mesh.ARRAY_COLOR] = cached["colors"]
+		c_arrays[Mesh.ARRAY_INDEX] = cached["indices"]
+		var c_mesh := ArrayMesh.new()
+		c_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, c_arrays)
+		c_mesh.surface_set_material(0, mat)
+		var c_node := MeshInstance3D.new()
+		c_node.name = "MergedTerrain"
+		c_node.mesh = c_mesh
+		c_node.material_override = mat
+		c_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		root.add_child(c_node)
+		return
 	if meshes.size() < 2:
+		return
+	if meshes[0] is Dictionary:
+		var total_v := 0
+		var total_i := 0
+		for item in meshes:
+			if item is Dictionary and (item as Dictionary).has("verts"):
+				total_v += ((item as Dictionary)["verts"] as PackedVector3Array).size()
+				total_i += ((item as Dictionary)["indices"] as PackedInt32Array).size()
+		if total_v == 0 or total_i == 0:
+			return
+		var mv := PackedVector3Array(); mv.resize(total_v)
+		var mn := PackedVector3Array(); mn.resize(total_v)
+		var mu := PackedVector2Array(); mu.resize(total_v)
+		var mc := PackedColorArray(); mc.resize(total_v)
+		var mi_idx := PackedInt32Array(); mi_idx.resize(total_i)
+		var v_off := 0
+		var i_off := 0
+		for item in meshes:
+			if not (item is Dictionary) or not (item as Dictionary).has("verts"):
+				continue
+			var d: Dictionary = item
+			var off: Vector3 = d["offset"]
+			var cv: PackedVector3Array = d["verts"]
+			var cn: PackedVector3Array = d["normals"]
+			var cu: PackedVector2Array = d["uvs"]
+			var cc: PackedColorArray = d["colors"]
+			var ci: PackedInt32Array = d["indices"]
+			var vn := cv.size()
+			for k in range(vn):
+				mv[v_off + k] = cv[k] + off
+				mn[v_off + k] = cn[k]
+				mu[v_off + k] = cu[k]
+				mc[v_off + k] = cc[k]
+			var in_n := ci.size()
+			for k in range(in_n):
+				mi_idx[i_off + k] = v_off + ci[k]
+			v_off += vn
+			i_off += in_n
+		if not cache_key.is_empty():
+			_geo_put(cache_key, {
+				"verts": mv, "normals": mn, "uvs": mu,
+				"colors": mc, "indices": mi_idx,
+			})
+		var m_arrays := []
+		m_arrays.resize(Mesh.ARRAY_MAX)
+		m_arrays[Mesh.ARRAY_VERTEX] = mv
+		m_arrays[Mesh.ARRAY_NORMAL] = mn
+		m_arrays[Mesh.ARRAY_TEX_UV] = mu
+		m_arrays[Mesh.ARRAY_COLOR] = mc
+		m_arrays[Mesh.ARRAY_INDEX] = mi_idx
+		var m_mesh := ArrayMesh.new()
+		m_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, m_arrays)
+		m_mesh.surface_set_material(0, mat)
+		var m_node := MeshInstance3D.new()
+		m_node.name = "MergedTerrain"
+		m_node.mesh = m_mesh
+		m_node.material_override = mat
+		m_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		root.add_child(m_node)
 		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -10181,15 +10318,21 @@ static func _batch_static_meshes(root: Node3D, unbounded := false) -> void:
 			cell.x, cell.y, _material_key(sm), mi.cast_shadow, flags,
 			str(mi.visibility_range_begin), mi.visibility_range_end,
 			mi.visibility_range_end_margin]
+		var det := xf.basis.determinant()
+		# A handful of authored Village decorations carry a zero scale on one
+		# axis (invisible helper meshes).  Inverting that basis spams
+		# "Condition det == 0" six times per load; skip them instead.
+		if absf(det) < 1e-7:
+			# Zero-scale helper meshes are invisible anyway, but the renderer
+			# still issued a draw call for each one.
+			mi.visible = false
+			continue
 		if not groups.has(key):
+			var st_init := SurfaceTool.new()
+			st_init.begin(Mesh.PRIMITIVE_TRIANGLES)
 			groups[key] = {
 				"mat": sm, "shadow": mi.cast_shadow,
-				"verts": PackedVector3Array(), "norms": PackedVector3Array(),
-				"uvs": PackedVector2Array(), "colors": PackedColorArray(),
-				"tangents": PackedFloat32Array(), "indices": PackedInt32Array(),
-				"has_uv": arrays[Mesh.ARRAY_TEX_UV] != null,
-				"has_color": arrays[Mesh.ARRAY_COLOR] != null,
-				"has_tangent": arrays[Mesh.ARRAY_TANGENT] != null,
+				"st": st_init,
 				"begin": mi.visibility_range_begin,
 				"end": mi.visibility_range_end,
 				"margin": mi.visibility_range_end_margin,
@@ -10197,54 +10340,7 @@ static func _batch_static_meshes(root: Node3D, unbounded := false) -> void:
 				"src": [],
 			}
 		var g: Dictionary = groups[key]
-		# A handful of authored Village decorations carry a zero scale on one
-		# axis (invisible helper meshes).  Inverting that basis spams
-		# "Condition det == 0" six times per load; skip them instead.
-		if absf(xf.basis.determinant()) < 1e-7:
-			# Zero-scale helper meshes are invisible anyway, but the renderer
-			# still issued a draw call for each one.
-			mi.visible = false
-			continue
-		var nb := xf.basis.inverse().transposed()
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var uvs = arrays[Mesh.ARRAY_TEX_UV]
-		var colors = arrays[Mesh.ARRAY_COLOR]
-		var tangents = arrays[Mesh.ARRAY_TANGENT]
-		var idx = arrays[Mesh.ARRAY_INDEX]
-		var gv: PackedVector3Array = g["verts"]
-		var gn: PackedVector3Array = g["norms"]
-		var gu: PackedVector2Array = g["uvs"]
-		var gc: PackedColorArray = g["colors"]
-		var gt: PackedFloat32Array = g["tangents"]
-		var gi: PackedInt32Array = g["indices"]
-		var base := gv.size()
-		for i in range(verts.size()):
-			gv.append(xf * verts[i])
-			gn.append((nb * norms[i]).normalized())
-			if g["has_uv"]:
-				gu.append(uvs[i])
-			if g["has_color"]:
-				gc.append(colors[i])
-			if g["has_tangent"]:
-				var t := Vector3(tangents[i * 4], tangents[i * 4 + 1], tangents[i * 4 + 2])
-				t = (xf.basis * t).normalized()
-				gt.append(t.x)
-				gt.append(t.y)
-				gt.append(t.z)
-				gt.append(tangents[i * 4 + 3])
-		if idx == null:
-			for i in range(verts.size()):
-				gi.append(base + i)
-		else:
-			for i in range(idx.size()):
-				gi.append(base + int(idx[i]))
-		g["verts"] = gv
-		g["norms"] = gn
-		g["uvs"] = gu
-		g["colors"] = gc
-		g["tangents"] = gt
-		g["indices"] = gi
+		(g["st"] as SurfaceTool).append_from(mi.mesh, 0, xf)
 		(g["src"] as Array).append(mi)
 
 	var merged := 0
@@ -10254,19 +10350,9 @@ static func _batch_static_meshes(root: Node3D, unbounded := false) -> void:
 		var srcs: Array = g["src"]
 		if srcs.size() < 2:
 			continue
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = g["verts"]
-		arrays[Mesh.ARRAY_NORMAL] = g["norms"]
-		if g["has_uv"]:
-			arrays[Mesh.ARRAY_TEX_UV] = g["uvs"]
-		if g["has_color"]:
-			arrays[Mesh.ARRAY_COLOR] = g["colors"]
-		if g["has_tangent"]:
-			arrays[Mesh.ARRAY_TANGENT] = g["tangents"]
-		arrays[Mesh.ARRAY_INDEX] = g["indices"]
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var mesh := (g["st"] as SurfaceTool).commit()
+		if mesh == null or mesh.get_surface_count() == 0:
+			continue
 		mesh.surface_set_material(0, g["mat"])
 		var node := MeshInstance3D.new()
 		node.name = "BatchedMesh%d" % batches
@@ -10848,9 +10934,10 @@ static func clear_level_state() -> void:
 	_structure_registry.clear()
 	_contact_shadow_queues.clear()
 	_windbreak_positions.clear()
-	_geo_active = {}
-	_geo_active_path = ""
-	_geo_dirty = false
+	if not _geo_build_in_progress:
+		_geo_active = {}
+		_geo_active_path = ""
+		_geo_dirty = false
 
 
 ## QA-only: drop static resource caches so headless tests that load several
@@ -10891,9 +10978,10 @@ static func qa_clear_caches() -> void:
 	_windbreak_positions.clear()
 	_low_canopy_cache.clear()
 	_geo_mem_cache.clear()
-	_geo_active = {}
-	_geo_active_path = ""
-	_geo_dirty = false
+	if not _geo_build_in_progress:
+		_geo_active = {}
+		_geo_active_path = ""
+		_geo_dirty = false
 	_height_grid_cache.clear()
 	_hall_pad_cache.clear()
 	_trimesh_cache.clear()

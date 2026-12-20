@@ -10,7 +10,7 @@ extends RefCounted
 ##    while keeping unsupported screen-space passes cleanly disabled on mobile.
 ## 3. Culls shadow-casting on tiny sub-1.2m decorative meshes for smooth 60 FPS.
 
-const PBR_DIR := "res://Assets/Textures/PBR/"
+const PBR_DIR := "res://Assets/textures/PBR/"
 const QUALITY_MANAGER := preload("res://scripts/util/quality_manager.gd")
 const PC_SKY_SHADER := preload("res://shaders/pc_sky.gdshader")
 

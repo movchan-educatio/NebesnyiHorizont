@@ -12,7 +12,7 @@ extends Node
 const LoadingScreenScript = preload("res://scripts/util/loading_screen.gd")
 const MemoryManagerScript = preload("res://scripts/util/memory_manager.gd")
 
-const SHARED_SHADERS: Array[String] = [
+const CORE_SHADERS: Array[String] = [
 	"res://Assets/water.gdshader",
 	"res://Assets/grass_wind.gdshader",
 	"res://Assets/tree_wind.gdshader",
@@ -21,12 +21,6 @@ const SHARED_SHADERS: Array[String] = [
 	"res://shaders/light_shaft_additive.gdshader",
 	"res://shaders/prop_detail.gdshader",
 	"res://shaders/arch_weathering.gdshader",
-	"res://shaders/ruins_wall_weathering.gdshader",
-	"res://shaders/airport_surface_pbr.gdshader",
-	"res://shaders/airport_heat_haze.gdshader",
-	"res://shaders/promzona_river_water.gdshader",
-	"res://shaders/promzona_ground_mist.gdshader",
-	"res://shaders/promzona_industrial_slab.gdshader",
 	"res://shaders/cinematic_overlay.gdshader",
 	"res://shaders/gopro_optics.gdshader",
 	"res://shaders/downwash_ripple.gdshader",
@@ -35,19 +29,60 @@ const SHARED_SHADERS: Array[String] = [
 	"res://shaders/terrain_pbr.gdshader",
 	"res://shaders/terrain_pbr_lite.gdshader",
 	"res://shaders/terrain_flat.gdshader",
-	"res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader",
-	"res://maps/lis_forest_freestyle/shaders/lis_river.gdshader",
-	"res://shaders/lis_dirt_trail.gdshader",
-	"res://maps/oil_rig/shaders/ocean_water.gdshader",
-	"res://shaders/oilrig_steel_pbr.gdshader",
-	"res://shaders/oilrig_beacon_dome.gdshader",
-	"res://shaders/oilrig_beacon_glow.gdshader",
 ]
 
-static var _shaders_prewarmed := false
+const MAP_SHADERS := {
+	"ruins": [
+		"res://shaders/ruins_wall_weathering.gdshader",
+	],
+	"airport": [
+		"res://shaders/airport_surface_pbr.gdshader",
+		"res://shaders/airport_heat_haze.gdshader",
+	],
+	"promzona_plavni": [
+		"res://shaders/promzona_river_water.gdshader",
+		"res://shaders/promzona_ground_mist.gdshader",
+		"res://shaders/promzona_industrial_slab.gdshader",
+	],
+	"lis_forest_freestyle": [
+		"res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader",
+		"res://maps/lis_forest_freestyle/shaders/lis_river.gdshader",
+		"res://shaders/lis_dirt_trail.gdshader",
+	],
+	"oilrig": [
+		"res://maps/oil_rig/shaders/ocean_water.gdshader",
+		"res://shaders/oilrig_steel_pbr.gdshader",
+		"res://shaders/oilrig_beacon_dome.gdshader",
+		"res://shaders/oilrig_beacon_glow.gdshader",
+	],
+}
+
+const CORE_SCENES: Array[String] = [
+	"res://sceneries/BigLevel.tscn",
+	"res://drone/drones/Drone1.tscn",
+	"res://combat/combat_hud.tscn",
+	"res://fpv/fpv_overlay.tscn",
+]
+
+const READY_TIMEOUT_MS := 20000
+
+static var _loaded_shader_paths: Dictionary = {}
 static var _warm_shader_refs: Array = []
+static var _core_scene_refs: Array = []
+static var _core_scenes_pinned := false
 static var _is_loading := false
 static var _last_load_metrics: Dictionary = {}
+
+
+static func _pin_core_scenes() -> void:
+	if _core_scenes_pinned:
+		return
+	_core_scenes_pinned = true
+	for sp in CORE_SCENES:
+		if ResourceLoader.exists(sp):
+			var res := ResourceLoader.load(sp)
+			if res != null:
+				_core_scene_refs.append(res)
 
 
 static func is_loading() -> bool:
@@ -58,11 +93,19 @@ static func get_last_load_metrics() -> Dictionary:
 	return _last_load_metrics.duplicate(true)
 
 
-static func _prewarm_shared_shaders() -> void:
-	if _shaders_prewarmed:
-		return
-	_shaders_prewarmed = true
-	for spath in SHARED_SHADERS:
+static func _prewarm_shared_shaders(map_id: String = "") -> void:
+	var to_load: Array[String] = []
+	for sp in CORE_SHADERS:
+		if not _loaded_shader_paths.has(sp):
+			to_load.append(sp)
+	var mkey := map_id.strip_edges().to_lower()
+	var map_list: Array = MAP_SHADERS.get(mkey, [])
+	for mp in map_list:
+		var mps := str(mp)
+		if not _loaded_shader_paths.has(mps):
+			to_load.append(mps)
+	for spath in to_load:
+		_loaded_shader_paths[spath] = true
 		if ResourceLoader.exists(spath):
 			var sh := ResourceLoader.load(spath)
 			if sh != null:
@@ -130,7 +173,10 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 	if _is_loading:
 		return
 	_is_loading = true
+	# Never block process_frame / physics_frame awaits on a stale paused tree.
+	tree.paused = false
 	var t_start_ms := Time.get_ticks_msec()
+	var t_stage_ms := t_start_ms
 	var progress_frames := 0
 
 	var ml_root := tree.root
@@ -156,12 +202,16 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 	await tree.process_frame
 
 	MemoryManagerScript.prepare_for_map_switch(map_id, false)
+	var purge_ms := Time.get_ticks_msec() - t_stage_ms
+	t_stage_ms = Time.get_ticks_msec()
 	LoadingScreenScript.set_progress(tree, 9.0,
 			_tx("КОМПІЛЯЦІЯ БАЗОВИХ ШЕЙДЕРІВ…", "PREWARMING SHARED SHADERS…"))
 	progress_frames += 1
 	await tree.process_frame
 
-	_prewarm_shared_shaders()
+	_prewarm_shared_shaders(map_id)
+	var shaders_ms := Time.get_ticks_msec() - t_stage_ms
+	t_stage_ms = Time.get_ticks_msec()
 
 	var queue: Array[String] = []
 	for p in get_preload_manifest(map_id):
@@ -235,6 +285,8 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 			await tree.process_frame
 		guard_frames += 1
 
+	var manifest_ms := Time.get_ticks_msec() - t_stage_ms
+	t_stage_ms = Time.get_ticks_msec()
 	LoadingScreenScript.set_progress(tree, 48.0,
 			_tx("ЗАВАНТАЖЕННЯ СЦЕНИ МІСІЇ…", "LOADING MISSION SCENE…"))
 	progress_frames += 1
@@ -266,6 +318,9 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 			if sync_scn is PackedScene:
 				target_scene_packed = sync_scn as PackedScene
 
+	var scene_pack_ms := Time.get_ticks_msec() - t_stage_ms
+	_pin_core_scenes()
+	t_stage_ms = Time.get_ticks_msec()
 	LoadingScreenScript.set_progress(tree, 50.0,
 			_tx("ІНІЦІАЛІЗАЦІЯ СЦЕНИ ТА ГЕОМЕТРІЇ…", "INSTANTIATING LEVEL SCENE…"))
 	progress_frames += 1
@@ -295,15 +350,26 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 		if "_handing_off_loading" in prev_scene:
 			prev_scene.set("_handing_off_loading", false)
 
+	var scene_swap_ms := Time.get_ticks_msec() - t_stage_ms
+	t_stage_ms = Time.get_ticks_msec()
 	var new_scene := tree.current_scene
+	var timed_out := false
 	if new_scene != null and is_instance_valid(new_scene):
+		var ready_deadline_ms := Time.get_ticks_msec() + READY_TIMEOUT_MS
 		var ready_wait := 0
-		while ready_wait < 2400 and is_instance_valid(new_scene) \
+		while is_instance_valid(new_scene) \
 				and ("is_level_ready" in new_scene) and not (new_scene.get("is_level_ready") == true):
+			if Time.get_ticks_msec() >= ready_deadline_ms:
+				timed_out = true
+				var last_pct := float(new_scene.get("_load_progress_pct")) if "_load_progress_pct" in new_scene else -1.0
+				push_warning("[AsyncSceneLoader] level_ready timeout map=%s after %dms at %.1f%% — forcing finalization" % [
+					map_id, READY_TIMEOUT_MS, last_pct])
+				break
 			await tree.process_frame
 			ready_wait += 1
 			if ready_wait % 4 == 0:
 				progress_frames += 1
+	var level_ready_ms := Time.get_ticks_msec() - t_stage_ms
 
 	# Anti-OOM: drop strong preload refs once scene objects hold what they need.
 	held_refs.clear()
@@ -318,9 +384,19 @@ static func load_level_async(tree: SceneTree, scene_path: String, map_id: String
 		audio_node.call("finish_map_load", 0.35)
 	LoadingScreenScript.fade_out_and_free(tree, 0.12)
 
+	var total_ms := Time.get_ticks_msec() - t_start_ms
+	print("[LOAD_TIMING] AsyncSceneLoader map=%s total=%dms purge=%dms shaders=%dms manifest=%dms pack=%dms swap=%dms ready=%dms timeout=%s" % [
+		map_id, total_ms, purge_ms, shaders_ms, manifest_ms, scene_pack_ms, scene_swap_ms, level_ready_ms, str(timed_out)])
 	_last_load_metrics = {
 		"map_id": map_id,
-		"duration_ms": Time.get_ticks_msec() - t_start_ms,
+		"duration_ms": total_ms,
+		"purge_ms": purge_ms,
+		"shaders_ms": shaders_ms,
+		"manifest_ms": manifest_ms,
+		"scene_pack_ms": scene_pack_ms,
+		"scene_swap_ms": scene_swap_ms,
+		"level_ready_ms": level_ready_ms,
+		"timed_out": timed_out,
 		"progress_frames": progress_frames,
 		"level_ready": new_scene != null and is_instance_valid(new_scene) \
 				and ((new_scene.get("is_level_ready") == true) if "is_level_ready" in new_scene else true),

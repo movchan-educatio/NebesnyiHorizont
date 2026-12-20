@@ -319,29 +319,29 @@ func _on_global_hud_layout_changed() -> void:
 
 
 func _refresh_language_labels() -> void:
-	if _arm_button != null:
+	if _arm_button != null and is_instance_valid(_arm_button):
 		_arm_button.text = _tx("ARM", "ARM")
-	if _pause_button != null:
+	if _pause_button != null and is_instance_valid(_pause_button):
 		_pause_button.text = _tx("МЕНЮ", "MENU")
-	if _drone_button != null:
+	if _drone_button != null and is_instance_valid(_drone_button):
 		_drone_button.text = _tx("БОРТ", "CRAFT")
-	if _more_button != null and _more_button.icon == null:
+	if _more_button != null and is_instance_valid(_more_button) and _more_button.icon == null:
 		_more_button.text = _tx("ОПЦ", "OPTIONS")
-	if _reset_button != null:
+	if _reset_button != null and is_instance_valid(_reset_button):
 		_reset_button.text = _tx("РЕСЕТ", "RESET")
-	if _more_panel_title != null:
+	if _more_panel_title != null and is_instance_valid(_more_panel_title):
 		_more_panel_title.text = _tx("ШВИДКІ ОПЦІЇ // HUD", "QUICK OPTIONS // HUD")
-	if _drop_button != null:
+	if _drop_button != null and is_instance_valid(_drop_button):
 		_drop_button.text = _tx("СКИД", "DROP")
-	if _drop_button_right != null:
+	if _drop_button_right != null and is_instance_valid(_drop_button_right):
 		_drop_button_right.text = _tx("СКИД", "DROP")
-	if _fire_button != null:
+	if _fire_button != null and is_instance_valid(_fire_button):
 		_fire_button.text = _tx("ВОГОНЬ", "FIRE")
-	if _layout_button != null:
+	if _layout_button != null and is_instance_valid(_layout_button):
 		_layout_button.text = _tx("НАЛАШТУВАТИ ЕКРАН", "CUSTOMIZE TOUCH LAYOUT")
-	if _layout_toolbar != null and _layout_toolbar.has_method("refresh_labels"):
+	if _layout_toolbar != null and is_instance_valid(_layout_toolbar) and _layout_toolbar.has_method("refresh_labels"):
 		_layout_toolbar.call("refresh_labels")
-	if _setup_root != null:
+	if _setup_root != null and is_instance_valid(_setup_root):
 		MenuUI.localize_tree(_setup_root)
 	_refresh_more_panel_labels()
 	_update_mode_button()
@@ -778,15 +778,15 @@ func _build_more_panel() -> void:
 
 
 func _refresh_more_panel_labels() -> void:
-	if _float_button != null:
+	if _float_button != null and is_instance_valid(_float_button):
 		_float_button.text = _tx(
 				"ПЛАВ. СТІК: ВКЛ" if _touch_floating_sticks else "ПЛАВ. СТІК: ВИКЛ",
 				"FLOATING STICK: ON" if _touch_floating_sticks else "FLOATING STICK: OFF")
-	if _spring_button != null:
+	if _spring_button != null and is_instance_valid(_spring_button):
 		_spring_button.text = _tx(
 				"ГАЗ: ПРУЖИНА" if _touch_left_spring else "ГАЗ: КЛАСИК",
 				"THROTTLE: SPRING" if _touch_left_spring else "THROTTLE: CLASSIC")
-	if _rain_lens_button != null:
+	if _rain_lens_button != null and is_instance_valid(_rain_lens_button):
 		var lens_on := bool(GameSettings.hud_config.get("rain_lens_fx", true))
 		_rain_lens_button.text = _tx(
 				"ЛІНЗА ДОЩ: %s" % ("ВКЛ" if lens_on else "ВИКЛ"),
@@ -798,7 +798,7 @@ func _style_more_panel_buttons() -> void:
 	for b in [_float_button, _spring_button, _tilt_down_button, _tilt_up_button,
 			_flight_button, _mode_button, _video_button,
 			_rain_lens_button, _panel_menu_button, _layout_button]:
-		if b == null:
+		if b == null or not is_instance_valid(b):
 			continue
 		var variant := "secondary"
 		if b == _panel_menu_button:
@@ -1859,7 +1859,7 @@ func _sync_arm_button_state(force: bool = false) -> void:
 
 
 func _update_mode_button() -> void:
-	if _mode_button != null:
+	if _mode_button != null and is_instance_valid(_mode_button):
 		_mode_button.text = _tx("ВВІД: СЕНСОР", "INPUT: TOUCH") if touch_mode \
 				else _tx("ВВІД: ПУЛЬТ", "INPUT: RC")
 		_style_more_panel_buttons()
@@ -2194,10 +2194,10 @@ func _process(delta: float) -> void:
 
 
 func _sync_flight_mode_label() -> void:
-	if _flight_button == null or not enabled:
+	if _flight_button == null or not is_instance_valid(_flight_button) or not enabled:
 		return
 	var scene := get_tree().current_scene
-	if scene == null:
+	if scene == null or not is_instance_valid(scene):
 		return
 	var drone := scene.get_node_or_null("Drone")
 	var fc = drone.get("flight_controller") if drone != null else null

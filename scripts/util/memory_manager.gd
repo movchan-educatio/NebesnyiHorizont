@@ -33,7 +33,7 @@ static func _purge_vram_restart_caches() -> void:
 	_call_if_cached("res://scripts/util/prop_assets.gd", "clear_static_caches")
 
 
-static func on_level_exit(_map_id: String = "") -> void:
+static func on_level_exit(_map_id: String = "", purge_vram_caches: bool = true) -> void:
 	# Flush per-level VFX pools, static counters, and transient builder refs.
 	for entry in [
 		["res://combat/explosion.gd", "clear_level_pools"],
@@ -51,7 +51,8 @@ static func on_level_exit(_map_id: String = "") -> void:
 		["res://scripts/util/frontline_terrain.gd", "clear_level_state"],
 	]:
 		_call_if_cached(str(entry[0]), str(entry[1]))
-	_purge_vram_restart_caches()
+	if purge_vram_caches:
+		_purge_vram_restart_caches()
 
 
 static func _purge_map_caches(map_id: String) -> void:
@@ -88,10 +89,13 @@ static func _purge_shared_caches(include_diorama: bool = true) -> void:
 	_call_if_cached("res://sceneries/BigLevel.gd", "clear_shared_sky_cache")
 	if include_diorama:
 		_call_if_cached("res://scripts/util/MenuDioramaStage.gd", "clear_caches")
+		_call_if_cached("res://combat/vehicle.gd", "clear_static_caches")
+		_call_if_cached("res://combat/detailed_soldier_rig.gd", "clear_static_caches")
 
 
 static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = false) -> void:
-	on_level_exit(_active_map_id)
+	var same_map_reload := (not force_purge_all) and (not next_map_id.is_empty()) and (next_map_id == _active_map_id)
+	on_level_exit(_active_map_id, not same_map_reload)
 	var entering_flight := not next_map_id.is_empty() and next_map_id != "menu"
 	if entering_flight:
 		_call_if_cached("res://scripts/util/MenuDioramaStage.gd", "clear_caches")
@@ -104,9 +108,9 @@ static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = 
 		for m in ALL_MAP_IDS:
 			_purge_map_caches(m)
 		_purge_shared_caches(true)
-	elif not _active_map_id.is_empty():
-		# Purge caches both on map change and on same-map restart so duplicate
-		# per-instance material/mesh caches never accumulate VRAM across retries.
+	elif not _active_map_id.is_empty() and not same_map_reload:
+		# Full cross-map Anti-OOM purge. On same-map retries we retain immutable
+		# geometry/texture caches so restarts complete cleanly without rebuilding.
 		_purge_map_caches(_active_map_id)
 		_purge_shared_caches(false)
 	_active_map_id = next_map_id
