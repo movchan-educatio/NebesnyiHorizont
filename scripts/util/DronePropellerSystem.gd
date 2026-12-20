@@ -840,7 +840,6 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool,
 	_prop_spin_phase = fmod(_prop_spin_phase + maxf(delta, 0.0) * 34.0, TAU * 10.0)
 	var sun_n := sun_dir.normalized() if sun_dir.length_squared() > 0.0001 else Vector3(0.45, 0.72, 0.52)
 	var sun_v := Vector3(sun_color.r, sun_color.g, sun_color.b)
-	var blade_hide_rpm := 4200.0 if is_fpv else 6000.0
 	var pivots = model.get_meta("prop_pivots", [])
 	for idx in range(pivots.size()):
 		var pv := pivots[idx] as Node3D
@@ -858,14 +857,15 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool,
 		var rpm := 0.0
 		if not rpms.is_empty():
 			rpm = absf(float(rpms[slot % rpms.size()]))
+		# Always keep intact/chipped 3D spinning blades visible in FPV at all RPMs;
+		# the blur disc adds a translucent motion-blur halo around them.
+		_set_pivot_blades_visible(pv, true)
 		if rpm < 1200.0 or disk == null:
 			if disk != null:
 				disk.visible = false
-			_set_pivot_blades_visible(pv, true)
 			continue
 		var rpm_t := clampf((rpm - 1200.0) / 10000.0, 0.0, 1.0)
 		disk.visible = true
-		_set_pivot_blades_visible(pv, rpm < blade_hide_rpm)
 		var smat := disk.material_override as ShaderMaterial
 		if smat != null:
 			var spin_dir := float(pv.get_meta("spin_dir", 1.0))
@@ -873,7 +873,7 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool,
 			smat.set_shader_parameter("spin_phase", _prop_spin_phase * spin_dir + float(slot) * 1.37)
 			smat.set_shader_parameter("sun_dir", sun_n)
 			smat.set_shader_parameter("sun_color", sun_v)
-			smat.set_shader_parameter("base_alpha", (0.32 if is_fpv else 0.44) * smoothstep(0.0, 0.35, rpm_t))
+			smat.set_shader_parameter("base_alpha", (0.28 if is_fpv else 0.42) * smoothstep(0.0, 0.35, rpm_t))
 			smat.set_shader_parameter("chipped", 1.0 if dmg_state == PROP_CHIPPED else 0.0)
 			smat.set_shader_parameter("near_fade", 1.0)
 

@@ -2387,28 +2387,36 @@ func _update_fpv_prop_blur_safe(model: Node3D, rpms: Array, fpv_c: Camera3D, is_
 			continue
 		var local := fpv_c.to_local(disk.global_position)
 		var depth := -local.z
-		if depth <= fpv_c.near + 0.004:
-			disk.visible = false
-			disk.scale = Vector3.ONE
-			continue
 		var r := (disk.mesh as PlaneMesh).size.x * 0.5 * maxf(pv.global_transform.basis.x.length(), 0.01)
 		var disk_up := disk.global_transform.basis.y.normalized()
 		var extent_z := r * sqrt(maxf(0.0, 1.0 - pow(disk_up.dot(cam_fwd), 2.0)))
+		# Only hide the blur disc when its ENTIRE forward edge is behind the near plane.
+		if depth + extent_z <= fpv_c.near + 0.004:
+			disk.visible = false
+			disk.scale = Vector3.ONE
+			continue
 		if depth - extent_z < near_lim:
-			var z_safe := (depth - near_lim) / maxf(extent_z, 0.001)
-			var x_safe := (absf(local.x) - half_w - 0.004) / maxf(r, 0.001)
-			var best_safe := maxf(z_safe, x_safe)
-			var s := clampf(best_safe, 0.65, 1.0)
-			disk.scale = Vector3(s, 1.0, s)
-			if best_safe < 0.65:
-				var fade := clampf((best_safe - 0.20) / 0.45, 0.45, 1.0)
+			if absf(local.x) - half_w >= r:
+				disk.scale = Vector3.ONE
 				if disk.material_override is ShaderMaterial:
-					(disk.material_override as ShaderMaterial).set_shader_parameter("near_fade", fade)
-				elif disk.material_override is StandardMaterial3D:
-					var sm := disk.material_override as StandardMaterial3D
-					sm.albedo_color.a *= fade
+					(disk.material_override as ShaderMaterial).set_shader_parameter("near_fade", 1.0)
+			else:
+				var z_safe := (depth - near_lim) / maxf(extent_z, 0.001)
+				var x_safe := (absf(local.x) - half_w - 0.004) / maxf(r, 0.001)
+				var best_safe := maxf(z_safe, x_safe)
+				var s := clampf(best_safe, 0.65, 1.0)
+				disk.scale = Vector3(s, 1.0, s)
+				if best_safe < 0.65:
+					var fade := clampf((best_safe - 0.20) / 0.45, 0.45, 1.0)
+					if disk.material_override is ShaderMaterial:
+						(disk.material_override as ShaderMaterial).set_shader_parameter("near_fade", fade)
+					elif disk.material_override is StandardMaterial3D:
+						var sm := disk.material_override as StandardMaterial3D
+						sm.albedo_color.a *= fade
 		else:
 			disk.scale = Vector3.ONE
+			if disk.material_override is ShaderMaterial:
+				(disk.material_override as ShaderMaterial).set_shader_parameter("near_fade", 1.0)
 
 
 func _exit_tree() -> void:
