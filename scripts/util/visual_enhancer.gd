@@ -17,7 +17,7 @@ static var _default_sky_mat: PanoramaSkyMaterial = null
 static func clear_caches() -> void:
 	_default_sky_mat = null
 
-static func setup_world_environment(env: Environment) -> void:
+static func setup_world_environment(env: Environment, skip_sky: bool = false) -> void:
 	if env == null:
 		return
 	
@@ -29,7 +29,7 @@ static func setup_world_environment(env: Environment) -> void:
 	var hdr_path := "res://Assets/sky_cloudy_1k.hdr"
 	var mobile_sky := OS.get_name() == "iOS" or OS.has_feature("mobile") \
 			or OS.has_environment("MOBILE_UI")
-	if ResourceLoader.exists(hdr_path):
+	if not skip_sky and ResourceLoader.exists(hdr_path):
 		if _default_sky_mat == null:
 			var pano_mat := PanoramaSkyMaterial.new()
 			pano_mat.panorama = load(hdr_path)
@@ -40,7 +40,7 @@ static func setup_world_environment(env: Environment) -> void:
 		# behind the usual starting heading instead of showing it down the nose.
 		if mobile_sky and not OS.has_environment("QA_NO_MOBILE_SKY_ROTATION"):
 			env.sky_rotation.y = PI
-	elif not (env.sky.sky_material is ProceduralSkyMaterial):
+	elif not skip_sky and not (env.sky.sky_material is ProceduralSkyMaterial):
 		var sky_mat := ProceduralSkyMaterial.new()
 		sky_mat.sky_top_color = Color(0.20, 0.42, 0.74, 1.0)
 		sky_mat.sky_horizon_color = Color(0.72, 0.80, 0.88, 1.0)
@@ -214,12 +214,12 @@ static func enhance_camera(cam: Camera3D) -> void:
 	attrs.exposure_multiplier = 1.0
 
 
-static func apply_to_scene(scene_root: Node3D, apply_quality: bool = true) -> void:
+static func apply_to_scene(scene_root: Node3D, apply_quality: bool = true, skip_sky: bool = false) -> void:
 	if scene_root == null:
 		return
 	var world_env := scene_root.get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if world_env != null:
-		setup_world_environment(world_env.environment)
+		setup_world_environment(world_env.environment, skip_sky)
 	var sun := scene_root.get_node_or_null("Sun") as DirectionalLight3D
 	if sun == null:
 		sun = scene_root.get_node_or_null("DirectionalLight3D") as DirectionalLight3D

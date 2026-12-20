@@ -79,12 +79,14 @@ const BUILDING_EXCLUSIONS := [
 static var _ruins_sky_mat: PanoramaSkyMaterial = null
 static var _ruins_tex_cache: Dictionary = {}
 static var _ruins_extra_tris_cache: PackedVector3Array = PackedVector3Array()
+static var _ruins_outer_shape_cache: Dictionary = {}
 
 
 static func clear_static_caches() -> void:
 	_ruins_sky_mat = null
 	_ruins_tex_cache.clear()
 	_ruins_extra_tris_cache = PackedVector3Array()
+	_ruins_outer_shape_cache.clear()
 	RuinsAaaVisualsScript.clear_static_caches()
 
 var _map_instance: Node3D = null
@@ -135,7 +137,7 @@ func _load_map_async() -> void:
 	if _map_instance != null:
 		await _yield_load_frame(56.0,
 				"RUINS COLLIDERS…" if en else "КОЛІЗІЇ РУЇН…")
-		_setup_ruins_collisions(_map_instance)
+		await _setup_ruins_collisions_async(_map_instance)
 		await _yield_load_frame(63.0,
 				"RUINS PBR MATERIALS…" if en else "МАТЕРІАЛИ РУЇН…")
 		_setup_ruins_animations(_map_instance)
@@ -151,7 +153,8 @@ func _load_map_async() -> void:
 		await _yield_load_frame(82.0,
 				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
 		_setup_ruins_atmosphere_fx(_map_instance)
-		FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0)
+		if Global.play_mode != Global.PlayMode.TUTORIAL:
+			await FreestylePropsScript.populate_async(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0, Callable(self, "_maybe_yield_load"))
 		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
 
 
@@ -318,9 +321,14 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 				mi.visibility_range_end = 680.0
 				mi.visibility_range_end_margin = 60.0
 				var cs := CollisionShape3D.new()
-				var tri := mi.mesh.create_trimesh_shape()
-				if tri is ConcavePolygonShape3D:
-					(tri as ConcavePolygonShape3D).backface_collision = true
+				var skey := "%s|%s" % [gpath, String(mi.name)]
+				var tri: Shape3D = _ruins_outer_shape_cache.get(skey, null) as Shape3D
+				if tri == null:
+					tri = mi.mesh.create_trimesh_shape()
+					if tri is ConcavePolygonShape3D:
+						(tri as ConcavePolygonShape3D).backface_collision = true
+					if tri != null:
+						_ruins_outer_shape_cache[skey] = tri
 				cs.shape = tri
 				cs.transform = mi.transform
 				col_body.add_child(cs)
@@ -514,6 +522,163 @@ func _flatten_ruins_dirt_spikes(map_root: Node3D) -> void:
 					for col in ch.get_children():
 						if col is CollisionShape3D and (col as CollisionShape3D).shape is ConcavePolygonShape3D:
 							((col as CollisionShape3D).shape as ConcavePolygonShape3D).set_faces(new_mesh.get_faces())
+
+
+func _setup_ruins_collisions_async(map_root: Node3D) -> void:
+	_flatten_ruins_dirt_spikes(map_root)
+	await _maybe_yield_load(57.0, "")
+	if not is_instance_valid(self) or not is_instance_valid(map_root):
+		return
+	for sb in map_root.find_children("*", "StaticBody3D", true, false):
+		var body := sb as StaticBody3D
+		body.collision_layer = 1
+		body.collision_mask = 1
+		var body_lname := String(body.name).to_lower()
+		var parent_lname := String(body.get_parent().name).to_lower() if body.get_parent() != null else ""
+		var is_ground := body_lname.contains("ground") or body_lname.contains("terrain") \
+				or body_lname.contains("floor") or body_lname.contains("road") \
+				or body_lname.contains("asphalt") or body_lname.contains("dirt") \
+				or body_lname.contains("grass") or body_lname.contains("gravel") \
+				or parent_lname.begins_with("dirt")
+		for ch in body.get_children():
+			if ch is CollisionShape3D:
+				var cs := ch as CollisionShape3D
+				if cs.shape is ConcavePolygonShape3D:
+					var is_ground_shape := is_ground
+					var shape_lname := String(cs.name).to_lower()
+					if shape_lname.contains("ground") or shape_lname.contains("terrain") \
+							or shape_lname.contains("floor") or shape_lname.contains("road") \
+							or shape_lname.contains("dirt") or shape_lname.contains("grass"):
+						is_ground_shape = true
+					(cs.shape as ConcavePolygonShape3D).backface_collision = not is_ground_shape
+
+	var extra_tris := PackedVector3Array()
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var cache_path := ""
+	if use_cache:
+		var stamp := "%d_%d" % [
+			FileAccess.get_modified_time(MAP_SCENE),
+			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
+		]
+		cache_path = "user://terrain_cache/ruins_extra_tris_v1_%s.bin" % stamp
+		if not _ruins_extra_tris_cache.is_empty():
+			extra_tris = _ruins_extra_tris_cache
+		elif FileAccess.file_exists(cache_path):
+			var cf := FileAccess.open(cache_path, FileAccess.READ)
+			if cf != null:
+				var loaded: Variant = cf.get_var(false)
+				cf.close()
+				if loaded is PackedVector3Array:
+					extra_tris = loaded
+					_ruins_extra_tris_cache = extra_tris
+	if extra_tris.is_empty():
+		var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
+			"dirt": true, "grass": true, "asphalt": true, "road": true,
+			"pavement": true, "gravel": true, "wild_rooibos_bush": true,
+			"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
+			"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
+			"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
+			"loco_black": true, "loco_red": true, "brass": true, "glass": true, "lamp": true}
+		var slice_us := Time.get_ticks_usec()
+		for node in map_root.find_children("*", "MeshInstance3D", true, false):
+			if not is_instance_valid(node):
+				continue
+			var mi := node as MeshInstance3D
+			if mi.mesh == null:
+				continue
+			var mname := String(mi.name)
+			if mname.begins_with("Train_") or mname.begins_with("EFFECTS_") or mname == "P_overhead_crane":
+				continue
+			var xf := mi.global_transform
+			for s in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(s)
+				var mat_name := String(mat.resource_name).to_lower() if mat != null else ""
+				if skip_mats.has(mat_name):
+					continue
+				var arrays := mi.mesh.surface_get_arrays(s)
+				if arrays.is_empty():
+					continue
+				var verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+				if verts.is_empty():
+					continue
+				var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+				var tri_verts: int = indices.size() if not indices.is_empty() else verts.size()
+				var i := 0
+				while i + 2 < tri_verts:
+					var v0 := xf * verts[indices[i] if not indices.is_empty() else i]
+					var v1 := xf * verts[indices[i + 1] if not indices.is_empty() else (i + 1)]
+					var v2 := xf * verts[indices[i + 2] if not indices.is_empty() else (i + 2)]
+					var c := (v0 + v1 + v2) * (1.0 / 3.0)
+					if absf(c.x) <= 290.0 and absf(c.z) <= 290.0 and c.y >= 0.25:
+						extra_tris.append(v0)
+						extra_tris.append(v1)
+						extra_tris.append(v2)
+					i += 3
+			if Time.get_ticks_usec() - slice_us > 16000:
+				await _maybe_yield_load(58.0, "")
+				if not is_instance_valid(self) or not is_instance_valid(map_root):
+					return
+				slice_us = Time.get_ticks_usec()
+		if use_cache and not extra_tris.is_empty():
+			_ruins_extra_tris_cache = extra_tris
+			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+			if wf != null:
+				wf.store_var(extra_tris)
+				wf.close()
+			else:
+				push_warning("[RuinsLevel] failed to write cache: " + cache_path)
+	_finalize_ruins_collision_nodes(map_root, extra_tris)
+
+
+func _finalize_ruins_collision_nodes(map_root: Node3D, extra_tris: PackedVector3Array) -> void:
+	var struct_body := map_root.get_node_or_null("RuinsStructuralCollision") as StaticBody3D
+	if struct_body == null and not extra_tris.is_empty():
+		struct_body = StaticBody3D.new()
+		struct_body.name = "RuinsStructuralCollision"
+		struct_body.collision_layer = 1
+		struct_body.collision_mask = 1
+		var cs := CollisionShape3D.new()
+		cs.name = "ConcaveHull"
+		var cshape := ConcavePolygonShape3D.new()
+		cshape.backface_collision = true
+		cshape.set_faces(extra_tris)
+		cs.shape = cshape
+		struct_body.add_child(cs)
+		_add_cyl_col(struct_body, "SiloW", Vector3(-194.0, 8.75, -75.0), 4.25, 17.5)
+		_add_cyl_col(struct_body, "SiloC", Vector3(-185.0, 8.75, -75.0), 4.25, 17.5)
+		_add_cyl_col(struct_body, "SiloE", Vector3(-176.0, 8.75, -75.0), 4.25, 17.5)
+		_add_cyl_col(struct_body, "WaterTowerTank", Vector3(15.0, 20.0, -80.0), 5.25, 8.5)
+		for hx in [-238.0, -230.0, -222.0]:
+			_add_cyl_col(struct_body, "HorizTank_%d" % int(abs(hx)), Vector3(hx, 3.4, 48.0),
+					2.5, 18.0, Vector3(PI * 0.5, 0.0, 0.0))
+		_add_box_col(struct_body, "PipeRackOverhead", Vector3(215.0, 8.1, 70.0), Vector3(5.2, 1.8, 100.0))
+		_add_box_col(struct_body, "GantryTopTruss", Vector3(-35.0, 17.1, 78.0), Vector3(30.4, 2.5, 9.6))
+		map_root.add_child(struct_body)
+
+	var loco := map_root.find_child("Train_SteamLoco", true, false) as Node3D
+	if loco != null and loco.get_node_or_null("TrainCollider") == null:
+		var tbody := AnimatableBody3D.new()
+		tbody.name = "TrainCollider"
+		tbody.sync_to_physics = false
+		tbody.collision_layer = 1
+		tbody.collision_mask = 1
+		_add_box_col(tbody, "Boiler", Vector3(1.2, 2.55, 0.0), Vector3(8.2, 2.5, 2.3))
+		_add_box_col(tbody, "Cab", Vector3(-3.78, 2.65, 0.0), Vector3(2.8, 2.8, 3.1))
+		_add_box_col(tbody, "Tender", Vector3(-9.25, 2.1, 0.0), Vector3(6.7, 2.4, 2.8))
+		loco.add_child(tbody)
+
+	var crane := map_root.find_child("P_overhead_crane", true, false) as Node3D
+	if crane != null and crane.get_node_or_null("CraneCollider") == null:
+		var cbody := AnimatableBody3D.new()
+		cbody.name = "CraneCollider"
+		cbody.sync_to_physics = false
+		cbody.collision_layer = 1
+		cbody.collision_mask = 1
+		_add_box_col(cbody, "BridgeGirder", Vector3(0.0, 0.4, 0.0), Vector3(28.0, 1.4, 2.8))
+		crane.add_child(cbody)
+
+	print("[RuinsLevel] structural collision ready: %d mesh tris + tanks/silos/train/crane" % (extra_tris.size() / 3))
 
 
 func _setup_ruins_collisions(map_root: Node3D) -> void:
@@ -1084,6 +1249,8 @@ func _spawn_barrel_embers(parent: Node3D, pos: Vector3, idx: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_level_ready:
+		return
 	super._process(delta)
 	if not _fire_lights.is_empty():
 		var t := float(Time.get_ticks_msec()) * 0.001

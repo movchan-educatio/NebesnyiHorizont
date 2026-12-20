@@ -15,6 +15,7 @@ const LIGHT_SHAFT_SHADER := preload("res://shaders/light_shaft_additive.gdshader
 const DIRT_TRAIL_SHADER := preload("res://shaders/lis_dirt_trail.gdshader")
 const LisWaterMaskScript := preload("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd")
 const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
+const ScatterMultiMeshScript := preload("res://maps/lis_forest_freestyle/scripts/scatter_multimesh.gd")
 
 const PROTO_DIR := "res://maps/lis_forest_freestyle/meshes/"
 const SCATTER_JSON := "res://maps/lis_forest_freestyle/scatter_transforms.json"
@@ -115,6 +116,34 @@ static func get_alpine_agx_lut() -> GradientTexture1D:
 static func _build_terrain_sampler(map_root: Node3D) -> void:
 	if not _terr_heights.is_empty():
 		return
+	var shared_h := ScatterMultiMeshScript.get_shared_terrain_heights()
+	if shared_h.size() == TERR_GRID_N * TERR_GRID_N:
+		_terr_heights = shared_h.duplicate()
+		var snormals := PackedVector3Array()
+		snormals.resize(TERR_GRID_N * TERR_GRID_N)
+		var inv_2step := 1.0 / (TERR_STEP * 2.0)
+		for iz in range(TERR_GRID_N):
+			var iz0 := maxi(iz - 1, 0)
+			var iz1 := mini(iz + 1, TERR_GRID_N - 1)
+			var row := iz * TERR_GRID_N
+			for ix in range(TERR_GRID_N):
+				var ix0 := maxi(ix - 1, 0)
+				var ix1 := mini(ix + 1, TERR_GRID_N - 1)
+				var hc := _terr_heights[row + ix]
+				if hc < -900.0:
+					snormals[row + ix] = Vector3.UP
+					continue
+				var hl := _terr_heights[row + ix0]
+				var hr := _terr_heights[row + ix1]
+				var hd := _terr_heights[iz0 * TERR_GRID_N + ix]
+				var hu := _terr_heights[iz1 * TERR_GRID_N + ix]
+				if hl < -900.0: hl = hc
+				if hr < -900.0: hr = hc
+				if hd < -900.0: hd = hc
+				if hu < -900.0: hu = hc
+				snormals[row + ix] = Vector3((hl - hr) * inv_2step, 1.0, (hd - hu) * inv_2step).normalized()
+		_terr_normals = snormals
+		return
 	var tp := map_root.find_child("terrain_playable", true, false) as MeshInstance3D
 	if tp == null or tp.mesh == null or tp.mesh.get_surface_count() == 0:
 		return
@@ -192,14 +221,16 @@ static func sample_terrain_normal(x: float, z: float) -> Vector3:
 static func _load_conifer_points() -> void:
 	if not _conifer_points.is_empty():
 		return
-	var f := FileAccess.open(SCATTER_JSON, FileAccess.READ)
-	if f == null:
-		return
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return
-	var groups: Dictionary = (parsed as Dictionary).get("groups", {})
+	var groups: Dictionary = ScatterMultiMeshScript.get_shared_scatter_groups()
+	if groups.is_empty():
+		var f := FileAccess.open(SCATTER_JSON, FileAccess.READ)
+		if f == null:
+			return
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if typeof(parsed) != TYPE_DICTIONARY:
+			return
+		groups = (parsed as Dictionary).get("groups", {})
 	var pts := PackedVector2Array()
 	for k in ["pine_tall", "pine_mid", "pine_slim", "fir_dense"]:
 		var arr: Array = groups.get(k, [])
@@ -216,37 +247,56 @@ static func _load_conifer_points() -> void:
 static func _load_proto_mesh(mid: String) -> Mesh:
 	if _proto_mesh_cache.has(mid):
 		return _proto_mesh_cache[mid] as Mesh
-	var path := PROTO_DIR + "proto_%s.glb" % mid
-	if not ResourceLoader.exists(path):
-		_proto_mesh_cache[mid] = null
-		return null
-	var packed := ResourceLoader.load(path) as PackedScene
-	if packed == null:
-		_proto_mesh_cache[mid] = null
-		return null
-	var inst := packed.instantiate()
 	var best: Mesh = null
-	var best_tris := -1
-	var stack: Array[Node] = [inst]
-	while not stack.is_empty():
-		var cur: Node = stack.pop_back()
-		if cur is MeshInstance3D:
-			var m := (cur as MeshInstance3D).mesh
-			if m != null:
-				var tris := 0
-				if m is ArrayMesh:
-					var am := m as ArrayMesh
-					for s in range(am.get_surface_count()):
-						var ilen := am.surface_get_array_index_len(s)
-						tris += ilen if ilen > 0 else am.surface_get_array_len(s)
-				else:
-					tris = m.get_faces().size()
-				if tris > best_tris:
-					best_tris = tris
-					best = m
-		for ch in cur.get_children():
-			stack.append(ch)
-	inst.free()
+	var shared_meshes: Array = ScatterMultiMeshScript.get_shared_proto_meshes(mid)
+	if not shared_meshes.is_empty():
+		var best_shared_tris := -1
+		for sm_v in shared_meshes:
+			var m := sm_v as Mesh
+			if m == null:
+				continue
+			var tris := 0
+			if m is ArrayMesh:
+				var am := m as ArrayMesh
+				for s in range(am.get_surface_count()):
+					var ilen := am.surface_get_array_index_len(s)
+					tris += ilen if ilen > 0 else am.surface_get_array_len(s)
+			else:
+				tris = m.get_faces().size()
+			if tris > best_shared_tris:
+				best_shared_tris = tris
+				best = m
+	if best == null:
+		var path := PROTO_DIR + "proto_%s.glb" % mid
+		if not ResourceLoader.exists(path):
+			_proto_mesh_cache[mid] = null
+			return null
+		var packed := ResourceLoader.load(path) as PackedScene
+		if packed == null:
+			_proto_mesh_cache[mid] = null
+			return null
+		var inst := packed.instantiate()
+		var best_tris := -1
+		var stack: Array[Node] = [inst]
+		while not stack.is_empty():
+			var cur: Node = stack.pop_back()
+			if cur is MeshInstance3D:
+				var m := (cur as MeshInstance3D).mesh
+				if m != null:
+					var tris := 0
+					if m is ArrayMesh:
+						var am := m as ArrayMesh
+						for s in range(am.get_surface_count()):
+							var ilen := am.surface_get_array_index_len(s)
+							tris += ilen if ilen > 0 else am.surface_get_array_len(s)
+					else:
+						tris = m.get_faces().size()
+					if tris > best_tris:
+						best_tris = tris
+						best = m
+			for ch in cur.get_children():
+				stack.append(ch)
+		inst.free()
 
 	if best != null:
 		for s in range(best.get_surface_count()):

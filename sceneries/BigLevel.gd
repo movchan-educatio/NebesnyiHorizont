@@ -402,6 +402,55 @@ var _crash_smoke_trail: Node3D = null
 var _crash_handled_sortie := false
 static var _session_prewarmed_keys: Dictionary = {}
 static var _session_combat_fx_warmed := false
+static var _session_combat_sfx_warmed := false
+var _render_suspended_for_load := false
+var _saved_sun_shadow_enabled := true
+var _saved_ground_visible := true
+var _sun_shadow_restored := false
+
+
+func _on_map_instance_before_add(_instance: Node) -> void:
+	pass
+
+
+func _set_loading_render_suspended(suspended: bool) -> void:
+	if suspended:
+		if _render_suspended_for_load:
+			return
+		_render_suspended_for_load = true
+		_sun_shadow_restored = false
+		visible = false
+		if _map_root != null and is_instance_valid(_map_root):
+			_map_root.visible = false
+		var gnd := get_node_or_null("Ground") as Node3D
+		if gnd != null and is_instance_valid(gnd):
+			_saved_ground_visible = gnd.visible
+			gnd.visible = false
+		var sun := get_node_or_null("Sun") as DirectionalLight3D
+		if sun != null and is_instance_valid(sun):
+			_saved_sun_shadow_enabled = sun.shadow_enabled
+			sun.shadow_enabled = false
+		var fpv := get_node_or_null("Drone/FPVCamera")
+		if fpv != null and is_instance_valid(fpv) and fpv.has_method("set_loading_suspended"):
+			fpv.call("set_loading_suspended", true)
+	else:
+		if not _render_suspended_for_load:
+			return
+		_render_suspended_for_load = false
+		visible = true
+		if _map_root != null and is_instance_valid(_map_root):
+			_map_root.visible = true
+		var gnd := get_node_or_null("Ground") as Node3D
+		if gnd != null and is_instance_valid(gnd):
+			gnd.visible = _saved_ground_visible
+		if not _sun_shadow_restored:
+			var sun_r := get_node_or_null("Sun") as DirectionalLight3D
+			if sun_r != null and is_instance_valid(sun_r):
+				sun_r.shadow_enabled = _saved_sun_shadow_enabled and not OS.has_environment("QA_NO_SHADOW")
+			_sun_shadow_restored = true
+		var fpv := get_node_or_null("Drone/FPVCamera")
+		if fpv != null and is_instance_valid(fpv) and fpv.has_method("set_loading_suspended"):
+			fpv.call("set_loading_suspended", false)
 
 
 func _is_en() -> bool:
@@ -610,7 +659,6 @@ func _ready() -> void:
 	# start-up (that was leaving an empty yellow scene with nothing in it).
 	call_deferred("_setup_input")
 
-	_upgrade_environment()
 	if OS.has_environment("DRONE_WINDOW_DEMO") or OS.has_environment("DRONE_CRANE_DEMO") or OS.has_environment("DRONE_STATION_DEMO"):
 		Global.play_mode = Global.PlayMode.TRAINING
 		Global.special_mission = 0
@@ -648,6 +696,7 @@ func _ready() -> void:
 
 	_map_root = get_node_or_null("MapRoot") as Node3D
 	_triggers = get_node_or_null("Triggers") as Node3D
+	_set_loading_render_suspended(true)
 	var t_ready_start := Time.get_ticks_msec()
 	var t_step := t_ready_start
 	var map_timing_id := _get_current_map_id()
@@ -801,13 +850,21 @@ func _ready() -> void:
 						valley_upgrader.apply_arch_weathering(target_node, "legacy", null, 400.0, _ground_y, true)
 	await _maybe_yield_load(88.0,
 			"ОПТИМІЗАЦІЯ ГРАФІКИ…" if not MenuUI.is_english() else "OPTIMIZING GRAPHICS…")
+	var sun_restore := get_node_or_null("Sun") as DirectionalLight3D
+	if sun_restore != null and is_instance_valid(sun_restore) and _render_suspended_for_load:
+		sun_restore.shadow_enabled = _saved_sun_shadow_enabled and not OS.has_environment("QA_NO_SHADOW")
+		_sun_shadow_restored = true
+	_upgrade_environment()
 	QualityManagerScript.apply_to_scene(self)
 	_tune_map_environment()
 	var t_gfx_ms := Time.get_ticks_msec() - t_step
 	t_step = Time.get_ticks_msec()
 	await _maybe_yield_load(92.0,
 			"ПІДГОТОВКА HUD ТА АУДІО…" if not MenuUI.is_english() else "PREPARING HUD & AUDIO…")
-	CombatSfx.prewarm()
+	if (Global.play_mode == Global.PlayMode.COMBAT or Global.combat_training) \
+			and not _session_combat_sfx_warmed:
+		_session_combat_sfx_warmed = true
+		CombatSfx.prewarm()
 	_init_airframe_reserve()
 	_setup_hud()
 	_kill_cam = ReconKillCamScript.new()
@@ -834,16 +891,22 @@ func _ready() -> void:
 	t_step = Time.get_ticks_msec()
 	await _maybe_yield_load(94.0,
 			"ЗАПУСК МІСІЇ…" if not MenuUI.is_english() else "LAUNCHING MISSION…")
+	if not _is_mobile_prewarm_os() and _render_suspended_for_load:
+		# Reveal world for desktop PrewarmCamera so shader sweep sees real geometry.
+		visible = true
+		if _map_root != null and is_instance_valid(_map_root):
+			_map_root.visible = true
+		var gnd_pw := get_node_or_null("Ground") as Node3D
+		if gnd_pw != null and is_instance_valid(gnd_pw):
+			gnd_pw.visible = _saved_ground_visible
 	if not _defer_loading_dismiss:
 		await _dismiss_global_loading_overlay()
 		if not is_inside_tree() or not is_instance_valid(self):
 			return
 	else:
 		_set_load_progress(97.0,
-				"АКТИВАЦІЯ ВІДБИТТІВ ТА ОСВІТЛЕННЯ…" if not MenuUI.is_english() else "ACTIVATING REFLECTION PROBES…")
-		await ReflectionProbeStaggerScript.activate_staggered(self, get_tree())
-		if not is_inside_tree() or not is_instance_valid(self):
-			return
+				"ПІДГОТОВКА ОСВІТЛЕННЯ…" if not MenuUI.is_english() else "PREPARING LIGHTING…")
+		ReflectionProbeStaggerScript.activate_deferred_post_load(self, get_tree())
 		_set_load_progress(98.0,
 				"ФІНАЛІЗАЦІЯ СЦЕНИ…" if not MenuUI.is_english() else "FINALIZING SCENE…")
 	var t_prewarm_ms := Time.get_ticks_msec() - t_step
@@ -921,6 +984,7 @@ func _ready() -> void:
 		map_timing_id, t_total_ms, t_map_ms, t_probe_ms, t_place_ms, t_grass_ms, t_props_ms, t_gfx_ms, t_hud_ms, t_prewarm_ms, t_op_ms])
 	_set_load_progress(100.0,
 			"ГОТОВО ДО ВИЛЬОТУ" if not MenuUI.is_english() else "READY FOR TAKEOFF")
+	_set_loading_render_suspended(false)
 	is_level_ready = true
 	level_load_completed.emit()
 	if _pending_unmanaged_overlay_dismiss:
@@ -1491,7 +1555,10 @@ func _biome() -> Dictionary:
 
 
 func _upgrade_environment() -> void:
-	VisualEnhancer.apply_to_scene(self, false)
+	var mid := _get_current_map_id()
+	var skip_default_sky := not frontline_map.is_empty() \
+			or (mid in ["promzona_plavni", "airport", "ruins", "lis_forest_freestyle", "oilrig"])
+	VisualEnhancer.apply_to_scene(self, false, skip_default_sky)
 
 
 ## Per-map atmosphere: the same reference grade, tuned so the four maps do not
@@ -2265,12 +2332,16 @@ func _load_map_async() -> void:
 		else:
 			builder.build_terrain(self, frontline_map, 0.0)
 		_prepare_bedrock_floor()
-		var _prom_excl: Array = FrontlineTerrainScript.structure_exclusions()
-		var _prom_site: Dictionary = FrontlineTerrainScript.HALL_SITES.get(frontline_map, {})
-		var _prom_sp2: Vector2 = _prom_site.get("spawn", Vector2.ZERO)
-		FreestylePropsScript.populate(self, "promzona", Callable(self, "_terrain_height_at"), _prom_excl, Vector3(_prom_sp2.x, 0.0, _prom_sp2.y), 60, 52.0, 480.0)
-		if frontline_map == "promzona_plavni":
-			PromzonaAaaVisualsScript.upgrade_freestyle_slabs(self, _ground_y, QualityManager.get_active_level())
+		if Global.play_mode != Global.PlayMode.TUTORIAL:
+			var _prom_excl: Array = FrontlineTerrainScript.structure_exclusions()
+			var _prom_site: Dictionary = FrontlineTerrainScript.HALL_SITES.get(frontline_map, {})
+			var _prom_sp2: Vector2 = _prom_site.get("spawn", Vector2.ZERO)
+			if _should_yield_loading():
+				await FreestylePropsScript.populate_async(self, "promzona", Callable(self, "_terrain_height_at"), _prom_excl, Vector3(_prom_sp2.x, 0.0, _prom_sp2.y), 60, 52.0, 480.0, Callable(self, "_maybe_yield_load"))
+			else:
+				FreestylePropsScript.populate(self, "promzona", Callable(self, "_terrain_height_at"), _prom_excl, Vector3(_prom_sp2.x, 0.0, _prom_sp2.y), 60, 52.0, 480.0)
+			if frontline_map == "promzona_plavni":
+				PromzonaAaaVisualsScript.upgrade_freestyle_slabs(self, _ground_y, QualityManager.get_active_level())
 		return
 	if not ResourceLoader.exists(path):
 		print("[BigLevel] map not found: ", path)
@@ -2278,32 +2349,15 @@ func _load_map_async() -> void:
 	var en := MenuUI.is_english()
 	await _yield_load_frame(52.0,
 			"LOADING MAP SCENE…" if en else "ЗАВАНТАЖЕННЯ СЦЕНИ КАРТИ…")
-	var packed: PackedScene = null
-	if ResourceLoader.has_cached(path):
-		packed = ResourceLoader.load(path) as PackedScene
-	elif _should_yield_loading() and ResourceLoader.load_threaded_request(path, "PackedScene", false) == OK:
-		var prog := []
-		var map_guard := 0
-		var map_deadline_ms := Time.get_ticks_msec() + 6000
-		while map_guard < 360 and Time.get_ticks_msec() < map_deadline_ms:
-			var status := ResourceLoader.load_threaded_get_status(path, prog)
-			if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-				var frac := float(prog[0]) if prog.size() > 0 else 0.0
-				_update_load_progress(52.0 + frac * 6.0)
-				await get_tree().process_frame
-				map_guard += 1
-			else:
-				break
-		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
-			packed = ResourceLoader.load_threaded_get(path) as PackedScene
-	if packed == null:
-		packed = ResourceLoader.load(path) as PackedScene
+	# Load cleanly on main thread — avoids Godot 4.7 iOS load_threaded_request deadlocks.
+	var packed: PackedScene = ResourceLoader.load(path, "PackedScene") as PackedScene
 	if packed == null:
 		print("[BigLevel] map is not a scene: ", path)
 		return
 	await _yield_load_frame(58.0,
 			"INSTANTIATING MAP SCENE…" if en else "ІНСТАНЦІЮВАННЯ СЦЕНИ КАРТИ…")
 	var instance := packed.instantiate()
+	_on_map_instance_before_add(instance)
 	_map_root.add_child(instance)
 	await _yield_load_frame(62.0)
 	_apply_map_materials(instance)
@@ -4143,8 +4197,13 @@ func _on_next_mission_pressed() -> void:
 	if _results != null:
 		_results.visible = false
 	if not scene_file_path.is_empty():
-		AsyncSceneLoaderScript.load_level_async(get_tree(), scene_file_path, _get_current_map_id(),
-				Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), true)
+		var sl := get_node_or_null("/root/SceneLoader")
+		if sl != null and sl.has_method("start_level_load"):
+			sl.call("start_level_load", scene_file_path, _get_current_map_id(),
+					Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), true)
+		else:
+			AsyncSceneLoaderScript.load_level_async(get_tree(), scene_file_path, _get_current_map_id(),
+					Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), true)
 	else:
 		_show_loading_card(Global.combat_mission)
 		get_tree().reload_current_scene()
@@ -4158,8 +4217,13 @@ func _on_retry_pressed() -> void:
 	if _results != null:
 		_results.visible = false
 	if not scene_file_path.is_empty():
-		AsyncSceneLoaderScript.load_level_async(get_tree(), scene_file_path, _get_current_map_id(),
-				Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), true)
+		var sl := get_node_or_null("/root/SceneLoader")
+		if sl != null and sl.has_method("start_level_load"):
+			sl.call("start_level_load", scene_file_path, _get_current_map_id(),
+					Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), true)
+		else:
+			AsyncSceneLoaderScript.load_level_async(get_tree(), scene_file_path, _get_current_map_id(),
+					Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), true)
 	else:
 		_show_loading_card(Global.combat_mission)
 		get_tree().reload_current_scene()
@@ -4182,12 +4246,16 @@ func _on_menu_pressed() -> void:
 	if Audio != null and Audio.has_method("stop_radio"):
 		Audio.call("stop_radio")
 	get_tree().paused = false
-	MemoryManagerScript.prepare_for_map_switch("menu", true)
 	# Phones must return to the finger-sized tactical menu, never the desktop
 	# video home screen.  This is the results-screen / mission-menu path; the
 	# pause overlay has its own mobile-aware exit.
 	var target := MOBILE_MENU if MenuUI.is_mobile_ui() else MAIN_MENU
-	get_tree().change_scene_to_file(target)
+	var sl := get_node_or_null("/root/SceneLoader")
+	if sl != null and sl.has_method("start_menu_load"):
+		sl.call("start_menu_load", target)
+	else:
+		MemoryManagerScript.prepare_for_map_switch("menu", true)
+		get_tree().change_scene_to_file(target)
 
 
 # ------------------------------------------------------------------ triggers
@@ -10601,10 +10669,8 @@ func _dismiss_global_loading_overlay() -> void:
 			if not is_inside_tree() or not is_instance_valid(self):
 				return
 		_set_load_progress(97.0,
-				"АКТИВАЦІЯ ВІДБИТТІВ ТА ОСВІТЛЕННЯ…" if not MenuUI.is_english() else "ACTIVATING REFLECTION PROBES…")
-		await ReflectionProbeStaggerScript.activate_staggered(self, tree)
-		if not is_inside_tree() or not is_instance_valid(self):
-			return
+				"ПІДГОТОВКА ОСВІТЛЕННЯ…" if not MenuUI.is_english() else "PREPARING LIGHTING…")
+		ReflectionProbeStaggerScript.activate_deferred_post_load(self, tree)
 		_set_load_progress(98.0,
 				"ФІНАЛІЗАЦІЯ СЦЕНИ…" if not MenuUI.is_english() else "FINALIZING SCENE…")
 		return
@@ -10622,16 +10688,16 @@ func _dismiss_global_loading_overlay() -> void:
 		await _prewarm_scene_rendering()
 		if not is_inside_tree() or not is_instance_valid(self):
 			return
-	# Activate ReflectionProbes strictly 1 per frame AFTER shader prewarm so iOS Metal
-	# never renders 2-4 cubemaps in the same frame as PSO compilation (100% probes kept).
-	_set_load_progress(97.0,
-			"АКТИВАЦІЯ ВІДБИТТІВ ТА ОСВІТЛЕННЯ…" if not MenuUI.is_english() else "ACTIVATING REFLECTION PROBES…")
-	await ReflectionProbeStaggerScript.activate_staggered(self, tree)
-	if not is_inside_tree() or not is_instance_valid(self):
-		return
+	var managed_by_loader := is_instance_valid(overlay) and bool(overlay.get_meta("managed_by_async_loader", false))
+	if not managed_by_loader:
+		# Unmanaged overlays activate probes via deferred post-load activator so
+		# cubemap baking never blocks the loading screen on mobile GPUs.
+		_set_load_progress(97.0,
+				"ПІДГОТОВКА ОСВІТЛЕННЯ…" if not MenuUI.is_english() else "PREPARING LIGHTING…")
+		ReflectionProbeStaggerScript.activate_deferred_post_load(self, tree)
 	_set_load_progress(98.0,
 			"ФІНАЛІЗАЦІЯ СЦЕНИ…" if not MenuUI.is_english() else "FINALIZING SCENE…")
-	if is_instance_valid(overlay) and bool(overlay.get_meta("managed_by_async_loader", false)):
+	if managed_by_loader:
 		return
 	# Defer freeing unmanaged overlays until after OperatorLaunchController & is_level_ready.
 	_pending_unmanaged_overlay_dismiss = true
@@ -12229,6 +12295,8 @@ func _update_nav_marker() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_level_ready:
+		return
 	if _crash_cam_active:
 		_update_crash_camera(delta)
 	var bloom_now := 0.0
@@ -12372,6 +12440,8 @@ func _process(delta: float) -> void:
 ## Frame-based QA flight test (no timers, cannot hang): arms, applies throttle
 ## and prints the altitude every 30 frames. Enabled with DRONE_DIAG=1.
 func _physics_process(delta: float) -> void:
+	if not is_level_ready:
+		return
 	_update_wind_simulation(delta)
 	_poll_payload_switch_edges()
 	if OS.has_environment("DRONE_PROBE") and Engine.get_physics_frames() == 30:

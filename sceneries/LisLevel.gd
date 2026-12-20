@@ -70,6 +70,16 @@ func _ready() -> void:
 	super._ready()
 
 
+func _on_map_instance_before_add(instance: Node) -> void:
+	if instance == null:
+		return
+	if "defer_auto_build" in instance:
+		instance.set("defer_auto_build", true)
+	var scatter := instance.get_node_or_null("ScatterMultiMesh")
+	if scatter != null and "defer_auto_build" in scatter:
+		scatter.set("defer_auto_build", true)
+
+
 func _load_map_async() -> void:
 	var en := MenuUI.is_english()
 	var t_l0 := Time.get_ticks_msec()
@@ -86,10 +96,20 @@ func _load_map_async() -> void:
 			if c is Node3D and c.name == "LisFreestyleMap":
 				_map_instance = c
 				break
-	if _map_instance != null and _map_instance.has_method("_build"):
-		await _yield_load_frame(56.0,
-				"FOREST SCATTER & COLLISIONS…" if en else "ЛІСОВИЙ МАСИВ ТА КОЛІЗІЇ…")
-		_map_instance.call("_build")
+	if _map_instance != null:
+		var scatter_node := _map_instance.get_node_or_null("ScatterMultiMesh")
+		if scatter_node != null and scatter_node.has_method("build_async"):
+			await _yield_load_frame(54.0,
+					"FOREST SCATTER…" if en else "ЛІСОВИЙ МАСИВ…")
+			await scatter_node.call("build_async", Callable(self, "_maybe_yield_load"))
+		if _map_instance.has_method("build_async"):
+			await _yield_load_frame(58.0,
+					"FOREST COLLISIONS…" if en else "ЛІСОВІ КОЛІЗІЇ…")
+			await _map_instance.call("build_async", Callable(self, "_maybe_yield_load"))
+		elif _map_instance.has_method("_build"):
+			await _yield_load_frame(58.0,
+					"FOREST SCATTER & COLLISIONS…" if en else "ЛІСОВИЙ МАСИВ ТА КОЛІЗІЇ…")
+			_map_instance.call("_build")
 	var t_bld := Time.get_ticks_msec() - t_l
 	t_l = Time.get_ticks_msec()
 	_neutralize_map_extras()
@@ -904,6 +924,8 @@ func _map_water_level() -> float:
 
 
 func _physics_process(delta: float) -> void:
+	if not is_level_ready:
+		return
 	super._physics_process(delta)
 	# Unit banking checks do not need physics-rate cadence: 4 Hz keeps the
 	# whole vehicle/infantry group scan + water probes off the frame budget.

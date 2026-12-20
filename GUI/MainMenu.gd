@@ -2951,6 +2951,13 @@ func _begin_loading(path: String) -> void:
 	_loading_elapsed = 0.0
 	_loading_done = true
 	var map_id := str(Global.menu_settings.get("selected_map", "oilrig"))
+	var sl := get_node_or_null("/root/SceneLoader")
+	if sl != null and sl.has_method("start_level_load"):
+		var started := bool(sl.call("start_level_load", path, map_id,
+				_selected_mode, _selected_mission, Global.get_difficulty_name(), false))
+		if not started:
+			_loading_done = false
+		return
 	var async_loader := load("res://scripts/util/async_scene_loader.gd")
 	if async_loader != null:
 		async_loader.call("load_level_async", get_tree(), path, map_id,

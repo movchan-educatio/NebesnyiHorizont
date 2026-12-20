@@ -586,6 +586,10 @@ func _on_main_menu_pressed() -> void:
 		emit_signal("menu")
 	else:
 		var target_menu := "res://GUI/mobile/MobileMenu.tscn" if MenuUI.is_mobile_ui() else MAIN_MENU
+		var sl := get_node_or_null("/root/SceneLoader")
+		if sl != null and sl.has_method("start_menu_load"):
+			sl.call("start_menu_load", target_menu)
+			return
 		var async_loader := load("res://scripts/util/async_scene_loader.gd")
 		if async_loader != null and get_tree() != null:
 			async_loader.call("load_menu_async", get_tree(), target_menu)

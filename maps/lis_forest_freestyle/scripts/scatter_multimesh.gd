@@ -47,6 +47,20 @@ var chunk_count: int = 0
 var instance_count: int = 0
 var fixes_applied: int = 0
 var _expanded_built := false
+var defer_auto_build := false
+var _built := false
+
+
+static func get_shared_terrain_heights() -> PackedFloat32Array:
+	return _s_terr_heights
+
+
+static func get_shared_scatter_groups() -> Dictionary:
+	return _s_scatter_groups
+
+
+static func get_shared_proto_meshes(mid: String) -> Array:
+	return _s_mesh_cache.get(mid, [])
 
 
 static func clear_static_caches() -> void:
@@ -70,6 +84,14 @@ static func _mesh_tri_metric(m: Mesh) -> int:
 
 
 func _ready() -> void:
+	if not defer_auto_build:
+		_build_sync()
+
+
+func _build_sync() -> void:
+	if _built:
+		return
+	_built = true
 	_build_terrain_height_grid()
 	if _s_scatter_groups.is_empty():
 		var f := FileAccess.open(SCATTER_JSON, FileAccess.READ)
@@ -92,6 +114,45 @@ func _ready() -> void:
 			continue
 		_build_chunks(str(mid), meshes, entries)
 	print("[LIS] MultiMesh: %d chunks, %d instances, %d ground fixes" % [
+			chunk_count, instance_count, fixes_applied])
+
+
+func build_async(yield_cb: Callable = Callable()) -> void:
+	if _built:
+		return
+	_built = true
+	_build_terrain_height_grid()
+	if yield_cb.is_valid():
+		await yield_cb.call(-1.0, "")
+		if not is_instance_valid(self):
+			return
+	if _s_scatter_groups.is_empty():
+		var f := FileAccess.open(SCATTER_JSON, FileAccess.READ)
+		if f == null:
+			push_warning("[LIS] scatter_transforms.json missing — MultiMesh scatter skipped")
+			return
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if typeof(parsed) != TYPE_DICTIONARY:
+			push_warning("[LIS] bad scatter JSON")
+			return
+		_s_scatter_groups = parsed.get("groups", {})
+	var slice_us := Time.get_ticks_usec()
+	for mid in _s_scatter_groups.keys():
+		var entries: Array = _s_scatter_groups[mid]
+		if entries.is_empty():
+			continue
+		var meshes: Array[Mesh] = _meshes_for(mid)
+		if meshes.is_empty():
+			push_warning("[LIS] no prototype mesh for " + str(mid))
+			continue
+		_build_chunks(str(mid), meshes, entries)
+		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_us > 16000:
+			await yield_cb.call(-1.0, "")
+			if not is_instance_valid(self):
+				return
+			slice_us = Time.get_ticks_usec()
+	print("[LIS] MultiMesh async: %d chunks, %d instances, %d ground fixes" % [
 			chunk_count, instance_count, fixes_applied])
 
 

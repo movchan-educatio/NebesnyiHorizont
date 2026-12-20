@@ -660,6 +660,11 @@ func _on_quick_tutorial_pressed() -> void:
 	Global.menu_settings["selected_map"] = "promzona_plavni"
 	Global.save_menu_settings()
 	Audio.prepare_for_map_load()
+	var sl := get_node_or_null("/root/SceneLoader")
+	if sl != null and sl.has_method("start_level_load"):
+		sl.call("start_level_load", "res://sceneries/PromzonaPlavniLevel.tscn",
+				"promzona_plavni", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
+		return
 	var async_loader := load("res://scripts/util/async_scene_loader.gd")
 	if async_loader != null:
 		async_loader.call("load_level_async", get_tree(), "res://sceneries/PromzonaPlavniLevel.tscn",
@@ -681,6 +686,11 @@ func _on_quick_combat_training_pressed() -> void:
 	DroneCatalog.apply(1)
 	Global.save_menu_settings()
 	Audio.prepare_for_map_load()
+	var sl := get_node_or_null("/root/SceneLoader")
+	if sl != null and sl.has_method("start_level_load"):
+		sl.call("start_level_load", "res://sceneries/PromzonaPlavniLevel.tscn",
+				"promzona_plavni", Global.play_mode, Global.combat_mission, Global.get_difficulty_name(), false)
+		return
 	var async_loader := load("res://scripts/util/async_scene_loader.gd")
 	if async_loader != null:
 		async_loader.call("load_level_async", get_tree(), "res://sceneries/PromzonaPlavniLevel.tscn",

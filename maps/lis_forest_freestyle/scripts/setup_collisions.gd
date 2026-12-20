@@ -8,6 +8,7 @@ const RIVER_SHADER := preload("res://maps/lis_forest_freestyle/shaders/lis_river
 
 var bodies_created: int = 0
 var _built: bool = false
+var defer_auto_build: bool = false
 
 ## Existing authored textures, shared by every structure (GLB materials are
 ## global resources).  Loaded once; no new textures or extra draw calls.
@@ -117,7 +118,89 @@ static func _stex(path: String) -> Texture2D:
 	return _struct_textures[path] as Texture2D
 
 func _ready() -> void:
-	call_deferred("_build")
+	if not defer_auto_build:
+		call_deferred("_build")
+
+
+func build_async(yield_cb: Callable = Callable()) -> void:
+	if _built:
+		return
+	_built = true
+	var t_b0 := Time.get_ticks_msec()
+	_load_convex_disk_cache()
+	_load_trimesh_disk_cache()
+	var gates_node := LisRingsScript.build_markers(self)
+	var scatter_node := get_node_or_null("ScatterMultiMesh") as Node3D
+	LisRingsScript.clear_scatter_near_gates(scatter_node, gates_node, 8.5)
+	_hide_kit_prototypes()
+	_batch_bank_rocks()
+	_apply_terrain_and_river_shaders()
+	if yield_cb.is_valid():
+		await yield_cb.call(-1.0, "")
+		if not is_instance_valid(self):
+			return
+	var t_b1 := Time.get_ticks_msec()
+	_fix_foliage_materials(self)
+	_tune_materials(self)
+	_upgrade_structure_materials(self)
+	_optimize_freestyle_lods()
+	var t_b2 := Time.get_ticks_msec()
+	var existing := _count_bodies(self)
+	var mesh_nodes := find_children("*", "MeshInstance3D", true, false)
+	var slice_us := Time.get_ticks_usec()
+	for node in mesh_nodes:
+		if not is_instance_valid(node):
+			continue
+		var child := node as MeshInstance3D
+		if child == null or child.is_queued_for_deletion():
+			continue
+		_process_mesh_collider_node(child)
+		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_us > 16000:
+			await yield_cb.call(-1.0, "")
+			if not is_instance_valid(self):
+				return
+			slice_us = Time.get_ticks_usec()
+	var t_walk := Time.get_ticks_msec() - t_b2
+	var t_t0 := Time.get_ticks_msec()
+	_add_scatter_trunk_colliders()
+	var t_trunks := Time.get_ticks_msec() - t_t0
+	var t_h0 := Time.get_ticks_msec()
+	_harden_solid_bodies(self)
+	var t_harden := Time.get_ticks_msec() - t_h0
+	_flush_convex_disk_cache()
+	_flush_trimesh_disk_cache()
+	var t_b3 := Time.get_ticks_msec()
+	print("[LIS-TIMING] async total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms harden=%dms cols=%dms" % [
+		t_b3 - t_b0, t_b1 - t_b0, t_b2 - t_b1, t_walk, t_trunks, t_harden, t_b3 - t_b2
+	])
+	print("[LIS] collisions: %d prebuilt (-colonly) + %d runtime, foliage alpha-scissor" % [existing, bodies_created])
+
+
+func _process_mesh_collider_node(child: MeshInstance3D) -> void:
+	var n: String = child.name
+	var nl := n.to_lower()
+	var is_freestyle: bool = n.begins_with("FS_") and n.ends_with("_geo")
+	var is_colonly: bool = "-colonly" in n or "-convcolonly" in n
+	var in_structures: bool = _is_under_structures(child)
+	var is_foliage_decor: bool = nl.contains("leaf") or nl.contains("foliage") \
+			or nl.contains("needle") or nl.contains("fern") \
+			or nl.contains("shrub") or nl.contains("grass") \
+			or nl.contains("canopy")
+	if is_colonly and is_foliage_decor:
+		child.visible = false
+		child.queue_free()
+	elif in_structures and is_colonly:
+		child.visible = false
+		child.queue_free()
+	elif in_structures and child.mesh != null:
+		_make_body(child, true, true)
+	elif (is_freestyle or is_colonly) and child.mesh != null:
+		var concave_struct: bool = ("bridge" in n or "trestle" in n or "sawmill" in n \
+				or "watchtower" in n or "ruins" in n or "treehouse" in n \
+				or "cliff" in nl \
+				or "pier" in nl or "dock" in nl or "bank" in nl \
+				or "terrain" in nl)
+		_make_body(child, is_freestyle or concave_struct, false)
 
 func _build() -> void:
 	if _built:

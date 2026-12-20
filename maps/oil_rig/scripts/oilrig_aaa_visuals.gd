@@ -182,23 +182,29 @@ static func apply_pbr_materials(map_instance: Node3D, is_low: bool) -> int:
 	return applied
 
 
-static func _stamp_foam_ring(img: Image, wx: float, wz: float, radius_m: float, ring_w_m: float) -> void:
+static func _foam_size() -> int:
+	return 256 if ((OS.get_name() in ["iOS", "Android"]) or OS.has_feature("mobile") or OS.has_environment("QA_SIMULATE_IOS")) else OUTER_FOAM_SIZE
+
+
+static func _stamp_foam_ring_bytes(buf: PackedByteArray, sz: int, wx: float, wz: float, radius_m: float, ring_w_m: float) -> void:
 	var half := OUTER_FOAM_WORLD * 0.5
-	var px_per_m := float(OUTER_FOAM_SIZE) / OUTER_FOAM_WORLD
+	var px_per_m := float(sz) / OUTER_FOAM_WORLD
 	var cx := (wx + half) * px_per_m
 	var cz := (wz + half) * px_per_m
 	var r_px := radius_m * px_per_m
 	var w_px := maxf(ring_w_m * px_per_m, 1.8)
 	var span := int(ceil(r_px + w_px + 2.0))
 	var x0 := maxi(0, int(floor(cx)) - span)
-	var x1 := mini(OUTER_FOAM_SIZE - 1, int(ceil(cx)) + span)
+	var x1 := mini(sz - 1, int(ceil(cx)) + span)
 	var z0 := maxi(0, int(floor(cz)) - span)
-	var z1 := mini(OUTER_FOAM_SIZE - 1, int(ceil(cz)) + span)
+	var z1 := mini(sz - 1, int(ceil(cz)) + span)
 	for iz in range(z0, z1 + 1):
 		var dz := float(iz) + 0.5 - cz
+		var dz2 := dz * dz
+		var row := iz * sz
 		for ix in range(x0, x1 + 1):
 			var dx := float(ix) + 0.5 - cx
-			var d := sqrt(dx * dx + dz * dz) - r_px
+			var d := sqrt(dx * dx + dz2) - r_px
 			if d < -r_px - 1.0 or d > w_px:
 				continue
 			var val := 0.0
@@ -207,16 +213,19 @@ static func _stamp_foam_ring(img: Image, wx: float, wz: float, radius_m: float, 
 			else:
 				var t := clampf(1.0 - (d - 0.6) / w_px, 0.0, 1.0)
 				val = t * t * 0.88
-			var prev := img.get_pixel(ix, iz).r
-			if val > prev:
-				img.set_pixel(ix, iz, Color(val, 0.0, 0.0, 1.0))
+			var byte_val := clampi(int(val * 255.0), 0, 255)
+			var idx := row + ix
+			if byte_val > buf[idx]:
+				buf[idx] = byte_val
 
 
 static func _build_outer_foam_texture(map_instance: Node3D) -> ImageTexture:
 	if _outer_foam_tex != null:
 		return _outer_foam_tex
-	var img := Image.create(OUTER_FOAM_SIZE, OUTER_FOAM_SIZE, false, Image.FORMAT_R8)
-	img.fill(Color(0.0, 0.0, 0.0, 1.0))
+	var sz := _foam_size()
+	var buf := PackedByteArray()
+	buf.resize(sz * sz)
+	buf.fill(0)
 
 	if map_instance != null and is_instance_valid(map_instance):
 		var modules := map_instance.get_node_or_null("Modules")
@@ -240,7 +249,7 @@ static func _build_outer_foam_texture(map_instance: Node3D) -> ImageTexture:
 					var r_scale := maxf(xf.basis.x.length(), 0.25)
 					for corner: Vector3 in [Vector3(89.6, 0.0, 89.6), Vector3(-89.6, 0.0, 89.6), Vector3(89.6, 0.0, -89.6), Vector3(-89.6, 0.0, -89.6)]:
 						var wp: Vector3 = xf * corner
-						_stamp_foam_ring(img, wp.x, wp.z, 11.2 * r_scale, 10.5)
+						_stamp_foam_ring_bytes(buf, sz, wp.x, wp.z, 11.2 * r_scale, 10.5)
 					for side_p: Vector3 in [
 						Vector3(77.0, 0.0, 15.4), Vector3(77.0, 0.0, 46.2), Vector3(77.0, 0.0, -15.4), Vector3(77.0, 0.0, -46.2),
 						Vector3(-77.0, 0.0, 15.4), Vector3(-77.0, 0.0, 46.2), Vector3(-77.0, 0.0, -15.4), Vector3(-77.0, 0.0, -46.2),
@@ -248,14 +257,15 @@ static func _build_outer_foam_texture(map_instance: Node3D) -> ImageTexture:
 						Vector3(15.4, 0.0, -77.0), Vector3(46.2, 0.0, -77.0), Vector3(-15.4, 0.0, -77.0), Vector3(-46.2, 0.0, -77.0),
 					]:
 						var sp: Vector3 = xf * side_p
-						_stamp_foam_ring(img, sp.x, sp.z, 4.5 * r_scale, 8.5)
+						_stamp_foam_ring_bytes(buf, sz, sp.x, sp.z, 4.5 * r_scale, 8.5)
 				elif is_distant_ship:
 					var sxf := n3.global_transform
 					var sh_r := maxf(sxf.basis.z.length(), 0.25)
 					for lx: float in [-52.0, -26.0, 0.0, 26.0, 46.0]:
 						var wp: Vector3 = sxf * Vector3(lx, 0.0, 0.0)
-						_stamp_foam_ring(img, wp.x, wp.z, 11.5 * sh_r, 11.0)
+						_stamp_foam_ring_bytes(buf, sz, wp.x, wp.z, 11.5 * sh_r, 11.0)
 
+	var img := Image.create_from_data(sz, sz, false, Image.FORMAT_R8, buf)
 	img.generate_mipmaps()
 	_outer_foam_tex = ImageTexture.create_from_image(img)
 	return _outer_foam_tex

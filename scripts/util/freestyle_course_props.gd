@@ -211,6 +211,185 @@ const DEFAULT_SCALE_RANGE := Vector2(1.30, 1.55)
 static var _part_cache: Dictionary = {}
 
 
+static func populate_async(level: Node3D, theme: String, surface_h_fn: Callable,
+		exclusions: Array = [], spawn_pos: Vector3 = Vector3.ZERO,
+		target_count: int = 60, min_radius: float = 42.0, max_radius: float = 420.0,
+		yield_cb: Callable = Callable()) -> Node3D:
+	if level == null or not is_instance_valid(level):
+		return null
+	var existing := level.get_node_or_null("FreestyleThemedProps") as Node3D
+	if existing != null:
+		return existing
+
+	var root := Node3D.new()
+	root.name = "FreestyleThemedProps"
+	level.add_child(root)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("freestyle_props_pbr60_v2_%s" % theme)
+
+	var placed_xz: Array[Vector2] = []
+	var spawn_xz := Vector2(spawn_pos.x, spawn_pos.z)
+	var count := clampi(target_count, 50, 72)
+	var placed := 0
+	var bridges_placed := 0
+	var colliders_added := 0
+	var slice_start_us := Time.get_ticks_usec()
+
+	if theme == "forest":
+		var river_pool: Array = WATER_BRIDGE_POOLS["forest"]
+		var z_crossings: Array[float] = [-360.0, -255.0, -145.0, -35.0, 85.0, 195.0, 305.0, 395.0]
+		for bi in range(z_crossings.size()):
+			var bz: float = z_crossings[bi]
+			var bx: float = FrontlineTerrainScript.forest_river_x(bz)
+			var p2 := Vector2(bx, bz)
+			if p2.distance_to(spawn_xz) < 38.0:
+				continue
+			var dx_dz: float = (FrontlineTerrainScript.forest_river_x(bz + 12.0) - FrontlineTerrainScript.forest_river_x(bz - 12.0)) / 24.0
+			var yaw: float = -atan(dx_dz)
+			var model_file: String = river_pool[bi % river_pool.size()]
+			var sc: float = _pick_scale(model_file, rng)
+			var wy: float = FrontlineTerrainScript.FOREST_WATER_Y - 1.5
+			var prop := _instantiate_prop(model_file, sc, true)
+			if prop == null:
+				continue
+			prop.name = "FSBridge_%s_%02d" % [theme, bi + 1]
+			prop.position = Vector3(bx, wy, bz)
+			prop.rotation.y = yaw
+			root.add_child(prop)
+			colliders_added += _count_colliders(prop)
+			placed_xz.append(p2)
+			placed += 1
+			bridges_placed += 1
+			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 14000:
+				await yield_cb.call(-1.0, "")
+				if not is_instance_valid(root):
+					return null
+				slice_start_us = Time.get_ticks_usec()
+	elif theme == "promzona":
+		var canal_pool: Array = WATER_BRIDGE_POOLS["promzona"]
+		var canal_xs: Array[float] = [-310.0, -210.0, -95.0, 95.0, 215.0, 320.0]
+		for bi in range(canal_xs.size()):
+			var bx: float = canal_xs[bi]
+			var bz: float = _promzona_canal_z(bx)
+			var p2 := Vector2(bx, bz)
+			if p2.distance_to(spawn_xz) < 42.0:
+				continue
+			var dz_dx: float = (_promzona_canal_z(bx + 10.0) - _promzona_canal_z(bx - 10.0)) / 20.0
+			var yaw: float = PI * 0.5 - atan(dz_dx)
+			var model_file: String = canal_pool[bi % canal_pool.size()]
+			var sc: float = _pick_scale(model_file, rng)
+			var bank_y: float = maxf(
+				float(surface_h_fn.call(bx, bz - 22.0)) if surface_h_fn.is_valid() else 0.0,
+				float(surface_h_fn.call(bx, bz + 22.0)) if surface_h_fn.is_valid() else 0.0
+			)
+			var wy: float = bank_y - 1.2
+			var prop := _instantiate_prop(model_file, sc, true)
+			if prop == null:
+				continue
+			prop.name = "FSCanalBridge_%02d" % (bi + 1)
+			prop.position = Vector3(bx, wy, bz)
+			prop.rotation.y = yaw
+			root.add_child(prop)
+			colliders_added += _count_colliders(prop)
+			placed_xz.append(p2)
+			placed += 1
+			bridges_placed += 1
+			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 14000:
+				await yield_cb.call(-1.0, "")
+				if not is_instance_valid(root):
+					return null
+				slice_start_us = Time.get_ticks_usec()
+		var nriv_xs: Array[float] = [-150.0, 55.0, 175.0]
+		for bi in range(nriv_xs.size()):
+			var bx: float = nriv_xs[bi]
+			var bz: float = _promzona_north_river_z(bx)
+			var p2 := Vector2(bx, bz)
+			var dz_dx: float = (_promzona_north_river_z(bx + 10.0) - _promzona_north_river_z(bx - 10.0)) / 20.0
+			var yaw: float = PI * 0.5 - atan(dz_dx)
+			var model_file: String = canal_pool[(bi + 1) % canal_pool.size()]
+			var sc: float = _pick_scale(model_file, rng)
+			var bank_y: float = maxf(
+				float(surface_h_fn.call(bx, bz - 20.0)) if surface_h_fn.is_valid() else 0.0,
+				float(surface_h_fn.call(bx, bz + 20.0)) if surface_h_fn.is_valid() else 0.0
+			)
+			var prop := _instantiate_prop(model_file, sc, true)
+			if prop == null:
+				continue
+			prop.name = "FSRiverBridge_%02d" % (bi + 1)
+			prop.position = Vector3(bx, bank_y - 1.2, bz)
+			prop.rotation.y = yaw
+			root.add_child(prop)
+			colliders_added += _count_colliders(prop)
+			placed_xz.append(p2)
+			placed += 1
+			bridges_placed += 1
+			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 14000:
+				await yield_cb.call(-1.0, "")
+				if not is_instance_valid(root):
+					return null
+				slice_start_us = Time.get_ticks_usec()
+
+	var pool: Array = THEME_POOLS.get(theme, THEME_POOLS["promzona"])
+	var min_spacing: float = 34.0
+	for attempt in range(count * 20):
+		if placed >= count:
+			break
+		var t_ring := float(placed) / float(count)
+		var r := lerpf(min_radius, max_radius, pow(t_ring, 0.85)) + rng.randf_range(-32.0, 32.0)
+		r = clampf(r, min_radius, max_radius)
+		var ang := (float(attempt) * 2.399963) + rng.randf_range(-0.35, 0.35)
+		var wx := spawn_xz.x + cos(ang) * r
+		var wz := spawn_xz.y + sin(ang) * r
+		var p2 := Vector2(wx, wz)
+		if p2.distance_to(spawn_xz) < 40.0:
+			continue
+		if _is_excluded(wx, wz, exclusions):
+			continue
+		if _is_in_water_channel(theme, wx, wz):
+			continue
+		var too_close := false
+		for prev in placed_xz:
+			if prev.distance_to(p2) < min_spacing:
+				too_close = true
+				break
+		if too_close:
+			continue
+		var wy := float(surface_h_fn.call(wx, wz)) if surface_h_fn.is_valid() else 0.0
+		if theme == "forest" and FrontlineTerrainScript.forest_is_water(wx, wz, wy):
+			continue
+		if theme == "oilrig":
+			wy = maxf(wy, 0.0)
+		else:
+			wy -= 0.45
+		var model_file: String = pool[placed % pool.size()]
+		var sc: float = _pick_scale(model_file, rng)
+		var yaw: float
+		if theme == "airport" or theme == "ruins":
+			yaw = float(rng.randi_range(0, 3)) * (PI * 0.5)
+		else:
+			yaw = rng.randf_range(0.0, TAU)
+		var prop := _instantiate_prop(model_file, sc, true)
+		if prop == null:
+			continue
+		prop.name = "FSProp_%s_%02d" % [theme, placed + 1]
+		prop.position = Vector3(wx, wy, wz)
+		prop.rotation.y = yaw
+		root.add_child(prop)
+		colliders_added += _count_colliders(prop)
+		placed_xz.append(p2)
+		placed += 1
+		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 14000:
+			await yield_cb.call(-1.0, "")
+			if not is_instance_valid(root):
+				return null
+			slice_start_us = Time.get_ticks_usec()
+
+	print("[FreestyleCourseProps] async theme=%s placed=%d (bridges=%d, land=%d, colliders=%d)" % [
+		theme, placed, bridges_placed, placed - bridges_placed, colliders_added])
+	return root
+
+
 static func populate(level: Node3D, theme: String, surface_h_fn: Callable,
 		exclusions: Array = [], spawn_pos: Vector3 = Vector3.ZERO,
 		target_count: int = 60, min_radius: float = 42.0, max_radius: float = 420.0) -> Node3D:

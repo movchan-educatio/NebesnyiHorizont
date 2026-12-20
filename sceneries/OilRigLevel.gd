@@ -105,7 +105,7 @@ func _load_map_async() -> void:
 	_nudge_clear_hangar_gates()
 	await _yield_load_frame(70.0,
 			"STEEL COLLIDERS & LODS…" if en else "СТАЛЕВІ КОЛІЗІЇ Й LOD…")
-	_build_steel_colliders()
+	await _build_steel_colliders_async()
 	_setup_oilrig_lods_and_occluders()
 	_connect_water_kill()
 	_setup_oilrig_gate_triggers()
@@ -515,12 +515,14 @@ func _build_oilrig_cc0_deck_props_async() -> void:
 	var spawn_pt := _rig_spawn_xform.origin
 	var hits: Array[Vector3] = []
 	var x := -176.0
+	var is_mob := (OS.get_name() in ["iOS", "Android"]) or OS.has_feature("mobile") or OS.has_environment("QA_SIMULATE_IOS")
+	var step_x := 24.0 if is_mob else 16.0
 	while x <= 176.0:
 		_scan_oilrig_deck_row(space, x, gates, spawn_pt, hits)
 		await _maybe_yield_load(-1.0, "", 10.0)
 		if not is_instance_valid(self) or not is_instance_valid(_map_instance):
 			return
-		x += 16.0
+		x += step_x
 	if hits.is_empty():
 		return
 	_spawn_oilrig_cc0_deck_batches(hits)
@@ -837,6 +839,139 @@ func _setup_oilrig_gate_triggers() -> void:
 	print("[OilRigLevel] active gate triggers ready: %d/30 (_rings_total=%d)" % [_rig_gate_triggers.size(), _rings_total])
 
 
+static func _is_visible_under_map(node: Node3D, map_root: Node) -> bool:
+	var cur: Node = node
+	while cur != null:
+		if cur is Node3D and not (cur as Node3D).visible:
+			return false
+		if cur == map_root:
+			return true
+		cur = cur.get_parent()
+	return true
+
+
+func _build_steel_colliders_async() -> void:
+	if _map_instance == null:
+		return
+	var mc := _map_instance.get_node_or_null("MapColliders")
+	_harden_rig_colliders(_map_instance)
+	var old_steel := _map_instance.get_node_or_null("SteelMeshColliders")
+	if old_steel != null:
+		_map_instance.remove_child(old_steel)
+		old_steel.queue_free()
+	var old_world := get_node_or_null("OilRigWorldColliders")
+	if old_world != null:
+		remove_child(old_world)
+		old_world.queue_free()
+	var container := Node3D.new()
+	container.name = "OilRigWorldColliders"
+	container.transform = Transform3D.IDENTITY
+	add_child(container)
+	var to_level := global_transform.affine_inverse()
+	var gates := _rig_gate_level_positions(to_level)
+	var added := 0
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var cache_path := ""
+	var cached_entries: Array = []
+	if use_cache:
+		var stamp := "%d_%d" % [
+			FileAccess.get_modified_time(MAP_SCENE),
+			FileAccess.get_modified_time("res://sceneries/OilRigLevel.gd"),
+		]
+		cache_path = "user://terrain_cache/oilrig_steel_v2_%s.bin" % stamp
+		if not _rig_steel_faces_cache.is_empty():
+			cached_entries = _rig_steel_faces_cache
+		elif FileAccess.file_exists(cache_path):
+			var cf := FileAccess.open(cache_path, FileAccess.READ)
+			if cf != null:
+				var loaded: Variant = cf.get_var(false)
+				cf.close()
+				if loaded is Array:
+					cached_entries = loaded
+					_rig_steel_faces_cache = cached_entries
+	var slice_us := Time.get_ticks_usec()
+	if not cached_entries.is_empty():
+		for entry in cached_entries:
+			if not (entry is Array) or entry.size() < 2:
+				continue
+			var world_faces: PackedVector3Array = entry[1]
+			if world_faces.size() < 3:
+				continue
+			var tri := ConcavePolygonShape3D.new()
+			tri.backface_collision = true
+			tri.set_faces(world_faces)
+			var sb := StaticBody3D.new()
+			sb.name = "WorldSteel_%s" % str(entry[0])
+			sb.collision_layer = 1
+			sb.collision_mask = 1
+			var cs := CollisionShape3D.new()
+			cs.shape = tri
+			sb.add_child(cs)
+			container.add_child(sb)
+			added += 1
+			if Time.get_ticks_usec() - slice_us > 16000:
+				await _maybe_yield_load(72.0, "")
+				if not is_instance_valid(self) or not is_instance_valid(container):
+					return
+				slice_us = Time.get_ticks_usec()
+	else:
+		var built_entries: Array = []
+		for mi_node in _map_instance.find_children("*", "MeshInstance3D", true, false):
+			var mi := mi_node as MeshInstance3D
+			if mi == null or mi.mesh == null or not _is_visible_under_map(mi, _map_instance):
+				continue
+			if mc != null and mc.is_ancestor_of(mi):
+				continue
+			if _rig_mesh_is_gate_visual(mi):
+				continue
+			var lnm := String(mi.name).to_lower()
+			if lnm.contains("flare") or lnm.contains("glow") or lnm.contains("light") \
+					or lnm.contains("ocean") or lnm.contains("water") or lnm.contains("sky") \
+					or lnm.contains("flame") or lnm.contains("smoke"):
+				continue
+			var faces := mi.mesh.get_faces()
+			if faces.size() < 3:
+				continue
+			var world_xform := to_level * mi.global_transform
+			var world_faces := _rig_world_faces(faces, world_xform, gates, GATE_MESH_CLEAR)
+			if world_faces.size() < 3:
+				continue
+			built_entries.append([String(mi.name), world_faces])
+			var tri := ConcavePolygonShape3D.new()
+			tri.backface_collision = true
+			tri.set_faces(world_faces)
+			var sb := StaticBody3D.new()
+			sb.name = "WorldSteel_%s" % mi.name
+			sb.collision_layer = 1
+			sb.collision_mask = 1
+			var cs := CollisionShape3D.new()
+			cs.shape = tri
+			sb.add_child(cs)
+			container.add_child(sb)
+			added += 1
+			if Time.get_ticks_usec() - slice_us > 16000:
+				await _maybe_yield_load(72.0, "")
+				if not is_instance_valid(self) or not is_instance_valid(container):
+					return
+				slice_us = Time.get_ticks_usec()
+		if use_cache and not built_entries.is_empty():
+			_rig_steel_faces_cache = built_entries
+			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+			if wf != null:
+				wf.store_var(built_entries)
+				wf.close()
+			else:
+				push_warning("[OilRigLevel] failed to write cache: " + cache_path)
+	var shapes_added := 0
+	if mc != null:
+		shapes_added = _build_world_map_colliders(mc, container, to_level, gates)
+		_disable_scaled_map_colliders(mc)
+	print("[OilRigLevel] OilRigWorldColliders async ready: %d steel trimeshes, %d map shapes (unit scale)" % [
+		added, shapes_added
+	])
+
+
 func _build_steel_colliders() -> void:
 	if _map_instance == null:
 		return
@@ -903,7 +1038,7 @@ func _build_steel_colliders() -> void:
 		# hangars and tanker sub-meshes all need solid collision.
 		for mi_node in _map_instance.find_children("*", "MeshInstance3D", true, false):
 			var mi := mi_node as MeshInstance3D
-			if mi == null or mi.mesh == null or not mi.is_visible_in_tree():
+			if mi == null or mi.mesh == null or not _is_visible_under_map(mi, _map_instance):
 				continue
 			if mc != null and mc.is_ancestor_of(mi):
 				continue
@@ -1421,6 +1556,8 @@ func _refresh_oilrig_route_after_sync() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_level_ready:
+		return
 	super._process(delta)
 	_rig_pulse += delta * 7.2
 	var blink := 0.5 + 0.5 * sin(_rig_pulse)

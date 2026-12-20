@@ -50,6 +50,8 @@ var _downwash_throttle := 0.0
 var _downwash_active := false
 var _downwash_override_active := false
 var _downwash_override_throttle := 0.0
+var _loading_suspended := false
+var _saved_optics_vis := true
 
 @onready var render_quad: MeshInstance3D = null
 var mat: ShaderMaterial = null
@@ -188,7 +190,24 @@ func step_shake(delta: float) -> void:
 		rotation_degrees += _shake_applied
 
 
+func set_loading_suspended(suspended: bool) -> void:
+	if _loading_suspended == suspended:
+		return
+	_loading_suspended = suspended
+	if suspended:
+		if _optics_layer != null and is_instance_valid(_optics_layer):
+			_saved_optics_vis = _optics_layer.visible
+			_optics_layer.visible = false
+		set_process(false)
+	else:
+		if _optics_layer != null and is_instance_valid(_optics_layer):
+			_optics_layer.visible = _saved_optics_vis
+		_sync_fisheye_process()
+
+
 func _process(delta: float) -> void:
+	if _loading_suspended:
+		return
 	if _fisheye_active:
 		var fisheye_mode: int = int(Graphics.graphics_settings.get("fisheye_mode", 0))
 		if fisheye_mode == Graphics.FisheyeMode.OFF or not _fisheye_ready():

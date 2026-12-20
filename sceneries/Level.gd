@@ -430,12 +430,16 @@ func _on_return_to_menu() -> void:
 	if tree == null:
 		return
 	tree.paused = false
-	var mm = load("res://scripts/util/memory_manager.gd")
-	if mm != null and mm.has_method("prepare_for_map_switch"):
-		mm.call("prepare_for_map_switch", "menu", true)
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	var target_menu := "res://GUI/mobile/MobileMenu.tscn" if MenuUI.is_mobile_ui() else "res://GUI/MainMenu.tscn"
+	var sl := get_node_or_null("/root/SceneLoader")
+	if sl != null and sl.has_method("start_menu_load"):
+		sl.call("start_menu_load", target_menu)
+		return
+	var mm = load("res://scripts/util/memory_manager.gd")
+	if mm != null and mm.has_method("prepare_for_map_switch"):
+		mm.call("prepare_for_map_switch", "menu", true)
 	tree.call_deferred("change_scene_to_file", target_menu)
 
 

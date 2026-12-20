@@ -333,7 +333,12 @@ func launch_scene_for_match(map_id: String, mode_id: String) -> void:
 	var tree: SceneTree = get_tree()
 	if tree != null:
 		tree.paused = false
-		tree.call_deferred("change_scene_to_file", scene_path)
+		var sl := get_node_or_null("/root/SceneLoader")
+		if sl != null and sl.has_method("start_level_load"):
+			sl.call("start_level_load", scene_path, map_id, Global.play_mode,
+					Global.combat_mission, Global.get_difficulty_name(), false)
+		else:
+			tree.call_deferred("change_scene_to_file", scene_path)
 
 
 func _rebuild_current_room() -> void:

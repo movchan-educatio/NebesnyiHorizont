@@ -150,12 +150,12 @@ func _load_map_async() -> void:
 		return
 	_airport_world_built = true
 	_airport_rng.seed = 480736
-	_build_airport_world_core()
+	await _build_airport_world_core_async()
 	var t_core := Time.get_ticks_msec() - t_ap
 	t_ap = Time.get_ticks_msec()
 	await _maybe_yield_load(67.0,
 			"HANGARS & INFRASTRUCTURE…" if en else "АНГАРИ ТА ІНФРАСТРУКТУРА…")
-	_build_airport_world_structures()
+	await _build_airport_world_structures_async()
 	var t_structs := Time.get_ticks_msec() - t_ap
 	t_ap = Time.get_ticks_msec()
 	await _maybe_yield_load(71.0,
@@ -923,6 +923,135 @@ func _build_airport_world_structures() -> void:
 				cyaw, true, "Canopy_%d" % ci, 1.15, true)
 	# Wave 2: 64 large airport-themed freestyle structures + winter snowfall & vehicle snow tracks
 	FreestylePropsScript.populate(self, "airport", Callable(self, "_surface_h"), BUILDING_EXCLUSIONS, DEFAULT_SPAWN_POS, 64, 52.0, 520.0)
+	WinterSnowScript.attach(self, Callable(self, "_surface_h"), 1.05)
+
+	var mast_spots := [
+		Vector3(-255.0, 0.0, -355.0), Vector3(165.0, 0.0, -350.0),
+		Vector3(-255.0, 0.0, -30.0), Vector3(165.0, 0.0, -20.0),
+		Vector3(260.0, 0.0, -120.0), Vector3(-285.0, 0.0, -190.0),
+		Vector3(40.0, 0.0, -372.0), Vector3(-120.0, 0.0, 95.0),
+		Vector3(-800.0, 0.0, -640.0), Vector3(800.0, 0.0, -640.0),
+		Vector3(-800.0, 0.0, -712.0), Vector3(800.0, 0.0, -712.0),
+		Vector3(-85.0, 0.0, -185.0), Vector3(95.0, 0.0, -165.0),
+		Vector3(-110.0, 0.0, -40.0), Vector3(175.0, 0.0, -125.0),
+	]
+	var mast_xfs: Array[Transform3D] = []
+	for mp in mast_spots:
+		var wy := _surface_h(mp.x, mp.z)
+		var yaw := _airport_rng.randf_range(0.0, TAU)
+		mast_xfs.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(mp.x, wy, mp.z)))
+	_spawn_airport_glb_multimesh("LightMast.glb", mast_xfs, "LightMast", 780.0, false, true)
+	_build_airport_occluders()
+
+
+func _build_airport_world_core_async() -> void:
+	var gb := StaticBody3D.new()
+	gb.name = "AirportBasePlane"
+	gb.collision_layer = 1
+	gb.collision_mask = 1
+	var gs := CollisionShape3D.new()
+	gs.shape = WorldBoundaryShape3D.new()
+	gb.add_child(gs)
+	gb.position = Vector3(0.0, -1.5, 0.0)
+	add_child(gb)
+
+	var disc := MeshInstance3D.new()
+	disc.name = "SteppeHorizonDisc"
+	var dm := CylinderMesh.new()
+	dm.top_radius = 3400.0
+	dm.bottom_radius = 3400.0
+	dm.height = 0.4
+	dm.radial_segments = 48
+	disc.mesh = dm
+	disc.position = Vector3(0.0, -0.62, 0.0)
+	disc.material_override = _mats["Steppe"]
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(disc)
+
+	_load_airport_model("ApronAndRunway.glb", Vector3.ZERO, 0.0, true, "ApronAndRunway", 1.0, false, true)
+	await _maybe_yield_load(-1.0, "", 16.0)
+	if not is_instance_valid(self):
+		return
+
+	var apron_y := _surface_h(0.0, 0.0)
+	var core_items := [
+		["NewTerminal.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, "NewTerminal", 1.0, false],
+		["ControlTower.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, "ControlTower", 1.15, false],
+		["DepartureOverpass.glb", Vector3(0.0, apron_y - 0.95, 0.0), 0.0, "DepartureOverpass", 1.0, false],
+		["ContextBlocks.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, "ContextBlocks", 1.0, false],
+		["OldTerminalRuins.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, "OldTerminalRuins", 1.15, false],
+		["HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, "HeroFacade", 1.28, false],
+		["HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, "HeroFacadeNorth", 1.28, false],
+		["HeroCab.glb", Vector3(216.0, _surface_h(216.0, -4.0) + 40.35, -4.0), 0.3, "HeroCab", 1.0, true],
+	]
+	for item in core_items:
+		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
+				str(item[3]), float(item[4]), false, false, bool(item[5]))
+		await _maybe_yield_load(-1.0, "", 16.0)
+		if not is_instance_valid(self):
+			return
+
+
+func _build_airport_world_structures_async() -> void:
+	var struct_items := [
+		["AircraftWreck.glb", Vector3(620.0, _surface_h(620.0, -170.0), -170.0), 0.7, "AircraftWreck_A", 1.0, false, true],
+		["AircraftWreck.glb", Vector3(-520.0, _surface_h(-520.0, -35.0), -35.0), -0.5, "AircraftWreck_B", 0.8, false, true],
+		["AirlinerWreck2.glb", Vector3(430.0, _surface_h(430.0, 540.0) - 0.2, 540.0), 1.5, "AirlinerWreck2", 1.0, false, true],
+		["FighterWreck.glb", Vector3(520.0, _surface_h(520.0, -260.0) - 0.35, -260.0), 2.2, "FighterWreck", 1.0, true, true],
+		["HeliWreck.glb", Vector3(-480.0, _surface_h(-480.0, -15.0) - 0.25, -15.0), 0.8, "HeliWreck", 1.0, true, true],
+		["RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, "RadarStation", 1.0, true, true],
+		["RadarStation.glb", Vector3(-215.0, _surface_h(-215.0, -235.0), -235.0), -0.65, "RadarStation_West", 1.0, true, true],
+		["FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, "FuelTanks", 1.0, true, true],
+		["Crane.glb", Vector3(118.0, _surface_h(118.0, 78.0), 78.0), -0.5, "Crane", 1.0, true, false],
+		["Scaffold.glb", Vector3(112.0, _surface_h(112.0, 95.0), 95.0), 0.2, "Scaffold_Hall", 1.0, true, false],
+		["Scaffold.glb", Vector3(240.0, _surface_h(240.0, 30.0), 30.0), -0.3, "Scaffold_Tower", 1.0, true, false],
+		["Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, "Substation", 1.0, true, true],
+		["WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, "WaterTower", 1.0, true, true],
+		["CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, "CollapsedHangar", 1.0, true, false],
+		["Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, "Hangar_A", 1.20, false, false],
+		["Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, "Hangar_B", 1.20, false, false],
+		["Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, "Hangar_C", 1.20, false, false],
+		["Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, "Hangar_ApronWest", 1.18, false, false],
+		["Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, "Hangar_ApronNorth", 1.18, false, false],
+		["PHGantryCrane.glb", Vector3(35.0, _surface_h(35.0, 77.0) + 19.0, 77.0), PI * 0.5, "PHGantryCrane", 1.15, true, false],
+	]
+	for item in struct_items:
+		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
+				str(item[3]), float(item[4]), bool(item[5]), false, bool(item[6]))
+		await _maybe_yield_load(-1.0, "", 16.0)
+		if not is_instance_valid(self):
+			return
+
+	var watch_spots := [
+		[-1005.0, -1005.0, 0.78, "WatchTower_NW"],
+		[1005.0, -1005.0, -0.78, "WatchTower_NE"],
+		[0.0, -1010.0, 0.0, "WatchTower_N"],
+		[0.0, 1010.0, PI, "WatchTower_S"],
+	]
+	for ws in watch_spots:
+		_load_airport_model("WatchTower.glb", Vector3(ws[0], _surface_h(ws[0], ws[1]), ws[1]), ws[2], true, ws[3], 1.0, true)
+		await _maybe_yield_load(-1.0, "", 16.0)
+		if not is_instance_valid(self):
+			return
+
+	var canopy_pos := [
+		Vector3(-130.0, 0.0, 215.0), Vector3(-40.0, 0.0, 220.0),
+		Vector3(60.0, 0.0, 215.0), Vector3(140.0, 0.0, 225.0),
+		Vector3(-90.0, 0.0, 255.0), Vector3(90.0, 0.0, 260.0),
+	]
+	for ci in range(canopy_pos.size()):
+		var cp: Vector3 = canopy_pos[ci]
+		var cyaw := 0.0 if (ci == 1 or ci == 2) else _airport_rng.randf_range(-0.3, 0.3)
+		_load_airport_model("Canopy.glb", Vector3(cp.x, _surface_h(cp.x, cp.z), cp.z),
+				cyaw, true, "Canopy_%d" % ci, 1.15, true)
+		await _maybe_yield_load(-1.0, "", 16.0)
+		if not is_instance_valid(self):
+			return
+
+	if Global.play_mode != Global.PlayMode.TUTORIAL:
+		await FreestylePropsScript.populate_async(self, "airport", Callable(self, "_surface_h"), BUILDING_EXCLUSIONS, DEFAULT_SPAWN_POS, 64, 52.0, 520.0, Callable(self, "_maybe_yield_load"))
+		if not is_instance_valid(self):
+			return
 	WinterSnowScript.attach(self, Callable(self, "_surface_h"), 1.05)
 
 	var mast_spots := [

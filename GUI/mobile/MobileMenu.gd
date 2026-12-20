@@ -546,7 +546,14 @@ func _ready() -> void:
 		call_deferred("_prefetch_roster")
 
 
+func _is_mobile_prefetch_disabled() -> bool:
+	return (OS.get_name() in ["iOS", "Android"]) or OS.has_feature("mobile") \
+			or OS.has_environment("QA_SIMULATE_IOS")
+
+
 func _prefetch_roster() -> void:
+	if _is_mobile_prefetch_disabled():
+		return
 	if not is_inside_tree() or _prefetch_timer != null:
 		return
 	_prefetch_stage = 0
@@ -559,7 +566,7 @@ func _prefetch_roster() -> void:
 
 
 func _on_prefetch_timer_timeout() -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or _is_mobile_prefetch_disabled():
 		return
 	if _prefetch_stage == 0:
 		_prefetch_stage = 1
@@ -579,15 +586,12 @@ func _on_prefetch_timer_timeout() -> void:
 
 
 func _process(delta: float) -> void:
-	if _async_load_active:
-		_poll_async_load()
-		if _async_load_active:
-			return
 	if not is_visible_in_tree():
 		return
 	_update_status()
-	# One background model load per frame, never on the main thread.
-	DroneCatalog.poll_model_prefetch()
+	if not _is_mobile_prefetch_disabled():
+		# One background model load per frame on desktop only.
+		DroneCatalog.poll_model_prefetch()
 
 	# 3D Drone Hero Turntable: continuous idle rotation and propeller animation.
 	# Skip it while another screen is open; the hero viewport is hidden then.
@@ -4202,6 +4206,14 @@ func _launch(combat_training: bool = false) -> void:
 	_set_viewport_3d_active(_radio_viewport, false)
 	_async_load_active = false
 	_async_load_path = ""
+	var scene_loader := get_node_or_null("/root/SceneLoader")
+	if scene_loader != null and scene_loader.has_method("start_level_load"):
+		var started := bool(scene_loader.call("start_level_load", path, launch_map,
+				_selected_mode, _selected_mission, Global.get_difficulty_name(), false))
+		_handing_off_loading = started
+		if not started:
+			_set_viewport_3d_active(_hero_viewport, true)
+		return
 	_handing_off_loading = true
 	var async_loader := load("res://scripts/util/async_scene_loader.gd")
 	if async_loader != null:
@@ -4217,51 +4229,16 @@ func _launch(combat_training: bool = false) -> void:
 	LoadingScreen.set_progress(get_tree(), 45.0)
 	await get_tree().process_frame
 	if not is_inside_tree():
+		_handing_off_loading = false
 		return
 	get_tree().call_deferred("change_scene_to_file", path)
 	return
 
 
-## Polled from _process while the mission scene streams in on a worker thread.
+## Deprecated: MobileMenu delegates all loading to the /root/SceneLoader autoload.
 func _poll_async_load() -> void:
-	var progress: Array = []
-	var status := ResourceLoader.load_threaded_get_status(_async_load_path, progress)
-	match status:
-		ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			if _async_loading_bar != null and is_instance_valid(_async_loading_bar):
-				var ratio := float(progress[0]) if not progress.is_empty() else 0.0
-				var target := 15.0 + clampf(ratio, 0.0, 1.0) * 30.0
-				_async_loading_bar.value = maxf(_async_loading_bar.value,
-						lerpf(_async_loading_bar.value, target, 0.25))
-				LoadingScreen.set_progress(get_tree(), _async_loading_bar.value)
-		ResourceLoader.THREAD_LOAD_LOADED:
-			var path := _async_load_path
-			var packed := ResourceLoader.load_threaded_get(path) as PackedScene
-			_async_load_active = false
-			_async_load_path = ""
-			if _async_loading_bar != null and is_instance_valid(_async_loading_bar):
-				_async_loading_bar.value = 45.0
-			LoadingScreen.set_progress(get_tree(), 45.0)
-			# Let the 45% frame reach the screen before the scene swap.
-			await get_tree().process_frame
-			if not is_inside_tree():
-				return
-			_handing_off_loading = true
-			if packed != null:
-				get_tree().change_scene_to_packed(packed)
-			else:
-				get_tree().change_scene_to_file(path)
-		_:
-			var failed_path := _async_load_path
-			push_warning("MobileMenu: async scene load failed for %s" % failed_path)
-			_async_load_active = false
-			_async_load_path = ""
-			LoadingScreen.set_progress(get_tree(), 45.0)
-			await get_tree().process_frame
-			if not is_inside_tree():
-				return
-			_handing_off_loading = true
-			get_tree().change_scene_to_file(failed_path)
+	_async_load_active = false
+	_async_load_path = ""
 
 
 # ---------------------------------------------------------------- HANGAR / DRONE SHOWROOM

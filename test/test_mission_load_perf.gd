@@ -10,9 +10,13 @@ const ShaderPrewarmerScript = preload("res://scripts/util/shader_prewarmer.gd")
 
 const MAPS := [
 	{"id": "promzona_plavni", "scene": "res://sceneries/PromzonaPlavniLevel.tscn", "mode": "combat"},
+	{"id": "promzona_plavni", "scene": "res://sceneries/PromzonaPlavniLevel.tscn", "mode": "tutorial"},
+	{"id": "promzona_plavni", "scene": "res://sceneries/PromzonaPlavniLevel.tscn", "mode": "combat_training"},
 	{"id": "airport", "scene": "res://sceneries/AirportLevel.tscn", "mode": "combat"},
+	{"id": "airport", "scene": "res://sceneries/AirportLevel.tscn", "mode": "training"},
 	{"id": "ruins", "scene": "res://sceneries/RuinsLevel.tscn", "mode": "combat"},
 	{"id": "lis_forest_freestyle", "scene": "res://sceneries/LisLevel.tscn", "mode": "combat"},
+	{"id": "lis_forest_freestyle", "scene": "res://sceneries/LisLevel.tscn", "mode": "training"},
 	{"id": "oilrig", "scene": "res://sceneries/OilRigLevel.tscn", "mode": "training"},
 ]
 
@@ -65,16 +69,24 @@ func _run_all() -> void:
 		var map_id := str(spec["id"])
 		var scene_path := str(spec["scene"])
 		var mode_str := str(spec.get("mode", "combat"))
-		var target_mode: int = Global.PlayMode.TRAINING if mode_str == "training" else Global.PlayMode.COMBAT
+		var target_mode: int = Global.PlayMode.COMBAT
+		var want_ct := false
+		if mode_str == "training":
+			target_mode = Global.PlayMode.TRAINING
+		elif mode_str == "tutorial":
+			target_mode = Global.PlayMode.TUTORIAL
+		elif mode_str == "combat_training":
+			target_mode = Global.PlayMode.TRAINING
+			want_ct = true
 		if not only_map.is_empty() and map_id != only_map:
 			continue
 
 		Global.play_mode = target_mode
 		Global.combat_mission = 1
 		Global.special_mission = 0
-		Global.combat_training = false
+		Global.combat_training = want_ct
 		Global.chain_briefing_pending = false
-		Global.drone_preset = 0
+		Global.drone_preset = 1 if want_ct else 0
 		Global.menu_settings["selected_map"] = map_id
 		Global.menu_settings["selected_mode"] = target_mode
 		Global.menu_settings["selected_mission"] = 1
@@ -127,22 +139,24 @@ func _run_all() -> void:
 			str(loader_idle), str(overlay_closed), str(op_active), str(no_prewarm_cam), probes_visible, probes_total, probes_pending
 		])
 
-		_check(ready_ok, "%s is_level_ready==true" % map_id)
-		_check(not timed_out, "%s load did not time out" % map_id)
-		_check(loader_idle, "%s AsyncSceneLoader.is_loading()==false" % map_id)
-		_check(overlay_closed, "%s GlobalLoadingOverlay closed" % map_id)
-		_check(no_prewarm_cam, "%s no stray PrewarmCamera" % map_id)
-		_check(probes_pending == 0, "%s all target ReflectionProbes visible (pending=%d)" % [map_id, probes_pending])
+		_check(ready_ok, "%s [%s] is_level_ready==true" % [map_id, mode_str])
+		_check(not timed_out, "%s [%s] load did not time out" % [map_id, mode_str])
+		_check(loader_idle, "%s [%s] AsyncSceneLoader.is_loading()==false" % [map_id, mode_str])
+		_check(overlay_closed, "%s [%s] GlobalLoadingOverlay closed" % [map_id, mode_str])
+		_check(no_prewarm_cam, "%s [%s] no stray PrewarmCamera" % [map_id, mode_str])
+		_check(probes_pending == 0, "%s [%s] all target ReflectionProbes visible (pending=%d)" % [map_id, mode_str, probes_pending])
+		_check(bool(metrics.get("unload_first", false)), "%s [%s] SceneLoader used unload_first staging" % [map_id, mode_str])
 		if target_mode == Global.PlayMode.COMBAT:
-			_check(op_active, "%s OperatorLaunchController active in combat" % map_id)
+			_check(op_active, "%s [%s] OperatorLaunchController active in combat" % [map_id, mode_str])
 			_check(op_cam != null and is_instance_valid(op_cam) and op_cam.current,
-					"%s OperatorCamera is current in combat" % map_id)
+					"%s [%s] OperatorCamera is current in combat" % [map_id, mode_str])
 		else:
-			_check(drone_node != null and drone_node.visible, "%s Drone visible in freestyle/training" % map_id)
-			_check(fpv_cam != null and fpv_cam.current, "%s FPVCamera is current in freestyle/training" % map_id)
+			_check(drone_node != null and drone_node.visible, "%s [%s] Drone visible in %s" % [map_id, mode_str, mode_str])
+			_check(fpv_cam != null and fpv_cam.current, "%s [%s] FPVCamera is current in %s" % [map_id, mode_str, mode_str])
 
 		results.append({
 			"map": map_id,
+			"mode": mode_str,
 			"wall_ms": wall_ms,
 			"loader_ms": int(metrics.get("duration_ms", -1)),
 			"timed_out": timed_out,
@@ -153,6 +167,48 @@ func _run_all() -> void:
 		if cur != null and is_instance_valid(cur) and cur != self:
 			get_tree().current_scene = null
 			cur.queue_free()
+			for _i in range(4):
+				await get_tree().process_frame
+
+	# Verify DroneCatalog disables threaded prefetching under iOS simulation.
+	if DroneCatalog != null:
+		DroneCatalog.clear_model_cache()
+		DroneCatalog.prefetch_all_models()
+		DroneCatalog.poll_model_prefetch()
+		_check(str(DroneCatalog.get("_model_prefetch_active")).is_empty(),
+				"DroneCatalog has no active threaded prefetch on iOS")
+		_check((DroneCatalog.get("_model_prefetch_queue") as Array).is_empty(),
+				"DroneCatalog prefetch queue stays empty on iOS")
+		_check((DroneCatalog.get("_model_scene_cache") as Dictionary).size() <= 2,
+				"DroneCatalog model cache stays <= 2 on iOS")
+
+	# Verify Menu -> Map -> Retry -> Menu -> Different Map round-trip via SceneLoader.
+	if only_map.is_empty():
+		print("[TEST_MISSION_LOAD] === ROUND-TRIP Menu -> Ruins -> Retry -> Menu -> OilRig ===")
+		await AsyncSceneLoaderScript.load_menu_async(get_tree(), "res://GUI/mobile/MobileMenu.tscn")
+		for _i in range(3):
+			await get_tree().process_frame
+		Global.play_mode = Global.PlayMode.COMBAT
+		Global.combat_training = false
+		await AsyncSceneLoaderScript.load_level_async(get_tree(), "res://sceneries/RuinsLevel.tscn", "ruins", Global.PlayMode.COMBAT, 1, "RECRUIT", false)
+		var rt_ruins := get_tree().current_scene
+		_check(rt_ruins != null and bool(rt_ruins.get("is_level_ready") == true), "Round-trip Ruins ready")
+		await AsyncSceneLoaderScript.load_level_async(get_tree(), "res://sceneries/RuinsLevel.tscn", "ruins", Global.PlayMode.COMBAT, 1, "RECRUIT", true)
+		var rt_retry := get_tree().current_scene
+		_check(rt_retry != null and bool(rt_retry.get("is_level_ready") == true), "Round-trip Ruins retry ready")
+		await AsyncSceneLoaderScript.load_menu_async(get_tree(), "res://GUI/mobile/MobileMenu.tscn")
+		for _i in range(3):
+			await get_tree().process_frame
+		Global.play_mode = Global.PlayMode.TRAINING
+		await AsyncSceneLoaderScript.load_level_async(get_tree(), "res://sceneries/OilRigLevel.tscn", "oilrig", Global.PlayMode.TRAINING, 1, "RECRUIT", false)
+		var rt_oil := get_tree().current_scene
+		_check(rt_oil != null and bool(rt_oil.get("is_level_ready") == true), "Round-trip OilRig ready")
+		await AsyncSceneLoaderScript.load_menu_async(get_tree(), "res://GUI/mobile/MobileMenu.tscn")
+		var rt_menu := get_tree().current_scene
+		_check(rt_menu != null and not AsyncSceneLoaderScript.is_loading(), "Round-trip return to MobileMenu clean")
+		if rt_menu != null and is_instance_valid(rt_menu) and rt_menu != self:
+			get_tree().current_scene = null
+			rt_menu.queue_free()
 			for _i in range(4):
 				await get_tree().process_frame
 

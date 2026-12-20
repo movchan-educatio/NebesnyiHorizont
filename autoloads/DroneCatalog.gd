@@ -983,6 +983,11 @@ func _model_path(index: int) -> String:
 	return path
 
 
+func _disable_threaded_prefetch() -> bool:
+	return (OS.get_name() in ["iOS", "Android"]) or OS.has_feature("mobile") \
+			or OS.has_environment("QA_SIMULATE_IOS")
+
+
 func _scene_cached(path: String):
 	if path.is_empty():
 		return null
@@ -993,6 +998,15 @@ func _scene_cached(path: String):
 	var packed = load(path)
 	if packed is PackedScene:
 		_model_scene_cache[path] = packed
+		if _disable_threaded_prefetch() and _model_scene_cache.size() > 2:
+			var keep_path := str(preset(Global.drone_preset).get("model", "")) if Global != null else ""
+			for k in _model_scene_cache.keys():
+				if _model_scene_cache.size() <= 2:
+					break
+				var ks := str(k)
+				if ks == path or ks == keep_path:
+					continue
+				_model_scene_cache.erase(k)
 		return packed
 	return null
 
@@ -1000,6 +1014,8 @@ func _scene_cached(path: String):
 ## Queue a model for background loading.  Called for the current/next/previous
 ## preview and, after the menu settles, for the rest of the roster.
 func prefetch_model(index: int) -> void:
+	if _disable_threaded_prefetch():
+		return
 	var path := _model_path(index)
 	if path.is_empty() or _model_scene_cache.has(path) \
 			or _model_prefetch_failed.has(path) or _model_prefetch_active == path \
@@ -1009,6 +1025,8 @@ func prefetch_model(index: int) -> void:
 
 
 func prioritize_model(index: int) -> void:
+	if _disable_threaded_prefetch():
+		return
 	var path := _model_path(index)
 	if path.is_empty() or _model_scene_cache.has(path) \
 			or _model_prefetch_failed.has(path):
@@ -1025,6 +1043,8 @@ func is_model_ready(index: int) -> bool:
 ## Advances exactly one background load.  Safe to call from _process: it never
 ## blocks the main thread.
 func poll_model_prefetch() -> void:
+	if _disable_threaded_prefetch():
+		return
 	if _model_prefetch_active.is_empty():
 		while not _model_prefetch_queue.is_empty():
 			var index: int = _model_prefetch_queue.pop_front()
@@ -1059,6 +1079,8 @@ func wait_for_model(index: int, timeout_ms: int = 6000) -> bool:
 		return false
 	if _model_scene_cache.has(path):
 		return true
+	if _disable_threaded_prefetch():
+		return _scene_cached(path) != null
 	prioritize_model(index)
 	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
@@ -1072,6 +1094,8 @@ func wait_for_model(index: int, timeout_ms: int = 6000) -> bool:
 
 
 func prefetch_all_models() -> void:
+	if _disable_threaded_prefetch():
+		return
 	for i in range(count()):
 		prefetch_model(i)
 
@@ -1099,8 +1123,10 @@ func trim_model_cache(max_keep: int = 4) -> void:
 func flush_prefetch() -> void:
 	_model_prefetch_queue.clear()
 	if not _model_prefetch_active.is_empty():
+		# Never call blocking load_threaded_get() on an IN_PROGRESS task — it can
+		# stall the main thread indefinitely on iOS when Play is tapped.
 		var st := ResourceLoader.load_threaded_get_status(_model_prefetch_active)
-		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
 			var res = ResourceLoader.load_threaded_get(_model_prefetch_active)
 			if res is PackedScene:
 				_model_scene_cache[_model_prefetch_active] = res
@@ -1110,7 +1136,7 @@ func flush_prefetch() -> void:
 func _exit_tree() -> void:
 	if not _model_prefetch_active.is_empty():
 		var st := ResourceLoader.load_threaded_get_status(_model_prefetch_active)
-		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
 			ResourceLoader.load_threaded_get(_model_prefetch_active)
 		_model_prefetch_active = ""
 	clear_model_cache()

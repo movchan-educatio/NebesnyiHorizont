@@ -658,6 +658,10 @@ func _go_to_menu() -> void:
 			or OS.has_feature("mobile")
 	var path := "res://GUI/mobile/MobileMenu.tscn" if phone \
 			else "res://GUI/MainMenu.tscn"
+	var sl := get_node_or_null("/root/SceneLoader")
+	if sl != null and sl.has_method("start_menu_load"):
+		sl.call("start_menu_load", path)
+		return
 	get_tree().change_scene_to_file(path)
 
 

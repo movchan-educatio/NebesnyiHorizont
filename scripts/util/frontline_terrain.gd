@@ -929,13 +929,16 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 		var pack = load("res://scripts/util/mobile_prop_pack.gd")
 		if pack != null:
 			pack.build(root, map_name)
+	await _yield_step(yield_cb, 74.5, "")
 	if not OS.has_environment("QA_NO_ENRICH"):
 		var enricher = load("res://scripts/util/map_enricher.gd")
 		if enricher != null:
 			enricher.build(root, map_name, QualityManager.get_active_level())
+	await _yield_step(yield_cb, 75.0, "")
 	_build_debris(root, map_name)
 	if not OS.has_environment("QA_NO_PROPS"):
 		_build_props(root, map_name)
+	await _yield_step(yield_cb, 75.8, "")
 	if not OS.has_environment("QA_NO_WORLD_DETAIL"):
 		var detail = load("res://scripts/util/world_detail.gd")
 		if detail != null:
@@ -950,6 +953,7 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 	_build_treelines(root, map_name)
 	_build_ground_detail(root, map_name)
 	_trim_small_shadow_casters(root)
+	await _yield_step(yield_cb, 77.8, "")
 	if OS.has_environment("DRONE_QA_SCAN") or OS.has_environment("QA_STRICT") \
 			or OS.has_environment("DRONE_FLOAT_AUDIT"):
 		var qa_scanner = load("res://scripts/qa/qa_floating_scanner.gd")
@@ -961,13 +965,16 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 		if upgrader != null:
 			upgrader.upgrade(root, map_name, QualityManager.get_active_level())
 		_fix_untextured_white(root)
+	await _yield_step(yield_cb, 78.4, "")
 	if map_name == "promzona_plavni":
 		PROMZONA_AAA.upgrade_industrial_slabs(root, base_y, QualityManager.get_active_level())
 	_batch_static_props(root)
 	if not OS.has_environment("QA_NO_STATIC_MERGE"):
 		_batch_static_meshes(root)
+		await _yield_step(yield_cb, 78.8, "")
 		_batch_multisurface_meshes(root)
 	_texture_flat_large_meshes(root)
+	await _yield_step(yield_cb, 79.2, "")
 	if not OS.has_environment("QA_NO_MATERIAL_UPGRADE"):
 		var arch_upgrader = load("res://scripts/util/material_upgrader.gd")
 		if arch_upgrader != null:
@@ -976,6 +983,7 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 		_apply_prop_detail_weathering(root, map_name, base_y)
 	var t_batch := Time.get_ticks_msec() - t_ft
 	t_ft = Time.get_ticks_msec()
+	await _yield_step(yield_cb, 79.6, "")
 	if map_name == "promzona_plavni":
 		PROMZONA_AAA.apply_to_terrain(
 				root, level, base_y,

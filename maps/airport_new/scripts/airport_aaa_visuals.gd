@@ -147,12 +147,18 @@ static func _vnoise2(x: float, y: float) -> float:
 	return lerpf(lerpf(a, b, ux), lerpf(c, d, ux), uy)
 
 
+static func _is_mobile_proc_tex() -> bool:
+	return (OS.get_name() in ["iOS", "Android"]) or OS.has_feature("mobile") \
+			or OS.has_environment("QA_SIMULATE_IOS")
+
+
 static func get_marking_paint_tex() -> ImageTexture:
 	if _marking_paint_tex != null:
 		return _marking_paint_tex
 	_ensure_tex_disk_cache()
-	var sz := 128
-	var cached_bytes: Variant = _tex_disk_cache.get("marking", null)
+	var sz := 64 if _is_mobile_proc_tex() else 128
+	var ckey := "marking_%d" % sz
+	var cached_bytes: Variant = _tex_disk_cache.get(ckey, null)
 	if cached_bytes is PackedByteArray and (cached_bytes as PackedByteArray).size() == sz * sz * 4:
 		var cimg := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, cached_bytes as PackedByteArray)
 		_marking_paint_tex = ImageTexture.create_from_image(cimg)
@@ -172,7 +178,7 @@ static func get_marking_paint_tex() -> ImageTexture:
 			bytes[off + 2] = b
 			bytes[off + 3] = 255
 			off += 4
-	_tex_disk_cache["marking"] = bytes
+	_tex_disk_cache[ckey] = bytes
 	_save_tex_disk_cache()
 	var img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, bytes)
 	_marking_paint_tex = ImageTexture.create_from_image(img)
@@ -454,10 +460,12 @@ static func _ensure_oil_stain_textures() -> void:
 	if _oil_albedo_tex != null and _oil_orm_tex != null:
 		return
 	_ensure_tex_disk_cache()
-	var sz := 256
+	var sz := 64 if _is_mobile_proc_tex() else 256
 	var expected := sz * sz * 4
-	var c_alb: Variant = _tex_disk_cache.get("oil_alb", null)
-	var c_orm: Variant = _tex_disk_cache.get("oil_orm", null)
+	var key_alb := "oil_alb_%d" % sz
+	var key_orm := "oil_orm_%d" % sz
+	var c_alb: Variant = _tex_disk_cache.get(key_alb, null)
+	var c_orm: Variant = _tex_disk_cache.get(key_orm, null)
 	if c_alb is PackedByteArray and c_orm is PackedByteArray \
 			and (c_alb as PackedByteArray).size() == expected and (c_orm as PackedByteArray).size() == expected:
 		_oil_albedo_tex = ImageTexture.create_from_image(
@@ -497,8 +505,8 @@ static func _ensure_oil_stain_textures() -> void:
 			orm_bytes[off + 2] = 12
 			orm_bytes[off + 3] = ab
 			off += 4
-	_tex_disk_cache["oil_alb"] = alb_bytes
-	_tex_disk_cache["oil_orm"] = orm_bytes
+	_tex_disk_cache[key_alb] = alb_bytes
+	_tex_disk_cache[key_orm] = orm_bytes
 	_save_tex_disk_cache()
 	_oil_albedo_tex = ImageTexture.create_from_image(
 			Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, alb_bytes))
@@ -510,9 +518,10 @@ static func _ensure_crack_patch_texture() -> void:
 	if _crack_albedo_tex != null:
 		return
 	_ensure_tex_disk_cache()
-	var sz := 256
+	var sz := 64 if _is_mobile_proc_tex() else 256
 	var expected := sz * sz * 4
-	var c_crack: Variant = _tex_disk_cache.get("crack", null)
+	var key_crack := "crack_%d" % sz
+	var c_crack: Variant = _tex_disk_cache.get(key_crack, null)
 	if c_crack is PackedByteArray and (c_crack as PackedByteArray).size() == expected:
 		_crack_albedo_tex = ImageTexture.create_from_image(
 				Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, c_crack as PackedByteArray))
@@ -544,7 +553,7 @@ static func _ensure_crack_patch_texture() -> void:
 			bytes[off + 2] = clampi(int(shade * 0.95 * 255.0), 0, 255)
 			bytes[off + 3] = clampi(int(a * 255.0), 0, 255)
 			off += 4
-	_tex_disk_cache["crack"] = bytes
+	_tex_disk_cache[key_crack] = bytes
 	_save_tex_disk_cache()
 	_crack_albedo_tex = ImageTexture.create_from_image(
 			Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, bytes))
