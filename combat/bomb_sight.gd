@@ -30,6 +30,7 @@ var _solve_elapsed := 0.0
 var _display_impact := Vector3.ZERO
 var _font: Font = null
 var _ray_query: PhysicsRayQueryParameters3D = null
+var _ray_result := PhysicsIntersectRayResult3D.new()
 var _hit_normal := Vector3.UP
 var _locked := false
 var _blast_radius := 8.0
@@ -131,9 +132,8 @@ func _update_aim_ray() -> void:
 		_ray_query.exclude = [(drone as CollisionObject3D).get_rid()]
 	else:
 		_ray_query.exclude = []
-	var hit := space.intersect_ray(_ray_query)
-	_aim_valid = not hit.is_empty()
-	_aim_point = hit.get("position", Vector3.ZERO)
+	_aim_valid = space.intersect_ray_into(_ray_query, _ray_result)
+	_aim_point = _ray_result.position if _aim_valid else Vector3.ZERO
 
 
 func _recompute() -> void:

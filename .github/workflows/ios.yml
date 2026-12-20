@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT_VERSION: 4.7.2-stable
-  GODOT_TEMPLATE_DIR: 4.7.2.stable
+  GODOT_VERSION: 4.8-stable
+  GODOT_TEMPLATE_DIR: 4.8.stable
   IOS_PRESET: iOS
   NAME: SkyHorizon
 
@@ -51,8 +51,14 @@ jobs:
           set -e
           mkdir -p "$RUNNER_TEMP/godot"
           if [ ! -x "$RUNNER_TEMP/godot/Godot.app/Contents/MacOS/Godot" ]; then
+            MAC_ARCH="$(uname -m)"
+            if [ "$MAC_ARCH" = "arm64" ]; then
+              GODOT_MAC_SUFFIX="macos.arm64.zip"
+            else
+              GODOT_MAC_SUFFIX="macos.x86_64.zip"
+            fi
             curl -L --fail \
-              "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.universal.zip" \
+              "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_${GODOT_MAC_SUFFIX}" \
               -o "$RUNNER_TEMP/godot.zip"
             unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
           fi

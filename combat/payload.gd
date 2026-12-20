@@ -36,7 +36,7 @@ var _age := 0.0
 var _exploded := false
 var _pooled := false
 var _built_kind := ""
-var _trail: GPUParticles3D = null
+var _trail: Trail3D = null
 
 
 static func prewarm(parent: Node = null) -> void:
@@ -139,7 +139,7 @@ func _reset_runtime_body() -> void:
 	set_physics_process(true)
 	if _trail != null and is_instance_valid(_trail):
 		_trail.visible = true
-		_trail.restart()
+		_trail.clear()
 		_trail.emitting = true
 
 
@@ -424,23 +424,20 @@ func _build_trail() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	_ensure_trail_resources()
-	var trail := GPUParticles3D.new()
-	trail.amount = 10
-	trail.lifetime = 0.6
-	trail.local_coords = false
+	# Godot 4.8 native Trail3D: smooth ribbon contrail with zero GPUParticles3D compute pass.
+	var trail := Trail3D.new()
+	trail.name = "PayloadTrail3D"
+	trail.lifetime = 0.55
+	trail.width = 0.16
+	trail.min_section_length = 0.18
 	trail.emitting = true
-	trail.visibility_aabb = AABB(Vector3(-4, -8, -4), Vector3(8, 16, 8))
-	var process := ParticleProcessMaterial.new()
-	process.direction = Vector3.UP
-	process.spread = 8.0
-	process.initial_velocity_min = 0.2
-	process.initial_velocity_max = 0.6
-	process.gravity = Vector3(0.0, 0.2, 0.0)
-	process.scale_min = 0.2
-	process.scale_max = 0.45
-	process.color_ramp = _shared_trail_ramp
-	trail.process_material = process
-	trail.draw_pass_1 = _shared_trail_quad
+	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _shared_trail_ramp != null and _shared_trail_ramp.gradient != null:
+		trail.color_gradient = _shared_trail_ramp.gradient
+	var curve := Curve.new()
+	curve.add_point(Vector2(0.0, 1.0))
+	curve.add_point(Vector2(1.0, 0.15))
+	trail.width_curve = curve
 	add_child(trail)
 	_trail = trail
 

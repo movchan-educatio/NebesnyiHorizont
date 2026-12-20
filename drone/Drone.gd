@@ -206,6 +206,7 @@ var _ground_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZE
 var _wall_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 var _floor_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 var _downwash_ray_q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
+var _ray_result := PhysicsIntersectRayResult3D.new()
 var _downwash_root: Node3D = null
 var _downwash_dust_gp: GPUParticles3D = null
 var _downwash_spray_gp: GPUParticles3D = null
@@ -739,12 +740,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			_landing_assist = false
 			_centre_ray_q.from = pos + Vector3.UP * 0.30
 			_centre_ray_q.to = pos - Vector3.UP * 5.0
-			var centre_hit := space.intersect_ray(_centre_ray_q)
 			var altitude_agl := 999.0
-			if not centre_hit.is_empty():
-				_apply_landing_hit(centre_hit, Vector3.ZERO, pos, basis)
-				var centre_pos: Vector3 = centre_hit["position"]
-				altitude_agl = maxf(pos.y + 0.30 - centre_pos.y, 0.0)
+			if space.intersect_ray_into(_centre_ray_q, _ray_result):
+				_apply_landing_hit_vec(_ray_result.position, _ray_result.normal, Vector3.ZERO, pos, basis)
+				altitude_agl = maxf(pos.y + 0.30 - _ray_result.position.y, 0.0)
 			if on_ground or altitude_agl < 2.2:
 				_corner_offsets[0] = Vector3(span, 0.0, 0.0)
 				_corner_offsets[1] = Vector3(-span, 0.0, 0.0)
@@ -753,9 +752,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				for corner_off in _corner_offsets:
 					_corner_ray_q.from = pos + corner_off + Vector3.UP * 0.30
 					_corner_ray_q.to = pos + corner_off - Vector3.UP * 5.0
-					var corner_hit := space.intersect_ray(_corner_ray_q)
-					if not corner_hit.is_empty():
-						_apply_landing_hit(corner_hit, corner_off, pos, basis)
+					if space.intersect_ray_into(_corner_ray_q, _ray_result):
+						_apply_landing_hit_vec(_ray_result.position, _ray_result.normal, corner_off, pos, basis)
 			support_dist = _landing_support_dist
 			landing_assist = _landing_assist
 			if landing_assist:
@@ -1138,10 +1136,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			var tdir := travel / travel_len
 			_sweep_ray_q.from = start_pos
 			_sweep_ray_q.to = start_pos + tdir * (travel_len + 0.10)
-			var ray_hit := body_space.intersect_ray(_sweep_ray_q)
-			if not ray_hit.is_empty():
-				var rn: Vector3 = ray_hit.get("normal", Vector3.ZERO)
-				var rpos: Vector3 = ray_hit.get("position", start_pos)
+			if body_space.intersect_ray_into(_sweep_ray_q, _ray_result):
+				var rn: Vector3 = _ray_result.normal
+				var rpos: Vector3 = _ray_result.position
 				var rdist := start_pos.distance_to(rpos)
 				var skip_ray := tdir.dot(rn) >= 0.0 \
 						or (motion.y > 0.0 and on_ground and rn.y < -0.35)
@@ -1166,10 +1163,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if body_space != null:
 		_ground_ray_q.from = start_pos + Vector3.UP * 0.25
 		_ground_ray_q.to = pos - Vector3.UP * (half_y + 0.06)
-		var ground_hit := body_space.intersect_ray(_ground_ray_q)
-		if not ground_hit.is_empty():
-			var gnorm: Vector3 = ground_hit.get("normal", Vector3.ZERO)
-			var hy: float = (ground_hit.get("position", Vector3.ZERO) as Vector3).y
+		if body_space.intersect_ray_into(_ground_ray_q, _ray_result):
+			var gnorm: Vector3 = _ray_result.normal
+			var hy: float = _ray_result.position.y
 			if gnorm.y > 0.45 and hy <= start_pos.y + 0.05:
 				pos.y = maxf(pos.y, hy + half_y + 0.01)
 				lin_vel.y = maxf(lin_vel.y, 0.0)
@@ -1213,8 +1209,10 @@ func _body_half_height() -> float:
 ## code built an Array of per-hit Dictionaries on every physics tick just to
 ## walk the centre hit plus (at most) four corner hits.
 func _apply_landing_hit(hit_data: Dictionary, entry_off: Vector3, pos: Vector3, basis: Basis) -> void:
-	var n: Vector3 = hit_data["position"]
-	var normal: Vector3 = hit_data["normal"]
+	_apply_landing_hit_vec(hit_data["position"], hit_data["normal"], entry_off, pos, basis)
+
+
+func _apply_landing_hit_vec(n: Vector3, normal: Vector3, entry_off: Vector3, pos: Vector3, basis: Basis) -> void:
 	# Only flat-ish landing surfaces (>= 0.72, ~44 deg max slope) engage landing assist;
 	# walls and tree trunks must never attract or slow the drone.
 	if normal.y < 0.72:
@@ -1265,9 +1263,8 @@ func _update_fpv_camera_anticlip() -> void:
 	if not upright:
 		_floor_ray_q.from = anchor + Vector3.UP * 0.45
 		_floor_ray_q.to = anchor - Vector3.UP * 1.4
-		var floor_hit := space.intersect_ray(_floor_ray_q)
-		if not floor_hit.is_empty():
-			var hy: float = (floor_hit.get("position", Vector3.ZERO) as Vector3).y
+		if space.intersect_ray_into(_floor_ray_q, _ray_result):
+			var hy: float = _ray_result.position.y
 			cam_world.y = maxf(cam_world.y, hy + cam.near + 0.05)
 
 	# Tight rest check prevents the lens embedding inside a solid wall/terrain collider.
@@ -2223,7 +2220,7 @@ func _update_downwash_vfx(delta: float) -> void:
 				var gp := global_position
 				_downwash_ray_q.from = gp + Vector3.UP * 0.10
 				_downwash_ray_q.to = gp + Vector3.DOWN * (DOWNWASH_MAX_ALT + 0.5)
-				var hit := space.intersect_ray(_downwash_ray_q)
+				var has_hit := space.intersect_ray_into(_downwash_ray_q, _ray_result)
 				var water_y := -1000.0
 				var tree := get_tree()
 				var scene := tree.current_scene if tree != null else null
@@ -2232,13 +2229,13 @@ func _update_downwash_vfx(delta: float) -> void:
 				var h_water := gp.y - water_y
 				var found := false
 				if water_y > -500.0 and h_water >= 0.05 and h_water < DOWNWASH_MAX_ALT \
-						and (hit.is_empty() or (hit["position"] as Vector3).y < water_y + 0.08):
+						and (not has_hit or _ray_result.position.y < water_y + 0.08):
 					_downwash_over_water = true
 					_downwash_surface_pos = Vector3(gp.x, water_y + 0.04, gp.z)
 					_downwash_agl = h_water
 					found = true
-				elif not hit.is_empty() and (hit["normal"] as Vector3).y > 0.55:
-					var hp: Vector3 = hit["position"]
+				elif has_hit and _ray_result.normal.y > 0.55:
+					var hp: Vector3 = _ray_result.position
 					var agl := gp.y - hp.y
 					if agl >= 0.0 and agl < DOWNWASH_MAX_ALT:
 						_downwash_over_water = false

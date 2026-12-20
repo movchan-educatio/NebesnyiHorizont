@@ -34,6 +34,7 @@ var _optics_mat: ShaderMaterial = null
 var _sun_ref: WeakRef = null
 var _sun_ray_query: PhysicsRayQueryParameters3D = null
 var _env_ray_query: PhysicsRayQueryParameters3D = null
+var _ray_result := PhysicsIntersectRayResult3D.new()
 var _sun_ray_timer := 0.0
 var _env_ray_timer := 0.0
 var _sun_ray_phase := 0
@@ -395,8 +396,7 @@ func _update_gopro_optics(delta: float) -> void:
 							ray_dir = (to_sun + cam_up * 0.012).normalized()
 						_sun_ray_query.from = global_position + cam_fwd * 0.05
 						_sun_ray_query.to = global_position + ray_dir * 450.0
-						var hit: Dictionary = space_state.intersect_ray(_sun_ray_query)
-						_sun_ray_occluded = not hit.is_empty()
+						_sun_ray_occluded = space_state.intersect_ray_into(_sun_ray_query, _ray_result)
 				var align := smoothstep(0.16, 0.96, sun_dot)
 				var vis_target := 0.0 if _sun_ray_occluded else 1.0
 				_sun_visibility = lerpf(_sun_visibility, vis_target, 1.0 - exp(-dt * 18.0))
@@ -458,16 +458,14 @@ func _update_gopro_optics(delta: float) -> void:
 		if water_y > -500.0 and h_water >= -0.2 and h_water <= 4.0 and speed > 2.0:
 			_env_ray_query.from = global_position
 			_env_ray_query.to = Vector3(global_position.x, water_y + 0.10, global_position.z)
-			var water_hit: Dictionary = space_state.intersect_ray(_env_ray_query)
-			if water_hit.is_empty():
+			if not space_state.intersect_ray_into(_env_ray_query, _ray_result):
 				var prox := 1.0 - smoothstep(0.6, 4.0, h_water)
 				_water_droplets = maxf(_water_droplets, clampf(0.38 + prox * 0.44, 0.0, 0.82))
 		elif speed > 10.0:
 			_env_ray_query.from = global_position
 			_env_ray_query.to = global_position + Vector3(0.0, -2.0, 0.0)
-			var ground_hit: Dictionary = space_state.intersect_ray(_env_ray_query)
-			if not ground_hit.is_empty():
-				var hit_pos: Vector3 = ground_hit["position"]
+			if space_state.intersect_ray_into(_env_ray_query, _ray_result):
+				var hit_pos: Vector3 = _ray_result.position
 				if global_position.y - hit_pos.y < 1.8:
 					_dust_amount = maxf(_dust_amount, 0.24)
 

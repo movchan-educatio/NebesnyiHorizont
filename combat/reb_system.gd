@@ -71,6 +71,7 @@ var _cached_los := true
 var _global_node: Node = null
 var _unlimited_applied := false
 var _los_query: PhysicsRayQueryParameters3D = null
+var _los_result := PhysicsIntersectRayResult3D.new()
 var _los_exclude_rid: RID = RID()
 
 
@@ -386,8 +387,7 @@ func _line_of_sight(from: Vector3, to: Vector3) -> bool:
 		if _los_exclude_rid != rid:
 			_los_exclude_rid = rid
 			_los_query.exclude = [rid]
-	var hit := space.intersect_ray(_los_query)
-	return hit.is_empty()
+	return not space.intersect_ray_into(_los_query, _los_result)
 
 
 func get_link_state() -> Dictionary:

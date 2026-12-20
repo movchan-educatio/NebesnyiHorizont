@@ -45,6 +45,7 @@ var _burst_left := 0
 var _shot_cd := 0.0
 var _recover := 1.2
 var _los_query := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
+var _los_result := PhysicsIntersectRayResult3D.new()
 var _flash_node: MeshInstance3D = null
 var _flash_mat: StandardMaterial3D = null
 var _flash_tween: Tween = null
@@ -171,16 +172,13 @@ func _update_target() -> void:
 	_los_query.exclude = [get_rid()]
 	_los_query.from = from
 	_los_query.to = target
-	var hit := space.intersect_ray(_los_query)
-	if hit.is_empty():
+	if not space.intersect_ray_into(_los_query, _los_result):
 		_los_clear = true
 		return
-	var collider = hit.get("collider")
-	if collider == _drone:
+	if _los_result.collider == _drone:
 		_los_clear = true
 		return
-	var point: Vector3 = hit.get("position", target)
-	_los_clear = from.distance_to(point) >= from.distance_to(target) - 1.0
+	_los_clear = from.distance_to(_los_result.position) >= from.distance_to(target) - 1.0
 
 
 func _aim_at_drone(delta: float) -> bool:
