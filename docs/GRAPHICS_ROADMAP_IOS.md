@@ -52,7 +52,7 @@ Visual bar: GoPro Hero 12 / Uncrashed / Tryp FPV / Warzone Mobile level realism.
   - Sun **God Rays** through open hangar gates, 2–3 `ReflectionProbe`s (inside hangars + wet apron), subtle horizon heat haze/aerial perspective.
   - High contrast between matte concrete (`roughness 0.85`), painted metal hangars (`0.38`), and glass/puddles (`0.06–0.12`).
 
-- [ ] **2.3 Promzona / Plavni (`sceneries/BigLevel.gd`, `scripts/util/frontline_terrain.gd`)**
+- [x] **2.3 Promzona / Plavni (`sceneries/BigLevel.gd`, `scripts/util/frontline_terrain.gd`)** (`ab7148fe`)
   - Rich river reflection + wet shoreline transition, subtle morning **Height Fog / Ground Mist** hovering over water and lowlands.
   - Dense batched shoreline reeds and dry grass (`MultiMesh`), rusted streaks and damp stains on industrial slabs, 2 `ReflectionProbe`s.
 
