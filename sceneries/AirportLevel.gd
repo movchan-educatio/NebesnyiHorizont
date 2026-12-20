@@ -1207,17 +1207,17 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 				cs.position = aabb.get_center()
 				sb.add_child(cs)
 				mi2.add_child(sb)
-			elif not ground_floor_only or key in ["Steppe", "ApronSlab", "Asphalt"]:
-				var is_ground := key in ["Steppe", "ApronSlab", "Asphalt"]
-				var skey := "shape_1s" if is_ground else "shape_2s"
+			else:
+				# Enforce two-sided trimesh collision on every solid ground, apron,
+				# hill/berm, and building surface so the drone never tunnels through
+				# ApronAndRunway slabs or steppe hills.
+				var skey := "shape_2s"
 				var shape := entry[skey] as ConcavePolygonShape3D
 				if shape == null:
 					var faces := merged.get_faces()
 					if not faces.is_empty():
 						shape = ConcavePolygonShape3D.new()
-						# Keep ground surfaces single-sided; enforce two-sided collision on
-						# buildings/hangars/terminals so thin or inverted walls never allow clip-through.
-						shape.backface_collision = not is_ground
+						shape.backface_collision = true
 						shape.set_faces(faces)
 						entry[skey] = shape
 				if shape != null:
@@ -1685,6 +1685,26 @@ func _build_airport_props_multimesh() -> void:
 			xfs.append(Transform3D(Basis(Vector3.UP, iyaw).scaled(Vector3.ONE * isc),
 					Vector3(ix, _surface_h(ix, iz) - 0.04, iz)))
 		CC0PropLibrary.spawn_multimesh(self, bname, slug, xfs, float(spec[2]), bool(spec[3]))
+		if bname in ["AirportRubbleRocks_MM", "AirportJerseyBarriers_MM", "AirportSandbags_MM", "AirportCrates_MM"]:
+			var aabb := CC0PropLibrary.get_aabb(slug)
+			if aabb.size.length_squared() > 0.001 and not xfs.is_empty():
+				var mm_col := StaticBody3D.new()
+				mm_col.name = bname + "_Col"
+				mm_col.collision_layer = 1
+				mm_col.collision_mask = 1
+				for xf in xfs:
+					var sc_vec := xf.basis.get_scale()
+					var cs := CollisionShape3D.new()
+					var bs := BoxShape3D.new()
+					bs.size = Vector3(
+							maxf(aabb.size.x * sc_vec.x * 0.88, 0.35),
+							maxf(aabb.size.y * sc_vec.y * 0.88, 0.35),
+							maxf(aabb.size.z * sc_vec.z * 0.88, 0.35))
+					cs.shape = bs
+					var rot_basis := xf.basis.orthonormalized()
+					cs.transform = Transform3D(rot_basis, xf.origin + xf.basis * aabb.get_center())
+					mm_col.add_child(cs)
+				add_child(mm_col)
 
 	var bb_info := _extract_first_mesh_from_glb(LOWPOLY_PROPS + "billboard_ruined.glb")
 	if not bb_info.is_empty():
@@ -2213,13 +2233,57 @@ func _build_airport_steppe_grass() -> void:
 
 
 # ------------------------------------------------------------------ spawn & missions
+func _physics_process(delta: float) -> void:
+	super._physics_process(delta)
+	_guard_drone_above_airport_surface()
+
+
+func _guard_drone_above_airport_surface() -> void:
+	var drone := get_node_or_null("Drone") as RigidBody3D
+	if drone == null or not is_instance_valid(drone) or drone.freeze:
+		return
+	var p := drone.global_position
+	if absf(p.x) > 2200.0 or absf(p.z) > 2200.0:
+		return
+	var surf_y := _surface_h(p.x, p.z)
+	if p.y < surf_y + 0.04:
+		drone.global_position = Vector3(p.x, surf_y + 0.14, p.z)
+		var lv := drone.linear_velocity
+		if lv.y < 0.0:
+			drone.linear_velocity = Vector3(lv.x, 0.0, lv.z)
+
+
+func _ensure_airport_spawn_pad_collider(px: float, py: float, pz: float) -> void:
+	var pad_col := get_node_or_null("AirportSpawnPadCol") as StaticBody3D
+	if pad_col == null:
+		pad_col = StaticBody3D.new()
+		pad_col.name = "AirportSpawnPadCol"
+		pad_col.collision_layer = 1
+		pad_col.collision_mask = 1
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(14.0, 2.0, 14.0)
+		cs.shape = box
+		pad_col.add_child(cs)
+		add_child(pad_col)
+	# Place the 2.0 m thick solid collider with its top flush at py + 0.02 so
+	# arming at 0% throttle can never tunnel through the ApronAndRunway trimesh.
+	pad_col.position = Vector3(px, py - 0.98, pz)
+
+
 func _place_drone_over_ground() -> void:
 	_ground_y = _surface_h(DEFAULT_SPAWN_POS.x, DEFAULT_SPAWN_POS.z)
+	_ensure_airport_spawn_pad_collider(DEFAULT_SPAWN_POS.x, _ground_y, DEFAULT_SPAWN_POS.z)
 	var d := get_node_or_null("Drone") as Drone
 	if d == null:
 		return
+	var half_y := 0.15
+	var body_col := d.get_node_or_null("BodyCol") as CollisionShape3D
+	if body_col != null and body_col.shape is BoxShape3D:
+		half_y = (body_col.shape as BoxShape3D).size.y * 0.5
+	var spawn_y := _ground_y + maxf(SPAWN_SAFE_OFFSET, half_y + 0.14)
 	var spawn_xform := Transform3D(Basis(Vector3.UP, DEFAULT_SPAWN_YAW),
-			Vector3(DEFAULT_SPAWN_POS.x, _ground_y + 2.4, DEFAULT_SPAWN_POS.z))
+			Vector3(DEFAULT_SPAWN_POS.x, spawn_y, DEFAULT_SPAWN_POS.z))
 	var respawn := get_node_or_null("Respawn") as Node3D
 	if respawn != null:
 		respawn.global_transform = spawn_xform

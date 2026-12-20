@@ -3164,13 +3164,16 @@ func _add_spawn_pad(p: Vector2, y: float) -> void:
 		pad = MeshInstance3D.new()
 		pad.name = "SpawnPad"
 		var box := BoxMesh.new()
-		box.size = Vector3(6.5, 0.10, 6.5)
+		box.size = Vector3(6.5, 0.04, 6.5)
 		pad.mesh = box
 		pad.material_override = CC0PropLibrary.make_pbr_material(
 				"hangar_concrete_floor", Color(0.62, 0.61, 0.58), 0.25, 0.94, 0.0, 0.14)
 		pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(pad)
-	pad.position = Vector3(p.x, y + 0.05, p.y)
+	# Keep the visual pad nearly flush with the road (top at y + 0.03) while the
+	# solid 1.0 m collider top sits 0.05 m higher (y + 0.08) so the low FPV
+	# camera near-plane never slices through the concrete slab while resting.
+	pad.position = Vector3(p.x, y + 0.01, p.y)
 	var pad_col := pad.get_node_or_null("SpawnPadCol") as StaticBody3D
 	if pad_col == null:
 		pad_col = StaticBody3D.new()
@@ -3181,9 +3184,9 @@ func _add_spawn_pad(p: Vector2, y: float) -> void:
 		var pad_box := BoxShape3D.new()
 		pad_box.size = Vector3(6.5, 1.0, 6.5)
 		pad_shape.shape = pad_box
-		# The visual box is 0.10 m tall and centred at +0.05; -0.45 puts the
-		# 1.0 m collider's top exactly flush with the pad surface (+0.10).
-		pad_shape.position = Vector3(0.0, -0.45, 0.0)
+		# Visual box centre is y + 0.01; -0.43 puts the 1.0 m collider top at
+		# y + 0.08 (0.05 m above the visual top) and extends 0.92 m underground.
+		pad_shape.position = Vector3(0.0, -0.43, 0.0)
 		pad_col.add_child(pad_shape)
 		pad.add_child(pad_col)
 

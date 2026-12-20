@@ -233,6 +233,7 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 	gbody.collision_mask = 1
 	var gcs := CollisionShape3D.new()
 	var gtri := ConcavePolygonShape3D.new()
+	gtri.backface_collision = true
 	gtri.set_faces(ground_mesh.get_faces())
 	gcs.shape = gtri
 	gbody.add_child(gcs)
@@ -688,27 +689,16 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 		var body := sb as StaticBody3D
 		body.collision_layer = 1
 		body.collision_mask = 1
-		# Ground/terrain stays single-sided; walls, roofs and structures are two-sided
-		# so thin shells cannot be tunnelled. Openings stay open (trimesh, no fill).
-		var body_lname := String(body.name).to_lower()
-		var parent_lname := String(body.get_parent().name).to_lower() if body.get_parent() != null else ""
-		var is_ground := body_lname.contains("ground") or body_lname.contains("terrain") \
-				or body_lname.contains("floor") or body_lname.contains("road") \
-				or body_lname.contains("asphalt") or body_lname.contains("dirt") \
-				or body_lname.contains("grass") or body_lname.contains("gravel") \
-				or parent_lname.begins_with("dirt")
+		# Enforce two-sided trimesh collisions on terrain, dirt mounds/hills, and
+		# structures so thin shells cannot be tunnelled. Openings stay open (trimesh, no fill).
 		for ch in body.get_children():
 			if ch is CollisionShape3D:
 				var cs := ch as CollisionShape3D
 				if cs.shape is ConcavePolygonShape3D:
-					var is_ground_shape := is_ground
-					var shape_lname := String(cs.name).to_lower()
-					if shape_lname.contains("ground") or shape_lname.contains("terrain") \
-							or shape_lname.contains("floor") or shape_lname.contains("road") \
-							or shape_lname.contains("dirt") or shape_lname.contains("grass"):
-						is_ground_shape = true
+					# Enforce two-sided collision on ground, dirt mounds/hills, and
+					# structures so high-speed FPV dives never tunnel into hills or slabs.
 					var tri := cs.shape as ConcavePolygonShape3D
-					tri.backface_collision = not is_ground_shape
+					tri.backface_collision = true
 
 	# 2. Build exact hollow-preserving ConcavePolygonShape3D for hero structures
 	# that had collide=False in Blender (cooling tower, pipe tunnel, billboard, hall roofs)
@@ -720,7 +710,7 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v1_%s.bin" % stamp
+		cache_path = "user://terrain_cache/ruins_extra_tris_v2_%s.bin" % stamp
 		if not _ruins_extra_tris_cache.is_empty():
 			extra_tris = _ruins_extra_tris_cache
 		elif FileAccess.file_exists(cache_path):
@@ -732,9 +722,11 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 					extra_tris = loaded
 					_ruins_extra_tris_cache = extra_tris
 	if extra_tris.is_empty():
+		# Keep raised dirt/grass/gravel hills & rubble mounds (c.y >= 0.25) solid
+		# so the drone can never fly inside terrain mounds on Ruins.
 		var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
-			"dirt": true, "grass": true, "asphalt": true, "road": true,
-			"pavement": true, "gravel": true, "wild_rooibos_bush": true,
+			"asphalt": true, "road": true,
+			"pavement": true, "wild_rooibos_bush": true,
 			"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
 			"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
 			"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
@@ -1528,13 +1520,13 @@ func _guard_drone_above_terrain() -> void:
 		return
 	var now := Time.get_ticks_msec()
 	var xz := Vector2(p.x, p.z)
-	if now - _guard_probe_ms >= 500 or _guard_probe_xz.distance_squared_to(xz) > 9.0:
+	if now - _guard_probe_ms >= 100 or _guard_probe_xz.distance_squared_to(xz) > 2.25:
 		_guard_probe_ms = now
 		_guard_probe_xz = xz
 		_guard_probe_y = _find_ground_y(p.x, p.z)
 	var gy := _guard_probe_y
-	if p.y < gy - 0.8:
-		drone.global_position = Vector3(p.x, gy + 0.9, p.z)
+	if p.y < gy + 0.02:
+		drone.global_position = Vector3(p.x, gy + 0.14, p.z)
 		var lv := drone.linear_velocity
 		if lv.y < 0.0:
 			drone.linear_velocity = Vector3(lv.x, 0.0, lv.z)
@@ -1576,7 +1568,12 @@ func _place_drone_over_ground() -> void:
 	var yaw := float(sp["yaw"])
 	_ground_y = gy
 	var barrel_top := _setup_launch_barrel(Vector3(pos2.x, gy, pos2.y))
-	var spawn_y := maxf(gy + SPAWN_SAFE_OFFSET, gy + barrel_top + 0.03)
+	var half_y := 0.15
+	var body_col := d.get_node_or_null("BodyCol") as CollisionShape3D
+	if body_col != null and body_col.shape is BoxShape3D:
+		half_y = (body_col.shape as BoxShape3D).size.y * 0.5
+	var spawn_y := maxf(gy + maxf(SPAWN_SAFE_OFFSET, 0.08 + half_y + 0.06),
+			gy + barrel_top + half_y + 0.04)
 	var pos := Vector3(pos2.x, spawn_y, pos2.y)
 	var spawn_xform := Transform3D(Basis(Vector3.UP, yaw), pos)
 	var respawn := get_node_or_null("Respawn") as Node3D
