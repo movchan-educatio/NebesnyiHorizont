@@ -4790,17 +4790,17 @@ static func _build_water(root: Node3D, map_name: String) -> void:
 	mat.set_shader_parameter("ripple_strength", 0.48)
 	mat.set_shader_parameter("ripple_speed", 0.85)
 	mat.set_shader_parameter("wave_height", 0.045)
-		mat.set_shader_parameter("sky_reflect", Color(0.36, 0.55, 0.80))
-		mat.set_shader_parameter("sky_amount", 0.68)
-		mat.set_shader_parameter("shore_fade", 1.15)
-		if map_name == "wetlands":
-			mat.set_shader_parameter("deep_color", Color(0.014, 0.036, 0.042))
-			mat.set_shader_parameter("shallow_color", Color(0.036, 0.088, 0.082))
-			mat.set_shader_parameter("sky_reflect", Color(0.32, 0.46, 0.58))
-			mat.set_shader_parameter("sky_amount", 0.44)
-			mat.set_shader_parameter("ripple_strength", 0.36)
-			mat.set_shader_parameter("shore_fade", 0.90)
-		mat.set_shader_parameter("ripple_normal", _water_normal_tex())
+	mat.set_shader_parameter("sky_reflect", Color(0.36, 0.55, 0.80))
+	mat.set_shader_parameter("sky_amount", 0.68)
+	mat.set_shader_parameter("shore_fade", 1.15)
+	if map_name == "wetlands":
+		mat.set_shader_parameter("deep_color", Color(0.014, 0.036, 0.042))
+		mat.set_shader_parameter("shallow_color", Color(0.036, 0.088, 0.082))
+		mat.set_shader_parameter("sky_reflect", Color(0.32, 0.46, 0.58))
+		mat.set_shader_parameter("sky_amount", 0.44)
+		mat.set_shader_parameter("ripple_strength", 0.36)
+		mat.set_shader_parameter("shore_fade", 0.90)
+	mat.set_shader_parameter("ripple_normal", _water_normal_tex())
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Water"
