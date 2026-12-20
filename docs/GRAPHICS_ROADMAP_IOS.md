@@ -60,7 +60,7 @@ Visual bar: GoPro Hero 12 / Uncrashed / Tryp FPV / Warzone Mobile level realism.
   - Cool alpine sky fill in shadowed valleys + blue aerial perspective between distant ridges.
   - Batched forest floor undergrowth (ferns, rocks, fallen logs via `MultiMesh` with fade), dirt trails, subtle **God Rays** filtering through canopy gaps.
 
-- [ ] **2.5 Oil Rig (`sceneries/OilRigLevel.gd`, `maps/oil_rig/shaders/ocean_water.gdshader`)**
+- [x] **2.5 Oil Rig (`sceneries/OilRigLevel.gd`, `maps/oil_rig/shaders/ocean_water.gdshader`)** (`7a1fe3d6`)
   - Deep North Sea ocean with white foam rings around rig pilings and Fresnel sky reflections.
   - Wet industrial steel deck with oil/water puddle reflections (`ReflectionProbe`), weathered rust (`roughness 0.88`) vs painted metal (`0.38`), warm industrial floodlights and red navigation beacons with selective bloom.
 
