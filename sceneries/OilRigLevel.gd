@@ -4,6 +4,7 @@ extends "res://sceneries/BigLevel.gd"
 ## BigLevel. Бойові спавни навмисно заглушені, як в UmanLevel.
 
 const PbrMapGraphicsScript := preload("res://scripts/util/pbr_map_graphics.gd")
+const OilRigAaaVisualsScript := preload("res://maps/oil_rig/scripts/oilrig_aaa_visuals.gd")
 const MAP_SCENE := "res://maps/oil_rig/oil_rig_map.tscn"
 const MapRuntimeScript = preload("res://maps/oil_rig/scripts/map_runtime.gd")
 const RIG_SCALE: float = 0.35
@@ -25,6 +26,8 @@ var _map_instance: Node3D = null
 
 static func clear_static_caches() -> void:
 	_rig_steel_faces_cache.clear()
+	OilRigAaaVisualsScript.clear_static_caches()
+var _sky_fill_light: DirectionalLight3D = null
 var _water_zone: Area3D = null
 var _rig_gates_passed: Dictionary = {}
 var _rig_lap_start: float = -1.0
@@ -107,6 +110,22 @@ func _load_map_async() -> void:
 			"DECK PROPS & BUOYS…" if en else "ОБЛАДНАННЯ ПАЛУБИ…")
 	await get_tree().physics_frame
 	await _build_oilrig_cc0_deck_props_async()
+	await _yield_load_frame(80.0,
+			"NORTH SEA OPTICS & PROBES…" if en else "ОПТИКА МОРЯ Й ВІДБИТТЯ…")
+	var sun_async := get_node_or_null("Sun") as DirectionalLight3D
+	OilRigAaaVisualsScript.build_oilrig_aaa_pass(
+			self,
+			_map_instance,
+			sun_async,
+			QualityManager.get_active_level(),
+			QualityManager.is_eco_mode())
+	OilRigAaaVisualsScript.sync_to_sun_and_quality(
+			self,
+			_map_instance,
+			sun_async,
+			_weather,
+			QualityManager.get_active_level(),
+			QualityManager.is_eco_mode())
 	await _yield_load_frame(82.0,
 			"FINALIZING RIG…" if en else "ФІНАЛІЗАЦІЯ ПЛАТФОРМИ…")
 
@@ -140,6 +159,20 @@ func _load_map() -> void:
 	_setup_oilrig_lods_and_occluders()
 	_connect_water_kill()
 	_setup_oilrig_gate_triggers()
+	var sun_sync := get_node_or_null("Sun") as DirectionalLight3D
+	OilRigAaaVisualsScript.build_oilrig_aaa_pass(
+			self,
+			_map_instance,
+			sun_sync,
+			QualityManager.get_active_level(),
+			QualityManager.is_eco_mode())
+	OilRigAaaVisualsScript.sync_to_sun_and_quality(
+			self,
+			_map_instance,
+			sun_sync,
+			_weather,
+			QualityManager.get_active_level(),
+			QualityManager.is_eco_mode())
 
 
 func _build_expanded_offshore_ring() -> void:
@@ -262,61 +295,30 @@ func _neutralize_map_extras() -> void:
 func _attach_atlas_materials() -> void:
 	if _map_instance == null:
 		return
-	# The source mini-project shipped oil_rig_materials.gd but never attached it
-	# to a node, so a plain import of the GLBs is untextured/white.  Apply the
-	# shared atlas materials on EVERY surface (the helper script only searched
-	# its own children, which is why a child-node fixer did nothing).
-	var shared := {
-		"MAT_Structures": load("res://maps/oil_rig/materials/structures.tres"),
-		"MAT_Deck": load("res://maps/oil_rig/materials/deck.tres"),
-		"MAT_Emissive": load("res://maps/oil_rig/materials/emissive.tres"),
-		"MAT_FlameCore": load("res://maps/oil_rig/materials/flame.tres"),
-		"MAT_Light": load("res://maps/oil_rig/materials/light.tres"),
-	}
-	var flame_outer: Material = load("res://maps/oil_rig/materials/flame_outer.tres")
-	var applied := 0
-	for child in _map_instance.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi == null or mi.mesh == null:
-			continue
-		for surface in range(mi.mesh.get_surface_count()):
-			if mi.name == "MS_flare_emissive" and surface == 0 and flame_outer != null:
-				mi.set_surface_override_material(surface, flame_outer)
-				applied += 1
-				continue
-			var src: Material = mi.get_surface_override_material(surface)
-			if src == null:
-				src = mi.mesh.surface_get_material(surface)
-			if src == null:
-				continue
-			var key := String(src.resource_name)
-			if shared.has(key):
-				mi.set_surface_override_material(surface, shared[key])
-				applied += 1
-	print("[OILRIG] atlas materials applied to %d surfaces" % applied)
+	var is_low := (QualityManager.get_active_level() == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
+	var applied := OilRigAaaVisualsScript.apply_pbr_materials(_map_instance, is_low)
+	OilRigAaaVisualsScript.upgrade_ocean(_map_instance, get_node_or_null("Sun") as DirectionalLight3D, _weather, is_low)
+	print("[OILRIG] PBR steel & atlas materials applied to %d surfaces" % applied)
 
 
 ## Світло BigLevel розраховане на ліси/цехи — для морської платформи воно
-## спалює білі металеві палуби. Мʼякший контраст і нижча експозиція.
+## спалює білі металеві палуби. Мʼякший контраст, AgX і холодне небо Північного моря.
 func _tune_map_environment() -> void:
 	super._tune_map_environment()
+	var qlevel := QualityManager.get_active_level()
+	var eco := QualityManager.is_eco_mode()
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if we != null and we.environment != null:
 		var env := we.environment
 		QualityManagerScript.apply_daylight_preset(env, sun)
-		env.fog_height_density = 0.0
-		env.volumetric_fog_enabled = false
-		env.volumetric_fog_density = 0.0
-		env.ssr_enabled = false
-		env.sdfgi_enabled = false
 		MaterialUpgrader.upgrade(self, "oilrig")
 		preload("res://scripts/util/map_ambience_player.gd").attach(self, "oilrig", -9.5)
 		if get_node_or_null("LivingWorld") == null:
 			var _lw := LivingWorld.new()
 			_lw.name = "LivingWorld"
 			add_child(_lw)
-			_lw.setup("oilrig", get_node_or_null("Drone") as Node3D, QualityManager.get_active_level(), 0.0)
+			_lw.setup("oilrig", get_node_or_null("Drone") as Node3D, qlevel, 0.0)
 		var pano := PanoramaSkyMaterial.new()
 		var cc0_sky_path := "res://Assets/cc0_textures/kloofendal_48d_partly_cloudy_puresky.jpg"
 		var sky_tex := load(cc0_sky_path) as Texture2D if ResourceLoader.exists(cc0_sky_path) \
@@ -327,34 +329,129 @@ func _tune_map_environment() -> void:
 		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		sky.sky_material = pano
 		env.sky = sky
-		env.background_mode = Environment.BG_SKY
-		env.background_energy_multiplier = 0.96
-		env.background_color = Color(0.46, 0.64, 0.82, 1.0)
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.74
-		env.ambient_light_color = Color(0.54, 0.70, 0.86)
-		env.ambient_light_energy = 0.56
-		env.tonemap_exposure = 1.02
-		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.11
-		env.adjustment_saturation = 1.12
-		env.fog_enabled = true
-		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_density = 0.00024
-		env.fog_light_color = Color(0.68, 0.80, 0.90)
-		env.fog_aerial_perspective = 0.45
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "oilrig")
+		_apply_oilrig_north_sea_grade(env, qlevel, eco)
 	if sun != null:
-		sun.rotation_degrees = Vector3(-36.0, 120.0, 0.0)
-		sun.light_energy = 2.25
-		sun.light_color = Color(1.0, 0.96, 0.89)
-		QualityManagerScript.apply_sun(sun)
+		sun.rotation_degrees = Vector3(-24.5, 128.0, 0.0)
+		sun.light_energy = 2.45
+		sun.light_color = Color(1.0, 0.92, 0.80)
+		sun.light_volumetric_fog_energy = 0.0
+		if not OS.has_environment("QA_NO_SHADOW"):
+			if qlevel == QualityManager.Level.LOW or eco:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				sun.directional_shadow_max_distance = 115.0
+				sun.directional_shadow_split_1 = 0.26
+				sun.directional_shadow_fade_start = 0.84
+				sun.directional_shadow_blend_splits = false
+			else:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				sun.directional_shadow_max_distance = 280.0 if qlevel == QualityManager.Level.HIGH else 240.0
+				sun.directional_shadow_split_1 = 0.11
+				sun.directional_shadow_split_2 = 0.30
+				sun.directional_shadow_split_3 = 0.60
+				sun.directional_shadow_fade_start = 0.86
+				sun.directional_shadow_blend_splits = true
+			sun.shadow_bias = 0.11
+			sun.shadow_normal_bias = 1.65
+			sun.shadow_blur = 0.95
 		if we != null and we.environment != null:
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)
-	var fill := get_node_or_null("FillLight") as DirectionalLight3D
-	if fill != null:
-		fill.queue_free()
+	var old_fill := get_node_or_null("FillLight") as DirectionalLight3D
+	if old_fill != null:
+		old_fill.queue_free()
+
+	var fill := get_node_or_null("OilRigSkyFill") as DirectionalLight3D
+	if fill == null:
+		fill = DirectionalLight3D.new()
+		fill.name = "OilRigSkyFill"
+		add_child(fill)
+	_sky_fill_light = fill
+	fill.shadow_enabled = false
+	fill.directional_shadow_max_distance = 0.0
+	fill.rotation_degrees = Vector3(-42.0, (sun.rotation_degrees.y if sun != null else 128.0) + 180.0, 0.0)
+	fill.light_color = Color(0.46, 0.66, 0.90)
+	fill.light_energy = 0.42
+	fill.light_specular = 0.14
+	fill.light_volumetric_fog_energy = 0.0
+
+	if _map_instance != null:
+		OilRigAaaVisualsScript.sync_to_sun_and_quality(self, _map_instance, sun, _weather, qlevel, eco)
+
+
+func _apply_oilrig_north_sea_grade(env: Environment, qlevel: int, eco: bool) -> void:
+	if env == null:
+		return
+	env.background_mode = Environment.BG_SKY
+	env.background_energy_multiplier = 0.88
+	env.background_color = Color(0.38, 0.54, 0.70, 1.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.68
+	env.ambient_light_color = Color(0.44, 0.58, 0.74)
+	env.ambient_light_energy = 0.64
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 0.98
+	env.tonemap_white = 6.2
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.00
+	env.adjustment_contrast = 1.11
+	env.adjustment_saturation = 1.06
+	env.adjustment_color_correction = OilRigAaaVisualsScript.get_north_sea_agx_lut()
+	var allow_glow := (qlevel >= QualityManagerScript.Level.MEDIUM) and (not eco) \
+			and not OS.has_environment("QA_NO_GLOW")
+	QualityManagerScript.apply_selective_glow(env, allow_glow)
+	if allow_glow:
+		env.glow_hdr_threshold = 1.58
+		env.glow_intensity = 0.42
+	# Hard Rule 1: keep all Forward+/heavy screen-space passes strictly disabled on iOS Mobile.
+	env.fog_height_density = 0.0
+	env.volumetric_fog_enabled = false
+	env.volumetric_fog_density = 0.0
+	env.ssr_enabled = false
+	env.sdfgi_enabled = false
+	env.ssil_enabled = false
+	env.ssao_enabled = false
+	if _weather != 3:
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_density = 0.00028
+		env.fog_light_color = Color(0.46, 0.59, 0.72)
+		env.fog_light_energy = 0.95
+		env.fog_sun_scatter = 0.30
+		env.fog_aerial_perspective = 0.52
+		env.fog_sky_affect = 0.16
+
+
+func _apply_weather() -> void:
+	super._apply_weather()
+	var qlevel := QualityManager.get_active_level()
+	var eco := QualityManager.is_eco_mode()
+	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if _weather == 0 and we != null and we.environment != null:
+		_apply_oilrig_north_sea_grade(we.environment, qlevel, eco)
+	if _sky_fill_light != null and is_instance_valid(_sky_fill_light):
+		match _weather:
+			1:
+				_sky_fill_light.light_color = Color(0.50, 0.62, 0.78)
+				_sky_fill_light.light_energy = 0.34
+			2:
+				_sky_fill_light.light_color = Color(0.36, 0.48, 0.68)
+				_sky_fill_light.light_energy = 0.24
+			3:
+				_sky_fill_light.light_color = Color(0.24, 0.38, 0.66)
+				_sky_fill_light.light_energy = 0.22
+			_:
+				_sky_fill_light.light_color = Color(0.46, 0.66, 0.90)
+				_sky_fill_light.light_energy = 0.42
+	if _map_instance != null:
+		OilRigAaaVisualsScript.sync_to_sun_and_quality(self, _map_instance, sun, _weather, qlevel, eco)
+
+
+func _exit_tree() -> void:
+	_sky_fill_light = null
+	_map_instance = null
+	super._exit_tree()
 
 
 func _scan_oilrig_deck_row(space: PhysicsDirectSpaceState3D, x: float,
@@ -881,6 +978,8 @@ func _rig_mesh_is_opaque(mi: MeshInstance3D) -> bool:
 		if mi.material_override != null:
 			mat = mi.material_override
 		if not (mat is BaseMaterial3D):
+			if mat is ShaderMaterial and bool(mat.get_meta("is_opaque_pbr", false)):
+				continue
 			return false
 		var bm := mat as BaseMaterial3D
 		if bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
@@ -1336,6 +1435,7 @@ func _process(delta: float) -> void:
 					Color(1.0, 0.98, 0.99, 1.0), blink)
 	if _route_guide != null and is_instance_valid(_route_guide):
 		_route_guide.call("set_pulse", blink)
+	OilRigAaaVisualsScript.tick_flare_lights(self, _rig_pulse * 0.14)
 
 
 func _hud_training_counts() -> Vector2i:

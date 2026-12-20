@@ -24,6 +24,10 @@ const _PromzonaIndustrialSlabShader: Shader = preload("res://shaders/promzona_in
 const _LisDirtTrailShader: Shader = preload("res://shaders/lis_dirt_trail.gdshader")
 const _LisTerrainShader: Shader = preload("res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader")
 const _LisRiverShader: Shader = preload("res://maps/lis_forest_freestyle/shaders/lis_river.gdshader")
+const _OilRigOceanShader: Shader = preload("res://maps/oil_rig/shaders/ocean_water.gdshader")
+const _OilRigSteelPbrShader: Shader = preload("res://shaders/oilrig_steel_pbr.gdshader")
+const _OilRigBeaconDomeShader: Shader = preload("res://shaders/oilrig_beacon_dome.gdshader")
+const _OilRigBeaconGlowShader: Shader = preload("res://shaders/oilrig_beacon_glow.gdshader")
 
 
 static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
@@ -102,6 +106,10 @@ static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
 		[_LisDirtTrailShader, {"water_level": -12.0, "rain_wetness": 0.0}],
 		[_LisTerrainShader, {"water_level": -12.0, "rain_wetness": 0.0, "has_dirt_tex": false}],
 		[_LisRiverShader, {"rain_wetness": 0.0}],
+		[_OilRigOceanShader, {"rain_wetness": 0.0, "use_legacy_foam_mask": false}],
+		[_OilRigSteelPbrShader, {"is_deck_atlas": true, "rain_wetness": 0.0, "puddle_coverage": 0.4}],
+		[_OilRigBeaconDomeShader, {"brightness_scale": 1.0}],
+		[_OilRigBeaconGlowShader, {"brightness_scale": 1.0}],
 	]:
 		var sh_mi := MeshInstance3D.new()
 		sh_mi.mesh = warm_plane

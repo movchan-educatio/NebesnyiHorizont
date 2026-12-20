@@ -39,6 +39,9 @@ const SHARED_SHADERS: Array[String] = [
 	"res://maps/lis_forest_freestyle/shaders/lis_river.gdshader",
 	"res://shaders/lis_dirt_trail.gdshader",
 	"res://maps/oil_rig/shaders/ocean_water.gdshader",
+	"res://shaders/oilrig_steel_pbr.gdshader",
+	"res://shaders/oilrig_beacon_dome.gdshader",
+	"res://shaders/oilrig_beacon_glow.gdshader",
 ]
 
 static var _shaders_prewarmed := false
