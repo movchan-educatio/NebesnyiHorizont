@@ -18,6 +18,9 @@ const _LightShaftAdditiveShader: Shader = preload("res://shaders/light_shaft_add
 const _RuinsWallWeatheringShader: Shader = preload("res://shaders/ruins_wall_weathering.gdshader")
 const _AirportSurfacePbrShader: Shader = preload("res://shaders/airport_surface_pbr.gdshader")
 const _AirportHeatHazeShader: Shader = preload("res://shaders/airport_heat_haze.gdshader")
+const _PromzonaRiverWaterShader: Shader = preload("res://shaders/promzona_river_water.gdshader")
+const _PromzonaGroundMistShader: Shader = preload("res://shaders/promzona_ground_mist.gdshader")
+const _PromzonaIndustrialSlabShader: Shader = preload("res://shaders/promzona_industrial_slab.gdshader")
 
 
 static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
@@ -90,6 +93,9 @@ static func prewarm_all(level: Node, cam: Camera3D) -> Node3D:
 		[_RuinsWallWeatheringShader, {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}],
 		[_AirportSurfacePbrShader, {"use_planar_xz": true, "has_normal_tex": false, "has_orm_tex": false, "expansion_joint_strength": 0.5, "puddle_strength": 0.3}],
 		[_AirportHeatHazeShader, {"base_alpha": 0.15, "shimmer_strength": 0.15}],
+		[_PromzonaRiverWaterShader, {"sky_amount": 0.62, "ripple_strength": 0.42}],
+		[_PromzonaGroundMistShader, {"base_alpha": 0.145, "mist_alpha_scale": 1.0}],
+		[_PromzonaIndustrialSlabShader, {"use_planar_xz": true, "has_albedo_tex": false, "has_normal_tex": false, "joint_strength": 0.8}],
 	]:
 		var sh_mi := MeshInstance3D.new()
 		sh_mi.mesh = warm_plane

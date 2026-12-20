@@ -14,6 +14,7 @@ const WATER_SHADER := preload("res://Assets/water.gdshader")
 const GRASS_SHADER := preload("res://Assets/grass_wind.gdshader")
 const GOD_RAY_SHADER := preload("res://shaders/god_ray.gdshader")
 const PROP_DETAIL_SHADER := preload("res://shaders/prop_detail.gdshader")
+const PROMZONA_AAA := preload("res://scripts/util/promzona_aaa_visuals.gd")
 
 ## Procedural Ukrainian front-line terrain.
 ##
@@ -757,6 +758,8 @@ static func build_terrain(level: Node3D, map_name: String, base_y: float) -> voi
 		if upgrader != null:
 			upgrader.upgrade(root, map_name, QualityManager.get_active_level())
 		_fix_untextured_white(root)
+	if map_name == "promzona_plavni":
+		PROMZONA_AAA.upgrade_industrial_slabs(root, base_y, QualityManager.get_active_level())
 	_batch_static_props(root)
 	if not OS.has_environment("QA_NO_STATIC_MERGE"):
 		_batch_static_meshes(root)
@@ -768,6 +771,13 @@ static func build_terrain(level: Node3D, map_name: String, base_y: float) -> voi
 			arch_upgrader.apply_arch_weathering(root, map_name,
 					height_map_tex(map_name), outer_half, base_y, true)
 		_apply_prop_detail_weathering(root, map_name, base_y)
+	if map_name == "promzona_plavni":
+		PROMZONA_AAA.apply_to_terrain(
+				root, level, base_y,
+				func(x: float, z: float) -> float: return _height(map_name, x, z),
+				func(x: float, z: float) -> float: return mesh_surface_height(map_name, x, z),
+				func(x: float, z: float) -> float: return _road_factor(map_name, x, z),
+				func(x: float, z: float, pad: float) -> bool: return _structure_clear_zone(map_name, x, z, pad))
 	_add_smoke_plumes(root, map_name, base_y)
 	flush_contact_shadows(root)
 
@@ -922,6 +932,8 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 		if upgrader != null:
 			upgrader.upgrade(root, map_name, QualityManager.get_active_level())
 		_fix_untextured_white(root)
+	if map_name == "promzona_plavni":
+		PROMZONA_AAA.upgrade_industrial_slabs(root, base_y, QualityManager.get_active_level())
 	_batch_static_props(root)
 	if not OS.has_environment("QA_NO_STATIC_MERGE"):
 		_batch_static_meshes(root)
@@ -933,6 +945,13 @@ static func build_terrain_async(level: Node3D, map_name: String, base_y: float,
 			arch_upgrader.apply_arch_weathering(root, map_name,
 					height_map_tex(map_name), outer_half, base_y, true)
 		_apply_prop_detail_weathering(root, map_name, base_y)
+	if map_name == "promzona_plavni":
+		PROMZONA_AAA.apply_to_terrain(
+				root, level, base_y,
+				func(x: float, z: float) -> float: return _height(map_name, x, z),
+				func(x: float, z: float) -> float: return mesh_surface_height(map_name, x, z),
+				func(x: float, z: float) -> float: return _road_factor(map_name, x, z),
+				func(x: float, z: float, pad: float) -> bool: return _structure_clear_zone(map_name, x, z, pad))
 	_add_smoke_plumes(root, map_name, base_y)
 	flush_contact_shadows(root)
 	_geo_cache_end()
@@ -3172,6 +3191,8 @@ static func _patch_site(map_name: String, base: Vector2) -> Vector2:
 
 
 static func _add_wall_decals(root: Node3D, map_name: String) -> void:
+	if map_name == "promzona_plavni":
+		return
 	# Procedural smooth gradients, not the low-res decal bitmaps: the PNGs read
 	# as blocky pixels once stretched over a wide facade.
 	var rust := _rust_streak_tex()
@@ -3358,19 +3379,21 @@ static func _ground_material(map_name: String) -> ShaderMaterial:
 		mat.set_shader_parameter("mud_amount", 0.92)
 		mat.set_shader_parameter("wet_falloff", 5.5)
 	elif map_name == "promzona_plavni":
-		mat.set_shader_parameter("mud_amount", 0.58)
-		mat.set_shader_parameter("wet_falloff", 4.6)
+		mat.set_shader_parameter("mud_amount", 0.68)
+		mat.set_shader_parameter("wet_falloff", 4.8)
 	else:
 		mat.set_shader_parameter("wet_falloff", 4.0)
 	# Procedural puddles on flat soil / road, wet shoreline band width and the
 	# far (~210 m) macro variation that hides texture repeat from altitude.
 	var puddles := {"steppe": 0.14, "village": 0.24, "industrial": 0.32,
-			"wetlands": 0.36, "promzona_plavni": 0.36}
-	var shores := {"village": 0.60, "wetlands": 0.95, "promzona_plavni": 0.72}
+			"wetlands": 0.36, "promzona_plavni": 0.40}
+	var shores := {"village": 0.60, "wetlands": 0.95, "promzona_plavni": 1.25}
 	if uniforms.has("puddle_amount"):
 		mat.set_shader_parameter("puddle_amount", float(puddles.get(map_name, 0.18)))
 	if uniforms.has("shore_width"):
 		mat.set_shader_parameter("shore_width", float(shores.get(map_name, 0.65)))
+	if uniforms.has("shore_wetness_boost"):
+		mat.set_shader_parameter("shore_wetness_boost", 1.0 if map_name == "promzona_plavni" else 0.0)
 	if uniforms.has("far_macro_strength"):
 		mat.set_shader_parameter("far_macro_strength",
 				0.62 if map_name == "promzona_plavni" else 0.55)
@@ -4632,26 +4655,30 @@ static func _build_water(root: Node3D, map_name: String) -> void:
 	var level := water_level(map_name)
 	if level < -100.0:
 		return
-	var mat := ShaderMaterial.new()
-	mat.shader = WATER_SHADER
-	mat.set_shader_parameter("deep_color", Color(0.012, 0.045, 0.080))
-	mat.set_shader_parameter("shallow_color", Color(0.035, 0.135, 0.185))
-	mat.set_shader_parameter("opacity", 0.95)
-	mat.set_shader_parameter("ripple_scale", 0.025)
-	mat.set_shader_parameter("ripple_strength", 0.48)
-	mat.set_shader_parameter("ripple_speed", 0.85)
-	mat.set_shader_parameter("wave_height", 0.045)
-	mat.set_shader_parameter("sky_reflect", Color(0.36, 0.55, 0.80))
-	mat.set_shader_parameter("sky_amount", 0.68)
-	mat.set_shader_parameter("shore_fade", 1.15)
-	if map_name == "wetlands" or map_name == "promzona_plavni":
-		mat.set_shader_parameter("deep_color", Color(0.014, 0.036, 0.042))
-		mat.set_shader_parameter("shallow_color", Color(0.036, 0.088, 0.082))
-		mat.set_shader_parameter("sky_reflect", Color(0.32, 0.46, 0.58))
-		mat.set_shader_parameter("sky_amount", 0.44)
-		mat.set_shader_parameter("ripple_strength", 0.36)
-		mat.set_shader_parameter("shore_fade", 0.90)
-	mat.set_shader_parameter("ripple_normal", _water_normal_tex())
+	var mat: ShaderMaterial
+	if map_name == "promzona_plavni":
+		mat = PROMZONA_AAA.create_river_water_material(_water_normal_tex(), null)
+	else:
+		mat = ShaderMaterial.new()
+		mat.shader = WATER_SHADER
+		mat.set_shader_parameter("deep_color", Color(0.012, 0.045, 0.080))
+		mat.set_shader_parameter("shallow_color", Color(0.035, 0.135, 0.185))
+		mat.set_shader_parameter("opacity", 0.95)
+		mat.set_shader_parameter("ripple_scale", 0.025)
+		mat.set_shader_parameter("ripple_strength", 0.48)
+		mat.set_shader_parameter("ripple_speed", 0.85)
+		mat.set_shader_parameter("wave_height", 0.045)
+		mat.set_shader_parameter("sky_reflect", Color(0.36, 0.55, 0.80))
+		mat.set_shader_parameter("sky_amount", 0.68)
+		mat.set_shader_parameter("shore_fade", 1.15)
+		if map_name == "wetlands":
+			mat.set_shader_parameter("deep_color", Color(0.014, 0.036, 0.042))
+			mat.set_shader_parameter("shallow_color", Color(0.036, 0.088, 0.082))
+			mat.set_shader_parameter("sky_reflect", Color(0.32, 0.46, 0.58))
+			mat.set_shader_parameter("sky_amount", 0.44)
+			mat.set_shader_parameter("ripple_strength", 0.36)
+			mat.set_shader_parameter("shore_fade", 0.90)
+		mat.set_shader_parameter("ripple_normal", _water_normal_tex())
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Water"
@@ -7965,43 +7992,7 @@ static func _build_plavni_south(root: Node3D, map_name: String) -> void:
 	reserve_area(barge_p, 16.0)
 	add_contact_shadow(root, map_name, barge_p, 14.0, "PlavniBarge")
 
-	# Reeds on every marsh edge and along both central-canal banks.
-	var reed_mesh := FOLIAGE.create_grass_mesh(6, 2.8)
-	var reed_mat := ShaderMaterial.new()
-	reed_mat.shader = GRASS_SHADER
-	reed_mat.set_shader_parameter("grass_base_color", Vector3(0.042, 0.062, 0.024))
-	reed_mat.set_shader_parameter("grass_tip_color", Vector3(0.110, 0.140, 0.058))
-	reed_mat.set_shader_parameter("backlight_strength", 0.10)
-	reed_mat.set_shader_parameter("wind_strength", 0.055)
-	reed_mat.set_shader_parameter("wind_speed", 1.15)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 91771
-	var transforms: Array = []
-	var colors: Array = []
-	for i in range(5200):
-		var p := Vector2(rng.randf_range(-330.0, 330.0), rng.randf_range(-330.0, 330.0))
-		var canal_z := 10.0 + 12.0 * sin(p.x * 0.012)
-		if p.y < 35.0 and absf(p.y - canal_z) > 30.0:
-			continue
-		var h := _height(map_name, p.x, p.y)
-		if h > wl + 0.40 or h < wl - 0.55:
-			continue
-		if absf(p.x + 225.0) < 42.0 and p.y >= -168.0 and p.y <= 232.0:
-			continue
-		if _road_factor(map_name, p.x, p.y) > 0.20:
-			continue
-		if _structure_clear_zone(map_name, p.x, p.y, 3.0):
-			continue
-		var clumps := rng.randi_range(2, 3)
-		for k in range(clumps):
-			var q := p + Vector2(rng.randf_range(-1.5, 1.5), rng.randf_range(-1.5, 1.5))
-			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(
-					Vector3(rng.randf_range(0.85, 1.35), rng.randf_range(6.0, 9.5),
-							rng.randf_range(0.85, 1.35)))
-			transforms.append(Transform3D(basis, Vector3(q.x, h, q.y)))
-			var warm := rng.randf_range(0.86, 1.02)
-			colors.append(Color(warm * 0.94, warm, warm * rng.randf_range(0.80, 0.94)))
-	_multimesh(root, "Reeds", reed_mesh, reed_mat, transforms, false, colors)
+	# Dense shoreline reeds & dry grass are built by PromzonaAaaVisuals in apply_to_terrain().
 
 	# Observation outpost on the dry southern launch plateau.
 	var op_site := _reserve_near_site(root, map_name, Vector2(128.0, 225.0),

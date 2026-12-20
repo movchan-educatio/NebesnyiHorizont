@@ -36,6 +36,8 @@ uniform vec3 grime_color : source_color = vec3(0.20, 0.18, 0.14);
 uniform float micro_var_strength : hint_range(0.0, 0.4) = 0.15;
 uniform float streak_strength : hint_range(0.0, 0.5) = 0.22;
 uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float rust_streak_strength : hint_range(0.0, 1.0) = 0.0;
+uniform float damp_stain_strength : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world;
 varying vec3 v_world_normal;
@@ -125,6 +127,24 @@ void fragment() {
 	float grime = clamp(base_band * wall_fac * grime_strength, 0.0, 0.92);
 	base = mix(base, base * grime_color * 1.44, grime);
 
+	// Optional iron-oxide rust drip streaks & dark damp concrete stains (Promzona)
+	float rust_mask = 0.0;
+	if (rust_streak_strength > 0.01) {
+		float n_rust = vnoise2(vec2((v_world.x + v_world.z) * 1.15, v_world.y * 0.22)) * 0.62
+				+ vnoise2(vec2((v_world.x - v_world.z) * 2.2, v_world.y * 0.44 + 3.7)) * 0.38;
+		rust_mask = clamp(smoothstep(0.46, 0.80, n_rust) * wall_fac * rust_streak_strength, 0.0, 0.86);
+		vec3 rust_col = mix(vec3(0.42, 0.18, 0.07), vec3(0.24, 0.10, 0.05), n_macro);
+		base = mix(base, rust_col, rust_mask * 0.82);
+	}
+	float damp_mask = 0.0;
+	if (damp_stain_strength > 0.01) {
+		float n_damp = vnoise2(var_p * 0.22 + vec2(9.1, 4.3)) * 0.60 + n_macro * 0.40;
+		float low_wall = 1.0 - smoothstep(0.2, 4.5, h_above);
+		float damp_geo = max(low_wall * wall_fac, smoothstep(0.50, 0.82, an.y));
+		damp_mask = clamp(smoothstep(0.44, 0.78, n_damp) * damp_geo * damp_stain_strength, 0.0, 0.84);
+		base = mix(base, base * vec3(0.56, 0.57, 0.56), damp_mask * 0.82);
+	}
+
 	float snow_mask = 0.0;
 	if (snow_amount > 0.01) {
 		float up_s = smoothstep(0.45, 0.80, v_world_normal.y + (n_macro - 0.5) * 0.30);
@@ -141,10 +161,12 @@ void fragment() {
 	}
 	r = r + (n_micro - 0.5) * 0.10 - streak * 0.12;
 	r = mix(r, 0.34, grime * 0.72);
+	r = mix(r, mix(0.26, 0.16, damp_mask), damp_mask * 0.82);
+	r = mix(r, 0.90, rust_mask * (1.0 - damp_mask * 0.45));
 	r = mix(r, 0.50 + n_micro * 0.14, snow_mask);
 	ROUGHNESS = clamp(r, 0.15, 0.98);
 	METALLIC = metallic_base * (1.0 - snow_mask);
-	SPECULAR = mix(mix(specular_base, 0.58, grime * 0.62), 0.48, snow_mask);
+	SPECULAR = mix(mix(mix(specular_base, 0.58, grime * 0.62), 0.78, damp_mask * 0.85), 0.48, snow_mask);
 
 	float ao_val = 1.0;
 	if (has_ao_tex) {

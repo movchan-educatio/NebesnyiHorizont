@@ -72,6 +72,7 @@ static func _purge_map_caches(map_id: String) -> void:
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_freestyle_rings.gd", "clear_static_caches")
 		"promzona_plavni":
+			_call_if_cached("res://scripts/util/promzona_aaa_visuals.gd", "clear_static_caches")
 			_call_if_cached("res://scripts/util/frontline_terrain.gd", "clear_caches")
 			_call_if_cached("res://scripts/util/frontline_assets.gd", "clear_static_caches")
 			_call_if_cached("res://scripts/util/mobile_prop_pack.gd", "clear_caches")

@@ -46,6 +46,7 @@ const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 const RainLensOverlayScript = preload("res://scripts/util/rain_lens_overlay.gd")
 const DroneWeaponControllerScript = preload("res://combat/drone_weapon_controller.gd")
 const LivingWorldScript = preload("res://scripts/util/living_world.gd")
+const PromzonaAaaVisualsScript := preload("res://scripts/util/promzona_aaa_visuals.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -1488,30 +1489,31 @@ func _tune_map_environment() -> void:
 				sun.light_color = Color(0.95, 0.84, 0.72)
 				sun.light_volumetric_fog_energy = 3.4
 		"promzona_plavni":
-			# Crisp sunlit Ukrainian Dnipro industrial-marsh grade: vivid sunlit
-			# birch/grass greens, clear blue-silver river mist, punchy industrial steel.
-			env.fog_light_color = Color(0.74, 0.82, 0.90)
-			env.fog_light_energy = 0.68
+			# Crisp sunlit Ukrainian Dnipro morning industrial-marsh grade: warm low sun,
+			# subtle mist hugging water & marsh basin, rich reflections, AgX LUT.
+			env.fog_light_color = Color(0.76, 0.83, 0.89)
+			env.fog_light_energy = 0.72
+			env.fog_sun_scatter = 0.24
 			env.fog_density = 0.00028
-			env.fog_aerial_perspective = 0.50
-			env.volumetric_fog_density = 0.0012
-			env.ambient_light_energy = 0.92
-			env.ambient_light_sky_contribution = 0.80
-			env.tonemap_exposure = 1.12
+			env.fog_aerial_perspective = 0.48
+			env.volumetric_fog_density = 0.0
+			env.ambient_light_energy = 0.90
+			env.ambient_light_sky_contribution = 0.78
+			env.tonemap_exposure = 1.02
 			env.adjustment_enabled = true
-			amb_col = Color(0.56, 0.68, 0.80)
+			amb_col = Color(0.56, 0.68, 0.82)
 			bg_energy = 1.06
-			contrast = 1.10
-			saturation = 1.15
-			fog_h = _ground_y + 14.0
-			fog_h_dens = 0.0090
-			fill_col = Color(0.60, 0.74, 0.90)
-			fill_energy = 0.58
+			contrast = 1.08
+			saturation = 1.10
+			fog_h = _ground_y - 0.35
+			fog_h_dens = 0.016
+			fill_col = Color(0.60, 0.74, 0.92)
+			fill_energy = 0.26
 			if sun != null:
-				sun.rotation_degrees = Vector3(-33.0, 50.0, 0.0)
-				sun.light_energy = 2.85
-				sun.light_color = Color(1.0, 0.92, 0.78)
-				sun.light_volumetric_fog_energy = 3.2
+				sun.rotation_degrees = Vector3(-24.0, 48.0, 0.0)
+				sun.light_energy = 2.95
+				sun.light_color = Color(1.0, 0.90, 0.74)
+				sun.light_volumetric_fog_energy = 0.0
 		"village":
 			env.fog_light_color = Color(0.77, 0.76, 0.68)
 			env.fog_light_energy = 0.52
@@ -1653,10 +1655,24 @@ func _tune_map_environment() -> void:
 	env.volumetric_fog_enabled = false
 	env.volumetric_fog_density = 0.0
 	if frontline_map == "promzona_plavni":
-		env.fog_density = 0.00036
-		env.fog_aerial_perspective = 0.50
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_density = 0.00028
+		env.fog_aerial_perspective = 0.48
 		env.fog_height = fog_h
-		env.fog_height_density = 0.0045
+		env.fog_height_density = fog_h_dens
+		env.fog_light_color = Color(0.76, 0.83, 0.89)
+		env.fog_light_energy = 0.72
+		env.fog_sun_scatter = 0.24
+		env.tonemap_exposure = 1.02
+		env.adjustment_color_correction = PromzonaAaaVisualsScript.get_cinematic_agx_lut()
+		env.glow_enabled = QualityManager.get_active_level() >= QualityManager.Level.MEDIUM and not QualityManager.is_eco_mode()
+		env.glow_hdr_threshold = 1.25
+		env.glow_intensity = 0.24
+		env.sdfgi_enabled = false
+		env.ssao_enabled = false
+		env.ssil_enabled = false
+		env.ssr_enabled = false
+		env.volumetric_fog_enabled = false
 	else:
 		env.fog_density = clampf(env.fog_density * 0.65, 0.00008, 0.00024)
 		env.fog_height = fog_h
@@ -1670,6 +1686,18 @@ func _tune_map_environment() -> void:
 	env.adjustment_brightness = 1.0
 	if sun != null:
 		sun.light_energy = clampf(sun.light_energy, 2.6, 3.35)
+		if frontline_map == "promzona_plavni":
+			sun.directional_shadow_max_distance = minf(sun.directional_shadow_max_distance, 320.0)
+			if QualityManager.get_active_level() == QualityManager.Level.LOW or QualityManager.is_eco_mode():
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			else:
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				sun.directional_shadow_split_1 = 0.10
+				sun.directional_shadow_split_2 = 0.28
+				sun.directional_shadow_split_3 = 0.58
+			# Preserve anti-shadow-acne bias floor (c13b1e6f).
+			sun.shadow_bias = clampf(maxf(sun.shadow_bias, 0.11), 0.11, 0.18)
+			sun.shadow_normal_bias = clampf(maxf(sun.shadow_normal_bias, 1.65), 1.65, 2.20)
 		var mtn := get_node_or_null("FrontlineTerrain/MountainBackdrop") as MeshInstance3D
 		if mtn != null and mtn.material_override is ShaderMaterial:
 			var mmat := mtn.material_override as ShaderMaterial
@@ -1679,16 +1707,32 @@ func _tune_map_environment() -> void:
 	var old_fill := get_node_or_null("FillLight")
 	if old_fill != null:
 		old_fill.queue_free()
+	var prom_fill := get_node_or_null("PromzonaSkyFill") as DirectionalLight3D
+	if frontline_map == "promzona_plavni":
+		if prom_fill == null:
+			prom_fill = DirectionalLight3D.new()
+			prom_fill.name = "PromzonaSkyFill"
+			add_child(prom_fill)
+		prom_fill.rotation_degrees = Vector3(-42.0, -132.0, 0.0)
+		prom_fill.light_color = fill_col
+		prom_fill.light_energy = fill_energy
+		prom_fill.shadow_enabled = false
+		prom_fill.directional_shadow_max_distance = 0.0
+	elif prom_fill != null:
+		prom_fill.queue_free()
 	# Mobile daylight lift without flattening directional shadows.
 	if OS.get_name() == "iOS" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
 		env.adjustment_contrast = clampf(contrast - 0.02, 1.0, 1.12)
 		env.adjustment_saturation = clampf(saturation + 0.02, 1.0, 1.18)
 		env.adjustment_brightness = 1.01
-		env.tonemap_exposure = 1.00 if frontline_map == "promzona_plavni" else clampf(env.tonemap_exposure + 0.02, 1.00, 1.08)
+		env.tonemap_exposure = 1.02 if frontline_map == "promzona_plavni" else clampf(env.tonemap_exposure + 0.02, 1.00, 1.08)
 		env.ambient_light_energy = clampf(env.ambient_light_energy + 0.04, 0.50, 0.62)
 		env.ambient_light_color = amb_col
 	QualityManager.align_sky_to_sun(env, sun)
 	_sync_terrain_and_water_shaders(sun)
+	if frontline_map == "promzona_plavni":
+		PromzonaAaaVisualsScript.sync_to_sun_and_quality(
+				self, sun, _weather, QualityManager.get_active_level(), QualityManager.is_eco_mode())
 
 
 func _sync_terrain_and_water_shaders(sun: DirectionalLight3D = null) -> void:
@@ -1743,6 +1787,14 @@ func _sync_terrain_and_water_shaders(sun: DirectionalLight3D = null) -> void:
 			elif sp.ends_with("water.gdshader"):
 				sh_mat.set_shader_parameter("sun_direction", sun_dir)
 				sh_mat.set_shader_parameter("sun_color", sun_col)
+			elif sp.ends_with("promzona_river_water.gdshader"):
+				sh_mat.set_shader_parameter("sun_direction", sun_dir)
+				sh_mat.set_shader_parameter("sun_color", sun_col)
+				sh_mat.set_shader_parameter("rain_wetness", wetness)
+			elif sp.ends_with("promzona_industrial_slab.gdshader"):
+				sh_mat.set_shader_parameter("rain_wetness", wetness)
+			elif sp.ends_with("promzona_ground_mist.gdshader"):
+				sh_mat.set_shader_parameter("sun_dir", -sun_dir)
 
 
 ## Called by QualityManager after any preset change (including mid-flight):
@@ -2127,6 +2179,8 @@ func _load_map_async() -> void:
 		var _prom_site: Dictionary = FrontlineTerrainScript.HALL_SITES.get(frontline_map, {})
 		var _prom_sp2: Vector2 = _prom_site.get("spawn", Vector2.ZERO)
 		FreestylePropsScript.populate(self, "promzona", Callable(self, "_terrain_height_at"), _prom_excl, Vector3(_prom_sp2.x, 0.0, _prom_sp2.y), 60, 52.0, 480.0)
+		if frontline_map == "promzona_plavni":
+			PromzonaAaaVisualsScript.upgrade_freestyle_slabs(self, _ground_y, QualityManager.get_active_level())
 		return
 	if not ResourceLoader.exists(path):
 		print("[BigLevel] map not found: ", path)
@@ -5968,9 +6022,10 @@ func _apply_weather() -> void:
 				haze_col = Color(0.72, 0.62, 0.46, 1.0)
 				night_gain_val = 1.35
 			_:
-				we.environment.tonemap_exposure = 1.05
-				we.environment.adjustment_brightness = 1.00
-				we.environment.adjustment_saturation = 1.06
+				if frontline_map != "promzona_plavni":
+					we.environment.tonemap_exposure = 1.05
+					we.environment.adjustment_brightness = 1.00
+					we.environment.adjustment_saturation = 1.06
 				we.environment.fog_sky_affect = 0.18
 				if frontline_map.is_empty():
 					we.environment.ambient_light_color = Color(0.62, 0.68, 0.76)
@@ -5991,6 +6046,9 @@ func _apply_weather() -> void:
 		(horizon.material_override as ShaderMaterial).set_shader_parameter("haze_color", haze_col)
 	if _vision_material != null:
 		_vision_material.set_shader_parameter("night_gain", night_gain_val)
+	if frontline_map == "promzona_plavni":
+		PromzonaAaaVisualsScript.sync_to_sun_and_quality(
+				self, _lightning_light, _weather, QualityManager.get_active_level(), QualityManager.is_eco_mode())
 	var fpv_ov := get_node_or_null("FPVOverlay")
 	if fpv_ov != null and fpv_ov.get("_material") is ShaderMaterial:
 		(fpv_ov.get("_material") as ShaderMaterial).set_shader_parameter("night_gain", night_gain_val)

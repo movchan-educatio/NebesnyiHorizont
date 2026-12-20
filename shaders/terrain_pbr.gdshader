@@ -53,6 +53,7 @@ uniform float micro_strength : hint_range(0.0, 1.0) = 0.35;
 uniform float cloud_shadow_strength : hint_range(0.0, 0.5) = 0.16;
 uniform float rain_wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float puddle_amount : hint_range(0.0, 1.0) = 0.2;
+uniform float shore_wetness_boost : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world;
 varying vec3 v_world_normal;
@@ -172,7 +173,9 @@ void fragment() {
 	float lowland = 1.0 - smoothstep(wet_height - 0.15, wet_height + 0.85, v_world.y);
 	float wet = clamp((mud_w * 0.35 + lowland * (0.45 + cavity * 0.35)) * mud_amount, 0.0, 0.55);
 	wet = max(wet, shore_band * 0.72);
+	float capillary_shore = (1.0 - smoothstep(wet_height - 0.06, wet_height + 0.36 + (grain - 0.5) * 0.16, v_world.y)) * has_water * shore_wetness_boost;
 	albedo *= mix(1.0, 0.68, wet);
+	albedo *= mix(1.0, 0.56, capillary_shore * 0.85);
 	albedo = mix(albedo, albedo * vec3(0.95, 0.94, 0.93), cavity * 0.30);
 	albedo *= mix(1.0, 0.86, cavity) * (1.0 + ridge * 0.03);
 
@@ -226,7 +229,7 @@ void fragment() {
 	vec3 n = n_grass * grass_w + n_dirt * dirt_w + n_rock * rock_w + n_mud * mud_w;
 	vec3 n_micro = texture(dirt_normal, uv_c).rgb * 2.0 - 1.0;
 	n += n_micro * micro_strength * micro_fade * 0.85;
-	n.xy *= normal_strength * detail_fade * (1.0 - edge_blend * 0.85) * (1.0 - puddle * 0.97);
+	n.xy *= normal_strength * detail_fade * (1.0 - edge_blend * 0.85) * (1.0 - puddle * 0.97) * (1.0 - capillary_shore * 0.62);
 	// Subtle surface ripples: soft staggered rain rings while it rains, faint wind shiver otherwise.
 	if (puddle > 0.01) {
 		vec2 ripple = rain_ripple(v_world.xz * 1.45, TIME) * rain_wetness * 0.18;
@@ -245,9 +248,10 @@ void fragment() {
 	rough = clamp(rough + (tex_luma - 0.48) * 0.28 - cavity * 0.08, 0.18, 0.98);
 	float seam_rough = grass_roughness * edge_grass_w + dirt_roughness * (1.0 - edge_grass_w);
 	float surface_rough = clamp(mix(mix(rough, 0.54, wet * 0.65 + rain_wetness * 0.25), seam_rough, edge_blend), 0.34, 1.0);
-	surface_rough = mix(surface_rough, 0.36, shore_band * 0.72);
+	surface_rough = mix(surface_rough, mix(0.36, 0.26, shore_wetness_boost), shore_band * 0.72);
 	surface_rough = mix(surface_rough, 0.46, puddle_rim * 0.65);
-	ROUGHNESS = mix(surface_rough, 0.04, puddle);
-	SPECULAR = mix(mix(0.28, 0.42, wet), 0.92, max(puddle, rain_wetness * 0.20));
+	ROUGHNESS = mix(mix(surface_rough, 0.09, capillary_shore * 0.88), 0.04, puddle);
+	float spec_base = mix(mix(0.28, 0.42, wet), 0.92, max(puddle, rain_wetness * 0.20));
+	SPECULAR = mix(spec_base, 0.88, capillary_shore * 0.85);
 	METALLIC = 0.0;
 }

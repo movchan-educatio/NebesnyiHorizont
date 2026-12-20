@@ -547,6 +547,14 @@ static func _get_weather_mat(sm: StandardMaterial3D, cat: String, map_name: Stri
 			grime_str = 0.52
 			streak_str = 0.30
 			snow_amt = 0.18
+		"promzona_plavni":
+			grime_col = Color(0.14, 0.15, 0.11)
+			grime_str = 0.62
+			streak_str = 0.34
+			snow_amt = 0.0
+			mat.set_shader_parameter("grime_height", 2.1)
+			mat.set_shader_parameter("rust_streak_strength", 0.68)
+			mat.set_shader_parameter("damp_stain_strength", 0.62)
 		"ruins", "winter":
 			grime_col = Color(0.16, 0.16, 0.17)
 			grime_str = 0.50
