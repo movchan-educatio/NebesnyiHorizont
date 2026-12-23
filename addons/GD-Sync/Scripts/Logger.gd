@@ -55,7 +55,7 @@ func _ready() -> void:
 	logging_enabled = OS.is_debug_build()
 	set_process(logging_enabled)
 	
-	if OS.has_feature("editor"):
+	if OS.has_feature("editor") and EngineDebugger.is_active():
 		debugger_singleton = Engine.get_singleton("EngineDebugger")
 		debugger_singleton.register_message_capture("gdsyncprofiler", _capture)
 		debugger_singleton.send_message("gdsyncprofiler:gamestart", [])
@@ -193,16 +193,22 @@ func _capture(message : String, data : Array) -> bool:
 	return false
 
 func register_profiler_data(key : String, value) -> void:
+	if debugger_singleton == null or not debugger_singleton.is_active():
+		return
 	profiler_data[key] = value
 	if !use_profiler: return
 	debugger_singleton.send_message("gdsyncprofiler:setdata", [profiler_data])
 
 func register_profiler_message(message : String, values : Array) -> void:
+	if debugger_singleton == null or not debugger_singleton.is_active():
+		return
 	if !use_profiler:
 		profiler_message_queue.append([message, values])
 		return
 	debugger_singleton.send_message("gdsyncprofiler:"+message, values)
 
 func register_transfer_usage(origin : Dictionary, byte_count : int, upload : bool, details : String) -> void:
+	if debugger_singleton == null or not debugger_singleton.is_active():
+		return
 	if !use_profiler: return
 	debugger_singleton.send_message("gdsyncprofiler:registertransfer", [GDSync.get_client_id(), origin, byte_count, upload, details])

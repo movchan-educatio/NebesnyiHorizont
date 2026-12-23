@@ -118,7 +118,15 @@ static var _player_mech_streams: Dictionary = {}
 
 static func _load_wav_asset(res_path: String, loop: bool = false) -> AudioStreamWAV:
 	var imported: AudioStreamWAV = null
-	if ResourceLoader.exists(res_path):
+	var has_import := ResourceLoader.exists(res_path)
+	# A source WAV can exist before the editor has generated its remap.
+	# Avoid a failed ResourceLoader request and retain the existing raw fallback.
+	if has_import and FileAccess.file_exists(res_path) and FileAccess.file_exists(res_path + ".import"):
+		var metadata := ConfigFile.new()
+		if metadata.load(res_path + ".import") == OK:
+			var imported_path := String(metadata.get_value("remap", "path", ""))
+			has_import = not imported_path.is_empty() and FileAccess.file_exists(imported_path)
+	if has_import:
 		var loaded := ResourceLoader.load(res_path)
 		if loaded is AudioStreamWAV and not (loaded as AudioStreamWAV).data.is_empty():
 			imported = loaded as AudioStreamWAV

@@ -321,7 +321,7 @@ func _process(_delta: float) -> void:
 			_stage_node = stage
 			if old_scene != null and is_instance_valid(old_scene) and old_scene != stage:
 				old_scene.queue_free()
-			MemoryManagerScript.prepare_for_map_switch(_map_id, _is_menu_load)
+			# Cache cleanup follows the outgoing scene's deferred destruction.
 			if not _is_menu_load:
 				var dc_node := tree.root.get_node_or_null("DroneCatalog")
 				if dc_node != null and dc_node.has_method("trim_model_cache"):
@@ -336,8 +336,12 @@ func _process(_delta: float) -> void:
 			if _wait_frames > 0:
 				_wait_frames -= 1
 				return
-			_purge_ms = now_ms - _stage_start_ms
-			_stage_start_ms = now_ms
+			# The previous scene has now left the tree. Its SubViewports and
+			# materials no longer compete for shared cached resources.
+			MemoryManagerScript.prepare_for_map_switch(_map_id, _is_menu_load)
+			var purge_finished_ms := Time.get_ticks_msec()
+			_purge_ms = purge_finished_ms - _stage_start_ms
+			_stage_start_ms = purge_finished_ms
 			if not _is_menu_load:
 				LoadingScreenScript.set_progress(tree, 30.0,
 						_tx("ЗАВАНТАЖЕННЯ СЦЕНИ КАРТИ…", "LOADING LEVEL SCENE…"))

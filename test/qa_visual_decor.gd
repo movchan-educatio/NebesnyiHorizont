@@ -62,6 +62,10 @@ func _run() -> void:
 		await _audit_other_land_map("RuinsLevel", "ruins")
 	if OS.get_cmdline_user_args().has("--forest"):
 		await _audit_other_land_map("LisLevel", "forest")
+	if OS.get_cmdline_user_args().has("--oilrig"):
+		await _audit_other_land_map("OilRigLevel", "oilrig")
+	if OS.get_cmdline_user_args().has("--devices"):
+		_report_navigation_devices()
 	if OS.get_cmdline_user_args().has("--lifecycle"):
 		await _audit_menu_lifecycle()
 	print("[DECOR_QA] failures=", failures)
@@ -129,7 +133,9 @@ func _audit_other_land_map(scene_name: String, theme: String) -> void:
 		return
 	_check(true, scene_name + " scenery ready")
 	if theme == "forest":
-		await _check_forest_batched_decor(level)
+		await _check_batched_decor(level, "LisCC0Props", "Lis", "LisCC0_")
+	elif theme == "oilrig":
+		await _check_batched_decor(level, "OilRigCC0DeckProps", "OilRig deck", "OilRigDeck_")
 	else:
 		_check_land_decor(level, theme, "_terrain_height_at")
 
@@ -190,36 +196,44 @@ func _audit_menu_lifecycle() -> void:
 	_check(ok, "initial scenery transition completes")
 	if not ok:
 		return
-	var first_scene: WeakRef = weakref(tree.current_scene)
 	var first_graphics: Dictionary = Graphics.graphics_settings.duplicate(true)
 	var first_orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	var first_mb := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
-	if not SceneLoader.start_menu_load("res://GUI/mobile/MobileMenu.tscn"):
-		_check(false, "menu transition starts")
-		return
-	ok = await _wait_scene_loader("menu")
-	_check(ok, "menu transition completes")
-	_check(first_scene.get_ref() == null, "outgoing scenery node released")
-	if not ok:
-		return
-	var menu_scene: WeakRef = weakref(tree.current_scene)
-	# Compare equivalent rendering settings, since the menu reloads its saved preset.
-	Graphics.graphics_settings = first_graphics.duplicate(true)
-	Graphics.update_quality()
-	Global.play_mode = Global.PlayMode.TRAINING
-	Global.combat_training = false
-	Global.special_mission = 0
-	if not SceneLoader.start_level_load("res://sceneries/AirportLevel.tscn", "airport", Global.PlayMode.TRAINING, 0):
-		_check(false, "second scenery transition starts")
-		return
-	ok = await _wait_scene_loader("airport")
-	_check(ok, "second scenery transition completes")
-	_check(menu_scene.get_ref() == null, "outgoing menu node released")
-	var second_orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
-	var second_mb := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
-	print("[DECOR_QA] scene cycle orphans=", first_orphans, " -> ", second_orphans,
-			" static_mb=", snappedf(first_mb, 0.1), " -> ", snappedf(second_mb, 0.1))
-	_check(second_orphans <= first_orphans, "no growth in orphan nodes across scene cycle")
+	var prior_mb := first_mb
+	var cycles := 3 if OS.get_cmdline_user_args().has("--stress") else 1
+	print("[DECOR_QA] baseline orphans=", first_orphans, " static_mb=", snappedf(first_mb, 0.1))
+	for cycle in range(cycles):
+		var previous_scene: WeakRef = weakref(tree.current_scene)
+		if not SceneLoader.start_menu_load("res://GUI/mobile/MobileMenu.tscn"):
+			_check(false, "menu transition starts")
+			return
+		ok = await _wait_scene_loader("menu")
+		_check(ok, "menu transition completes")
+		_check(previous_scene.get_ref() == null, "outgoing scenery node released")
+		if not ok:
+			return
+		var menu_scene: WeakRef = weakref(tree.current_scene)
+		# Compare equivalent rendering settings even when the menu reloads its saved preset.
+		Graphics.graphics_settings = first_graphics.duplicate(true)
+		# The incoming scene applies the restored settings itself; avoid a QA-only update on the outgoing menu.
+		Global.play_mode = Global.PlayMode.TRAINING
+		Global.combat_training = false
+		Global.special_mission = 0
+		if not SceneLoader.start_level_load("res://sceneries/AirportLevel.tscn", "airport", Global.PlayMode.TRAINING, 0):
+			_check(false, "scenery transition starts")
+			return
+		ok = await _wait_scene_loader("airport")
+		_check(ok, "scenery transition completes")
+		_check(menu_scene.get_ref() == null, "outgoing menu node released")
+		if not ok:
+			return
+		var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+		var static_mb := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
+		print("[DECOR_QA] cycle=", cycle + 1, " orphans=", orphans,
+				" static_mb=", snappedf(static_mb, 0.1), " delta_mb=", snappedf(static_mb - prior_mb, 0.1))
+		_check(orphans <= first_orphans, "no growth in orphan nodes across scene cycle")
+		prior_mb = static_mb
+
 
 func _audit_gamepad_and_character_geometry() -> void:
 	var pad := preload("res://scripts/util/gamepad_navigation.gd")
@@ -299,10 +313,11 @@ func _capture_terminal_views(level: Node3D, terminal: Node3D) -> void:
 				"Godot screenshot: " + str(shot[0]))
 	camera.queue_free()
 
-## Lis' asynchronous loader uses CC0 MultiMesh batches instead of FSProp nodes.
-func _check_forest_batched_decor(level: Node3D) -> void:
-	var roots := level.find_children("LisCC0Props", "Node3D", true, false)
-	_check(not roots.is_empty(), "Lis decorative batches are present")
+## The asynchronous loaders use CC0 MultiMesh batches instead of FSProp nodes.
+## Audit only grounded scenery; water buoys intentionally float.
+func _check_batched_decor(level: Node3D, root_name: String, label: String, batch_prefix: String) -> void:
+	var roots := level.find_children(root_name, "Node3D", true, false)
+	_check(not roots.is_empty(), label + " decorative batches are present")
 	if roots.is_empty():
 		return
 	var root := roots[0] as Node3D
@@ -321,7 +336,7 @@ func _check_forest_batched_decor(level: Node3D) -> void:
 	rq.exclude = excluded
 	var count := 0
 	var floating := 0
-	for child in root.find_children("*", "MultiMeshInstance3D", true, false):
+	for child in root.find_children(batch_prefix + "*", "MultiMeshInstance3D", true, false):
 		var batch := child as MultiMeshInstance3D
 		if batch.multimesh == null or batch.multimesh.mesh == null:
 			continue
@@ -337,4 +352,13 @@ func _check_forest_batched_decor(level: Node3D) -> void:
 			count += 1
 			if hit.is_empty() or bounds.position.y - float((hit["position"] as Vector3).y) > 0.25:
 				floating += 1
-	_check(count > 0 and floating == 0, "Lis batched decor checked=%d unsupported=%d" % [count, floating])
+	_check(count > 0 and floating == 0, "%s batched decor checked=%d unsupported=%d" % [label, count, floating])
+
+func _report_navigation_devices() -> void:
+	var radios := 0
+	var pads := Input.get_connected_joypads()
+	for device in pads:
+		var name := Input.get_joy_name(device).to_lower()
+		if "edgetx" in name or "radiomaster" in name or "pocket" in name or "opentx" in name:
+			radios += 1
+	print("[DECOR_QA] navigation joystick devices=", pads.size(), " recognized_radio_names=", radios)
