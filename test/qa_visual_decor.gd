@@ -81,6 +81,23 @@ func _audit_airport_decor() -> void:
 		_check(false, "Airport scenery ready")
 		return
 	_check(true, "Airport scenery ready")
+	var terminal := level.get_node_or_null("FreestyleTerminal") as Node3D
+	_check(terminal != null, "fictional freestyle terminal is mounted")
+	if terminal != null:
+		var footprint: Rect2 = terminal.get_meta("footprint", Rect2())
+		var count_visual := 0
+		for batch_node in terminal.find_children("Batch_*", "MultiMeshInstance3D", true, false):
+			var batch := batch_node as MultiMeshInstance3D
+			if batch.multimesh != null:
+				count_visual += batch.multimesh.instance_count
+		var count_solid := terminal.find_children("*", "CollisionShape3D", true, false).size()
+		_check(footprint.get_area() >= 39000.0 and footprint.get_area() <= 41000.0,
+				"fictional terminal footprint enlarged")
+		_check(count_visual > 0 and count_visual == count_solid,
+				"every solid visible architecture box has a matching collision")
+	_check(level.find_children("NewTerminal*", "MeshInstance3D", true, false).is_empty()
+			and level.find_children("HeroFacade*", "MeshInstance3D", true, false).is_empty(),
+			"legacy terminal meshes not duplicated")
 	_check(level.find_children("HeroCab*", "MeshInstance3D", true, false).is_empty() 			and level.find_children("PHGantryCrane*", "MeshInstance3D", true, false).is_empty(),
 			"no detached duplicate decor in loaded scenery")
 	var count := 0

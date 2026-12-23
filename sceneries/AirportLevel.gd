@@ -16,6 +16,7 @@ const VegAssetsScript := preload("res://scripts/util/vegetation_assets.gd")
 const GRASS_SHADER := preload("res://Assets/grass_wind.gdshader")
 const FreecourseScript := preload("res://scripts/util/freestyle_course.gd")
 const AirportRingsScript := preload("res://maps/airport_new/scripts/airport_freestyle_rings.gd")
+const FreestyleTerminalScript := preload("res://maps/airport_new/scripts/freestyle_terminal.gd")
 const AirportAaaVisualsScript := preload("res://maps/airport_new/scripts/airport_aaa_visuals.gd")
 
 const DEFAULT_SPAWN_POS := Vector3(0.0, 2.8, -175.0)
@@ -23,6 +24,8 @@ const DEFAULT_SPAWN_YAW := PI
 
 const HM_TLAT := 48.0690
 const HM_TLON := 37.7415
+
+const FREESTYLE_TERMINAL_FOOTPRINT := Rect2(-240.0, 0.0, 360.0, 110.0)
 
 ## Building and hangar clear boxes [x0, z0, x1, z1] in Godot world coords.
 const BUILDING_EXCLUSIONS := [
@@ -79,6 +82,7 @@ var _airport_materials_upgraded := false
 var _sky_fill_light: DirectionalLight3D = null
 var _airport_rng := RandomNumberGenerator.new()
 var _grass_hide_attempts := 0
+var _freestyle_building_boxes: Array = []
 
 
 static func clear_static_caches() -> void:
@@ -94,8 +98,26 @@ static func clear_static_caches() -> void:
 	AirportAaaVisualsScript.clear_static_caches()
 
 
+func _uses_fictional_terminal() -> bool:
+	return Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training
+
+
+func _airport_building_boxes() -> Array:
+	if not _uses_fictional_terminal():
+		return BUILDING_EXCLUSIONS
+	if _freestyle_building_boxes.is_empty():
+		_freestyle_building_boxes = BUILDING_EXCLUSIONS.duplicate()
+		var f := FREESTYLE_TERMINAL_FOOTPRINT
+		_freestyle_building_boxes[0] = [f.position.x, f.position.y, f.end.x, f.end.y]
+	return _freestyle_building_boxes
+
+
+func _build_fictional_terminal() -> void:
+	FreestyleTerminalScript.build(self, FREESTYLE_TERMINAL_FOOTPRINT,
+			Callable(self, "_surface_h"), _mats)
+
 func _in_building_footprint(x: float, z: float, pad: float = 0.0) -> bool:
-	for b in BUILDING_EXCLUSIONS:
+	for b in _airport_building_boxes():
 		if x >= float(b[0]) - pad and x <= float(b[2]) + pad and z >= float(b[1]) - pad and z <= float(b[3]) + pad:
 			return true
 	return super._in_building_footprint(x, z, pad)
@@ -671,7 +693,7 @@ func _is_on_paved_surface(x: float, z_godot: float, margin: float = 0.0) -> bool
 
 
 func _is_inside_building_or_hangar(x: float, z_godot: float, pad: float = 0.0) -> bool:
-	for b in BUILDING_EXCLUSIONS:
+	for b in _airport_building_boxes():
 		if x >= float(b[0]) - pad and x <= float(b[2]) + pad \
 				and z_godot >= float(b[1]) - pad and z_godot <= float(b[3]) + pad:
 			return true
@@ -690,7 +712,7 @@ func _is_in_hangar_corridor(x: float, z_godot: float, pad: float = 16.0) -> bool
 
 func _build_freestyle_exclusions() -> Array:
 	var excl: Array = []
-	for box in BUILDING_EXCLUSIONS:
+	for box in _airport_building_boxes():
 		excl.append(box)
 	excl.append([225.0, -325.0, 275.0, -275.0])  # FuelTanks actual footprint
 	excl.append([308.0, -352.0, 332.0, -328.0])  # WaterTower actual footprint
@@ -876,13 +898,17 @@ func _build_airport_world_core() -> void:
 	# their sink depth is relative to the measured apron surface height here
 	# instead of a magic absolute Y (-0.3 sat 0.65 m under the 0.35 m apron).
 	var apron_y := _surface_h(0.0, 0.0)
-	_load_airport_model("NewTerminal.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "NewTerminal")
+	if _uses_fictional_terminal():
+		_build_fictional_terminal()
+	else:
+		_load_airport_model("NewTerminal.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "NewTerminal")
 	_load_airport_model("ControlTower.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "ControlTower", 1.15)
 	_load_airport_model("DepartureOverpass.glb", Vector3(0.0, apron_y - 0.95, 0.0), 0.0, true, "DepartureOverpass")
 	_load_airport_model("ContextBlocks.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "ContextBlocks")
 	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "OldTerminalRuins", 1.15)
-	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade", 1.28)
-	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, true, "HeroFacadeNorth", 1.28)
+	if not _uses_fictional_terminal():
+		_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade", 1.28)
+		_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, true, "HeroFacadeNorth", 1.28)
 	# ControlTower.glb already includes its own cab and roof.
 
 	# Wrecks, industrial structures & open-ended hangars
@@ -983,6 +1009,8 @@ func _build_airport_world_core_async() -> void:
 		return
 
 	var apron_y := _surface_h(0.0, 0.0)
+	if _uses_fictional_terminal():
+		_build_fictional_terminal()
 	var core_items := [
 		["NewTerminal.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, "NewTerminal", 1.0, false],
 		["ControlTower.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, "ControlTower", 1.15, false],
@@ -993,6 +1021,8 @@ func _build_airport_world_core_async() -> void:
 		["HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, "HeroFacadeNorth", 1.28, false],
 	]
 	for item in core_items:
+		if _uses_fictional_terminal() and str(item[0]) in ["NewTerminal.glb", "HeroFacade.glb"]:
+			continue
 		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
 				str(item[3]), float(item[4]), false, false, bool(item[5]))
 		await _maybe_yield_load(-1.0, "", 16.0)
