@@ -83,6 +83,10 @@ static func attach(
 		return null
 	var existing := viewport.get_node_or_null("MenuDioramaStage")
 	if existing != null:
+		# Detach first: queue_free is deferred, so the replacement otherwise
+		# receives a generated name and a subsequent attach can miss it.
+		existing.process_mode = Node.PROCESS_MODE_DISABLED
+		viewport.remove_child(existing)
 		existing.queue_free()
 
 	var script_res := load("res://scripts/util/MenuDioramaStage.gd") as GDScript

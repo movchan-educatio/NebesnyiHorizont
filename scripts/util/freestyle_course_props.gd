@@ -373,6 +373,8 @@ static func populate_async(level: Node3D, theme: String, surface_h_fn: Callable,
 		if prop == null:
 			continue
 		prop.name = "FSProp_%s_%02d" % [theme, placed + 1]
+		if theme != "oilrig" and surface_h_fn.is_valid():
+			wy = _grounded_prop_y(prop, wx, wz, yaw, surface_h_fn, wy)
 		prop.position = Vector3(wx, wy, wz)
 		prop.rotation.y = yaw
 		root.add_child(prop)
@@ -558,6 +560,8 @@ static func populate(level: Node3D, theme: String, surface_h_fn: Callable,
 		if prop == null:
 			continue
 		prop.name = "FSProp_%s_%02d" % [theme, placed + 1]
+		if theme != "oilrig" and surface_h_fn.is_valid():
+			wy = _grounded_prop_y(prop, wx, wz, yaw, surface_h_fn, wy)
 		prop.position = Vector3(wx, wy, wz)
 		prop.rotation.y = yaw
 		root.add_child(prop)
@@ -607,6 +611,32 @@ static func load_model_instance(model_file: String) -> Node3D:
 
 static func clear_cache() -> void:
 	_part_cache.clear()
+
+
+## Seat a decorative land prop using the scaled and rotated visual bounds,
+## rather than assuming every imported model has its origin at ground level.
+static func _grounded_prop_y(prop: Node3D, x: float, z: float, yaw: float,
+		surface_h_fn: Callable, fallback_y: float) -> float:
+	var visual := prop.get_node_or_null("Visual") as Node3D
+	if visual == null:
+		return fallback_y
+	var yaw_xform := Transform3D(Basis(Vector3.UP, yaw), Vector3.ZERO)
+	var bounds := AABB()
+	var found := false
+	for child in visual.get_children():
+		var mesh_node := child as MeshInstance3D
+		if mesh_node == null or mesh_node.mesh == null:
+			continue
+		var box: AABB = (yaw_xform * visual.transform * mesh_node.transform) * mesh_node.mesh.get_aabb()
+		bounds = bounds.merge(box) if found else box
+		found = true
+	if not found:
+		return fallback_y
+	var low_ground := float(surface_h_fn.call(x, z))
+	for dx in [bounds.position.x, bounds.end.x]:
+		for dz in [bounds.position.z, bounds.end.z]:
+			low_ground = minf(low_ground, float(surface_h_fn.call(x + float(dx), z + float(dz))))
+	return low_ground - bounds.position.y - 0.10
 
 
 static func _instantiate_prop(model_file: String, uniform_scale: float, with_collision: bool) -> Node3D:

@@ -883,9 +883,7 @@ func _build_airport_world_core() -> void:
 	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "OldTerminalRuins", 1.15)
 	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade", 1.28)
 	_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, true, "HeroFacadeNorth", 1.28)
-	# The cab rides 40.35 m above the local surface (tower-top landmark):
-	# anchor that offset to the terrain/apron height at its footprint.
-	_load_airport_model("HeroCab.glb", Vector3(216.0, _surface_h(216.0, -4.0) + 40.35, -4.0), 0.3, true, "HeroCab", 1.0, false, false, true)
+	# ControlTower.glb already includes its own cab and roof.
 
 	# Wrecks, industrial structures & open-ended hangars
 func _build_airport_world_structures() -> void:
@@ -911,13 +909,7 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, true, "Hangar_ApronWest", 1.18)
 	_load_airport_model("Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, true, "Hangar_ApronNorth", 1.18)
 
-	# PHGantryCrane is an overhead bridge crane (no ground legs; the model
-	# origin is the hook tip at its bottom, beam ~5 m above). It rides on
-	# the terminal frame's runway beams inside the skeleton at (35, 77), so
-	# the hook bottom hangs 12 m above the measured surface at its footprint
-	# (clearance verified in qa_opencode_pass; was a hard-coded absolute
-	# y = 12.0 that floated/sank with DEM changes).
-	_load_airport_model("PHGantryCrane.glb", Vector3(35.0, _surface_h(35.0, 77.0) + 19.0, 77.0), PI * 0.5, true, "PHGantryCrane", 1.15, true)
+	# The unsupported decorative crane is not instantiated.
 
 	var watch_spots := [
 		[-1005.0, -1005.0, 0.78, "WatchTower_NW"],
@@ -999,7 +991,6 @@ func _build_airport_world_core_async() -> void:
 		["OldTerminalRuins.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, "OldTerminalRuins", 1.15, false],
 		["HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, "HeroFacade", 1.28, false],
 		["HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 52.5), 52.5), PI, "HeroFacadeNorth", 1.28, false],
-		["HeroCab.glb", Vector3(216.0, _surface_h(216.0, -4.0) + 40.35, -4.0), 0.3, "HeroCab", 1.0, true],
 	]
 	for item in core_items:
 		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
@@ -1030,7 +1021,6 @@ func _build_airport_world_structures_async() -> void:
 		["Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, "Hangar_C", 1.20, false, false],
 		["Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, "Hangar_ApronWest", 1.18, false, false],
 		["Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, "Hangar_ApronNorth", 1.18, false, false],
-		["PHGantryCrane.glb", Vector3(35.0, _surface_h(35.0, 77.0) + 19.0, 77.0), PI * 0.5, "PHGantryCrane", 1.15, true, false],
 	]
 	for item in struct_items:
 		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
