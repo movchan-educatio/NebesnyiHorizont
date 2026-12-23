@@ -5,6 +5,8 @@
 class_name EnemyRifleman
 extends StaticBody3D
 
+const CharacterClearanceScript := preload("res://scripts/util/character_clearance.gd")
+
 signal destroyed(points: int)
 
 const RIFLEMAN_SCENE = preload("res://Assets/combat/rifleman.glb")
@@ -80,6 +82,7 @@ var _lod_tick := 0.0
 var _ground_query: PhysicsRayQueryParameters3D = null
 var _step_query: PhysicsRayQueryParameters3D = null
 var _step_side_query: PhysicsRayQueryParameters3D = null
+var _body_overlap_query := PhysicsShapeQueryParameters3D.new()
 var _los_query: PhysicsRayQueryParameters3D = null
 var _ray_exclude: Array[RID] = []
 ## Distant (>120 m) LOS results are held for ~1/6 s instead of raycasting at 60 Hz.
@@ -897,6 +900,13 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 				var hn: Vector3 = h.get("normal", Vector3.UP)
 				if hn.y < 0.70:
 					return false
+	# A ray may miss a corner between samples. Confirm that the visible
+	# character's existing collision volume does not overlap solid geometry.
+	if is_instance_valid(_collision_node) and _collision_box != null:
+		var candidate := _collision_node.global_transform.translated(move_dir * step_len)
+		if CharacterClearanceScript.overlaps_world(space, _body_overlap_query,
+				_collision_box, candidate, _ray_exclude):
+			return false
 	return true
 
 

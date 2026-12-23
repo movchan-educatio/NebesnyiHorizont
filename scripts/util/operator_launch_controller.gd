@@ -36,6 +36,8 @@ const CAMERA_NEAR := 0.03
 const CAMERA_FAR := 2500.0
 const PITCH_MIN_DEG := -75.0
 const PITCH_MAX_DEG := 65.0
+const GamepadNavigationScript := preload("res://scripts/util/gamepad_navigation.gd")
+const GAMEPAD_LOOK_SPEED := 2.0
 const WALK_SPEED := 2.6
 const WALK_ACCEL := 14.0
 const GRAVITY := 9.81
@@ -211,6 +213,9 @@ var _walk_origin := Vector2.ZERO
 var _walk_knob := Vector2.ZERO
 var _walk_radius := 76.0
 var _touch_move_vec := Vector2.ZERO
+var _navigation_gamepad := -1
+var _navigation_calibrated_joystick := false
+var _navigation_vertical_ready := false
 var _look_touch_id := -2
 var _last_look_pos := Vector2.ZERO
 
@@ -472,7 +477,39 @@ func cleanup() -> void:
 	_active = false
 
 
+func _ready() -> void:
+	_refresh_navigation_devices()
+	if not Input.joy_connection_changed.is_connected(_on_navigation_gamepad_changed):
+		Input.joy_connection_changed.connect(_on_navigation_gamepad_changed)
+
+
+func _on_navigation_gamepad_changed(_device: int, _connected: bool) -> void:
+	if is_active():
+		_refresh_navigation_devices()
+
+
+func _refresh_navigation_devices() -> void:
+	_navigation_gamepad = GamepadNavigationScript.first_standard_gamepad()
+	_navigation_calibrated_joystick = false
+	_navigation_vertical_ready = false
+	if Controls == null:
+		return
+	var device := Controls.ensure_active_joypad()
+	if device < 0:
+		return
+	var device_name := Input.get_joy_name(device).to_lower()
+	var is_radio_joystick := not Input.is_joy_known(device) or "edgetx" in device_name 			or "radiomaster" in device_name or "opentx" in device_name or "pocket" in device_name
+	if not is_radio_joystick:
+		return
+	for channel in ["roll", "pitch", "yaw", "throttle"]:
+		if not Controls.has_stick_binding(channel):
+			return
+	_navigation_calibrated_joystick = true
+
+
 func _exit_tree() -> void:
+	if Input.joy_connection_changed.is_connected(_on_navigation_gamepad_changed):
+		Input.joy_connection_changed.disconnect(_on_navigation_gamepad_changed)
 	if _ui_layer != null and is_instance_valid(_ui_layer):
 		_ui_layer.queue_free()
 	if _goggles_layer != null and is_instance_valid(_goggles_layer):
@@ -1148,15 +1185,46 @@ func _apply_look_delta(dx_rad: float, dy_rad: float) -> void:
 # ---------------------------------------------------------------------------
 # Simulation Tick
 # ---------------------------------------------------------------------------
+func _avatar_axis(channel: String) -> float:
+	# Read the calibration as data, without writing the shared flight filter.
+	if not is_active() or Controls == null or Controls.active_device < 0 or not Controls.has_stick_binding(channel):
+		return NAN
+	return Controls.normalize_stick_raw(channel, Controls.raw_channel(channel))
+
+
 func _physics_process(delta: float) -> void:
-	if not is_active():
+	if not is_active() or state == State.FPV_FLIGHT:
+		_navigation_vertical_ready = false
 		return
 	if get_tree() != null and get_tree().paused:
+		_navigation_vertical_ready = false
 		return
 
 	if state == State.PLACING_AND_GOGGLES:
+		_navigation_vertical_ready = false
 		_tick_placing_and_goggles(delta)
 		return
+
+	# Avatar input is sampled only in the on-foot state; the virtual drone
+	# and placement actions are unchanged.
+	var walk_vertical := NAN
+	if _navigation_calibrated_joystick:
+		walk_vertical = _avatar_axis("throttle")
+		if is_nan(walk_vertical):
+			_navigation_vertical_ready = false
+		elif GamepadNavigationScript.radio_vertical_centered(walk_vertical):
+			_navigation_vertical_ready = true
+		if _look_touch_id == -2:
+			var look_stick := GamepadNavigationScript.calibrated_look(
+					_avatar_axis("roll"), _avatar_axis("pitch"))
+			if look_stick.length_squared() > 0.0:
+				_apply_look_delta(look_stick.x * GAMEPAD_LOOK_SPEED * delta,
+						look_stick.y * GAMEPAD_LOOK_SPEED * delta)
+	elif _navigation_gamepad >= 0 and _look_touch_id == -2:
+		var look_stick := GamepadNavigationScript.right_stick(_navigation_gamepad)
+		if look_stick.length_squared() > 0.0:
+			_apply_look_delta(look_stick.x * GAMEPAD_LOOK_SPEED * delta,
+					look_stick.y * GAMEPAD_LOOK_SPEED * delta)
 
 	# Smooth camera yaw/pitch
 	var look_alpha := clampf(delta * 18.0, 0.0, 1.0)
@@ -1173,6 +1241,12 @@ func _physics_process(delta: float) -> void:
 		var ky := float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
 				- float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
 		move_2d = Vector2(kx, ky)
+	if _walk_touch_id == -2 and move_2d.length_squared() < 0.001:
+		if _navigation_calibrated_joystick:
+			move_2d = GamepadNavigationScript.calibrated_walk(
+					_avatar_axis("yaw"), walk_vertical, _navigation_vertical_ready)
+		else:
+			move_2d = GamepadNavigationScript.left_stick(_navigation_gamepad)
 	if move_2d.length() > 1.0:
 		move_2d = move_2d.normalized()
 

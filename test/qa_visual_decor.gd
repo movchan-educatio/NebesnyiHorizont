@@ -16,6 +16,7 @@ func _check(ok: bool, label: String) -> void:
 		failures += 1
 
 func _run() -> void:
+	await _audit_gamepad_and_character_geometry()
 	var prop := Node3D.new()
 	var visual := Node3D.new()
 	visual.name = "Visual"
@@ -57,6 +58,10 @@ func _run() -> void:
 			"unsupported duplicate decorations no longer instantiated")
 	if OS.get_cmdline_user_args().has("--airport"):
 		await _audit_airport_decor()
+	if OS.get_cmdline_user_args().has("--ruins"):
+		await _audit_other_land_map("RuinsLevel", "ruins")
+	if OS.get_cmdline_user_args().has("--forest"):
+		await _audit_other_land_map("LisLevel", "forest")
 	if OS.get_cmdline_user_args().has("--lifecycle"):
 		await _audit_menu_lifecycle()
 	print("[DECOR_QA] failures=", failures)
@@ -95,14 +100,44 @@ func _audit_airport_decor() -> void:
 				"fictional terminal footprint enlarged")
 		_check(count_visual > 0 and count_visual == count_solid,
 				"every solid visible architecture box has a matching collision")
+		if OS.get_cmdline_user_args().has("--render-terminal"):
+			await _capture_terminal_views(level, terminal)
 	_check(level.find_children("NewTerminal*", "MeshInstance3D", true, false).is_empty()
 			and level.find_children("HeroFacade*", "MeshInstance3D", true, false).is_empty(),
 			"legacy terminal meshes not duplicated")
 	_check(level.find_children("HeroCab*", "MeshInstance3D", true, false).is_empty() 			and level.find_children("PHGantryCrane*", "MeshInstance3D", true, false).is_empty(),
 			"no detached duplicate decor in loaded scenery")
+	_check_land_decor(level, "airport", "_surface_h")
+
+
+func _audit_other_land_map(scene_name: String, theme: String) -> void:
+	Global.play_mode = Global.PlayMode.TRAINING
+	Global.combat_training = false
+	Global.special_mission = 0
+	var packed := load("res://sceneries/%s.tscn" % scene_name) as PackedScene
+	if packed == null:
+		_check(false, scene_name + " scenery loads")
+		return
+	var level := packed.instantiate() as Node3D
+	get_tree().root.add_child(level)
+	get_tree().current_scene = level
+	var deadline := Time.get_ticks_msec() + 120000
+	while Time.get_ticks_msec() < deadline and level.get("is_level_ready") != true:
+		await get_tree().create_timer(0.25, true).timeout
+	if level.get("is_level_ready") != true:
+		_check(false, scene_name + " scenery ready")
+		return
+	_check(true, scene_name + " scenery ready")
+	if theme == "forest":
+		await _check_forest_batched_decor(level)
+	else:
+		_check_land_decor(level, theme, "_terrain_height_at")
+
+
+func _check_land_decor(level: Node3D, theme: String, height_method: String) -> void:
 	var count := 0
 	var floating := 0
-	for item in level.find_children("FSProp_airport_*", "Node3D", true, false):
+	for item in level.find_children("FSProp_%s_*" % theme, "Node3D", true, false):
 		var prop := item as Node3D
 		var visual := prop.get_node_or_null("Visual") as Node3D
 		if visual == null:
@@ -120,14 +155,14 @@ func _audit_airport_decor() -> void:
 			continue
 		count += 1
 		var center := prop.global_position
-		var lowest := float(level.call("_surface_h", center.x, center.z))
+		var lowest := float(level.call(height_method, center.x, center.z))
 		for x in [bounds.position.x, bounds.end.x]:
 			for z in [bounds.position.z, bounds.end.z]:
-				lowest = minf(lowest, float(level.call("_surface_h", float(x), float(z))))
+				lowest = minf(lowest, float(level.call(height_method, float(x), float(z))))
 		if bounds.position.y - lowest > 0.25:
 			floating += 1
 	_check(count > 0 and floating == 0,
-			"decorative land props: checked=%d floating=%d" % [count, floating])
+			"decorative land props %s: checked=%d floating=%d" % [theme, count, floating])
 
 func _wait_scene_loader(expected_map: String) -> bool:
 	var deadline := Time.get_ticks_msec() + 60000
@@ -185,3 +220,121 @@ func _audit_menu_lifecycle() -> void:
 	print("[DECOR_QA] scene cycle orphans=", first_orphans, " -> ", second_orphans,
 			" static_mb=", snappedf(first_mb, 0.1), " -> ", snappedf(second_mb, 0.1))
 	_check(second_orphans <= first_orphans, "no growth in orphan nodes across scene cycle")
+
+func _audit_gamepad_and_character_geometry() -> void:
+	var pad := preload("res://scripts/util/gamepad_navigation.gd")
+	var clearance := preload("res://scripts/util/character_clearance.gd")
+	_check(pad.radial_deadzone(Vector2(0.07, 0.07)) == Vector2.ZERO,
+			"centered standard gamepad ignores drift")
+	_check(is_equal_approx(pad.radial_deadzone(Vector2(0.56, 0)).length(), 0.5),
+			"gamepad stick rescales after deadzone")
+	_check(is_equal_approx(pad.radial_deadzone(Vector2(1, 1)).length(), 1.0),
+			"diagonal gamepad stick is normalized")
+	_check(pad.left_stick(-1) == Vector2.ZERO and pad.right_stick(-1) == Vector2.ZERO,
+			"disconnected gamepad has no input")
+	_check(pad.calibrated_walk(0.0, 1.0, true) == Vector2(0.0, -1.0)
+			and pad.calibrated_walk(0.0, -1.0, true) == Vector2(0.0, 1.0),
+			"left joystick vertical direction forward and backward")
+	_check(pad.calibrated_walk(-1.0, 0.0, true) == Vector2.LEFT
+			and pad.calibrated_walk(1.0, 0.0, true) == Vector2.RIGHT,
+			"left joystick horizontal direction")
+	_check(pad.calibrated_walk(NAN, 0.2, true) == Vector2.ZERO,
+			"uncalibrated joystick does not move avatar")
+	_check(pad.radio_vertical_centered(0.18) and not pad.radio_vertical_centered(0.26),
+			"non-centering vertical axis has a comfortable center deadzone")
+	_check(pad.calibrated_walk(0.0, -1.0, false) == Vector2.ZERO
+			and pad.calibrated_walk(0.0, 0.18, true) == Vector2.ZERO,
+			"vertical walk inhibited until centered and quiet near center")
+	_check(pad.calibrated_look(0.0, -1.0) == Vector2(0.0, -1.0)
+			and pad.calibrated_look(1.0, 0.0) == Vector2.RIGHT,
+			"right joystick camera directions")
+	var fixture := StaticBody3D.new()
+	fixture.collision_layer = 1
+	var obstacle := CollisionShape3D.new()
+	var obstacle_box := BoxShape3D.new()
+	obstacle_box.size = Vector3(2, 2, 2)
+	obstacle.shape = obstacle_box
+	fixture.add_child(obstacle)
+	add_child(fixture)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var character_box := BoxShape3D.new()
+	character_box.size = Vector3(1, 1, 1)
+	var query := PhysicsShapeQueryParameters3D.new()
+	var space := get_viewport().world_3d.direct_space_state
+	var excluded: Array[RID] = []
+	_check(clearance.overlaps_world(space, query, character_box, Transform3D.IDENTITY, excluded),
+			"generic character overlap detects solid obstacle")
+	_check(not clearance.overlaps_world(space, query, character_box,
+			Transform3D(Basis.IDENTITY, Vector3(4, 0, 0)), excluded),
+			"generic character overlap accepts empty space")
+	fixture.queue_free()
+	await get_tree().process_frame
+
+
+func _capture_terminal_views(level: Node3D, terminal: Node3D) -> void:
+	if DisplayServer.get_name() == "headless":
+		_check(false, "terminal screenshots require a graphics window")
+		return
+	for layer in level.find_children("*", "CanvasLayer", true, false):
+		(layer as CanvasLayer).visible = false
+	var footprint: Rect2 = terminal.get_meta("footprint", Rect2())
+	var origin := terminal.global_position
+	var camera := Camera3D.new()
+	camera.name = "ArchitectureReviewCamera"
+	camera.fov = 66.0
+	camera.far = 1600.0
+	level.add_child(camera)
+	camera.make_current()
+	for shot in [
+		["terminal_overview.png", Vector3(footprint.size.x * 0.37, 95.0, -footprint.size.y * 2.7), Vector3(0.0, 17.0, 0.0)],
+		["terminal_facade.png", Vector3(-footprint.size.x * 0.18, 27.0, -footprint.size.y * 1.20), Vector3(0.0, 18.0, 0.0)]
+	]:
+		camera.global_position = origin + (shot[1] as Vector3)
+		camera.look_at(origin + (shot[2] as Vector3), Vector3.UP)
+		for frame_index in range(4):
+			await RenderingServer.frame_post_draw
+		var frame := get_viewport().get_texture().get_image()
+		_check(frame != null and not frame.is_empty() and frame.save_png("res://.godot/" + str(shot[0])) == OK,
+				"Godot screenshot: " + str(shot[0]))
+	camera.queue_free()
+
+## Lis' asynchronous loader uses CC0 MultiMesh batches instead of FSProp nodes.
+func _check_forest_batched_decor(level: Node3D) -> void:
+	var roots := level.find_children("LisCC0Props", "Node3D", true, false)
+	_check(not roots.is_empty(), "Lis decorative batches are present")
+	if roots.is_empty():
+		return
+	var root := roots[0] as Node3D
+	var excluded: Array[RID] = []
+	for child in root.find_children("*", "CollisionObject3D", true, false):
+		excluded.append((child as CollisionObject3D).get_rid())
+	var player := level.get_node_or_null("Drone") as CollisionObject3D
+	if player != null:
+		excluded.append(player.get_rid())
+	get_tree().paused = false
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := level.get_world_3d().direct_space_state
+	var rq := PhysicsRayQueryParameters3D.new()
+	rq.collision_mask = 1
+	rq.exclude = excluded
+	var count := 0
+	var floating := 0
+	for child in root.find_children("*", "MultiMeshInstance3D", true, false):
+		var batch := child as MultiMeshInstance3D
+		if batch.multimesh == null or batch.multimesh.mesh == null:
+			continue
+		var saved_xforms: Array = batch.get_meta("qa_instance_transforms", [])
+		# Dummy/headless rendering does not expose instance transforms reliably.
+		for i in range(batch.multimesh.instance_count):
+			var instance_xf: Transform3D = saved_xforms[i] if i < saved_xforms.size() else batch.multimesh.get_instance_transform(i)
+			var xf := batch.global_transform * instance_xf
+			var bounds: AABB = xf * batch.multimesh.mesh.get_aabb()
+			rq.from = Vector3(xf.origin.x, bounds.position.y + 0.26, xf.origin.z)
+			rq.to = Vector3(xf.origin.x, bounds.position.y - 3.0, xf.origin.z)
+			var hit := space.intersect_ray(rq)
+			count += 1
+			if hit.is_empty() or bounds.position.y - float((hit["position"] as Vector3).y) > 0.25:
+				floating += 1
+	_check(count > 0 and floating == 0, "Lis batched decor checked=%d unsupported=%d" % [count, floating])
