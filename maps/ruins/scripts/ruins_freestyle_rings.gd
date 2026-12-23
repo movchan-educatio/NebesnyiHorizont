@@ -28,13 +28,13 @@ const GATES_DATA := [
 	# 1. START: Centered cleanly in the open viaduct bay ahead of Freestyle Spawn (21, 72)
 	{"pos": [21.0, 4.3, 47.0], "dir": [-0.30, 0.0, -0.95], "size": 3.8, "shape": FreestyleCourseScript.SHAPE_ARCH, "roll": 0.0, "col": "start", "tag": "Viaduct_Start"},
 	# 2. Central Yard approach toward Hall #3 North Gate
-	{"pos": [-22.0, 4.8, -14.0], "dir": [-0.95, -0.05, -0.30], "size": 3.4, "shape": FreestyleCourseScript.SHAPE_HEXAGON, "roll": -10.0, "col": "primary", "tag": "Yard_NorthApproach"},
+	{"pos": [-22.0, 6.2, -14.0], "dir": [-0.95, -0.05, -0.30], "size": 3.2, "shape": FreestyleCourseScript.SHAPE_HEXAGON, "roll": -10.0, "col": "primary", "tag": "Yard_NorthApproach"},
 	# 3. Hall #3 North Wall Gate Entry -> interior pass
-	{"pos": [-55.0, 3.2, -18.0], "dir": [0.0, 0.0, 1.0], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Hall3_NorthGate"},
+	{"pos": [-56.0, 3.2, -18.0], "dir": [0.0, 0.0, 1.0], "size": 2.0, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Hall3_NorthGate"},
 	# 4. Hall #3 South Wall Gate Exit
-	{"pos": [-55.0, 3.2, 2.0], "dir": [0.0, 0.0, 1.0], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Hall3_SouthGate"},
+	{"pos": [-56.0, 3.2, 2.0], "dir": [0.0, 0.0, 1.0], "size": 2.0, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Hall3_SouthGate"},
 	# 5. Climb up and drop through the Overpass collapsed 13 m deck gap
-	{"pos": [-39.1, 13.0, 21.8], "dir": [-0.30, -0.75, 0.59], "size": 3.6, "shape": FreestyleCourseScript.SHAPE_DIAMOND, "roll": 0.0, "col": "tech", "tag": "Overpass_CollapsedGap"},
+	{"pos": [-40.0, 13.8, 22.0], "dir": [-0.30, -0.60, 0.74], "size": 3.2, "shape": FreestyleCourseScript.SHAPE_DIAMOND, "roll": 0.0, "col": "tech", "tag": "Overpass_CollapsedGap"},
 	# 6. Main Factory Hall #1 East End Gate
 	{"pos": [-73.0, 3.2, 40.0], "dir": [-1.0, 0.0, 0.0], "size": 2.6, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Hall1_EastGate"},
 	# 7. Main Hall #1 Interior — under the moving overhead crane (crane is at y=9.2)
@@ -42,7 +42,7 @@ const GATES_DATA := [
 	# 8. Main Hall #1 West End Gate Exit
 	{"pos": [-137.0, 3.2, 40.0], "dir": [-1.0, 0.0, 0.0], "size": 2.6, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Hall1_WestGate"},
 	# 9. Ruin Shell #52 blown-out transverse ground breach
-	{"pos": [-92.0, 2.4, 88.0], "dir": [-0.25, 0.10, 0.96], "size": 1.8, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Ruin52_Breach"},
+	{"pos": [-92.0, 5.0, 88.0], "dir": [-0.87, 0.0, 0.50], "size": 2.0, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Ruin52_Breach"},
 	# 10. Cooling Tower Arch A Entry (crosses over train corridor safely at y >= 7 on approach)
 	{"pos": [-202.7, 3.8, 161.9], "dir": [-0.68, 0.08, 0.73], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_ARCH, "roll": 0.0, "col": "tech", "tag": "CoolingTower_ArchA"},
 	# 11. Cooling Tower Inner Hyperboloid Vertical Funnel Climb
@@ -50,33 +50,33 @@ const GATES_DATA := [
 	# 12. Cooling Tower Top Rim Exit (44 m)
 	{"pos": [-215.0, 45.8, 175.0], "dir": [0.92, -0.22, 0.32], "size": 4.8, "shape": FreestyleCourseScript.SHAPE_DIAMOND, "roll": 0.0, "col": "tech", "tag": "CoolingTower_RimExit"},
 	# 13. Slab Slalom West Weave
-	{"pos": [12.0, 3.2, 203.0], "dir": [0.96, 0.0, 0.28], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 14.0, "col": "primary", "tag": "SlabSlalom_West"},
+	{"pos": [15.0, 3.4, 201.5], "dir": [0.96, 0.0, 0.28], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 14.0, "col": "primary", "tag": "SlabSlalom_West"},
 	# 14. Slab Slalom East Weave
-	{"pos": [28.0, 3.4, 207.0], "dir": [0.95, 0.10, -0.28], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": -14.0, "col": "primary", "tag": "SlabSlalom_East"},
+	{"pos": [29.0, 3.6, 207.5], "dir": [0.98, 0.08, -0.18], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": -14.0, "col": "primary", "tag": "SlabSlalom_East"},
 	# 15. Torn Billboard Main Hole (4.68 x 4.58 m elevated steel panel opening)
 	{"pos": [146.06, 10.09, 148.72], "dir": [0.259, -0.05, -0.965], "size": 1.6, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Billboard_Hole1"},
 	# 16. Elevated Pipe Rack South Underpass (below 7 m multi-pipe rack)
 	{"pos": [215.0, 3.4, 88.0], "dir": [0.0, 0.0, -1.0], "size": 2.5, "shape": FreestyleCourseScript.SHAPE_ARCH, "roll": 0.0, "col": "primary", "tag": "PipeRack_UnderSouth"},
 	# 17. Elevated Pipe Rack North Underpass
-	{"pos": [215.0, 3.4, 52.0], "dir": [-0.35, 0.0, -0.94], "size": 2.5, "shape": FreestyleCourseScript.SHAPE_ARCH, "roll": 0.0, "col": "primary", "tag": "PipeRack_UnderNorth"},
+	{"pos": [215.0, 3.4, 56.0], "dir": [0.0, 0.0, -1.0], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_ARCH, "roll": 0.0, "col": "primary", "tag": "PipeRack_UnderNorth"},
 	# 18. East Warehouse East End Gate
 	{"pos": [198.0, 2.8, 45.0], "dir": [-1.0, 0.0, 0.0], "size": 2.1, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Warehouse_EastGate"},
 	# 19. East Warehouse West End Gate Exit
 	{"pos": [162.0, 2.8, 45.0], "dir": [-1.0, 0.0, 0.0], "size": 2.1, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Warehouse_WestGate"},
 	# 20. Ruin Shell #54 Wide Structural Breach
-	{"pos": [118.92, 2.3, -13.05], "dir": [-0.149, 0.0, -0.989], "size": 1.8, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Ruin54_Breach"},
+	{"pos": [118.0, 13.2, -13.0], "dir": [-0.15, 0.0, -0.99], "size": 2.6, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Ruin54_Breach"},
 	# 21. 54 m Corrugated Pipe Tunnel Entry
 	{"pos": [174.5, 6.0, -120.7], "dir": [0.819, 0.0, -0.574], "size": 3.0, "shape": FreestyleCourseScript.SHAPE_HEXAGON, "roll": 0.0, "col": "tech", "tag": "PipeTunnel_Entry"},
 	# 22. 54 m Pipe Tunnel Mid-Bore (under skylight tear)
 	{"pos": [195.0, 6.0, -135.0], "dir": [0.819, 0.0, -0.574], "size": 3.0, "shape": FreestyleCourseScript.SHAPE_HEXAGON, "roll": 0.0, "col": "tech", "tag": "PipeTunnel_Mid"},
 	# 23. 54 m Pipe Tunnel Exit (clear outside mouth before banking west)
-	{"pos": [221.2, 6.4, -153.4], "dir": [0.40, 0.20, -0.89], "size": 3.2, "shape": FreestyleCourseScript.SHAPE_HEXAGON, "roll": 0.0, "col": "tech", "tag": "PipeTunnel_Exit"},
+	{"pos": [222.0, 6.2, -154.0], "dir": [0.819, 0.08, -0.574], "size": 3.0, "shape": FreestyleCourseScript.SHAPE_HEXAGON, "roll": 0.0, "col": "tech", "tag": "PipeTunnel_Exit"},
 	# 24. Water Tower 4-Leg Steel Truss Thread
 	{"pos": [15.0, 7.2, -80.0], "dir": [-0.88, -0.10, -0.46], "size": 2.3, "shape": FreestyleCourseScript.SHAPE_DIAMOND, "roll": 0.0, "col": "tech", "tag": "WaterTower_Legs"},
 	# 25. Ruin Shell #57 Multi-Floor Breach
-	{"pos": [-45.8, 3.8, -144.8], "dir": [-0.95, 0.0, -0.31], "size": 2.0, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Ruin57_Breach"},
+	{"pos": [-45.8, 9.8, -144.8], "dir": [-0.95, 0.0, -0.31], "size": 2.6, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Ruin57_Breach"},
 	# 26. Container Bridge Missing-Container Tower Hole (12 m x 2.57 m slot!)
-	{"pos": [-222.85, 3.94, -156.50], "dir": [0.342, 0.0, 0.940], "size": 1.20, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "ContainerBridge_TowerHole"},
+	{"pos": [-213.4, 4.2, -159.9], "dir": [0.342, 0.0, 0.940], "size": 2.4, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "ContainerBridge_TowerHole"},
 	# 27. Factory Hall #2 End-to-End Pass (-130, 0, -62, -15 deg)
 	{"pos": [-130.0, 3.4, -62.0], "dir": [0.966, 0.05, 0.259], "size": 2.5, "shape": FreestyleCourseScript.SHAPE_SQUARE, "roll": 0.0, "col": "tech", "tag": "Hall2_Interior"},
 	# 28. Gantry Crane Frame -> South Avenue Finish

@@ -510,9 +510,9 @@ static func make_checkpoint(parent: Node3D, spec: Dictionary, idx: int,
 	if flat_dir.length_squared() < 0.0001:
 		flat_dir = Vector3.FORWARD
 	var look_dir := dir.normalized() if shape != SHAPE_ARCH else flat_dir.normalized()
-	if absf(look_dir.dot(Vector3.UP)) > 0.97:
-		look_dir = Vector3.FORWARD
-	var basis := Basis.looking_at(look_dir, Vector3.UP)
+	# Near-vertical freestyle gates need a different up reference, not a different normal.
+	var look_up := Vector3.FORWARD if absf(look_dir.dot(Vector3.UP)) > 0.97 else Vector3.UP
+	var basis := Basis.looking_at(look_dir, look_up)
 	if absf(roll) > 0.001 and shape != SHAPE_ARCH:
 		basis = basis.rotated(look_dir, roll)
 	gate.transform.basis = basis

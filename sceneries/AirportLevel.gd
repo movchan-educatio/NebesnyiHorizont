@@ -688,6 +688,17 @@ func _is_in_hangar_corridor(x: float, z_godot: float, pad: float = 16.0) -> bool
 	return false
 
 
+func _build_freestyle_exclusions() -> Array:
+	var excl: Array = []
+	for box in BUILDING_EXCLUSIONS:
+		excl.append(box)
+	excl.append([225.0, -325.0, 275.0, -275.0])  # FuelTanks actual footprint
+	excl.append([308.0, -352.0, 332.0, -328.0])  # WaterTower actual footprint
+	for wp in AirportRingsScript.waypoints():
+		excl.append(wp)
+	return excl
+
+
 func _is_in_freestyle_clear_zone(x: float, z_godot: float, extra_pad: float = 0.0) -> bool:
 	var zones := [
 		[-28.0, -40.0, 0.0, -8.0],     # North Apron Crate & Container Chicane
@@ -885,12 +896,12 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("HeliWreck.glb", Vector3(-480.0, _surface_h(-480.0, -15.0) - 0.25, -15.0), 0.8, true, "HeliWreck", 1.0, true, false, true)
 	_load_airport_model("RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, true, "RadarStation", 1.0, true, false, true)
 	_load_airport_model("RadarStation.glb", Vector3(-215.0, _surface_h(-215.0, -235.0), -235.0), -0.65, true, "RadarStation_West", 1.0, true, false, true)
-	_load_airport_model("FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, true, "FuelTanks", 1.0, true, false, true)
+	_load_airport_model("FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, true, "FuelTanks", 1.0, true, false, false)
 	_load_airport_model("Crane.glb", Vector3(118.0, _surface_h(118.0, 78.0), 78.0), -0.5, true, "Crane", 1.0, true)
 	_load_airport_model("Scaffold.glb", Vector3(112.0, _surface_h(112.0, 95.0), 95.0), 0.2, true, "Scaffold_Hall", 1.0, true)
 	_load_airport_model("Scaffold.glb", Vector3(240.0, _surface_h(240.0, 30.0), 30.0), -0.3, true, "Scaffold_Tower", 1.0, true)
 	_load_airport_model("Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, true, "Substation", 1.0, true, false, true)
-	_load_airport_model("WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, true, "WaterTower", 1.0, true, false, true)
+	_load_airport_model("WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, true, "WaterTower", 1.0, true, false, false)
 	_load_airport_model("CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, true, "CollapsedHangar", 1.0, true)
 
 	# Clean fly-through Hangars A, B, C + apron fly-through hangars (open 21x6m bore, hollow trimesh)
@@ -928,7 +939,7 @@ func _build_airport_world_structures() -> void:
 		_load_airport_model("Canopy.glb", Vector3(cp.x, _surface_h(cp.x, cp.z), cp.z),
 				cyaw, true, "Canopy_%d" % ci, 1.15, true)
 	# Wave 2: 64 large airport-themed freestyle structures + winter snowfall & vehicle snow tracks
-	FreestylePropsScript.populate(self, "airport", Callable(self, "_surface_h"), BUILDING_EXCLUSIONS, DEFAULT_SPAWN_POS, 64, 52.0, 520.0)
+	FreestylePropsScript.populate(self, "airport", Callable(self, "_surface_h"), _build_freestyle_exclusions(), DEFAULT_SPAWN_POS, 64, 52.0, 520.0)
 	WinterSnowScript.attach(self, Callable(self, "_surface_h"), 1.05)
 
 	var mast_spots := [
@@ -1007,12 +1018,12 @@ func _build_airport_world_structures_async() -> void:
 		["HeliWreck.glb", Vector3(-480.0, _surface_h(-480.0, -15.0) - 0.25, -15.0), 0.8, "HeliWreck", 1.0, true, true],
 		["RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, "RadarStation", 1.0, true, true],
 		["RadarStation.glb", Vector3(-215.0, _surface_h(-215.0, -235.0), -235.0), -0.65, "RadarStation_West", 1.0, true, true],
-		["FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, "FuelTanks", 1.0, true, true],
+		["FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, "FuelTanks", 1.0, true, false],
 		["Crane.glb", Vector3(118.0, _surface_h(118.0, 78.0), 78.0), -0.5, "Crane", 1.0, true, false],
 		["Scaffold.glb", Vector3(112.0, _surface_h(112.0, 95.0), 95.0), 0.2, "Scaffold_Hall", 1.0, true, false],
 		["Scaffold.glb", Vector3(240.0, _surface_h(240.0, 30.0), 30.0), -0.3, "Scaffold_Tower", 1.0, true, false],
 		["Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, "Substation", 1.0, true, true],
-		["WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, "WaterTower", 1.0, true, true],
+		["WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, "WaterTower", 1.0, true, false],
 		["CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, "CollapsedHangar", 1.0, true, false],
 		["Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, "Hangar_A", 1.20, false, false],
 		["Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, "Hangar_B", 1.20, false, false],
@@ -1055,7 +1066,7 @@ func _build_airport_world_structures_async() -> void:
 			return
 
 	if Global.play_mode != Global.PlayMode.TUTORIAL:
-		await FreestylePropsScript.populate_async(self, "airport", Callable(self, "_surface_h"), BUILDING_EXCLUSIONS, DEFAULT_SPAWN_POS, 64, 52.0, 520.0, Callable(self, "_maybe_yield_load"))
+		await FreestylePropsScript.populate_async(self, "airport", Callable(self, "_surface_h"), _build_freestyle_exclusions(), DEFAULT_SPAWN_POS, 64, 52.0, 520.0, Callable(self, "_maybe_yield_load"))
 		if not is_instance_valid(self):
 			return
 	WinterSnowScript.attach(self, Callable(self, "_surface_h"), 1.05)
