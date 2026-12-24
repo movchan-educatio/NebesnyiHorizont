@@ -68,8 +68,33 @@ func _run() -> void:
 		_report_navigation_devices()
 	if OS.get_cmdline_user_args().has("--lifecycle"):
 		await _audit_menu_lifecycle()
+		await _release_level()
+	if OS.get_cmdline_user_args().has("--render-terminal") and MenuUI.is_mobile_ui():
+		# Run the normal return path so the renderer drains level work with
+		# an active viewport before shutting down.
+		get_tree().current_scene = null
+		var menu_path := "res://GUI/mobile/MobileMenu.tscn"
+		await preload("res://scripts/util/async_scene_loader.gd").load_menu_async(get_tree(), menu_path)
+		var menu := get_tree().current_scene
+		_check(menu != null and menu.scene_file_path == menu_path, "mobile menu restored after review")
+		Audio.stop_menu_music()
+		await get_tree().create_timer(0.5).timeout
 	print("[DECOR_QA] failures=", failures)
 	get_tree().quit(0 if failures == 0 else 1)
+
+
+func _release_level() -> void:
+	var tree := get_tree()
+	tree.paused = false
+	var current := tree.current_scene
+	if current == null or current == self:
+		return
+	var old: WeakRef = weakref(current)
+	tree.current_scene = self
+	current.queue_free()
+	for frame in range(8):
+		await tree.process_frame
+	_check(old.get_ref() == null, "level released before next audit")
 
 
 func _audit_airport_decor() -> void:
@@ -109,6 +134,7 @@ func _audit_airport_decor() -> void:
 		_check(trim != null and trim.multimesh != null and trim.multimesh.use_colors
 				and trim.multimesh.instance_count > 100, "terminal finishes share one colored batch")
 		_check(sign != null and not sign.text.is_empty(), "terminal sign present")
+		_audit_terminal_contacts(level, terminal, trim)
 		if OS.get_cmdline_user_args().has("--render-terminal"):
 			await _capture_terminal_views(level, terminal)
 	_check(level.find_children("NewTerminal*", "MeshInstance3D", true, false).is_empty()
@@ -117,6 +143,52 @@ func _audit_airport_decor() -> void:
 	_check(level.find_children("HeroCab*", "MeshInstance3D", true, false).is_empty() 			and level.find_children("PHGantryCrane*", "MeshInstance3D", true, false).is_empty(),
 			"no detached duplicate decor in loaded scenery")
 	_check_land_decor(level, "airport", "_surface_h")
+	await _release_level()
+
+
+func _audit_terminal_contacts(level: Node3D, terminal: Node3D, trim: MultiMeshInstance3D) -> void:
+	# The terminal consists of axis-aligned boxes. Start at the buried foundation
+	# and walk actual contacts, so a floating group cannot support itself.
+	var bounds: Array[AABB] = []
+	var names: Array[String] = []
+	var attached: Array[int] = []
+	for node in terminal.find_children("*", "CollisionShape3D", true, false):
+		var shape := node as CollisionShape3D
+		var box := shape.shape as BoxShape3D
+		if box == null:
+			continue
+		var world_box: AABB = shape.global_transform * AABB(-box.size * 0.5, box.size)
+		if shape.position.y < 0.0:
+			var center := world_box.get_center()
+			var ground := float(level.call("_surface_h", center.x, center.z))
+			if world_box.position.y <= ground and world_box.end.y >= ground:
+				attached.append(bounds.size())
+		names.append(str(terminal.get_path_to(shape)))
+		bounds.append(world_box)
+	var solid_count := bounds.size()
+	# The dummy renderer cannot read back instance transforms reliably.
+	if DisplayServer.get_name() != "headless" and trim != null:
+		for i in range(trim.multimesh.instance_count):
+			var xf := trim.global_transform * trim.multimesh.get_instance_transform(i)
+			names.append("TerminalFinishes[%d]" % i)
+			bounds.append(xf * trim.multimesh.mesh.get_aabb())
+	var seen := {}
+	var cursor := 0
+	while cursor < attached.size():
+		var origin := attached[cursor]
+		seen[origin] = true
+		cursor += 1
+		var surface := bounds[origin].grow(0.002)
+		for i in range(bounds.size()):
+			if not seen.has(i) and surface.intersects(bounds[i]):
+				seen[i] = true
+				attached.append(i)
+	for i in range(bounds.size()):
+		if not seen.has(i):
+			print("[DECOR_QA] detached ", names[i], " bounds=", bounds[i])
+	_check(solid_count > 0 and seen.size() == bounds.size(),
+			"terminal contacts solids=%d finishes=%d detached=%d" % [
+				solid_count, bounds.size() - solid_count, bounds.size() - seen.size()])
 
 
 func _audit_other_land_map(scene_name: String, theme: String) -> void:
@@ -143,6 +215,7 @@ func _audit_other_land_map(scene_name: String, theme: String) -> void:
 		await _check_batched_decor(level, "OilRigCC0DeckProps", "OilRig deck", "OilRigDeck_")
 	else:
 		_check_land_decor(level, theme, "_terrain_height_at")
+	await _release_level()
 
 
 func _check_land_decor(level: Node3D, theme: String, height_method: String) -> void:
@@ -155,7 +228,7 @@ func _check_land_decor(level: Node3D, theme: String, height_method: String) -> v
 			continue
 		var bounds := AABB()
 		var found := false
-		for child in visual.get_children():
+		for child in visual.find_children("*", "MeshInstance3D", true, false):
 			var mesh_node := child as MeshInstance3D
 			if mesh_node == null or mesh_node.mesh == null:
 				continue
