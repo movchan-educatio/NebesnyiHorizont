@@ -76,5 +76,5 @@ Master FPV drone flight in ACRO, HORIZON, and ANGLE modes! Complete Flight Schoo
 
 - **No Account / Login Required:** All modes (Flight School, Training, Campaign, Special Ops, Hangar, Settings) are immediately playable offline with on-screen Touch Controls.
 - **Why Local Network Permission is Requested (`NSLocalNetworkUsageDescription`):**
-  The optional ELRS input uses local UDP port 11000 and HTTP /udpcontrol requests to the transmitter. Verify discovery, prompt timing and offline play with permission denied on a fresh installation.
+  Check GD-Sync LAN and online sessions for callsign, drone preset and lobby metadata. The optional ELRS input uses local UDP port 11000 and HTTP /udpcontrol requests to the transmitter. Verify discovery, prompt timing and offline play with permission denied on a fresh installation.
 - [Release checks and TestFlight script](MOBILE_ACCEPTANCE.md)

@@ -1,52 +1,33 @@
 # Політика конфіденційності / Privacy Policy — Sky Horizon
 
-**Дата набрання чинності / Effective Date:** 2026-11-27  
+**Статус / Status** — Проєкт / Draft
 **Версія застосунку / App Version:** 1.20.0 (Build 20)
 
 ---
 
-## Українська версія (UK)
+## Українська
 
-### 1. Збір персональних даних
-Симулятор **«Sky Horizon»** розроблений за принципом **повної приватності та офлайн-роботи**. Застосунок **не збирає, не зберігає на сторонніх серверах і не передає** жодних персональних даних, включаючи:
-- ім’я, електронну пошту, номер телефону чи облікові записи;
-- геолокацію або точні координати пристрою;
-- рекламні або аналітичні ідентифікатори (IDFA / IDFV);
-- фотографії, камеру, мікрофон, контакти або діагностичну телеметрію.
+**Проєкт для перевірки перед релізом.** У сольних режимах можна грати офлайн без облікового запису та пульта.
 
-### 2. Локальне збереження на пристрої
-Усі налаштування гри (графічний пресет, гучність аудіо, FPV Rates (RC / Super / Expo), калібрування стіків, прогрес Школи пілота, кампаній та спецоперацій) зберігаються **виключно локально** у захищеній пам’яті вашого iPhone або iPad (`user://`). Видалити ці дані можна в будь-який момент, видаливши застосунок із пристрою.
+### Дані на пристрої
+Гра зберігає налаштування графіки, звуку, інтерфейсу, керування й калібрування, прогрес, рекорди та вибрані оформлення. Для повторів можуть зберігатися траєкторії польотів. Якщо ви вибрали позивний, він зберігається в налаштуваннях меню.
 
-### 3. Дозвіл «Локальна мережа» (iOS Local Network — ELRS Wi-Fi)
-Застосунок запитує доступ до локальної мережі лише тоді, коли ви самі активуєте режим бездротового пульта керування **ExpressLRS (ELRS Wi-Fi)**. Дозвіл використовується виключно для прямого прийому пакетів керування по протоколу CRSF через локальний UDP-порт **11000** від вашого власного пульта (`10.0.0.1` / `192.168.4.1`). Жодні дані не надсилаються в інтернет або стороннім серверам. Відмова від дозволу локальної мережі не обмежує гру з сенсорними стіками чи Bluetooth/USB-геймпадами.
+### Додаткові мережеві функції
+Для з’єднання з пультом через ELRS Wi-Fi гра отримує локальні пакети керування через UDP 11000 і надсилає HTTP-запити до пульта. Якщо це підключення збережене як увімкнене, гра може спробувати запустити його при наступному старті. Сенсорне керування доступне окремо.
 
-### 4. Сторонні SDK та реклама
-У застосунку **відсутні** рекламні мережі, аналітичні сервіси, соціальні SDK та механізми відстеження між застосунками (`NSPrivacyTracking = false`).
+У проєкт інтегровано GD-Sync для гри в локальній мережі або через онлайн-сервіс. Під час підключення передаються позивний і вибрана модель дрона. Дані кімнати включають карту й режим гри. Уникайте персональних даних у позивному. Перед публікацією потрібно перевірити доступність цих режимів у збірці, отримувачів даних, строки зберігання й порядок видалення.
 
-### 5. Контакти та підтримка
-З питань конфіденційності або технічної підтримки звертайтеся:  
-GitHub Issues: https://github.com/movchan-educatio/NebesnyiHorizont/issues
+## English
 
----
+**Draft for release verification.** Solo modes allow offline play without an account or controller.
 
-## English Version (EN)
+### On-device data
+The game saves graphics, audio, interface, control and calibration preferences, progress, personal records and cosmetic choices. Replays may store flight paths. If you choose a callsign, it is saved in menu preferences.
 
-### 1. Zero Personal Data Collection
-**Sky Horizon** operates completely offline by design. The app does **not** collect, store on external servers, sell, or share any personal data, including:
-- names, email addresses, accounts, or contact lists;
-- location or GPS coordinates;
-- advertising or tracking identifiers (IDFA / telemetry);
-- camera, microphone, photos, or behavioral analytics.
+### Optional networking
+ELRS Wi-Fi uses local control packets on UDP port 11000 and HTTP requests to the transmitter. If you previously enabled this connection, the game may try to start it on launch. Touch controls work independently.
 
-### 2. Local On-Device Storage Only
-All simulator preferences—such as graphics preset, audio volumes, FPV rates (RC / Super / Expo), controller calibration, Flight School progress, and mission records—are saved strictly locally inside the app sandbox (`user://`) on your device. Deleting the app removes all local data.
+The project integrates GD-Sync for local or online multiplayer. When connected, the client shares your callsign and drone selection. Lobby data includes the map and game mode. Avoid personal details in your callsign. Availability in the release build, recipients, retention periods and deletion procedures still require verification.
 
-### 3. Optional Local Network Permission (iOS ELRS Wi-Fi)
-On iOS, Local Network permission is requested only when you choose to activate **ELRS Wi-Fi radio input** (`Пульт 3D / Radio 3D` or the ELRS guide). It is used solely to listen for local CRSF joystick packets on UDP port **11000** directly from your personal ExpressLRS transmitter (`10.0.0.1`). No traffic leaves your local Wi-Fi link. Declining Local Network permission never blocks offline flight with on-screen touch controls or standard Bluetooth/MFi controllers.
-
-### 4. Third-Party SDKs & Tracking
-**Sky Horizon** includes **zero** third-party ad networks, analytics SDKs, crash-reporting trackers, or cross-app tracking (`NSPrivacyTracking = false`).
-
-### 5. Contact & Support
-For support or privacy inquiries, please contact us via:  
-GitHub Issues: https://github.com/movchan-educatio/NebesnyiHorizont/issues
+## Підтримка / Support
+[GitHub Issues](https://github.com/movchan-educatio/NebesnyiHorizont/issues)

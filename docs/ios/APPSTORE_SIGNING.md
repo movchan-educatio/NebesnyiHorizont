@@ -1,7 +1,7 @@
 # Підписання TestFlight / App Store — чеклист готовності
 
 Цей файл описує поточний стан iOS-збірки та кроки після придбання акаунту Apple Developer Program.
-Workflow [`.github/workflows/ios.yml`](../../.github/workflows/ios.yml) **зберігає unsigned IPA для AltStore/Sideloadly**, але також повністю готовий до підписаної збірки та автозавантаження в TestFlight.
+Workflow [`.github/workflows/ios.yml`](../../.github/workflows/ios.yml) **зберігає unsigned IPA для AltStore/Sideloadly**, а для підписання й TestFlight потрібні окремі налаштування. Підписання цієї версії не перевірено.
 
 ---
 
@@ -9,9 +9,9 @@ Workflow [`.github/workflows/ios.yml`](../../.github/workflows/ios.yml) **збе
 
 - **`export_presets.cfg`:** `short_version="1.20.0"`, `version="20"`, `bundle_identifier="com.nebesnyihorizont.game"`, `min_ios_version="15.0"`, `ITSAppUsesNonExemptEncryption=false`, `UIRequiresFullScreen=true`.
 - **Privacy Manifest (`ios/PrivacyInfo.xcprivacy`):** створений і автоматично інтегрується в `.app` під час CI-збірки (FileTimestamp `C617.1`, UserDefaults `CA92.1`, SystemBootTime `35F9.1`, DiskSpace `E174.1`; `NSPrivacyTracking=false`, `NSPrivacyCollectedDataTypes=[]`).
-- **Local Network (ELRS Wi-Fi UDP 11000):** на iOS сокет не відкривається на холодному старті — дозвіл запитується лише коли користувач сам відкриває `Пульт 3D / Radio 3D` або інструкцію ELRS.
+- **Локальна мережа**. Перевірте холодний старт із вимкненим і збереженим активним ELRS. Перевірте UDP 11000, HTTP-запити до пульта та режим LAN у GD-Sync.
 - **App Store вимоги UI:** приховані кнопки `Quit / Вихід` на iOS у `StartScreen.gd`, `MainMenu.gd`, `PauseMenu.gd`; додано модальне вікно `Конфіденційність та ліцензії` в `MobileMenu.gd` → Система; оптимізовано розмір бандлу (~112 МБ мертвих активів виключено).
-- **Публічні сторінки та скриншоти:** готові [`PRIVACY_POLICY.md`](../../PRIVACY_POLICY.md), [`docs/privacy.html`](../privacy.html), [`docs/support.html`](../support.html), метадані [`docs/APPSTORE_LISTING.md`](../APPSTORE_LISTING.md) та скриншоти iPhone 6.7" / iPad 13" у `docs/appstore_screenshots/`.
+- **Блокери**. Обидва URL із [метаданих](../APPSTORE_LISTING.md) повернули HTTP 404. Потрібні публічні сторінки, перевірка даних GD-Sync та знімки поточної підписаної збірки на пристроях.
 - **Team ID у preset:** тимчасовий placeholder `ABCDE12345` — треба замінити на реальний 10-символьний Team ID власника перед App Store релізом.
 
 ---
@@ -30,5 +30,5 @@ Workflow [`.github/workflows/ios.yml`](../../.github/workflows/ios.yml) **збе
    - *(Для авто-відправки в TestFlight прямо з CI)*: `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_BASE64`.
 4. **Оновити `export_presets.cfg`:** вписати реальний `application/app_store_team_id` замість `ABCDE12345`.
 5. **Опублікувати `docs/privacy.html` та `docs/support.html`:** увімкнути GitHub Pages (Settings → Pages → branch/docs) і вказати URL в App Store Connect.
-6. **Запустити `ios.yml` workflow:** завантажити скриншоти з `docs/appstore_screenshots/`, вставити тексти з `docs/APPSTORE_LISTING.md`, заповнити App Privacy (**Data Not Collected**), протестувати TestFlight-збірку на реальному iPhone та відправити на App Review.
+6. Звірте [чеклист пристроїв](../MOBILE_ACCEPTANCE.md), вікову анкету й App Privacy із фактичною поведінкою підписаної збірки. Перед завантаженням переконайтеся, що номер збірки вільний.
 7. **Юридична ревізія асетів:** перед комерційним релізом переглянути походження сторонніх моделей/звуків із [`CREDITS.md`](../../CREDITS.md).

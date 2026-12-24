@@ -6350,37 +6350,8 @@ func _open_legal_modal() -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vbox.add_child(scroll)
 
-	var credits_txt := ""
-	if FileAccess.file_exists("res://CREDITS.md"):
-		credits_txt = FileAccess.get_file_as_string("res://CREDITS.md").strip_edges()
-	if credits_txt.is_empty():
-		credits_txt = (
-			"© 2026 Sky Horizon. All Rights Reserved.\n"
-			+ "• Godot Engine — MIT License (https://godotengine.org/license)\n"
-			+ "• ambientCG PBR Textures (Concrete034, Bricks075A, Metal032, RoofingTiles006) — CC0 1.0 Universal\n"
-			+ "• Poly Haven Sky (kloofendal_sky) — CC0 1.0 Universal\n"
-			+ "• Stylized Explosion FX Vol.2 (Binbun3D) — CC0 1.0 Universal\n"
-			+ "• Procedural 44.1 kHz SFX & Game Code — Sky Horizon"
-		)
-
-	var legal_txt := (
-		"ПОЛІТИКА КОНФІДЕНЦІЙНОСТІ («SKY HORIZON»)\n"
-		+ "• Симулятор не збирає, не зберігає на серверах і не передає третім особам жодних персональних даних, аналітики, ідентифікаторів пристрою чи геолокації.\n"
-		+ "• Прогрес кампаній, калібрування пульта, налаштування графіки та звуку зберігаються виключно локально на вашому пристрої.\n"
-		+ "• Доступ до «Локальної мережі» (iOS) використовується лише коли ви самі відкриваєте режим ELRS Wi-Fi для прийому пакетів керування з вашого пульта (CRSF по UDP порту 11000, без виходу в інтернет).\n"
-		+ "• У застосунку відсутні рекламні SDK, аналітичні трекери та покупки.\n\n"
-		+ "ЛІЦЕНЗІЇ ТА АВТОРИ АСЕТІВ:\n"
-		+ credits_txt
-	) if not is_en else (
-		"PRIVACY POLICY (SKY HORIZON)\n"
-		+ "• This simulator collects, stores on servers, and shares zero personal data, analytics, device identifiers, location, camera, or microphone data.\n"
-		+ "• All campaign progress, controller calibrations, rates, and audio/graphics settings stay strictly on your device.\n"
-		+ "• iOS Local Network permission is only requested when you activate ELRS Wi-Fi radio input to receive local CRSF packets on UDP port 11000 from your RC transmitter.\n"
-		+ "• Zero ad SDKs, third-party analytics, or tracking.\n\n"
-		+ "THIRD-PARTY ASSET CREDITS:\n"
-		+ credits_txt
-	)
-	var body_lbl := _label(legal_txt, 14, VoltThemeScript.TEXT)
+	var legal_txt := preload("res://GUI/mobile/MobileNotices.gd").content(is_en)
+	var body_lbl := _label(legal_txt, 17, VoltThemeScript.TEXT)
 	body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(body_lbl)

@@ -17,8 +17,11 @@ func _run() -> void:
 		var menu := MENU.instantiate()
 		add_child(menu)
 		await get_tree().create_timer(1.2).timeout
-		for page in ["main", "play"]:
-			menu.call("_show", page)
+		for page in ["main", "play", "privacy"]:
+			if page == "privacy":
+				menu.call("_open_legal_modal")
+			else:
+				menu.call("_show", page)
 			await get_tree().create_timer(0.45).timeout
 			var tag := "%s_%d" % [page, target.x]
 			await _save(out.path_join(tag + ".png"))
