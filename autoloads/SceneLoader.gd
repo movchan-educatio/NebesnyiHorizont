@@ -29,6 +29,21 @@ enum State {
 const PURGE_WAIT_FRAMES := 2
 const READY_STALL_TIMEOUT_MS := 18000
 const READY_HARD_CAP_MS := 35000
+const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
+var _mobile_watchdog := preload("res://scripts/util/mobile_build_watchdog.gd").new()
+
+
+func _mobile_load() -> bool:
+	return OS.has_feature("mobile") or OS.get_environment("QA_SIMULATE_IOS") == "1" or OS.get_environment("MOBILE_UI") == "1"
+
+
+func _notification(what: int) -> void:
+	if not OS.has_feature("mobile"):
+		return
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		_mobile_watchdog.suspend(true, Time.get_ticks_msec())
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		_mobile_watchdog.suspend(false, Time.get_ticks_msec())
 
 var _state: int = State.IDLE
 var _wait_frames: int = 0
@@ -82,7 +97,7 @@ func start_level_load(scene_path: String, map_id: String, mode: int,
 	if tree == null or tree.root == null:
 		return false
 	if _state != State.IDLE:
-		if Time.get_ticks_msec() - _load_started_ms > READY_HARD_CAP_MS:
+		if not _mobile_load() and Time.get_ticks_msec() - _load_started_ms > READY_HARD_CAP_MS:
 			push_warning("[SceneLoader] stale load state detected — force resetting")
 			_abort_to_idle(false)
 		else:
@@ -136,7 +151,7 @@ func start_menu_load(menu_scene_path: String) -> bool:
 	if tree == null or tree.root == null:
 		return false
 	if _state != State.IDLE:
-		if Time.get_ticks_msec() - _load_started_ms > READY_HARD_CAP_MS:
+		if not _mobile_load() and Time.get_ticks_msec() - _load_started_ms > READY_HARD_CAP_MS:
 			push_warning("[SceneLoader] stale load state detected in start_menu_load — force resetting")
 			_abort_to_idle(false)
 		else:
@@ -417,6 +432,7 @@ func _process(_delta: float) -> void:
 			_ready_deadline_ms = _stage_start_ms + READY_STALL_TIMEOUT_MS
 			_ready_hard_deadline_ms = _stage_start_ms + READY_HARD_CAP_MS
 			_last_seen_pct = float(inst.get("_load_progress_pct")) if "_load_progress_pct" in inst else -1.0
+			_mobile_watchdog.begin(_stage_start_ms, _last_seen_pct)
 			_state = State.WAIT_LEVEL_BUILD
 
 		State.WAIT_LEVEL_BUILD:
@@ -430,6 +446,21 @@ func _process(_delta: float) -> void:
 				if cur_pct > _last_seen_pct + 0.05:
 					_last_seen_pct = cur_pct
 					_ready_deadline_ms = mini(now_ms + READY_STALL_TIMEOUT_MS, _ready_hard_deadline_ms)
+				if _mobile_load():
+					if _mobile_watchdog.expired(now_ms, cur_pct):
+						push_warning("[SceneLoader] stalled mobile build %s at %.1f%%, returning to menu" % [_map_id, cur_pct])
+						_last_load_metrics = {
+							"map_id": _map_id, "duration_ms": now_ms - _load_started_ms,
+							"level_ready_ms": now_ms - _stage_start_ms,
+							"level_ready": false, "timed_out": true,
+						}
+						_suspend_outgoing_scene_3d(_target_scene)
+						_abort_to_idle(true)
+						if _state == State.IDLE:
+							start_menu_load(MOBILE_MENU)
+					else:
+						_progress_frames += 1
+					return
 				if now_ms >= _ready_deadline_ms or now_ms >= _ready_hard_deadline_ms:
 					_timed_out = true
 					push_warning("[SceneLoader] level_ready timeout map=%s after=%dms at %.1f%% — forcing reveal" % [
