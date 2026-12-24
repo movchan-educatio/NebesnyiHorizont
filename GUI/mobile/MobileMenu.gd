@@ -6779,6 +6779,17 @@ func _spacer(height: float, flags: int = Control.SIZE_SHRINK_CENTER) -> Control:
 	return c
 
 
+func _release_preview(holder: Node3D) -> void:
+	if not is_instance_valid(holder):
+		return
+	# Release per-instance mesh bindings before the preview subtree is destroyed.
+	# Leave shared catalog meshes and their surface materials untouched.
+	for instance in holder.find_children("*", "MeshInstance3D", true, false):
+		instance.mesh = null
+	for child in holder.get_children():
+		child.queue_free()
+
+
 func _exit_tree() -> void:
 	if _async_load_active and _async_load_path != "":
 		# Drain the pending request so the worker thread never outlives the menu.
@@ -6802,14 +6813,8 @@ func _exit_tree() -> void:
 		_prefetch_timer = null
 	if DroneCatalog != null and DroneCatalog.has_method("flush_prefetch"):
 		DroneCatalog.call("flush_prefetch")
-	if _hero_holder != null and is_instance_valid(_hero_holder):
-		for c in _hero_holder.get_children():
-			if is_instance_valid(c):
-				c.queue_free()
-	if _hangar_holder != null and is_instance_valid(_hangar_holder):
-		for c in _hangar_holder.get_children():
-			if is_instance_valid(c):
-				c.queue_free()
+	_release_preview(_hero_holder)
+	_release_preview(_hangar_holder)
 	if not _handing_off_loading and _loading_layer != null and is_instance_valid(_loading_layer):
 		_loading_layer.queue_free()
 		_loading_layer = null
