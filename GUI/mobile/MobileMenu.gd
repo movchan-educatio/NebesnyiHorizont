@@ -9,6 +9,7 @@
 ##   - Self-contained navigation (pause menu and flight returns cleanly to this menu)
 extends Control
 
+const SafeMargins = preload("res://GUI/mobile/SafeMargins.gd")
 const ROUNDED_SHADER: Shader = preload("res://GUI/mobile/rounded_rect.gdshader")
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const GlbMaterialUtilsScript = preload("res://scripts/util/glb_material_utils.gd")
@@ -1111,22 +1112,13 @@ func _update_perf_bars(store: Dictionary, p: Dictionary) -> void:
 			lbl.text = "%s %d%%" % [t_str, v_pct]
 
 
+func _read_mobile_safe_area() -> Dictionary:
+	return MenuUI.get_safe_margins(_vsize())
+
+
 func _build_root() -> void:
-	var s := _vsize()
-	var margin := MarginContainer.new()
+	var margin := SafeMargins.new(_read_mobile_safe_area, Vector4i(22, 10, 22, 12))
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
-	# iPhone / Notch / Dynamic Island & Home indicator Safe Area Handling
-	var safe_m: Dictionary = MenuUI.get_safe_margins(s)
-	var left_pad := maxi(22, int(safe_m.get("left", 0)))
-	var right_pad := maxi(22, int(safe_m.get("right", 0)))
-	var top_pad := maxi(10, int(safe_m.get("top", 0)))
-	var bottom_pad := maxi(12, int(safe_m.get("bottom", 0)))
-
-	margin.add_theme_constant_override("margin_left", left_pad)
-	margin.add_theme_constant_override("margin_right", right_pad)
-	margin.add_theme_constant_override("margin_top", top_pad)
-	margin.add_theme_constant_override("margin_bottom", bottom_pad)
 	add_child(margin)
 
 	_root = VBoxContainer.new()
@@ -3695,12 +3687,8 @@ func _build_mobile_briefing_modal(host: Control, is_en: bool) -> void:
 			Color(0.039, 0.039, 0.045, 0.99), VoltThemeScript.YELLOW_BORDER, 2, 16))
 	host.add_child(_briefing_modal)
 
-	var safe_m: Dictionary = MenuUI.get_safe_margins(_vsize())
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", maxi(24, int(safe_m.get("left", 0))) + _gap(12))
-	margin.add_theme_constant_override("margin_right", maxi(24, int(safe_m.get("right", 0))) + _gap(12))
-	margin.add_theme_constant_override("margin_top", maxi(18, int(safe_m.get("top", 0))) + _gap(8))
-	margin.add_theme_constant_override("margin_bottom", maxi(18, int(safe_m.get("bottom", 0))) + _gap(8))
+	var margin := SafeMargins.new(_read_mobile_safe_area, Vector4i(24, 18, 24, 18),
+			Vector4i(_gap(12), _gap(8), _gap(12), _gap(8)))
 	_briefing_modal.add_child(margin)
 
 	var bv := VBoxContainer.new()
@@ -6216,12 +6204,7 @@ func _build_settings_tab_sys() -> void:
 			else ("Automatic insets for Notch, Dynamic Island and Home bar" if is_en else "Автоматичні поля від динамічного острова (Dynamic Island) та закруглень"),
 			12 if compact else 14, VoltThemeScript.STONE_DIM))
 	safe_box.add_child(safe_info)
-	var sm := MenuUI.get_safe_margins(_vsize())
 	var safe_tag_text := "ACTIVE" if is_en else "АКТИВНА"
-	if not compact:
-		safe_tag_text = ("ACTIVE (L%d T%d R%d B%d)" if is_en else "АКТИВНА (Л%d В%d П%d Н%d)") % [
-			int(sm.get("left", 0)), int(sm.get("top", 0)),
-			int(sm.get("right", 0)), int(sm.get("bottom", 0))]
 	var safe_tag := _label(safe_tag_text, 15, VoltThemeScript.GOOD, VoltThemeScript.font_mono())
 	safe_box.add_child(safe_tag)
 	sv.add_child(safe_box)
@@ -6313,13 +6296,9 @@ func _open_legal_modal() -> void:
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(backdrop)
 
-	var sm := MenuUI.get_safe_margins(_vsize())
-	var margin := MarginContainer.new()
+	var margin := SafeMargins.new(_read_mobile_safe_area, Vector4i.ZERO,
+			Vector4i(_gap(28), _gap(18), _gap(28), _gap(18)))
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", int(sm["left"]) + _gap(28))
-	margin.add_theme_constant_override("margin_right", int(sm["right"]) + _gap(28))
-	margin.add_theme_constant_override("margin_top", int(sm["top"]) + _gap(18))
-	margin.add_theme_constant_override("margin_bottom", int(sm["bottom"]) + _gap(18))
 	backdrop.add_child(margin)
 
 	var card := _panel(Color(0.039, 0.039, 0.045, 0.99), VoltThemeScript.YELLOW_BORDER, 2, 16)
@@ -6374,13 +6353,9 @@ func _open_elrs_guide_modal() -> void:
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(backdrop)
 
-	var sm := MenuUI.get_safe_margins(_vsize())
-	var margin := MarginContainer.new()
+	var margin := SafeMargins.new(_read_mobile_safe_area, Vector4i.ZERO,
+			Vector4i(_gap(28), _gap(18), _gap(28), _gap(18)))
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", int(sm["left"]) + _gap(28))
-	margin.add_theme_constant_override("margin_right", int(sm["right"]) + _gap(28))
-	margin.add_theme_constant_override("margin_top", int(sm["top"]) + _gap(18))
-	margin.add_theme_constant_override("margin_bottom", int(sm["bottom"]) + _gap(18))
 	backdrop.add_child(margin)
 
 	var card := _panel(Color(0.039, 0.039, 0.045, 0.99), VoltThemeScript.YELLOW_BORDER, 2, 16)
