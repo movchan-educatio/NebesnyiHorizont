@@ -124,3 +124,13 @@ docs/ios/mobile_qa_build20.csv
 - P1 і P4 — GUI/mobile/SafeMargins.gd, GUI/mobile/MobileMenu.gd, test/qa_mobile_safe_area.gd і .tscn.
 - P2 — sceneries/AirportLevel.gd, test/qa_visual_decor.gd, tools/capture_mobile_map_previews.gd.
 - Документація — docs/ios/MOBILE_QA_BUILD20.md та docs/ios/mobile_qa_shader_cache.csv. Локальна галерея розширена до 84 кадрів.
+
+## Картки вибору карти після візуального огляду
+
+✅ Оновлено чотири PNG 1280×720 у Assets/Branding. Інструмент знімання віддає перевагу першому ракурсу, якщо огляд не перекритий. Для Airport це фасад термінала, для Lis — ближній план річки, для OilRig — освітлений бік платформи, для Ruins — промисловий квартал із трубами.
+
+✅ Windows, Godot 4.8, Vulkan Mobile, 1280×590. У test/qa_mobile_menu_cards.tscn перевірено видимість і шлях кожної текстури, вибір усіх чотирьох карт українською й англійською, підписи кнопок та збереження SubViewport під час зміни мови. Після завершення імпорту пройшов і headless-тест розмірів. Перевірка скриптів — 221 без помилок, перевірка меню — 21 сцена без провалів, безпечні відступи — 0 порушень.
+
+Локальні кадри в qa_shots/cards_before, qa_shots/cards_final (по три ракурси) та qa_shots/cards_verified. Папку qa_shots виключено зі сканування ресурсів Godot. У журналі імпорту зафіксовано Safe save failed та повідомлення GD-Sync про editor_script_saved. Контрольні суми вихідних PNG збіглися з даними кешу всіх чотирьох карт.
+
+⬜ Залишаються перевірка на iPhone та iPad і виправлення дальньої межі деталізації Lis у самій грі.

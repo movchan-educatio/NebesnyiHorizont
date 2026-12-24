@@ -87,8 +87,11 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 
 	var best_img: Image = null
 	var best_score := -INF
+	var preferred_img: Image = null
 	var captured := 0
-	for pose in _candidate_poses(map_id, level):
+	var poses := _candidate_poses(map_id, level)
+	for index in poses.size():
+		var pose := poses[index]
 		var pos: Vector3 = pose["pos"]
 		var target: Vector3 = pose["target"]
 		cam.global_position = pos
@@ -103,6 +106,10 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 		var img := get_viewport().get_texture().get_image()
 		if img == null:
 			continue
+		# The first pose is composed for the menu's center crop. Contrast
+		# alone can favor sun glare on the water or a roof in the foreground.
+		if index == 0 and not blocked:
+			preferred_img = img
 		if not review_dir.is_empty() and captured < 3:
 			var path := review_dir.path_join("%s_view_%d.png" % [map_id, captured + 1])
 			if img.save_png(path) == OK:
@@ -114,6 +121,8 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 			best_score = score
 			best_img = img
 	var ok := false
+	if preferred_img != null:
+		best_img = preferred_img
 	if best_img != null:
 		best_img.convert(Image.FORMAT_RGB8)
 		if best_img.get_width() != OUT_W or best_img.get_height() != OUT_H:
@@ -123,7 +132,8 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 		if not review_dir.is_empty():
 			out_path = review_dir.path_join("mobile_map_%s.png" % map_id)
 		var err := best_img.save_png(out_path)
-		print("[PREVIEW] %s -> %s (score %.3f, err %d)" % [map_id, out_path, best_score, err])
+		print("[PREVIEW] %s -> %s (%s, err %d)" % [map_id, out_path,
+				"preferred" if preferred_img != null else "fallback", err])
 		ok = err == OK and (review_dir.is_empty() or captured == 3)
 	else:
 		push_warning("capture_mobile_map_previews: no image for %s" % map_id)
@@ -245,12 +255,13 @@ func _candidate_poses(map_id: String, level: Node3D) -> Array[Dictionary]:
 			var c := box.get_center() if box.size != Vector3.ZERO else Vector3(0.0, 40.0, 0.0)
 			var r := maxf(maxf(box.size.x, box.size.z) * 0.5, 120.0)
 			poses.append_array(_orbit_poses(c, r * 1.25, maxf(box.size.y, 80.0) * 0.9 + 40.0,
-					-box.size.y * 0.15, 0.8))
+					-box.size.y * 0.15, 0.8 + PI * 0.5))
 		"lis_forest_freestyle":
 			var c := _interest_center(level, 330.0, 22.0)
-			poses.append_array(_orbit_poses(c, 280.0, 145.0, -4.0, 0.7))
+			poses.append_array(_orbit_poses(c, 105.0, 48.0, -4.0, 0.7 + PI * 0.5))
 		"airport":
-			# Frame the control tower, terminal apron, fuel tanks, and runway markings cleanly.
+			# Look back at the terminal from the apron, clear of the roof.
+			poses.append({"pos": Vector3(-116, 52.65, -99.2), "target": Vector3(-31.8, 12.65, 24.6)})
 			var base_y := _ground_y(level, 0.0, -20.0)
 			var tower_aim := Vector3(0.0, base_y + 10.0, -25.0)
 			poses.append({"pos": Vector3(110.0, base_y + 38.0, 95.0), "target": tower_aim})
