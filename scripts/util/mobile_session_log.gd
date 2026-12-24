@@ -1,0 +1,107 @@
+extends Node
+
+## Opt-in QA only. Intervals measure engine process frames, not GPU presentation.
+const DURATION_US := 1800_000_000
+const WINDOW_US := 30_000_000
+var _file: FileAccess
+var _start := 0
+var _last := 0
+var _elapsed := 0
+var _window := 0
+var _frames := PackedInt64Array()
+var _suspended := false
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_start = Time.get_ticks_usec()
+	var path := "user://mobile_session_%d_%d.jsonl" % [int(Time.get_unix_time_from_system()), _start]
+	_file = FileAccess.open(path, FileAccess.WRITE)
+	if _file == null:
+		push_warning("Cannot create mobile QA log")
+		queue_free()
+		return
+	print("[MOBILE_SESSION] ", ProjectSettings.globalize_path(path))
+	_write("start", {"platform": OS.get_name(), "version": ProjectSettings.get_setting("application/config/version")})
+
+
+func _write(event: String, values: Dictionary = {}) -> void:
+	if _file == null:
+		return
+	var scene := get_tree().current_scene
+	var row := {
+		"event": event, "wall_ms": (Time.get_ticks_usec() - _start) / 1000,
+		"active_ms": _elapsed / 1000, "scene": scene.scene_file_path if scene != null else "",
+		"static_bytes": OS.get_static_memory_usage(),
+		"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
+		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+	}
+	row.merge(values)
+	_file.store_line(JSON.stringify(row))
+	_file.flush()
+
+
+static func summarize(frames: PackedInt64Array, duration: int) -> Dictionary:
+	if frames.is_empty() or duration <= 0:
+		return {}
+	frames.sort()
+	var result := {"frames": frames.size(), "process_fps": frames.size() * 1000000.0 / duration}
+	for percentile in [50, 95, 99, 100]:
+		var index := ceili(float(percentile) * frames.size() / 100.0) - 1
+		result["p%d_ms" % percentile] = frames[index] / 1000.0
+	return result
+
+
+func _flush_window() -> void:
+	if _frames.is_empty():
+		return
+	_write("frames", summarize(_frames, _window))
+	_frames.clear()
+	_window = 0
+
+
+func _process(_delta: float) -> void:
+	if _suspended or _file == null:
+		return
+	var now := Time.get_ticks_usec()
+	if _last > 0:
+		var interval := now - _last
+		_frames.append(interval)
+		_elapsed += interval
+		_window += interval
+	_last = now
+	if _window >= WINDOW_US:
+		_flush_window()
+	if _elapsed >= DURATION_US:
+		_finish("complete")
+		queue_free()
+
+
+func _notification(what: int) -> void:
+	if _file == null:
+		return
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			if not _suspended:
+				_suspended = true
+				_flush_window()
+				_write("background")
+		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
+			if _suspended:
+				_last = 0
+				_suspended = false
+				_write("foreground")
+		NOTIFICATION_OS_MEMORY_WARNING:
+			_write("memory_warning")
+
+
+func _finish(event: String) -> void:
+	if _file != null:
+		_flush_window()
+		_write(event)
+		_file.close()
+		_file = null
+
+
+func _exit_tree() -> void:
+	_finish("interrupted")

@@ -59,6 +59,8 @@ var _app_backgrounded := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if OS.get_environment("QA_MOBILE_SESSION") == "1" and (OS.has_feature("ios") or OS.get_environment("QA_SIMULATE_IOS") == "1"):
+		add_child(preload("res://scripts/util/mobile_session_log.gd").new())
 	var tree := get_tree()
 	if tree != null and not tree.node_added.is_connected(_on_tree_node_added):
 		tree.node_added.connect(_on_tree_node_added)
