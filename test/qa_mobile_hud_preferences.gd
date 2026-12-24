@@ -49,7 +49,7 @@ func _run() -> void:
 		var prior_mode: int = Global.play_mode
 		Global.play_mode = Global.PlayMode.TRAINING
 		var start_hint := String(level.call("_idle_start_hint"))
-		_check(start_hint.contains("АРМ") and not start_hint.contains("SPACE"),
+		_check(start_hint.contains("ARM") and not start_hint.contains("SPACE"),
 				"mobile launch prompt refers to the ARM control")
 		Global.play_mode = prior_mode
 		level.free()

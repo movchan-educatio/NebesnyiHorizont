@@ -146,7 +146,8 @@ var _kropyva_panel: Control = null
 var _kropyva_canvas: Control = null
 var _briefing_fiber_btn: Button = null
 var _briefing_flank_btn: Button = null
-var _play_caption: Label
+const FlightCaption := preload("res://GUI/mobile/FlightCaption.gd")
+var _play_caption: FlightCaption
 var _mission_intel_panel: PanelContainer = null
 var _mission_intel_title: Label = null
 var _mission_intel_stages: Label = null
@@ -3255,7 +3256,7 @@ func _build_play() -> void:
 	v.add_theme_constant_override("separation", _gap(5))
 	screen.add_child(v)
 
-	v.add_child(_label("ВИБІР ВИЛЬОТУ ТА РЕЖИМУ", 20, VoltThemeScript.TEXT, VoltThemeScript.font_display()))
+	v.add_child(_label("MODE AND MAP" if MenuUI.is_english() else "РЕЖИМ І КАРТА", 20, VoltThemeScript.TEXT, VoltThemeScript.font_display()))
 
 	# Mode tabs (strictly: Tutorial -> Training -> Combat)
 	var modes_row := HBoxContainer.new()
@@ -3498,16 +3499,20 @@ func _build_play() -> void:
 	bottom_center.add_theme_constant_override("separation", _gap(4))
 	v.add_child(bottom_center)
 
-	_play_caption = _label("", 13, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+	_play_caption = FlightCaption.new()
+	_play_caption.add_theme_font_override("font", VoltThemeScript.font_ui())
+	_play_caption.add_theme_font_size_override("font_size", _fs(16))
+	_play_caption.add_theme_color_override("font_color", VoltThemeScript.TEXT)
+	_play_caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_play_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bottom_center.add_child(_play_caption)
-	_update_play_caption()
 	bottom_center.add_child(_build_weapon_row("flight"))
+	_update_play_caption()
 
 	var start_mission_btn := _button("ПОЧАТИ ВИЛІТ", 46, true)
 	start_mission_btn.icon = MenuIcons.icon_play(VoltThemeScript.TEXT_DARK, 18)
 	start_mission_btn.add_theme_constant_override("h_separation", _gap(8))
-	start_mission_btn.custom_minimum_size = Vector2(_fs(400), _fs(46))
+	start_mission_btn.custom_minimum_size = Vector2(_fs(460), maxf(48, _fs(60)))
 	start_mission_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	start_mission_btn.pressed.connect(_launch)
 	bottom_center.add_child(start_mission_btn)
@@ -4050,10 +4055,11 @@ func _update_play_caption() -> void:
 		else:
 			mission_tag = " · TAC-0%d · %s" % [_selected_mission, d_tag]
 	var dname := MenuUI.translate_text(DroneCatalog.get_drone_name(Global.drone_preset))
-	if MenuUI.is_english():
-		_play_caption.text = "SELECTED: %s // %s%s // CRAFT: %s" % [map_name, mode_name, mission_tag, dname]
-	else:
-		_play_caption.text = "ОБРАНО: %s // %s%s // ДРОН: %s" % [map_name, mode_name, mission_tag, dname]
+	var selector := _play_caption.get_parent().get_node_or_null("WeaponSelectorRow") as Control
+	if selector != null:
+		selector.visible = _selected_mode == Global.PlayMode.COMBAT
+	var detail := ("%s%s // CRAFT: %s" if is_en else "%s%s // ДРОН: %s") % [mode_name, mission_tag, dname]
+	_play_caption.configure(_selected_mode, is_en, map_name, detail)
 	var spec := MissionCatalog.get_spec(_selected_mode, _selected_mission, _selected_special, _selected_map, is_en, Global.difficulty)
 	if _mission_intel_title != null and is_instance_valid(_mission_intel_title):
 		_mission_intel_title.text = "[%s] %s  ·  %s" % [
