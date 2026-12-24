@@ -1,9 +1,9 @@
 # Небесний горизонт — FPV-симулятор дрона (v1.20.0 · Build 20)
 
-FPV-симулятор бойового/цивільного дрона на **Godot 4.6 / 4.7 (iOS)**. Містить
-5 деталізованих карт, Школу пілота, фрістайл-траси з воротами, бойові місії та спецоперації.
+FPV-симулятор бойового/цивільного дрона на **Godot 4.8 (iOS)**. Містить
+4 активні карти (Airport, Ruins, Lis, OilRig), Школу пілота, фрістайл-траси з воротами, бойові місії та спецоперації.
 
-> Цільова платформа: **iOS (App Store pre-launch ready · v1.20.0 / Build 20)** із збереженням
+> Цільова платформа: **iOS (перевірки на пристроях тривають · v1.20.0 / Build 20)** із збереженням
 > **unsigned IPA для AltStore/Sideloadly** через GitHub Actions (`.github/workflows/ios.yml`).  
 > • Конфіденційність: [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) · [`docs/privacy.html`](docs/privacy.html) · Підтримка: [`docs/support.html`](docs/support.html)  
 > • Маніфест приватності: [`ios/PrivacyInfo.xcprivacy`](ios/PrivacyInfo.xcprivacy) · Стор-метадані: [`docs/APPSTORE_LISTING.md`](docs/APPSTORE_LISTING.md) · Чеклист релізу: [`docs/ios/APPSTORE_SIGNING.md`](docs/ios/APPSTORE_SIGNING.md)
