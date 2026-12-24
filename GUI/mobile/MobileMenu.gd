@@ -1517,6 +1517,9 @@ func _apply_masthead_layout() -> void:
 
 
 func _on_back() -> void:
+	if _current == "arenas":
+		_show("play")
+		return
 	if is_pause_mode:
 		emit_signal("closed")
 		visible = false
@@ -3280,6 +3283,14 @@ func _build_play() -> void:
 	var modes_spacer := Control.new()
 	modes_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	modes_row.add_child(modes_spacer)
+	var arenas := _button("TOUCH ARENAS" if is_en else "СЕНСОРНІ АРЕНИ", 48)
+	arenas.name = "OpenTouchArenas"
+	arenas.pressed.connect(func():
+		if not _screens.has("arenas"):
+			_make_screen("arenas").add_child(preload("res://GUI/mobile/TouchArenas.gd").new())
+		_show("arenas")
+	)
+	modes_row.add_child(arenas)
 
 	_diff_bar = HBoxContainer.new()
 	_diff_bar.add_theme_constant_override("separation", _gap(5))
@@ -6576,7 +6587,7 @@ func _apply_language_in_place() -> void:
 	var is_en := MenuUI.is_english()
 
 	# 1. Rebuild ONLY pure-2D screens (zero SubViewport destruction / reallocation).
-	var pure_2d_screens: Array = ["rates", "settings"] if embedded else ["play", "rates", "settings"]
+	var pure_2d_screens: Array = ["rates", "settings"] if embedded else ["play", "arenas", "rates", "settings"]
 	for sname in pure_2d_screens:
 		if _screens.has(sname):
 			var old_scr: Node = _screens[sname] as Node
@@ -6692,6 +6703,8 @@ func _apply_language_in_place() -> void:
 	_refresh_masthead_and_nav_language()
 	MenuUI.localize_tree(self)
 	_apply_masthead_layout()
+	if keep == "arenas" and not embedded:
+		_make_screen("arenas").add_child(preload("res://GUI/mobile/TouchArenas.gd").new())
 	var target_screen := keep if _screens.has(keep) else ("settings" if embedded else "main")
 	if target_screen == "settings":
 		_switch_settings_tab()

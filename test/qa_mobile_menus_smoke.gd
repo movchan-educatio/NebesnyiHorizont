@@ -129,6 +129,8 @@ func _run() -> void:
 	_restore_env("DRONE_NO_RECORD", had_no_rec, saved_no_rec)
 
 	print("[MENU_QA] tested=%d failures=%d" % [tested, _failures])
+	Audio.stop_menu_music()
+	await get_tree().create_timer(0.4).timeout
 	get_tree().quit(0 if _failures == 0 else 1)
 
 
