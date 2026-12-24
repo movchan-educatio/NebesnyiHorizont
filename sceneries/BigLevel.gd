@@ -4172,6 +4172,8 @@ func _show_results(reason: String) -> void:
 			best_line, diff_line, award_line, campaign_line, breakdown_line,
 			_txt("ЧАС ПОЛЬОТУ     ", "FLIGHT TIME     "), _format_time(_mission_time),
 			score_label, final_score, coins_line]
+	if _is_mobile_runtime() and Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training:
+		_refresh_arcade_summary(mission_rec, final_score, coins_gained)
 	if _results_retry_btn != null:
 		VoltThemeScript.apply_button_variant(_results_retry_btn,
 				"secondary" if can_next else "primary", 12, 16, 10)
@@ -11766,6 +11768,24 @@ func _apply_stick_overlay() -> void:
 		var drone_hud = drone.get("hud")
 		if drone_hud != null and drone_hud.has_method("show_component"):
 			drone_hud.show_component(HUD.Component.STICKS, false)
+
+
+func _refresh_arcade_summary(record: Dictionary, points: int, coins: int) -> void:
+	var card := _results_stats.get_parent()
+	var previous := card.get_node_or_null("ArcadeSummary")
+	if previous != null:
+		card.remove_child(previous)
+		previous.queue_free()
+	_results_stats.visible = true
+	if _mission_failed or _rings_total <= 0 or _rings_passed < _rings_total:
+		return
+	var summary := preload("res://GUI/mobile/ArcadeSummary.gd").new()
+	summary.name = "ArcadeSummary"
+	summary.configure(_is_en(), _mission_time, record, _rings_total, points, coins)
+	_results_stats.hide()
+	card.add_child(summary)
+	_results_kicker.text = _txt("ФРІСТАЙЛ  /  НА ЧАС", "FREESTYLE  /  TIME TRIAL")
+	_results_title.text = _txt("ТРАСУ ПРОЙДЕНО", "COURSE COMPLETE")
 
 
 func _build_results() -> void:
