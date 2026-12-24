@@ -150,6 +150,8 @@ func _tx(ua: String, en: String) -> String:
 
 
 func _ready() -> void:
+	Input.joy_connection_changed.connect(_on_controller_connection)
+	ElrsWifiInput.status_changed.connect(_on_elrs_status)
 	# Sample and publish touch state before gameplay nodes run, so the physics
 	# step that follows an InputEventScreenDrag already has the new sticks.
 	process_priority = -100
@@ -502,17 +504,39 @@ func _set_configured_input_mode(mode: String) -> void:
 
 
 func _has_active_controller() -> bool:
-	var elrs := get_node_or_null("/root/ElrsWifiInput")
-	if elrs != null:
-		if (elrs.get("valid") == true):
-			return true
-		if elrs.has_method("was_recently_active") and bool(elrs.call("was_recently_active", 20000)):
-			return true
-	return false
+	return ElrsWifiInput.valid or Controls.has_radio_sticks()
+
+
+func _on_controller_connection(_device: int, _connected: bool) -> void:
+	_sync_auto_input()
+
+
+func _on_elrs_status(_status: String) -> void:
+	_sync_auto_input()
+
+
+func _sync_auto_input() -> void:
+	if not enabled or _preview or _layout_editing or _configured_input_mode() != "auto":
+		return
+	var use_touch := not _has_active_controller()
+	if touch_mode == use_touch:
+		return
+	touch_mode = use_touch
+	_reset_sticks()
+	Controls.reset_stick_filters()
+	_update_mode_button()
+	_drawer.queue_redraw()
+	mode_changed.emit(touch_mode)
 
 
 func is_controller_locked() -> bool:
 	return _configured_input_mode() == "controller"
+
+
+func set_automatic_input() -> void:
+	_set_configured_input_mode("auto")
+	_sync_auto_input()
+	_update_mode_button()
 
 
 func set_controller_only(controller_only: bool) -> void:
@@ -2165,15 +2189,7 @@ func _process(delta: float) -> void:
 		_sync_flight_mode_label()
 		_sync_arm_button_state(false)
 		_sync_payload_buttons()
-		if enabled and not _preview:
-			var elrs := get_node_or_null("/root/ElrsWifiInput")
-			var live_elrs: bool = elrs != null and (elrs.get("valid") == true)
-			if touch_mode and live_elrs and _configured_input_mode() == "auto":
-				touch_mode = false
-				_reset_sticks()
-				_update_mode_button()
-				_drawer.queue_redraw()
-				mode_changed.emit(false)
+		_sync_auto_input()
 	if _drawer != null and _touch_floating_sticks and touch_mode:
 		var moved := false
 		var k := minf(1.0, delta * 14.0)

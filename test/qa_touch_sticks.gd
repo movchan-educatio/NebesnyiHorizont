@@ -14,7 +14,7 @@ func _run() -> void:
 	var mobile := get_node_or_null("/root/MobileInput")
 	if pad == null or mobile == null:
 		print("[STICKQA] FAIL: missing nodes")
-		get_tree().quit()
+		get_tree().quit(1)
 		return
 	pad.call("set_menu_preview", true)
 	var old_source := str(mobile.get("source_override"))
@@ -51,7 +51,7 @@ func _run() -> void:
 	pad.call("_handle_touch", 1, right, false)
 
 	# Inversion: same right-stick drag must produce the opposite roll sign.
-	var old_invert := (pad.get("invert_roll") == true)
+	var old_invert: bool = pad.get("invert_roll") == true
 	pad.set("invert_roll", false)
 	pad.call("_handle_touch", 1, right, true)
 	pad.call("_handle_touch", 1, right + Vector2(radius * 0.8, 0.0), true)
@@ -76,4 +76,4 @@ func _run() -> void:
 	print("[STICKQA] pitch (stick-up must be negative = nose-down) =", pitch)
 	print("[STICKQA] ", "PASS" if ok else "FAIL")
 	mobile.call("set_source", old_source)
-	get_tree().quit()
+	get_tree().quit(0 if ok else 1)

@@ -453,6 +453,7 @@ func _ready() -> void:
 	Graphics.load_graphics_settings()
 	Audio.load_audio_settings()
 	Controls.load_input_map(true)
+	Controls.ensure_active_joypad()
 	KeyboardControls.ensure_bindings()
 	var embedded := has_meta("embedded_pause")
 	if not embedded:
@@ -1567,24 +1568,25 @@ func _update_status() -> void:
 	var elrs := _cached_elrs_node
 	var valid: bool = elrs != null and (elrs.get("valid") == true)
 	var status := str(elrs.get("status_text")) if elrs != null else ""
-	var is_active := valid or status.find("ПОТІК") >= 0
-	var key := ("E:" if MenuUI.is_english() else "U:") + ("1:" if is_active else "0:") + status
+	var hid := Controls.has_radio_sticks()
+	var mode := str(Global.menu_settings.get("touch_input_mode", "auto"))
+	var source := "ELRS" if valid else "HID" if hid else ""
+	if mode == "touch":
+		source = ""
+	var key := ("E:" if MenuUI.is_english() else "U:") + source + mode + status + str(valid)
 	if key == _last_elrs_status_key:
 		return
 	_last_elrs_status_key = key
 	if _elrs_pill_active == null:
 		_elrs_pill_active = VoltThemeScript.pill_box(VoltThemeScript.SURFACE, Color(0.298, 0.851, 0.541, 0.45), _gap(10), _gap(4))
 		_elrs_pill_idle = VoltThemeScript.pill_box(VoltThemeScript.SURFACE, VoltThemeScript.BORDER, _gap(10), _gap(4))
-	if is_active:
+	if valid:
 		_elrs_label.text = MenuUI.translate_text("ELRS: ПОТІК")
 		_elrs_label.add_theme_color_override("font_color", VoltThemeScript.GOOD)
 		if _elrs_dot != null and is_instance_valid(_elrs_dot):
 			_elrs_dot.color = VoltThemeScript.GOOD
 		if _elrs_chip != null and is_instance_valid(_elrs_chip):
 			_elrs_chip.add_theme_stylebox_override("panel", _elrs_pill_active)
-		if _input_label != null and is_instance_valid(_input_label):
-			_input_label.text = MenuUI.translate_text("ВХІД: ELRS (RC)")
-			_input_label.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 	else:
 		_elrs_label.text = MenuUI.translate_text(status if not status.is_empty() else "ELRS: ВИМК.")
 		_elrs_label.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
@@ -1592,9 +1594,17 @@ func _update_status() -> void:
 			_elrs_dot.color = VoltThemeScript.STONE_DIM
 		if _elrs_chip != null and is_instance_valid(_elrs_chip):
 			_elrs_chip.add_theme_stylebox_override("panel", _elrs_pill_idle)
-		if _input_label != null and is_instance_valid(_input_label):
-			_input_label.text = MenuUI.translate_text("ВХІД: СЕНСОР")
-			_input_label.add_theme_color_override("font_color", VoltThemeScript.STONE)
+	if is_instance_valid(_input_label):
+		match source:
+			"ELRS":
+				_input_label.text = MenuUI.translate_text("ВХІД: ELRS (RC)")
+			"HID":
+				_input_label.text = "INPUT: HID" if MenuUI.is_english() else "ВХІД: ПУЛЬТ"
+			_:
+				_input_label.text = MenuUI.translate_text("ВХІД: СЕНСОР")
+				if mode == "controller":
+					_input_label.text = "RC: WAITING" if MenuUI.is_english() else "ПУЛЬТ: ПОШУК"
+		_input_label.add_theme_color_override("font_color", VoltThemeScript.STONE if source.is_empty() else VoltThemeScript.YELLOW)
 
 
 # ---------------------------------------------------------------- MAIN SCREEN WITH 3D HERO
@@ -5325,7 +5335,9 @@ func _build_settings_tab_sim() -> void:
 	var ctrl_sw := ToggleSwitch.new(is_ctrl_locked)
 	ctrl_sw.toggled.connect(func(on: bool):
 		var tc := get_node_or_null("/root/TouchControls")
-		if tc != null and tc.has_method("set_controller_only"):
+		if not on and tc != null:
+			tc.call("set_automatic_input")
+		elif tc != null and tc.has_method("set_controller_only"):
 			tc.call("set_controller_only", on)
 		else:
 			Global.menu_settings["touch_input_mode"] = "controller" if on else "auto"

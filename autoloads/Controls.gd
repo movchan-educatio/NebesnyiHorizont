@@ -243,6 +243,10 @@ func _ready() -> void:
 	# on a fresh install where InputMap.cfg does not exist yet.
 	restore_keyboard_shortcuts()
 	call_deferred("load_input_map")
+	# Mobile menus have no RadioController to track HID changes before flight.
+	if MenuUI.is_mobile_ui():
+		Input.joy_connection_changed.connect(_on_device_change)
+		call_deferred("ensure_active_joypad")
 	if OS.has_environment("DRONE_INPUT_SELFTEST"):
 		call_deferred("_run_selftest")
 
@@ -296,6 +300,21 @@ func erase_joypad_events(action: String) -> void:
 	for event in InputMap.action_get_events(action):
 		if event is InputEventJoypadButton or event is InputEventJoypadMotion:
 			InputMap.action_erase_event(action, event)
+
+
+func _on_device_change(_device: int, _connected: bool) -> void:
+	var previous := active_device
+	var previous_guid := active_controller_guid
+	ensure_active_joypad()
+	if active_device == previous:
+		return
+	reset_stick_filters()
+	if active_device >= 0 and active_controller_guid != previous_guid:
+		load_input_map()
+
+
+func has_radio_sticks() -> bool:
+	return active_device >= 0 and has_stick_binding("roll") and has_stick_binding("pitch")
 
 
 ## Resolve the active joypad if it is missing or was unplugged. Returns the
