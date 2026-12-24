@@ -115,9 +115,8 @@ var _hero_loading_badge: PanelContainer = null
 var _hero_loading_lbl: Label = null
 var _hero_perf_bars: Dictionary = {}
 var _hero_tut_btn: Button = null
-var _hero_updates_hdr: Label = null
-var _hero_dc_lbl: Label = null
-var _hero_track_lbl: Label = null
+const StartHint := preload("res://GUI/mobile/StartHint.gd")
+var _start_hint: StartHint
 var _hero_play_btn: Button = null
 var _ctrl_dead_lbl: Label = null
 var _ctrl_smooth_lbl: Label = null
@@ -1780,6 +1779,9 @@ func _build_3d_hero() -> Control:
 		if lbl != null:
 			lbl.add_theme_font_size_override("font_size", _fs_small(10))
 	info_v.add_child(perf_grid)
+	perf_grid.visible = Global.is_tutorial_completed()
+	_hero_drone_specs.visible = perf_grid.visible
+	_hero_drone_tag.visible = perf_grid.visible
 	info_v.add_child(_build_tilt_row("hero"))
 
 	top_info.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
@@ -1800,11 +1802,11 @@ func _build_3d_hero() -> Control:
 	right_cluster.add_child(quick_row)
 
 	var tut_need := not Global.is_tutorial_completed()
-	var tut_txt := ("TUTORIAL" if is_en else "ТУТОРІАЛ") if not tut_need \
-			else ("TUTORIAL · START" if is_en else "ТУТОРІАЛ · СТАРТ")
-	var tut_btn := _button(tut_txt, 44, tut_need, "primary" if tut_need else "ghost")
+	var tut_txt := ("TUTORIAL" if is_en else "НАВЧАННЯ") if not tut_need \
+			else ("FIRST FLIGHT" if is_en else "ПЕРШИЙ ПОЛІТ")
+	var tut_btn := _button(tut_txt, 56, false, "secondary")
 	_hero_tut_btn = tut_btn
-	tut_btn.icon = MenuIcons.icon_school(VoltThemeScript.TEXT_DARK if tut_need else VoltThemeScript.YELLOW, 20)
+	tut_btn.icon = MenuIcons.icon_school(VoltThemeScript.YELLOW, 20)
 	tut_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	tut_btn.expand_icon = false
 	tut_btn.add_theme_constant_override("h_separation", _gap(7))
@@ -1818,67 +1820,10 @@ func _build_3d_hero() -> Control:
 	)
 	quick_row.add_child(tut_btn)
 
-	# Removed duplicate top-right buttons (3 КРОКИ, HUD quick button, 360° pill):
-	# combat training is in Play, HUD editor is in Settings, and 360° swipe works directly.
-
-	# Compact Translucent Intel & Updates Strip
-	var chg_card := PanelContainer.new()
-	chg_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	chg_card.size_flags_horizontal = Control.SIZE_SHRINK_END
-	chg_card.custom_minimum_size.x = _ui_sz(308)
-	chg_card.add_theme_stylebox_override("panel", VoltThemeScript.panel_box(
-			Color(0.047, 0.047, 0.054, 0.78), VoltThemeScript.BORDER, 1, 10, _gap(10), _gap(6), 6))
-	right_cluster.add_child(chg_card)
-
-	var chg_v := VBoxContainer.new()
-	chg_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	chg_v.add_theme_constant_override("separation", _gap(2))
-	chg_card.add_child(chg_v)
-
-	var chg_hdr := HBoxContainer.new()
-	chg_hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var hdr_lbl := Label.new()
-	hdr_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hdr_lbl.text = "UPDATES // v1.20.0" if is_en else "ОНОВЛЕННЯ // v1.20.0"
-	_hero_updates_hdr = hdr_lbl
-	hdr_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
-	hdr_lbl.add_theme_font_size_override("font_size", _fs_small(10))
-	hdr_lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
-	chg_hdr.add_child(hdr_lbl)
-	chg_hdr.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
-	var ver_lbl := Label.new()
-	ver_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ver_lbl.text = "VOLT"
-	ver_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
-	ver_lbl.add_theme_font_size_override("font_size", _fs_small(9.5))
-	ver_lbl.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
-	chg_hdr.add_child(ver_lbl)
-	chg_v.add_child(chg_hdr)
-
-	var dc := Global.get_daily_challenge()
-	var dc_title := str(dc.get("title_en" if is_en else "title_ua", dc.get("title_uk", "")))
-	var dc_line := ("ВИКЛИК ДНЯ: %s (+%d)" if not is_en else "DAILY CHALLENGE: %s (+%d)") % [dc_title, int(dc.get("bonus_score", 500))]
-	var trec := Global.get_training_record(str(Global.menu_settings.get("selected_map", "oilrig")))
-	var course_short := "Track: gates S–B" if is_en else "Траса: ворота S–B"
-	if bool(trec.get("completed", false)):
-		course_short = ("Best: %.1fs · %d★ [%s]" if is_en else "Рекорд: %.1f с · %d★ [%s]") % [
-			float(trec.get("best_time", 0.0)), int(trec.get("stars", 1)), str(trec.get("rank", trec.get("best_rank", "B")))]
-	var line2_txt := "%s · %s" % [course_short, "Gamepads, ELRS Wi-Fi, UA/EN" if is_en else "Геймпади, ELRS Wi-Fi, UA/EN"]
-
-	for idx_c in range(2):
-		var c_txt: String = dc_line if idx_c == 0 else line2_txt
-		var cl := Label.new()
-		cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cl.text = c_txt
-		cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		cl.add_theme_font_override("font", VoltThemeScript.font_ui())
-		cl.add_theme_font_size_override("font_size", _fs_small(10 if idx_c == 0 else 9.5))
-		cl.add_theme_color_override("font_color", VoltThemeScript.YELLOW if idx_c == 0 else VoltThemeScript.STONE_DIM)
-		chg_v.add_child(cl)
-		if idx_c == 0:
-			_hero_dc_lbl = cl
-		else:
-			_hero_track_lbl = cl
+	_start_hint = StartHint.new()
+	_start_hint.custom_minimum_size.x = _ui_sz(286)
+	_start_hint.add_theme_font_size_override("font_size", _fs(16))
+	right_cluster.add_child(_start_hint)
 
 	# Keep center open for 3D drone showcase & 360° touch drag
 	v.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
@@ -1942,8 +1887,8 @@ func _build_3d_hero() -> Control:
 	play_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	play_btn.expand_icon = false
 	play_btn.add_theme_constant_override("h_separation", _gap(8))
-	play_btn.add_theme_font_size_override("font_size", _fs(17))
-	play_btn.custom_minimum_size = Vector2(_ui_sz(252), _ui_sz(54))
+	play_btn.add_theme_font_size_override("font_size", _fs(20))
+	play_btn.custom_minimum_size = Vector2(_ui_sz(292), maxf(52, _ui_sz(66)))
 	play_btn.size_flags_vertical = Control.SIZE_SHRINK_END
 	play_btn.pressed.connect(func():
 		if is_pause_mode:
@@ -4071,6 +4016,8 @@ func _update_play_caption() -> void:
 			str(spec.get("title", "")),
 			str(spec.get("map_brief", "")),
 		]
+		if _selected_mode != Global.PlayMode.COMBAT:
+			_mission_intel_title.text = "%s  ·  %s" % [map_name, mode_name]
 	if _mission_intel_reward != null and is_instance_valid(_mission_intel_reward):
 		_mission_intel_reward.text = ("+%d CR · +%d XP" if is_en else "+%d МОН. · +%d XP") % [
 			int(spec.get("reward_coins", 0)),
@@ -4081,7 +4028,12 @@ func _update_play_caption() -> void:
 		for s_item in spec.get("stages", []):
 			st_parts.append(str(s_item))
 		_mission_intel_stages.text = ("STAGES: " if is_en else "ЕТАПИ: ") + "  →  ".join(st_parts)
+		if _selected_mode == Global.PlayMode.TUTORIAL:
+			_mission_intel_stages.text = "Take off  →  Hover  →  Fly through a gate" if is_en else "Злетіть  →  Зависніть  →  Пролетіть крізь ворота"
+		elif _selected_mode == Global.PlayMode.TRAINING:
+			_mission_intel_stages.text = "Finish the course to set a personal best." if is_en else "Завершіть трасу, щоб встановити особистий рекорд."
 	if _mission_intel_rules != null and is_instance_valid(_mission_intel_rules):
+		_mission_intel_rules.visible = _selected_mode == Global.PlayMode.COMBAT
 		_mission_intel_rules.text = ("%s: %s   |   %s: %s" % [
 			"WIN" if is_en else "ПЕРЕМОГА",
 			str(spec.get("win_condition", "")),
@@ -6658,23 +6610,10 @@ func _apply_language_in_place() -> void:
 			_hero_loading_lbl.text = "LOADING 3D..." if is_en else "ЗАВАНТАЖЕННЯ 3D..."
 		if _hero_tut_btn != null and is_instance_valid(_hero_tut_btn):
 			var tut_need := not Global.is_tutorial_completed()
-			_hero_tut_btn.text = ("TUTORIAL" if is_en else "ТУТОРІАЛ") if not tut_need \
-					else ("TUTORIAL · START" if is_en else "ТУТОРІАЛ · СТАРТ")
-		if _hero_updates_hdr != null and is_instance_valid(_hero_updates_hdr):
-			_hero_updates_hdr.text = "UPDATES // v1.20.0" if is_en else "ОНОВЛЕННЯ // v1.20.0"
-		if _hero_dc_lbl != null and is_instance_valid(_hero_dc_lbl):
-			var dc := Global.get_daily_challenge()
-			var dc_title := str(dc.get("title_en" if is_en else "title_ua", dc.get("title_uk", "")))
-			_hero_dc_lbl.text = ("DAILY CHALLENGE: %s (+%d)" if is_en else "ВИКЛИК ДНЯ: %s (+%d)") % [
-				dc_title, int(dc.get("bonus_score", 500))]
-		if _hero_track_lbl != null and is_instance_valid(_hero_track_lbl):
-			var trec := Global.get_training_record(str(Global.menu_settings.get("selected_map", "oilrig")))
-			var course_short := "Track: gates S–B" if is_en else "Траса: ворота S–B"
-			if bool(trec.get("completed", false)):
-				course_short = ("Best: %.1fs · %d★ [%s]" if is_en else "Рекорд: %.1f с · %d★ [%s]") % [
-					float(trec.get("best_time", 0.0)), int(trec.get("stars", 1)),
-					str(trec.get("rank", trec.get("best_rank", "B")))]
-			_hero_track_lbl.text = "%s · %s" % [course_short, "Gamepads, ELRS Wi-Fi, UA/EN" if is_en else "Геймпади, ELRS Wi-Fi, UA/EN"]
+			_hero_tut_btn.text = ("TUTORIAL" if is_en else "НАВЧАННЯ") if not tut_need \
+					else ("FIRST FLIGHT" if is_en else "ПЕРШИЙ ПОЛІТ")
+		if is_instance_valid(_start_hint):
+			_start_hint.update_text(is_en)
 		if _hero_play_btn != null and is_instance_valid(_hero_play_btn):
 			_hero_play_btn.text = ("CONTINUE FLIGHT" if is_en else "ПРОДОВЖИТИ ПОЛІТ") if is_pause_mode \
 					else ("START SORTIE" if is_en else "ПОЧАТИ ВИЛІТ")
@@ -6761,9 +6700,7 @@ func _reset_screen_refs() -> void:
 	_mission_intel_reward = null
 	_play_daily_lbl = null
 	_hero_tut_btn = null
-	_hero_updates_hdr = null
-	_hero_dc_lbl = null
-	_hero_track_lbl = null
+	_start_hint = null
 	_hero_play_btn = null
 	_ctrl_dead_lbl = null
 	_ctrl_smooth_lbl = null
