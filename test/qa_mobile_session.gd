@@ -42,6 +42,7 @@ func _ready() -> void:
 		ok = ok and row.has("texture_bytes") and row.has("buffer_bytes")
 		if row.event == "frames":
 			ok = ok and row.sampled_peak_static_bytes > 0
+			ok = ok and row.phase == "active" and row.has("window_scene")
 		if row.event == "load":
 			ok = ok and row.map == "airport"
 			if row.success:

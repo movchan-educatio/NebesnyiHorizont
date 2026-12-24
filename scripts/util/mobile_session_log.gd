@@ -3,6 +3,8 @@ extends Node
 ## Opt-in QA only. Intervals measure engine process frames, not GPU presentation.
 const DURATION_US := 1800_000_000
 const WINDOW_US := 30_000_000
+const DEVICE_REPORT := "user://mobile_latest.jsonl"
+var device_report := false
 var _file: FileAccess
 var _start := 0
 var _last := 0
@@ -11,12 +13,16 @@ var _window := 0
 var _window_peak_bytes := 0
 var _frames := PackedInt64Array()
 var _suspended := false
+var _loading := false
+var _window_scene := ""
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_start = Time.get_ticks_usec()
 	var path := "user://mobile_session_%d_%d.jsonl" % [int(Time.get_unix_time_from_system()), _start]
+	if device_report:
+		path = DEVICE_REPORT
 	_file = FileAccess.open(path, FileAccess.WRITE)
 	if _file == null:
 		push_warning("Cannot create mobile QA log")
@@ -34,6 +40,9 @@ func _observe_loads() -> void:
 
 
 func _on_load_finished(map_id: String, success: bool) -> void:
+	_flush_window()
+	_last = 0
+	_loading = false
 	var entry := {"map": map_id, "success": success}
 	# Aborted loads may leave the previous scene's timing snapshot in the loader.
 	if success:
@@ -78,6 +87,8 @@ func _flush_window() -> void:
 	if _frames.is_empty():
 		return
 	var summary := summarize(_frames, _window)
+	summary["phase"] = "loading" if _loading else "active"
+	summary["window_scene"] = _window_scene
 	summary["sampled_peak_static_bytes"] = _window_peak_bytes
 	_write("frames", summary)
 	_frames.clear()
@@ -89,6 +100,14 @@ func _process(_delta: float) -> void:
 	if _suspended or _file == null:
 		return
 	var now := Time.get_ticks_usec()
+	var loading := SceneLoader.is_loading()
+	if loading != _loading:
+		_flush_window()
+		_loading = loading
+		_last = 0
+	if _last == 0:
+		var scene := get_tree().current_scene
+		_window_scene = scene.scene_file_path if scene != null else ""
 	_window_peak_bytes = maxi(_window_peak_bytes, OS.get_static_memory_usage())
 	if _last > 0:
 		var interval := now - _last
@@ -129,6 +148,11 @@ func _finish(event: String) -> void:
 		_write(event)
 		_file.close()
 		_file = null
+
+
+func stop_recording() -> void:
+	_finish("stopped")
+	queue_free()
 
 
 func _exit_tree() -> void:

@@ -5242,19 +5242,19 @@ func _build_settings_tab_sim() -> void:
 	sv.add_child(grid)
 
 	var sim_items := [
-		["link_limit", "Зв'язок" if compact else "Обмеження зв'язку (дальність/рельєф)"],
-		["reb_zones", "РЕБ" if compact else "Зони РЕБ (глушіння)"],
-		["wind_sim", "Вітер" if compact else "Імітація вітру та поривів"],
-		["angle_mode", "Режим Angle" if compact else "Режим Angle (стабілізація)"],
-		["acro_mode", "Режим Acro" if compact else "Режим Acro (ручний)"],
-		["infinite_battery", "Батарея без кінця" if compact else "Нескінченна батарея (тренажер)"],
-		["auto_refill_ammo", "Авто-БК" if compact else "Автопоповнення БК після знищення цілі"],
-		["prop_damage", "Ламання гвинтів" if compact else "Ламання пропелерів (фізика ударів)"],
+		["link_limit", "Зв'язок" if compact else "Обмеження зв'язку (дальність/рельєф)", "Link" if compact else "Link limits (range and terrain)"],
+		["reb_zones", "РЕБ" if compact else "Зони РЕБ (глушіння)", "EW" if compact else "EW zones (jamming)"],
+		["wind_sim", "Вітер" if compact else "Імітація вітру та поривів", "Wind" if compact else "Wind and gusts"],
+		["angle_mode", "Режим Angle" if compact else "Режим Angle (стабілізація)", "Angle" if compact else "Angle mode (self-level)"],
+		["acro_mode", "Режим Acro" if compact else "Режим Acro (ручний)", "Acro" if compact else "Acro mode (manual)"],
+		["infinite_battery", "Безлімітна батарея" if compact else "Нескінченна батарея (тренажер)", "Unlimited battery"],
+		["auto_refill_ammo", "Авто-БК" if compact else "Автопоповнення БК після знищення цілі", "Auto ammo" if compact else "Refill ammo after destroying a target"],
+		["prop_damage", "Пошкодження гвинтів", "Propeller damage"],
 	]
 
 	for item in sim_items:
 		var key: String = item[0]
-		var label_txt: String = item[1]
+		var label_txt: String = item[2 if is_en else 1]
 		var row := HBoxContainer.new()
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var lbl := _label(label_txt, 16 if compact else 17, VoltThemeScript.TEXT)
@@ -5302,7 +5302,7 @@ func _build_settings_tab_sim() -> void:
 
 	var touch_items := [
 		["touch_floating_sticks", "Плаваючий стік" if not is_en else "Floating sticks", false],
-		["touch_left_spring", "Пружина газу (Angle)" if compact else "Авто-центр газу (Angle)", false],
+		["touch_left_spring", "Throttle spring (Angle)" if is_en else "Автоцентр газу (Angle)", false],
 	]
 	for t_item in touch_items:
 		var t_key: String = t_item[0]
@@ -5350,7 +5350,7 @@ func _build_settings_tab_sim() -> void:
 
 	var sens_row := HBoxContainer.new()
 	sens_row.add_theme_constant_override("separation", _gap(12))
-	var sens_lbl := _label("Чутливість:" if compact else "Чутливість сенсора:",
+	var sens_lbl := _label(("Sensitivity" if compact else "Touch sensitivity") if is_en else ("Чутливість" if compact else "Чутливість сенсора"),
 			16 if compact else 17, VoltThemeScript.TEXT)
 	sens_lbl.custom_minimum_size.x = _fs(128 if compact else 210)
 	sens_row.add_child(sens_lbl)
@@ -5373,7 +5373,7 @@ func _build_settings_tab_sim() -> void:
 
 	var expo_row := HBoxContainer.new()
 	expo_row.add_theme_constant_override("separation", _gap(12))
-	var expo_lbl := _label("Експо Touch:" if compact else "Експо сенсора (Touch Acro):",
+	var expo_lbl := _label(("Expo" if compact else "Touch expo") if is_en else ("Експо" if compact else "Експо сенсора"),
 			16 if compact else 17, VoltThemeScript.TEXT)
 	expo_lbl.custom_minimum_size.x = _fs(128 if compact else 210)
 	expo_row.add_child(expo_lbl)
@@ -6199,7 +6199,7 @@ func _build_settings_tab_sys() -> void:
 	var safe_box := HBoxContainer.new()
 	var safe_info := VBoxContainer.new()
 	safe_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	safe_info.add_child(_label("Safe area" if compact else ("Screen Safe Area" if is_en else "Безпечна зона екрана (Safe Area)"),
+	safe_info.add_child(_label(("Safe area" if is_en else "Безпечна зона") if compact else ("Screen safe area" if is_en else "Безпечна зона екрана"),
 			16 if compact else 18, VoltThemeScript.TEXT))
 	safe_info.add_child(_label(("Notch / home bar" if is_en else "Виріз / домашня панель") if compact \
 			else ("Automatic insets for Notch, Dynamic Island and Home bar" if is_en else "Автоматичні поля від динамічного острова (Dynamic Island) та закруглень"),
@@ -6273,8 +6273,8 @@ func _build_settings_tab_sys() -> void:
 	legal_info.add_child(_label(("Privacy & Licenses" if is_en else "Конфіденційність та ліцензії") if compact \
 			else ("Privacy Policy & Open Asset Credits" if is_en else "Політика конфіденційності та ліцензії"),
 			16 if compact else 18, VoltThemeScript.TEXT))
-	legal_info.add_child(_label(("Offline simulator · Zero data collected" if is_en else "Офлайн-симулятор · Без збору даних") if compact \
-			else ("100% offline saves, optional local Wi-Fi ELRS (UDP 11000), 3D/audio attributions" if is_en else "Повністю офлайн, локальне збереження, ELRS Wi-Fi (UDP 11000), автори асетів"),
+	legal_info.add_child(_label(("Local saves and licenses" if is_en else "Збереження й ліцензії") if compact \
+			else ("Local saves, network features and credits" if is_en else "Локальні збереження, мережеві функції й автори"),
 			12 if compact else 14, VoltThemeScript.STONE_DIM))
 	legal_box.add_child(legal_info)
 	var legal_btn := _button("VIEW" if is_en else "ВІДКРИТИ", 40, false)
@@ -6282,6 +6282,14 @@ func _build_settings_tab_sys() -> void:
 	legal_btn.pressed.connect(_open_legal_modal)
 	legal_box.add_child(legal_btn)
 	sv.add_child(legal_box)
+	var diagnostics := preload("res://GUI/mobile/SessionControls.gd").new()
+	sv.add_child(diagnostics)
+	diagnostics.configure(is_en,
+			_button("START" if is_en else "СТАРТ", 46, false),
+			_button("COPY REPORT" if is_en else "КОПІЮВАТИ ЗВІТ", 46, false),
+			_label("Performance test · FPS, memory and loading times. Starting replaces the previous local report." if is_en
+					else "Тест продуктивності · FPS, пам’ять і час завантаження. Новий тест замінить попередній локальний звіт.",
+					14, VoltThemeScript.TEXT))
 
 
 func _open_legal_modal() -> void:

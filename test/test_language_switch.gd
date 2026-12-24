@@ -97,6 +97,16 @@ func _run() -> void:
 		var expected_btn := "EN" if expect_lang == LocScript.Language.EN else "UA"
 		_check(lang_btn != null and is_instance_valid(lang_btn) and lang_btn.text == expected_btn,
 			"Toggle #%d updated masthead button to '%s'" % [i + 1, expected_btn])
+		if i == 0:
+			var cyrillic := RegEx.new()
+			cyrillic.compile("[А-Яа-яІіЇїЄєҐґ]")
+			var panels: Dictionary = mobile.get("_settings_panels")
+			var untranslated := PackedStringArray()
+			for tab in panels:
+				for control in panels[tab].find_children("*", "Control", true, false):
+					if (control is Label or control is Button) and cyrillic.search(control.text) != null:
+						untranslated.append(str(tab) + " " + str(control.text))
+			_check(untranslated.is_empty(), "English settings labels " + str(untranslated))
 
 	# Verify deferred GFX tab refresh does not crash or leak.
 	mobile.call("_show", "settings")

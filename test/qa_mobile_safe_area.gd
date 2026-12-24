@@ -33,8 +33,13 @@ func _run() -> void:
 	screen.add_child(menu)
 	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await get_tree().create_timer(1.0).timeout
-	for tag in ["left", "right", "privacy_right", "privacy_left"]:
+	for tag in ["left", "right", "system_right", "system_left", "privacy_right", "privacy_left"]:
 		menu.left = tag.ends_with("left")
+		if tag.begins_with("system"):
+			menu.show_settings_tab("sys")
+			await get_tree().process_frame
+			var scroll := menu._settings_panels["sys"].get_child(0) as ScrollContainer
+			scroll.scroll_vertical = 100000
 		if tag == "privacy_right":
 			menu._open_legal_modal()
 		await get_tree().create_timer(0.65).timeout
@@ -42,6 +47,13 @@ func _run() -> void:
 		var frame := screen.get_visible_rect()
 		var safe := frame.grow_individual(-margins.left, 0, -margins.right, -margins.bottom)
 		var root := menu._root.get_global_rect()
+		if tag.begins_with("system"):
+			var list := menu._settings_panels["sys"].get_child(0).get_child(0) as VBoxContainer
+			var diagnostic := list.get_child(-1)
+			for button in diagnostic.find_children("*", "Button", true, false):
+				if not button.is_visible_in_tree() or not safe.encloses(button.get_global_rect().grow(-1)):
+					print("[SAFE] hidden control ", button.text, " ", button.get_global_rect())
+					failures += 1
 		if not safe.encloses(root.grow(-1.0)):
 			failures += 1
 			print("[SAFE] outside ", tag, " ", root, " vs ", safe)
