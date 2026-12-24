@@ -20,6 +20,13 @@ func _sample() -> Dictionary:
 		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
 		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
 		"buffers": int(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED)),
+		"variants": SceneLoader._mobile_variants._variants.size(),
+		"pipelines": int(
+			Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_MESH)
+			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_SURFACE)
+			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_DRAW)
+			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_SPECIALIZATION)
+		),
 		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 		"pending_tweens": get_tree().get_processed_tweens().size(),
 		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
@@ -109,6 +116,7 @@ func _run_suite() -> void:
 				_assert(false, "Mobile menu unavailable after " + mid)
 				return
 			row.merge(_sample())
+			_assert(row.variants <= SceneLoader._mobile_variants.LIMIT, mid + " shader cache bounded")
 			row["elapsed_ms"] = Time.get_ticks_msec()
 			_assert(row.orphans == 0, mid + " no orphan nodes")
 			log_file.store_line(JSON.stringify(row))

@@ -86,6 +86,9 @@ const PRESETS := {
 }
 
 
+static var _last_shadow_settings: Array = []
+
+
 static func level() -> int:
 	var env := OS.get_environment("DRONE_QUALITY").strip_edges().to_lower()
 	match env:
@@ -336,9 +339,13 @@ static func apply_viewport(vp: Viewport) -> void:
 		else:
 			RenderingServer.environment_set_volumetric_fog_volume_size(48, 32)
 		RenderingServer.environment_set_volumetric_fog_filter_active(true)
-	RenderingServer.directional_shadow_atlas_set_size(int(p["shadow_atlas"]), true)
-	RenderingServer.directional_soft_shadow_filter_set_quality(p["soft_shadow"])
-	RenderingServer.positional_soft_shadow_filter_set_quality(p["soft_shadow"])
+	# Reapplying global shadow filters invalidates mobile pipeline specializations.
+	var shadow_settings := [p["shadow_atlas"], p["soft_shadow"]]
+	if not is_mobile_renderer() or shadow_settings != _last_shadow_settings:
+		_last_shadow_settings = shadow_settings
+		RenderingServer.directional_shadow_atlas_set_size(int(p["shadow_atlas"]), true)
+		RenderingServer.directional_soft_shadow_filter_set_quality(p["soft_shadow"])
+		RenderingServer.positional_soft_shadow_filter_set_quality(p["soft_shadow"])
 
 
 ## Static sky shared by the presets.  The cloud panorama is baked to a texture

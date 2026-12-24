@@ -31,6 +31,7 @@ const READY_STALL_TIMEOUT_MS := 18000
 const READY_HARD_CAP_MS := 35000
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 var _mobile_watchdog := preload("res://scripts/util/mobile_build_watchdog.gd").new()
+var _mobile_variants := preload("res://scripts/util/mobile_shader_variants.gd").new()
 
 
 func _mobile_load() -> bool:
@@ -38,6 +39,8 @@ func _mobile_load() -> bool:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_OS_MEMORY_WARNING:
+		_mobile_variants.clear()
 	if not OS.has_feature("mobile"):
 		return
 	if what == NOTIFICATION_APPLICATION_PAUSED:
@@ -328,6 +331,8 @@ func _process(_delta: float) -> void:
 
 		State.UNLOAD_OLD_SCENE:
 			var old_scene := tree.current_scene
+			if _mobile_load() and DisplayServer.get_name() != "headless":
+				_mobile_variants.capture(old_scene)
 			_suspend_outgoing_scene_3d(old_scene)
 			var stage := Node.new()
 			stage.name = "_LoadingStage"

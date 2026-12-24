@@ -61,9 +61,17 @@ var _last_paths: Array = []
 var _last_signature: String = ""
 
 
+static var _mobile_neon: Shader
+
+
 func _create_neon_shader_mat(neon_col: Color, core_col: Color, alpha: float, speed: float) -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = UNCRASHED_NEON_SHADER
+	var mobile := MenuUI.is_mobile_ui() or OS.has_feature("mobile")
+	var sh := _mobile_neon if mobile else null
+	if sh == null:
+		sh = Shader.new()
+		sh.code = UNCRASHED_NEON_SHADER
+		if mobile:
+			_mobile_neon = sh
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
 	mat.set_shader_parameter("neon_color", Vector3(neon_col.r, neon_col.g, neon_col.b))
