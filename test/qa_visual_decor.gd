@@ -143,6 +143,9 @@ func _audit_airport_decor() -> void:
 	_check(level.find_children("HeroCab*", "MeshInstance3D", true, false).is_empty() 			and level.find_children("PHGantryCrane*", "MeshInstance3D", true, false).is_empty(),
 			"no detached duplicate decor in loaded scenery")
 	_check_land_decor(level, "airport", "_surface_h")
+	if MenuUI.is_mobile_ui():
+		await _check_batched_decor(level, "AirportApronCourseDensity", "Airport apron", "AirportApron_")
+		await _check_batched_decor(level, "AirportApronCourseDensity", "Airport slabs", "AirportApronSlabs_")
 	await _release_level()
 
 
@@ -215,6 +218,7 @@ func _audit_other_land_map(scene_name: String, theme: String) -> void:
 		await _check_batched_decor(level, "OilRigCC0DeckProps", "OilRig deck", "OilRigDeck_")
 	else:
 		_check_land_decor(level, theme, "_terrain_height_at")
+		await _check_batched_decor(level, "RuinsCC0Props", "Ruins", "RuinsCC0_")
 	await _release_level()
 
 
@@ -368,7 +372,7 @@ func _capture_terminal_views(level: Node3D, terminal: Node3D) -> void:
 	if DisplayServer.get_name() == "headless":
 		_check(false, "terminal screenshots require a graphics window")
 		return
-	for layer in level.find_children("*", "CanvasLayer", true, false):
+	for layer in get_tree().root.find_children("*", "CanvasLayer", true, false):
 		(layer as CanvasLayer).visible = false
 	var footprint: Rect2 = terminal.get_meta("footprint", Rect2())
 	var origin := terminal.global_position
@@ -385,7 +389,10 @@ func _capture_terminal_views(level: Node3D, terminal: Node3D) -> void:
 	for shot in [
 		["terminal_overview.png", Vector3(footprint.size.x * 0.37, 95.0, -footprint.size.y * 2.7), Vector3(0.0, 17.0, 0.0)],
 		["terminal_facade.png", Vector3(-footprint.size.x * 0.18, 27.0, -footprint.size.y * 1.20), Vector3(0.0, 18.0, 0.0)],
-		["terminal_atrium.png", Vector3(-35, 6, -40), Vector3(46, 14, 17)]
+		["terminal_atrium.png", Vector3(-35, 6, -40), Vector3(46, 14, 17)],
+		["apron_west.png", Vector3(-110, 5, -128) - origin, Vector3(-90, 0, -142) - origin],
+		["apron_contact.png", Vector3(-99, 1.1, -106) - origin, Vector3(-96, 0.95, -112) - origin],
+		["apron_east.png", Vector3(157, 2.5, -106) - origin, Vector3(151, 1.0, -112) - origin]
 	]:
 		camera.global_position = origin + (shot[1] as Vector3)
 		camera.look_at(origin + (shot[2] as Vector3), Vector3.UP)
@@ -429,12 +436,19 @@ func _check_batched_decor(level: Node3D, root_name: String, label: String, batch
 			var instance_xf: Transform3D = saved_xforms[i] if i < saved_xforms.size() else batch.multimesh.get_instance_transform(i)
 			var xf := batch.global_transform * instance_xf
 			var bounds: AABB = xf * batch.multimesh.mesh.get_aabb()
-			rq.from = Vector3(xf.origin.x, bounds.position.y + 0.26, xf.origin.z)
+			var expected := bounds.position.y
+			if root_name == "AirportApronCourseDensity":
+				# A buried mesh may start below the paved surface and hit the lower terrain.
+				expected = level.call("_surface_h", xf.origin.x, xf.origin.z)
+			rq.from = Vector3(xf.origin.x, expected + 0.26, xf.origin.z)
 			rq.to = Vector3(xf.origin.x, bounds.position.y - 3.0, xf.origin.z)
 			var hit := space.intersect_ray(rq)
 			count += 1
-			if hit.is_empty() or bounds.position.y - float((hit["position"] as Vector3).y) > 0.25:
+			var buried := root_name == "AirportApronCourseDensity" and bounds.position.y < expected - 0.15
+			if buried or hit.is_empty() or bounds.position.y - float((hit["position"] as Vector3).y) > 0.25:
 				floating += 1
+				if floating <= 12:
+					print("support: ", batch.name, i, " base=", bounds.position, " target=", expected, " hit=", hit.get("position"))
 	_check(count > 0 and floating == 0, "%s batched decor checked=%d unsupported=%d" % [label, count, floating])
 
 func _report_navigation_devices() -> void:

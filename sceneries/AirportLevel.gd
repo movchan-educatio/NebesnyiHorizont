@@ -1799,13 +1799,25 @@ func _build_airport_props_multimesh() -> void:
 
 
 func _build_airport_apron_course_density() -> void:
-	# Single-batch MultiMesh clusters around the North Apron and 24-gate course
-	# (no shadow casting, tight visibility ranges for 60 FPS iOS budget).
+	# MultiMesh clusters around the North Apron and 24-gate course
+	# with bounded visibility ranges and no shadow casting.
 	var density_root := Node3D.new()
 	density_root.name = "AirportApronCourseDensity"
 	add_child(density_root)
 
 	var spawn_2d := Vector2(DEFAULT_SPAWN_POS.x, DEFAULT_SPAWN_POS.z)
+	var slab_xfs: Array[Transform3D] = []
+	for pad_c in [
+		Vector2(-92.0, -142.0), Vector2(128.0, -146.0), Vector2(-155.0, -135.0),
+		Vector2(155.0, -265.0), Vector2(-215.0, -235.0), Vector2(228.0, -112.0),
+	]:
+		for ox in [-6.0, 0.0, 6.0]:
+			for oz in [-4.0, 0.0, 4.0]:
+				var sx: float = pad_c.x + ox
+				var sz: float = pad_c.y + oz
+				if Vector2(sx, sz).distance_to(spawn_2d) < 18.0:
+					continue
+				slab_xfs.append(Transform3D(Basis.IDENTITY, Vector3(sx, _surface_h(sx, sz) + 0.04, sz)))
 	var batches: Dictionary = {}
 	var add_cc0 := func(prop_id: String, px: float, pz: float, yaw: float, sc: float) -> void:
 		if not CC0PropLibrary.has_prop(prop_id):
@@ -1821,9 +1833,16 @@ func _build_airport_apron_course_density() -> void:
 		if not batches.has(prop_id):
 			var arr: Array[Transform3D] = []
 			batches[prop_id] = arr
+		var base_y := _surface_h(px, pz) - 0.03
+		if MenuUI.is_mobile_ui():
+			# Imported pivots can be at the centre of the cargo, not at its foot.
+			for slab in slab_xfs:
+				if absf(slab.origin.x - px) <= 2.95 and absf(slab.origin.z - pz) <= 1.95:
+					base_y = maxf(base_y, slab.origin.y + 0.07 - 0.03)
+			base_y += CC0PropLibrary.get_ground_y_offset(prop_id, sc)
 		(batches[prop_id] as Array[Transform3D]).append(
 			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc),
-				Vector3(px, _surface_h(px, pz) - 0.03, pz)))
+				Vector3(px, base_y, pz)))
 
 	# 1. Shipping containers framing NW/NE apron cargo bays and East Tower corridor
 	for spec in [
@@ -1891,18 +1910,6 @@ func _build_airport_apron_course_density() -> void:
 				xfs, float(vis_by_prop.get(pid, 360.0)), false)
 
 	# 5. Concrete airfield slabs (1 single MultiMeshInstance3D draw call for revetment/service pads)
-	var slab_xfs: Array[Transform3D] = []
-	for pad_c in [
-		Vector2(-92.0, -142.0), Vector2(128.0, -146.0), Vector2(-155.0, -135.0),
-		Vector2(155.0, -265.0), Vector2(-215.0, -235.0), Vector2(228.0, -112.0),
-	]:
-		for ox in [-6.0, 0.0, 6.0]:
-			for oz in [-4.0, 0.0, 4.0]:
-				var sx: float = pad_c.x + ox
-				var sz: float = pad_c.y + oz
-				if Vector2(sx, sz).distance_to(spawn_2d) < 18.0:
-					continue
-				slab_xfs.append(Transform3D(Basis.IDENTITY, Vector3(sx, _surface_h(sx, sz) + 0.04, sz)))
 	if not slab_xfs.is_empty():
 		var slab_mesh := BoxMesh.new()
 		slab_mesh.size = Vector3(5.9, 0.14, 3.9)
@@ -1919,6 +1926,8 @@ func _build_airport_apron_course_density() -> void:
 		var slab_mmi := MultiMeshInstance3D.new()
 		slab_mmi.name = "AirportApronSlabs_MM"
 		slab_mmi.multimesh = slab_mm
+		if DisplayServer.get_name() == "headless":
+			slab_mmi.set_meta("qa_instance_transforms", slab_xfs)
 		slab_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		slab_mmi.visibility_range_end = 480.0
 		slab_mmi.visibility_range_end_margin = 48.0
