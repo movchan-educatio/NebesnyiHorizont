@@ -3,7 +3,8 @@
 build/
 dist_*/
 installer_output/
-qa_shots/
+qa_shots/*
+!qa_shots/.gdignore
 qa_out/
 screenshots/
 
