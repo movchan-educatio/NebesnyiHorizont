@@ -730,6 +730,9 @@ static func _apply_multimesh_visibility_recursive(root: Node, veg_range: float, 
 			mmi.visibility_range_end_margin = minf(48.0, mmi.visibility_range_end * 0.12)
 
 
-## QA-only: drop the static sky material cache before a headless test exits.
-static func qa_clear_caches() -> void:
+static func clear_sky_cache() -> void:
 	_static_sky_materials.clear()
+
+
+static func qa_clear_caches() -> void:
+	clear_sky_cache()

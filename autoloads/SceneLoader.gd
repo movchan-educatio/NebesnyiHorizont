@@ -41,6 +41,8 @@ func _mobile_load() -> bool:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_OS_MEMORY_WARNING:
 		_mobile_variants.clear()
+		if _mobile_load():
+			MemoryManagerScript.release_flight_visuals()
 	if not OS.has_feature("mobile"):
 		return
 	if what == NOTIFICATION_APPLICATION_PAUSED:

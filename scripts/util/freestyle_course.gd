@@ -23,6 +23,16 @@ static var _cached_halo_mesh_z: ArrayMesh = null
 static var _cached_halo_mesh_y: ArrayMesh = null
 static var _cached_bezel_mat: StandardMaterial3D = null
 
+
+static func clear_visual_cache() -> void:
+	_cached_gate_tex = null
+	_cached_gate_mesh_z = null
+	_cached_gate_mesh_y = null
+	_cached_halo_mesh_z = null
+	_cached_halo_mesh_y = null
+	_cached_bezel_mat = null
+
+
 ## 24-gate Sofiyivka / Uman freestyle park loop starting straight ahead of GLB PlayerSpawn (-5.05, 1.6, 75.91).
 const UMAN_WAYPOINTS: Array[Vector3] = [
 	Vector3(-5.0, 4.4, 54.0),

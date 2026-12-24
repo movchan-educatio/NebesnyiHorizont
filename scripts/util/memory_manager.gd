@@ -90,6 +90,11 @@ static func _purge_shared_caches(include_diorama: bool = true) -> void:
 		_call_if_cached("res://combat/detailed_soldier_rig.gd", "clear_static_caches")
 
 
+static func release_flight_visuals() -> void:
+	_call_if_cached("res://scripts/util/quality_manager.gd", "clear_sky_cache")
+	_call_if_cached("res://scripts/util/freestyle_course.gd", "clear_visual_cache")
+
+
 static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = false) -> void:
 	var same_map_reload := (not force_purge_all) and (not next_map_id.is_empty()) and (next_map_id == _active_map_id)
 	on_level_exit(_active_map_id, not same_map_reload)
@@ -102,6 +107,8 @@ static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = 
 			if dc != null and dc.has_method("trim_model_cache"):
 				dc.call("trim_model_cache", 2)
 	if force_purge_all:
+		if next_map_id == "menu" and (OS.has_feature("mobile") or OS.get_environment("MOBILE_UI") == "1" or OS.get_environment("QA_SIMULATE_IOS") == "1"):
+			release_flight_visuals()
 		for m in ALL_MAP_IDS:
 			_purge_map_caches(m)
 		_purge_shared_caches(true)

@@ -21,6 +21,9 @@ func _sample() -> Dictionary:
 		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
 		"buffers": int(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED)),
 		"variants": SceneLoader._mobile_variants._variants.size(),
+		"programs": SceneLoader._mobile_variants._programs.size(),
+		"sky_cache": QualityManager._static_sky_materials.size(),
+		"gate_texture": FreestyleCourse._cached_gate_tex != null,
 		"pipelines": int(
 			Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_MESH)
 			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_SURFACE)
@@ -117,6 +120,9 @@ func _run_suite() -> void:
 				return
 			row.merge(_sample())
 			_assert(row.variants <= SceneLoader._mobile_variants.LIMIT, mid + " shader cache bounded")
+			_assert(row.programs <= SceneLoader._mobile_variants.RIG_PROGRAMS.size(), mid + " shader programs bounded")
+			if SceneLoader._mobile_load():
+				_assert(row.sky_cache == 0 and not row.gate_texture, mid + " no flight textures cached in menu")
 			row["elapsed_ms"] = Time.get_ticks_msec()
 			_assert(row.orphans == 0, mid + " no orphan nodes")
 			log_file.store_line(JSON.stringify(row))

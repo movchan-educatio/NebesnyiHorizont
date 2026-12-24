@@ -3,22 +3,37 @@ extends RefCounted
 ## Retain shader variants across mobile scene unloads. Never keep source materials,
 ## meshes, textures or next passes. Only copy scalar switches into blank materials.
 const LIMIT := 64
+# External spatial shaders whose last users disappear with the rig. Keep only
+# the shader programs, never the ShaderMaterials that own the atlas textures.
+const RIG_PROGRAMS := [
+	"res://maps/oil_rig/shaders/ocean_water.gdshader",
+	"res://maps/oil_rig/shaders/flame.gdshader",
+]
+var _programs := {}
 var _variants := {}
 var _switches: Array[StringName] = []
 var _scanned := {}
 
 
 func clear() -> void:
+	_programs.clear()
 	_variants.clear()
 	_scanned.clear()
 
 
 func capture(scene: Node) -> void:
-	if scene == null or _variants.size() >= LIMIT or _scanned.has(scene.scene_file_path):
+	if scene == null or _scanned.has(scene.scene_file_path):
 		return
 	if scene.scene_file_path.is_empty() or _scanned.size() >= 12:
 		return
 	_scanned[scene.scene_file_path] = true
+	if scene.scene_file_path == "res://sceneries/OilRigLevel.tscn":
+		for path in RIG_PROGRAMS:
+			var shader := ResourceLoader.get_cached_ref(path) as Shader
+			if shader != null:
+				_programs[path] = shader
+	if _variants.size() >= LIMIT:
+		return
 	if _switches.is_empty():
 		for prop in ClassDB.class_get_property_list("BaseMaterial3D", true):
 			if prop.type in [TYPE_INT, TYPE_BOOL] and prop.usage & PROPERTY_USAGE_STORAGE:
