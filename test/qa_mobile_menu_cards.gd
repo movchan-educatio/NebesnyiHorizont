@@ -48,6 +48,7 @@ func _run() -> void:
 		await get_tree().create_timer(0.35).timeout
 		await _save(output.path_join("play_" + map_id + ".png"))
 	menu.queue_free()
+	Audio.stop_menu_music()
 	await get_tree().create_timer(0.6).timeout
 	print("[MOBILE_MENU_SHOTS] complete")
 	get_tree().quit(1 if failures else 0)

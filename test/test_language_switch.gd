@@ -170,4 +170,6 @@ func _run() -> void:
 		OS.unset_environment("DRONE_NO_RECORD")
 
 	print("[TEST_LANG_SWITCH] failures=%d RESULT=%s" % [_failures, "PASS" if _failures == 0 else "FAIL"])
+	Audio.stop_menu_music()
+	await get_tree().create_timer(0.4).timeout
 	get_tree().quit(0 if _failures == 0 else 1)

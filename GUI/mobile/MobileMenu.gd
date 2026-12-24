@@ -246,10 +246,7 @@ var _last_stick_readout_text: String = ""
 
 # ---------------------------------------------------------------- UI Controls
 class ToggleSwitch extends Button:
-	var on := false
-
 	func _init(value: bool = false) -> void:
-		on = value
 		toggle_mode = true
 		button_pressed = value
 		focus_mode = Control.FOCUS_NONE
@@ -259,19 +256,15 @@ class ToggleSwitch extends Button:
 		add_theme_stylebox_override("hover", StyleBoxEmpty.new())
 		add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
 		add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		toggled.connect(_on_toggled)
-
-	func _on_toggled(value: bool) -> void:
-		on = value
-		queue_redraw()
 
 	func _draw() -> void:
+		var on := button_pressed
 		var h := size.y
 		var r := h * 0.5
 		var track := StyleBoxFlat.new()
 		track.bg_color = VoltThemeScript.YELLOW if on else Color(0.13, 0.13, 0.15, 0.95)
 		track.border_color = VoltThemeScript.YELLOW if on else VoltThemeScript.BORDER_STRONG
-		track.set_border_width_all(1 if on else 1)
+		track.set_border_width_all(1)
 		track.set_corner_radius_all(int(r))
 		draw_style_box(track, Rect2(Vector2.ZERO, size))
 		var knob_x := size.x - r if on else r
@@ -5528,6 +5521,13 @@ func _refresh_sim_toggles() -> void:
 			sw.queue_redraw()
 
 
+func _sync_hud_switches() -> void:
+	for key in _hud_toggles:
+		var sw: ToggleSwitch = _hud_toggles[key]
+		sw.set_pressed_no_signal(bool(GameSettings.hud_config.get(key, true)))
+		sw.queue_redraw()
+
+
 func _build_settings_tab_hud() -> void:
 	var compact := _vsize().x < 700.0
 	var card := _panel(VoltThemeScript.SURFACE, VoltThemeScript.BORDER, 1, 16)
@@ -5550,6 +5550,22 @@ func _build_settings_tab_hud() -> void:
 	sv.add_child(_label(hud_heading, 17 if compact else 20, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
 
 	var is_en := MenuUI.is_english()
+	var presets := HBoxContainer.new()
+	presets.add_theme_constant_override("separation", _gap(10))
+	sv.add_child(presets)
+	for advanced in [false, true]:
+		var title := "ADVANCED" if is_en else "РОЗШИРЕНИЙ"
+		if not advanced:
+			title = "SIMPLE" if is_en else "ПРОСТИЙ"
+		var preset := _button(title, 48)
+		preset.name = "AdvancedHUD" if advanced else "SimpleHUD"
+		preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preset.pressed.connect(func():
+			preload("res://GUI/mobile/HudPresets.gd").apply(GameSettings.hud_config, advanced)
+			GameSettings.save_hud_config()
+			_sync_hud_switches()
+		)
+		presets.add_child(preset)
 	# Global HUD size & opacity + interactive FPV layout editor
 	var cur_g_scale := HudLayoutManagerScript.get_global_scale()
 	var gscale_row := HBoxContainer.new()
@@ -5737,10 +5753,7 @@ func _build_settings_tab_hud() -> void:
 	reset_hud_btn.custom_minimum_size.x = _fs(140 if compact else 280)
 	reset_hud_btn.pressed.connect(func():
 		GameSettings.reset_hud_to_defaults()
-		for k in _hud_toggles.keys():
-			var sw: ToggleSwitch = _hud_toggles[k]
-			sw.set_pressed_no_signal(bool(GameSettings.hud_config.get(k, true)))
-			sw.queue_redraw()
+		_sync_hud_switches()
 		_sync_hud_sliders()
 	)
 	sv.add_child(reset_hud_btn)

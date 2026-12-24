@@ -53,6 +53,15 @@ func _run() -> void:
 				"mobile launch prompt refers to the ARM control")
 		Global.play_mode = prior_mode
 		level.free()
+		for advanced in [true, false]:
+			preload("res://GUI/mobile/HudPresets.gd").apply(settings.hud_config, advanced)
+			settings.save_hud_config()
+			settings.hud_config["rpm"] = not advanced
+			settings.load_hud_config()
+			for key in ["speed", "altitude", "osd", "crosshair", "status"]:
+				_check(settings.hud_config[key], "Preserved %s" % key)
+			for key in ["ladder", "heading", "sticks", "rpm"]:
+				_check(settings.hud_config[key] == advanced, "Detail %s = %s" % [key, advanced])
 	var sight := BombSight.new()
 	var prior_preset := int(Global.drone_preset)
 	Global.drone_preset = 6
