@@ -24,7 +24,8 @@ func _review_summary() -> void:
 		_rings_passed = 12
 		for best in [true, false]:
 			_mission_time = 44.52 if best else 60.15
-			_refresh_arcade_summary({"new_best": best, "best_time": 44.52}, 1250, 30 if best else 0)
+			_refresh_arcade_summary({"new_best": best, "best_time": 44.52, "finishes": 5 if best else 6,
+					"milestone_bonus": 50 if best else 0}, 1250, 100 if best else 0)
 			await get_tree().process_frame
 			await get_tree().process_frame
 			if _results_stats.visible or _results_stats.get_parent().get_child_count() != 2:

@@ -3261,12 +3261,7 @@ func _build_play() -> void:
 	var dc := Global.get_daily_challenge()
 	var dc_title := str(dc.get("title_en" if is_en else "title_ua", dc.get("title_uk", "")))
 	var dc_done := " [OK]" if bool(dc.get("completed", false)) else ""
-	var trec := Global.get_training_record(str(Global.menu_settings.get("selected_map", "oilrig")))
-	var rec_suffix := ""
-	if bool(trec.get("completed", false)):
-		rec_suffix = ("  //  Course: %.1fs %d* [%s]" if is_en else "  //  Траса: %.1f с %d* [%s]") % [
-			float(trec.get("best_time", 0.0)), int(trec.get("stars", 1)), str(trec.get("rank", trec.get("best_rank", "B")))]
-	_play_daily_lbl = _label((("CHALLENGE: %s (+%d)%s%s" if is_en else "ВИКЛИК: %s (+%d)%s%s") % [dc_title, int(dc.get("bonus_score", 500)), dc_done, rec_suffix]),
+	_play_daily_lbl = _label((("DAILY: %s (+%d pts)%s" if is_en else "ЗАВДАННЯ ДНЯ: %s (+%d оч.)%s") % [dc_title, int(dc.get("bonus_score", 500)), dc_done]),
 			12, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
 	_play_daily_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	daily_row.add_child(_play_daily_lbl)
@@ -3868,8 +3863,6 @@ func _open_multiplayer_lobby() -> void:
 func _open_mobile_records() -> void:
 	var is_en := MenuUI.is_english()
 	Global.open_game_center_leaderboard()
-	if _play_daily_lbl != null and is_instance_valid(_play_daily_lbl):
-		_play_daily_lbl.text = Global.get_leaderboard_summary(is_en)
 	if Global.is_game_center_available():
 		return
 	if _briefing_modal == null or _briefing_title == null or _briefing_body == null:
@@ -4018,7 +4011,10 @@ func _update_play_caption() -> void:
 		if _selected_mode == Global.PlayMode.TUTORIAL:
 			_mission_intel_stages.text = "Take off  →  Hover  →  Fly through a gate" if is_en else "Злетіть  →  Зависніть  →  Пролетіть крізь ворота"
 		elif _selected_mode == Global.PlayMode.TRAINING:
-			_mission_intel_stages.text = "Finish the course to set a personal best." if is_en else "Завершіть трасу, щоб встановити особистий рекорд."
+			var course := Global.get_training_record(_selected_map)
+			var progress := preload("res://GUI/mobile/ArcadeSummary.gd").goal(course, is_en)
+			_mission_intel_stages.text = progress.hint
+			_mission_intel_reward.text = progress.badge
 	if _mission_intel_rules != null and is_instance_valid(_mission_intel_rules):
 		_mission_intel_rules.visible = _selected_mode == Global.PlayMode.COMBAT
 		_mission_intel_rules.text = ("%s: %s   |   %s: %s" % [

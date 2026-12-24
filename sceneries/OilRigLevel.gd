@@ -1673,22 +1673,34 @@ func _on_oilrig_gate_entered(body: Node3D, gate_idx: int) -> void:
 	if passed >= total:
 		if _rig_best_lap <= 0.0 or elapsed < _rig_best_lap:
 			_rig_best_lap = elapsed
-		if Global.has_method("record_training_result"):
-			Global.call("record_training_result", "oilrig", elapsed, passed, total)
 		var coin_note := ""
-		if Progress != null and Progress.has_method("award_activity"):
-			var c_awarded := int(Progress.call("award_activity", "training_oilrig", passed, elapsed, false))
-			if c_awarded > 0:
-				coin_note = " · +%d" % c_awarded
+		var mobile := _is_mobile_runtime()
+		var result := Global.record_training_result("oilrig", elapsed, passed, total, mobile)
+		var gained := int(result.get("coins_awarded", 0))
+		if mobile:
+			_rig_best_lap = float(result.get("best_time", _rig_best_lap))
+			var challenge := Global.get_daily_challenge()
+			if challenge.map == "oilrig" and not challenge.completed and elapsed > 0.0 and total == 30:
+				var balance := Progress.coins
+				Global.mark_daily_challenge_completed()
+				gained += Progress.coins - balance
+				_score += int(challenge.bonus_score)
+		else:
+			# Preserve the existing desktop lap payout.
+			gained = Progress.award_activity("training_oilrig", passed, elapsed, false)
+		if gained > 0:
+			coin_note = " · +%d" % gained
+		if mobile and result.has("finishes"):
+			coin_note += _txt(" · ФІНІШІ %d", " · FINISHES %d") % int(result.finishes)
 		_set_flash(_txt(
-			"ВОРОТА %d/%d · КОЛО %.1fs · РЕКОРД %.1fs%s" % [passed, total, elapsed, _rig_best_lap, coin_note],
+			"ВОРОТА %d/%d · КОЛО %.1f с · РЕКОРД %.1f с%s" % [passed, total, elapsed, _rig_best_lap, coin_note],
 			"GATES %d/%d · LAP %.1fs · BEST %.1fs%s" % [passed, total, elapsed, _rig_best_lap, coin_note]
 		))
 		_rig_gates_passed.clear()
 		_rig_next_order_pos = 0
 		_rig_lap_start = now_s
 	else:
-		_set_flash(_txt("ВОРОТА %d/%d · %.1fs" % [passed, total, elapsed],
+		_set_flash(_txt("ВОРОТА %d/%d · %.1f с" % [passed, total, elapsed],
 				"GATES %d/%d · %.1fs" % [passed, total, elapsed]))
 	_sync_oilrig_active_gate()
 

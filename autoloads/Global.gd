@@ -576,6 +576,9 @@ func compute_rating(score: int, time_s: float, passed: int, total: int,
 	return {"stars": 1, "rank": "B"}
 
 
+const COURSE_BONUSES := {5: 50, 10: 100}
+
+
 func get_training_record(map_id: String) -> Dictionary:
 	var sec := "training_%s" % map_id.strip_edges().to_lower()
 	return campaign_records.get(sec, {
@@ -591,12 +594,20 @@ func get_training_record(map_id: String) -> Dictionary:
 
 
 func record_training_result(map_id: String, time_s: float, passed: int,
-		total: int) -> Dictionary:
+		total: int, mobile_course: bool = false) -> Dictionary:
 	var clean_id := map_id.strip_edges().to_lower()
 	if clean_id.is_empty():
 		clean_id = str(menu_settings.get("selected_map", "ruins")).to_lower()
 	var sec := "training_%s" % clean_id
 	var prev: Dictionary = campaign_records.get(sec, {})
+	if mobile_course:
+		if total <= 0 or passed != total or not is_finite(time_s) or time_s <= 0.0:
+			var unchanged := prev.duplicate()
+			unchanged.merge({"new_best": false, "coins_awarded": 0}, true)
+			return unchanged
+		# Older profiles also marked partial laps as completed.
+		if int(prev.get("best_passed", 0)) != total or int(prev.get("total", 0)) != total:
+			prev = {"runs": prev.get("runs", 0), "finishes": prev.get("finishes", 0)}
 	var time_bonus := maxi(0, int(round(360.0 - time_s))) if time_s > 0.0 else 0
 	var score := maxi(0, passed) * 120 + time_bonus
 	var rating := compute_rating(score, time_s, passed, total, false)
@@ -639,12 +650,22 @@ func record_training_result(map_id: String, time_s: float, passed: int,
 		"rank": new_rank,
 		"runs": int(prev.get("runs", 0)) + 1,
 	}
+	if mobile_course:
+		var legacy_finish := int(int(prev.get("best_passed", 0)) == total)
+		rec["finishes"] = int(prev.get("finishes", legacy_finish)) + 1
 	campaign_records[sec] = rec
 	save_campaign_records()
 	var coins_gained := 0
+	var bonus := 0
 	if (passed > 0 or total == 0) and Progress != null and Progress.has_method("award_activity"):
 		coins_gained = int(Progress.call("award_activity", "training_" + clean_id, passed, time_s))
+		if mobile_course and COURSE_BONUSES.has(int(rec.finishes)):
+			bonus = Progress.award("course_%s_%d" % [clean_id, rec.finishes], COURSE_BONUSES[rec.finishes])
+			Progress.last_awarded_coins += bonus
+			coins_gained += bonus
 	var out := rec.duplicate()
+	out["milestone_bonus"] = bonus
+	out["previous_best"] = prev_best_time
 	out["new_best"] = is_new_best
 	out["coins_awarded"] = coins_gained
 	return out
@@ -826,7 +847,7 @@ func get_leaderboard_summary(is_en: bool = false) -> String:
 	var stars := campaign_stars_total()
 	for m_id in range(1, 5):
 		best_score = maxi(best_score, int(get_mission_record(m_id).get("best_score", 0)))
-	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins"]:
+	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle"]:
 		best_score = maxi(best_score, int(get_training_record(map_id).get("best_score", 0)))
 	var daily_streak := int(campaign_records.get("daily_challenge", {}).get("streak", 0))
 	if is_en:
@@ -863,7 +884,7 @@ func get_records_report(is_en: bool = false) -> String:
 			var bt := float(rec.get("best_time", 0.0))
 			var st := "★".repeat(maxi(1, int(rec.get("stars", 1))))
 			if sc > 0 or bt > 0.0:
-				lines.append("  • TAC-0%d: %s · %d pts · %.1fs" % [m_id, st, sc, bt])
+				lines.append(("  • TAC-0%d: %s · %d pts · %.1fs" if is_en else "  • TAC-0%d: %s · %d оч. · %.1f с") % [m_id, st, sc, bt])
 			else:
 				lines.append("  • TAC-0%d: %s · %s" % [
 					m_id, st, "COMPLETED" if is_en else "ВИКОНАНО"])
@@ -883,13 +904,19 @@ func get_records_report(is_en: bool = false) -> String:
 		lines.append("  • —")
 	lines.append("")
 	lines.append("TRAINING & TIME TRIAL:" if is_en else "ТРЕНУВАННЯ ТА ПОЛІТ НА ЧАС:")
-	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins"]:
+	var course_names := {
+		"airport": "Airport" if is_en else "Аеропорт", "ruins": "Ruins" if is_en else "Руїни",
+		"oilrig": "Oil Rig" if is_en else "Нафтова платформа", "lis_forest_freestyle": "Forest" if is_en else "Ліс",
+	}
+	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle"]:
 		var trec := get_training_record(map_id)
 		if bool(trec.get("completed", false)):
-			lines.append("  • %s: %.1fs · %s [%s] · %d" % [
-				map_id.to_upper(), float(trec.get("best_time", 0.0)),
+			var finishes := int(trec.get("finishes", 0))
+			var count := ((" · Finishes %d" if is_en else " · Фініші %d") % finishes) if finishes > 0 else ""
+			lines.append(("  • %s: %.2fs · %s [%s] · %d" if is_en else "  • %s: %.2f с · %s [%s] · %d") % [
+				course_names.get(map_id, map_id.to_upper()), float(trec.get("best_time", 0.0)),
 				"★".repeat(maxi(1, int(trec.get("stars", 1)))),
-				str(trec.get("rank", trec.get("best_rank", "B"))), int(trec.get("best_score", 0))])
+				str(trec.get("rank", trec.get("best_rank", "B"))), int(trec.get("best_score", 0))] + count)
 	return "\n".join(lines)
 
 

@@ -3959,7 +3959,8 @@ func _show_results(reason: String) -> void:
 	elif Global.play_mode == Global.PlayMode.TRAINING and not _mission_failed:
 		if Global.has_method("record_training_result"):
 			var map_id := frontline_map if not frontline_map.is_empty() else str(Global.menu_settings.get("selected_map", "valley"))
-			mission_rec = Global.record_training_result(map_id, _mission_time, _rings_passed, _rings_total)
+			mission_rec = Global.record_training_result(map_id, _mission_time, _rings_passed, _rings_total,
+					_is_mobile_runtime() and not Global.combat_training)
 	if not _mission_failed and Global.has_method("get_daily_challenge"):
 		var daily_ch: Dictionary = Global.get_daily_challenge()
 		var cur_map := frontline_map if not frontline_map.is_empty() else str(Global.menu_settings.get("selected_map", "valley"))
