@@ -676,6 +676,8 @@ func _apply_lis_alpine_grade(env: Environment) -> void:
 		env.fog_sun_scatter = 0.40
 		env.fog_aerial_perspective = 0.74
 		env.fog_sky_affect = 0.22
+	if _is_mobile_runtime() and _weather == 0:
+		preload("res://scripts/util/mobile_daylight.gd").apply(env, "Lis")
 
 
 func _apply_weather() -> void:

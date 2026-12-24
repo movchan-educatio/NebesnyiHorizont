@@ -568,7 +568,8 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 				cf.close()
 				if loaded is PackedVector3Array:
 					extra_tris = loaded
-					_ruins_extra_tris_cache = extra_tris
+					if not _is_mobile_runtime():
+						_ruins_extra_tris_cache = extra_tris
 	if extra_tris.is_empty():
 		# Keep raised dirt/grass/gravel hills & rubble mounds (c.y >= 0.25) solid
 		# so the drone can never fly inside terrain mounds on Ruins.
@@ -620,7 +621,8 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 					return
 				slice_us = Time.get_ticks_usec()
 		if use_cache and not extra_tris.is_empty():
-			_ruins_extra_tris_cache = extra_tris
+			if not _is_mobile_runtime():
+				_ruins_extra_tris_cache = extra_tris
 			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
 			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 			if wf != null:
@@ -719,7 +721,8 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 				cf.close()
 				if loaded is PackedVector3Array:
 					extra_tris = loaded
-					_ruins_extra_tris_cache = extra_tris
+					if not _is_mobile_runtime():
+						_ruins_extra_tris_cache = extra_tris
 	if extra_tris.is_empty():
 		# Keep raised dirt/grass/gravel hills & rubble mounds (c.y >= 0.25) solid
 		# so the drone can never fly inside terrain mounds on Ruins.
@@ -763,7 +766,8 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 						extra_tris.append(v2)
 					i += 3
 		if use_cache and not extra_tris.is_empty():
-			_ruins_extra_tris_cache = extra_tris
+			if not _is_mobile_runtime():
+				_ruins_extra_tris_cache = extra_tris
 			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
 			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 			if wf != null:
@@ -1376,6 +1380,8 @@ func _apply_ruins_agx_grade(env: Environment) -> void:
 		env.fog_sun_scatter = 0.56
 		env.fog_aerial_perspective = 0.48
 		env.fog_sky_affect = 0.30
+	if _is_mobile_runtime() and _weather == 0:
+		preload("res://scripts/util/mobile_daylight.gd").apply(env, "Ruins")
 
 
 func _apply_weather() -> void:

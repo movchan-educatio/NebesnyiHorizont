@@ -118,7 +118,7 @@ static func _build_terrain_sampler(map_root: Node3D) -> void:
 		return
 	var shared_h := ScatterMultiMeshScript.get_shared_terrain_heights()
 	if shared_h.size() == TERR_GRID_N * TERR_GRID_N:
-		_terr_heights = shared_h.duplicate()
+		_terr_heights = shared_h  # Read-only, packed arrays use copy-on-write.
 		var snormals := PackedVector3Array()
 		snormals.resize(TERR_GRID_N * TERR_GRID_N)
 		var inv_2step := 1.0 / (TERR_STEP * 2.0)

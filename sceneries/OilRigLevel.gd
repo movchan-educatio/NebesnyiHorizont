@@ -444,6 +444,8 @@ func _apply_oilrig_north_sea_grade(env: Environment, qlevel: int, eco: bool) -> 
 		env.fog_sun_scatter = 0.30
 		env.fog_aerial_perspective = 0.52
 		env.fog_sky_affect = 0.16
+	if _is_mobile_runtime() and _weather == 0:
+		preload("res://scripts/util/mobile_daylight.gd").apply(env, "OilRig")
 
 
 func _apply_weather() -> void:
@@ -897,7 +899,7 @@ func _build_steel_colliders_async() -> void:
 			FileAccess.get_modified_time("res://sceneries/OilRigLevel.gd"),
 		]
 		cache_path = "user://terrain_cache/oilrig_steel_v2_%s.bin" % stamp
-		if not _rig_steel_faces_cache.is_empty():
+		if not _is_mobile_runtime() and not _rig_steel_faces_cache.is_empty():
 			cached_entries = _rig_steel_faces_cache
 		elif FileAccess.file_exists(cache_path):
 			var cf := FileAccess.open(cache_path, FileAccess.READ)
@@ -906,13 +908,17 @@ func _build_steel_colliders_async() -> void:
 				cf.close()
 				if loaded is Array:
 					cached_entries = loaded
-					_rig_steel_faces_cache = cached_entries
+					if not _is_mobile_runtime():
+						_rig_steel_faces_cache = cached_entries
 	var slice_us := Time.get_ticks_usec()
 	if not cached_entries.is_empty():
 		for entry in cached_entries:
 			if not (entry is Array) or entry.size() < 2:
 				continue
 			var world_faces: PackedVector3Array = entry[1]
+			if _is_mobile_runtime():
+				# The local disk snapshot is single-use. Drop each array before the next shape.
+				entry[1] = null
 			if world_faces.size() < 3:
 				continue
 			var tri := ConcavePolygonShape3D.new()
@@ -973,7 +979,8 @@ func _build_steel_colliders_async() -> void:
 					return
 				slice_us = Time.get_ticks_usec()
 		if use_cache and not built_entries.is_empty():
-			_rig_steel_faces_cache = built_entries
+			if not _is_mobile_runtime():
+				_rig_steel_faces_cache = built_entries
 			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
 			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 			if wf != null:
@@ -1021,7 +1028,7 @@ func _build_steel_colliders() -> void:
 			FileAccess.get_modified_time("res://sceneries/OilRigLevel.gd"),
 		]
 		cache_path = "user://terrain_cache/oilrig_steel_v2_%s.bin" % stamp
-		if not _rig_steel_faces_cache.is_empty():
+		if not _is_mobile_runtime() and not _rig_steel_faces_cache.is_empty():
 			cached_entries = _rig_steel_faces_cache
 		elif FileAccess.file_exists(cache_path):
 			var cf := FileAccess.open(cache_path, FileAccess.READ)
@@ -1030,12 +1037,16 @@ func _build_steel_colliders() -> void:
 				cf.close()
 				if loaded is Array:
 					cached_entries = loaded
-					_rig_steel_faces_cache = cached_entries
+					if not _is_mobile_runtime():
+						_rig_steel_faces_cache = cached_entries
 	if not cached_entries.is_empty():
 		for entry in cached_entries:
 			if not (entry is Array) or entry.size() < 2:
 				continue
 			var world_faces: PackedVector3Array = entry[1]
+			if _is_mobile_runtime():
+				# The local disk snapshot is single-use. Drop each array before the next shape.
+				entry[1] = null
 			if world_faces.size() < 3:
 				continue
 			var tri := ConcavePolygonShape3D.new()
@@ -1088,7 +1099,8 @@ func _build_steel_colliders() -> void:
 			container.add_child(sb)
 			added += 1
 		if use_cache and not built_entries.is_empty():
-			_rig_steel_faces_cache = built_entries
+			if not _is_mobile_runtime():
+				_rig_steel_faces_cache = built_entries
 			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
 			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 			if wf != null:

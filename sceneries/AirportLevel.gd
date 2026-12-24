@@ -375,6 +375,8 @@ func _apply_airport_agx_grade(env: Environment) -> void:
 		env.fog_sun_scatter = 0.26
 		env.fog_aerial_perspective = 0.58
 		env.fog_sky_affect = 0.20
+	if _is_mobile_runtime() and _weather == 0:
+		preload("res://scripts/util/mobile_daylight.gd").apply(env, "Airport")
 
 
 func _apply_weather() -> void:
