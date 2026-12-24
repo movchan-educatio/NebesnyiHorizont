@@ -1,6 +1,7 @@
-## Offline tool: renders clean 1280x720 menu previews for the five active
+## Offline tool: renders clean 1280x720 menu previews for the four active
 ## mobile maps and writes them to res://Assets/Branding/mobile_map_<id>.png.
 ##
+## Set MOBILE_PREVIEW_DIR to save review frames outside the branding assets.
 ## Run with a real renderer (not --headless):
 ##   godot --path . res://tools/capture_mobile_map_previews.tscn
 extends Node3D
@@ -11,7 +12,6 @@ const SETTLE_FRAMES := 90
 const SHOT_FRAMES := 6
 
 const MAPS: Array[Dictionary] = [
-	{"id": "promzona_plavni", "path": "res://sceneries/PromzonaPlavniLevel.tscn"},
 	{"id": "oilrig", "path": "res://sceneries/OilRigLevel.tscn"},
 	{"id": "lis_forest_freestyle", "path": "res://sceneries/LisLevel.tscn"},
 	{"id": "airport", "path": "res://sceneries/AirportLevel.tscn"},
@@ -19,11 +19,18 @@ const MAPS: Array[Dictionary] = [
 ]
 
 
+var review_dir := OS.get_environment("MOBILE_PREVIEW_DIR")
+
+
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		push_warning("capture_mobile_map_previews: needs a rendering display server, not --headless.")
 		print("[PREVIEW] headless display server - nothing captured")
-		get_tree().quit()
+		get_tree().quit(1)
+		return
+	if not review_dir.is_empty() and DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(review_dir)) != OK:
+		push_error("Cannot create preview directory")
+		get_tree().quit(1)
 		return
 	DisplayServer.window_set_size(Vector2i(OUT_W, OUT_H))
 	var win := get_window()
@@ -36,7 +43,7 @@ func _ready() -> void:
 		if await _capture_map(str(m["id"]), str(m["path"])):
 			saved += 1
 	print("[PREVIEW] saved %d/%d previews" % [saved, MAPS.size()])
-	get_tree().quit()
+	get_tree().quit(int(saved != MAPS.size()))
 
 
 func _capture_map(map_id: String, scene_path: String) -> bool:
@@ -54,6 +61,15 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 		return false
 	tree.root.add_child(level)
 	tree.current_scene = level
+	var deadline := Time.get_ticks_msec() + 120000
+	while level.get("is_level_ready") != true:
+		if Time.get_ticks_msec() >= deadline:
+			push_error("Map not ready: " + map_id)
+			tree.current_scene = self
+			level.queue_free()
+			await tree.process_frame
+			return false
+		await tree.process_frame
 	for i in range(SETTLE_FRAMES):
 		await tree.process_frame
 		_hide_ui(level)
@@ -71,6 +87,7 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 
 	var best_img: Image = null
 	var best_score := -INF
+	var captured := 0
 	for pose in _candidate_poses(map_id, level):
 		var pos: Vector3 = pose["pos"]
 		var target: Vector3 = pose["target"]
@@ -86,6 +103,12 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 		var img := get_viewport().get_texture().get_image()
 		if img == null:
 			continue
+		if not review_dir.is_empty() and captured < 3:
+			var path := review_dir.path_join("%s_view_%d.png" % [map_id, captured + 1])
+			if img.save_png(path) == OK:
+				captured += 1
+				print("[PREVIEW] ", map_id, " view=", captured, " eye=", pos, " target=", target,
+						" fov=", cam.fov, " size=", img.get_size(), " blocked=", blocked)
 		var score := _score_image(img) - (1.0 if blocked else 0.0)
 		if score > best_score:
 			best_score = score
@@ -97,9 +120,11 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 			best_img.resize(OUT_W, OUT_H, Image.INTERPOLATE_LANCZOS)
 		var out_path := ProjectSettings.globalize_path(
 				"res://Assets/Branding/mobile_map_%s.png" % map_id)
+		if not review_dir.is_empty():
+			out_path = review_dir.path_join("mobile_map_%s.png" % map_id)
 		var err := best_img.save_png(out_path)
 		print("[PREVIEW] %s -> %s (score %.3f, err %d)" % [map_id, out_path, best_score, err])
-		ok = err == OK
+		ok = err == OK and (review_dir.is_empty() or captured == 3)
 	else:
 		push_warning("capture_mobile_map_previews: no image for %s" % map_id)
 	tree.current_scene = self
@@ -215,15 +240,6 @@ func _orbit_poses(center: Vector3, dist: float, height: float, look_up: float,
 func _candidate_poses(map_id: String, level: Node3D) -> Array[Dictionary]:
 	var poses: Array[Dictionary] = []
 	match map_id:
-		"promzona_plavni":
-			# Canal runs along z ~ 10 with bridges near x = +-110; the north
-			# industrial yard sits around z = -250..-180.
-			var tgt := Vector3(15.0, _ground_y(level, 15.0, -95.0) + 4.0, -95.0)
-			var eye := Vector3(-115.0, _ground_y(level, -115.0, 95.0) + 46.0, 95.0)
-			poses.append({"pos": eye, "target": tgt})
-			var eye2 := Vector3(85.0, _ground_y(level, 85.0, 115.0) + 52.0, 115.0)
-			poses.append({"pos": eye2, "target": Vector3(-20.0, tgt.y, -110.0)})
-			poses.append_array(_orbit_poses(Vector3(0.0, tgt.y, -60.0), 175.0, 62.0, 0.0, 0.4))
 		"oilrig":
 			var box := _rig_bounds(level)
 			var c := box.get_center() if box.size != Vector3.ZERO else Vector3(0.0, 40.0, 0.0)
