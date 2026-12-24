@@ -53,6 +53,22 @@ func _growing(rows: Array, key: String) -> bool:
 	return rises * 3 >= 2 * (rows.size() - 3) and rows.back()[key] - rows[2][key] > LIMITS[key]
 
 
+func _record_transition(row: Dictionary, key: String, expected: String) -> void:
+	var metrics := AsyncSceneLoaderScript.get_last_load_metrics()
+	var details: Dictionary = metrics.get("purge_details", {})
+	var total := 0
+	for phase in ["overlay_ms", "unload_ms", "wait_frames_ms", "cleanup_ms"]:
+		var duration := int(details.get(phase, -1))
+		if duration < 0:
+			_assert(false, expected + " invalid " + phase)
+			return
+		total += duration
+	_assert(metrics.map_id == expected and total == metrics.purge_ms
+		and details.before_static_bytes > 0 and details.after_static_bytes > 0,
+		expected + " purge breakdown")
+	row[key] = metrics
+
+
 func _run_suite() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	OS.unset_environment("QA_TEST_IOS_PAUSE") # Inject directly, ignore desktop focus changes.
@@ -85,7 +101,9 @@ func _run_suite() -> void:
 				await AsyncSceneLoaderScript.load_level_async(get_tree(), LEVEL_SCENES[mid], mid, Global.play_mode, 1, "RECRUIT", retry)
 				row["restart_ms" if retry else "load_ms"] = Time.get_ticks_msec() - start
 				await _wait_frames(12)
-				var metrics := AsyncSceneLoaderScript.get_last_load_metrics()
+				var timing_key := "restart_metrics" if retry else "load_metrics"
+				_record_transition(row, timing_key, mid)
+				var metrics: Dictionary = row.get(timing_key, {})
 				_assert(metrics.get("level_ready") == true and metrics.get("timed_out") == false, mid + " ready")
 				if outgoing != null:
 					_assert(outgoing.get_ref() == null, mid + " previous scene released")
@@ -111,6 +129,7 @@ func _run_suite() -> void:
 			var menu_start := Time.get_ticks_msec()
 			await AsyncSceneLoaderScript.load_menu_async(get_tree(), MENU)
 			row["menu_ms"] = Time.get_ticks_msec() - menu_start
+			_record_transition(row, "menu_metrics", "menu")
 			await _wait_frames(30)
 			if outgoing != null:
 				_assert(outgoing.get_ref() == null, mid + " released after deferred work")

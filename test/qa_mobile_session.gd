@@ -18,7 +18,8 @@ func _ready() -> void:
 	session._observe_loads()
 	session._observe_loads()
 	var old_metrics := SceneLoader.get_last_load_metrics()
-	SceneLoader._last_load_metrics = {"map_id": "airport", "duration_ms": 420, "purge_ms": 37}
+	SceneLoader._last_load_metrics = {"map_id": "airport", "duration_ms": 420, "purge_ms": 37,
+		"purge_details": {"cleanup_ms": 5, "before_static_bytes": 123456}}
 	SceneLoader.load_finished.emit("airport", true)
 	SceneLoader.load_finished.emit("airport", false)
 	SceneLoader._last_load_metrics = old_metrics
@@ -45,8 +46,9 @@ func _ready() -> void:
 			ok = ok and row.map == "airport"
 			if row.success:
 				ok = ok and row.duration_ms == 420 and row.purge_ms == 37
+				ok = ok and row.purge_details.cleanup_ms == 5 and row.purge_details.before_static_bytes == 123456
 			else:
-				ok = ok and not row.has("duration_ms")
+				ok = ok and not row.has("duration_ms") and not row.has("purge_details")
 	ok = ok and events == ["start", "load", "load", "frames", "background", "memory_warning", "foreground", "frames", "complete"]
 	ok = ok and not SceneLoader.load_finished.is_connected(session._on_load_finished)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

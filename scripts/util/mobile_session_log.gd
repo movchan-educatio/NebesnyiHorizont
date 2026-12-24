@@ -39,6 +39,7 @@ func _on_load_finished(map_id: String, success: bool) -> void:
 	if success:
 		var metrics := SceneLoader.get_last_load_metrics()
 		if metrics.get("map_id") == map_id:
+			entry["purge_details"] = metrics.get("purge_details", {})
 			for key in ["duration_ms", "purge_ms", "scene_pack_ms", "scene_swap_ms", "level_ready_ms"]:
 				entry[key] = metrics.get(key, 0)
 	_write("load", entry)

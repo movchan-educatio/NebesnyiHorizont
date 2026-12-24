@@ -68,6 +68,9 @@ var _target_scene: Node = null
 var _load_started_ms: int = 0
 var _stage_start_ms: int = 0
 var _purge_ms: int = 0
+var _unload_start_ms: int
+var _unload_end_ms: int
+var _purge_details: Dictionary
 var _scene_pack_ms: int = 0
 var _scene_swap_ms: int = 0
 var _level_ready_ms: int = 0
@@ -332,6 +335,7 @@ func _process(_delta: float) -> void:
 			_state = State.UNLOAD_OLD_SCENE
 
 		State.UNLOAD_OLD_SCENE:
+			_unload_start_ms = now_ms
 			var old_scene := tree.current_scene
 			if _mobile_load() and DisplayServer.get_name() != "headless":
 				_mobile_variants.capture(old_scene)
@@ -352,6 +356,7 @@ func _process(_delta: float) -> void:
 						_tx("ЗВІЛЬНЕННЯ ПОПЕРЕДНЬОЇ СЦЕНИ…", "RELEASING PREVIOUS SCENE…"))
 				_progress_frames += 1
 			_wait_frames = PURGE_WAIT_FRAMES
+			_unload_end_ms = Time.get_ticks_msec()
 			_state = State.WAIT_PURGE_FRAMES
 
 		State.WAIT_PURGE_FRAMES:
@@ -360,8 +365,18 @@ func _process(_delta: float) -> void:
 				return
 			# The previous scene has now left the tree. Its SubViewports and
 			# materials no longer compete for shared cached resources.
+			var before_bytes := OS.get_static_memory_usage()
 			MemoryManagerScript.prepare_for_map_switch(_map_id, _is_menu_load)
 			var purge_finished_ms := Time.get_ticks_msec()
+			# Deferred scene destruction runs between frames, outside queue_free().
+			_purge_details = {
+				"overlay_ms": _unload_start_ms - _stage_start_ms,
+				"unload_ms": _unload_end_ms - _unload_start_ms,
+				"wait_frames_ms": now_ms - _unload_end_ms,
+				"cleanup_ms": purge_finished_ms - now_ms,
+				"before_static_bytes": before_bytes,
+				"after_static_bytes": OS.get_static_memory_usage(),
+			}
 			_purge_ms = purge_finished_ms - _stage_start_ms
 			_stage_start_ms = purge_finished_ms
 			if not _is_menu_load:
@@ -421,6 +436,7 @@ func _process(_delta: float) -> void:
 					"map_id": "menu",
 					"duration_ms": menu_total_ms,
 					"purge_ms": _purge_ms,
+					"purge_details": _purge_details,
 					"shaders_ms": 0,
 					"manifest_ms": 0,
 					"scene_pack_ms": _scene_pack_ms,
@@ -515,6 +531,7 @@ func _process(_delta: float) -> void:
 				"map_id": _map_id,
 				"duration_ms": total_ms,
 				"purge_ms": _purge_ms,
+				"purge_details": _purge_details,
 				"shaders_ms": 0,
 				"manifest_ms": 0,
 				"scene_pack_ms": _scene_pack_ms,
