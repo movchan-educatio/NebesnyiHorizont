@@ -8,6 +8,7 @@ var _start := 0
 var _last := 0
 var _elapsed := 0
 var _window := 0
+var _window_peak_bytes := 0
 var _frames := PackedInt64Array()
 var _suspended := false
 
@@ -23,6 +24,24 @@ func _ready() -> void:
 		return
 	print("[MOBILE_SESSION] ", ProjectSettings.globalize_path(path))
 	_write("start", {"platform": OS.get_name(), "version": ProjectSettings.get_setting("application/config/version")})
+	# Graphics starts the logger before SceneLoader enters the tree.
+	call_deferred("_observe_loads")
+
+
+func _observe_loads() -> void:
+	if _file != null and not SceneLoader.load_finished.is_connected(_on_load_finished):
+		SceneLoader.load_finished.connect(_on_load_finished)
+
+
+func _on_load_finished(map_id: String, success: bool) -> void:
+	var entry := {"map": map_id, "success": success}
+	# Aborted loads may leave the previous scene's timing snapshot in the loader.
+	if success:
+		var metrics := SceneLoader.get_last_load_metrics()
+		if metrics.get("map_id") == map_id:
+			for key in ["duration_ms", "purge_ms", "scene_pack_ms", "scene_swap_ms", "level_ready_ms"]:
+				entry[key] = metrics.get(key, 0)
+	_write("load", entry)
 
 
 func _write(event: String, values: Dictionary = {}) -> void:
@@ -33,6 +52,8 @@ func _write(event: String, values: Dictionary = {}) -> void:
 		"event": event, "wall_ms": (Time.get_ticks_usec() - _start) / 1000,
 		"active_ms": _elapsed / 1000, "scene": scene.scene_file_path if scene != null else "",
 		"static_bytes": OS.get_static_memory_usage(),
+		"texture_bytes": int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)),
+		"buffer_bytes": int(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED)),
 		"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
 		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
 	}
@@ -55,15 +76,19 @@ static func summarize(frames: PackedInt64Array, duration: int) -> Dictionary:
 func _flush_window() -> void:
 	if _frames.is_empty():
 		return
-	_write("frames", summarize(_frames, _window))
+	var summary := summarize(_frames, _window)
+	summary["sampled_peak_static_bytes"] = _window_peak_bytes
+	_write("frames", summary)
 	_frames.clear()
 	_window = 0
+	_window_peak_bytes = 0
 
 
 func _process(_delta: float) -> void:
 	if _suspended or _file == null:
 		return
 	var now := Time.get_ticks_usec()
+	_window_peak_bytes = maxi(_window_peak_bytes, OS.get_static_memory_usage())
 	if _last > 0:
 		var interval := now - _last
 		_frames.append(interval)
@@ -97,6 +122,8 @@ func _notification(what: int) -> void:
 
 func _finish(event: String) -> void:
 	if _file != null:
+		if is_instance_valid(SceneLoader) and SceneLoader.load_finished.is_connected(_on_load_finished):
+			SceneLoader.load_finished.disconnect(_on_load_finished)
 		_flush_window()
 		_write(event)
 		_file.close()
