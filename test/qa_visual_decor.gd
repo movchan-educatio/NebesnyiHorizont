@@ -104,6 +104,11 @@ func _audit_airport_decor() -> void:
 				"fictional terminal footprint enlarged")
 		_check(count_visual > 0 and count_visual == count_solid,
 				"every solid visible architecture box has a matching collision")
+		var trim := terminal.get_node_or_null("TerminalFinishes") as MultiMeshInstance3D
+		var sign := terminal.get_node_or_null("TerminalSign") as Label3D
+		_check(trim != null and trim.multimesh != null and trim.multimesh.use_colors
+				and trim.multimesh.instance_count > 100, "terminal finishes share one colored batch")
+		_check(sign != null and not sign.text.is_empty(), "terminal sign present")
 		if OS.get_cmdline_user_args().has("--render-terminal"):
 			await _capture_terminal_views(level, terminal)
 	_check(level.find_children("NewTerminal*", "MeshInstance3D", true, false).is_empty()
@@ -300,16 +305,21 @@ func _capture_terminal_views(level: Node3D, terminal: Node3D) -> void:
 	camera.far = 1600.0
 	level.add_child(camera)
 	camera.make_current()
+	var output := OS.get_environment("TERMINAL_SHOT_DIR")
+	if output.is_empty():
+		output = "res://.godot"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output))
 	for shot in [
 		["terminal_overview.png", Vector3(footprint.size.x * 0.37, 95.0, -footprint.size.y * 2.7), Vector3(0.0, 17.0, 0.0)],
-		["terminal_facade.png", Vector3(-footprint.size.x * 0.18, 27.0, -footprint.size.y * 1.20), Vector3(0.0, 18.0, 0.0)]
+		["terminal_facade.png", Vector3(-footprint.size.x * 0.18, 27.0, -footprint.size.y * 1.20), Vector3(0.0, 18.0, 0.0)],
+		["terminal_atrium.png", Vector3(-35, 6, -40), Vector3(46, 14, 17)]
 	]:
 		camera.global_position = origin + (shot[1] as Vector3)
 		camera.look_at(origin + (shot[2] as Vector3), Vector3.UP)
 		for frame_index in range(4):
 			await RenderingServer.frame_post_draw
 		var frame := get_viewport().get_texture().get_image()
-		_check(frame != null and not frame.is_empty() and frame.save_png("res://.godot/" + str(shot[0])) == OK,
+		_check(frame != null and not frame.is_empty() and frame.save_png(output.path_join(str(shot[0]))) == OK,
 				"Godot screenshot: " + str(shot[0]))
 	camera.queue_free()
 

@@ -78,12 +78,12 @@ static func build(parent: Node3D, footprint: Rect2, surface_h: Callable, materia
 					Vector3(0.35, 0.65, depth), "DarkSteel")
 
 	# Batch identical geometry by material rather than duplicating Mesh resources.
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3.ONE
 	for key in groups.keys():
 		var transforms: Array = groups[key]
 		var batch := MultiMeshInstance3D.new()
 		batch.name = "Batch_" + str(key)
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3.ONE
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		multimesh.mesh = mesh
@@ -93,9 +93,73 @@ static func build(parent: Node3D, footprint: Rect2, surface_h: Callable, materia
 		batch.multimesh = multimesh
 		batch.material_override = materials.get(key, materials.get("Concrete"))
 		root.add_child(batch)
+	_add_finishes(root, mesh, width, depth, story, x_bays)
 	root.set_meta("footprint", footprint)
 	root.set_meta("solid_pieces", collider.find_children("*", "CollisionShape3D", false, false).size())
 	return root
+
+
+static func _add_finishes(root: Node3D, cube: BoxMesh, width: float, depth: float, story: float, bays: int) -> void:
+	# Thin painted panels follow the existing slab and column faces.
+	var panels: Array[Transform3D] = []
+	var colors: Array[Color] = []
+	var panel := func(position: Vector3, size: Vector3, color: Color):
+		panels.append(Transform3D(Basis.IDENTITY.scaled(size), position))
+		colors.append(color)
+	var teal := Color("148b91")
+	var saffron := Color("ffac36")
+	var ink := Color("19354b")
+	var ivory := Color("f6ecd2")
+	var edge := depth * 0.5
+	var roof := story * 3.0
+	for side in [-1.0, 1.0]:
+		var z := float(side) * (edge - 1.27)
+		for i in range(bays + 1):
+			var x := lerpf(2.5 - width * 0.5, width * 0.5 - 2.5, float(i) / bays)
+			var accent := saffron if absf(x) < width * 0.16 else teal
+			panel.call(Vector3(x, roof * 0.5, z), Vector3(2.25, roof - 0.9, 0.08), accent)
+			for floor_index in range(3):
+				panel.call(Vector3(x, story * floor_index + 2.4, z + float(side) * 0.05),
+						Vector3(2.2, 0.32, 0.04), ivory)
+		for floor_index in range(1, 4):
+			panel.call(Vector3(0, story * floor_index, float(side) * (edge + 0.03)),
+					Vector3(width, 0.68, 0.08), teal if floor_index == 3 else ink)
+		# Wayfinding stripes terminate at the atrium columns.
+		for end in [-1.0, 1.0]:
+			var post := Vector3(float(end) * width * 0.16, 0, float(side) * depth * 0.20)
+			for y in [2.0, 15.5, 29.0]:
+				panel.call(post + Vector3.UP * float(y), Vector3(2.77, 2.8, 2.77), saffron)
+			panel.call(post + Vector3(0, 0.015, -float(side) * 6.0), Vector3(0.35, 0.03, 9.3), teal)
+	var board := Vector3(0, roof, -edge - 0.22)
+	panel.call(board, Vector3(68, 6.2, 0.32), ink)
+	panel.call(board + Vector3(0, -2.94, -0.18), Vector3(68, 0.28, 0.06), saffron)
+	var paint := StandardMaterial3D.new()
+	paint.vertex_color_use_as_albedo = true
+	paint.roughness = 0.64
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = true
+	batch.mesh = cube
+	batch.instance_count = panels.size()
+	for i in range(panels.size()):
+		batch.set_instance_transform(i, panels[i])
+		batch.set_instance_color(i, colors[i])
+	var trim := MultiMeshInstance3D.new()
+	trim.name = "TerminalFinishes"
+	trim.multimesh = batch
+	trim.material_override = paint
+	trim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(trim)
+	var sign := Label3D.new()
+	sign.name = "TerminalSign"
+	sign.text = "AERO   /   07"
+	sign.font_size = 128
+	sign.pixel_size = 0.041
+	sign.outline_size = 0
+	sign.modulate = ivory
+	sign.position = board + Vector3(0, 0.15, -0.21)
+	sign.rotation.y = PI
+	root.add_child(sign)
 
 
 static func _box(groups: Dictionary, collider: StaticBody3D, center: Vector3, size: Vector3, key: String) -> void:
