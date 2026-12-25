@@ -2286,6 +2286,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _guard_drone_above_airport_surface() -> void:
+	if is_operator_launch_active():
+		return
 	var drone := get_node_or_null("Drone") as RigidBody3D
 	if drone == null or not is_instance_valid(drone) or drone.freeze:
 		return
@@ -2361,16 +2363,20 @@ func _place_drone_over_ground() -> void:
 		d.respawned.connect(_on_respawned)
 
 
-func _on_airport_armed(_mode: int) -> void:
+func _on_airport_armed(mode: int) -> void:
+	if is_operator_launch_active():
+		var d_lock := get_node_or_null("Drone") as Drone
+		if d_lock != null:
+			d_lock.freeze = true
+			d_lock.linear_velocity = Vector3.ZERO
+			d_lock.angular_velocity = Vector3.ZERO
+			if d_lock.flight_controller != null and d_lock.flight_controller.state_armed:
+				d_lock.flight_controller.set_armed(false)
+		return
+	super._on_drone_armed(mode)
 	var d := get_node_or_null("Drone") as Drone
-	if d != null:
-		d.freeze = false
+	if d != null and not d.freeze:
 		d.linear_velocity = Vector3.UP * 0.1
-	var help := get_node_or_null("Help")
-	if help is CanvasLayer:
-		(help as CanvasLayer).visible = false
-	if not _mission_started and not _mission_finished:
-		_start_mission()
 
 
 func _authored_freestyle_waypoints() -> Array:

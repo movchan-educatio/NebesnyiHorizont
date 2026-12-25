@@ -42,6 +42,9 @@ var throttle_hover_point := 0.45
 var control_profile = null
 
 var state_armed := false: set = set_armed
+## Two-stage ARM latch after first-person operator placement: requires an
+## explicit DISARM -> ARM transition after placement completes before motors arm.
+var _require_disarm_before_arm := false
 
 var pid_controllers := []
 
@@ -165,7 +168,68 @@ func _ready() -> void:
 			DirAccess.remove_absolute("user://telemetry.csv")
 
 
+func _is_operator_launch_locked() -> bool:
+	var p := get_parent()
+	if p != null and p.has_method("is_operator_launch_locked") \
+			and bool(p.call("is_operator_launch_locked")):
+		return true
+	var tree := get_tree()
+	var scene := tree.current_scene if tree != null else null
+	if scene != null and scene.has_method("is_operator_launch_active") \
+			and bool(scene.call("is_operator_launch_active")):
+		return true
+	return false
+
+
+func set_require_disarm_before_arm(required: bool) -> void:
+	_require_disarm_before_arm = required
+
+
+func is_disarm_cycle_required() -> bool:
+	return _require_disarm_before_arm
+
+
+func _is_physical_arm_switch_held() -> bool:
+	var root_node: Window = get_tree().root if is_inside_tree() and get_tree() != null else null
+	var elrs := root_node.get_node_or_null("ElrsWifiInput") if root_node != null else null
+	if elrs != null and elrs.has_method("is_arm_switch_active") \
+			and bool(elrs.call("is_arm_switch_active")):
+		return true
+	if InputMap.has_action("arm") and Input.is_action_pressed("arm"):
+		return true
+	if InputMap.has_action("toggle_arm") and Input.is_action_pressed("toggle_arm"):
+		return true
+	var ctrl := root_node.get_node_or_null("Controls") if root_node != null else null
+	if ctrl != null and ctrl.get("active_device") != null:
+		var dev := int(ctrl.get("active_device"))
+		if dev >= 0:
+			var acts: Variant = ctrl.get("action_list")
+			if acts is Array:
+				for act in acts:
+					if act == null or not act.bound:
+						continue
+					var aname := String(act.action_name)
+					if aname != "arm" and aname != "toggle_arm":
+						continue
+					if act.type == ControllerAction.Type.AXIS:
+						var v := Input.get_joy_axis(dev, act.axis)
+						if v >= act.axis_min and v <= act.axis_max:
+							return true
+					elif act.type == ControllerAction.Type.BUTTON:
+						if Input.is_joy_button_pressed(dev, act.button):
+							return true
+	return false
+
+
 func _physics_process(_delta: float) -> void:
+	if _is_operator_launch_locked():
+		if state_armed:
+			set_armed(false)
+		input = [0.0, 0.0, 0.0, 0.0]
+		return
+	if _require_disarm_before_arm and not _is_physical_arm_switch_held():
+		_require_disarm_before_arm = false
+
 	if flight_mode == FlightMode.LAUNCH and (angles.x < deg_to_rad(-80) or angles.x > deg_to_rad(10)):
 		_on_disarm_input()
 
@@ -317,6 +381,10 @@ func _can_arm() -> bool:
 
 
 func request_arm(force: bool = false) -> bool:
+	if _is_operator_launch_locked():
+		return false
+	if _require_disarm_before_arm:
+		return false
 	if state_armed:
 		return true
 	if not force and not _can_arm():
@@ -344,6 +412,11 @@ func request_arm(force: bool = false) -> bool:
 
 
 func request_disarm() -> void:
+	if _is_operator_launch_locked():
+		if state_armed:
+			set_armed(false)
+		return
+	_require_disarm_before_arm = false
 	set_armed(false)
 	_level_pitch_trim = 0.0
 	if flight_mode == FlightMode.AUTO or flight_mode == FlightMode.TURTLE or flight_mode == FlightMode.LAUNCH:
@@ -363,9 +436,19 @@ func _on_disarm_input() -> void:
 
 
 func set_armed(arm: bool) -> void:
+	var locked := _is_operator_launch_locked()
+	if arm and locked:
+		state_armed = false
+		for motor in motors:
+			if motor != null:
+				motor.powered = false
+		return
 	state_armed = arm
 	for motor in motors:
-		motor.powered = state_armed
+		if motor != null:
+			motor.powered = state_armed
+	if locked:
+		return
 	if state_armed:
 		emit_signal("armed", flight_mode)
 	else:
@@ -373,6 +456,9 @@ func set_armed(arm: bool) -> void:
 
 
 func integrate_loop(delta: float, drone_pos: Vector3, drone_basis: Basis, world_lin_vel: Vector3 = Vector3.ZERO, world_ang_vel: Vector3 = Vector3.ZERO) -> void:
+	if _is_operator_launch_locked():
+		input = [0.0, 0.0, 0.0, 0.0]
+		return
 	dt = delta
 	time += dt
 	
@@ -949,6 +1035,7 @@ func update_command() -> Array:
 
 
 func reset() -> void:
+	_require_disarm_before_arm = false
 	set_armed(false)
 	_level_pitch_trim = 0.0
 	if flight_mode == FlightMode.AUTO or flight_mode == FlightMode.TURTLE or flight_mode == FlightMode.LAUNCH:

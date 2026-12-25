@@ -370,6 +370,11 @@ func _set_flight_hud_suppressed(suppress: bool) -> void:
 		if not _hud_suppressed:
 			return
 		_hud_suppressed = false
+		var cur_scene := get_tree().current_scene if get_tree() != null else null
+		if cur_scene != null and cur_scene.has_method("is_operator_launch_active") \
+				and bool(cur_scene.call("is_operator_launch_active")):
+			_saved_hud_vis.clear()
+			return
 		var level_hud = get_scene_hud()
 		if level_hud is CanvasLayer and _saved_hud_vis.has("level_hud"):
 			(level_hud as CanvasLayer).visible = bool(_saved_hud_vis["level_hud"])
@@ -462,6 +467,12 @@ func _on_touch_sticks_toggled() -> void:
 		var currently_on: bool = (tc.get("touch_mode") == true) and not locked
 		tc.call("set_controller_only", currently_on)
 	_sync_touch_sticks_button()
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null:
+		var op_ctrl := cur_scene.get_node_or_null("OperatorLaunchController")
+		if op_ctrl != null and is_instance_valid(op_ctrl) \
+				and op_ctrl.has_method("refresh_input_mode_ui"):
+			op_ctrl.call("refresh_input_mode_ui")
 
 
 func _on_hud_layout_pressed() -> void:
@@ -501,9 +512,16 @@ func _set_drone_frozen(frozen: bool) -> void:
 			drone.linear_velocity = Vector3.ZERO
 			drone.angular_velocity = Vector3.ZERO
 		else:
+			var op_active := false
+			var cur_scene := get_tree().current_scene if get_tree() != null else null
+			if cur_scene != null and cur_scene.has_method("is_operator_launch_active") \
+					and bool(cur_scene.call("is_operator_launch_active")):
+				op_active = true
 			if _pause_freeze_applied:
-				drone.freeze = _drone_was_frozen
+				drone.freeze = true if op_active else _drone_was_frozen
 				_pause_freeze_applied = false
+			elif op_active:
+				drone.freeze = true
 			if drone.flight_controller != null:
 				drone.flight_controller.input = [0.0, 0.0, 0.0, 0.0]
 

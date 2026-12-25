@@ -639,6 +639,8 @@ func _connect_water_kill() -> void:
 
 func _physics_process(delta: float) -> void:
 	super._physics_process(delta)
+	if is_operator_launch_active():
+		return
 	# Safety net independent of the scaled WaterKillZone Area3D.
 	_rig_water_cooldown = maxf(_rig_water_cooldown - delta, 0.0)
 	if _rig_water_cooldown > 0.0:
@@ -651,6 +653,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _on_oilrig_water_body(body: Node3D) -> void:
+	if is_operator_launch_active():
+		return
 	if body != null and (body == get_node_or_null("Drone") or body.is_in_group("drone")):
 		request_respawn()
 

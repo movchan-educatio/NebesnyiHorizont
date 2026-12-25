@@ -890,6 +890,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _guard_drone_above_terrain() -> void:
+	if is_operator_launch_active():
+		return
 	var drone := get_node_or_null("Drone") as RigidBody3D
 	if drone == null or not is_instance_valid(drone) or drone.freeze:
 		return

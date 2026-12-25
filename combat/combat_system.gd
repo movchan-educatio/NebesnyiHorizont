@@ -558,7 +558,15 @@ func _check_tracer_near_miss() -> void:
 			return
 
 
+func _is_operator_launch_active() -> bool:
+	var lvl := get_parent()
+	return lvl != null and lvl.has_method("is_operator_launch_active") \
+			and bool(lvl.call("is_operator_launch_active"))
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _is_operator_launch_active():
+		return
 	if Controls.is_action_edge(event, "deploy_payload"):
 		drop_payload()
 		var vp := get_viewport()
@@ -580,7 +588,7 @@ func _has_mounted_weapon() -> bool:
 
 
 func drop_payload() -> bool:
-	if not is_inside_tree():
+	if not is_inside_tree() or _is_operator_launch_active():
 		return false
 	if _drone == null or not is_instance_valid(_drone) or _lost:
 		return false
@@ -764,6 +772,8 @@ static func kamikaze_hit_radius(node: Node) -> float:
 
 
 func _check_aerial_and_moving_kamikaze() -> void:
+	if _is_operator_launch_active():
+		return
 	if _lost or _range_cleared or _drone == null or not is_instance_valid(_drone):
 		return
 	var lvl_w := get_parent()
@@ -950,6 +960,8 @@ func _format_time(seconds: float) -> String:
 
 
 func _on_drone_body_entered(body: Node) -> void:
+	if _is_operator_launch_active():
+		return
 	if _lost or _drone == null or not is_instance_valid(_drone):
 		return
 	if body == null or not is_instance_valid(body):
@@ -977,6 +989,8 @@ func _on_drone_body_entered(body: Node) -> void:
 
 
 func _destroy_drone(text: String, shootdown: bool = false) -> void:
+	if _is_operator_launch_active():
+		return
 	if _lost:
 		return
 	if _drone == null or not is_instance_valid(_drone):

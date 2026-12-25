@@ -267,7 +267,10 @@ func _physics_process(delta: float) -> void:
 	_bloom = maxf(_bloom - delta * 2.8, 0.0)
 	_step_rockets(delta)
 	var fired_ok := false
-	if weapon_id != "none" and _ammo > 0 and _cooldown <= 0.0 \
+	var op_locked := level != null and is_instance_valid(level) \
+			and level.has_method("is_operator_launch_active") \
+			and bool(level.call("is_operator_launch_active"))
+	if not op_locked and weapon_id != "none" and _ammo > 0 and _cooldown <= 0.0 \
 			and drone != null and is_instance_valid(drone):
 		var fc: Variant = drone.get("flight_controller")
 		if fc != null and (fc.get("state_armed") == true):

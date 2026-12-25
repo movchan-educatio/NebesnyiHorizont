@@ -161,6 +161,19 @@ func _throttle_direction() -> float:
 	return 1.0 if bool(binding.get("inverted", false)) else -1.0
 
 
+func _is_operator_launch_locked() -> bool:
+	if target != null and is_instance_valid(target) \
+			and target.has_method("is_operator_launch_locked") \
+			and bool(target.call("is_operator_launch_locked")):
+		return true
+	var tree := get_tree()
+	var scene := tree.current_scene if tree != null else null
+	if scene != null and scene.has_method("is_operator_launch_active") \
+			and bool(scene.call("is_operator_launch_active")):
+		return true
+	return false
+
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventJoypadMotion:
 		var motion := event as InputEventJoypadMotion
@@ -190,6 +203,8 @@ func _input(event: InputEvent) -> void:
 			else:
 				Input.action_release(action)
 			Input.parse_input_event(action_event)
+	elif _is_operator_launch_locked():
+		return
 	elif Controls.is_action_edge(event, "cycle_flight_modes"):
 		emit_signal("mode_changed")
 	elif _is_flight_mode_switch_event(event):
@@ -236,6 +251,11 @@ func _physics_process(_delta: float) -> void:
 	if target == null or not is_instance_valid(target):
 		target = get_tree().current_scene.get_node_or_null("Drone") if get_tree().current_scene != null else null
 		_connect_target()
+	if _is_operator_launch_locked():
+		input = [0.0, 0.0, 0.0, 0.0]
+		if target is Drone and (target as Drone).flight_controller != null:
+			(target as Drone).flight_controller.input = [0.0, 0.0, 0.0, 0.0]
+		return
 	read_input()
 	
 	if target is Drone:

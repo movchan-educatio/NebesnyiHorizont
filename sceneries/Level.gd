@@ -180,6 +180,19 @@ func _exit_tree() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if has_method("is_operator_launch_active") and bool(call("is_operator_launch_active")):
+		if event.is_action("pause_menu") and event.is_pressed() and not event.is_echo():
+			var op_tree := get_tree()
+			if op_tree != null and not op_tree.paused and pause_menu != null:
+				op_tree.paused = true
+				if pause_menu.has_method("show_menu"):
+					pause_menu.show_menu(true)
+				else:
+					pause_menu.visible = true
+				Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+			elif pause_menu != null and pause_menu.visible and pause_menu.can_resume:
+				pause_menu.emit_signal("resumed")
+		return
 	if Controls.is_action_edge(event, "respawn"):
 		request_respawn()
 		get_viewport().set_input_as_handled()
@@ -343,6 +356,9 @@ var _crash_cam_level: Camera3D = null
 
 ## Respawn entry point. Subclasses may extend it (BigLevel re-arms the drone).
 func request_respawn() -> void:
+	var op_ctrl := get_node_or_null("OperatorLaunchController")
+	if op_ctrl != null and is_instance_valid(op_ctrl) and op_ctrl.has_method("force_close_to_fpv"):
+		op_ctrl.call("force_close_to_fpv", true)
 	_respawn_seq += 1
 	if _crash_cam_level != null and is_instance_valid(_crash_cam_level):
 		_crash_cam_level.queue_free()

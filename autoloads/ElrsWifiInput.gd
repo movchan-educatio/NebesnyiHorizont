@@ -592,9 +592,21 @@ func _release_action(action: String) -> void:
 		Input.action_release(action)
 
 
+func is_arm_switch_active() -> bool:
+	if not valid:
+		return false
+	var arm_idx := int(action_channels.get("arm", arm_channel))
+	if arm_idx < 0 or arm_idx >= channels.size():
+		return false
+	return _armed_level_state or _raw(arm_idx) > 18000.0
+
+
 func _trigger_arm() -> void:
 	var cur_scene := get_tree().current_scene
 	if cur_scene == null:
+		return
+	if cur_scene.has_method("is_operator_launch_active") \
+			and bool(cur_scene.call("is_operator_launch_active")):
 		return
 	var drone := cur_scene.get_node_or_null("Drone")
 	if drone != null:
@@ -606,6 +618,9 @@ func _trigger_arm() -> void:
 func _trigger_safety_disarm() -> void:
 	var cur_scene := get_tree().current_scene
 	if cur_scene == null:
+		return
+	if cur_scene.has_method("is_operator_launch_active") \
+			and bool(cur_scene.call("is_operator_launch_active")):
 		return
 	var drone := cur_scene.get_node_or_null("Drone")
 	if drone != null:

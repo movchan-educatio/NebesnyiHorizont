@@ -37,11 +37,13 @@ const CAMERA_FAR := 2500.0
 const PITCH_MIN_DEG := -75.0
 const PITCH_MAX_DEG := 65.0
 const GamepadNavigationScript := preload("res://scripts/util/gamepad_navigation.gd")
-const GAMEPAD_LOOK_SPEED := 2.0
-const WALK_SPEED := 2.6
+const GAMEPAD_LOOK_SPEED := 2.2
+const WALK_SPEED := 3.8
 const WALK_ACCEL := 14.0
 const GRAVITY := 9.81
-const SAFE_WALK_RADIUS := 10.0
+const SAFE_WALK_RADIUS := 55.0
+const OPERATOR_MAX_STEP_DROP := 1.65
+const OPERATOR_WATER_MARGIN := 0.20
 
 const PLACE_DIST_MIN := 1.0
 const PLACE_DIST_MAX := 3.8
@@ -121,6 +123,7 @@ var _drone: Node3D = null
 var _respawn: Node3D = null
 var _fpv_cam: Camera3D = null
 var _touch_controls: Node = null
+var _elrs_input: Node = null
 var _saved_touch_enabled := false
 var _saved_barrel_layer := 0
 var _saved_barrel_mask := 0
@@ -153,6 +156,8 @@ var _quick_btn: Button = null
 var _menu_btn: Button = null
 var _aim_dot: Control = null
 var _walk_stick_ctrl: Control = null
+var _controller_hint_panel: PanelContainer = null
+var _controller_hint_label: Label = null
 var _goggles_rect: ColorRect = null
 var _goggles_mat: ShaderMaterial = null
 var _goggles_layer: CanvasLayer = null
@@ -170,6 +175,7 @@ var _preview_aabb: AABB = AABB()
 var _preview_ground_lift := 0.06
 var _preview_radius := 0.35
 var _start_origin := Vector3.ZERO
+var _last_safe_pos := Vector3.ZERO
 var _yaw := 0.0
 var _pitch := 0.0
 var _target_yaw := 0.0
@@ -216,11 +222,18 @@ var _touch_move_vec := Vector2.ZERO
 var _navigation_gamepad := -1
 var _navigation_calibrated_joystick := false
 var _navigation_vertical_ready := false
+var _controller_ui_mode := false
+var _arm_switch_prev := false
+var _arm_switch_ready := false
+var _placed_via_controller_arm := false
+var _arm_edge_frame := -1
 var _look_touch_id := -2
 var _last_look_pos := Vector2.ZERO
 
 var _ray_query := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 var _clear_ray_query := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
+var _probe_ray_query := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
+var _footprint_ray_query := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 var _clear_shape_query := PhysicsShapeQueryParameters3D.new()
 var _clear_sphere := SphereShape3D.new()
 var _relay_pack_node: Node3D = null
@@ -232,6 +245,10 @@ func get_state() -> int:
 
 func is_active() -> bool:
 	return _active and state != State.FPV_FLIGHT
+
+
+func is_closed() -> bool:
+	return (not _active) and state == State.FPV_FLIGHT
 
 
 func is_placement_valid() -> bool:
@@ -401,6 +418,12 @@ func begin(level: Node3D) -> bool:
 	_use_touch_ui = OS.get_name() == "iOS" or OS.has_feature("mobile") \
 			or OS.has_environment("TOUCH_CONTROLS") or OS.has_environment("MOBILE_UI") \
 			or DisplayServer.is_touchscreen_available()
+	_placed_via_controller_arm = false
+	_arm_edge_frame = -1
+	_connect_controller_signals()
+	_refresh_navigation_devices()
+	_arm_switch_prev = _is_controller_arm_active()
+	_arm_switch_ready = true
 
 	# Freeze & hide the real drone until placement completes.
 	if _drone != null:
@@ -415,6 +438,8 @@ func begin(level: Node3D) -> bool:
 		var fc = _drone.get("flight_controller")
 		if fc != null and fc.has_method("reset"):
 			fc.call("reset")
+		if fc != null and fc.has_method("set_require_disarm_before_arm"):
+			fc.call("set_require_disarm_before_arm", false)
 
 	# Temporarily hide and disable the legacy launch barrel so ground placement is natural.
 	_launch_barrel = level.get_node_or_null("TacticalLaunchBarrel") as StaticBody3D
@@ -455,6 +480,7 @@ func begin(level: Node3D) -> bool:
 	if DisplayServer.get_name() != "headless" and not _use_touch_ui:
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
+	refresh_input_mode_ui()
 	_update_ui_state()
 	set_process(true)
 	set_physics_process(true)
@@ -463,29 +489,183 @@ func begin(level: Node3D) -> bool:
 	return true
 
 
+func _hide_and_disable_operator_nodes() -> void:
+	if _static_player != null and is_instance_valid(_static_player) and _static_player.playing:
+		_static_player.stop()
+	if _sfx_player != null and is_instance_valid(_sfx_player) and _sfx_player.playing:
+		_sfx_player.stop()
+	if _esc_player != null and is_instance_valid(_esc_player) and _esc_player.playing:
+		_esc_player.stop()
+	if _operator_cam != null and is_instance_valid(_operator_cam):
+		_operator_cam.current = false
+	if _operator_body != null and is_instance_valid(_operator_body):
+		_operator_body.visible = false
+	if _operator_col != null and is_instance_valid(_operator_col):
+		_operator_col.disabled = true
+	if _held_drone_pivot != null and is_instance_valid(_held_drone_pivot):
+		_held_drone_pivot.visible = false
+	if _arms_rig != null and is_instance_valid(_arms_rig):
+		_arms_rig.visible = false
+	if _preview_root != null and is_instance_valid(_preview_root):
+		_preview_root.visible = false
+	if _place_btn != null and is_instance_valid(_place_btn):
+		_place_btn.visible = false
+	if _quick_btn != null and is_instance_valid(_quick_btn):
+		_quick_btn.visible = false
+	if _menu_btn != null and is_instance_valid(_menu_btn):
+		_menu_btn.visible = false
+	if _walk_stick_ctrl != null and is_instance_valid(_walk_stick_ctrl):
+		_walk_stick_ctrl.visible = false
+	if _aim_dot != null and is_instance_valid(_aim_dot):
+		_aim_dot.visible = false
+	if _controller_hint_panel != null and is_instance_valid(_controller_hint_panel):
+		_controller_hint_panel.visible = false
+	if _ui_layer != null and is_instance_valid(_ui_layer):
+		_ui_layer.visible = false
+	_walk_touch_id = -2
+	_look_touch_id = -2
+	_walk_knob = Vector2.ZERO
+	_touch_move_vec = Vector2.ZERO
+	_navigation_vertical_ready = false
+	set_process(false)
+	set_physics_process(false)
+	set_process_input(false)
+	set_process_unhandled_input(false)
+
+
+func force_close_to_fpv(restore_hud: bool = true) -> void:
+	var was_open := _active or state != State.FPV_FLIGHT \
+			or (_ui_layer != null and is_instance_valid(_ui_layer) and _ui_layer.visible)
+	state = State.FPV_FLIGHT
+	_active = false
+	if _launch_barrel != null and is_instance_valid(_launch_barrel):
+		_launch_barrel.collision_layer = _saved_barrel_layer
+		_launch_barrel.collision_mask = _saved_barrel_mask
+		_launch_barrel.visible = _saved_barrel_visible
+	if _goggles_rect != null and is_instance_valid(_goggles_rect):
+		_goggles_rect.visible = false
+	if _goggles_mat != null:
+		_goggles_mat.set_shader_parameter("blackout", 0.0)
+		_goggles_mat.set_shader_parameter("static_amount", 0.0)
+	_hide_and_disable_operator_nodes()
+	if _drone != null and is_instance_valid(_drone):
+		_drone.visible = true
+	if _fpv_cam != null and is_instance_valid(_fpv_cam):
+		_fpv_cam.current = true
+	if restore_hud and was_open:
+		if _level != null and is_instance_valid(_level) \
+				and _level.has_method("_restore_full_flight_hud_after_operator"):
+			_level.call("_restore_full_flight_hud_after_operator")
+		else:
+			_set_level_flight_ui_visible(true)
+			if _touch_controls != null and is_instance_valid(_touch_controls) \
+					and (_saved_touch_enabled or _use_touch_ui):
+				if _touch_controls.has_method("set_enabled"):
+					_touch_controls.call("set_enabled", true)
+				elif _touch_controls is CanvasLayer:
+					(_touch_controls as CanvasLayer).visible = true
+				if _touch_controls.has_method("reapply_layout"):
+					_touch_controls.call("reapply_layout")
+
+
 func cleanup() -> void:
+	_disconnect_controller_signals()
 	if _launch_barrel != null and is_instance_valid(_launch_barrel) and state != State.FPV_FLIGHT:
 		_launch_barrel.collision_layer = _saved_barrel_layer
 		_launch_barrel.collision_mask = _saved_barrel_mask
 		_launch_barrel.visible = _saved_barrel_visible
+	_hide_and_disable_operator_nodes()
+	if _goggles_rect != null and is_instance_valid(_goggles_rect):
+		_goggles_rect.visible = false
 	if _ui_layer != null and is_instance_valid(_ui_layer):
 		_ui_layer.queue_free()
 		_ui_layer = null
 	if _goggles_layer != null and is_instance_valid(_goggles_layer):
 		_goggles_layer.queue_free()
 		_goggles_layer = null
+	state = State.FPV_FLIGHT
 	_active = false
 
 
 func _ready() -> void:
+	_connect_controller_signals()
 	_refresh_navigation_devices()
+
+
+func _resolve_autoload(node_name: String) -> Node:
+	if is_inside_tree():
+		return get_node_or_null("/root/" + node_name)
+	var loop := Engine.get_main_loop()
+	if loop is SceneTree and (loop as SceneTree).root != null:
+		return (loop as SceneTree).root.get_node_or_null(node_name)
+	return null
+
+
+func _connect_controller_signals() -> void:
 	if not Input.joy_connection_changed.is_connected(_on_navigation_gamepad_changed):
 		Input.joy_connection_changed.connect(_on_navigation_gamepad_changed)
+	var elrs := _resolve_autoload("ElrsWifiInput")
+	if elrs != null and is_instance_valid(elrs):
+		_elrs_input = elrs
+		if elrs.has_signal("status_changed") \
+				and not elrs.is_connected("status_changed", _on_elrs_status_changed):
+			elrs.connect("status_changed", _on_elrs_status_changed)
+		if elrs.has_signal("arm_state_changed") \
+				and not elrs.is_connected("arm_state_changed", _on_elrs_arm_state_changed):
+			elrs.connect("arm_state_changed", _on_elrs_arm_state_changed)
+	var tc := _touch_controls if (_touch_controls != null and is_instance_valid(_touch_controls)) \
+			else _resolve_autoload("TouchControls")
+	if tc != null and is_instance_valid(tc):
+		_touch_controls = tc
+		if tc.has_signal("mode_changed") \
+				and not tc.is_connected("mode_changed", _on_touch_mode_changed):
+			tc.connect("mode_changed", _on_touch_mode_changed)
+
+
+func _disconnect_controller_signals() -> void:
+	if Input.joy_connection_changed.is_connected(_on_navigation_gamepad_changed):
+		Input.joy_connection_changed.disconnect(_on_navigation_gamepad_changed)
+	var elrs := _elrs_input if (_elrs_input != null and is_instance_valid(_elrs_input)) \
+			else _resolve_autoload("ElrsWifiInput")
+	if elrs != null and is_instance_valid(elrs):
+		if elrs.has_signal("status_changed") \
+				and elrs.is_connected("status_changed", _on_elrs_status_changed):
+			elrs.disconnect("status_changed", _on_elrs_status_changed)
+		if elrs.has_signal("arm_state_changed") \
+				and elrs.is_connected("arm_state_changed", _on_elrs_arm_state_changed):
+			elrs.disconnect("arm_state_changed", _on_elrs_arm_state_changed)
+	_elrs_input = null
+	var tc := _touch_controls if (_touch_controls != null and is_instance_valid(_touch_controls)) \
+			else _resolve_autoload("TouchControls")
+	if tc != null and is_instance_valid(tc) and tc.has_signal("mode_changed") \
+			and tc.is_connected("mode_changed", _on_touch_mode_changed):
+		tc.disconnect("mode_changed", _on_touch_mode_changed)
 
 
 func _on_navigation_gamepad_changed(_device: int, _connected: bool) -> void:
 	if is_active():
 		_refresh_navigation_devices()
+		refresh_input_mode_ui()
+
+
+func _on_elrs_status_changed(_status: String) -> void:
+	if is_active():
+		refresh_input_mode_ui()
+
+
+func _on_touch_mode_changed(_using_touch: bool) -> void:
+	if is_active():
+		refresh_input_mode_ui()
+
+
+func _on_elrs_arm_state_changed(is_on: bool) -> void:
+	if not is_active():
+		return
+	var prev := _arm_switch_prev
+	_arm_switch_prev = is_on
+	_arm_switch_ready = true
+	if is_on and not prev:
+		_handle_controller_arm_rising_edge()
 
 
 func _refresh_navigation_devices() -> void:
@@ -498,7 +678,16 @@ func _refresh_navigation_devices() -> void:
 	if device < 0:
 		return
 	var device_name := Input.get_joy_name(device).to_lower()
-	var is_radio_joystick := not Input.is_joy_known(device) or "edgetx" in device_name 			or "radiomaster" in device_name or "opentx" in device_name or "pocket" in device_name
+	var is_radio_joystick := not Input.is_joy_known(device) \
+			or "edgetx" in device_name or "radiomaster" in device_name \
+			or "opentx" in device_name or "pocket" in device_name \
+			or "boxer" in device_name or "zorro" in device_name \
+			or "tx16" in device_name or "jumper" in device_name \
+			or "tbs" in device_name or "tango" in device_name \
+			or "mambo" in device_name or "frsky" in device_name \
+			or "betafpv" in device_name or "elrs" in device_name \
+			or "expresslrs" in device_name or "radio" in device_name \
+			or "commando" in device_name
 	if not is_radio_joystick:
 		return
 	for channel in ["roll", "pitch", "yaw", "throttle"]:
@@ -507,9 +696,50 @@ func _refresh_navigation_devices() -> void:
 	_navigation_calibrated_joystick = true
 
 
+func is_controller_mode_active() -> bool:
+	var cfg_mode := "auto"
+	if Global != null and Global.get("menu_settings") is Dictionary:
+		cfg_mode = str((Global.get("menu_settings") as Dictionary).get("touch_input_mode", "auto")).to_lower()
+	if cfg_mode == "controller":
+		return true
+	if cfg_mode == "touch":
+		return false
+	var elrs := _elrs_input if (_elrs_input != null and is_instance_valid(_elrs_input)) \
+			else _resolve_autoload("ElrsWifiInput")
+	if elrs != null and bool(elrs.get("valid")):
+		return true
+	if _navigation_calibrated_joystick or _navigation_gamepad >= 0:
+		return true
+	if Controls != null and Controls.has_method("has_radio_sticks") \
+			and bool(Controls.call("has_radio_sticks")):
+		return true
+	return false
+
+
+func refresh_input_mode_ui() -> void:
+	_controller_ui_mode = is_controller_mode_active()
+	var prep_visible := is_active() and state != State.PLACING_AND_GOGGLES
+	if _walk_stick_ctrl != null and is_instance_valid(_walk_stick_ctrl):
+		_walk_stick_ctrl.visible = prep_visible and _use_touch_ui and not _controller_ui_mode
+	if _controller_ui_mode:
+		_walk_touch_id = -2
+		_walk_knob = Vector2.ZERO
+		_touch_move_vec = Vector2.ZERO
+	if _place_btn != null and is_instance_valid(_place_btn):
+		_place_btn.visible = prep_visible and not _controller_ui_mode
+	if _controller_hint_panel != null and is_instance_valid(_controller_hint_panel):
+		_controller_hint_panel.visible = prep_visible and _controller_ui_mode
+	if _controller_hint_label != null and is_instance_valid(_controller_hint_label):
+		_controller_hint_label.text = _tx(
+				"СТІКИ — ХОДЬБА / ОГЛЯД · ARM — ПОСТАВИТИ ДРОН",
+				"STICKS — MOVE / LOOK · ARM — PLACE DRONE")
+	if _quick_btn != null and is_instance_valid(_quick_btn):
+		_quick_btn.visible = prep_visible
+	_update_ui_state()
+
+
 func _exit_tree() -> void:
-	if Input.joy_connection_changed.is_connected(_on_navigation_gamepad_changed):
-		Input.joy_connection_changed.disconnect(_on_navigation_gamepad_changed)
+	_disconnect_controller_signals()
 	if _ui_layer != null and is_instance_valid(_ui_layer):
 		_ui_layer.queue_free()
 	if _goggles_layer != null and is_instance_valid(_goggles_layer):
@@ -534,6 +764,10 @@ func _set_level_flight_ui_visible(vis: bool) -> void:
 	var help_ov := _level.get_node_or_null("Help")
 	if help_ov is CanvasLayer and not vis:
 		(help_ov as CanvasLayer).visible = false
+	if _drone != null and is_instance_valid(_drone):
+		var dhud = _drone.get("hud")
+		if dhud is CanvasItem:
+			(dhud as CanvasItem).visible = vis
 
 
 # ---------------------------------------------------------------------------
@@ -584,8 +818,11 @@ func _build_operator_body() -> void:
 
 	var spawn_pos := _respawn.global_position if _respawn != null else Vector3.ZERO
 	var spawn_yaw := _respawn.global_rotation.y if _respawn != null else 0.0
-	var ground_y := _sample_ground_y(spawn_pos.x, spawn_pos.z, float(_level.get("_ground_y")) if _level != null else 0.0)
+	var ref_y: float = spawn_pos.y if _respawn != null \
+			else (float(_level.get("_ground_y")) if _level != null and _level.get("_ground_y") != null else 0.0)
+	var ground_y := _sample_ground_y(spawn_pos.x, spawn_pos.z, ref_y)
 	_start_origin = Vector3(spawn_pos.x, ground_y + 0.02, spawn_pos.z)
+	_last_safe_pos = _start_origin
 	_operator_body.global_position = _start_origin
 	_yaw = spawn_yaw
 	_target_yaw = spawn_yaw
@@ -614,12 +851,25 @@ func _build_operator_body() -> void:
 func _sample_ground_y(x: float, z: float, fallback_y: float) -> float:
 	var w3d := get_world_3d()
 	if w3d != null and w3d.direct_space_state != null:
+		var excl := _build_ray_exclude()
+		# First probe a local vertical window around fallback_y so overhead
+		# decks, cranes, bridges or viaducts do not steal the ground hit, while
+		# elevated platforms (e.g. OilRigLevel deck at ~50 m) are found cleanly.
+		var q_local := PhysicsRayQueryParameters3D.create(
+				Vector3(x, fallback_y + 2.5, z),
+				Vector3(x, fallback_y - 12.0, z))
+		q_local.collision_mask = 1
+		q_local.collide_with_areas = false
+		q_local.exclude = excl
+		var hit_local := w3d.direct_space_state.intersect_ray(q_local)
+		if not hit_local.is_empty():
+			return float((hit_local["position"] as Vector3).y)
 		var q := PhysicsRayQueryParameters3D.create(
 				Vector3(x, fallback_y + 35.0, z),
 				Vector3(x, fallback_y - 35.0, z))
 		q.collision_mask = 1
 		q.collide_with_areas = false
-		q.exclude = _build_ray_exclude()
+		q.exclude = excl
 		var hit := w3d.direct_space_state.intersect_ray(q)
 		if not hit.is_empty():
 			return float((hit["position"] as Vector3).y)
@@ -1005,10 +1255,46 @@ func _build_ui() -> void:
 	_walk_stick_ctrl.name = "WalkStickOverlay"
 	_walk_stick_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_walk_stick_ctrl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_walk_stick_ctrl.visible = _use_touch_ui
+	_walk_stick_ctrl.visible = _use_touch_ui and not _controller_ui_mode
 	_walk_stick_ctrl.draw.connect(_draw_walk_stick)
 	_walk_origin = Vector2(126.0 + sl, vsize.y - (124.0 + sb))
 	_ui_layer.add_child(_walk_stick_ctrl)
+
+	# Compact bottom-center hint pill shown when physical controller mode is active
+	_controller_hint_panel = PanelContainer.new()
+	_controller_hint_panel.name = "OperatorControllerHint"
+	_controller_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_controller_hint_panel.anchor_left = 0.5
+	_controller_hint_panel.anchor_right = 0.5
+	_controller_hint_panel.anchor_top = 1.0
+	_controller_hint_panel.anchor_bottom = 1.0
+	_controller_hint_panel.offset_left = -260.0
+	_controller_hint_panel.offset_right = 260.0
+	_controller_hint_panel.offset_top = -(58.0 + sb)
+	_controller_hint_panel.offset_bottom = -(20.0 + sb)
+	var hint_sb := StyleBoxFlat.new()
+	hint_sb.bg_color = Color(0.035, 0.045, 0.042, 0.80)
+	hint_sb.border_color = Color(0.76, 0.88, 0.76, 0.55)
+	hint_sb.set_border_width_all(1)
+	hint_sb.set_corner_radius_all(999)
+	hint_sb.content_margin_left = 16
+	hint_sb.content_margin_right = 16
+	hint_sb.content_margin_top = 7
+	hint_sb.content_margin_bottom = 7
+	_controller_hint_panel.add_theme_stylebox_override("panel", hint_sb)
+	_controller_hint_panel.visible = _controller_ui_mode
+	_ui_layer.add_child(_controller_hint_panel)
+
+	_controller_hint_label = Label.new()
+	_controller_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_controller_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_controller_hint_label.add_theme_font_override("font", VoltThemeScript.font_mono())
+	_controller_hint_label.add_theme_font_size_override("font_size", 13)
+	_controller_hint_label.add_theme_color_override("font_color", Color(0.90, 0.96, 0.88))
+	_controller_hint_label.text = _tx(
+			"СТІКИ — ХОДЬБА / ОГЛЯД · ARM — ПОСТАВИТИ ДРОН",
+			"STICKS — MOVE / LOOK · ARM — PLACE DRONE")
+	_controller_hint_panel.add_child(_controller_hint_label)
 
 	# Goggles transition overlay (separate high layer so fade-out runs after UI hides)
 	_goggles_layer = CanvasLayer.new()
@@ -1080,7 +1366,14 @@ func _update_ui_state() -> void:
 			_status_label.text = _tx("ПІДГОТОВКА ДО ЗЛЬОТУ…", "PREPARING TAKEOFF…")
 			_status_label.add_theme_color_override("font_color", Color(0.88, 0.95, 0.88))
 		elif _placement_hit and _placement_valid:
-			_status_label.text = _tx("ТОЧКА ГОТОВА · НАТИСНІТЬ «ПОСТАВИТИ ДРОН»", "SPOT CLEAR · TAP «PLACE DRONE»")
+			if _controller_ui_mode:
+				_status_label.text = _tx(
+						"ТОЧКА ГОТОВА · УВІМКНІТЬ ARM ЩОБ ПОСТАВИТИ ДРОН",
+						"SPOT CLEAR · SWITCH ARM ON TO PLACE DRONE")
+			else:
+				_status_label.text = _tx(
+						"ТОЧКА ГОТОВА · НАТИСНІТЬ «ПОСТАВИТИ ДРОН»",
+						"SPOT CLEAR · TAP «PLACE DRONE»")
 			_status_label.add_theme_color_override("font_color", Color(0.80, 0.96, 0.82))
 		elif _placement_hit and not _placement_valid:
 			_status_label.text = _placement_reason
@@ -1109,14 +1402,14 @@ func _input(event: InputEvent) -> void:
 		if te.pressed:
 			if _is_point_on_buttons(te.position):
 				return
-			if te.position.x < vp_size.x * 0.45 and _walk_touch_id == -2:
+			if not _controller_ui_mode and te.position.x < vp_size.x * 0.45 and _walk_touch_id == -2:
 				_walk_touch_id = te.index
 				_walk_origin = te.position
 				_walk_knob = Vector2.ZERO
 				_touch_move_vec = Vector2.ZERO
 				if _walk_stick_ctrl != null:
 					_walk_stick_ctrl.queue_redraw()
-			elif te.position.x >= vp_size.x * 0.45 and _look_touch_id == -2:
+			elif not _controller_ui_mode and te.position.x >= vp_size.x * 0.45 and _look_touch_id == -2:
 				_look_touch_id = te.index
 				_last_look_pos = te.position
 		else:
@@ -1131,6 +1424,8 @@ func _input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventScreenDrag:
+		if _controller_ui_mode:
+			return
 		var de := event as InputEventScreenDrag
 		if de.index == _walk_touch_id:
 			var delta := de.position - _walk_origin
@@ -1145,6 +1440,26 @@ func _input(event: InputEvent) -> void:
 			_last_look_pos = de.position
 			_apply_look_delta(look_delta.x * 0.0046, look_delta.y * 0.0042)
 		return
+
+	if not (event is InputEventJoypadMotion) and not event.is_echo():
+		if InputMap.has_action("arm") and event.is_action_pressed("arm"):
+			var was_on := _arm_switch_prev
+			_arm_switch_prev = true
+			_arm_switch_ready = true
+			if not was_on:
+				_handle_controller_arm_rising_edge()
+			get_viewport().set_input_as_handled()
+			return
+		if InputMap.has_action("arm") and event.is_action_released("arm"):
+			_arm_switch_prev = false
+			_arm_switch_ready = true
+			get_viewport().set_input_as_handled()
+			return
+		if (event is InputEventJoypadButton or event is InputEventAction) \
+				and Controls != null and Controls.is_action_edge(event, "toggle_arm"):
+			_handle_controller_arm_rising_edge()
+			get_viewport().set_input_as_handled()
+			return
 
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		var mm := event as InputEventMouseMotion
@@ -1189,7 +1504,146 @@ func _avatar_axis(channel: String) -> float:
 	# Read the calibration as data, without writing the shared flight filter.
 	if not is_active() or Controls == null or Controls.active_device < 0 or not Controls.has_stick_binding(channel):
 		return NAN
-	return Controls.normalize_stick_raw(channel, Controls.raw_channel(channel))
+	var val := Controls.normalize_stick_raw(channel, Controls.raw_channel(channel))
+	if Controls.stick_invert is Dictionary and bool(Controls.stick_invert.get(channel, false)):
+		val = -val
+	return val
+
+
+func _calibrated_elrs(mobile: Node, channel: String, value: float) -> float:
+	if mobile != null and mobile.has_method("calibrate"):
+		return float(mobile.call("calibrate", "elrs", channel, value))
+	return value
+
+
+func _is_controller_arm_active() -> bool:
+	var elrs := _elrs_input if (_elrs_input != null and is_instance_valid(_elrs_input)) \
+			else _resolve_autoload("ElrsWifiInput")
+	if elrs != null and bool(elrs.get("valid")) \
+			and elrs.has_method("is_arm_switch_active") \
+			and bool(elrs.call("is_arm_switch_active")):
+		return true
+	if InputMap.has_action("arm") and Input.is_action_pressed("arm"):
+		return true
+	if Controls != null and Controls.active_device >= 0:
+		var dev := Controls.active_device
+		for act in Controls.action_list:
+			if act == null or not act.bound or String(act.action_name) != "arm":
+				continue
+			if act.type == ControllerAction.Type.AXIS:
+				var v := Input.get_joy_axis(dev, act.axis)
+				if v >= act.axis_min and v <= act.axis_max:
+					return true
+			elif act.type == ControllerAction.Type.BUTTON:
+				if Input.is_joy_button_pressed(dev, act.button):
+					return true
+	return false
+
+
+func _handle_controller_arm_rising_edge() -> void:
+	var cur_frame := Engine.get_physics_frames()
+	if cur_frame == _arm_edge_frame:
+		return
+	_arm_edge_frame = cur_frame
+	if not is_active() or state == State.PLACING_AND_GOGGLES or state == State.FPV_FLIGHT:
+		return
+	if state == State.PLACEMENT_PREVIEW and _placement_valid:
+		_placed_via_controller_arm = true
+		begin_placement()
+
+
+func _read_controller_sticks() -> Dictionary:
+	# Priority 1: ExpressLRS WiFi TX (primary physical radio on iOS and cross-platform).
+	var elrs := _elrs_input if (_elrs_input != null and is_instance_valid(_elrs_input)) \
+			else _resolve_autoload("ElrsWifiInput")
+	if elrs != null and bool(elrs.get("valid")):
+		if elrs.has_method("poll_now"):
+			elrs.call("poll_now")
+		var mobile := _resolve_autoload("MobileInput")
+		var thr_01 := float(elrs.call("throttle"))
+		var thr_signed := clampf(thr_01 * 2.0 - 1.0, -1.0, 1.0)
+		thr_signed = clampf(_calibrated_elrs(mobile, "throttle", thr_signed), -1.0, 1.0)
+		var yaw_v := _calibrated_elrs(mobile, "yaw", float(elrs.call("yaw")))
+		var roll_v := _calibrated_elrs(mobile, "roll", float(elrs.call("roll")))
+		var pitch_v := _calibrated_elrs(mobile, "pitch", float(elrs.call("pitch")))
+		if GamepadNavigationScript.radio_vertical_centered(thr_signed):
+			_navigation_vertical_ready = true
+		var move_v := GamepadNavigationScript.calibrated_walk(
+				yaw_v, thr_signed, _navigation_vertical_ready)
+		var look_v := GamepadNavigationScript.calibrated_look(roll_v, pitch_v)
+		return {"active": true, "move": move_v, "look": look_v}
+
+	# Priority 2: Calibrated HID radio transmitter (USB/BT).
+	if _navigation_calibrated_joystick:
+		var walk_vertical := _avatar_axis("throttle")
+		if is_nan(walk_vertical):
+			_navigation_vertical_ready = false
+		elif GamepadNavigationScript.radio_vertical_centered(walk_vertical):
+			_navigation_vertical_ready = true
+		var move_h := GamepadNavigationScript.calibrated_walk(
+				_avatar_axis("yaw"), walk_vertical, _navigation_vertical_ready)
+		var look_h := GamepadNavigationScript.calibrated_look(
+				_avatar_axis("roll"), _avatar_axis("pitch"))
+		return {"active": true, "move": move_h, "look": look_h}
+
+	# Priority 3: Standard gamepad (Xbox / PlayStation / MFi).
+	if _navigation_gamepad >= 0:
+		return {
+			"active": true,
+			"move": GamepadNavigationScript.left_stick(_navigation_gamepad),
+			"look": GamepadNavigationScript.right_stick(_navigation_gamepad),
+		}
+
+	return {"active": false, "move": Vector2.ZERO, "look": Vector2.ZERO}
+
+
+func _get_map_ground_bound() -> float:
+	if _level != null and is_instance_valid(_level):
+		var gs: Variant = _level.get("MAP_GROUND_SAFE")
+		if gs != null and float(gs) > 10.0:
+			return float(gs)
+		var fb: Variant = _level.get("MAP_FLIGHT_BOUND")
+		if fb != null and float(fb) > 20.0:
+			return float(fb) - 10.0
+	return 10000.0
+
+
+func _is_wet_point(x: float, z: float, y: float) -> bool:
+	var water_y := _get_water_level()
+	if y <= water_y + OPERATOR_WATER_MARGIN:
+		return true
+	if _level != null and is_instance_valid(_level) and _level.has_method("_spawn_is_wet"):
+		return bool(_level.call("_spawn_is_wet", x, z, y))
+	return false
+
+
+func _is_step_surface_safe(x: float, z: float, cur_y: float) -> bool:
+	var bound := _get_map_ground_bound()
+	if absf(x) > bound or absf(z) > bound:
+		return false
+	var rel_xz := Vector2(x - _start_origin.x, z - _start_origin.z)
+	if rel_xz.length() > SAFE_WALK_RADIUS + 0.35:
+		return false
+	var w3d := get_world_3d()
+	if w3d == null or w3d.direct_space_state == null:
+		return true
+	_probe_ray_query.from = Vector3(x, cur_y + 1.25, z)
+	_probe_ray_query.to = Vector3(x, cur_y - OPERATOR_MAX_STEP_DROP - 0.5, z)
+	_probe_ray_query.collision_mask = 1
+	_probe_ray_query.collide_with_areas = false
+	_probe_ray_query.exclude = _build_ray_exclude()
+	var hit := w3d.direct_space_state.intersect_ray(_probe_ray_query)
+	if hit.is_empty():
+		return false
+	var hit_y := float((hit["position"] as Vector3).y)
+	# Wall or raised obstacle ahead: let CharacterBody3D collide/slide against it.
+	if hit_y > cur_y + 0.55:
+		return true
+	if _is_wet_point(x, z, hit_y):
+		return false
+	if cur_y - hit_y > OPERATOR_MAX_STEP_DROP:
+		return false
+	return true
 
 
 func _physics_process(delta: float) -> void:
@@ -1205,26 +1659,31 @@ func _physics_process(delta: float) -> void:
 		_tick_placing_and_goggles(delta)
 		return
 
-	# Avatar input is sampled only in the on-foot state; the virtual drone
-	# and placement actions are unchanged.
-	var walk_vertical := NAN
-	if _navigation_calibrated_joystick:
-		walk_vertical = _avatar_axis("throttle")
-		if is_nan(walk_vertical):
-			_navigation_vertical_ready = false
-		elif GamepadNavigationScript.radio_vertical_centered(walk_vertical):
-			_navigation_vertical_ready = true
-		if _look_touch_id == -2:
-			var look_stick := GamepadNavigationScript.calibrated_look(
-					_avatar_axis("roll"), _avatar_axis("pitch"))
-			if look_stick.length_squared() > 0.0:
-				_apply_look_delta(look_stick.x * GAMEPAD_LOOK_SPEED * delta,
-						look_stick.y * GAMEPAD_LOOK_SPEED * delta)
-	elif _navigation_gamepad >= 0 and _look_touch_id == -2:
-		var look_stick := GamepadNavigationScript.right_stick(_navigation_gamepad)
-		if look_stick.length_squared() > 0.0:
-			_apply_look_delta(look_stick.x * GAMEPAD_LOOK_SPEED * delta,
-					look_stick.y * GAMEPAD_LOOK_SPEED * delta)
+	var want_ctrl_ui := is_controller_mode_active()
+	if want_ctrl_ui != _controller_ui_mode:
+		refresh_input_mode_ui()
+
+	# Poll ARM rising edge as a fallback for axis-bound HID switches.
+	var arm_now := _is_controller_arm_active()
+	if not _arm_switch_ready:
+		_arm_switch_prev = arm_now
+		_arm_switch_ready = true
+	elif arm_now and not _arm_switch_prev:
+		_arm_switch_prev = true
+		_handle_controller_arm_rising_edge()
+		if state == State.PLACING_AND_GOGGLES:
+			return
+	else:
+		_arm_switch_prev = arm_now
+
+	# Sample physical controller sticks (ELRS WiFi, calibrated HID radio, or gamepad).
+	var ctrl_sticks := _read_controller_sticks()
+	var ctrl_active := bool(ctrl_sticks.get("active", false))
+	var ctrl_move := ctrl_sticks.get("move", Vector2.ZERO) as Vector2
+	var ctrl_look := ctrl_sticks.get("look", Vector2.ZERO) as Vector2
+	if ctrl_active and _look_touch_id == -2 and ctrl_look.length_squared() > 0.0:
+		_apply_look_delta(ctrl_look.x * GAMEPAD_LOOK_SPEED * delta,
+				ctrl_look.y * GAMEPAD_LOOK_SPEED * delta)
 
 	# Smooth camera yaw/pitch
 	var look_alpha := clampf(delta * 18.0, 0.0, 1.0)
@@ -1233,20 +1692,16 @@ func _physics_process(delta: float) -> void:
 	_operator_body.rotation.y = _yaw
 	_operator_head.rotation.x = _pitch
 
-	# Walk movement from touch stick or keyboard
-	var move_2d := _touch_move_vec
+	# Walk movement from touch stick, keyboard, or physical controller sticks
+	var move_2d := _touch_move_vec if not _controller_ui_mode else Vector2.ZERO
 	if move_2d.length_squared() < 0.001:
 		var kx := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 				- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
 		var ky := float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
 				- float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
 		move_2d = Vector2(kx, ky)
-	if _walk_touch_id == -2 and move_2d.length_squared() < 0.001:
-		if _navigation_calibrated_joystick:
-			move_2d = GamepadNavigationScript.calibrated_walk(
-					_avatar_axis("yaw"), walk_vertical, _navigation_vertical_ready)
-		else:
-			move_2d = GamepadNavigationScript.left_stick(_navigation_gamepad)
+	if _walk_touch_id == -2 and move_2d.length_squared() < 0.001 and ctrl_active:
+		move_2d = ctrl_move
 	if move_2d.length() > 1.0:
 		move_2d = move_2d.normalized()
 
@@ -1261,13 +1716,41 @@ func _physics_process(delta: float) -> void:
 	var vel := _operator_body.velocity
 	var horiz := Vector2(vel.x, vel.z).lerp(Vector2(wish_vel.x, wish_vel.z), clampf(delta * WALK_ACCEL, 0.0, 1.0))
 
-	# Keep operator safely inside start perimeter radius
-	var rel_start := _operator_body.global_position - _start_origin
+	# Keep operator safely inside start perimeter radius and map bounds
+	var cur_pos := _operator_body.global_position
+	var rel_start := cur_pos - _start_origin
 	var rel_xz := Vector2(rel_start.x, rel_start.z)
 	if rel_xz.length() > SAFE_WALK_RADIUS:
 		var inward := -rel_xz.normalized()
 		if horiz.dot(inward) < 0.0:
 			horiz -= inward * horiz.dot(inward)
+	var map_bound := _get_map_ground_bound()
+	if cur_pos.x >= map_bound - 0.5 and horiz.x > 0.0:
+		horiz.x = 0.0
+	elif cur_pos.x <= -(map_bound - 0.5) and horiz.x < 0.0:
+		horiz.x = 0.0
+	if cur_pos.z >= map_bound - 0.5 and horiz.y > 0.0:
+		horiz.y = 0.0
+	elif cur_pos.z <= -(map_bound - 0.5) and horiz.y < 0.0:
+		horiz.y = 0.0
+
+	# Guard against stepping off OilRig decks, into water, or past terrain edges.
+	if horiz.length_squared() > 0.01:
+		var step_dir := horiz.normalized()
+		var probe_dist := clampf(horiz.length() * delta + 0.52, 0.52, 0.85)
+		if not _is_step_surface_safe(
+				cur_pos.x + step_dir.x * probe_dist,
+				cur_pos.z + step_dir.y * probe_dist,
+				cur_pos.y):
+			var can_x := absf(horiz.x) > 0.05 and _is_step_surface_safe(
+					cur_pos.x + signf(horiz.x) * probe_dist, cur_pos.z, cur_pos.y)
+			var can_z := absf(horiz.y) > 0.05 and _is_step_surface_safe(
+					cur_pos.x, cur_pos.z + signf(horiz.y) * probe_dist, cur_pos.y)
+			if not can_x:
+				horiz.x = 0.0
+			if not can_z:
+				horiz.y = 0.0
+
 	vel.x = horiz.x
 	vel.z = horiz.y
 	if _operator_body.is_on_floor():
@@ -1278,11 +1761,17 @@ func _physics_process(delta: float) -> void:
 	_operator_body.velocity = vel
 	_operator_body.move_and_slide()
 
-	# Prevent stepping into deep water on coastal/canal maps
-	var water_y := _get_water_level()
-	if _operator_body.global_position.y < water_y - 0.15:
-		_operator_body.global_position = _start_origin
+	# Prevent falling into water, off elevated decks, or beneath terrain
+	var post_pos := _operator_body.global_position
+	var unsafe_pos := _is_wet_point(post_pos.x, post_pos.z, post_pos.y) \
+			or post_pos.y < _last_safe_pos.y - 3.5 \
+			or absf(post_pos.x) > map_bound or absf(post_pos.z) > map_bound
+	if unsafe_pos:
+		_operator_body.global_position = _last_safe_pos
 		_operator_body.velocity = Vector3.ZERO
+		horiz = Vector2.ZERO
+	elif _operator_body.is_on_floor():
+		_last_safe_pos = post_pos
 
 	_update_viewmodel_motion(delta, horiz.length())
 	_update_placement_raycast(delta)
@@ -1396,37 +1885,59 @@ func _update_placement_raycast(delta: float) -> void:
 
 	var valid := true
 	var reason := ""
-	if slope_deg >= MAX_SLOPE_DEG:
+	var map_bound := _get_map_ground_bound()
+	if absf(hit_pos.x) > map_bound or absf(hit_pos.z) > map_bound:
+		valid = false
+		reason = _tx("ЗА МЕЖАМИ ЗОНИ ЗАПУСКУ", "OUTSIDE LAUNCH ZONE")
+	elif slope_deg >= MAX_SLOPE_DEG:
 		valid = false
 		reason = _tx("НАДТО КРУТИЙ СХИЛ (%.0f°)" % slope_deg, "SURFACE TOO STEEP (%.0f°)" % slope_deg)
 	elif flat_dist < MIN_OPERATOR_CLEARANCE:
 		valid = false
 		reason = _tx("НАДТО БЛИЗЬКО ДО ОПЕРАТОРА", "TOO CLOSE TO OPERATOR")
-	elif hit_pos.y <= water_y + 0.12:
+	elif hit_pos.y <= water_y + 0.12 or _is_wet_point(hit_pos.x, hit_pos.z, hit_pos.y):
 		valid = false
 		reason = _tx("НЕ МОЖНА СТАВИТИ У ВОДУ", "CANNOT PLACE IN WATER")
 	else:
-		# Clearance sphere check (avoid walls/obstacles).
-		var clear_r := clampf(_preview_radius * 0.55, 0.14, 0.45)
-		_clear_sphere.radius = clear_r
-		_clear_shape_query.shape = _clear_sphere
-		_clear_shape_query.collision_mask = 1
-		_clear_shape_query.collide_with_areas = false
-		_clear_shape_query.exclude = _build_ray_exclude()
-		_clear_shape_query.transform = Transform3D(Basis.IDENTITY, hit_pos + hit_norm * (clear_r + 0.10))
-		var hits := space.intersect_shape(_clear_shape_query, 1)
-		if not hits.is_empty():
+		# Verify solid footprint support around the landing point (keeps drone off OilRig deck ledges).
+		var foot_r := clampf(_preview_radius * 0.62, 0.14, 0.42)
+		var excl_fp := _build_ray_exclude()
+		var ledge_ok := true
+		for foff in [Vector2(foot_r, 0.0), Vector2(-foot_r, 0.0), Vector2(0.0, foot_r), Vector2(0.0, -foot_r)]:
+			_footprint_ray_query.from = Vector3(hit_pos.x + foff.x, hit_pos.y + 0.35, hit_pos.z + foff.y)
+			_footprint_ray_query.to = Vector3(hit_pos.x + foff.x, hit_pos.y - 0.45, hit_pos.z + foff.y)
+			_footprint_ray_query.collision_mask = 1
+			_footprint_ray_query.collide_with_areas = false
+			_footprint_ray_query.exclude = excl_fp
+			var fhit := space.intersect_ray(_footprint_ray_query)
+			if fhit.is_empty() or float((fhit["position"] as Vector3).y) <= water_y + 0.12:
+				ledge_ok = false
+				break
+		if not ledge_ok:
 			valid = false
-			reason = _tx("ПЕРЕШКОДА НА ТОЧЦІ ПОСАДКИ", "OBSTACLE BLOCKING SPOT")
+			reason = _tx("КРАЙ ПОВЕРХНІ — ЗМІСТІТЬ ТОЧКУ", "EDGE TOO NARROW — MOVE SPOT")
 		else:
-			_clear_ray_query.from = hit_pos + hit_norm * 0.08
-			_clear_ray_query.to = hit_pos + Vector3.UP * 1.1
-			_clear_ray_query.collision_mask = 1
-			_clear_ray_query.collide_with_areas = false
-			_clear_ray_query.exclude = _build_ray_exclude()
-			if not space.intersect_ray(_clear_ray_query).is_empty():
+			# Clearance sphere check (avoid walls/obstacles).
+			var clear_r := clampf(_preview_radius * 0.55, 0.14, 0.45)
+			_clear_sphere.radius = clear_r
+			_clear_shape_query.shape = _clear_sphere
+			_clear_shape_query.collision_mask = 1
+			_clear_shape_query.collide_with_areas = false
+			_clear_shape_query.exclude = excl_fp
+			_clear_shape_query.transform = Transform3D(Basis.IDENTITY, hit_pos + hit_norm * (clear_r + 0.10))
+			var hits := space.intersect_shape(_clear_shape_query, 1)
+			if not hits.is_empty():
 				valid = false
-				reason = _tx("НЕДОСТАТНЬО ВИСОТИ НАД ТОЧКОЮ", "INSUFFICIENT OVERHEAD CLEARANCE")
+				reason = _tx("ПЕРЕШКОДА НА ТОЧЦІ ПОСАДКИ", "OBSTACLE BLOCKING SPOT")
+			else:
+				_clear_ray_query.from = hit_pos + hit_norm * 0.08
+				_clear_ray_query.to = hit_pos + Vector3.UP * 1.1
+				_clear_ray_query.collision_mask = 1
+				_clear_ray_query.collide_with_areas = false
+				_clear_ray_query.exclude = excl_fp
+				if not space.intersect_ray(_clear_ray_query).is_empty():
+					valid = false
+					reason = _tx("НЕДОСТАТНЬО ВИСОТИ НАД ТОЧКОЮ", "INSUFFICIENT OVERHEAD CLEARANCE")
 
 	_placement_valid = valid
 	_placement_reason = reason
@@ -1485,6 +1996,8 @@ func begin_placement() -> bool:
 		_walk_stick_ctrl.visible = false
 	if _aim_dot != null:
 		_aim_dot.visible = false
+	if _controller_hint_panel != null:
+		_controller_hint_panel.visible = false
 
 	# Keep _held_drone_pivot and _arms_rig anchored to OperatorCamera shoulders so
 	# sleeves ALWAYS enter cleanly from the bottom edges of the viewport.
@@ -1696,6 +2209,8 @@ func _spawn_operator_relay_pack() -> void:
 func _enter_fpv_flight(from_quick_start: bool) -> void:
 	if state == State.FPV_FLIGHT:
 		return
+	var arm_held_now := _is_controller_arm_active()
+	var keep_disarmed := _placed_via_controller_arm or _controller_ui_mode or arm_held_now
 	state = State.FPV_FLIGHT
 	_active = false
 
@@ -1715,41 +2230,61 @@ func _enter_fpv_flight(from_quick_start: bool) -> void:
 			var rb := _drone as RigidBody3D
 			rb.linear_velocity = Vector3.ZERO
 			rb.angular_velocity = Vector3.ZERO
-			rb.freeze = false
+			rb.freeze = keep_disarmed
 		if _drone.has_method("reset_motion_history"):
 			_drone.call("reset_motion_history")
 
-	# Stop static burst cleanly.
-	if _static_player != null and _static_player.playing:
-		_static_player.stop()
+	# Zero overhead in FPV_FLIGHT: hide & turn off all operator processing and collision.
+	_hide_and_disable_operator_nodes()
 
-	# Switch active camera back to the drone's FPVCamera.
-	if _operator_cam != null:
-		_operator_cam.current = false
-	if _fpv_cam != null:
+	# Switch active camera back to the drone's FPVCamera and restore full flight HUD.
+	if _fpv_cam != null and is_instance_valid(_fpv_cam):
 		_fpv_cam.current = true
-	if _level != null and _level.has_method("_refresh_model_visibility"):
-		_level.call("_refresh_model_visibility")
+	if _level != null and is_instance_valid(_level) \
+			and _level.has_method("_restore_full_flight_hud_after_operator"):
+		_level.call("_restore_full_flight_hud_after_operator")
+	else:
+		if _level != null and is_instance_valid(_level) and _level.has_method("_refresh_model_visibility"):
+			_level.call("_refresh_model_visibility")
+		_set_level_flight_ui_visible(true)
+		if _touch_controls != null and is_instance_valid(_touch_controls):
+			if _saved_touch_enabled or _use_touch_ui:
+				if _touch_controls.has_method("set_enabled"):
+					_touch_controls.call("set_enabled", true)
+				elif _touch_controls is CanvasLayer:
+					(_touch_controls as CanvasLayer).visible = true
+				if _touch_controls.has_method("reapply_layout"):
+					_touch_controls.call("reapply_layout")
 
-	# Restore gameplay HUD & TouchControls.
-	_set_level_flight_ui_visible(true)
-	if _touch_controls != null and is_instance_valid(_touch_controls):
-		if _saved_touch_enabled or _use_touch_ui:
-			if _touch_controls.has_method("set_enabled"):
-				_touch_controls.call("set_enabled", true)
-			elif _touch_controls is CanvasLayer:
-				(_touch_controls as CanvasLayer).visible = true
-
-	if _level != null and _level.has_method("_reset_fiber_cable"):
+	if _level != null and is_instance_valid(_level) and _level.has_method("_reset_fiber_cable"):
 		_level.call("_reset_fiber_cable")
 
-	# Arm the drone so BigLevel._on_drone_armed() triggers _start_mission() and starts timer/AI.
+	# Two-stage physical controller ARM:
+	#   1st ARM placed the drone on the ground -> keep motors DISARMED and
+	#   require a fresh DISARM -> ARM switch transition after placement.
+	# Touch / desktop without physical controller keeps immediate arming.
 	if _drone != null and is_instance_valid(_drone):
 		var fc = _drone.get("flight_controller")
-		if fc != null and not bool(fc.get("state_armed")) and fc.has_method("request_arm"):
-			fc.call("request_arm", true)
-	if _level != null and _level.has_method("_start_mission") and not bool(_level.get("_mission_started")):
-		_level.call("_start_mission")
+		if keep_disarmed:
+			if fc != null:
+				if bool(fc.get("state_armed")) and fc.has_method("set_armed"):
+					fc.call("set_armed", false)
+				if fc.has_method("set_require_disarm_before_arm"):
+					fc.call("set_require_disarm_before_arm", arm_held_now)
+			if _level != null and is_instance_valid(_level) and _level.has_method("_set_flash"):
+				var hint_msg := _tx(
+						"ДРОН НА ЗЕМЛІ · ПЕРЕМКНІТЬ ARM (DISARM → ARM) ДЛЯ ЗЛЬОТУ",
+						"DRONE PLACED · CYCLE ARM (DISARM → ARM) TO LAUNCH") if arm_held_now \
+						else _tx(
+						"ДРОН НА ЗЕМЛІ · УВІМКНІТЬ ARM ДЛЯ ЗЛЬОТУ",
+						"DRONE PLACED · SWITCH ARM ON TO LAUNCH")
+				_level.call("_set_flash", hint_msg)
+		else:
+			if fc != null and not bool(fc.get("state_armed")) and fc.has_method("request_arm"):
+				fc.call("request_arm", true)
+			if _level != null and is_instance_valid(_level) and _level.has_method("_start_mission") \
+					and not bool(_level.get("_mission_started")):
+				_level.call("_start_mission")
 
 	# Fade goggles blackout cleanly away, then fully disable.
 	if _goggles_rect != null and _goggles_rect.visible and not from_quick_start:
@@ -1764,25 +2299,6 @@ func _enter_fpv_flight(from_quick_start: bool) -> void:
 				_goggles_rect.visible = false)
 	elif _goggles_rect != null:
 		_goggles_rect.visible = false
-
-	# Zero overhead in FPV_FLIGHT: hide & turn off all operator processing and collision.
-	if _operator_body != null:
-		_operator_body.visible = false
-	if _operator_col != null:
-		_operator_col.disabled = true
-	if _held_drone_pivot != null:
-		_held_drone_pivot.visible = false
-	if _arms_rig != null:
-		_arms_rig.visible = false
-	if _preview_root != null:
-		_preview_root.visible = false
-	if _ui_layer != null:
-		_ui_layer.visible = false
-
-	set_process(false)
-	set_physics_process(false)
-	set_process_input(false)
-	set_process_unhandled_input(false)
 
 	if DisplayServer.get_name() != "headless" and not _use_touch_ui:
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)

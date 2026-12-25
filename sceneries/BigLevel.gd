@@ -3345,6 +3345,15 @@ func _setup_launch_barrel(pos: Vector3) -> float:
 
 
 func _on_drone_armed(_mode: int) -> void:
+	if is_operator_launch_active():
+		var d_lock := get_node_or_null("Drone") as Drone
+		if d_lock != null:
+			d_lock.freeze = true
+			d_lock.linear_velocity = Vector3.ZERO
+			d_lock.angular_velocity = Vector3.ZERO
+			if d_lock.flight_controller != null and d_lock.flight_controller.state_armed:
+				d_lock.flight_controller.set_armed(false)
+		return
 	var d := get_node_or_null("Drone") as Drone
 	if d != null:
 		# Clear velocities from the frozen spawn/reset first, so the first
@@ -3381,6 +3390,10 @@ func _on_arm_failed(reason) -> void:
 
 
 func _on_respawned() -> void:
+	if _operator_launch != null and is_instance_valid(_operator_launch) \
+			and (is_operator_launch_active() or (_operator_launch.has_method("is_closed") \
+			and not bool(_operator_launch.call("is_closed")))):
+		force_close_operator_launch(true)
 	_kill_cam_triggered = false
 	_kill_cam_paused_drone = false
 	_pending_kamikaze_respawn = false
@@ -3448,10 +3461,18 @@ func _on_respawned() -> void:
 ## R / respawn in this arcade level also re-arms, matching the on-screen
 ## "respawn / rearm" hint: the pilot is back in the air with one key press.
 func request_respawn() -> void:
+	if _operator_launch != null and is_instance_valid(_operator_launch) \
+			and (is_operator_launch_active() or (_operator_launch.has_method("is_closed") \
+			and not bool(_operator_launch.call("is_closed")))):
+		force_close_operator_launch(true)
 	_respawn_and_rearm()
 
 
 func _respawn_and_rearm() -> void:
+	if _operator_launch != null and is_instance_valid(_operator_launch) \
+			and (is_operator_launch_active() or (_operator_launch.has_method("is_closed") \
+			and not bool(_operator_launch.call("is_closed")))):
+		force_close_operator_launch(true)
 	_respawn_seq += 1
 	_crash_handled_sortie = false
 	_deactivate_crash_camera()
@@ -11114,6 +11135,8 @@ func _bomber_qa_demo() -> void:
 
 
 func _drop_heavy_bomb() -> void:
+	if is_operator_launch_active():
+		return
 	var drone := get_node_or_null("Drone") as Drone
 	if drone == null or _bomb_nodes.is_empty():
 		_set_flash("БОЄКОМПЛЕКТ ВИЧЕРПАНО — R ДЛЯ ПЕРЕЗАРЯДКИ" if not MenuUI.is_english()
@@ -11282,6 +11305,11 @@ func _poll_payload_switch_edges() -> void:
 		return
 	var drop_now := Input.is_action_pressed("deploy_payload")
 	var trigger_now := Input.is_action_pressed("activate_payload")
+	if is_operator_launch_active():
+		_payload_axis_drop_prev = drop_now
+		_payload_axis_trigger_prev = trigger_now
+		_payload_axis_poll_ready = true
+		return
 	if not _payload_axis_poll_ready:
 		# Swallow a switch that was already ON before the sortie started.
 		_payload_axis_drop_prev = drop_now
@@ -11297,6 +11325,8 @@ func _poll_payload_switch_edges() -> void:
 
 
 func _drop_fpv_payload() -> void:
+	if is_operator_launch_active():
+		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
 		return
 	if not _payload_enabled:
@@ -11425,6 +11455,8 @@ func _hide_fpv_payload() -> void:
 ## combat target in the blast radius and respawns the operator after a short
 ## pause.  Bombers with a physical drop are told to use the drop button.
 func _activate_fpv_payload() -> void:
+	if is_operator_launch_active():
+		return
 	if _has_mounted_weapon():
 		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
@@ -11583,6 +11615,50 @@ func is_operator_launch_active() -> bool:
 	return _operator_launch != null and is_instance_valid(_operator_launch) \
 			and _operator_launch.has_method("is_active") \
 			and bool(_operator_launch.call("is_active"))
+
+
+func force_close_operator_launch(restore_hud: bool = true) -> void:
+	if _operator_launch != null and is_instance_valid(_operator_launch):
+		if _operator_launch.has_method("force_close_to_fpv"):
+			_operator_launch.call("force_close_to_fpv", false)
+		elif _operator_launch.has_method("cleanup"):
+			_operator_launch.call("cleanup")
+	if restore_hud:
+		_restore_full_flight_hud_after_operator()
+
+
+func _restore_full_flight_hud_after_operator() -> void:
+	var d := get_node_or_null("Drone") as Drone
+	if d != null and is_instance_valid(d):
+		d.visible = true
+		var fpv_cam := d.get_node_or_null("FPVCamera") as Camera3D
+		if fpv_cam != null and is_instance_valid(fpv_cam):
+			fpv_cam.current = true
+			camera = fpv_cam
+	_refresh_model_visibility()
+	var tc := _touch_controls if (_touch_controls != null and is_instance_valid(_touch_controls)) \
+			else get_node_or_null("/root/TouchControls")
+	if tc != null and is_instance_valid(tc):
+		_touch_controls = tc
+		var want_touch := _is_mobile_runtime() \
+				or (tc.has_method("_should_enable") and bool(tc.call("_should_enable")))
+		if want_touch:
+			if tc.has_method("set_enabled"):
+				tc.call("set_enabled", true)
+			elif tc is CanvasLayer:
+				(tc as CanvasLayer).visible = true
+			if tc.has_method("reapply_layout"):
+				tc.call("reapply_layout")
+	_osd_visible = true
+	_apply_osd()
+	var fov_ov := get_node_or_null("FPVOverlay")
+	if fov_ov is CanvasLayer and fov_ov.has_method("_update_auto_visibility"):
+		fov_ov.call("_update_auto_visibility")
+	var help_ov := get_node_or_null("Help")
+	if help_ov is CanvasLayer:
+		(help_ov as CanvasLayer).visible = false
+	_update_hud()
+	_update_nav_marker()
 
 
 func _should_use_operator_launch() -> bool:
@@ -12495,6 +12571,8 @@ func _physics_process(delta: float) -> void:
 		return
 	_update_wind_simulation(delta)
 	_poll_payload_switch_edges()
+	if is_operator_launch_active():
+		return
 	if OS.has_environment("DRONE_PROBE") and Engine.get_physics_frames() == 30:
 		var probe_world := get_world_3d()
 		var probe_space: PhysicsDirectSpaceState3D = probe_world.direct_space_state if probe_world != null else null
@@ -13215,6 +13293,8 @@ func _on_camera_tilt_changed(tilt_deg: float) -> void:
 ## (not a grass/tree-brush graze and never the frozen spawn state) detonates it
 ## through the same radial explosion path used by the manual F-key command.
 func _on_drone_hard_impact(impact_speed: float) -> void:
+	if is_operator_launch_active():
+		return
 	if OS.has_environment("DRONE_KAMIKAZE_TEST"):
 		print("[KAMTEST] hard_impact signal speed=", impact_speed,
 				" payload_enabled=", _payload_enabled,
@@ -13348,6 +13428,8 @@ func _is_combat_target_body(body: Node) -> bool:
 ## handling so a strike airframe produces one authoritative area explosion
 ## instead of a small "crash" blast plus a second warhead blast.
 func try_strike_warhead_contact(body: Node, speed: float) -> bool:
+	if is_operator_launch_active():
+		return false
 	if _has_mounted_weapon():
 		return false
 	if not _payload_enabled or _payload_dropped or _mission_finished:
@@ -13364,6 +13446,8 @@ func try_strike_warhead_contact(body: Node, speed: float) -> bool:
 
 
 func _on_warhead_sensor_body_entered(body: Node) -> void:
+	if is_operator_launch_active():
+		return
 	if body == null or body == self:
 		return
 	var drone := get_node_or_null("Drone") as Drone
@@ -13387,6 +13471,8 @@ func _contact_speed(drone: Drone) -> float:
 
 
 func _on_drone_body_entered(body: Node) -> void:
+	if is_operator_launch_active():
+		return
 	if body == null:
 		return
 	if body is not StaticBody3D and body is not RigidBody3D:
@@ -13415,6 +13501,8 @@ func _check_freestyle_gate_sweep(prev_pos: Vector3, drone_body: Drone) -> void:
 
 
 func _try_kamikaze_impact(impact_speed: float, target_hit: bool = false) -> void:
+	if is_operator_launch_active():
+		return
 	if _has_mounted_weapon():
 		return
 	if Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training \
@@ -13545,6 +13633,8 @@ func _deactivate_crash_camera() -> void:
 
 
 func _on_drone_crashed(reason: String) -> void:
+	if is_operator_launch_active():
+		return
 	if _crash_handled_sortie:
 		return
 	var crash_node := get_node_or_null("Drone") as Drone

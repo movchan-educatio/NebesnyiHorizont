@@ -137,8 +137,24 @@ var _pending_impulse := Vector3.ZERO
 var _pending_ang_impulse := Vector3.ZERO
 
 
+func is_operator_launch_locked() -> bool:
+	var p := get_parent()
+	if p != null and p.has_method("is_operator_launch_active") \
+			and bool(p.call("is_operator_launch_active")):
+		return true
+	if is_inside_tree():
+		var tree := get_tree()
+		var scene := tree.current_scene if tree != null else null
+		if scene != null and scene != p and scene.has_method("is_operator_launch_active") \
+				and bool(scene.call("is_operator_launch_active")):
+			return true
+	return false
+
+
 func apply_weapon_recoil(world_linear_impulse: Vector3, local_pitch_kick_rad: float,
 		local_roll_kick_rad: float = 0.0) -> void:
+	if is_operator_launch_locked():
+		return
 	_pending_impulse += world_linear_impulse
 	_pending_ang_impulse += Vector3(local_pitch_kick_rad, 0.0, local_roll_kick_rad)
 
@@ -171,6 +187,8 @@ var external_force := Vector3.ZERO
 
 ## Queue a world-space force for the next physics step.
 func apply_external_force(force: Vector3) -> void:
+	if is_operator_launch_locked():
+		return
 	external_force += force
 
 var ray : RayCast3D
@@ -372,6 +390,13 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if is_operator_launch_locked():
+		_update_motor_audio(delta)
+		if _downwash_dust_gp != null and is_instance_valid(_downwash_dust_gp):
+			_downwash_dust_gp.emitting = false
+		if _downwash_spray_gp != null and is_instance_valid(_downwash_spray_gp):
+			_downwash_spray_gp.emitting = false
+		return
 	_update_motor_audio(delta)
 	update_hud_data(delta)
 	
@@ -432,6 +457,27 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if is_operator_launch_locked():
+		freeze = true
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		_prev_lin_vel = Vector3.ZERO
+		_was_airborne = false
+		_landing_timer = 0.0
+		_inverted_ground_timer = 0.0
+		_crash_emitted = false
+		current_total_thrust = 0.0
+		if flight_controller != null:
+			if flight_controller.state_armed:
+				flight_controller.set_armed(false)
+			flight_controller.input = [0.0, 0.0, 0.0, 0.0]
+		for m in motors:
+			if m != null:
+				m.powered = false
+				m.set_pwm(0.0)
+				m.set_rpm_target(0.0)
+				m.set_rpm(0.0)
+		return
 	var throttle_input: float = 0.0
 	if flight_controller != null and not flight_controller.input.is_empty():
 		throttle_input = float(flight_controller.input[0])
@@ -678,6 +724,23 @@ func _update_propwash_audio(delta: float, armed: bool) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if is_operator_launch_locked():
+		state.linear_velocity = Vector3.ZERO
+		state.angular_velocity = Vector3.ZERO
+		_pending_impulse = Vector3.ZERO
+		_pending_ang_impulse = Vector3.ZERO
+		external_force = Vector3.ZERO
+		_prev_lin_vel = Vector3.ZERO
+		_was_airborne = false
+		_landing_timer = 0.0
+		_inverted_ground_timer = 0.0
+		_crash_emitted = false
+		current_total_thrust = 0.0
+		if flight_controller != null:
+			if flight_controller.state_armed:
+				flight_controller.set_armed(false)
+			flight_controller.input = [0.0, 0.0, 0.0, 0.0]
+		return
 	sleeping = false
 	# 8 substeps at 120 Hz physics = 960 Hz flight-controller loop, inside the
 	# 500-1000 Hz band used by Betaflight 4.4/4.5 on real FPV hardware.
@@ -1612,6 +1675,8 @@ func update_voltage_sag(dt: float) -> void:
 
 
 func drop_payload_action() -> float:
+	if is_operator_launch_locked():
+		return 0.0
 	if payload_mass <= 0.001 or not has_payload:
 		return 0.0
 	
@@ -1854,6 +1919,11 @@ func _on_touch_mode_changed(_using_touch: bool) -> void:
 
 
 func _on_armed_signal(_mode: int = 0) -> void:
+	if is_operator_launch_locked():
+		freeze = true
+		if flight_controller != null and flight_controller.state_armed:
+			flight_controller.set_armed(false)
+		return
 	if _parked:
 		_parked = false
 		freeze = false
@@ -1870,6 +1940,8 @@ func _on_armed_signal(_mode: int = 0) -> void:
 
 
 func _on_disarmed_signal() -> void:
+	if is_operator_launch_locked():
+		return
 	Haptics.trigger_arm_toggle(false)
 	if _prev_armed_sfx:
 		_prev_armed_sfx = false
@@ -1890,6 +1962,8 @@ func _apply_park_freeze() -> void:
 
 
 func _trigger_crash(reason: String) -> void:
+	if is_operator_launch_locked():
+		return
 	if _crash_emitted:
 		return
 	var was_armed: bool = flight_controller != null and bool(flight_controller.state_armed)
