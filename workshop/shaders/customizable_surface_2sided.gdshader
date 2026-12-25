@@ -3,9 +3,11 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 
 // Double-sided opaque PBR variant of customizable_surface.gdshader for thin airfoil
 // propeller blades and thin woven battery straps so back-faces never vanish while orbiting.
+// Keeps identical uniform layout with customizable_surface.gdshader for zero-branch uniform updates.
 
 uniform vec3 base_color : source_color = vec3(0.96, 0.97, 0.97);
 uniform vec3 secondary_color : source_color = vec3(0.0, 0.898, 1.0);
+uniform float use_factory_albedo : hint_range(0.0, 1.0) = 0.0;
 
 uniform float metallic_val : hint_range(0.0, 1.0) = 0.0;
 uniform float roughness_val : hint_range(0.04, 1.0) = 0.42;
@@ -27,6 +29,7 @@ uniform float pearl_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float vent_darken : hint_range(0.0, 1.0) = 0.0;
 
 uniform vec3 mesh_metric_scale = vec3(4.5, 4.5, 4.5);
+uniform mat4 drone_space_xf = mat4(1.0);
 uniform int quality_tier : hint_range(0, 2) = 1;
 
 uniform sampler2D source_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -41,8 +44,35 @@ uniform float source_normal_strength : hint_range(0.0, 1.5) = 0.75;
 uniform sampler2D source_roughness_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float has_source_roughness : hint_range(0.0, 1.0) = 0.0;
 
+uniform float has_livery : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D livery_mask_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec3 livery_primary : source_color = vec3(0.96, 0.97, 0.97);
+uniform vec3 livery_secondary : source_color = vec3(0.09, 0.10, 0.11);
+uniform vec3 livery_accent : source_color = vec3(1.0, 0.40, 0.11);
+uniform float livery_scale : hint_range(0.25, 4.0) = 1.0;
+uniform vec2 livery_rot_cs = vec2(1.0, 0.0);
+uniform vec2 livery_offset = vec2(0.0, 0.0);
+uniform float livery_intensity : hint_range(0.0, 1.0) = 0.92;
+uniform float livery_symmetry : hint_range(0.0, 1.0) = 1.0;
+
+uniform float has_stickers : hint_range(0.0, 1.0) = 0.0;
+uniform float sticker_eligible : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2DArray sticker_albedo_arr : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2DArray sticker_props_arr : filter_nearest, repeat_disable;
+
+uniform float live_sticker_active : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D live_sticker_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform int live_sticker_face = 0;
+uniform vec4 live_sticker_uv_params = vec4(0.0, 0.0, 0.22, 1.0);
+uniform vec4 live_sticker_rot_flip = vec4(1.0, 0.0, 1.0, 1.0);
+uniform vec3 live_sticker_depth_params = vec3(0.56, 0.24, 0.0);
+uniform vec3 live_sticker_color : source_color = vec3(1.0, 1.0, 1.0);
+uniform vec4 live_sticker_style = vec4(0.0, 1.0, 0.33, 0.0);
+
 varying vec3 v_local_pos;
 varying vec3 v_local_nrm;
+varying vec3 v_drone_pos;
+varying vec3 v_drone_nrm;
 varying vec3 v_view_axis_x;
 varying vec3 v_view_axis_y;
 varying vec3 v_view_axis_z;
@@ -50,9 +80,88 @@ varying vec3 v_view_axis_z;
 void vertex() {
 	v_local_pos = VERTEX * mesh_metric_scale;
 	v_local_nrm = normalize(NORMAL);
+	v_drone_pos = (drone_space_xf * vec4(VERTEX, 1.0)).xyz;
+	v_drone_nrm = normalize(transpose(inverse(mat3(drone_space_xf))) * NORMAL);
 	v_view_axis_x = normalize((MODELVIEW_MATRIX * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
 	v_view_axis_y = normalize((MODELVIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	v_view_axis_z = normalize((MODELVIEW_MATRIX * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+}
+
+vec2 transform_livery_uv(vec2 raw_uv) {
+	vec2 p = raw_uv;
+	if (livery_symmetry > 0.5) {
+		p.x = abs(p.x);
+	}
+	vec2 r = vec2(
+		p.x * livery_rot_cs.x - p.y * livery_rot_cs.y,
+		p.x * livery_rot_cs.y + p.y * livery_rot_cs.x
+	);
+	return r * livery_scale + livery_offset + vec2(0.5);
+}
+
+vec4 eval_live_sticker_sample(vec2 frag_uv, float frag_depth, vec2 pos_uv, float scale_v, float aspect,
+		vec2 rot_cs, vec2 flip_signs, float anchor_depth, float depth_tol) {
+	float d_diff = abs(frag_depth - anchor_depth);
+	float d_ok = 1.0 - smoothstep(depth_tol * 0.65, depth_tol, d_diff);
+	if (d_ok < 0.01) {
+		return vec4(0.0);
+	}
+	vec2 d = frag_uv - pos_uv;
+	vec2 rd = vec2(
+		d.x * rot_cs.x + d.y * rot_cs.y,
+		-d.x * rot_cs.y + d.y * rot_cs.x
+	);
+	float half_w = max(scale_v * aspect * 0.5, 0.005);
+	float half_h = max(scale_v * 0.5, 0.005);
+	vec2 local_st = vec2(rd.x / (half_w * 2.0), rd.y / (half_h * 2.0));
+	local_st *= flip_signs;
+	vec2 tex_uv = local_st + vec2(0.5);
+	if (tex_uv.x < 0.002 || tex_uv.x > 0.998 || tex_uv.y < 0.002 || tex_uv.y > 0.998) {
+		return vec4(0.0);
+	}
+	vec4 s = texture(live_sticker_tex, tex_uv);
+	vec3 rgb = mix(s.rgb, s.rgb * live_sticker_color, live_sticker_style.x);
+	return vec4(rgb, s.a * live_sticker_style.y * d_ok);
+}
+
+void apply_vinyl_layer(inout vec3 col, inout float rough, inout float met, inout float cc,
+		inout vec3 emiss, vec3 s_rgb, float s_alpha, float finish_code, float ndv) {
+	if (s_alpha < 0.004) {
+		return;
+	}
+	float a = clamp(s_alpha, 0.0, 1.0);
+	float v_rough = 0.15;
+	float v_met = 0.0;
+	float v_cc = 0.86;
+	float v_retro = 0.0;
+	if (finish_code < 0.17) {
+		v_rough = 0.74;
+		v_met = 0.0;
+		v_cc = 0.02;
+	} else if (finish_code < 0.50) {
+		v_rough = 0.15;
+		v_met = 0.0;
+		v_cc = 0.88;
+	} else if (finish_code < 0.83) {
+		v_rough = 0.24;
+		v_met = 0.86;
+		v_cc = 0.44;
+	} else {
+		v_rough = 0.16;
+		v_met = 0.36;
+		v_cc = 0.78;
+		v_retro = 1.0;
+	}
+	vec3 vinyl_col = s_rgb;
+	if (v_retro > 0.5) {
+		float retro_beam = pow(ndv, 2.2);
+		vinyl_col = clamp(vinyl_col * (1.0 + retro_beam * 0.42), vec3(0.0), vec3(1.0));
+		emiss += vinyl_col * (pow(ndv, 3.6) * 0.22 * a);
+	}
+	col = mix(col, vinyl_col, a);
+	rough = mix(rough, v_rough, a);
+	met = mix(met, v_met, a);
+	cc = mix(cc, v_cc, a);
 }
 
 void fragment() {
@@ -128,61 +237,187 @@ void fragment() {
 	float fresnel = pow(1.0 - ndv, 3.2);
 
 	vec3 col = base_color;
-	if (vent_darken > 0.01) {
-		col = mix(col, col * 0.24 + vec3(0.014, 0.016, 0.019), vent_darken);
+	if (use_factory_albedo > 0.5) {
+		if (has_source_albedo > 0.5) {
+			col = texture(source_albedo_tex, UV).rgb * base_color;
+		}
+	} else {
+		if (vent_darken > 0.01) {
+			col = mix(col, col * 0.24 + vec3(0.014, 0.016, 0.019), vent_darken);
+		}
+		if (pearl_strength > 0.01) {
+			float p_fresnel = quality_tier == 0 ? pow(1.0 - ndv, 2.2) : smoothstep(0.08, 0.88, pow(1.0 - ndv, 1.85));
+			vec3 pearl_mix = mix(col, secondary_color, clamp(p_fresnel * pearl_strength, 0.0, 0.92));
+			float mid_band = sin(p_fresnel * 3.14159) * 0.10 * pearl_strength;
+			col = pearl_mix + (col + secondary_color) * mid_band;
+		}
+		if (has_source_albedo > 0.5 && source_detail_strength > 0.005) {
+			vec3 src_rgb = texture(source_albedo_tex, UV).rgb;
+			float src_luma = dot(src_rgb, vec3(0.2126, 0.7152, 0.0722));
+			float rel_detail = clamp(src_luma / max(source_mean_luma, 0.04), 0.78, 1.14);
+			float base_luma = dot(base_color, vec3(0.2126, 0.7152, 0.0722));
+			float white_guard = mix(1.0, 0.22, smoothstep(0.45, 0.88, base_luma));
+			col *= mix(1.0, rel_detail, source_detail_strength * white_guard);
+		}
 	}
 
-	if (pearl_strength > 0.01) {
-		float p_fresnel = quality_tier == 0 ? pow(1.0 - ndv, 2.2) : smoothstep(0.08, 0.88, pow(1.0 - ndv, 1.85));
-		vec3 pearl_mix = mix(col, secondary_color, clamp(p_fresnel * pearl_strength, 0.0, 0.92));
-		float mid_band = sin(p_fresnel * 3.14159) * 0.10 * pearl_strength;
-		col = pearl_mix + (col + secondary_color) * mid_band;
+	if (has_livery > 0.5 && livery_intensity > 0.005) {
+		vec3 adn_l = abs(normalize(v_drone_nrm));
+		vec4 l_mask;
+		if (quality_tier == 0) {
+			vec2 luv_raw = adn_l.y >= max(adn_l.x, adn_l.z) ? v_drone_pos.xz : (adn_l.x >= adn_l.z ? vec2(v_drone_pos.z, -v_drone_pos.y) : vec2(v_drone_pos.x, -v_drone_pos.y));
+			l_mask = texture(livery_mask_tex, transform_livery_uv(luv_raw));
+		} else {
+			vec3 lw = pow(adn_l + vec3(0.0001), vec3(4.0));
+			lw /= (lw.x + lw.y + lw.z);
+			vec4 l_top = texture(livery_mask_tex, transform_livery_uv(v_drone_pos.xz));
+			vec4 l_side_x = texture(livery_mask_tex, transform_livery_uv(vec2(v_drone_pos.z, -v_drone_pos.y)));
+			vec4 l_side_z = texture(livery_mask_tex, transform_livery_uv(vec2(v_drone_pos.x, -v_drone_pos.y)));
+			l_mask = l_top * lw.y + l_side_x * lw.x + l_side_z * lw.z;
+		}
+		vec3 liv_col = mix(col, livery_primary, clamp(l_mask.b, 0.0, 1.0));
+		liv_col = mix(liv_col, livery_secondary, clamp(l_mask.r, 0.0, 1.0));
+		liv_col = mix(liv_col, livery_accent, clamp(l_mask.g, 0.0, 1.0));
+		col = mix(col, liv_col, clamp(l_mask.a * livery_intensity, 0.0, 1.0));
 	}
 
-	if (has_source_albedo > 0.5 && source_detail_strength > 0.005) {
-		vec3 src_rgb = texture(source_albedo_tex, UV).rgb;
-		float src_luma = dot(src_rgb, vec3(0.2126, 0.7152, 0.0722));
-		float rel_detail = clamp(src_luma / max(source_mean_luma, 0.04), 0.78, 1.14);
-		float base_luma = dot(base_color, vec3(0.2126, 0.7152, 0.0722));
-		float white_guard = mix(1.0, 0.22, smoothstep(0.45, 0.88, base_luma));
-		col *= mix(1.0, rel_detail, source_detail_strength * white_guard);
-	}
+	if (use_factory_albedo < 0.5) {
+		float h_delta = (d_mask.r - 0.5) * 2.0;
+		col *= clamp(1.0 + h_delta * detail_albedo_contrast, 0.42, 1.48);
 
-	float h_delta = (d_mask.r - 0.5) * 2.0;
-	col *= clamp(1.0 + h_delta * detail_albedo_contrast, 0.42, 1.48);
-
-	if (weave_aniso_sheen > 0.01) {
-		float view_az = atan(v_dir.x, max(abs(v_dir.z), 0.001));
-		float dir_phase = cos((d_mask.a * 3.14159) + view_az * 1.35);
-		float sheen = (0.5 + 0.5 * dir_phase) * weave_aniso_sheen;
-		float dark_weight = 1.0 - smoothstep(0.02, 0.35, dot(base_color, vec3(0.2126, 0.7152, 0.0722)));
-		col *= mix(0.88, 1.14, sheen);
-		col += mix(base_color * 0.16 + vec3(0.012, 0.0135, 0.016), base_color * 0.09, 1.0 - dark_weight) * sheen * d_mask.r;
+		if (weave_aniso_sheen > 0.01) {
+			float view_az = atan(v_dir.x, max(abs(v_dir.z), 0.001));
+			float dir_phase = cos((d_mask.a * 3.14159) + view_az * 1.35);
+			float sheen = (0.5 + 0.5 * dir_phase) * weave_aniso_sheen;
+			float dark_weight = 1.0 - smoothstep(0.02, 0.35, dot(col, vec3(0.2126, 0.7152, 0.0722)));
+			col *= mix(0.88, 1.14, sheen);
+			col += mix(col * 0.16 + vec3(0.012, 0.0135, 0.016), col * 0.09, 1.0 - dark_weight) * sheen * d_mask.r;
+		}
 	}
 
 	float flake_glint = 0.0;
-	if (flake_strength > 0.01 && quality_tier >= 1) {
+	if (use_factory_albedo < 0.5 && flake_strength > 0.01 && quality_tier >= 1) {
 		float f_mask = d_mask.a;
 		float glint_angle = pow(max(dot(n_view, normalize(v_dir + vec3(0.25, 0.65, 0.45))), 0.0), 10.0);
 		flake_glint = f_mask * flake_strength * (0.30 + 0.70 * glint_angle);
 		col += mix(col, vec3(1.0), 0.45) * (flake_glint * 0.24);
 	}
 
-	float ao_val = mix(1.0, clamp(d_mask.b, 0.35, 1.0), detail_ao_strength);
+	float ao_val = use_factory_albedo < 0.5 ? mix(1.0, clamp(d_mask.b, 0.35, 1.0), detail_ao_strength) : 1.0;
 
-	float rough = roughness_val + (d_mask.g - 0.5) * 2.0 * detail_roughness_var;
+	float rough = roughness_val;
+	if (use_factory_albedo < 0.5) {
+		rough += (d_mask.g - 0.5) * 2.0 * detail_roughness_var;
+	}
 	if (has_source_roughness > 0.5 && quality_tier >= 1) {
 		float src_r = texture(source_roughness_tex, UV).g;
-		rough = mix(rough, clamp(rough + (src_r - 0.5) * 0.25, 0.04, 0.98), 0.35);
+		rough = use_factory_albedo > 0.5 ? clamp(src_r * roughness_val, 0.04, 0.98)
+			: mix(rough, clamp(rough + (src_r - 0.5) * 0.25, 0.04, 0.98), 0.35);
 	}
 	rough = clamp(rough - flake_glint * 0.14, 0.04, 0.98);
 
 	float met = clamp(metallic_val + flake_glint * 0.18, 0.0, 1.0);
 	float cc = clamp(clearcoat_val * (quality_tier == 0 ? 0.55 : 1.0), 0.0, 1.0);
+	vec3 emiss = vec3(0.0);
+
+	if (sticker_eligible > 0.5 && (has_stickers > 0.5 || live_sticker_active > 0.5)) {
+		vec3 dn = normalize(v_drone_nrm);
+		if (!FRONT_FACING) {
+			dn = -dn;
+		}
+		vec3 adn = abs(dn);
+		int face_id = 0;
+		vec2 face_uv = vec2(0.0);
+		float frag_depth = 0.5;
+		float face_facing = 0.0;
+		if (adn.y >= adn.x && adn.y >= adn.z) {
+			face_facing = adn.y;
+			if (dn.y >= 0.0) {
+				face_id = 0;
+				face_uv = vec2(-v_drone_pos.x, -v_drone_pos.z);
+				frag_depth = clamp(v_drone_pos.y + 0.5, 0.0, 1.0);
+			} else {
+				face_id = 1;
+				face_uv = vec2(-v_drone_pos.x, v_drone_pos.z);
+				frag_depth = clamp(-v_drone_pos.y + 0.5, 0.0, 1.0);
+			}
+		} else if (adn.z >= adn.x) {
+			face_facing = adn.z;
+			if (dn.z <= 0.0) {
+				face_id = 2;
+				face_uv = vec2(-v_drone_pos.x, -v_drone_pos.y);
+				frag_depth = clamp(-v_drone_pos.z + 0.5, 0.0, 1.0);
+			} else {
+				face_id = 3;
+				face_uv = vec2(v_drone_pos.x, -v_drone_pos.y);
+				frag_depth = clamp(v_drone_pos.z + 0.5, 0.0, 1.0);
+			}
+		} else {
+			face_facing = adn.x;
+			if (dn.x <= 0.0) {
+				face_id = 4;
+				face_uv = vec2(-v_drone_pos.z, -v_drone_pos.y);
+				frag_depth = clamp(-v_drone_pos.x + 0.5, 0.0, 1.0);
+			} else {
+				face_id = 5;
+				face_uv = vec2(v_drone_pos.z, -v_drone_pos.y);
+				frag_depth = clamp(v_drone_pos.x + 0.5, 0.0, 1.0);
+			}
+		}
+		float angle_fade = smoothstep(0.34, 0.54, face_facing);
+		if (angle_fade > 0.01) {
+			vec2 atlas_uv = face_uv + vec2(0.5);
+			if (has_stickers > 0.5 && atlas_uv.x >= 0.001 && atlas_uv.x <= 0.999 && atlas_uv.y >= 0.001 && atlas_uv.y <= 0.999) {
+				vec3 arr_coord = vec3(atlas_uv, float(face_id));
+				vec4 s_alb = texture(sticker_albedo_arr, arr_coord);
+				if (s_alb.a > 0.008) {
+					vec4 s_props = texture(sticker_props_arr, arr_coord);
+					float d_tol = max(s_props.b, 0.06);
+					float d_diff = abs(frag_depth - s_props.g);
+					float d_ok = 1.0 - smoothstep(d_tol * 0.65, d_tol, d_diff);
+					apply_vinyl_layer(col, rough, met, cc, emiss, s_alb.rgb, s_alb.a * angle_fade * d_ok, s_props.r, ndv);
+				}
+			}
+			if (live_sticker_active > 0.5) {
+				vec4 live_s = vec4(0.0);
+				if (face_id == live_sticker_face) {
+					live_s = eval_live_sticker_sample(
+						face_uv, frag_depth,
+						live_sticker_uv_params.xy, live_sticker_uv_params.z, live_sticker_uv_params.w,
+						live_sticker_rot_flip.xy, live_sticker_rot_flip.zw,
+						live_sticker_depth_params.x, live_sticker_depth_params.y
+					);
+				}
+				if (live_sticker_depth_params.z > 0.5) {
+					int m_face = live_sticker_face == 4 ? 5 : (live_sticker_face == 5 ? 4 : live_sticker_face);
+					if (face_id == m_face && (m_face != live_sticker_face || abs(live_sticker_uv_params.x) > 0.012)) {
+						vec2 m_pos = vec2(-live_sticker_uv_params.x, live_sticker_uv_params.y);
+						vec2 m_rot = vec2(live_sticker_rot_flip.x, -live_sticker_rot_flip.y);
+						vec2 m_flip = vec2(
+							live_sticker_style.w > 0.5 ? live_sticker_rot_flip.z : -live_sticker_rot_flip.z,
+							live_sticker_rot_flip.w
+						);
+						vec4 mir_s = eval_live_sticker_sample(
+							face_uv, frag_depth,
+							m_pos, live_sticker_uv_params.z, live_sticker_uv_params.w,
+							m_rot, m_flip,
+							live_sticker_depth_params.x, live_sticker_depth_params.y
+						);
+						if (mir_s.a > live_s.a) {
+							live_s = mir_s;
+						}
+					}
+				}
+				if (live_s.a > 0.005) {
+					apply_vinyl_layer(col, rough, met, cc, emiss, live_s.rgb, live_s.a * angle_fade, live_sticker_style.z, ndv);
+				}
+			}
+		}
+	}
 
 	float lum_out = dot(col, vec3(0.2126, 0.7152, 0.0722));
-	if (lum_out < 0.035 && metallic_val < 0.5) {
-		col += vec3(0.008, 0.009, 0.011) * fresnel * (1.0 - roughness_val * 0.55);
+	if (lum_out < 0.035 && met < 0.5) {
+		col += vec3(0.008, 0.009, 0.011) * fresnel * (1.0 - rough * 0.55);
 	}
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
@@ -193,5 +428,5 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.45;
 	CLEARCOAT = cc;
 	CLEARCOAT_ROUGHNESS = clearcoat_rough_val;
-	EMISSION = vec3(0.0);
+	EMISSION = emiss;
 }

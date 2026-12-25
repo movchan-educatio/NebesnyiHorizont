@@ -2,15 +2,35 @@ class_name DroneConfiguration
 extends Resource
 
 ## Versioned customization configuration for a single drone (Stages 3-8).
-## Stores independent per-zone colors, PBR materials, fine surface parameters,
-## 3-role scheme colors (Primary / Secondary / Accent), and fine-grain per-mesh
-## overrides for Single-Part / Symmetric / Front-Rear Split painting.
+## Stores:
+##   - Independent per-zone colors, PBR materials, fine surface parameters
+##   - 3-role scheme colors (Primary / Secondary / Accent)
+##   - Fine-grain per-mesh overrides (Single-Part / Symmetric / Front-Rear Split)
+##   - Stage 4 Livery (18 patterns/camouflages with colors, scale, rotation, offset, intensity, symmetry)
+##   - Stage 4 Sticker layer stack (15 graphic categories + UA/EN Custom Text, 3D surface anchors,
+##     flip/rotate/scale/symmetry/opacity/tint/4 vinyl finishes)
+##
+## Design data is stored strictly separate from cached composited sticker textures.
 
-const SCHEMA_VERSION := 1
+const SCHEMA_VERSION := 2
 
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
 const PartClassifierScript = preload("res://workshop/scripts/drone_part_classifier.gd")
+
+const VALID_VINYL_FINISHES: Array[String] = [
+	"matte_vinyl", "gloss_vinyl", "metallic_vinyl", "reflective"
+]
+
+const VALID_LIVERY_SCOPES: Array[String] = [
+	"body_frame", "body_battery", "all_paintable", "custom"
+]
+
+const VALID_TEXT_FONTS: Array[String] = [
+	"unbounded", "manrope", "jetbrains", "noto_sans", "noto_serif"
+]
+
+const MAX_STICKERS := 32
 
 @export var schema_version: int = SCHEMA_VERSION
 @export var drone_preset_index: int = 11
@@ -24,23 +44,17 @@ const PartClassifierScript = preload("res://workshop/scripts/drone_part_classifi
 	"accent": "#FF671D",
 }
 
-# zone_id -> ZoneStyle Dictionary:
-# {
-#   "customized": bool,
-#   "color": "#RRGGBB",
-#   "material": String (DroneMaterialDefinition.id),
-#   "roughness_offset": float (-0.35..+0.35),
-#   "clearcoat_offset": float (-0.5..+0.5),
-#   "scale": float (0.4..2.5),
-#   "opacity": float (0.20..0.95, used when material is translucent),
-#   "pearl_color": "#RRGGBB",
-#   "preserve_detail": float (0.0..1.0),
-# }
+# zone_id -> ZoneStyle Dictionary
 @export var zone_styles: Dictionary = {}
 
-# Fine-grain mesh-key overrides for Single-Mesh, Symmetric pair, or Front/Rear split painting
 # mesh_key (relative path under DroneModel) -> ZoneStyle Dictionary
 @export var mesh_overrides: Dictionary = {}
+
+# Stage 4 Livery settings
+@export var livery: Dictionary = {}
+
+# Stage 4 Ordered sticker layer stack (index 0 = bottom layer, last = top layer)
+@export var stickers: Array = []
 
 
 static func create_default(preset_idx: int, id_str: String = "") -> Resource:
@@ -56,7 +70,123 @@ static func create_default(preset_idx: int, id_str: String = "") -> Resource:
 	}
 	cfg.zone_styles = {}
 	cfg.mesh_overrides = {}
+	cfg.livery = make_default_livery()
+	cfg.stickers = []
 	return cfg
+
+
+static func make_default_livery() -> Dictionary:
+	return {
+		"style_id": "solid",
+		"primary_color": "#F5F7F8",
+		"secondary_color": "#16191D",
+		"accent_color": "#FF671D",
+		"scale": 1.0,
+		"rotation_deg": 0.0,
+		"offset_x": 0.0,
+		"offset_y": 0.0,
+		"intensity": 0.92,
+		"symmetry": true,
+		"scope": "body_frame",
+		"custom_zones": [],
+	}
+
+
+static func sanitize_livery(raw: Variant) -> Dictionary:
+	var base := make_default_livery()
+	if not (raw is Dictionary):
+		return base
+	var d := raw as Dictionary
+	var sid := str(d.get("style_id", "solid")).strip_edges().to_lower()
+	if sid.is_empty():
+		sid = "solid"
+	var p_hex := PaletteScript.normalize_hex(str(d.get("primary_color", base["primary_color"])))
+	var s_hex := PaletteScript.normalize_hex(str(d.get("secondary_color", base["secondary_color"])))
+	var a_hex := PaletteScript.normalize_hex(str(d.get("accent_color", base["accent_color"])))
+	var sc := str(d.get("scope", "body_frame")).strip_edges().to_lower()
+	if not (sc in VALID_LIVERY_SCOPES):
+		sc = "body_frame"
+	var cz: Array = []
+	var raw_cz: Variant = d.get("custom_zones", [])
+	if raw_cz is Array:
+		for item in (raw_cz as Array):
+			var z := str(item)
+			if PartClassifierScript.is_paintable_zone(z) and not cz.has(z):
+				cz.append(z)
+	return {
+		"style_id": sid,
+		"primary_color": p_hex if not p_hex.is_empty() else str(base["primary_color"]),
+		"secondary_color": s_hex if not s_hex.is_empty() else str(base["secondary_color"]),
+		"accent_color": a_hex if not a_hex.is_empty() else str(base["accent_color"]),
+		"scale": clampf(float(d.get("scale", 1.0)), 0.35, 3.0),
+		"rotation_deg": clampf(float(d.get("rotation_deg", 0.0)), -180.0, 180.0),
+		"offset_x": clampf(float(d.get("offset_x", 0.0)), -1.0, 1.0),
+		"offset_y": clampf(float(d.get("offset_y", 0.0)), -1.0, 1.0),
+		"intensity": clampf(float(d.get("intensity", 0.92)), 0.0, 1.0),
+		"symmetry": bool(d.get("symmetry", true)),
+		"scope": sc,
+		"custom_zones": cz,
+	}
+
+
+static func make_sticker_layer(params: Dictionary = {}) -> Dictionary:
+	var uid := str(params.get("uid", ""))
+	if uid.is_empty():
+		uid = "stk_%d_%04x" % [Time.get_ticks_usec(), randi() & 0xFFFF]
+	var stype := str(params.get("type", "decal")).strip_edges().to_lower()
+	if stype != "text":
+		stype = "decal"
+	var finish := str(params.get("finish", "gloss_vinyl")).strip_edges().to_lower()
+	if not (finish in VALID_VINYL_FINISHES):
+		finish = "gloss_vinyl"
+	var font_id := str(params.get("font_id", "unbounded")).strip_edges().to_lower()
+	if not (font_id in VALID_TEXT_FONTS):
+		font_id = "unbounded"
+	var align := str(params.get("align", "center")).strip_edges().to_lower()
+	if not (align in ["left", "center", "right"]):
+		align = "center"
+	var col_hex := PaletteScript.normalize_hex(str(params.get("color", "#F5F7F8")))
+	if col_hex.is_empty():
+		col_hex = "#F5F7F8"
+	var out_hex := PaletteScript.normalize_hex(str(params.get("outline_color", "#101318")))
+	if out_hex.is_empty():
+		out_hex = "#101318"
+	var bg_hex := PaletteScript.normalize_hex(str(params.get("badge_color", "#16191D")))
+	if bg_hex.is_empty():
+		bg_hex = "#16191D"
+	var txt := str(params.get("text", "СОКІЛ-01")).strip_edges()
+	if txt.length() > 28:
+		txt = txt.substr(0, 28)
+
+	return {
+		"uid": uid,
+		"type": stype,
+		"sticker_id": str(params.get("sticker_id", "racing_chevron")),
+		"category": str(params.get("category", "custom_text" if stype == "text" else "racing")),
+		"face": clampi(int(params.get("face", 0)), 0, 5),
+		"pos_u": clampf(float(params.get("pos_u", 0.0)), -0.48, 0.48),
+		"pos_v": clampf(float(params.get("pos_v", 0.0)), -0.48, 0.48),
+		"depth": clampf(float(params.get("depth", 0.56)), 0.0, 1.0),
+		"depth_tol": clampf(float(params.get("depth_tol", 0.24)), 0.08, 0.65),
+		"scale": clampf(float(params.get("scale", 0.22)), 0.05, 0.68),
+		"rotation_deg": clampf(float(params.get("rotation_deg", 0.0)), -180.0, 180.0),
+		"flip_h": bool(params.get("flip_h", false)),
+		"flip_v": bool(params.get("flip_v", false)),
+		"symmetry": bool(params.get("symmetry", false)),
+		"color": col_hex,
+		"use_tint": bool(params.get("use_tint", stype == "text")),
+		"opacity": clampf(float(params.get("opacity", 1.0)), 0.10, 1.0),
+		"finish": finish,
+		"target_zone": str(params.get("target_zone", "body_primary")),
+		"text": txt,
+		"font_id": font_id,
+		"outline_enabled": bool(params.get("outline_enabled", true)),
+		"outline_color": out_hex,
+		"outline_width": clampi(int(params.get("outline_width", 5)), 1, 12),
+		"align": align,
+		"badge_bg": bool(params.get("badge_bg", false)),
+		"badge_color": bg_hex,
+	}
 
 
 static func make_zone_style(color_hex: String, material_id: String,
@@ -106,6 +236,17 @@ static func sanitize_zone_style(raw: Variant, fallback_zone: String = "body_prim
 	}
 
 
+func has_livery() -> bool:
+	if livery.is_empty():
+		return false
+	var sid := str(livery.get("style_id", "solid"))
+	return sid != "solid" and not sid.is_empty() and float(livery.get("intensity", 0.0)) > 0.005
+
+
+func has_stickers() -> bool:
+	return not stickers.is_empty()
+
+
 func is_factory() -> bool:
 	for zid in zone_styles.keys():
 		var st: Dictionary = zone_styles[zid]
@@ -115,6 +256,10 @@ func is_factory() -> bool:
 		var st: Dictionary = mesh_overrides[mk]
 		if bool(st.get("customized", false)):
 			return false
+	if has_livery():
+		return false
+	if has_stickers():
+		return false
 	return true
 
 
@@ -186,9 +331,105 @@ func reset_zone(zone_id: String, mesh_keys: Array[String] = []) -> void:
 	clear_mesh_overrides_for_keys(mesh_keys)
 
 
+# ----------------------------------------------------------------- Livery Helpers
+func get_livery() -> Dictionary:
+	if livery.is_empty():
+		livery = make_default_livery()
+	return livery.duplicate(true)
+
+
+func set_livery(data: Dictionary) -> void:
+	livery = sanitize_livery(data)
+
+
+func reset_livery() -> void:
+	livery = make_default_livery()
+
+
+# ----------------------------------------------------------------- Sticker Layer Helpers
+func find_sticker_index(uid: String) -> int:
+	for i in range(stickers.size()):
+		if str((stickers[i] as Dictionary).get("uid", "")) == uid:
+			return i
+	return -1
+
+
+func get_sticker_by_uid(uid: String) -> Dictionary:
+	var idx := find_sticker_index(uid)
+	if idx < 0:
+		return {}
+	return (stickers[idx] as Dictionary).duplicate(true)
+
+
+func add_sticker(params: Dictionary) -> Dictionary:
+	if stickers.size() >= MAX_STICKERS:
+		return {}
+	var layer := make_sticker_layer(params)
+	# Ensure unique UID
+	while find_sticker_index(str(layer["uid"])) >= 0:
+		layer["uid"] = "stk_%d_%04x" % [Time.get_ticks_usec(), randi() & 0xFFFF]
+	stickers.append(layer)
+	return layer.duplicate(true)
+
+
+func update_sticker(uid: String, patch: Dictionary) -> bool:
+	var idx := find_sticker_index(uid)
+	if idx < 0:
+		return false
+	var merged: Dictionary = (stickers[idx] as Dictionary).duplicate(true)
+	for k in patch.keys():
+		if k != "uid":
+			merged[k] = patch[k]
+	merged["uid"] = uid
+	stickers[idx] = make_sticker_layer(merged)
+	return true
+
+
+func remove_sticker(uid: String) -> bool:
+	var idx := find_sticker_index(uid)
+	if idx < 0:
+		return false
+	stickers.remove_at(idx)
+	return true
+
+
+func duplicate_sticker(uid: String, offset_u: float = 0.04, offset_v: float = 0.04) -> Dictionary:
+	var idx := find_sticker_index(uid)
+	if idx < 0 or stickers.size() >= MAX_STICKERS:
+		return {}
+	var copy: Dictionary = (stickers[idx] as Dictionary).duplicate(true)
+	copy["uid"] = ""
+	copy["pos_u"] = clampf(float(copy.get("pos_u", 0.0)) + offset_u, -0.46, 0.46)
+	copy["pos_v"] = clampf(float(copy.get("pos_v", 0.0)) + offset_v, -0.46, 0.46)
+	var clean := make_sticker_layer(copy)
+	while find_sticker_index(str(clean["uid"])) >= 0:
+		clean["uid"] = "stk_%d_%04x" % [Time.get_ticks_usec(), randi() & 0xFFFF]
+	stickers.insert(idx + 1, clean)
+	return clean.duplicate(true)
+
+
+func move_sticker_layer(uid: String, delta: int) -> bool:
+	var idx := find_sticker_index(uid)
+	if idx < 0:
+		return false
+	var target := clampi(idx + delta, 0, stickers.size() - 1)
+	if target == idx:
+		return false
+	var item: Dictionary = stickers[idx]
+	stickers.remove_at(idx)
+	stickers.insert(target, item)
+	return true
+
+
+func clear_stickers() -> void:
+	stickers.clear()
+
+
 func reset_all() -> void:
 	zone_styles.clear()
 	mesh_overrides.clear()
+	livery = make_default_livery()
+	stickers.clear()
 	build_name = "Factory"
 
 
@@ -209,6 +450,16 @@ func get_used_colors() -> Array[String]:
 		var h := PaletteScript.normalize_hex(str(st.get("color", "")))
 		if not h.is_empty() and not out.has(h):
 			out.append(h)
+	if has_livery():
+		for lk in ["primary_color", "secondary_color", "accent_color"]:
+			var lh := PaletteScript.normalize_hex(str(livery.get(lk, "")))
+			if not lh.is_empty() and not out.has(lh):
+				out.append(lh)
+	for raw_stk in stickers:
+		var sd := raw_stk as Dictionary
+		var sh := PaletteScript.normalize_hex(str(sd.get("color", "")))
+		if not sh.is_empty() and not out.has(sh):
+			out.append(sh)
 	for role in ["primary", "secondary", "accent"]:
 		var h := PaletteScript.normalize_hex(str(scheme_colors.get(role, "")))
 		if not h.is_empty() and not out.has(h):
@@ -225,18 +476,22 @@ func clone_config() -> Resource:
 	c.scheme_colors = scheme_colors.duplicate(true)
 	c.zone_styles = zone_styles.duplicate(true)
 	c.mesh_overrides = mesh_overrides.duplicate(true)
+	c.livery = get_livery()
+	c.stickers = stickers.duplicate(true)
 	return c
 
 
 func to_dict() -> Dictionary:
 	return {
-		"schema_version": schema_version,
+		"schema_version": SCHEMA_VERSION,
 		"drone_preset_index": drone_preset_index,
 		"drone_id": drone_id,
 		"build_name": build_name,
 		"scheme_colors": scheme_colors.duplicate(true),
 		"zone_styles": zone_styles.duplicate(true),
 		"mesh_overrides": mesh_overrides.duplicate(true),
+		"livery": get_livery(),
+		"stickers": stickers.duplicate(true),
 	}
 
 
@@ -245,7 +500,7 @@ static func from_dict(data: Dictionary, fallback_preset: int = 11, fallback_id: 
 		int(data.get("drone_preset_index", fallback_preset)),
 		str(data.get("drone_id", fallback_id))
 	)
-	cfg.schema_version = int(data.get("schema_version", SCHEMA_VERSION))
+	cfg.schema_version = SCHEMA_VERSION
 	cfg.build_name = str(data.get("build_name", "Custom"))
 	var sc: Variant = data.get("scheme_colors", {})
 	if sc is Dictionary:
@@ -268,6 +523,16 @@ static func from_dict(data: Dictionary, fallback_preset: int = 11, fallback_id: 
 			var st := sanitize_zone_style((mo as Dictionary)[mk], "body_primary")
 			if bool(st.get("customized", false)):
 				cfg.mesh_overrides[str(mk)] = st
+	if data.has("livery"):
+		cfg.livery = sanitize_livery(data.get("livery", {}))
+	var raw_stks: Variant = data.get("stickers", [])
+	if raw_stks is Array:
+		cfg.stickers = []
+		for item in (raw_stks as Array):
+			if cfg.stickers.size() >= MAX_STICKERS:
+				break
+			if item is Dictionary:
+				cfg.stickers.append(make_sticker_layer(item as Dictionary))
 	return cfg
 
 

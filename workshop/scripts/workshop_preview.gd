@@ -13,6 +13,7 @@ extends SubViewportContainer
 
 signal drone_loaded(preset_index: int, classification: Dictionary)
 signal part_clicked(zone_id: String, mesh_name: String, is_protected: bool)
+signal surface_clicked(hit: Dictionary)
 signal spin_mode_changed(spin_mode: int)
 
 enum SpinMode {
@@ -39,6 +40,7 @@ const WorkshopEnvironmentScript = preload("res://workshop/scripts/workshop_envir
 const WorkshopCameraScript = preload("res://workshop/scripts/workshop_camera.gd")
 const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
 const MaterialManager = preload("res://workshop/scripts/drone_material_manager.gd")
+const StickerManager = preload("res://workshop/scripts/drone_sticker_manager.gd")
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
 
 var _sub_viewport: SubViewport = null
@@ -51,7 +53,9 @@ var _preset_index: int = -1
 var _classification: Dictionary = {}
 var _model_bounds: AABB = AABB()
 var _active_config: ConfigScript = null
+var _live_sticker_uid: String = ""
 var _quality_level: int = -1
+var _surface_pick_no_focus: bool = false
 
 # Highlight state (preserves original material_overlay on every mesh)
 var _highlight_mat_normal: ShaderMaterial = null
@@ -207,7 +211,7 @@ func apply_quality_settings(level_override: int = -1) -> void:
 			_sub_viewport.positional_shadow_atlas_size = 2048
 
 	if _current_model != null and is_instance_valid(_current_model) and _active_config != null:
-		MaterialManager.apply_configuration(_current_model, _classification, _active_config, _quality_level)
+		MaterialManager.apply_configuration(_current_model, _classification, _active_config, _quality_level, _live_sticker_uid)
 
 
 func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
@@ -260,12 +264,31 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	return true
 
 
-## Applies a live DroneConfiguration (paint & PBR materials) to the currently previewed drone.
-func apply_configuration(config: ConfigScript) -> void:
+## Applies a live DroneConfiguration (paint, PBR materials, liveries & stickers) to the previewed drone.
+func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") -> void:
 	_active_config = config
+	_live_sticker_uid = live_sticker_uid
 	if _current_model == null or not is_instance_valid(_current_model) or config == null:
 		return
-	MaterialManager.apply_configuration(_current_model, _classification, config, _quality_level)
+	MaterialManager.apply_configuration(_current_model, _classification, config, _quality_level, live_sticker_uid)
+
+
+## Ultra-fast uniform-only live update while dragging a sticker in the Sticker Editor.
+func update_live_sticker_fast(sticker: Dictionary) -> void:
+	if _current_model == null or not is_instance_valid(_current_model):
+		return
+	MaterialManager.update_live_sticker_fast(_current_model, sticker, _quality_level)
+
+
+func set_surface_pick_no_focus(enabled: bool) -> void:
+	_surface_pick_no_focus = enabled
+
+
+func focus_sticker_face(face_id: int) -> void:
+	if _camera == null:
+		return
+	clear_highlight()
+	_camera.set_quick_view(StickerManager.get_camera_view_for_face(face_id))
 
 
 func sample_zone_color(zone_id: String, mesh_name: String = "") -> Color:
@@ -374,7 +397,7 @@ func highlight_zones(zone_ids: Array[String]) -> void:
 
 
 func highlight_category(category_id: String) -> void:
-	if category_id in ["drones", "paint", "materials"] or category_id.is_empty():
+	if category_id in ["drones", "paint", "materials", "liveries", "stickers"] or category_id.is_empty():
 		clear_highlight()
 		return
 	highlight_zones(PartClassifier.get_zones_for_category(category_id))
@@ -433,9 +456,14 @@ func get_zones_bounds(zone_ids: Array[String]) -> AABB:
 func focus_category(category_id: String) -> bool:
 	if _camera == null:
 		return false
-	if category_id in ["drones", "paint", "materials"]:
+	if category_id in ["drones", "paint", "materials", "liveries"]:
 		clear_highlight()
 		_camera.set_quick_view("ISOMETRIC")
+		return true
+	if category_id == "stickers":
+		clear_highlight()
+		# Gently frame top-3/4 view so player can immediately inspect & place stickers
+		_camera.focus_on_bounds(_model_bounds, PI - 0.35, 0.78, 1.42)
 		return true
 
 	var zones := PartClassifier.get_zones_for_category(category_id)
@@ -625,11 +653,15 @@ func _handle_part_pick(container_pos: Vector2) -> void:
 	var zone_id: String = str(hit["zone"])
 	var mesh_name: String = str(hit["mesh_name"])
 	var is_prot: bool = PartClassifier.is_protected_zone(zone_id)
-	focus_zone(zone_id)
+	if not _surface_pick_no_focus:
+		focus_zone(zone_id)
+	surface_clicked.emit(hit)
 	part_clicked.emit(zone_id, mesh_name, is_prot)
 
 
 ## Accurate physics-free 3D picking against all visible drone meshes.
+## Returns exact world hit point, triangle surface normal, and Unified Drone Space coordinates
+## for direct 3D sticker placement.
 func pick_part_at(container_pos: Vector2) -> Dictionary:
 	if _camera == null or _sub_viewport == null or _current_model == null or not is_instance_valid(_current_model):
 		return {}
@@ -649,6 +681,8 @@ func pick_part_at(container_pos: Vector2) -> Dictionary:
 	var best_dist := INF
 	var best_mi: MeshInstance3D = null
 	var best_zone := ""
+	var best_hit_world := Vector3.ZERO
+	var best_nrm_world := Vector3.UP
 
 	for raw_mi in mesh_to_zone.keys():
 		var mi := raw_mi as MeshInstance3D
@@ -665,27 +699,53 @@ func pick_part_at(container_pos: Vector2) -> Dictionary:
 		if aabb_hit == null:
 			continue
 
-		# Narrow phase: exact triangle intersection for moderate meshes, AABB hit fallback for ultra-dense meshes
 		var hit_world := Vector3.ZERO
+		var nrm_world := Vector3.UP
 		var found_hit := false
 		var faces := _get_cached_faces(mi)
 		if faces.size() > 0 and faces.size() <= 24000:
 			var best_local_t := INF
 			var best_local_pt := Vector3.ZERO
+			var best_local_nrm := Vector3.UP
 			for i in range(0, faces.size() - 2, 3):
-				var res = Geometry3D.ray_intersects_triangle(local_orig, local_dir, faces[i], faces[i + 1], faces[i + 2])
+				var v0 := faces[i]
+				var v1 := faces[i + 1]
+				var v2 := faces[i + 2]
+				var res = Geometry3D.ray_intersects_triangle(local_orig, local_dir, v0, v1, v2)
 				if res != null:
 					var pt := res as Vector3
 					var t := (pt - local_orig).dot(local_dir)
 					if t > 0.0 and t < best_local_t:
 						best_local_t = t
 						best_local_pt = pt
+						var fn := (v1 - v0).cross(v2 - v0)
+						if fn.length_squared() > 0.0000001:
+							fn = fn.normalized()
+							# Flip normal toward incoming ray so double-sided faces always orient outward
+							if fn.dot(local_dir) > 0.0:
+								fn = -fn
+							best_local_nrm = fn
 						found_hit = true
 			if found_hit:
 				hit_world = mi.global_transform * best_local_pt
+				nrm_world = (mi.global_transform.basis.inverse().transposed() * best_local_nrm).normalized()
 		else:
 			found_hit = true
-			hit_world = mi.global_transform * (aabb_hit as Vector3)
+			var hit_l := aabb_hit as Vector3
+			hit_world = mi.global_transform * hit_l
+			var rel_c := hit_l - aabb.get_center()
+			var half_e := aabb.size * 0.5
+			var nx := rel_c.x / maxf(half_e.x, 0.001)
+			var ny := rel_c.y / maxf(half_e.y, 0.001)
+			var nz := rel_c.z / maxf(half_e.z, 0.001)
+			var local_n := Vector3.UP
+			if absf(ny) >= absf(nx) and absf(ny) >= absf(nz):
+				local_n = Vector3(0.0, signf(ny), 0.0)
+			elif absf(nx) >= absf(nz):
+				local_n = Vector3(signf(nx), 0.0, 0.0)
+			else:
+				local_n = Vector3(0.0, 0.0, signf(nz))
+			nrm_world = (mi.global_transform.basis.inverse().transposed() * local_n).normalized()
 
 		if found_hit:
 			var world_d := ray_origin.distance_to(hit_world)
@@ -693,14 +753,29 @@ func pick_part_at(container_pos: Vector2) -> Dictionary:
 				best_dist = world_d
 				best_mi = mi
 				best_zone = str(mesh_to_zone[mi])
+				best_hit_world = hit_world
+				best_nrm_world = nrm_world
 
 	if best_mi == null:
 		return {}
+
+	var ds: Dictionary = _current_model.get_meta("workshop_drone_space", {})
+	var model_inv := _current_model.global_transform.affine_inverse()
+	var model_local_pt := model_inv * best_hit_world
+	var model_local_nrm := (model_inv.basis.inverse().transposed() * best_nrm_world).normalized()
+	var center: Vector3 = ds.get("center", Vector3.ZERO)
+	var inv_span: float = float(ds.get("inv_span", 1.0))
+	var hit_drone_pos := (model_local_pt - center) * inv_span
+
 	return {
 		"mesh": best_mi,
 		"mesh_name": String(best_mi.name),
 		"zone": best_zone,
 		"distance": best_dist,
+		"hit_world": best_hit_world,
+		"hit_normal_world": best_nrm_world,
+		"hit_drone_pos": hit_drone_pos,
+		"hit_drone_normal": model_local_nrm,
 	}
 
 

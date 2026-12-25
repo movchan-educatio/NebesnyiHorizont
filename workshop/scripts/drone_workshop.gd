@@ -31,11 +31,18 @@ const MaterialManager = preload("res://workshop/scripts/drone_material_manager.g
 const CustomizationScript = preload("res://workshop/scripts/drone_customization.gd")
 const ColorPickerWidget = preload("res://workshop/scripts/workshop_color_picker.gd")
 const MaterialSelectorWidget = preload("res://workshop/scripts/workshop_material_selector.gd")
+const HistoryScript = preload("res://workshop/scripts/workshop_history.gd")
+const LiveryManager = preload("res://workshop/scripts/drone_livery_manager.gd")
+const StickerManager = preload("res://workshop/scripts/drone_sticker_manager.gd")
+const LiveryEditorWidget = preload("res://workshop/scripts/workshop_livery_editor.gd")
+const StickerEditorWidget = preload("res://workshop/scripts/workshop_sticker_editor.gd")
 
 const CATEGORIES := [
 	{"id": "drones", "icon": "◈", "ua": "МОЇ ДРОНИ", "en": "MY DRONES"},
 	{"id": "paint", "icon": "●", "ua": "ФАРБУВАННЯ", "en": "PAINT"},
 	{"id": "materials", "icon": "◇", "ua": "МАТЕРІАЛИ", "en": "MATERIALS"},
+	{"id": "liveries", "icon": "▧", "ua": "ЛІВРЕЇ", "en": "LIVERIES"},
+	{"id": "stickers", "icon": "☆", "ua": "НАКЛЕЙКИ", "en": "STICKERS"},
 	{"id": "frame", "icon": "⬡", "ua": "РАМА", "en": "FRAME"},
 	{"id": "propellers", "icon": "✣", "ua": "ПРОПЕЛЕРИ", "en": "PROPELLERS"},
 	{"id": "motors", "icon": "⚙", "ua": "МОТОРИ", "en": "MOTORS"},
@@ -92,6 +99,14 @@ var _eyedropper_3d_mode: bool = false
 var _active_color_picker: ColorPickerWidget = null
 var _active_material_selector: MaterialSelectorWidget = null
 
+# Stage 4 Livery, Sticker Editor & Undo/Redo History state
+var _history: HistoryScript = HistoryScript.new()
+var _selected_sticker_uid: String = ""
+var _sticker_place_3d_mode: bool = false
+var _live_dragging_sticker: bool = false
+var _active_livery_editor: LiveryEditorWidget = null
+var _active_sticker_editor: StickerEditorWidget = null
+
 # Core 3D preview node
 var _preview: PreviewScript = null
 
@@ -108,6 +123,8 @@ var _dirty_badge: Label = null
 var _lighting_buttons: Dictionary = {} # mode_id -> Button
 var _toggle_left_btn: Button = null
 var _toggle_right_btn: Button = null
+var _undo_btn: Button = null
+var _redo_btn: Button = null
 var _reset_design_btn: Button = null
 var _quality_lbl: Label = null
 var _lang_btn: Button = null
@@ -302,6 +319,26 @@ func _build_top_bar() -> Control:
 	_quality_lbl = ThemeTokens.make_label("", 11, ThemeTokens.TEXT_SECONDARY, "mono")
 	q_pill.add_child(_quality_lbl)
 	h.add_child(q_pill)
+
+	_undo_btn = Button.new()
+	_undo_btn.name = "UndoButton"
+	_undo_btn.text = "↶"
+	_undo_btn.disabled = true
+	_undo_btn.custom_minimum_size = Vector2(36, 34)
+	_undo_btn.add_theme_font_size_override("font_size", 14)
+	ThemeTokens.apply_button(_undo_btn, "ghost", 8, 6, 4)
+	_undo_btn.pressed.connect(_on_undo_pressed)
+	h.add_child(_undo_btn)
+
+	_redo_btn = Button.new()
+	_redo_btn.name = "RedoButton"
+	_redo_btn.text = "↷"
+	_redo_btn.disabled = true
+	_redo_btn.custom_minimum_size = Vector2(36, 34)
+	_redo_btn.add_theme_font_size_override("font_size", 14)
+	ThemeTokens.apply_button(_redo_btn, "ghost", 8, 6, 4)
+	_redo_btn.pressed.connect(_on_redo_pressed)
+	h.add_child(_redo_btn)
 
 	_reset_design_btn = Button.new()
 	_reset_design_btn.name = "ResetDesignButton"
@@ -614,7 +651,9 @@ func _connect_preview_signals() -> void:
 		return
 	_preview.drone_loaded.connect(_on_preview_drone_loaded)
 	_preview.part_clicked.connect(_on_preview_part_clicked)
+	_preview.surface_clicked.connect(_on_preview_surface_clicked)
 	_preview.spin_mode_changed.connect(_on_spin_mode_changed)
+	_history.history_changed.connect(_on_history_changed)
 
 	var cam := _preview.get_workshop_camera()
 	if cam != null:
@@ -631,10 +670,15 @@ func _load_preview_drone(preset_idx: int, snap_camera: bool = true) -> void:
 	_selected_zone = ""
 	_selected_mesh_name = ""
 	_eyedropper_3d_mode = false
+	_sticker_place_3d_mode = false
+	_live_dragging_sticker = false
 	var did := str(DroneCatalog.preset(_preview_preset).get("id", ""))
 	_saved_config = CustomizationScript.get_active_config(_preview_preset, did)
 	_working_config = _saved_config.clone_config()
+	_history.reset(_working_config)
+	_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
 	if _preview != null:
+		_preview.set_surface_pick_no_focus(false)
 		_preview.load_drone(_preview_preset, snap_camera)
 		_preview.apply_configuration(_working_config)
 	_ensure_valid_active_paint_zone()
@@ -657,12 +701,59 @@ func _ensure_valid_active_paint_zone() -> void:
 	_active_paint_zone = "frame"
 
 
-func _apply_working_config() -> void:
+func _apply_working_config(live_uid: String = "") -> void:
 	if _preview != null and _working_config != null:
-		_preview.apply_configuration(_working_config)
+		_preview.apply_configuration(_working_config, live_uid)
 	if _active_color_picker != null and is_instance_valid(_active_color_picker) and _working_config != null:
 		_active_color_picker.set_config_colors(_working_config.get_used_colors())
 	_update_header_state()
+	_refresh_sticker_badge()
+
+
+func _commit_history() -> void:
+	if _working_config != null:
+		_history.push_state(_working_config)
+
+
+func _on_history_changed(can_u: bool, can_r: bool) -> void:
+	if _undo_btn != null:
+		_undo_btn.disabled = not can_u
+	if _redo_btn != null:
+		_redo_btn.disabled = not can_r
+
+
+func _on_undo_pressed() -> void:
+	var did := str(DroneCatalog.preset(_preview_preset).get("id", ""))
+	var prev := _history.undo(_preview_preset, did)
+	if prev == null:
+		return
+	_working_config = prev
+	_live_dragging_sticker = false
+	if not _selected_sticker_uid.is_empty() and _working_config.find_sticker_index(_selected_sticker_uid) < 0:
+		_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
+	_apply_working_config()
+	_rebuild_inspector()
+	_show_toast(ThemeTokens.tx("↶ Скасовано дію (Undo)", "↶ Undone"), ThemeTokens.TEXT_SECONDARY)
+
+
+func _on_redo_pressed() -> void:
+	var did := str(DroneCatalog.preset(_preview_preset).get("id", ""))
+	var nxt := _history.redo(_preview_preset, did)
+	if nxt == null:
+		return
+	_working_config = nxt
+	_live_dragging_sticker = false
+	if not _selected_sticker_uid.is_empty() and _working_config.find_sticker_index(_selected_sticker_uid) < 0:
+		_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
+	_apply_working_config()
+	_rebuild_inspector()
+	_show_toast(ThemeTokens.tx("↷ Повернено дію (Redo)", "↷ Redone"), ThemeTokens.TEXT_SECONDARY)
+
+
+func _refresh_sticker_badge() -> void:
+	var lbl := _category_badges.get("stickers") as Label
+	if lbl != null and _working_config != null:
+		lbl.text = "%d" % _working_config.stickers.size()
 
 
 func _is_dirty() -> bool:
@@ -692,7 +783,44 @@ func _on_preview_drone_loaded(_preset_index: int, classification: Dictionary) ->
 	_update_focus_pill()
 
 
+func _on_preview_surface_clicked(hit: Dictionary) -> void:
+	if _active_category != "stickers" or _working_config == null or hit.is_empty():
+		return
+	if not _sticker_place_3d_mode and _selected_sticker_uid.is_empty():
+		return
+	var zone_id: String = str(hit.get("zone", ""))
+	if not StickerManager.is_zone_sticker_eligible(zone_id):
+		var zlbl := PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en())
+		_show_toast(
+			ThemeTokens.tx("🚫 На «%s» не можна клеїти наклейки (оптика/гвинти/мотори)", "🚫 Cannot place stickers on %s (optics/props/motors)") % zlbl,
+			ThemeTokens.WARNING
+		)
+		return
+	var drone_pos: Vector3 = hit.get("hit_drone_pos", Vector3.ZERO)
+	var drone_nrm: Vector3 = hit.get("hit_drone_normal", Vector3.UP)
+	var placement := StickerManager.hit_to_sticker_placement(drone_pos, drone_nrm, zone_id)
+
+	if not _selected_sticker_uid.is_empty() and _working_config.find_sticker_index(_selected_sticker_uid) >= 0:
+		_working_config.update_sticker(_selected_sticker_uid, placement)
+		_live_dragging_sticker = false
+		_sticker_place_3d_mode = false
+		if _preview != null:
+			_preview.set_surface_pick_no_focus(false)
+		_commit_history()
+		_apply_working_config()
+		_rebuild_inspector()
+		var face_lbl := StickerManager.get_face_label(int(placement["face"]), ThemeTokens.is_en(), true)
+		_show_toast(
+			ThemeTokens.tx("☆ Наклейку розміщено на %s (%s)", "☆ Sticker placed on %s (%s)") % [PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en()), face_lbl],
+			ThemeTokens.SUCCESS
+		)
+
+
 func _on_preview_part_clicked(zone_id: String, mesh_name: String, is_protected: bool) -> void:
+	# While inside STICKERS mode, clicks place stickers (handled by _on_preview_surface_clicked)
+	if _active_category == "stickers":
+		return
+
 	# 3D Eyedropper mode: sample the clicked part's color directly into the Color Picker!
 	if _eyedropper_3d_mode and _preview != null:
 		var sampled := _preview.sample_zone_color(zone_id, mesh_name)
@@ -774,6 +902,8 @@ func _rebuild_inspector() -> void:
 		return
 	_active_color_picker = null
 	_active_material_selector = null
+	_active_livery_editor = null
+	_active_sticker_editor = null
 	for ch in _inspector_vbox.get_children():
 		ch.queue_free()
 
@@ -781,6 +911,10 @@ func _rebuild_inspector() -> void:
 		_populate_paint_inspector()
 	elif _active_category == "materials":
 		_populate_materials_inspector()
+	elif _active_category == "liveries":
+		_populate_liveries_inspector()
+	elif _active_category == "stickers":
+		_populate_stickers_inspector()
 	elif _active_category == "drones" and _selected_zone.is_empty():
 		_populate_drone_specs_inspector()
 	else:
@@ -1386,6 +1520,8 @@ func _on_picker_color_changed(color: Color, _commit_recent: bool) -> void:
 						clear_keys.append(k)
 				_working_config.clear_mesh_overrides_for_keys(clear_keys)
 	_apply_working_config()
+	if _commit_recent:
+		_commit_history()
 
 
 func _on_material_selected(material_id: String) -> void:
@@ -1422,6 +1558,7 @@ func _on_material_selected(material_id: String) -> void:
 			if PartClassifier.is_paintable_zone(_active_paint_zone):
 				_working_config.set_zone_material(_active_paint_zone, material_id)
 	_apply_working_config()
+	_commit_history()
 
 
 func _on_material_params_changed(params: Dictionary) -> void:
@@ -1481,6 +1618,7 @@ func _on_reset_current_target_factory() -> void:
 			_working_config.reset_zone(zid, clear_keys)
 		_show_toast(ThemeTokens.tx("↺ Зону скинуто до заводської", "↺ Zone reset to factory"), ThemeTokens.TEXT_SECONDARY)
 	_apply_working_config()
+	_commit_history()
 	_rebuild_inspector()
 
 
@@ -1492,6 +1630,7 @@ func _on_reset_current_material_default() -> void:
 		if PartClassifier.is_paintable_zone(zid):
 			_working_config.set_zone_material(zid, PartClassifier.get_zone_default_material(zid))
 	_apply_working_config()
+	_commit_history()
 	_rebuild_inspector()
 	_show_toast(ThemeTokens.tx("↺ Матеріал скинуто до базового", "↺ Material reset to zone default"), ThemeTokens.TEXT_SECONDARY)
 
@@ -1500,9 +1639,237 @@ func _on_reset_design_pressed() -> void:
 	if _working_config == null:
 		return
 	_working_config.reset_all()
+	_selected_sticker_uid = ""
+	_live_dragging_sticker = false
 	_apply_working_config()
+	_commit_history()
 	_rebuild_inspector()
 	_show_toast(ThemeTokens.tx("↺ Повернуто заводський дизайн дрона", "↺ Drone restored to factory design"), ThemeTokens.TEXT_SECONDARY)
+
+
+# ==============================================================================
+# STAGE 4 INSPECTORS: LIVERIES (18 STYLES) & STICKER / CUSTOM TEXT EDITOR
+# ==============================================================================
+func _populate_liveries_inspector() -> void:
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("ЛІВРЕЇ ТА КАМУФЛЯЖІ", "LIVERIES & CAMO"), 16, ThemeTokens.TEXT_PRIMARY, "display")
+	_inspector_vbox.add_child(hdr)
+
+	var sub := ThemeTokens.make_label(
+			ThemeTokens.tx("18 стилів із 3 незалежними кольорами, масштабом, поворотом і симетрією. Карбон і PBR-рельєф зберігаються.", "18 styles with 3 independent colors, scale, rotation & symmetry. Preserves carbon weave & PBR finish."),
+			11, ThemeTokens.TEXT_SECONDARY, "ui")
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_inspector_vbox.add_child(sub)
+
+	_active_livery_editor = LiveryEditorWidget.new()
+	_active_livery_editor.name = "WorkshopLiveryEditor"
+	if _working_config != null:
+		_active_livery_editor.set_state(_working_config.get_livery())
+	_active_livery_editor.livery_changed.connect(_on_livery_changed)
+	_active_livery_editor.livery_reset_requested.connect(_on_livery_reset)
+	_inspector_vbox.add_child(_active_livery_editor)
+
+
+func _on_livery_changed(livery_dict: Dictionary, commit_hist: bool) -> void:
+	if _working_config == null:
+		return
+	_working_config.set_livery(livery_dict)
+	_apply_working_config()
+	if commit_hist:
+		_commit_history()
+
+
+func _on_livery_reset() -> void:
+	if _working_config == null:
+		return
+	_working_config.reset_livery()
+	_apply_working_config()
+	_commit_history()
+	_rebuild_inspector()
+	_show_toast(ThemeTokens.tx("↺ Ліврею прибрано", "↺ Livery cleared"), ThemeTokens.TEXT_SECONDARY)
+
+
+func _populate_stickers_inspector() -> void:
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("РЕДАКТОР НАКЛЕЙОК", "STICKER EDITOR"), 16, ThemeTokens.TEXT_PRIMARY, "display")
+	_inspector_vbox.add_child(hdr)
+
+	var sub := ThemeTokens.make_label(
+			ThemeTokens.tx("15 категорій + UA/EN написи, 4 вінілові покриття, шари, симетрія та клік по 3D-поверхні. Результат кешується для польоту.", "15 categories + UA/EN text, 4 vinyl finishes, layers, symmetry & 3D surface placement. Cached for flight."),
+			11, ThemeTokens.TEXT_SECONDARY, "ui")
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_inspector_vbox.add_child(sub)
+
+	var cls := _preview.get_classification() if _preview != null else {}
+	var compat_zones := StickerManager.get_compatible_zones_for_model(cls)
+
+	_active_sticker_editor = StickerEditorWidget.new()
+	_active_sticker_editor.name = "WorkshopStickerEditor"
+	_active_sticker_editor.set_state(
+		_working_config.stickers if _working_config != null else [],
+		_selected_sticker_uid,
+		compat_zones,
+		_sticker_place_3d_mode,
+		_history.can_undo(),
+		_history.can_redo()
+	)
+	_active_sticker_editor.sticker_added.connect(_on_sticker_added)
+	_active_sticker_editor.sticker_live_updated.connect(_on_sticker_live_updated)
+	_active_sticker_editor.sticker_committed.connect(_on_sticker_committed)
+	_active_sticker_editor.sticker_selected.connect(_on_sticker_selected)
+	_active_sticker_editor.sticker_removed.connect(_on_sticker_removed)
+	_active_sticker_editor.sticker_duplicated.connect(_on_sticker_duplicated)
+	_active_sticker_editor.sticker_moved.connect(_on_sticker_moved)
+	_active_sticker_editor.sticker_copy_to_zone_requested.connect(_on_sticker_copy_to_zone)
+	_active_sticker_editor.sticker_face_focus_requested.connect(func(fid: int):
+		if _preview != null:
+			_preview.focus_sticker_face(fid)
+	)
+	_active_sticker_editor.stickers_cleared.connect(_on_stickers_cleared)
+	_active_sticker_editor.place_3d_mode_toggled.connect(func(active: bool):
+		_sticker_place_3d_mode = active
+		if _preview != null:
+			_preview.set_surface_pick_no_focus(active)
+		if active:
+			_show_toast(ThemeTokens.tx("⌖ Клікніть по поверхні 3D-дрона, щоб поставити наклейку", "⌖ Click a 3D surface on the drone to place the sticker"), ThemeTokens.ACCENT_CYAN)
+	)
+	_active_sticker_editor.undo_requested.connect(_on_undo_pressed)
+	_active_sticker_editor.redo_requested.connect(_on_redo_pressed)
+	_inspector_vbox.add_child(_active_sticker_editor)
+
+
+func _on_sticker_added(params: Dictionary) -> void:
+	if _working_config == null or _preview == null:
+		return
+	var cls := _preview.get_classification()
+	var compat := StickerManager.get_compatible_zones_for_model(cls)
+	var default_zone := "body_primary" if compat.has("body_primary") else (compat[0] if not compat.is_empty() else "frame")
+	var anchor := StickerManager.compute_zone_anchor(_preview.get_current_model(), cls, default_zone, 0)
+	var merged := params.duplicate(true)
+	for k in anchor.keys():
+		if not merged.has(k):
+			merged[k] = anchor[k]
+	var added := _working_config.add_sticker(merged)
+	if added.is_empty():
+		_show_toast(ThemeTokens.tx("Досягнуто ліміт наклейок (%d)", "Sticker limit reached (%d)") % ConfigScript.MAX_STICKERS, ThemeTokens.WARNING)
+		return
+	_selected_sticker_uid = str(added["uid"])
+	_live_dragging_sticker = false
+	_commit_history()
+	_apply_working_config()
+	_rebuild_inspector()
+	_show_toast(
+		ThemeTokens.tx("☆ Додано: %s", "☆ Added: %s") % StickerManager.get_layer_display_name(added, ThemeTokens.is_en()),
+		ThemeTokens.SUCCESS
+	)
+
+
+func _on_sticker_live_updated(uid: String, patch: Dictionary) -> void:
+	if _working_config == null or _preview == null:
+		return
+	if not _working_config.update_sticker(uid, patch):
+		return
+	var live_stk := _working_config.get_sticker_by_uid(uid)
+	if not _live_dragging_sticker:
+		# First drag frame: separate this sticker into the 60 FPS live GPU preview slot!
+		_live_dragging_sticker = true
+		_apply_working_config(uid)
+	else:
+		# Subsequent drag frames: <0.1 ms shader-uniform-only update (zero atlas rebake!)
+		_preview.update_live_sticker_fast(live_stk)
+	_update_header_state()
+
+
+func _on_sticker_committed(uid: String, patch: Dictionary) -> void:
+	if _working_config == null:
+		return
+	_working_config.update_sticker(uid, patch)
+	_live_dragging_sticker = false
+	_commit_history()
+	_apply_working_config()
+	_rebuild_inspector()
+
+
+func _on_sticker_selected(uid: String) -> void:
+	_selected_sticker_uid = uid
+	_live_dragging_sticker = false
+	var stk := _working_config.get_sticker_by_uid(uid) if _working_config != null else {}
+	if not stk.is_empty() and _preview != null:
+		_preview.focus_sticker_face(int(stk.get("face", 0)))
+	_rebuild_inspector()
+
+
+func _on_sticker_removed(uid: String) -> void:
+	if _working_config == null:
+		return
+	if _working_config.remove_sticker(uid):
+		if _selected_sticker_uid == uid:
+			_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
+		_live_dragging_sticker = false
+		_commit_history()
+		_apply_working_config()
+		_rebuild_inspector()
+		_show_toast(ThemeTokens.tx("✕ Наклейку видалено", "✕ Sticker deleted"), ThemeTokens.TEXT_SECONDARY)
+
+
+func _on_sticker_duplicated(uid: String) -> void:
+	if _working_config == null:
+		return
+	var dup := _working_config.duplicate_sticker(uid, 0.05, 0.05)
+	if dup.is_empty():
+		return
+	_selected_sticker_uid = str(dup["uid"])
+	_live_dragging_sticker = false
+	_commit_history()
+	_apply_working_config()
+	_rebuild_inspector()
+	_show_toast(ThemeTokens.tx("⧉ Шар дубльовано", "⧉ Layer duplicated"), ThemeTokens.ACCENT_CYAN)
+
+
+func _on_sticker_moved(uid: String, delta: int) -> void:
+	if _working_config == null:
+		return
+	if _working_config.move_sticker_layer(uid, delta):
+		_live_dragging_sticker = false
+		_commit_history()
+		_apply_working_config()
+		_rebuild_inspector()
+
+
+func _on_sticker_copy_to_zone(uid: String, target_zone: String) -> void:
+	if _working_config == null or _preview == null:
+		return
+	var orig := _working_config.get_sticker_by_uid(uid)
+	if orig.is_empty() or not StickerManager.is_zone_sticker_eligible(target_zone):
+		return
+	var cls := _preview.get_classification()
+	var anchor := StickerManager.compute_zone_anchor(_preview.get_current_model(), cls, target_zone, int(orig.get("face", 0)))
+	var copy := orig.duplicate(true)
+	copy["uid"] = ""
+	for k in anchor.keys():
+		copy[k] = anchor[k]
+	var added := _working_config.add_sticker(copy)
+	if added.is_empty():
+		return
+	_selected_sticker_uid = str(added["uid"])
+	_live_dragging_sticker = false
+	_commit_history()
+	_apply_working_config()
+	_rebuild_inspector()
+	_show_toast(
+		ThemeTokens.tx("⧉ Скопійовано на: %s", "⧉ Copied to: %s") % PartClassifier.get_zone_label(target_zone, ThemeTokens.is_en()),
+		ThemeTokens.SUCCESS
+	)
+
+
+func _on_stickers_cleared() -> void:
+	if _working_config == null:
+		return
+	_working_config.clear_stickers()
+	_selected_sticker_uid = ""
+	_live_dragging_sticker = false
+	_commit_history()
+	_apply_working_config()
+	_rebuild_inspector()
+	_show_toast(ThemeTokens.tx("✕ Усі наклейки видалено", "✕ All stickers cleared"), ThemeTokens.TEXT_SECONDARY)
 
 
 func _add_propeller_spin_controls() -> void:
@@ -1736,6 +2103,10 @@ func _on_filter_selected(filter_id: String) -> void:
 func _on_category_selected(cat_id: String) -> void:
 	_active_category = cat_id
 	_eyedropper_3d_mode = false
+	_sticker_place_3d_mode = false
+	_live_dragging_sticker = false
+	if _preview != null:
+		_preview.set_surface_pick_no_focus(cat_id == "stickers")
 	if not (cat_id in ["paint", "materials"]):
 		_selected_zone = ""
 		_selected_mesh_name = ""
@@ -1829,9 +2200,12 @@ func _on_cancel_pressed() -> void:
 	var config_dirty := (_working_config != null and _saved_config != null and not _working_config.equals_config(_saved_config))
 	if config_dirty:
 		_working_config = _saved_config.clone_config()
+		_history.reset(_working_config)
+		_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
+		_live_dragging_sticker = false
 		_apply_working_config()
 		_rebuild_inspector()
-		_show_toast(ThemeTokens.tx("Зміни фарбування скасовано", "Paint changes reverted"), ThemeTokens.TEXT_SECONDARY)
+		_show_toast(ThemeTokens.tx("Зміни дизайну скасовано", "Design changes reverted"), ThemeTokens.TEXT_SECONDARY)
 	elif _preview_preset != _initial_preset:
 		_load_preview_drone(_initial_preset, false)
 		_show_toast(ThemeTokens.tx("Зміни скасовано", "Changes reverted"), ThemeTokens.TEXT_SECONDARY)
@@ -1956,6 +2330,10 @@ func _refresh_all_texts() -> void:
 	if _quality_lbl != null:
 		var q_name := QualityManager.level_name(QualityManager.level()).to_upper()
 		_quality_lbl.text = ("GFX: %s" if en else "ГРАФІКА: %s") % q_name
+	if _undo_btn != null:
+		_undo_btn.tooltip_text = "Undo (Ctrl+Z)" if en else "Скасувати (Ctrl+Z)"
+	if _redo_btn != null:
+		_redo_btn.tooltip_text = "Redo (Ctrl+Y)" if en else "Повернути (Ctrl+Y)"
 	if _reset_design_btn != null:
 		_reset_design_btn.text = "↺ RESET" if en else "↺ СКИД"
 		_reset_design_btn.tooltip_text = "Reset drone to factory finish" if en else "Скинути дрон до заводського вигляду"
@@ -2024,6 +2402,10 @@ func _update_category_badges(classification: Dictionary) -> void:
 			lbl.text = "%d" % PaletteScript.get_all_swatches().size()
 		elif cid == "materials":
 			lbl.text = "%d" % MaterialDefScript.MATERIAL_ORDER.size()
+		elif cid == "liveries":
+			lbl.text = "%d" % LiveryManager.STYLE_ORDER.size()
+		elif cid == "stickers":
+			lbl.text = "%d" % (_working_config.stickers.size() if _working_config != null else 0)
 		else:
 			var c := int(counts.get(cid, 0))
 			lbl.text = str(c) if c > 0 else "—"
@@ -2132,6 +2514,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _active_color_picker != null and is_instance_valid(_active_color_picker):
 				_active_color_picker.set_3d_eyedropper_active(false)
 			return
+		if _sticker_place_3d_mode:
+			_sticker_place_3d_mode = false
+			if _preview != null:
+				_preview.set_surface_pick_no_focus(false)
+			if _active_sticker_editor != null and is_instance_valid(_active_sticker_editor):
+				_active_sticker_editor.set_place_3d_active(false)
+			return
 		if _ui_hidden:
 			_set_ui_hidden(false)
 		else:
@@ -2139,7 +2528,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo:
-		var key := (event as InputEventKey).keycode
+		var kev := event as InputEventKey
+		var key := kev.keycode
+		if kev.ctrl_pressed or kev.meta_pressed:
+			if key == KEY_Z and not kev.shift_pressed:
+				_on_undo_pressed()
+				accept_event()
+				return
+			if key == KEY_Y or (key == KEY_Z and kev.shift_pressed):
+				_on_redo_pressed()
+				accept_event()
+				return
 		match key:
 			KEY_H:
 				_set_ui_hidden(not _ui_hidden)
