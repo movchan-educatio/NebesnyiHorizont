@@ -597,12 +597,16 @@ static func _clear_modular_nodes(model: Node3D, hp: Dictionary) -> void:
 			if bm is MeshInstance3D and is_instance_valid(bm):
 				var bmi := bm as MeshInstance3D
 				bmi.visible = true
+				if bmi.has_meta("workshop_replaced_hidden"):
+					bmi.remove_meta("workshop_replaced_hidden")
 				if bmi.has_meta("workshop_preserve_material"):
 					bmi.remove_meta("workshop_preserve_material")
 		for pm in m.get("orig_prop_meshes", []):
 			if pm is MeshInstance3D and is_instance_valid(pm):
 				var pmi := pm as MeshInstance3D
 				pmi.visible = true
+				if pmi.has_meta("workshop_replaced_hidden"):
+					pmi.remove_meta("workshop_replaced_hidden")
 				if pmi.has_meta("workshop_preserve_material"):
 					pmi.remove_meta("workshop_preserve_material")
 
@@ -610,7 +614,10 @@ static func _clear_modular_nodes(model: Node3D, hp: Dictionary) -> void:
 			"native_battery", "native_camera", "native_antenna", "native_copper"]:
 		for raw_mi in hp.get(key, []):
 			if raw_mi is MeshInstance3D and is_instance_valid(raw_mi):
-				(raw_mi as MeshInstance3D).visible = true
+				var nmi := raw_mi as MeshInstance3D
+				nmi.visible = true
+				if nmi.has_meta("workshop_replaced_hidden"):
+					nmi.remove_meta("workshop_replaced_hidden")
 
 
 static func _apply_frame_module(mod_root: Node3D, hp: Dictionary, frame_def: PartDefScript,
@@ -664,7 +671,9 @@ static func _apply_frame_module(mod_root: Node3D, hp: Dictionary, frame_def: Par
 	for fkey in ["native_frame", "native_frame_aux", "native_dark_merged"]:
 		for raw_mi in hp.get(fkey, []):
 			if raw_mi is MeshInstance3D and is_instance_valid(raw_mi):
-				(raw_mi as MeshInstance3D).visible = false
+				var hmi := raw_mi as MeshInstance3D
+				hmi.visible = false
+				hmi.set_meta("workshop_replaced_hidden", true)
 
 	# Recompute safe prop radius from new motor spacing
 	var safe_prop_r := _compute_safe_prop_radius(motors)
@@ -735,7 +744,9 @@ static func _apply_motors_module(mod_root: Node3D, hp: Dictionary, motor_def: Pa
 	for ckey in ["native_copper", "native_motors_all"]:
 		for raw_c in hp.get(ckey, []):
 			if raw_c is MeshInstance3D and is_instance_valid(raw_c):
-				(raw_c as MeshInstance3D).visible = false
+				var hmi := raw_c as MeshInstance3D
+				hmi.visible = false
+				hmi.set_meta("workshop_replaced_hidden", true)
 
 	var m_meshes := PartMeshes.get_motor_meshes(motor_def.part_style)
 	var bell_mat := _make_pbr_shader_mat(bell_col, bell_mat_id, quality_level)
@@ -754,7 +765,9 @@ static func _apply_motors_module(mod_root: Node3D, hp: Dictionary, motor_def: Pa
 			continue
 		for bm in m.get("orig_bell_meshes", []):
 			if bm is MeshInstance3D and is_instance_valid(bm):
-				(bm as MeshInstance3D).visible = false
+				var hbm := bm as MeshInstance3D
+				hbm.visible = false
+				hbm.set_meta("workshop_replaced_hidden", true)
 
 		var bell_d := float(m["bell_radius"]) * 2.0
 		var bell_s := Vector3(bell_d, clampf(float(m["bell_height"]) / 0.72, bell_d * 0.80, bell_d * 1.25), bell_d)
@@ -866,7 +879,9 @@ static func _apply_propellers_module(model: Node3D, hp: Dictionary, prop_def: Pa
 		# Swap to engineered 2/3/4/5-blade lofted airfoil meshes with authentic CW/CCW mirror!
 		for pm in m.get("orig_prop_meshes", []):
 			if pm is MeshInstance3D and is_instance_valid(pm):
-				(pm as MeshInstance3D).visible = false
+				var hpm := pm as MeshInstance3D
+				hpm.visible = false
+				hpm.set_meta("workshop_replaced_hidden", true)
 
 		var diam := target_r * 2.0
 		# Compensate parent prop_node scale if DronePropellerSystem previously normalized it
@@ -945,7 +960,9 @@ static func _apply_battery_module(mod_root: Node3D, hp: Dictionary, batt_def: Pa
 	# Hide native battery & straps to prevent z-fighting
 	for raw_mi in hp.get("native_battery", []):
 		if raw_mi is MeshInstance3D and is_instance_valid(raw_mi):
-			(raw_mi as MeshInstance3D).visible = false
+			var hmi := raw_mi as MeshInstance3D
+			hmi.visible = false
+			hmi.set_meta("workshop_replaced_hidden", true)
 
 	var b_meshes := PartMeshes.build_battery_meshes(pack_sz)
 	var holder := Node3D.new()
@@ -1019,7 +1036,9 @@ static func _apply_camera_module(mod_root: Node3D, hp: Dictionary, preset_idx: i
 	# Hide native lens/dedicated camera meshes when installing modular camera
 	for raw_mi in hp.get("native_camera", []):
 		if raw_mi is MeshInstance3D and is_instance_valid(raw_mi):
-			(raw_mi as MeshInstance3D).visible = false
+			var hmi := raw_mi as MeshInstance3D
+			hmi.visible = false
+			hmi.set_meta("workshop_replaced_hidden", true)
 
 	var style := cam_def.part_style if cam_def != null else "micro_19mm"
 	var c_meshes := PartMeshes.get_camera_meshes(style)
@@ -1067,7 +1086,9 @@ static func _apply_antenna_module(mod_root: Node3D, hp: Dictionary, ant_def: Par
 
 	for raw_mi in hp.get("native_antenna", []):
 		if raw_mi is MeshInstance3D and is_instance_valid(raw_mi):
-			(raw_mi as MeshInstance3D).visible = false
+			var hmi := raw_mi as MeshInstance3D
+			hmi.visible = false
+			hmi.set_meta("workshop_replaced_hidden", true)
 
 	var style := ant_def.part_style if ant_def != null else "lollipop"
 	var a_meshes := PartMeshes.get_antenna_meshes(style)

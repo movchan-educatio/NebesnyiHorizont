@@ -131,6 +131,10 @@ static func apply_lighting(model: Node3D, classification: Dictionary,
 	if not is_custom:
 		if existing_rig != null:
 			existing_rig.visible = false
+			for ch in existing_rig.get_children():
+				if ch is MeshInstance3D:
+					(ch as MeshInstance3D).visible = false
+					(ch as MeshInstance3D).set_meta("workshop_led_disabled", true)
 		_restore_native_leds(model, classification)
 		return
 
@@ -162,6 +166,7 @@ static func apply_lighting(model: Node3D, classification: Dictionary,
 		var zc: Dictionary = zones_cfg.get(zid, {"enabled": true, "color": "#FFE100"})
 		var zone_on := master_on and bool(zc.get("enabled", true))
 		mi.visible = zone_on
+		mi.set_meta("workshop_led_disabled", not zone_on)
 		if not zone_on:
 			continue
 

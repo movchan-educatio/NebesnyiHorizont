@@ -8,7 +8,7 @@ extends VBoxContainer
 ## Translucent Plastic, and Fabric — plus fine surface sliders.
 
 signal material_selected(material_id: String)
-signal material_params_changed(params: Dictionary)
+signal material_params_changed(params: Dictionary, commit_history: bool)
 signal reset_material_requested()
 
 const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
@@ -99,7 +99,11 @@ func _build_ui() -> void:
 	_rough_slider.value_changed.connect(func(v: float):
 		_params["roughness_offset"] = v
 		_sync_slider_labels()
-		material_params_changed.emit(_params.duplicate())
+		material_params_changed.emit(_params.duplicate(), false)
+	)
+	_rough_slider.drag_ended.connect(func(changed: bool):
+		if changed:
+			material_params_changed.emit(_params.duplicate(), true)
 	)
 	add_child(r_pair["row"] as Control)
 
@@ -109,7 +113,11 @@ func _build_ui() -> void:
 	_coat_slider.value_changed.connect(func(v: float):
 		_params["clearcoat_offset"] = v
 		_sync_slider_labels()
-		material_params_changed.emit(_params.duplicate())
+		material_params_changed.emit(_params.duplicate(), false)
+	)
+	_coat_slider.drag_ended.connect(func(changed: bool):
+		if changed:
+			material_params_changed.emit(_params.duplicate(), true)
 	)
 	add_child(c_pair["row"] as Control)
 
@@ -120,7 +128,11 @@ func _build_ui() -> void:
 	_scale_slider.value_changed.connect(func(v: float):
 		_params["scale"] = v
 		_sync_slider_labels()
-		material_params_changed.emit(_params.duplicate())
+		material_params_changed.emit(_params.duplicate(), false)
+	)
+	_scale_slider.drag_ended.connect(func(changed: bool):
+		if changed:
+			material_params_changed.emit(_params.duplicate(), true)
 	)
 	add_child(_scale_row)
 
@@ -131,7 +143,11 @@ func _build_ui() -> void:
 	_opacity_slider.value_changed.connect(func(v: float):
 		_params["opacity"] = v
 		_sync_slider_labels()
-		material_params_changed.emit(_params.duplicate())
+		material_params_changed.emit(_params.duplicate(), false)
+	)
+	_opacity_slider.drag_ended.connect(func(changed: bool):
+		if changed:
+			material_params_changed.emit(_params.duplicate(), true)
 	)
 	add_child(_opacity_row)
 
@@ -160,7 +176,7 @@ func _build_ui() -> void:
 		pb.pressed.connect(func():
 			_params["pearl_color"] = hex_str
 			_rebuild_material_grid()
-			material_params_changed.emit(_params.duplicate())
+			material_params_changed.emit(_params.duplicate(), true)
 		)
 		pearl_swatches.add_child(pb)
 	add_child(_pearl_row)
@@ -171,7 +187,11 @@ func _build_ui() -> void:
 	_detail_slider.value_changed.connect(func(v: float):
 		_params["preserve_detail"] = v
 		_sync_slider_labels()
-		material_params_changed.emit(_params.duplicate())
+		material_params_changed.emit(_params.duplicate(), false)
+	)
+	_detail_slider.drag_ended.connect(func(changed: bool):
+		if changed:
+			material_params_changed.emit(_params.duplicate(), true)
 	)
 	add_child(d_pair["row"] as Control)
 

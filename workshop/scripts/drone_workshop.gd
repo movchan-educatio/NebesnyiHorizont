@@ -43,6 +43,11 @@ const StatsCalc = preload("res://workshop/resources/drone_stats_calculator.gd")
 const PartsEditorWidget = preload("res://workshop/scripts/workshop_parts_editor.gd")
 const LightingEditorWidget = preload("res://workshop/scripts/workshop_lighting_editor.gd")
 const StatsPanelWidget = preload("res://workshop/scripts/workshop_stats_panel.gd")
+const PresetDefScript = preload("res://workshop/resources/drone_preset_definition.gd")
+const DesignGenScript = preload("res://workshop/scripts/workshop_design_generator.gd")
+const BuildManagerScript = preload("res://workshop/scripts/drone_build_manager.gd")
+const ThumbRendererScript = preload("res://workshop/scripts/workshop_thumbnail_renderer.gd")
+const PresetsEditorWidget = preload("res://workshop/scripts/workshop_presets_editor.gd")
 
 const MODULAR_PART_CATEGORIES: Array[String] = [
 	"frame", "propellers", "motors", "battery", "camera", "antenna", "accessories"
@@ -50,6 +55,7 @@ const MODULAR_PART_CATEGORIES: Array[String] = [
 
 const CATEGORIES := [
 	{"id": "drones", "icon": "◈", "ua": "МОЇ ДРОНИ", "en": "MY DRONES"},
+	{"id": "presets", "icon": "✦", "ua": "ПРЕСЕТИ", "en": "PRESETS"},
 	{"id": "paint", "icon": "●", "ua": "ФАРБУВАННЯ", "en": "PAINT"},
 	{"id": "materials", "icon": "◇", "ua": "МАТЕРІАЛИ", "en": "MATERIALS"},
 	{"id": "liveries", "icon": "▧", "ua": "ЛІВРЕЇ", "en": "LIVERIES"},
@@ -123,6 +129,16 @@ var _active_parts_editor: PartsEditorWidget = null
 var _active_lighting_editor: LightingEditorWidget = null
 var _active_stats_panel: StatsPanelWidget = null
 var _menu_frame_overlay: Control = null
+
+# Stage 6 Design Presets, Smart Design Generator, My Builds & 3D Studio Thumbnail Renderer
+var _thumb_renderer: ThumbRendererScript = null
+var _active_presets_editor: PresetsEditorWidget = null
+var _presets_subtab: String = "presets"
+var _active_preset_id: String = ""
+var _active_build_id: String = ""
+var _gen_mode: String = "dark_premium"
+var _gen_locks: Dictionary = DesignGenScript.make_default_locks()
+var _last_gen_palette: Dictionary = {}
 
 # Core 3D preview node
 var _preview: PreviewScript = null
@@ -227,6 +243,11 @@ func _build_ui() -> void:
 		add_child(_preview)
 	move_child(_preview, 1)
 	_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	# 2b. Single shared offscreen 3D studio thumbnail renderer (zero per-card SubViewports!)
+	_thumb_renderer = ThumbRendererScript.new()
+	_thumb_renderer.name = "WorkshopThumbnailRenderer"
+	add_child(_thumb_renderer)
 
 	# 3. Safe-area responsive overlay HUD
 	_hud_margin = SafeMargins.new(_read_safe_area, Vector4i(14, 10, 14, 10))
@@ -694,9 +715,14 @@ func _load_preview_drone(preset_idx: int, snap_camera: bool = true) -> void:
 	_eyedropper_3d_mode = false
 	_sticker_place_3d_mode = false
 	_live_dragging_sticker = false
+	_active_preset_id = ""
+	_active_build_id = ""
 	var did := str(DroneCatalog.preset(_preview_preset).get("id", ""))
 	_saved_config = CustomizationScript.get_active_config(_preview_preset, did)
 	_working_config = _saved_config.clone_config()
+	_last_gen_palette = _working_config.scheme_colors.duplicate()
+	if _thumb_renderer != null:
+		_thumb_renderer.cancel_pending()
 	_history.reset(_working_config)
 	_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
 	if _preview != null:
@@ -937,10 +963,13 @@ func _rebuild_inspector() -> void:
 	_active_parts_editor = null
 	_active_lighting_editor = null
 	_active_stats_panel = null
+	_active_presets_editor = null
 	for ch in _inspector_vbox.get_children():
 		ch.queue_free()
 
-	if _active_category == "paint":
+	if _active_category == "presets":
+		_populate_presets_inspector()
+	elif _active_category == "paint":
 		_populate_paint_inspector()
 	elif _active_category == "materials":
 		_populate_materials_inspector()
@@ -1590,7 +1619,7 @@ func _on_material_selected(material_id: String) -> void:
 	_commit_history()
 
 
-func _on_material_params_changed(params: Dictionary) -> void:
+func _on_material_params_changed(params: Dictionary, commit_hist: bool = false) -> void:
 	if _working_config == null or _preview == null:
 		return
 	var cls := _preview.get_classification()
@@ -1604,6 +1633,8 @@ func _on_material_params_changed(params: Dictionary) -> void:
 				st[k] = params[k]
 		_working_config.set_zone_style(zid, st)
 	_apply_working_config()
+	if commit_hist:
+		_commit_history()
 
 
 func _resolve_current_target_zones(cls: Dictionary) -> Array[String]:
@@ -1668,12 +1699,200 @@ func _on_reset_design_pressed() -> void:
 	if _working_config == null:
 		return
 	_working_config.reset_all()
+	_active_preset_id = "factory"
+	_active_build_id = ""
 	_selected_sticker_uid = ""
 	_live_dragging_sticker = false
 	_apply_working_config()
 	_commit_history()
 	_rebuild_inspector()
 	_show_toast(ThemeTokens.tx("↺ Повернуто заводський дизайн дрона", "↺ Drone restored to factory design"), ThemeTokens.text_secondary())
+
+
+# ==============================================================================
+# STAGE 6 INSPECTOR: 12 DESIGN PRESETS, SMART GENERATOR & MY BUILDS
+# ==============================================================================
+func _populate_presets_inspector() -> void:
+	var hdr := ThemeTokens.make_label(
+		ThemeTokens.tx("ПРЕСЕТИ ТА ЗБІРКИ", "PRESETS & MY BUILDS"),
+		16, ThemeTokens.text_primary(), "display"
+	)
+	_inspector_vbox.add_child(hdr)
+
+	_active_presets_editor = PresetsEditorWidget.new()
+	_active_presets_editor.name = "WorkshopPresetsEditor"
+	_active_presets_editor.set_state(
+		_preview_preset,
+		_working_config,
+		_thumb_renderer,
+		_presets_subtab,
+		_active_preset_id,
+		_active_build_id,
+		_gen_mode,
+		_gen_locks,
+		_last_gen_palette
+	)
+	_active_presets_editor.subtab_changed.connect(func(tid: String): _presets_subtab = tid)
+	_active_presets_editor.preset_selected.connect(_on_design_preset_selected)
+	_active_presets_editor.generate_design_requested.connect(_on_generate_design_requested)
+	_active_presets_editor.save_build_requested.connect(_on_save_my_build_requested)
+	_active_presets_editor.load_build_requested.connect(_on_load_my_build_requested)
+	_active_presets_editor.duplicate_build_requested.connect(_on_duplicate_my_build_requested)
+	_active_presets_editor.rename_build_requested.connect(_on_rename_my_build_requested)
+	_active_presets_editor.delete_build_requested.connect(_on_delete_my_build_requested)
+	_active_presets_editor.toggle_favorite_requested.connect(_on_toggle_favorite_build_requested)
+	_active_presets_editor.restore_factory_requested.connect(_on_reset_design_pressed)
+	_inspector_vbox.add_child(_active_presets_editor)
+
+
+func _on_design_preset_selected(preset_id: String) -> void:
+	var did := str(DroneCatalog.preset(_preview_preset).get("id", "freestyle_5"))
+	var cfg := PresetDefScript.build_configuration(preset_id, _preview_preset, did)
+	if cfg == null:
+		return
+	_working_config = cfg
+	_active_preset_id = preset_id
+	_active_build_id = ""
+	_last_gen_palette = cfg.scheme_colors.duplicate()
+	_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
+	_live_dragging_sticker = false
+	_apply_working_config()
+	_commit_history()
+	_rebuild_inspector()
+	var pdef := PresetDefScript.get_preset(preset_id) as PresetDefScript
+	var pname := pdef.get_label(ThemeTokens.is_en()) if pdef != null else preset_id.to_upper()
+	_show_toast(
+		ThemeTokens.tx("✦ Застосовано стиль: %s (натисніть APPLY для збереження)", "✦ Applied preset: %s (tap APPLY to save)") % pname,
+		ThemeTokens.accent()
+	)
+
+
+func _on_generate_design_requested(mode_id: String, locks: Dictionary, seed_val: int = -1) -> void:
+	_gen_mode = mode_id
+	_gen_locks = locks.duplicate()
+	var res := DesignGenScript.generate(_working_config, _preview_preset, mode_id, _gen_locks, seed_val)
+	var cfg := res.get("config", null) as ConfigScript
+	if cfg == null:
+		return
+	_working_config = cfg
+	_active_preset_id = ""
+	_active_build_id = ""
+	_last_gen_palette = {
+		"primary": str(res.get("primary", "#16191D")),
+		"secondary": str(res.get("secondary", "#25282D")),
+		"accent": str(res.get("accent", "#C7AA72")),
+	}
+	_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
+	_live_dragging_sticker = false
+	_apply_working_config()
+	_commit_history()
+	_rebuild_inspector()
+	_show_toast(
+		ThemeTokens.tx("🎲 Згенеровано: %s (60/30/10)", "🎲 Generated: %s (60/30/10)") % DesignGenScript.get_mode_label(mode_id, ThemeTokens.is_en()),
+		ThemeTokens.success()
+	)
+
+
+func _on_save_my_build_requested(build_name: String, overwrite_build_id: String = "") -> void:
+	if _working_config == null:
+		return
+	_working_config.drone_preset_index = _preview_preset
+	_working_config.drone_id = str(DroneCatalog.preset(_preview_preset).get("id", ""))
+	var saved := BuildManagerScript.save_build(build_name, _working_config, overwrite_build_id)
+	if saved.is_empty():
+		_show_toast(ThemeTokens.tx("Не вдалося зберегти збірку (ліміт %d)", "Could not save build (limit %d)") % BuildManagerScript.MAX_BUILDS, ThemeTokens.error())
+		return
+	_active_build_id = str(saved["id"])
+	_working_config.build_name = str(saved["name"])
+	_commit_selected_drone()
+	_rebuild_inspector()
+	_show_toast(
+		ThemeTokens.tx("★ Збірку «%s» збережено та активовано", "★ Build «%s» saved & activated") % str(saved["name"]),
+		ThemeTokens.success()
+	)
+
+
+func _on_load_my_build_requested(build_id: String, set_active: bool) -> void:
+	var rec := BuildManagerScript.get_build(build_id)
+	var cfg := BuildManagerScript.get_build_config(build_id)
+	if rec.is_empty() or cfg == null:
+		return
+	var target_idx := clampi(int(rec.get("drone_preset_index", _preview_preset)), 0, maxi(DroneCatalog.count() - 1, 0))
+	if target_idx != _preview_preset:
+		_load_preview_drone(target_idx, false)
+	_working_config = cfg.clone_config()
+	_active_build_id = build_id
+	_active_preset_id = ""
+	_last_gen_palette = _working_config.scheme_colors.duplicate()
+	_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
+	_live_dragging_sticker = false
+	_apply_working_config()
+	_commit_history()
+	if set_active:
+		_commit_selected_drone()
+		_show_toast(
+			ThemeTokens.tx("✓ Активовано збірку «%s»", "✓ Activated build «%s»") % str(rec["name"]),
+			ThemeTokens.success()
+		)
+	else:
+		_show_toast(
+			ThemeTokens.tx("◈ Завантажено для огляду: «%s»", "◈ Loaded preview: «%s»") % str(rec["name"]),
+			ThemeTokens.accent()
+		)
+	_rebuild_inspector()
+
+
+func _on_duplicate_my_build_requested(build_id: String) -> void:
+	var copy_sfx := "Copy" if ThemeTokens.is_en() else "Копія"
+	var dup := BuildManagerScript.duplicate_build(build_id, copy_sfx)
+	if dup.is_empty():
+		return
+	_rebuild_inspector()
+	if _preview != null:
+		_update_category_badges(_preview.get_classification())
+	_show_toast(
+		ThemeTokens.tx("⧉ Створено копію: «%s»", "⧉ Duplicated as «%s»") % str(dup["name"]),
+		ThemeTokens.accent()
+	)
+
+
+func _on_rename_my_build_requested(build_id: String, new_name: String) -> void:
+	if not BuildManagerScript.rename_build(build_id, new_name):
+		return
+	if build_id == _active_build_id and _working_config != null:
+		_working_config.build_name = BuildManagerScript.sanitize_build_name(new_name)
+		_update_header_state()
+	_rebuild_inspector()
+	_show_toast(
+		ThemeTokens.tx("✎ Перейменовано на «%s»", "✎ Renamed to «%s»") % BuildManagerScript.sanitize_build_name(new_name),
+		ThemeTokens.success()
+	)
+
+
+func _on_delete_my_build_requested(build_id: String) -> void:
+	var rec := BuildManagerScript.get_build(build_id)
+	var bname := str(rec.get("name", ""))
+	if not BuildManagerScript.delete_build(build_id):
+		return
+	if _active_build_id == build_id:
+		_active_build_id = ""
+	_rebuild_inspector()
+	if _preview != null:
+		_update_category_badges(_preview.get_classification())
+	_show_toast(
+		ThemeTokens.tx("✕ Збірку «%s» видалено", "✕ Deleted build «%s»") % bname,
+		ThemeTokens.text_secondary()
+	)
+
+
+func _on_toggle_favorite_build_requested(build_id: String) -> void:
+	var is_fav := BuildManagerScript.toggle_favorite(build_id)
+	_rebuild_inspector()
+	_show_toast(
+		ThemeTokens.tx("★ Додано в улюблені", "★ Added to favorites") if is_fav
+		else ThemeTokens.tx("☆ Прибрано з улюблених", "☆ Removed from favorites"),
+		ThemeTokens.accent()
+	)
 
 
 # ==============================================================================
@@ -2452,6 +2671,9 @@ func _on_cancel_pressed() -> void:
 	var config_dirty := (_working_config != null and _saved_config != null and not _working_config.equals_config(_saved_config))
 	if config_dirty:
 		_working_config = _saved_config.clone_config()
+		_active_preset_id = ""
+		_active_build_id = ""
+		_last_gen_palette = _working_config.scheme_colors.duplicate()
 		_history.reset(_working_config)
 		_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
 		_live_dragging_sticker = false
@@ -2484,6 +2706,8 @@ func _on_test_flight_pressed() -> void:
 	Global.save_menu_settings()
 
 	var scene_path: String = str(TEST_FLIGHT_SCENES[sel_map])
+	if _thumb_renderer != null:
+		_thumb_renderer.release_resources()
 	if _preview != null:
 		_preview.release_resources()
 
@@ -2503,9 +2727,13 @@ func _exit_tree() -> void:
 	if _toast_tween != null and _toast_tween.is_valid():
 		_toast_tween.kill()
 	_toast_tween = null
+	if _thumb_renderer != null and is_instance_valid(_thumb_renderer):
+		_thumb_renderer.release_resources()
 
 
 func _on_back_pressed() -> void:
+	if _thumb_renderer != null:
+		_thumb_renderer.release_resources()
 	if _preview != null:
 		_preview.release_resources()
 	var target := str(Global.get("workshop_return_scene")) if Global.get("workshop_return_scene") != null else ""
@@ -2635,9 +2863,12 @@ func _refresh_all_texts() -> void:
 
 func _update_header_state() -> void:
 	if _drone_header_lbl != null:
-		_drone_header_lbl.text = "%s  ·  %s" % [
+		var bname := _working_config.build_name.strip_edges() if _working_config != null else ""
+		var build_sfx := ("  ·  ★ " + bname) if (not bname.is_empty() and bname != "Factory") else ""
+		_drone_header_lbl.text = "%s  ·  %s%s" % [
 			DroneCatalog.get_drone_name(_preview_preset),
-			DroneCatalog.get_drone_tag(_preview_preset)
+			DroneCatalog.get_drone_tag(_preview_preset),
+			build_sfx
 		]
 	if _dirty_badge != null:
 		_dirty_badge.text = ThemeTokens.tx("● НЕЗБЕРЕЖЕНО", "● UNSAVED") if _is_dirty() else ""
@@ -2656,6 +2887,9 @@ func _update_category_badges(classification: Dictionary) -> void:
 			continue
 		if cid == "drones":
 			lbl.text = "%d" % DroneCatalog.count()
+		elif cid == "presets":
+			var bcnt := BuildManagerScript.get_build_count(_preview_preset)
+			lbl.text = "12+%d" % bcnt if bcnt > 0 else "12"
 		elif cid == "paint":
 			lbl.text = "%d" % PaletteScript.get_all_swatches().size()
 		elif cid == "materials":
@@ -2810,6 +3044,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if key == KEY_Y or (key == KEY_Z and kev.shift_pressed):
 				_on_redo_pressed()
+				accept_event()
+				return
+			if key == KEY_S:
+				_on_apply_pressed()
 				accept_event()
 				return
 		match key:

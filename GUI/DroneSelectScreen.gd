@@ -7,6 +7,8 @@ const WORKSHOP_SCENE := "res://workshop/scenes/drone_workshop.tscn"
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const GlbMaterialUtilsScript = preload("res://scripts/util/glb_material_utils.gd")
 const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
+const FreestylePaintScript = preload("res://scripts/util/FreestylePaint.gd")
+const DroneCustomizationScript = preload("res://workshop/scripts/drone_customization.gd")
 
 var _tilt_slider: HSlider = null
 var _tilt_value_lbl: Label = null
@@ -566,7 +568,8 @@ func _show_model(index: int) -> void:
 	var p := DroneCatalog.preset(index)
 	var is_en := MenuUI.is_english()
 	_caption.text = DroneCatalog.get_drone_name(index)
-	_tag.text = DroneCatalog.get_drone_tag(index)
+	var active_build := DroneCustomizationScript.get_active_build_name(index)
+	_tag.text = DroneCatalog.get_drone_tag(index) + (("  ·  ★ " + active_build) if not active_build.is_empty() else "")
 	var is_combat: bool = bool(p.get("combat", false))
 	var has_drop: bool = bool(p.get("has_drop", false))
 	var ammo_count := int(p.get("payload", 0)) if is_combat else 0
@@ -611,6 +614,12 @@ func _show_model(index: int) -> void:
 	DronePropellerSystem.setup_propellers(model, index,
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 	DroneCatalog._apply_composite_detail(model, index)
+	DroneCatalog._enhance_drone_pbr_finish(model, index)
+	if DroneCustomizationScript.has_custom_config(index):
+		DroneCustomizationScript.apply_to_model(model, index)
+	else:
+		FreestylePaintScript.apply(model, index)
+	DroneCatalog._strip_ukraine_markings(model)
 	DroneCatalog._mount_active_weapon(model, index)
 	MenuUI.fit_preview_model(model, 1.25, -0.18)
 	_fit_preview_camera()

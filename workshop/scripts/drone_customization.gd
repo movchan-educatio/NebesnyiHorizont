@@ -7,14 +7,36 @@ extends RefCounted
 ## while preserving full backward compatibility with legacy FreestylePaint saves.
 
 const ACTIVE_CONFIGS_PATH := "user://config_G3/workshop_active_configs.json"
+const LEGACY_HULL_SHADER_PATH := "res://shaders/hull_graphics.gdshader"
 
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
 const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
 const MaterialManager = preload("res://workshop/scripts/drone_material_manager.gd")
 const PartsManager = preload("res://workshop/scripts/drone_parts_manager.gd")
+const StickerLib = preload("res://workshop/scripts/workshop_sticker_library.gd")
 
 static var _loaded: bool = false
 static var _active_by_preset: Dictionary = {} # int preset_index -> DroneConfiguration
+static var _last_recovery_notice: String = ""
+## Temporarily set true by WorkshopPreview / WorkshopThumbnailRenderer when attaching
+## a pristine factory model before taking its initial material & hardpoint snapshot.
+static var suppress_auto_apply: bool = false
+
+
+static func _try_parse_json(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var text := f.get_as_text()
+	f.close()
+	if text.strip_edges().is_empty():
+		return {}
+	var jp := JSON.new()
+	if jp.parse(text) == OK and jp.data is Dictionary:
+		return jp.data as Dictionary
+	return {}
 
 
 static func _ensure_loaded() -> void:
@@ -22,16 +44,18 @@ static func _ensure_loaded() -> void:
 		return
 	_loaded = true
 	_active_by_preset.clear()
-	if not FileAccess.file_exists(ACTIVE_CONFIGS_PATH):
+	_last_recovery_notice = ""
+	var parsed := _try_parse_json(ACTIVE_CONFIGS_PATH)
+	if parsed.is_empty():
+		var bak_path := ACTIVE_CONFIGS_PATH + ".bak"
+		if FileAccess.file_exists(bak_path):
+			parsed = _try_parse_json(bak_path)
+			if not parsed.is_empty():
+				_last_recovery_notice = "recovered_from_backup"
+				push_warning("DroneCustomization: active configs damaged; recovered from .bak")
+	if parsed.is_empty():
 		return
-	var f := FileAccess.open(ACTIVE_CONFIGS_PATH, FileAccess.READ)
-	if f == null:
-		return
-	var parsed = JSON.parse_string(f.get_as_text())
-	f.close()
-	if not (parsed is Dictionary):
-		return
-	var entries: Variant = (parsed as Dictionary).get("drones", {})
+	var entries: Variant = parsed.get("drones", {})
 	if not (entries is Dictionary):
 		return
 	for key in (entries as Dictionary).keys():
@@ -39,8 +63,15 @@ static func _ensure_loaded() -> void:
 		var raw: Variant = (entries as Dictionary)[key]
 		if raw is Dictionary:
 			var cfg := ConfigScript.from_dict(raw as Dictionary, idx) as ConfigScript
+			for i in range(cfg.stickers.size()):
+				var sd := cfg.stickers[i] as Dictionary
+				if str(sd.get("type", "decal")) == "decal":
+					sd["sticker_id"] = StickerLib.normalize_sticker_id(str(sd.get("sticker_id", "fs_powerloop")))
+					cfg.stickers[i] = sd
 			if not cfg.is_factory():
 				_active_by_preset[idx] = cfg
+	if _last_recovery_notice == "recovered_from_backup":
+		_save_to_disk()
 
 
 static func _save_to_disk() -> Error:
@@ -113,12 +144,40 @@ static func reload_from_disk() -> void:
 	_ensure_loaded()
 
 
+static func get_last_recovery_notice() -> String:
+	_ensure_loaded()
+	return _last_recovery_notice
+
+
+static func get_active_build_name(preset_index: int) -> String:
+	_ensure_loaded()
+	if not _active_by_preset.has(preset_index):
+		return ""
+	var cfg := _active_by_preset[preset_index] as ConfigScript
+	if cfg == null or cfg.is_factory():
+		return ""
+	return cfg.build_name.strip_edges()
+
+
+static func _clear_legacy_paint_overlays(model: Node3D) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	for node in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi != null and mi.material_overlay is ShaderMaterial:
+			var sm := mi.material_overlay as ShaderMaterial
+			if sm.shader != null and sm.shader.resource_path == LEGACY_HULL_SHADER_PATH:
+				mi.material_overlay = null
+
+
 ## Applies the active Workshop configuration (modular parts, LEDs, paint, PBR materials,
 ## liveries, and cached stickers) to a newly attached drone model.
 ## Returns true when a custom Workshop configuration was applied.
 static func apply_to_model(model: Node3D, preset_index: int,
 		config_override: ConfigScript = null, quality_level: int = -1) -> bool:
 	if model == null or not is_instance_valid(model):
+		return false
+	if config_override == null and suppress_auto_apply:
 		return false
 	var cfg: ConfigScript = config_override
 	if cfg == null:
@@ -127,11 +186,13 @@ static func apply_to_model(model: Node3D, preset_index: int,
 		cfg = _active_by_preset[preset_index] as ConfigScript
 	if cfg == null or cfg.is_factory():
 		return false
+	_clear_legacy_paint_overlays(model)
 	var q_tier := QualityManager.level() if quality_level < 0 else clampi(quality_level, 0, 2)
 	var cls: Dictionary = {}
 	if cfg.has_custom_parts() or cfg.has_custom_lighting():
 		var res := PartsManager.apply_parts(model, preset_index, cfg.get_parts(), cfg.get_lighting(), q_tier)
 		cls = res.get("classification", {})
+		PartsManager.update_camera_tilt(model, float(GameSettings.get_camera_tilt(preset_index)))
 	if cls.is_empty():
 		cls = PartClassifier.classify_model(model, preset_index)
 	MaterialManager.apply_configuration(model, cls, cfg, q_tier)

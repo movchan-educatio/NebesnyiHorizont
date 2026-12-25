@@ -45,6 +45,7 @@ const StickerManager = preload("res://workshop/scripts/drone_sticker_manager.gd"
 const PartsManager = preload("res://workshop/scripts/drone_parts_manager.gd")
 const LEDController = preload("res://workshop/scripts/drone_led_controller.gd")
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
+const CustomizationScript = preload("res://workshop/scripts/drone_customization.gd")
 
 var _sub_viewport: SubViewport = null
 var _studio_env: WorkshopEnvironmentScript = null
@@ -240,7 +241,10 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 		_current_model = null
 
 	var prefer_hq := not (QualityManager.is_mobile_renderer() and QualityManager.level() == QualityManager.Level.LOW)
+	var prev_suppress := CustomizationScript.suppress_auto_apply
+	CustomizationScript.suppress_auto_apply = true
 	var model := DroneCatalog.attach_model(_drone_root, idx, prefer_hq)
+	CustomizationScript.suppress_auto_apply = prev_suppress
 	if model == null:
 		return false
 
@@ -449,7 +453,7 @@ func highlight_zones(zone_ids: Array[String]) -> void:
 
 
 func highlight_category(category_id: String) -> void:
-	if category_id in ["drones", "paint", "materials", "liveries", "stickers"] or category_id.is_empty():
+	if category_id in ["drones", "paint", "materials", "liveries", "stickers", "presets"] or category_id.is_empty():
 		clear_highlight()
 		return
 	highlight_zones(PartClassifier.get_zones_for_category(category_id))
@@ -508,7 +512,7 @@ func get_zones_bounds(zone_ids: Array[String]) -> AABB:
 func focus_category(category_id: String) -> bool:
 	if _camera == null:
 		return false
-	if category_id in ["drones", "paint", "materials", "liveries"]:
+	if category_id in ["drones", "paint", "materials", "liveries", "presets"]:
 		clear_highlight()
 		_camera.set_quick_view("ISOMETRIC")
 		return true

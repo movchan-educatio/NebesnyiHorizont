@@ -1236,8 +1236,12 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 	_apply_composite_detail(model, index)
 	_enhance_drone_pbr_finish(model, index)
-	FreestylePaint.apply(model, index)
-	DroneCustomizationScript.apply_to_model(model, index)
+	if DroneCustomizationScript.suppress_auto_apply:
+		pass
+	elif DroneCustomizationScript.has_custom_config(index):
+		DroneCustomizationScript.apply_to_model(model, index)
+	else:
+		FreestylePaint.apply(model, index)
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
 	_mount_active_weapon(model, index)
@@ -1829,6 +1833,9 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			# WeaponFxScript.decay_muzzle_fx(); forcing them visible here
 			# left a permanent flash core on the barrel before the first shot.
 			continue
+		if m.get_meta("workshop_replaced_hidden", false) or m.get_meta("workshop_led_disabled", false):
+			m.visible = false
+			continue
 		if _is_under_mounted_weapon(m, model):
 			m.visible = true
 			continue
@@ -1882,7 +1889,11 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 				or lname.contains("lipo") or lname.contains("strap") or lname.contains("xt60") \
 				or lname.contains("antenna") or lname.contains("gps") or lname.contains("elrs") \
 				or lname.contains("vtx") or lname.contains("standoff") or lname.contains("avionics") \
-				or lname.contains("skylink") or lname.contains("starlink") or lname.contains("bolt"):
+				or lname.contains("skylink") or lname.contains("starlink") or lname.contains("bolt") \
+				or lname.begins_with("modacc_nameplate") or lname.begins_with("modacc_aerofin") \
+				or lname.begins_with("modframe_topplate") or lname.begins_with("modant_") \
+				or lname.begins_with("led_frontbar") or lname.begins_with("led_statusfc") \
+				or lname.begins_with("led_underglow"):
 			m.visible = false
 			continue
 
@@ -2042,8 +2053,7 @@ static func apply_uman_drone_materials(model: Node3D, index: int) -> void:
 				dup.emission_energy_multiplier = 0.05
 				dup.set_meta("uman_accent", true)
 				dup.set_meta("uman_styled", true)
-			if mi.mesh is ArrayMesh:
-				(mi.mesh as ArrayMesh).surface_set_material(s, dup)
+			# Instance-only material override preserves shared ArrayMesh isolation across drones.
 			mi.set_surface_override_material(s, dup)
 
 
