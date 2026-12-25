@@ -166,6 +166,11 @@ static func get_sticker_texture(sticker_id: String, quality_level: int = 1) -> I
 	return tex
 
 
+static func clear_ui_caches() -> void:
+	_tex_cache.clear()
+	_image_cache.clear()
+
+
 static func clear_cache() -> void:
 	_image_cache.clear()
 	_tex_cache.clear()

@@ -48,6 +48,7 @@ const DesignGenScript = preload("res://workshop/scripts/workshop_design_generato
 const BuildManagerScript = preload("res://workshop/scripts/drone_build_manager.gd")
 const ThumbRendererScript = preload("res://workshop/scripts/workshop_thumbnail_renderer.gd")
 const PresetsEditorWidget = preload("res://workshop/scripts/workshop_presets_editor.gd")
+const WorkshopAudioScript = preload("res://workshop/scripts/workshop_audio.gd")
 
 const MODULAR_PART_CATEGORIES: Array[String] = [
 	"frame", "propellers", "motors", "battery", "camera", "antenna", "accessories"
@@ -100,9 +101,13 @@ var _selected_mesh_name: String = ""
 var _drone_filter: String = "all"
 var _ui_hidden: bool = false
 var _compact_mode: bool = false
+var _short_mode: bool = false
 var _left_drawer_open: bool = true
 var _right_drawer_open: bool = true
+var _left_target_w: float = 186.0
+var _right_target_w: float = 318.0
 var _launching_flight: bool = false
+var _prev_spin_mode: int = PreviewScript.SpinMode.IDLE
 
 # Stage 3 Paint & PBR Material state
 var _saved_config: ConfigScript = null
@@ -140,8 +145,9 @@ var _gen_mode: String = "dark_premium"
 var _gen_locks: Dictionary = DesignGenScript.make_default_locks()
 var _last_gen_palette: Dictionary = {}
 
-# Core 3D preview node
+# Core 3D preview & audio controller
 var _preview: PreviewScript = null
+var _audio: WorkshopAudioScript = null
 
 # UI references
 var _hud_margin: MarginContainer = null
@@ -149,17 +155,20 @@ var _hud_root: VBoxContainer = null
 var _restore_ui_btn: Button = null
 
 # Top bar
+var _top_bar_panel: PanelContainer = null
 var _back_btn: Button = null
 var _title_lbl: Label = null
 var _drone_header_lbl: Label = null
 var _dirty_badge: Label = null
+var _lighting_row: HBoxContainer = null
+var _lighting_cycle_btn: Button = null
 var _lighting_buttons: Dictionary = {} # mode_id -> Button
 var _toggle_left_btn: Button = null
 var _toggle_right_btn: Button = null
 var _undo_btn: Button = null
 var _redo_btn: Button = null
 var _reset_design_btn: Button = null
-var _quality_lbl: Label = null
+var _quality_btn: Button = null
 var _lang_btn: Button = null
 var _hide_ui_btn: Button = null
 
@@ -172,6 +181,7 @@ var _category_badges: Dictionary = {}  # cat_id -> Label
 var _focus_pill: PanelContainer = null
 var _focus_pill_lbl: Label = null
 var _hint_lbl: Label = null
+var _cam_panel: PanelContainer = null
 var _view_buttons: Dictionary = {}     # view_id -> Button
 var _auto_rotate_btn: Button = null
 var _spin_btn: Button = null
@@ -191,8 +201,15 @@ var _drone_cards: Dictionary = {}      # preset_idx -> Button
 var _cancel_btn: Button = null
 var _apply_btn: Button = null
 var _test_flight_btn: Button = null
+var _toast_panel: PanelContainer = null
 var _status_toast_lbl: Label = null
+
+# Tracked non-blocking micro-animation tweens
 var _toast_tween: Tween = null
+var _inspector_tween: Tween = null
+var _left_drawer_tween: Tween = null
+var _right_drawer_tween: Tween = null
+var _dirty_pulse_tween: Tween = null
 
 
 func _ready() -> void:
@@ -200,10 +217,70 @@ func _ready() -> void:
 	_resolve_initial_preset()
 	_build_ui()
 	_connect_preview_signals()
+	var gfx := get_node_or_null("/root/Graphics")
+	if gfx != null:
+		if gfx.has_signal("quality_changed") and not gfx.quality_changed.is_connected(_on_graphics_quality_changed):
+			gfx.quality_changed.connect(_on_graphics_quality_changed)
+		if gfx.has_signal("eco_mode_changed") and not gfx.eco_mode_changed.is_connected(_on_graphics_eco_changed):
+			gfx.eco_mode_changed.connect(_on_graphics_eco_changed)
 	_load_preview_drone(_preview_preset, true)
 	_apply_responsive_layout()
 	get_viewport().size_changed.connect(_apply_responsive_layout)
 	_refresh_all_texts()
+
+
+func _process(delta: float) -> void:
+	if _audio != null and _preview != null:
+		_audio.update_propeller_spin(_preview.get_normalized_rpm(), delta)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_handle_back_action()
+
+
+func _handle_back_action() -> void:
+	if _eyedropper_3d_mode:
+		_eyedropper_3d_mode = false
+		if _active_color_picker != null and is_instance_valid(_active_color_picker):
+			_active_color_picker.set_3d_eyedropper_active(false)
+		return
+	if _sticker_place_3d_mode:
+		_sticker_place_3d_mode = false
+		if _preview != null:
+			_preview.set_surface_pick_no_focus(false)
+		if _active_sticker_editor != null and is_instance_valid(_active_sticker_editor):
+			_active_sticker_editor.set_place_3d_active(false)
+		return
+	if _ui_hidden:
+		_set_ui_hidden(false)
+		return
+	if _compact_mode and (_left_drawer_open or _right_drawer_open):
+		set_drawers_open(false, false, true)
+		return
+	_on_back_pressed()
+
+
+func _on_graphics_quality_changed(lvl: int) -> void:
+	if _preview != null:
+		_preview.apply_quality_settings(lvl)
+	if _thumb_renderer != null:
+		_thumb_renderer.apply_quality_level(lvl)
+	_refresh_quality_button()
+
+
+func _on_graphics_eco_changed(_enabled: bool) -> void:
+	if _preview != null:
+		_preview.apply_quality_settings()
+	_refresh_quality_button()
+
+
+func refresh_safe_area() -> void:
+	if _hud_margin != null and _hud_margin.has_method("_refresh"):
+		_hud_margin.call("_refresh")
+	_update_restore_btn_safe_position()
+	if _menu_frame_overlay != null:
+		_menu_frame_overlay.queue_redraw()
 
 
 func _resolve_initial_preset() -> void:
@@ -249,8 +326,13 @@ func _build_ui() -> void:
 	_thumb_renderer.name = "WorkshopThumbnailRenderer"
 	add_child(_thumb_renderer)
 
+	# 2c. Contextual workshop audio feedback & bench propeller loop
+	_audio = WorkshopAudioScript.new()
+	_audio.name = "WorkshopAudio"
+	add_child(_audio)
+
 	# 3. Safe-area responsive overlay HUD
-	_hud_margin = SafeMargins.new(_read_safe_area, Vector4i(14, 10, 14, 10))
+	_hud_margin = SafeMargins.new(_read_safe_area, Vector4i(12, 8, 12, 8))
 	_hud_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hud_margin)
@@ -292,41 +374,40 @@ func _build_ui() -> void:
 
 func _build_top_bar() -> Control:
 	var bar := PanelContainer.new()
+	_top_bar_panel = bar
 	bar.name = "TopBar"
-	bar.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(12, 7))
+	bar.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(10, 6))
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 10)
+	h.add_theme_constant_override("separation", 6)
 	bar.add_child(h)
 
 	_back_btn = Button.new()
 	_back_btn.name = "BackButton"
-	_back_btn.custom_minimum_size = Vector2(104, 36)
-	ThemeTokens.apply_button(_back_btn, "default", -1, 12, 6)
+	_back_btn.custom_minimum_size = Vector2(96, 36)
+	ThemeTokens.apply_button(_back_btn, "default", -1, 10, 6)
 	_back_btn.pressed.connect(_on_back_pressed)
 	h.add_child(_back_btn)
 
-	# Compact drawer toggles (shown only on narrow screens)
+	# Compact slide-out drawer toggle for Left Category Rail (mobile / narrow screens)
 	_toggle_left_btn = Button.new()
 	_toggle_left_btn.name = "ToggleLeftPanelButton"
 	_toggle_left_btn.text = "☰"
-	_toggle_left_btn.custom_minimum_size = Vector2(38, 36)
+	_toggle_left_btn.custom_minimum_size = Vector2(42, 38)
 	_toggle_left_btn.visible = false
 	ThemeTokens.apply_button(_toggle_left_btn, "ghost", -1, 8, 6)
-	_toggle_left_btn.pressed.connect(func():
-		_left_drawer_open = not _left_drawer_open
-		_apply_drawer_visibility()
-	)
+	_toggle_left_btn.pressed.connect(_on_toggle_left_drawer)
 	h.add_child(_toggle_left_btn)
 
-	# Title & active drone readout
+	# Title & active drone readout (flexible width so long names never overflow on mobile)
 	var title_box := VBoxContainer.new()
+	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_box.add_theme_constant_override("separation", 0)
 	h.add_child(title_box)
 
 	var title_row := HBoxContainer.new()
-	title_row.add_theme_constant_override("separation", 8)
+	title_row.add_theme_constant_override("separation", 6)
 	title_box.add_child(title_row)
 
 	_title_lbl = ThemeTokens.make_label("DRONE WORKSHOP", 15, ThemeTokens.text_primary(), "display")
@@ -336,42 +417,53 @@ func _build_top_bar() -> Control:
 	title_row.add_child(_dirty_badge)
 
 	_drone_header_lbl = ThemeTokens.make_label("", 12, ThemeTokens.accent(), "mono")
+	_drone_header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drone_header_lbl.clip_text = true
 	title_box.add_child(_drone_header_lbl)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	h.add_child(spacer)
-
-	# 5-mode studio lighting switcher
-	var light_box := HBoxContainer.new()
-	light_box.name = "LightingSwitcher"
-	light_box.add_theme_constant_override("separation", 4)
-	h.add_child(light_box)
+	# 5-mode studio lighting switcher (full row on desktop, compact cycle pill on mobile)
+	_lighting_row = HBoxContainer.new()
+	_lighting_row.name = "LightingSwitcher"
+	_lighting_row.add_theme_constant_override("separation", 4)
+	h.add_child(_lighting_row)
 
 	for mode_id in EnvScript.MODE_ORDER:
 		var btn := Button.new()
 		btn.name = "LightBtn_" + mode_id
 		btn.custom_minimum_size = Vector2(0, 32)
 		btn.add_theme_font_size_override("font_size", 11)
-		ThemeTokens.apply_button(btn, "ghost", 999, 10, 4)
+		ThemeTokens.apply_button(btn, "ghost", 999, 9, 4)
 		btn.pressed.connect(_on_lighting_mode_pressed.bind(mode_id))
-		light_box.add_child(btn)
+		_lighting_row.add_child(btn)
 		_lighting_buttons[mode_id] = btn
 
-	# Quality indicator pill
-	var q_pill := PanelContainer.new()
-	q_pill.add_theme_stylebox_override("panel", ThemeTokens.style_pill(
-			ThemeTokens.bg_secondary(), ThemeTokens.border(), 9, 4))
-	_quality_lbl = ThemeTokens.make_label("", 11, ThemeTokens.text_secondary(), "mono")
-	q_pill.add_child(_quality_lbl)
-	h.add_child(q_pill)
+	_lighting_cycle_btn = Button.new()
+	_lighting_cycle_btn.name = "LightingCycleButton"
+	_lighting_cycle_btn.custom_minimum_size = Vector2(0, 36)
+	_lighting_cycle_btn.add_theme_font_size_override("font_size", 11)
+	_lighting_cycle_btn.visible = false
+	ThemeTokens.apply_button(_lighting_cycle_btn, "selected", 999, 10, 4)
+	_lighting_cycle_btn.pressed.connect(func():
+		if _preview != null and _preview.get_studio_environment() != null:
+			var nxt := _preview.get_studio_environment().cycle_lighting_mode(1)
+			_show_toast(EnvScript.get_mode_description(nxt, ThemeTokens.is_en()), ThemeTokens.accent())
+	)
+	h.add_child(_lighting_cycle_btn)
+
+	# Interactive Quality tier switcher (LOW -> MEDIUM -> HIGH synced with Graphics & QualityManager)
+	_quality_btn = Button.new()
+	_quality_btn.name = "QualityCycleButton"
+	_quality_btn.custom_minimum_size = Vector2(0, 34)
+	_quality_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(_quality_btn, "ghost", 999, 9, 4)
+	_quality_btn.pressed.connect(_on_cycle_quality_pressed)
+	h.add_child(_quality_btn)
 
 	_undo_btn = Button.new()
 	_undo_btn.name = "UndoButton"
 	_undo_btn.text = "↶"
 	_undo_btn.disabled = true
-	_undo_btn.custom_minimum_size = Vector2(36, 34)
+	_undo_btn.custom_minimum_size = Vector2(36, 36)
 	_undo_btn.add_theme_font_size_override("font_size", 14)
 	ThemeTokens.apply_button(_undo_btn, "ghost", 8, 6, 4)
 	_undo_btn.pressed.connect(_on_undo_pressed)
@@ -381,7 +473,7 @@ func _build_top_bar() -> Control:
 	_redo_btn.name = "RedoButton"
 	_redo_btn.text = "↷"
 	_redo_btn.disabled = true
-	_redo_btn.custom_minimum_size = Vector2(36, 34)
+	_redo_btn.custom_minimum_size = Vector2(36, 36)
 	_redo_btn.add_theme_font_size_override("font_size", 14)
 	ThemeTokens.apply_button(_redo_btn, "ghost", 8, 6, 4)
 	_redo_btn.pressed.connect(_on_redo_pressed)
@@ -389,37 +481,34 @@ func _build_top_bar() -> Control:
 
 	_reset_design_btn = Button.new()
 	_reset_design_btn.name = "ResetDesignButton"
-	_reset_design_btn.custom_minimum_size = Vector2(0, 34)
+	_reset_design_btn.custom_minimum_size = Vector2(36, 36)
 	_reset_design_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_reset_design_btn, "ghost", 8, 9, 4)
+	ThemeTokens.apply_button(_reset_design_btn, "ghost", 8, 8, 4)
 	_reset_design_btn.pressed.connect(_on_reset_design_pressed)
 	h.add_child(_reset_design_btn)
 
 	_lang_btn = Button.new()
 	_lang_btn.name = "LanguageToggleButton"
-	_lang_btn.custom_minimum_size = Vector2(54, 34)
+	_lang_btn.custom_minimum_size = Vector2(44, 36)
 	_lang_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_lang_btn, "ghost", 8, 8, 4)
+	ThemeTokens.apply_button(_lang_btn, "ghost", 8, 6, 4)
 	_lang_btn.pressed.connect(_on_toggle_language)
 	h.add_child(_lang_btn)
 
 	_toggle_right_btn = Button.new()
 	_toggle_right_btn.name = "ToggleRightPanelButton"
-	_toggle_right_btn.text = "ℹ"
-	_toggle_right_btn.custom_minimum_size = Vector2(38, 36)
+	_toggle_right_btn.text = "⚙"
+	_toggle_right_btn.custom_minimum_size = Vector2(42, 38)
 	_toggle_right_btn.visible = false
 	ThemeTokens.apply_button(_toggle_right_btn, "ghost", 8, 8, 6)
-	_toggle_right_btn.pressed.connect(func():
-		_right_drawer_open = not _right_drawer_open
-		_apply_drawer_visibility()
-	)
+	_toggle_right_btn.pressed.connect(_on_toggle_right_drawer)
 	h.add_child(_toggle_right_btn)
 
 	_hide_ui_btn = Button.new()
 	_hide_ui_btn.name = "HideUIButton"
-	_hide_ui_btn.custom_minimum_size = Vector2(40, 34)
+	_hide_ui_btn.custom_minimum_size = Vector2(40, 36)
 	_hide_ui_btn.add_theme_font_size_override("font_size", 13)
-	ThemeTokens.apply_button(_hide_ui_btn, "ghost", 8, 10, 4)
+	ThemeTokens.apply_button(_hide_ui_btn, "ghost", 8, 8, 4)
 	_hide_ui_btn.pressed.connect(func(): _set_ui_hidden(true))
 	h.add_child(_hide_ui_btn)
 
@@ -433,9 +522,10 @@ func _build_middle_row() -> Control:
 	row.add_theme_constant_override("separation", 10)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	# Left Category Rail
+	# Left Category Rail (clips cleanly during smooth mobile slide-out drawer animation)
 	_left_panel = PanelContainer.new()
 	_left_panel.name = "LeftCategoryPanel"
+	_left_panel.clip_contents = true
 	_left_panel.custom_minimum_size = Vector2(184, 0)
 	_left_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_left_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(8, 8))
@@ -508,12 +598,25 @@ func _build_middle_row() -> Control:
 	open_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(open_stage)
 
-	# Toast message above camera controls
+	# Sleek pill-backed toast above camera controls (readable in both DAYLIGHT & NIGHT)
+	var toast_wrap := HBoxContainer.new()
+	toast_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+	toast_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(toast_wrap)
+
+	_toast_panel = PanelContainer.new()
+	_toast_panel.name = "StatusToastPill"
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_panel.visible = false
+	_toast_panel.modulate.a = 0.0
+	_toast_panel.add_theme_stylebox_override("panel", ThemeTokens.style_pill(
+			ThemeTokens.panel_dark(), ThemeTokens.border_accent(), 14, 5))
+	toast_wrap.add_child(_toast_panel)
+
 	_status_toast_lbl = ThemeTokens.make_label("", 12, ThemeTokens.success(), "bold")
 	_status_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_status_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_status_toast_lbl.modulate.a = 0.0
-	center.add_child(_status_toast_lbl)
+	_toast_panel.add_child(_status_toast_lbl)
 
 	# Subtle interaction hint
 	_hint_lbl = ThemeTokens.make_label("", 11, ThemeTokens.text_muted(), "ui")
@@ -528,6 +631,7 @@ func _build_middle_row() -> Control:
 	center.add_child(cam_bar_wrap)
 
 	var cam_panel := PanelContainer.new()
+	_cam_panel = cam_panel
 	cam_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(8, 5))
 	cam_bar_wrap.add_child(cam_panel)
 
@@ -587,9 +691,10 @@ func _build_middle_row() -> Control:
 	_reset_cam_btn.pressed.connect(_on_reset_camera)
 	actions_row.add_child(_reset_cam_btn)
 
-	# Right Context Inspector Panel
+	# Right Context Inspector Panel (clips cleanly during smooth mobile slide-out drawer animation)
 	_right_panel = PanelContainer.new()
 	_right_panel.name = "RightInspectorPanel"
+	_right_panel.clip_contents = true
 	_right_panel.custom_minimum_size = Vector2(316, 0)
 	_right_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_right_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(12, 10))
@@ -789,6 +894,8 @@ func _on_undo_pressed() -> void:
 		_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
 	_apply_working_config()
 	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_undo_redo(false)
 	_show_toast(ThemeTokens.tx("↶ Скасовано дію (Undo)", "↶ Undone"), ThemeTokens.text_secondary())
 
 
@@ -803,6 +910,8 @@ func _on_redo_pressed() -> void:
 		_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
 	_apply_working_config()
 	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_undo_redo(true)
 	_show_toast(ThemeTokens.tx("↷ Повернено дію (Redo)", "↷ Redone"), ThemeTokens.text_secondary())
 
 
@@ -846,6 +955,8 @@ func _on_preview_surface_clicked(hit: Dictionary) -> void:
 		return
 	var zone_id: String = str(hit.get("zone", ""))
 	if not StickerManager.is_zone_sticker_eligible(zone_id):
+		if _audio != null:
+			_audio.play_warning()
 		var zlbl := PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en())
 		_show_toast(
 			ThemeTokens.tx("🚫 На «%s» не можна клеїти наклейки (оптика/гвинти/мотори)", "🚫 Cannot place stickers on %s (optics/props/motors)") % zlbl,
@@ -865,6 +976,8 @@ func _on_preview_surface_clicked(hit: Dictionary) -> void:
 		_commit_history()
 		_apply_working_config()
 		_rebuild_inspector()
+		if _audio != null:
+			_audio.play_part_install()
 		var face_lbl := StickerManager.get_face_label(int(placement["face"]), ThemeTokens.is_en(), true)
 		_show_toast(
 			ThemeTokens.tx("☆ Наклейку розміщено на %s (%s)", "☆ Sticker placed on %s (%s)") % [PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en()), face_lbl],
@@ -885,6 +998,8 @@ func _on_preview_part_clicked(zone_id: String, mesh_name: String, is_protected: 
 			_active_color_picker.set_3d_eyedropper_active(false)
 			_active_color_picker.set_color(sampled, true)
 		_on_picker_color_changed(sampled, true)
+		if _audio != null:
+			_audio.play_select(1.12)
 		_show_toast(
 			ThemeTokens.tx("Піпетка: %s", "Eyedropper: %s") % PaletteScript.to_hex(sampled),
 			ThemeTokens.accent()
@@ -894,6 +1009,8 @@ func _on_preview_part_clicked(zone_id: String, mesh_name: String, is_protected: 
 	# While inside PAINT or MATERIALS, clicking a 3D part selects that zone as active paint target!
 	if _active_category in ["paint", "materials"]:
 		if is_protected or zone_id == "leds":
+			if _audio != null:
+				_audio.play_warning()
 			var prot_lbl := PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en())
 			_show_toast(
 				ThemeTokens.tx("🔒 %s — захищено від фарбування", "🔒 %s — protected from paint") % prot_lbl,
@@ -905,6 +1022,8 @@ func _on_preview_part_clicked(zone_id: String, mesh_name: String, is_protected: 
 		_selected_mesh_name = mesh_name
 		if _paint_scope == "whole":
 			_paint_scope = "zone"
+		if _audio != null:
+			_audio.play_select(1.06)
 		_rebuild_inspector()
 		_update_focus_pill()
 		_show_toast(
@@ -919,6 +1038,11 @@ func _on_preview_part_clicked(zone_id: String, mesh_name: String, is_protected: 
 	_active_category = target_cat
 	if not is_protected and PartClassifier.is_paintable_zone(zone_id):
 		_active_paint_zone = zone_id
+	if _audio != null:
+		if is_protected:
+			_audio.play_warning()
+		else:
+			_audio.play_select(1.04)
 	_update_category_button_styles()
 	_rebuild_inspector()
 	_update_focus_pill()
@@ -937,7 +1061,10 @@ func _on_auto_rotate_changed(_enabled: bool) -> void:
 	_refresh_studio_action_buttons()
 
 
-func _on_spin_mode_changed(_mode: int) -> void:
+func _on_spin_mode_changed(mode: int) -> void:
+	if _audio != null and _prev_spin_mode == PreviewScript.SpinMode.STOPPED and mode != PreviewScript.SpinMode.STOPPED:
+		_audio.play_prop_spin_engage()
+	_prev_spin_mode = mode
 	_refresh_studio_action_buttons()
 	if _active_category == "propellers":
 		_rebuild_inspector()
@@ -986,10 +1113,16 @@ func _rebuild_inspector() -> void:
 	else:
 		_populate_zone_inspector()
 
-	# Subtle 150ms fade-in transition (non-blocking)
-	_inspector_vbox.modulate.a = 0.35
-	var tw := create_tween()
-	tw.tween_property(_inspector_vbox, "modulate:a", 1.0, 0.16)
+	# Smooth tracked 180ms fade-in transition (non-blocking; kills prior tween cleanly)
+	if _inspector_tween != null and _inspector_tween.is_valid():
+		_inspector_tween.kill()
+	if DisplayServer.get_name() != "headless":
+		_inspector_vbox.modulate.a = 0.25
+		_inspector_tween = create_tween()
+		_inspector_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_inspector_tween.tween_property(_inspector_vbox, "modulate:a", 1.0, 0.18)
+	else:
+		_inspector_vbox.modulate.a = 1.0
 
 
 func _populate_drone_specs_inspector() -> void:
@@ -1553,7 +1686,7 @@ func _populate_materials_inspector() -> void:
 	_inspector_vbox.add_child(open_paint_btn)
 
 
-func _on_picker_color_changed(color: Color, _commit_recent: bool) -> void:
+func _on_picker_color_changed(color: Color, commit_recent: bool) -> void:
 	if _working_config == null or _preview == null:
 		return
 	var cls := _preview.get_classification()
@@ -1577,9 +1710,15 @@ func _on_picker_color_changed(color: Color, _commit_recent: bool) -> void:
 					if not k.is_empty():
 						clear_keys.append(k)
 				_working_config.clear_mesh_overrides_for_keys(clear_keys)
-	_apply_working_config()
-	if _commit_recent:
+	if commit_recent:
+		_apply_working_config()
 		_commit_history()
+		if _audio != null:
+			_audio.play_select(1.05)
+	else:
+		# Zero-hitch uniform-only live drag path (< 0.2 ms, skips swatch & stats rebuilds!)
+		_preview.update_zone_colors_fast(_working_config)
+		_update_header_state()
 
 
 func _on_material_selected(material_id: String) -> void:
@@ -1759,6 +1898,8 @@ func _on_design_preset_selected(preset_id: String) -> void:
 	_apply_working_config()
 	_commit_history()
 	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_confirm()
 	var pdef := PresetDefScript.get_preset(preset_id) as PresetDefScript
 	var pname := pdef.get_label(ThemeTokens.is_en()) if pdef != null else preset_id.to_upper()
 	_show_toast(
@@ -1806,6 +1947,8 @@ func _on_save_my_build_requested(build_name: String, overwrite_build_id: String 
 	_working_config.build_name = str(saved["name"])
 	_commit_selected_drone()
 	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_confirm()
 	_show_toast(
 		ThemeTokens.tx("★ Збірку «%s» збережено та активовано", "★ Build «%s» saved & activated") % str(saved["name"]),
 		ThemeTokens.success()
@@ -2004,6 +2147,8 @@ func _on_sticker_added(params: Dictionary) -> void:
 	_commit_history()
 	_apply_working_config()
 	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_part_install()
 	_show_toast(
 		ThemeTokens.tx("☆ Додано: %s", "☆ Added: %s") % StickerManager.get_layer_display_name(added, ThemeTokens.is_en()),
 		ThemeTokens.success()
@@ -2167,6 +2312,8 @@ func _populate_parts_inspector() -> void:
 	)
 	_active_parts_editor.fpv_view_requested.connect(func(): _on_quick_view_pressed("FPV"))
 	_active_parts_editor.compatibility_message.connect(func(msg: String, is_err: bool):
+		if _audio != null:
+			_audio.play_warning()
 		_show_toast(msg, ThemeTokens.error() if is_err else ThemeTokens.warning())
 	)
 	_active_parts_editor.reset_category_requested.connect(_on_reset_category_parts)
@@ -2198,12 +2345,22 @@ func _populate_parts_inspector() -> void:
 func _on_parts_changed(parts_dict: Dictionary, commit_hist: bool) -> void:
 	if _working_config == null:
 		return
-	var prev_frame := str(_working_config.get_parts().get("frame", "frame_stock"))
+	var prev_parts := _working_config.get_parts()
+	var prev_frame := str(prev_parts.get("frame", "frame_stock"))
+	var part_swapped := false
+	for k in ["frame", "propellers", "motors", "battery", "camera", "antenna"]:
+		if str(prev_parts.get(k, "")) != str(parts_dict.get(k, "")):
+			part_swapped = true
+			break
+	if not part_swapped and (prev_parts.get("accessories", []) as Array).size() != (parts_dict.get("accessories", []) as Array).size():
+		part_swapped = true
 	_working_config.set_parts(parts_dict)
 	var next_frame := str(_working_config.get_parts().get("frame", "frame_stock"))
 	_apply_working_config()
 	if commit_hist:
 		_commit_history()
+	if _audio != null and part_swapped:
+		_audio.play_part_install()
 	if prev_frame != next_frame:
 		var fdef := PartDefScript.get_part(next_frame) as PartDefScript
 		var flbl := fdef.get_label(ThemeTokens.is_en()) if fdef != null else next_frame
@@ -2494,7 +2651,7 @@ func _rebuild_drone_strip() -> void:
 
 		var card := Button.new()
 		card.name = "DroneCard_%d" % i
-		card.custom_minimum_size = Vector2(158, 72)
+		card.custom_minimum_size = Vector2(138, 52) if _short_mode else Vector2(158, 72)
 		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		card.clip_text = true
@@ -2553,13 +2710,20 @@ func _update_drone_card_styles() -> void:
 # ==============================================================================
 func _on_drone_card_pressed(preset_idx: int, unlocked: bool, price: int) -> void:
 	if not unlocked:
+		if _audio != null:
+			_audio.play_warning()
 		_show_toast(
 				ThemeTokens.tx("Потрібно відкрити в Ангарі за ◈ %d монет", "Unlock in Hangar for ◈ %d coins") % price,
 				ThemeTokens.warning())
 		return
 	if preset_idx == _preview_preset:
 		return
+	if _audio != null:
+		_audio.play_select(1.04)
 	_load_preview_drone(preset_idx, false)
+	var card := _drone_cards.get(preset_idx) as Control
+	if card != null:
+		_pulse_control(card)
 
 
 func _on_filter_selected(filter_id: String) -> void:
@@ -2582,10 +2746,38 @@ func _on_category_selected(cat_id: String) -> void:
 		_selected_zone = ""
 		_selected_mesh_name = ""
 	_update_category_button_styles()
+	var cbtn := _category_buttons.get(cat_id) as Control
+	if cbtn != null:
+		_pulse_control(cbtn)
 	if _preview != null:
 		_preview.focus_category(cat_id)
+	if _audio != null:
+		_audio.play_camera_focus()
 	_rebuild_inspector()
 	_update_focus_pill()
+	# On narrow mobile screens, picking a category automatically slides out the left rail
+	# and opens the right inspector so the user can edit immediately while keeping the drone visible.
+	if _compact_mode and _should_mutually_exclude_drawers() and _left_drawer_open:
+		_left_drawer_open = false
+		_right_drawer_open = true
+		_apply_drawer_visibility(true)
+
+
+func _on_cycle_quality_pressed() -> void:
+	var nxt := (QualityManager.level() + 1) % 3
+	var gfx := get_node_or_null("/root/Graphics")
+	if gfx != null and gfx.has_method("apply_quality_preset"):
+		gfx.call("apply_quality_preset", nxt)
+		if gfx.has_method("save_graphics_settings"):
+			gfx.call("save_graphics_settings")
+	else:
+		_on_graphics_quality_changed(nxt)
+	if _audio != null:
+		_audio.play_select(1.08)
+	_show_toast(
+		ThemeTokens.tx("Графіка майстерні: %s", "Workshop Quality: %s") % QualityManager.level_name(nxt).to_upper(),
+		ThemeTokens.accent()
+	)
 
 
 func _on_lighting_mode_pressed(mode_id: String) -> void:
@@ -2607,6 +2799,8 @@ func _on_quick_view_pressed(view_id: String) -> void:
 		if view_id == "FPV":
 			_preview.refresh_fpv_camera_tilt()
 		cam.set_quick_view(view_id)
+		if _audio != null:
+			_audio.play_camera_focus()
 
 
 func _on_toggle_auto_rotate() -> void:
@@ -2637,11 +2831,17 @@ func _on_reset_camera() -> void:
 		var cam := _preview.get_workshop_camera()
 		if cam != null:
 			cam.reset_view()
+	if _audio != null:
+		_audio.play_camera_focus()
 	_update_focus_pill()
 
 
 func _on_apply_pressed() -> void:
 	_commit_selected_drone()
+	if _audio != null:
+		_audio.play_confirm()
+	if _apply_btn != null:
+		_pulse_control(_apply_btn)
 	_show_toast(
 			ThemeTokens.tx("✓ Дизайн і дрон %s збережено", "✓ Saved %s & customization") % DroneCatalog.get_drone_name(_preview_preset),
 			ThemeTokens.success())
@@ -2706,10 +2906,7 @@ func _on_test_flight_pressed() -> void:
 	Global.save_menu_settings()
 
 	var scene_path: String = str(TEST_FLIGHT_SCENES[sel_map])
-	if _thumb_renderer != null:
-		_thumb_renderer.release_resources()
-	if _preview != null:
-		_preview.release_resources()
+	_release_workshop_resources()
 
 	var sl := get_node_or_null("/root/SceneLoader")
 	if sl != null and sl.has_method("start_level_load"):
@@ -2723,19 +2920,36 @@ func _on_test_flight_pressed() -> void:
 	get_tree().change_scene_to_file(scene_path)
 
 
-func _exit_tree() -> void:
-	if _toast_tween != null and _toast_tween.is_valid():
-		_toast_tween.kill()
+func _release_workshop_resources() -> void:
+	for tw in [_toast_tween, _inspector_tween, _left_drawer_tween, _right_drawer_tween, _dirty_pulse_tween]:
+		if tw != null and tw.is_valid():
+			tw.kill()
 	_toast_tween = null
+	_inspector_tween = null
+	_left_drawer_tween = null
+	_right_drawer_tween = null
+	_dirty_pulse_tween = null
+	if _audio != null and is_instance_valid(_audio):
+		_audio.release_resources()
 	if _thumb_renderer != null and is_instance_valid(_thumb_renderer):
 		_thumb_renderer.release_resources()
+	if _preview != null and is_instance_valid(_preview):
+		_preview.release_resources()
+	CustomizationScript.release_workshop_ui_caches(false)
+
+
+func _exit_tree() -> void:
+	var gfx := get_node_or_null("/root/Graphics")
+	if gfx != null:
+		if gfx.has_signal("quality_changed") and gfx.quality_changed.is_connected(_on_graphics_quality_changed):
+			gfx.quality_changed.disconnect(_on_graphics_quality_changed)
+		if gfx.has_signal("eco_mode_changed") and gfx.eco_mode_changed.is_connected(_on_graphics_eco_changed):
+			gfx.eco_mode_changed.disconnect(_on_graphics_eco_changed)
+	_release_workshop_resources()
 
 
 func _on_back_pressed() -> void:
-	if _thumb_renderer != null:
-		_thumb_renderer.release_resources()
-	if _preview != null:
-		_preview.release_resources()
+	_release_workshop_resources()
 	var target := str(Global.get("workshop_return_scene")) if Global.get("workshop_return_scene") != null else ""
 	if target.is_empty() or not ResourceLoader.exists(target):
 		target = MOBILE_MENU_SCENE if (MenuUI.is_mobile_ui() or OS.has_feature("mobile")) else MAIN_MENU_SCENE
@@ -2762,46 +2976,255 @@ func _set_ui_hidden(hidden: bool) -> void:
 		_menu_frame_overlay.visible = not hidden
 	if _restore_ui_btn != null:
 		_restore_ui_btn.visible = hidden
+		if hidden:
+			_update_restore_btn_safe_position()
+
+
+func _update_restore_btn_safe_position() -> void:
+	if _restore_ui_btn == null:
+		return
+	var safe := _read_safe_area()
+	var right_pad := maxf(16.0, float(safe.get("right", 0.0)) + 12.0)
+	var top_pad := maxf(12.0, float(safe.get("top", 0.0)) + 10.0)
+	_restore_ui_btn.offset_right = -right_pad
+	_restore_ui_btn.offset_left = -(right_pad + 174.0)
+	_restore_ui_btn.offset_top = top_pad
+	_restore_ui_btn.offset_bottom = top_pad + 42.0
 
 
 # ==============================================================================
-# RESPONSIVE & TEXT REFRESH
+# RESPONSIVE, MOBILE SAFE AREA & SLIDE-OUT DRAWERS
 # ==============================================================================
+func is_compact_mode() -> bool:
+	return _compact_mode
+
+
+func is_left_drawer_open() -> bool:
+	return _left_drawer_open
+
+
+func is_right_drawer_open() -> bool:
+	return _right_drawer_open
+
+
+func _should_mutually_exclude_drawers() -> bool:
+	var sz := get_viewport_rect().size
+	return sz.x < 1160.0 or sz.y < 640.0 or ThemeTokens.is_volt_style()
+
+
+func _on_toggle_left_drawer() -> void:
+	var next_open := not _left_drawer_open
+	_left_drawer_open = next_open
+	if next_open and _compact_mode and _should_mutually_exclude_drawers():
+		_right_drawer_open = false
+	_apply_drawer_visibility(true)
+
+
+func _on_toggle_right_drawer() -> void:
+	var next_open := not _right_drawer_open
+	_right_drawer_open = next_open
+	if next_open and _compact_mode and _should_mutually_exclude_drawers():
+		_left_drawer_open = false
+	_apply_drawer_visibility(true)
+
+
+func set_drawers_open(left_open: bool, right_open: bool, animate: bool = false) -> void:
+	_left_drawer_open = left_open
+	_right_drawer_open = right_open
+	_apply_drawer_visibility(animate)
+
+
 func _apply_responsive_layout() -> void:
 	var vp_sz := get_viewport_rect().size
-	_compact_mode = vp_sz.x < 1080.0 or MenuUI.is_mobile_ui()
+	var prev_short := _short_mode
+	_compact_mode = vp_sz.x < 1160.0 or vp_sz.y < 640.0 or ThemeTokens.is_volt_style()
+	_short_mode = vp_sz.y < 640.0 or ThemeTokens.is_volt_style()
+	var very_narrow := vp_sz.x < 960.0
+
 	if _menu_frame_overlay != null:
 		_menu_frame_overlay.queue_redraw()
+	if _hud_root != null:
+		_hud_root.add_theme_constant_override("separation", 5 if _short_mode else 8)
 	if _toggle_left_btn != null:
 		_toggle_left_btn.visible = _compact_mode
 	if _toggle_right_btn != null:
 		_toggle_right_btn.visible = _compact_mode
+	if _lighting_row != null:
+		_lighting_row.visible = not _compact_mode
+	if _lighting_cycle_btn != null:
+		_lighting_cycle_btn.visible = _compact_mode
 
-	if _left_panel != null:
-		_left_panel.custom_minimum_size.x = 152.0 if _compact_mode else 186.0
-	if _right_panel != null:
-		_right_panel.custom_minimum_size.x = 266.0 if _compact_mode else 318.0
+	if _back_btn != null:
+		_back_btn.custom_minimum_size = Vector2(44, 38) if very_narrow else Vector2(96, 36)
+	if _title_lbl != null:
+		_title_lbl.add_theme_font_size_override("font_size", 13 if _compact_mode else 15)
+	if _drone_header_lbl != null:
+		_drone_header_lbl.add_theme_font_size_override("font_size", 11 if _compact_mode else 12)
+	if _hint_lbl != null:
+		_hint_lbl.visible = not _short_mode
 
-	if _compact_mode and vp_sz.x < 920.0:
+	# Adapt bottom strip height & compact camera bar for short smartphone landscape screens
+	if _drone_strip_scroll != null:
+		_drone_strip_scroll.custom_minimum_size.y = 56.0 if _short_mode else 82.0
+	for fid in _filter_buttons.keys():
+		var fbtn := _filter_buttons[fid] as Button
+		if fbtn != null:
+			fbtn.custom_minimum_size = Vector2(72, 18) if _short_mode else Vector2(84, 24)
+			fbtn.add_theme_font_size_override("font_size", 9 if _short_mode else 11)
+	if _bottom_panel != null:
+		_bottom_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(8 if _short_mode else 10, 5 if _short_mode else 8))
+	if _cancel_btn != null:
+		_cancel_btn.custom_minimum_size = Vector2(76, 30) if _short_mode else Vector2(96, 36)
+		_cancel_btn.add_theme_font_size_override("font_size", 10 if _short_mode else 12)
+	if _apply_btn != null:
+		_apply_btn.custom_minimum_size = Vector2(98, 30) if _short_mode else Vector2(124, 36)
+		_apply_btn.add_theme_font_size_override("font_size", 10 if _short_mode else 12)
+	if _test_flight_btn != null:
+		_test_flight_btn.custom_minimum_size = Vector2(180, 30) if _short_mode else Vector2(226, 36)
+		_test_flight_btn.add_theme_font_size_override("font_size", 10 if _short_mode else 12)
+	if prev_short != _short_mode and _drone_strip_hbox != null:
+		_rebuild_drone_strip()
+
+	# Compact camera bar padding & font sizes on narrow screens so all 8 views fit with zero overflow
+	if _cam_panel != null:
+		_cam_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(5 if _compact_mode else 8, 3 if _compact_mode else 5))
+	for vid in _view_buttons.keys():
+		var vbtn := _view_buttons[vid] as Button
+		if vbtn != null:
+			vbtn.custom_minimum_size = Vector2(0, 24 if _short_mode else 28)
+			vbtn.add_theme_font_size_override("font_size", 9 if _compact_mode else 11)
+	for ab in [_auto_rotate_btn, _spin_btn, _highlight_toggle_btn, _reset_cam_btn]:
+		if ab != null:
+			ab.custom_minimum_size = Vector2(0, 24 if _short_mode else 28)
+			ab.add_theme_font_size_override("font_size", 9 if _compact_mode else 11)
+
+	_left_target_w = clampf(vp_sz.x * 0.21, 148.0, 174.0) if _compact_mode else 186.0
+	_right_target_w = clampf(vp_sz.x * 0.34, 248.0, 304.0) if _compact_mode else 318.0
+
+	if _compact_mode and _should_mutually_exclude_drawers():
 		_left_drawer_open = false
 		_right_drawer_open = false
 	else:
 		_left_drawer_open = true
 		_right_drawer_open = true
-	_apply_drawer_visibility()
+
+	_apply_drawer_visibility(false)
+	_update_restore_btn_safe_position()
+	_refresh_compact_labels()
 
 
-func _apply_drawer_visibility() -> void:
-	if _left_panel != null:
-		_left_panel.visible = (not _compact_mode) or _left_drawer_open
-	if _right_panel != null:
-		_right_panel.visible = (not _compact_mode) or _right_drawer_open
+func _apply_drawer_visibility(animate: bool = false) -> void:
+	var can_anim := animate and is_inside_tree() and DisplayServer.get_name() != "headless"
+	var show_left := (not _compact_mode) or _left_drawer_open
+	var show_right := (not _compact_mode) or _right_drawer_open
+
+	_set_drawer_panel_state(_left_panel, show_left, _left_target_w, can_anim, true)
+	_set_drawer_panel_state(_right_panel, show_right, _right_target_w, can_anim, false)
+
+	if _toggle_left_btn != null:
+		ThemeTokens.apply_button(_toggle_left_btn, "selected" if _left_drawer_open else "ghost", 8, 8, 6)
+	if _toggle_right_btn != null:
+		ThemeTokens.apply_button(_toggle_right_btn, "selected" if _right_drawer_open else "ghost", 8, 8, 6)
+
+
+func _set_drawer_panel_state(panel: PanelContainer, open: bool, target_w: float,
+		animate: bool, is_left: bool) -> void:
+	if panel == null:
+		return
+	var prev_tw := _left_drawer_tween if is_left else _right_drawer_tween
+	if prev_tw != null and prev_tw.is_valid():
+		prev_tw.kill()
+
+	if not animate:
+		panel.visible = open
+		panel.custom_minimum_size.x = target_w if open else 0.0
+		panel.modulate.a = 1.0 if open else 0.0
+		if is_left:
+			_left_drawer_tween = null
+		else:
+			_right_drawer_tween = null
+		return
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if open:
+		if not panel.visible:
+			panel.custom_minimum_size.x = 0.0
+			panel.modulate.a = 0.0
+			panel.visible = true
+		tw.tween_property(panel, "custom_minimum_size:x", target_w, 0.20)
+		tw.tween_property(panel, "modulate:a", 1.0, 0.16)
+	else:
+		tw.tween_property(panel, "custom_minimum_size:x", 0.0, 0.18)
+		tw.tween_property(panel, "modulate:a", 0.0, 0.14)
+		tw.chain().tween_callback(func():
+			if is_instance_valid(panel):
+				panel.visible = false
+		)
+	if is_left:
+		_left_drawer_tween = tw
+	else:
+		_right_drawer_tween = tw
+
+
+func _refresh_compact_labels() -> void:
+	var en := ThemeTokens.is_en()
+	var very_narrow := get_viewport_rect().size.x < 960.0
+	if _back_btn != null:
+		_back_btn.text = "←" if very_narrow else ("← " + ("BACK" if en else "НАЗАД"))
+	if _reset_design_btn != null:
+		_reset_design_btn.text = "↺" if _compact_mode else ("↺ RESET" if en else "↺ СКИД")
+	if _cancel_btn != null:
+		_cancel_btn.text = ("✕" if very_narrow else ("CANCEL" if en else "СКАСУВАТИ"))
+	if _apply_btn != null:
+		_apply_btn.text = ("✓ SAVE" if en else "✓ ОК") if very_narrow else ("✓ APPLY" if en else "✓ ЗАСТОСУВАТИ")
+	if _test_flight_btn != null:
+		_test_flight_btn.text = ("▶ FLY" if en else "▶ ПОЛІТ") if very_narrow else ("▶ TEST FLIGHT" if en else "▶ ТЕСТОВИЙ ПОЛІТ")
+
+	var short_views_ua := {"ISOMETRIC": "3D", "FRONT": "Пер", "BACK": "Зад", "LEFT": "Лів", "RIGHT": "Пр", "TOP": "Верх", "BOTTOM": "Низ", "FPV": "FPV"}
+	var short_views_en := {"ISOMETRIC": "3D", "FRONT": "Frt", "BACK": "Bck", "LEFT": "L", "RIGHT": "R", "TOP": "Top", "BOTTOM": "Bot", "FPV": "FPV"}
+	for vid in CamScript.VIEW_ORDER:
+		var vbtn := _view_buttons.get(vid) as Button
+		if vbtn != null:
+			vbtn.text = str((short_views_en if en else short_views_ua).get(vid, vid)) if _compact_mode \
+					else CamScript.get_view_label(vid, en)
+	_refresh_quality_button()
+	_refresh_lighting_cycle_button()
+	_update_quick_view_styles()
+	_refresh_studio_action_buttons()
+
+
+func _refresh_quality_button() -> void:
+	if _quality_btn == null:
+		return
+	var en := ThemeTokens.is_en()
+	var lvl := QualityManager.level()
+	if _preview != null and _preview._quality_level >= 0:
+		lvl = _preview._quality_level
+	var short_names: Array = ["LOW", "MED", "HIGH"] if en else ["НИЗ", "СЕР", "ВИС"]
+	var q_short := str(short_names[clampi(lvl, 0, 2)])
+	var q_full := QualityManager.level_name(lvl).to_upper()
+	_quality_btn.text = q_short if _compact_mode else (("GFX: %s" if en else "ГРАФІКА: %s") % q_full)
+	_quality_btn.tooltip_text = ThemeTokens.tx(
+		"Рівень графіки майстерні (%s) — натисніть для перемикання" % q_full,
+		"Workshop Quality Tier (%s) — tap to switch" % q_full
+	)
+
+
+func _refresh_lighting_cycle_button() -> void:
+	if _lighting_cycle_btn == null:
+		return
+	var active_mode := "STUDIO"
+	if _preview != null and _preview.get_studio_environment() != null:
+		active_mode = _preview.get_studio_environment().get_lighting_mode()
+	var lbl := EnvScript.get_mode_label(active_mode, ThemeTokens.is_en())
+	var icon := "☾" if active_mode == "NIGHT" else "☀"
+	_lighting_cycle_btn.text = "%s %s ▸" % [icon, lbl]
 
 
 func _refresh_all_texts() -> void:
 	var en := ThemeTokens.is_en()
-	if _back_btn != null:
-		_back_btn.text = "← " + ("BACK" if en else "НАЗАД")
 	if _title_lbl != null:
 		_title_lbl.text = "DRONE WORKSHOP"
 	if _lang_btn != null:
@@ -2811,16 +3234,16 @@ func _refresh_all_texts() -> void:
 		_hide_ui_btn.tooltip_text = "Hide UI (H)" if en else "Сховати інтерфейс (H)"
 	if _restore_ui_btn != null:
 		_restore_ui_btn.text = "⛶  " + ("SHOW UI" if en else "ПОКАЗАТИ UI")
-	if _quality_lbl != null:
-		var q_name := QualityManager.level_name(QualityManager.level()).to_upper()
-		_quality_lbl.text = ("GFX: %s" if en else "ГРАФІКА: %s") % q_name
 	if _undo_btn != null:
 		_undo_btn.tooltip_text = "Undo (Ctrl+Z)" if en else "Скасувати (Ctrl+Z)"
 	if _redo_btn != null:
 		_redo_btn.tooltip_text = "Redo (Ctrl+Y)" if en else "Повернути (Ctrl+Y)"
 	if _reset_design_btn != null:
-		_reset_design_btn.text = "↺ RESET" if en else "↺ СКИД"
 		_reset_design_btn.tooltip_text = "Reset drone to factory finish" if en else "Скинути дрон до заводського вигляду"
+	if _toggle_left_btn != null:
+		_toggle_left_btn.tooltip_text = "Categories drawer" if en else "Панель категорій"
+	if _toggle_right_btn != null:
+		_toggle_right_btn.tooltip_text = "Inspector drawer" if en else "Панель параметрів"
 	if _hint_lbl != null:
 		_hint_lbl.text = "Drag to orbit 360° · Wheel / Pinch to zoom · Click a 3D part to inspect" if en \
 				else "Перетягуйте для огляду 360° · Колесо / Pinch — масштаб · Клік по деталі — фокус"
@@ -2853,6 +3276,7 @@ func _refresh_all_texts() -> void:
 		if vbtn != null:
 			vbtn.text = CamScript.get_view_label(vid, en)
 
+	_refresh_compact_labels()
 	_update_header_state()
 	_update_category_button_styles()
 	_update_lighting_button_styles()
@@ -2870,10 +3294,31 @@ func _update_header_state() -> void:
 			DroneCatalog.get_drone_tag(_preview_preset),
 			build_sfx
 		]
+	var dirty := _is_dirty()
 	if _dirty_badge != null:
-		_dirty_badge.text = ThemeTokens.tx("● НЕЗБЕРЕЖЕНО", "● UNSAVED") if _is_dirty() else ""
+		_dirty_badge.text = ThemeTokens.tx("● НЕЗБЕРЕЖЕНО", "● UNSAVED") if dirty else ""
+		if dirty:
+			if (_dirty_pulse_tween == null or not _dirty_pulse_tween.is_valid()) \
+					and is_inside_tree() and DisplayServer.get_name() != "headless":
+				_dirty_pulse_tween = create_tween().set_loops()
+				_dirty_pulse_tween.tween_property(_dirty_badge, "modulate:a", 0.45, 0.72)
+				_dirty_pulse_tween.tween_property(_dirty_badge, "modulate:a", 1.0, 0.72)
+		else:
+			if _dirty_pulse_tween != null and _dirty_pulse_tween.is_valid():
+				_dirty_pulse_tween.kill()
+			_dirty_pulse_tween = null
+			_dirty_badge.modulate.a = 1.0
 	if _reset_design_btn != null:
 		_reset_design_btn.disabled = (_working_config == null or _working_config.is_factory())
+
+
+func _pulse_control(ctrl: Control) -> void:
+	if ctrl == null or not is_instance_valid(ctrl) or not is_inside_tree() or DisplayServer.get_name() == "headless":
+		return
+	var tw := create_tween()
+	tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ctrl, "modulate", Color(1.22, 1.22, 1.22, 1.0), 0.065)
+	tw.tween_property(ctrl, "modulate", Color.WHITE, 0.10)
 
 
 func _update_category_badges(classification: Dictionary) -> void:
@@ -2932,40 +3377,52 @@ func _update_lighting_button_styles() -> void:
 		var btn := _lighting_buttons[mode_id] as Button
 		if btn != null:
 			ThemeTokens.apply_button(btn, "selected" if str(mode_id) == active_mode else "ghost", 999, 10, 4)
+	_refresh_lighting_cycle_button()
 
 
 func _update_quick_view_styles() -> void:
 	var active_view := "ISOMETRIC"
 	if _preview != null and _preview.get_workshop_camera() != null:
 		active_view = _preview.get_workshop_camera().get_active_view()
+	var ph := 5 if _compact_mode else 8
+	var pv := 2 if _short_mode else 3
 	for vid in _view_buttons.keys():
 		var btn := _view_buttons[vid] as Button
 		if btn != null:
-			ThemeTokens.apply_button(btn, "selected" if str(vid) == active_view else "ghost", 6, 8, 3)
+			ThemeTokens.apply_button(btn, "selected" if str(vid) == active_view else "ghost", 6, ph, pv)
 
 
 func _refresh_studio_action_buttons() -> void:
 	var en := ThemeTokens.is_en()
+	var ph := 6 if _compact_mode else 10
+	var pv := 2 if _short_mode else 3
 	if _auto_rotate_btn != null and _preview != null and _preview.get_workshop_camera() != null:
 		var auto_on := _preview.get_workshop_camera().is_auto_rotate()
-		_auto_rotate_btn.text = ("⟳ Auto: ON" if auto_on else "⏸ Auto: OFF") if en \
-				else ("⟳ Авто: УВІМК" if auto_on else "⏸ Авто: ВИМК")
-		ThemeTokens.apply_button(_auto_rotate_btn, "selected" if auto_on else "ghost", 6, 10, 3)
+		if _compact_mode:
+			_auto_rotate_btn.text = ("⟳ ON" if auto_on else "⏸ OFF") if en else ("⟳ Авто" if auto_on else "⏸ Авто")
+		else:
+			_auto_rotate_btn.text = ("⟳ Auto: ON" if auto_on else "⏸ Auto: OFF") if en \
+					else ("⟳ Авто: УВІМК" if auto_on else "⏸ Авто: ВИМК")
+		ThemeTokens.apply_button(_auto_rotate_btn, "selected" if auto_on else "ghost", 6, ph, pv)
 
 	if _spin_btn != null and _preview != null:
 		var sm := _preview.get_spin_mode()
 		var sm_lbl := PreviewScript.get_spin_mode_label(sm, en)
-		_spin_btn.text = ("✣ Props: %s" if en else "✣ Гвинти: %s") % sm_lbl
-		ThemeTokens.apply_button(_spin_btn, "selected" if sm != PreviewScript.SpinMode.STOPPED else "ghost", 6, 10, 3)
+		_spin_btn.text = ("✣ %s" % sm_lbl) if _compact_mode else (("✣ Props: %s" if en else "✣ Гвинти: %s") % sm_lbl)
+		ThemeTokens.apply_button(_spin_btn, "selected" if sm != PreviewScript.SpinMode.STOPPED else "ghost", 6, ph, pv)
 
 	if _highlight_toggle_btn != null and _preview != null:
 		var hl_on := _preview.is_highlight_enabled()
-		_highlight_toggle_btn.text = ("✦ Glow: ON" if hl_on else "✦ Glow: OFF") if en \
-				else ("✦ Підсвітка: УВІМК" if hl_on else "✦ Підсвітка: ВИМК")
-		ThemeTokens.apply_button(_highlight_toggle_btn, "selected" if hl_on else "ghost", 6, 10, 3)
+		if _compact_mode:
+			_highlight_toggle_btn.text = "✦ ON" if hl_on else "✦ OFF"
+		else:
+			_highlight_toggle_btn.text = ("✦ Glow: ON" if hl_on else "✦ Glow: OFF") if en \
+					else ("✦ Підсвітка: УВІМК" if hl_on else "✦ Підсвітка: ВИМК")
+		ThemeTokens.apply_button(_highlight_toggle_btn, "selected" if hl_on else "ghost", 6, ph, pv)
 
 	if _reset_cam_btn != null:
-		_reset_cam_btn.text = "⌖ Reset" if en else "⌖ Скинути"
+		_reset_cam_btn.text = "⌖" if _compact_mode else ("⌖ Reset" if en else "⌖ Скинути")
+		ThemeTokens.apply_button(_reset_cam_btn, "ghost", 6, ph, pv)
 
 
 func _update_focus_pill() -> void:
@@ -2994,13 +3451,26 @@ func _show_toast(message: String, color: Color = Color(-1, -1, -1, -1)) -> void:
 	var use_col := ThemeTokens.success() if color.r < 0.0 else color
 	_status_toast_lbl.text = message
 	_status_toast_lbl.add_theme_color_override("font_color", use_col)
+	var target_node: Control = _toast_panel if _toast_panel != null else _status_toast_lbl
+	if _toast_panel != null:
+		_toast_panel.add_theme_stylebox_override("panel", ThemeTokens.style_pill(
+				ThemeTokens.panel_dark(), use_col.darkened(0.15), 14, 5))
+		_toast_panel.visible = true
 	if _toast_tween != null and _toast_tween.is_valid():
 		_toast_tween.kill()
-	_status_toast_lbl.modulate.a = 0.0
+	if DisplayServer.get_name() == "headless":
+		target_node.modulate.a = 1.0
+		return
+	target_node.modulate.a = 0.0
 	_toast_tween = create_tween()
-	_toast_tween.tween_property(_status_toast_lbl, "modulate:a", 1.0, 0.14)
+	_toast_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_toast_tween.tween_property(target_node, "modulate:a", 1.0, 0.14)
 	_toast_tween.tween_interval(2.0)
-	_toast_tween.tween_property(_status_toast_lbl, "modulate:a", 0.0, 0.28)
+	_toast_tween.tween_property(target_node, "modulate:a", 0.0, 0.26)
+	_toast_tween.tween_callback(func():
+		if _toast_panel != null and is_instance_valid(_toast_panel):
+			_toast_panel.visible = false
+	)
 
 
 # ==============================================================================
@@ -3016,22 +3486,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event.is_action_pressed("ui_cancel"):
 		accept_event()
-		if _eyedropper_3d_mode:
-			_eyedropper_3d_mode = false
-			if _active_color_picker != null and is_instance_valid(_active_color_picker):
-				_active_color_picker.set_3d_eyedropper_active(false)
-			return
-		if _sticker_place_3d_mode:
-			_sticker_place_3d_mode = false
-			if _preview != null:
-				_preview.set_surface_pick_no_focus(false)
-			if _active_sticker_editor != null and is_instance_valid(_active_sticker_editor):
-				_active_sticker_editor.set_place_3d_active(false)
-			return
-		if _ui_hidden:
-			_set_ui_hidden(false)
-		else:
-			_on_back_pressed()
+		_handle_back_action()
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo:

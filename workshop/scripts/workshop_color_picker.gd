@@ -38,11 +38,11 @@ class SVPadControl extends Control:
 		queue_redraw()
 
 	func _ensure_tex() -> void:
-		if _cached_tex != null and absf(_cached_hue - hue) < 0.002:
+		if _cached_tex != null and absf(_cached_hue - hue) < 0.003:
 			return
 		_cached_hue = hue
-		var w := 48
-		var h := 48
+		var w := 32
+		var h := 32
 		var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 		for py in range(h):
 			var vv := 1.0 - float(py) / float(h - 1)
@@ -163,6 +163,9 @@ var _eyedropper_open: bool = false
 var _eyedropper_3d_active: bool = false
 var _config_colors: Array[String] = []
 var _suppress_signals: bool = false
+var _preview_swatch_sb: StyleBoxFlat = null
+var _fav_btn_cached_state: int = -1
+var _last_palette_ring_hex: String = ""
 
 # UI nodes
 var _preview_swatch: Panel = null
@@ -441,8 +444,11 @@ func get_color() -> Color:
 
 
 func set_config_colors(hexes: Array[String]) -> void:
+	if _config_colors == hexes:
+		return
 	_config_colors = hexes.duplicate()
-	_rebuild_eyedropper_swatches()
+	if _eyedropper_open:
+		_rebuild_eyedropper_swatches()
 
 
 func set_3d_eyedropper_active(active: bool) -> void:
@@ -466,16 +472,22 @@ func _sync_ui_from_color() -> void:
 	var en := ThemeTokens.is_en()
 	var hex_str := PaletteScript.to_hex(_color)
 	if _preview_swatch != null:
-		_preview_swatch.add_theme_stylebox_override("panel",
-				ThemeTokens.style_panel(_color, ThemeTokens.BORDER_STRONG, 8, 0, 0, 2))
+		if _preview_swatch_sb == null:
+			_preview_swatch_sb = ThemeTokens.style_panel(_color, ThemeTokens.BORDER_STRONG, 8, 0, 0, 2)
+			_preview_swatch.add_theme_stylebox_override("panel", _preview_swatch_sb)
+		else:
+			_preview_swatch_sb.bg_color = _color
 	if _color_name_lbl != null:
 		_color_name_lbl.text = PaletteScript.find_name_for_hex(hex_str, en)
 	if _hex_input != null and not _hex_input.has_focus():
 		_hex_input.text = hex_str
 	if _fav_btn != null:
 		var is_fav := PaletteScript.is_favorite_color(_color)
-		_fav_btn.text = "★" if is_fav else "☆"
-		ThemeTokens.apply_button(_fav_btn, "selected" if is_fav else "default", 6, 6, 3)
+		var state_i := 1 if is_fav else 0
+		if state_i != _fav_btn_cached_state:
+			_fav_btn_cached_state = state_i
+			_fav_btn.text = "★" if is_fav else "☆"
+			ThemeTokens.apply_button(_fav_btn, "selected" if is_fav else "default", 6, 6, 3)
 	if _sv_pad != null:
 		_sv_pad.set_hsv(_hue, _sat, _val)
 	if _hue_bar != null:
@@ -496,7 +508,8 @@ func _sync_ui_from_color() -> void:
 		(_rgb_labels["g"] as Label).text = str(g255)
 		(_rgb_sliders["b"] as HSlider).set_value_no_signal(b255)
 		(_rgb_labels["b"] as Label).text = str(b255)
-	_update_palette_selection_rings()
+	if _palette_grid != null and _palette_grid.visible:
+		_update_palette_selection_rings()
 
 
 func _on_tab_selected(tab_id: String) -> void:
@@ -528,21 +541,29 @@ func _rebuild_palette_grid() -> void:
 				Vector2(0, 34), PaletteScript.normalize_hex(hex_str) == cur_hex)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.set_meta("swatch_hex", PaletteScript.normalize_hex(hex_str))
+		b.set_meta("swatch_selected", PaletteScript.normalize_hex(hex_str) == cur_hex)
 		b.pressed.connect(_on_swatch_clicked.bind(col))
 		_palette_grid.add_child(b)
+	_last_palette_ring_hex = cur_hex
 
 
 func _update_palette_selection_rings() -> void:
 	if _palette_grid == null:
 		return
 	var cur_hex := PaletteScript.to_hex(_color)
+	if cur_hex == _last_palette_ring_hex:
+		return
+	_last_palette_ring_hex = cur_hex
 	for ch in _palette_grid.get_children():
 		var b := ch as Button
 		if b == null or not b.has_meta("swatch_hex"):
 			continue
 		var h := str(b.get_meta("swatch_hex"))
-		var col := PaletteScript.parse_hex(h)
-		_style_swatch_button(b, col, h == cur_hex)
+		var is_sel := (h == cur_hex)
+		var was_sel := bool(b.get_meta("swatch_selected", false))
+		if is_sel != was_sel:
+			b.set_meta("swatch_selected", is_sel)
+			_style_swatch_button(b, PaletteScript.parse_hex(h), is_sel)
 
 
 func _create_swatch_button(col: Color, tip: String, min_sz: Vector2, selected: bool) -> Button:

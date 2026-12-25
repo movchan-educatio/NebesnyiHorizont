@@ -14,6 +14,15 @@ const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd"
 const MaterialManager = preload("res://workshop/scripts/drone_material_manager.gd")
 const PartsManager = preload("res://workshop/scripts/drone_parts_manager.gd")
 const StickerLib = preload("res://workshop/scripts/workshop_sticker_library.gd")
+const TexLib = preload("res://workshop/scripts/workshop_texture_library.gd")
+const LiveryManager = preload("res://workshop/scripts/drone_livery_manager.gd")
+const StickerManager = preload("res://workshop/scripts/drone_sticker_manager.gd")
+const TextRenderer = preload("res://workshop/scripts/workshop_text_renderer.gd")
+const PartDef = preload("res://workshop/resources/drone_part_definition.gd")
+const PresetDef = preload("res://workshop/resources/drone_preset_definition.gd")
+const PartMeshes = preload("res://workshop/scripts/workshop_part_meshes.gd")
+const ThumbRenderer = preload("res://workshop/scripts/workshop_thumbnail_renderer.gd")
+const WorkshopAudioScript = preload("res://workshop/scripts/workshop_audio.gd")
 
 static var _loaded: bool = false
 static var _active_by_preset: Dictionary = {} # int preset_index -> DroneConfiguration
@@ -197,3 +206,30 @@ static func apply_to_model(model: Node3D, preset_index: int,
 		cls = PartClassifier.classify_model(model, preset_index)
 	MaterialManager.apply_configuration(model, cls, cfg, q_tier)
 	return true
+
+
+## Releases Workshop UI-only RAM/VRAM caches on exit (Section 24 LOWSPEC lifecycle).
+## When `full_purge` is false, retains flight-essential PBR maps & active sticker atlases
+## so launching Test Flight or entering a mission stays instantaneous.
+## When `full_purge` is true (MemoryManager cross-map purge / shutdown), frees everything.
+static func release_workshop_ui_caches(full_purge: bool = false) -> void:
+	ThumbRenderer.clear_memory_cache()
+	TexLib.clear_swatch_cache()
+	LiveryManager.clear_ui_caches()
+	PartDef.clear_cache()
+	PresetDef.clear_cache()
+	StickerLib.clear_ui_caches()
+	TextRenderer.clear_cache()
+	if full_purge:
+		MaterialManager.clear_caches()
+		PartsManager.clear_shared_materials()
+		TexLib.clear_cache()
+		PartMeshes.clear_caches()
+		WorkshopAudioScript.clear_cache()
+	else:
+		StickerManager.trim_memory_cache(3)
+	var ml := Engine.get_main_loop()
+	if ml is SceneTree:
+		var dc := (ml as SceneTree).root.get_node_or_null("DroneCatalog")
+		if dc != null and dc.has_method("trim_model_cache"):
+			dc.call("trim_model_cache", 2)

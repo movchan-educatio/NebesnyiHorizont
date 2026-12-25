@@ -68,9 +68,16 @@ static func get_detail_maps(detail_kind: String, quality_level: int = 1) -> Dict
 	return pair
 
 
+static func clear_swatch_cache() -> void:
+	_swatch_cache.clear()
+
+
 static func clear_cache() -> void:
 	_cache.clear()
 	_swatch_cache.clear()
+	_neutral_white = null
+	_neutral_mask = null
+	_neutral_normal = null
 
 
 static func _hash2(x: int, y: int, seed_val: int) -> float:

@@ -74,6 +74,13 @@ static func _get_lens_mat() -> ShaderMaterial:
 	return _shared_lens_mat
 
 
+static func clear_shared_materials() -> void:
+	_shared_copper_mat = null
+	_shared_steel_mat = null
+	_shared_xt60_mat = null
+	_shared_lens_mat = null
+
+
 # ==============================================================================
 # DEFAULT & SANITIZED MODULAR PARTS CONFIG DICTIONARY
 # ==============================================================================

@@ -720,9 +720,23 @@ static func _prune_disk_cache() -> void:
 		DirAccess.remove_absolute(DISK_CACHE_DIR.path_join(pf))
 
 
+static func trim_memory_cache(max_keep: int = 4) -> void:
+	var keep := maxi(max_keep, 0)
+	while _mem_cache_order.size() > keep:
+		var old_k: String = str(_mem_cache_order.pop_front())
+		_mem_atlas_cache.erase(old_k)
+
+
+static func get_memory_cache_count() -> int:
+	return _mem_atlas_cache.size()
+
+
 static func clear_memory_cache() -> void:
 	_mem_atlas_cache.clear()
 	_mem_cache_order.clear()
+	_empty_albedo_arr = null
+	_empty_props_arr = null
+	_empty_live_tex = null
 
 
 static func clear_disk_cache() -> void:

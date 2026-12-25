@@ -13,6 +13,7 @@ extends Camera3D
 
 signal view_changed(view_id: String)
 signal auto_rotate_changed(enabled: bool)
+signal camera_activity()
 
 const VIEW_ORDER: Array[String] = [
 	"ISOMETRIC", "FRONT", "BACK", "LEFT", "RIGHT", "TOP", "BOTTOM", "FPV"
@@ -115,8 +116,50 @@ func _process(delta: float) -> void:
 	_cur_fov = lerpf(_cur_fov, _target_fov, k)
 	_fpv_blend = lerpf(_fpv_blend, 1.0 if _fpv_mode else 0.0, k)
 
+	# Snap final sub-pixel epsilon so idle render throttling can cleanly settle
+	if not _auto_rotate and not _is_orbiting and not _is_panning and _touches.is_empty() \
+			and absf(_vel_yaw) < 0.0005 and absf(_vel_pitch) < 0.0005:
+		if absf(_yaw - _target_yaw) < 0.0004:
+			_yaw = _target_yaw
+		if absf(_pitch - _target_pitch) < 0.0004:
+			_pitch = _target_pitch
+		if absf(_dist - _target_dist) < 0.0004:
+			_dist = _target_dist
+		if _focus.distance_squared_to(_target_focus) < 0.00000025:
+			_focus = _target_focus
+		if absf(_cur_fov - _target_fov) < 0.005:
+			_cur_fov = _target_fov
+		var fpv_t := 1.0 if _fpv_mode else 0.0
+		if absf(_fpv_blend - fpv_t) < 0.0008:
+			_fpv_blend = fpv_t
+
 	fov = clampf(_cur_fov, 24.0, 115.0)
 	_apply_transform()
+
+
+## Returns true when the camera is completely stationary (no user drag, inertia,
+## auto-rotate, or easing transition active). Used by WorkshopPreview for zero-cost idle sleep.
+func is_settled() -> bool:
+	if _is_orbiting or _is_panning or not _touches.is_empty():
+		return false
+	if _auto_rotate and not _fpv_mode:
+		return false
+	if absf(_vel_yaw) > 0.0005 or absf(_vel_pitch) > 0.0005:
+		return false
+	if absf(_yaw - _target_yaw) > 0.0005 or absf(_pitch - _target_pitch) > 0.0005:
+		return false
+	if absf(_dist - _target_dist) > 0.0005 or _focus.distance_squared_to(_target_focus) > 0.0000003:
+		return false
+	if absf(_cur_fov - _target_fov) > 0.01:
+		return false
+	var fpv_t := 1.0 if _fpv_mode else 0.0
+	if absf(_fpv_blend - fpv_t) > 0.001:
+		return false
+	return true
+
+
+func has_active_motion() -> bool:
+	return not is_settled()
 
 
 static func _lerp_angle_unwrapped(a: float, b: float, t: float) -> float:
@@ -166,6 +209,7 @@ func set_auto_rotate(enabled: bool) -> void:
 	if _auto_rotate == enabled:
 		return
 	_auto_rotate = enabled
+	camera_activity.emit()
 	auto_rotate_changed.emit(_auto_rotate)
 
 
@@ -199,6 +243,7 @@ func fit_to_bounds(bounds: AABB, snap_immediately: bool = false) -> void:
 	_target_yaw = _closest_yaw_target(_yaw, PI - 0.58)
 	_target_pitch = 0.34
 	_active_view = "ISOMETRIC"
+	camera_activity.emit()
 
 	if snap_immediately:
 		_yaw = _target_yaw
@@ -244,6 +289,7 @@ func set_quick_view(view_id: String) -> void:
 	_vel_yaw = 0.0
 	_vel_pitch = 0.0
 	_active_view = id
+	camera_activity.emit()
 
 	if id == "FPV":
 		_fpv_mode = true
@@ -313,12 +359,14 @@ func focus_on_bounds(part_bounds: AABB, preferred_yaw: float = NAN,
 		_target_yaw = _closest_yaw_target(_yaw, preferred_yaw)
 	_target_pitch = clampf(preferred_pitch, MIN_PITCH, MAX_PITCH)
 	_active_view = "FOCUS"
+	camera_activity.emit()
 	view_changed.emit(_active_view)
 
 
 ## Handles mouse orbit, wheel zoom, pan, double-click reset, and multi-touch pinch/orbit.
 ## Returns true when the camera consumed a drag/zoom gesture (so caller skips click picking).
 func handle_viewport_input(event: InputEvent) -> bool:
+	camera_activity.emit()
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:

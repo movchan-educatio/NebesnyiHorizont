@@ -107,6 +107,16 @@ func is_busy() -> bool:
 	return _rendering or not _queue.is_empty()
 
 
+func apply_quality_level(lvl: int) -> void:
+	if _viewport == null or not is_instance_valid(_viewport):
+		return
+	var clamped := clampi(lvl, QualityManager.Level.LOW, QualityManager.Level.HIGH)
+	_viewport.size = Vector2i(160, 100) if clamped == QualityManager.Level.LOW else Vector2i(224, 140)
+	_viewport.msaa_3d = Viewport.MSAA_DISABLED if (QualityManager.is_mobile_renderer() or clamped == QualityManager.Level.LOW) else Viewport.MSAA_2X
+	if _studio_env != null and is_instance_valid(_studio_env):
+		_studio_env.apply_quality_level(mini(clamped, QualityManager.Level.MEDIUM))
+
+
 func _ensure_rig() -> void:
 	if _viewport != null and is_instance_valid(_viewport):
 		return

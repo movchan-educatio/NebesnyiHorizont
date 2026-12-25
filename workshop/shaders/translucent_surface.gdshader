@@ -30,7 +30,8 @@ void fragment() {
 	METALLIC = 0.02;
 	ROUGHNESS = clamp(roughness_val, 0.06, 0.90);
 	SPECULAR = specular_val;
-	CLEARCOAT = quality_tier == 0 ? clearcoat_val * 0.45 : clearcoat_val;
+	// LOW tier omits dual-lobe clearcoat BRDF on translucent overdraw for mobile fill-rate
+	CLEARCOAT = quality_tier == 0 ? 0.0 : clearcoat_val;
 	CLEARCOAT_ROUGHNESS = clearcoat_rough_val;
 	ALPHA = alpha;
 	EMISSION = vec3(0.0);

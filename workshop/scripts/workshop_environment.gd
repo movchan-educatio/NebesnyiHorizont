@@ -410,9 +410,14 @@ func _apply_quality_dependent_flags(cfg: Dictionary) -> void:
 	var low := (_quality_level == QualityManager.Level.LOW)
 	var high := (_quality_level == QualityManager.Level.HIGH)
 
-	# Keep studio lights crisp without wasting mobile fill-rate on LOW
+	# Differentiated LOW / MEDIUM / HIGH studio lighting (Section 24):
+	#   LOW:    2 directional lights (Key + Rim) + soft IBL ambient lift + baked contact shadow
+	#   MEDIUM: 3 directional lights (Key + Fill + Rim) + soft Key shadow + subtle floor sheen
+	#   HIGH:   4 directional lights (Key + Fill + Rim + UnderBounce) + smooth Key shadow + full IBL
 	_sky.radiance_size = Sky.RADIANCE_SIZE_128 if (low or _is_mobile) else Sky.RADIANCE_SIZE_256
-	_under_light.visible = not low
+	_fill_light.visible = not low
+	_under_light.visible = high
+	_env.ambient_light_energy = float(cfg["ambient_energy"]) + (0.16 if low else 0.0)
 	_key_light.shadow_enabled = not low
 	_key_light.shadow_blur = 2.2 if high else 1.4
 
@@ -438,6 +443,18 @@ func _apply_quality_dependent_flags(cfg: Dictionary) -> void:
 	_env.ssil_enabled = false
 	_env.ssr_enabled = false
 	_env.sdfgi_enabled = false
+
+
+func get_active_light_count() -> int:
+	var c := 0
+	for l in [_key_light, _fill_light, _rim_light, _under_light]:
+		if l != null and is_instance_valid(l) and l.visible:
+			c += 1
+	return c
+
+
+func get_quality_level() -> int:
+	return _quality_level
 
 
 ## Fits the studio contact shadow and reference ring neatly to the current drone AABB.

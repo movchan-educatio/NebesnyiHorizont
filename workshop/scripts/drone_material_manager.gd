@@ -337,6 +337,65 @@ static func update_live_sticker_fast(model: Node3D, sticker: Dictionary, quality
 		_bind_live_sticker_uniforms(smat, lp)
 
 
+## Ultra-fast uniform-only color update while dragging HSV/RGB sliders in Color Picker.
+## Returns true when all targeted meshes already have live ShaderMaterials and were
+## updated in-place (< 0.15 ms, zero shader/material allocation, zero atlas rebuild).
+static func update_zone_colors_fast(model: Node3D, classification: Dictionary,
+		config: ConfigScript) -> bool:
+	if model == null or not is_instance_valid(model) or config == null:
+		return false
+	var live_mats: Dictionary = model.get_meta("workshop_live_mats", {})
+	if live_mats.is_empty():
+		return false
+	var mesh_to_zone: Dictionary = classification.get("mesh_to_zone", {})
+	var mesh_keys: Dictionary = classification.get("mesh_keys", {})
+	var updated_any := false
+	for raw_mi in mesh_to_zone.keys():
+		var mi := raw_mi as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
+			continue
+		var zone_id: String = str(mesh_to_zone[mi])
+		if PartClassifier.is_protected_zone(zone_id) or zone_id == "leds":
+			continue
+		if bool(mi.get_meta("workshop_preserve_material", false)) or bool(mi.get_meta("workshop_mod_force_base", false)):
+			continue
+		var mkey: String = str(mesh_keys.get(mi, ""))
+		var style: Dictionary = {}
+		var is_custom := false
+		if not mkey.is_empty() and config.mesh_overrides.has(mkey):
+			var mo := config.mesh_overrides[mkey] as Dictionary
+			if bool(mo.get("customized", false)):
+				style = mo
+				is_custom = true
+		if not is_custom and config.zone_styles.has(zone_id):
+			var zs := config.zone_styles[zone_id] as Dictionary
+			if bool(zs.get("customized", false)):
+				style = zs
+				is_custom = true
+		if not is_custom:
+			continue
+		var col := PaletteScript.parse_hex(str(style.get("color", "#F5F7F8")))
+		var surf_count := mi.mesh.get_surface_count()
+		for s in range(surf_count):
+			var cache_k := "%d:%d" % [mi.get_instance_id(), s]
+			var smat := live_mats.get(cache_k, null) as ShaderMaterial
+			if smat == null:
+				return false
+			if smat.shader == OPAQUE_SHADER or smat.shader == OPAQUE_2SIDED_SHADER:
+				if float(smat.get_shader_parameter("use_factory_albedo")) > 0.5:
+					return false
+				smat.set_shader_parameter("base_color", col)
+				updated_any = true
+			elif smat.shader == TRANSLUCENT_SHADER:
+				smat.set_shader_parameter("base_color", col)
+				updated_any = true
+			else:
+				return false
+	if updated_any:
+		_sync_propeller_blur_disks(model, classification, config)
+	return updated_any
+
+
 static func _build_livery_uniform_pack(livery_cfg: Dictionary, q_tier: int) -> Dictionary:
 	var sid := LiveryManager.normalize_style_id(str(livery_cfg.get("style_id", "solid")))
 	var rot_rad := deg_to_rad(float(livery_cfg.get("rotation_deg", 0.0)))

@@ -88,6 +88,10 @@ static func _purge_shared_caches(include_diorama: bool = true) -> void:
 		_call_if_cached("res://scripts/util/operator_launch_controller.gd", "clear_static_caches")
 		_call_if_cached("res://combat/vehicle.gd", "clear_static_caches")
 		_call_if_cached("res://combat/detailed_soldier_rig.gd", "clear_static_caches")
+		if ResourceLoader.has_cached("res://workshop/scripts/drone_customization.gd"):
+			var ws_cust := ResourceLoader.load("res://workshop/scripts/drone_customization.gd")
+			if ws_cust != null and ws_cust.has_method("release_workshop_ui_caches"):
+				ws_cust.call("release_workshop_ui_caches", true)
 
 
 static func release_flight_visuals() -> void:

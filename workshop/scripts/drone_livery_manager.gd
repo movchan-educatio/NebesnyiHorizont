@@ -321,10 +321,16 @@ static func get_livery_preview_icon(style_id: String, primary_col: Color,
 	return tex
 
 
+static func clear_ui_caches() -> void:
+	_preview_cache.clear()
+	_mask_img_cache.clear()
+
+
 static func clear_cache() -> void:
 	_mask_tex_cache.clear()
 	_mask_img_cache.clear()
 	_preview_cache.clear()
+	_empty_mask = null
 
 
 static func _resolution_for_style(sid: String, quality_level: int) -> int:

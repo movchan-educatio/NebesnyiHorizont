@@ -70,9 +70,18 @@ var _highlighted_overlays: Dictionary = {} # MeshInstance3D -> original Material
 var _highlight_enabled: bool = true
 var _active_highlight_zones: Array[String] = []
 
-# Propeller spin state
+# Propeller spin state (smooth brushless spool-up & aerodynamic coast-down)
 var _spin_mode: int = SpinMode.IDLE
+var _current_rpm: float = 260.0
 var _blur_disks: Array[MeshInstance3D] = []
+
+# Smart idle render throttling (Section 24: never re-render static 3D preview unnecessarily)
+var _idle_sleep_enabled: bool = true
+var _dirty_frames: int = 12
+var _preview_sleeping: bool = false
+var _animated_leds_active: bool = false
+var _swap_tween: Tween = null
+var _model_base_scale: Vector3 = Vector3.ONE
 
 # Mesh triangle cache for instant 3D click picking (cleared when model switches)
 var _mesh_faces_cache: Dictionary = {} # instance_id -> PackedVector3Array
@@ -123,6 +132,11 @@ func _ensure_scene_rig() -> void:
 		_camera.name = "WorkshopCamera"
 		_sub_viewport.add_child(_camera)
 
+	if not _camera.camera_activity.is_connected(_on_camera_activity):
+		_camera.camera_activity.connect(_on_camera_activity)
+	if not _studio_env.lighting_mode_changed.is_connected(_on_env_lighting_changed):
+		_studio_env.lighting_mode_changed.connect(_on_env_lighting_changed)
+
 	_drone_root = _sub_viewport.get_node_or_null("DroneRoot") as Node3D
 	if _drone_root == null:
 		_drone_root = Node3D.new()
@@ -144,9 +158,58 @@ func _ensure_scene_rig() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED and _sub_viewport != null and is_instance_valid(_sub_viewport):
-		_sub_viewport.render_target_update_mode = (
-			SubViewport.UPDATE_WHEN_VISIBLE if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
-		)
+		if is_visible_in_tree():
+			mark_dirty(8)
+		else:
+			_preview_sleeping = true
+			_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+func _on_camera_activity() -> void:
+	mark_dirty(6)
+
+
+func _on_env_lighting_changed(_mode_id: String) -> void:
+	mark_dirty(10)
+
+
+## Wakes the 3D SubViewport for at least `frames` render ticks whenever visual state changes.
+func mark_dirty(frames: int = 8) -> void:
+	_dirty_frames = maxi(_dirty_frames, frames)
+	_preview_sleeping = false
+	if _sub_viewport != null and is_instance_valid(_sub_viewport) and is_visible_in_tree():
+		if _sub_viewport.render_target_update_mode != SubViewport.UPDATE_WHEN_VISIBLE:
+			_sub_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+
+
+func set_idle_sleep_enabled(enabled: bool) -> void:
+	_idle_sleep_enabled = enabled
+	if not enabled:
+		mark_dirty(8)
+
+
+func is_preview_sleeping() -> bool:
+	return _preview_sleeping
+
+
+func get_current_rpm() -> float:
+	return _current_rpm
+
+
+func get_normalized_rpm() -> float:
+	return clampf(_current_rpm / maxf(float(SPIN_RPMS[SpinMode.HIGH_SPEED]), 1.0), 0.0, 1.0)
+
+
+func get_preview_stats() -> Dictionary:
+	return {
+		"quality_level": _quality_level,
+		"scaling_3d_scale": _sub_viewport.scaling_3d_scale if _sub_viewport != null else 1.0,
+		"msaa_3d": _sub_viewport.msaa_3d if _sub_viewport != null else Viewport.MSAA_DISABLED,
+		"active_lights": _studio_env.get_active_light_count() if _studio_env != null else 0,
+		"preview_sleeping": _preview_sleeping,
+		"current_rpm": _current_rpm,
+		"animated_leds": _animated_leds_active,
+	}
 
 
 func _exit_tree() -> void:
@@ -154,14 +217,30 @@ func _exit_tree() -> void:
 
 
 func release_resources() -> void:
+	if _swap_tween != null and _swap_tween.is_valid():
+		_swap_tween.kill()
+	_swap_tween = null
 	clear_highlight()
 	_mesh_faces_cache.clear()
 	_blur_disks.clear()
+	_classification.clear()
+	_active_config = null
 	if _current_model != null and is_instance_valid(_current_model):
+		_clear_model_meta_refs(_current_model)
 		_current_model.queue_free()
 	_current_model = null
 	if _sub_viewport != null and is_instance_valid(_sub_viewport):
+		_preview_sleeping = true
 		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+static func _clear_model_meta_refs(model: Node3D) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	for mk in ["workshop_mat_snapshot", "workshop_live_mats", "workshop_blur_snapshot",
+			"workshop_native_led_orig", "workshop_hardpoints", "workshop_drone_space"]:
+		if model.has_meta(mk):
+			model.remove_meta(mk)
 
 
 func get_studio_environment() -> WorkshopEnvironmentScript:
@@ -204,24 +283,31 @@ func apply_quality_settings(level_override: int = -1) -> void:
 
 	match lvl:
 		QualityManager.Level.LOW:
-			_sub_viewport.scaling_3d_scale = 0.72 if (mobile or eco) else 0.82
+			_sub_viewport.scaling_3d_mode = QualityManager.scaling_mode()
+			_sub_viewport.scaling_3d_scale = 0.67 if (mobile or eco) else 0.78
 			_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED
 			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_2X
+			_sub_viewport.mesh_lod_threshold = 1.6
 			_sub_viewport.positional_shadow_atlas_size = 0
 		QualityManager.Level.MEDIUM:
-			_sub_viewport.scaling_3d_scale = 0.85 if mobile else 1.0
+			_sub_viewport.scaling_3d_mode = QualityManager.scaling_mode()
+			_sub_viewport.scaling_3d_scale = 0.85 if mobile else 0.95
 			_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED if mobile else Viewport.MSAA_2X
 			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if not mobile else Viewport.SCREEN_SPACE_AA_DISABLED
 			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if mobile else Viewport.ANISOTROPY_8X
+			_sub_viewport.mesh_lod_threshold = 1.0
 			_sub_viewport.positional_shadow_atlas_size = 1024
 		_:
-			_sub_viewport.scaling_3d_scale = 0.92 if mobile else 1.0
+			_sub_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			_sub_viewport.scaling_3d_scale = 0.94 if mobile else 1.0
 			_sub_viewport.msaa_3d = Viewport.MSAA_2X if mobile else Viewport.MSAA_4X
-			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if not mobile else Viewport.SCREEN_SPACE_AA_DISABLED
 			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X if mobile else Viewport.ANISOTROPY_16X
+			_sub_viewport.mesh_lod_threshold = 0.75
 			_sub_viewport.positional_shadow_atlas_size = 2048
 
+	mark_dirty(10)
 	if _current_model != null and is_instance_valid(_current_model) and _active_config != null:
 		_applied_parts_sig = ""
 		_applied_led_sig = ""
@@ -235,7 +321,12 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_mesh_faces_cache.clear()
 	_blur_disks.clear()
 
+	if _swap_tween != null and _swap_tween.is_valid():
+		_swap_tween.kill()
+	_swap_tween = null
+
 	if _current_model != null and is_instance_valid(_current_model):
+		_clear_model_meta_refs(_current_model)
 		_drone_root.remove_child(_current_model)
 		_current_model.queue_free()
 		_current_model = null
@@ -264,6 +355,7 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_model_bounds = MenuUI.fit_preview_model(_current_model, TARGET_DISPLAY_SIZE, 0.0)
 	if _model_bounds.size.length_squared() < 0.0001:
 		_model_bounds = AABB(Vector3(-0.4, 0.0, -0.4), Vector3(0.8, 0.25, 0.8))
+	_model_base_scale = _current_model.scale
 
 	_collect_blur_disks()
 	_update_blur_disks_visibility()
@@ -273,6 +365,14 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_active_config = null
 	_applied_parts_sig = ""
 	_applied_led_sig = ""
+	_animated_leds_active = false
+
+	# Smooth non-blocking 180ms model swap settle when switching drones interactively
+	if not snap_camera and is_inside_tree() and DisplayServer.get_name() != "headless":
+		_current_model.scale = _model_base_scale * 0.94
+		_swap_tween = create_tween()
+		_swap_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_swap_tween.tween_property(_current_model, "scale", _model_base_scale, 0.18)
 
 	if _studio_env != null:
 		_studio_env.fit_floor_to_bounds(_model_bounds)
@@ -280,6 +380,7 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 		_update_fpv_camera_pose()
 		_camera.fit_to_bounds(_model_bounds, snap_camera)
 
+	mark_dirty(12)
 	drone_loaded.emit(_preset_index, _classification)
 	return true
 
@@ -325,6 +426,22 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 			_applied_led_sig = led_sig
 
 	MaterialManager.apply_configuration(_current_model, _classification, config, q_tier, live_sticker_uid)
+	_animated_leds_active = bool(led_dict.get("customized", false)) \
+			and bool(led_dict.get("enabled", false)) \
+			and (str(led_dict.get("mode", "static")) in ["breathing", "pulse", "wave", "rainbow", "alternating"])
+	mark_dirty(8)
+
+
+## Fast uniform-only paint update while dragging Color Picker sliders (< 0.15 ms).
+## Automatically falls back to full `apply_configuration` if a mesh lacks a live ShaderMaterial.
+func update_zone_colors_fast(config: ConfigScript) -> void:
+	_active_config = config
+	if _current_model == null or not is_instance_valid(_current_model) or config == null:
+		return
+	if MaterialManager.update_zone_colors_fast(_current_model, _classification, config):
+		mark_dirty(4)
+	else:
+		apply_configuration(config, _live_sticker_uid)
 
 
 ## Ultra-fast uniform-only live update while dragging a sticker in the Sticker Editor.
@@ -332,6 +449,7 @@ func update_live_sticker_fast(sticker: Dictionary) -> void:
 	if _current_model == null or not is_instance_valid(_current_model):
 		return
 	MaterialManager.update_live_sticker_fast(_current_model, sticker, _quality_level)
+	mark_dirty(4)
 
 
 func set_surface_pick_no_focus(enabled: bool) -> void:
@@ -360,15 +478,18 @@ func _collect_blur_disks() -> void:
 
 
 func _update_blur_disks_visibility() -> void:
-	var show_blur := (_spin_mode == SpinMode.HIGH_SPEED)
+	var high_rpm := maxf(float(SPIN_RPMS[SpinMode.HIGH_SPEED]), 1.0)
+	var blur_t := clampf((_current_rpm - 260.0) / (high_rpm - 260.0), 0.0, 1.0)
+	var show_blur := (_spin_mode == SpinMode.HIGH_SPEED) or (blur_t > 0.14)
+	var alpha_val := lerpf(0.14, 0.58, blur_t) if _spin_mode == SpinMode.HIGH_SPEED else lerpf(0.04, 0.58, blur_t)
 	for disk in _blur_disks:
 		if disk == null or not is_instance_valid(disk):
 			continue
 		disk.visible = show_blur
 		if show_blur and disk.material_override is ShaderMaterial:
 			var sm := disk.material_override as ShaderMaterial
-			sm.set_shader_parameter("blur_alpha", 0.58)
-			sm.set_shader_parameter("rpm_norm", 0.92)
+			sm.set_shader_parameter("blur_alpha", alpha_val)
+			sm.set_shader_parameter("rpm_norm", clampf(maxf(_current_rpm / high_rpm, 0.35 if _spin_mode == SpinMode.HIGH_SPEED else 0.0), 0.0, 1.0))
 
 
 func _update_fpv_camera_pose() -> void:
@@ -397,9 +518,12 @@ func get_spin_mode() -> int:
 	return _spin_mode
 
 
-func set_spin_mode(mode: int) -> void:
+func set_spin_mode(mode: int, instant: bool = false) -> void:
 	_spin_mode = clampi(mode, SpinMode.STOPPED, SpinMode.HIGH_SPEED)
+	if instant:
+		_current_rpm = float(SPIN_RPMS.get(_spin_mode, 0.0))
 	_update_blur_disks_visibility()
+	mark_dirty(10)
 	spin_mode_changed.emit(_spin_mode)
 
 
@@ -423,12 +547,38 @@ static func get_spin_mode_label(mode: int, english: bool = false) -> String:
 
 
 func _process(delta: float) -> void:
-	if _current_model == null or not is_instance_valid(_current_model):
-		return
-	var rpm: float = float(SPIN_RPMS.get(_spin_mode, 0.0))
-	if rpm > 0.1:
-		var rpms: Array = [rpm, rpm, rpm, rpm, rpm, rpm]
-		DroneCatalog.animate_propellers(_current_model, delta, rpms)
+	var dt := minf(delta, 0.05)
+	var target_rpm: float = float(SPIN_RPMS.get(_spin_mode, 0.0))
+	var spinning := false
+	if _current_model != null and is_instance_valid(_current_model):
+		if absf(_current_rpm - target_rpm) > 0.35:
+			# Brushless ESC spools up faster than aerodynamic coast-down
+			var rate := 5.4 if target_rpm > _current_rpm else 2.8
+			_current_rpm = lerpf(_current_rpm, target_rpm, 1.0 - exp(-rate * dt))
+			if absf(_current_rpm - target_rpm) <= 0.45:
+				_current_rpm = target_rpm
+			_update_blur_disks_visibility()
+		if _current_rpm > 0.4:
+			spinning = true
+			var rpms: Array = [_current_rpm, _current_rpm, _current_rpm, _current_rpm, _current_rpm, _current_rpm]
+			DroneCatalog.animate_propellers(_current_model, dt, rpms)
+
+	# Smart Idle Render Throttling: freeze SubViewport when completely static to save mobile GPU/battery
+	if _sub_viewport != null and is_instance_valid(_sub_viewport) and is_visible_in_tree():
+		var swap_active := (_swap_tween != null and _swap_tween.is_valid() and _swap_tween.is_running())
+		var cam_moving := (_camera != null and not _camera.is_settled())
+		var need_render := (not _idle_sleep_enabled) or (_dirty_frames > 0) \
+				or spinning or _animated_leds_active or swap_active or cam_moving
+		if _dirty_frames > 0:
+			_dirty_frames -= 1
+		if need_render:
+			_preview_sleeping = false
+			if _sub_viewport.render_target_update_mode != SubViewport.UPDATE_WHEN_VISIBLE:
+				_sub_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+		else:
+			if not _preview_sleeping:
+				_preview_sleeping = true
+				_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
 # ----------------------------------------------------------------- Highlighting
@@ -448,8 +598,10 @@ func highlight_zones(zone_ids: Array[String]) -> void:
 	_active_highlight_zones = zone_ids.duplicate()
 	_restore_overlays()
 	if not _highlight_enabled or _active_highlight_zones.is_empty():
+		mark_dirty(4)
 		return
 	_apply_highlight_to_zones(_active_highlight_zones)
+	mark_dirty(4)
 
 
 func highlight_category(category_id: String) -> void:
@@ -462,6 +614,7 @@ func highlight_category(category_id: String) -> void:
 func clear_highlight() -> void:
 	_active_highlight_zones.clear()
 	_restore_overlays()
+	mark_dirty(4)
 
 
 func _apply_highlight_to_zones(zone_ids: Array[String]) -> void:
@@ -644,6 +797,7 @@ func _pick_single_motor_bounds() -> AABB:
 
 # ----------------------------------------------------------------- Input & 3D Part Picking
 func _on_container_resized() -> void:
+	mark_dirty(6)
 	if _camera != null and _model_bounds.size.length_squared() > 0.0001:
 		# Keep baseline framing synced if aspect ratio changed significantly
 		var was_iso := (_camera.get_active_view() == "ISOMETRIC")
