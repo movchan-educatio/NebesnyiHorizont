@@ -31,9 +31,9 @@ const FavoritesScript = preload("res://workshop/scripts/workshop_favorites.gd")
 const DesignCodeScript = preload("res://workshop/scripts/workshop_design_code.gd")
 
 const SUBTABS := [
-	{"id": "presets", "ua": "✦ СТИЛІ (12)", "en": "✦ PRESETS"},
-	{"id": "generator", "ua": "🎲 ГЕНЕРАТОР", "en": "🎲 RANDOM"},
-	{"id": "builds", "ua": "★ МОЇ ЗБІРКИ", "en": "★ MY BUILDS"},
+	{"id": "presets", "icon_id": "cat_presets", "ua": "СТИЛІ (12)", "en": "PRESETS"},
+	{"id": "generator", "icon_id": "dice", "ua": "ГЕНЕРАТОР", "en": "RANDOM"},
+	{"id": "builds", "icon_id": "star_filled", "ua": "ЗБІРКИ", "en": "BUILDS"},
 ]
 
 var _active_subtab: String = "presets"
@@ -67,7 +67,7 @@ var _save_name_edit: LineEdit = null
 
 func _init() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 8)
+	add_theme_constant_override("separation", ThemeTokens.gap(9))
 
 
 func set_state(drone_preset_idx: int, working_config: ConfigScript,
@@ -120,7 +120,7 @@ func _rebuild_ui() -> void:
 	# Top 3-way subtab bar
 	var tab_row := HBoxContainer.new()
 	tab_row.name = "PresetsSubTabRow"
-	tab_row.add_theme_constant_override("separation", 4)
+	tab_row.add_theme_constant_override("separation", ThemeTokens.gap(5))
 	add_child(tab_row)
 
 	var build_cnt := BuildManagerScript.get_build_count(_drone_preset_idx)
@@ -129,13 +129,14 @@ func _rebuild_ui() -> void:
 		var b := Button.new()
 		b.name = "SubTab_" + sid
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 32)
-		b.add_theme_font_size_override("font_size", 10)
+		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+		b.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
 		var txt := str(st["en" if en else "ua"])
 		if sid == "builds" and build_cnt > 0:
 			txt += " (%d)" % build_cnt
 		b.text = txt
-		ThemeTokens.apply_button(b, "selected" if sid == _active_subtab else "ghost", 7, 6, 4)
+		ThemeTokens.apply_button(b, "selected" if sid == _active_subtab else "ghost", 8, ThemeTokens.gap(7), ThemeTokens.gap(5))
+		ThemeTokens.set_button_icon(b, str(st["icon_id"]), 17, false)
 		b.pressed.connect(func():
 			_active_subtab = sid
 			_renaming_build_id = ""
@@ -148,7 +149,7 @@ func _rebuild_ui() -> void:
 
 	_body_box = VBoxContainer.new()
 	_body_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_body_box.add_theme_constant_override("separation", 8)
+	_body_box.add_theme_constant_override("separation", ThemeTokens.gap(9))
 	add_child(_body_box)
 
 	match _active_subtab:
@@ -170,22 +171,22 @@ func _build_presets_tab() -> void:
 			"12 цілісних студійних стилів із підібраними PBR-матеріалами, лівреями, наклейками, деталями та LED.",
 			"12 curated studio styles combining PBR finishes, liveries, decals, compatible parts & LEDs."
 		),
-		11, ThemeTokens.text_secondary(), "ui"
+		ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui"
 	)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_body_box.add_child(info)
 
 	var p_filter_row := HBoxContainer.new()
-	p_filter_row.add_theme_constant_override("separation", 5)
+	p_filter_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_body_box.add_child(p_filter_row)
 
 	var all_p_btn := Button.new()
 	all_p_btn.name = "PresetsFilterAllBtn"
 	all_p_btn.text = ThemeTokens.tx("Усі стилі (12)", "All Presets (12)")
 	all_p_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	all_p_btn.custom_minimum_size = Vector2(0, 26)
-	all_p_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(all_p_btn, "selected" if not _presets_favs_only else "ghost", 6, 8, 2)
+	all_p_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+	all_p_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(all_p_btn, "selected" if not _presets_favs_only else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 	all_p_btn.pressed.connect(func():
 		_presets_favs_only = false
 		_rebuild_ui()
@@ -195,11 +196,12 @@ func _build_presets_tab() -> void:
 	var fav_p_cnt := FavoritesScript.get_favorite_presets().size()
 	var fav_p_btn := Button.new()
 	fav_p_btn.name = "PresetsFilterFavBtn"
-	fav_p_btn.text = ThemeTokens.tx("★ Улюблені (%d)", "★ Favorites (%d)") % fav_p_cnt
+	fav_p_btn.text = ThemeTokens.tx("Улюблені (%d)", "Favorites (%d)") % fav_p_cnt
 	fav_p_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fav_p_btn.custom_minimum_size = Vector2(0, 26)
-	fav_p_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(fav_p_btn, "selected" if _presets_favs_only else "ghost", 6, 8, 2)
+	fav_p_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+	fav_p_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(fav_p_btn, "selected" if _presets_favs_only else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(fav_p_btn, "star_filled", 17, false)
 	fav_p_btn.pressed.connect(func():
 		_presets_favs_only = not _presets_favs_only
 		_rebuild_ui()
@@ -210,12 +212,14 @@ func _build_presets_tab() -> void:
 	grid.name = "PresetsCardsGrid"
 	grid.columns = 2
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
+	grid.add_theme_constant_override("h_separation", ThemeTokens.gap(7))
+	grid.add_theme_constant_override("v_separation", ThemeTokens.gap(7))
 	_body_box.add_child(grid)
 
 	var did := str(DroneCatalog.preset(_drone_preset_idx).get("id", "freestyle_5"))
 	var shown_presets := 0
+	var thumb_h := ThemeTokens.sz(88, 76)
+	var pbtn_h := ThemeTokens.btn_h(40)
 	for raw_p in PresetDefScript.get_all_presets():
 		var pdef := raw_p as PresetDefScript
 		var is_fav_p := FavoritesScript.is_preset_favorite(pdef.id)
@@ -227,27 +231,27 @@ func _build_presets_tab() -> void:
 		var card := PanelContainer.new()
 		card.name = "PresetCard_" + pdef.id
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", ThemeTokens.style_card(selected, 5, 5))
+		card.add_theme_stylebox_override("panel", ThemeTokens.style_card(selected, ThemeTokens.gap(6), ThemeTokens.gap(6)))
 		grid.add_child(card)
 
 		var cv := VBoxContainer.new()
-		cv.add_theme_constant_override("separation", 4)
+		cv.add_theme_constant_override("separation", ThemeTokens.gap(5))
 		card.add_child(cv)
 
 		# Real 3D Studio Thumbnail container (single shared offscreen renderer + disk cache!)
 		var thumb_frame := PanelContainer.new()
 		thumb_frame.add_theme_stylebox_override("panel", ThemeTokens.style_panel(
-			Color("0c1015"), ThemeTokens.border(), 6, 0, 0, 1
+			Color("0c1015"), ThemeTokens.border(), 7, 0, 0, 1
 		))
 		thumb_frame.clip_contents = true
-		thumb_frame.custom_minimum_size = Vector2(0, 74)
+		thumb_frame.custom_minimum_size = Vector2(0, thumb_h)
 		cv.add_child(thumb_frame)
 
 		var tex_rect := TextureRect.new()
 		tex_rect.name = "PresetThumb_" + pdef.id
 		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		tex_rect.custom_minimum_size = Vector2(118, 72)
+		tex_rect.custom_minimum_size = Vector2(ThemeTokens.sz(126, 116), thumb_h - 2)
 		tex_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tex_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		tex_rect.texture = PresetDefScript.get_fallback_thumbnail(pdef.id)
@@ -260,8 +264,8 @@ func _build_presets_tab() -> void:
 
 		# 3-swatch color strip (60/30/10 visual signature)
 		var sw_row := HBoxContainer.new()
-		sw_row.add_theme_constant_override("separation", 2)
-		sw_row.custom_minimum_size = Vector2(0, 5)
+		sw_row.add_theme_constant_override("separation", 3)
+		sw_row.custom_minimum_size = Vector2(0, ThemeTokens.sz(7, 6))
 		cv.add_child(sw_row)
 		var ratios := [6.0, 3.0, 1.4]
 		var cols := pdef.get_swatch_colors()
@@ -270,33 +274,35 @@ func _build_presets_tab() -> void:
 			cr.color = cols[i]
 			cr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			cr.size_flags_stretch_ratio = ratios[i]
-			cr.custom_minimum_size = Vector2(0, 5)
+			cr.custom_minimum_size = Vector2(0, ThemeTokens.sz(7, 6))
 			sw_row.add_child(cr)
 
 		# Apply button + Favorite star toggle
 		var btn_row := HBoxContainer.new()
-		btn_row.add_theme_constant_override("separation", 3)
+		btn_row.add_theme_constant_override("separation", ThemeTokens.gap(4))
 		cv.add_child(btn_row)
 
 		var apply_b := Button.new()
 		apply_b.name = "PresetBtn_" + pdef.id
-		apply_b.text = ("✓ " if selected else "") + pdef.get_label(en)
+		apply_b.text = pdef.get_label(en)
 		apply_b.tooltip_text = pdef.get_description(en)
 		apply_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		apply_b.custom_minimum_size = Vector2(0, 28)
+		apply_b.custom_minimum_size = Vector2(0, pbtn_h)
 		apply_b.clip_text = true
-		apply_b.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(apply_b, "selected" if selected else "default", 6, 5, 3)
+		apply_b.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		ThemeTokens.apply_button(apply_b, "selected" if selected else "default", 8, ThemeTokens.gap(7), ThemeTokens.gap(4))
+		if selected:
+			ThemeTokens.set_button_icon(apply_b, "check", 16, false)
 		apply_b.pressed.connect(func(): preset_selected.emit(pdef.id))
 		btn_row.add_child(apply_b)
 
 		var fav_pb := Button.new()
 		fav_pb.name = "PresetFav_" + pdef.id
-		fav_pb.text = "★" if is_fav_p else "☆"
+		fav_pb.text = ""
 		fav_pb.tooltip_text = ThemeTokens.tx("Додати стиль в улюблені", "Bookmark favorite preset")
-		fav_pb.custom_minimum_size = Vector2(26, 28)
-		fav_pb.add_theme_font_size_override("font_size", 12)
-		ThemeTokens.apply_button(fav_pb, "accent_orange" if is_fav_p else "ghost", 6, 2, 2)
+		fav_pb.custom_minimum_size = Vector2(ThemeTokens.sz(38, 34), pbtn_h)
+		ThemeTokens.apply_button(fav_pb, "accent_orange" if is_fav_p else "ghost", 8, 4, 4)
+		ThemeTokens.set_button_icon(fav_pb, "star_filled" if is_fav_p else "star_outline", 18, true)
 		fav_pb.pressed.connect(func():
 			var added := FavoritesScript.toggle_preset(pdef.id)
 			preset_favorite_toggled.emit(pdef.id, added)
@@ -306,23 +312,24 @@ func _build_presets_tab() -> void:
 
 	if shown_presets == 0 and _presets_favs_only:
 		var emp_p := ThemeTokens.make_label(
-			ThemeTokens.tx("Немає улюблених пресетів. Натисніть ☆ на будь-якій картці стилю.", "No favorite presets yet. Tap ☆ on any style card."),
-			11, ThemeTokens.text_muted(), "ui"
+			ThemeTokens.tx("Немає улюблених пресетів. Натисніть зірочку на будь-якій картці стилю.", "No favorite presets yet. Tap the star on any style card."),
+			ThemeTokens.fs(14), ThemeTokens.text_muted(), "ui"
 		)
 		emp_p.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_body_box.add_child(emp_p)
 
 	# Quick shortcut bar below the 12 presets
 	var quick_row := HBoxContainer.new()
-	quick_row.add_theme_constant_override("separation", 6)
+	quick_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_body_box.add_child(quick_row)
 
 	var rand_jump := Button.new()
-	rand_jump.text = ThemeTokens.tx("🎲 Розумний генератор", "🎲 Smart Generator")
+	rand_jump.text = ThemeTokens.tx("Генератор", "Generator")
 	rand_jump.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rand_jump.custom_minimum_size = Vector2(0, 32)
-	rand_jump.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(rand_jump, "default", 7, 8, 4)
+	rand_jump.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	rand_jump.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(rand_jump, "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(rand_jump, "dice", 18, false)
 	rand_jump.pressed.connect(func():
 		_active_subtab = "generator"
 		subtab_changed.emit("generator")
@@ -331,11 +338,12 @@ func _build_presets_tab() -> void:
 	quick_row.add_child(rand_jump)
 
 	var save_jump := Button.new()
-	save_jump.text = ThemeTokens.tx("★ Зберегти у збірки", "★ Save to Builds")
+	save_jump.text = ThemeTokens.tx("Мої збірки", "My Builds")
 	save_jump.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	save_jump.custom_minimum_size = Vector2(0, 32)
-	save_jump.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(save_jump, "selected", 7, 8, 4)
+	save_jump.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	save_jump.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(save_jump, "selected", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(save_jump, "star_filled", 18, false)
 	save_jump.pressed.connect(func():
 		_active_subtab = "builds"
 		subtab_changed.emit("builds")
@@ -354,7 +362,7 @@ func _build_generator_tab() -> void:
 			"Генерує гармонійні дизайни за правилом 60% / 30% / 10% із реалістичними матеріалами та захистом оптики й міді.",
 			"Generates cohesive 60% / 30% / 10% designs with realistic materials while protecting optics & copper."
 		),
-		11, ThemeTokens.text_secondary(), "ui"
+		ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui"
 	)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_body_box.add_child(info)
@@ -363,17 +371,17 @@ func _build_generator_tab() -> void:
 	_body_box.add_child(ThemeTokens.make_section_header(ThemeTokens.tx("РЕЖИМ ГАРМОНІЇ (9)", "HARMONY MODE (9)")))
 	var mode_flow := HFlowContainer.new()
 	mode_flow.name = "GeneratorModeGrid"
-	mode_flow.add_theme_constant_override("h_separation", 4)
-	mode_flow.add_theme_constant_override("v_separation", 4)
+	mode_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(5))
+	mode_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(5))
 	_body_box.add_child(mode_flow)
 
 	for mid in DesignGenScript.MODE_ORDER:
 		var mb := Button.new()
 		mb.name = "GenMode_" + mid
 		mb.text = DesignGenScript.get_mode_label(mid, en)
-		mb.custom_minimum_size = Vector2(0, 28)
-		mb.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(mb, "selected" if mid == _gen_mode else "ghost", 6, 8, 3)
+		mb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+		mb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(mb, "selected" if mid == _gen_mode else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 		mb.pressed.connect(func():
 			_gen_mode = mid
 			_rebuild_ui()
@@ -387,16 +395,17 @@ func _build_generator_tab() -> void:
 	var a_hex := str(_last_gen_palette.get("accent", "#C7AA72"))
 
 	var bar_panel := PanelContainer.new()
-	bar_panel.add_theme_stylebox_override("panel", ThemeTokens.style_panel(ThemeTokens.bg_secondary(), ThemeTokens.border(), 7, 6, 6, 1))
+	bar_panel.add_theme_stylebox_override("panel", ThemeTokens.style_panel(ThemeTokens.bg_secondary(), ThemeTokens.border(), 8, ThemeTokens.gap(8), ThemeTokens.gap(8), 1))
 	_body_box.add_child(bar_panel)
 
 	var bv := VBoxContainer.new()
-	bv.add_theme_constant_override("separation", 5)
+	bv.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	bar_panel.add_child(bv)
 
+	var bar_h := ThemeTokens.sz(22, 18)
 	var prop_bar := HBoxContainer.new()
-	prop_bar.add_theme_constant_override("separation", 2)
-	prop_bar.custom_minimum_size = Vector2(0, 18)
+	prop_bar.add_theme_constant_override("separation", 3)
+	prop_bar.custom_minimum_size = Vector2(0, bar_h)
 	bv.add_child(prop_bar)
 
 	for entry in [
@@ -408,18 +417,18 @@ func _build_generator_tab() -> void:
 		cr.color = PaletteScript.parse_hex(str(entry["hex"]))
 		cr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cr.size_flags_stretch_ratio = float(entry["ratio"])
-		cr.custom_minimum_size = Vector2(0, 18)
+		cr.custom_minimum_size = Vector2(0, bar_h)
 		prop_bar.add_child(cr)
 
 	var lbl_row := HBoxContainer.new()
 	lbl_row.add_theme_constant_override("separation", 4)
 	bv.add_child(lbl_row)
-	var l1 := ThemeTokens.make_label("60%% %s" % p_hex, 10, ThemeTokens.text_secondary(), "mono")
+	var l1 := ThemeTokens.make_label("60%% %s" % p_hex, ThemeTokens.fs(13), ThemeTokens.text_secondary(), "mono")
 	l1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var l2 := ThemeTokens.make_label("30%% %s" % s_hex, 10, ThemeTokens.text_secondary(), "mono")
+	var l2 := ThemeTokens.make_label("30%% %s" % s_hex, ThemeTokens.fs(13), ThemeTokens.text_secondary(), "mono")
 	l2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var l3 := ThemeTokens.make_label("10%% %s" % a_hex, 10, ThemeTokens.accent(), "mono")
+	var l3 := ThemeTokens.make_label("10%% %s" % a_hex, ThemeTokens.fs(13), ThemeTokens.accent(), "mono")
 	l3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l3.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	lbl_row.add_child(l1)
@@ -430,7 +439,7 @@ func _build_generator_tab() -> void:
 	_body_box.add_child(ThemeTokens.make_section_header(ThemeTokens.tx("БЛОКУВАННЯ ПАРАМЕТРІВ", "LOCK PARAMETERS")))
 	var lock_hint := ThemeTokens.make_label(
 		ThemeTokens.tx("Заблоковані елементи залишаться незмінними під час генерації:", "Locked elements stay untouched when rolling a new design:"),
-		10, ThemeTokens.text_muted(), "ui"
+		ThemeTokens.fs(13), ThemeTokens.text_muted(), "ui"
 	)
 	lock_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_body_box.add_child(lock_hint)
@@ -438,8 +447,8 @@ func _build_generator_tab() -> void:
 	var lock_grid := GridContainer.new()
 	lock_grid.name = "GeneratorLockGrid"
 	lock_grid.columns = 2
-	lock_grid.add_theme_constant_override("h_separation", 5)
-	lock_grid.add_theme_constant_override("v_separation", 5)
+	lock_grid.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	lock_grid.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	_body_box.add_child(lock_grid)
 
 	for lid in DesignGenScript.LOCK_ORDER:
@@ -447,11 +456,12 @@ func _build_generator_tab() -> void:
 		var lb := Button.new()
 		lb.name = "GenLock_" + lid
 		lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lb.custom_minimum_size = Vector2(0, 30)
+		lb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
 		lb.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		lb.add_theme_font_size_override("font_size", 10)
-		lb.text = ("%s %s" % ["🔒" if locked else "🔓", DesignGenScript.get_lock_label(lid, en)])
-		ThemeTokens.apply_button(lb, "selected" if locked else "ghost", 6, 8, 3)
+		lb.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		lb.text = DesignGenScript.get_lock_label(lid, en)
+		ThemeTokens.apply_button(lb, "selected" if locked else "ghost", 8, ThemeTokens.gap(9), ThemeTokens.gap(4))
+		ThemeTokens.set_button_icon(lb, "lock" if locked else "unlock", 17, false)
 		lb.pressed.connect(func():
 			_gen_locks[lid] = not bool(_gen_locks.get(lid, false))
 			_rebuild_ui()
@@ -461,25 +471,27 @@ func _build_generator_tab() -> void:
 	# 4. Primary Generate CTA + Save shortcut
 	var gen_btn := Button.new()
 	gen_btn.name = "GenerateDesignButton"
-	gen_btn.text = ThemeTokens.tx("🎲  ЗГЕНЕРУВАТИ ДИЗАЙН", "🎲  GENERATE DESIGN")
-	gen_btn.custom_minimum_size = Vector2(0, 40)
-	gen_btn.add_theme_font_size_override("font_size", 12)
-	ThemeTokens.apply_button(gen_btn, "primary", 8, 12, 6)
+	gen_btn.text = ThemeTokens.tx("ЗГЕНЕРУВАТИ ДИЗАЙН", "GENERATE DESIGN")
+	gen_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(46))
+	gen_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(15))
+	ThemeTokens.apply_button(gen_btn, "primary", 9, ThemeTokens.gap(14), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(gen_btn, "dice", 20, false)
 	gen_btn.pressed.connect(func():
 		generate_design_requested.emit(_gen_mode, _gen_locks.duplicate())
 	)
 	_body_box.add_child(gen_btn)
 
 	var sub_row := HBoxContainer.new()
-	sub_row.add_theme_constant_override("separation", 6)
+	sub_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_body_box.add_child(sub_row)
 
 	var unlock_all := Button.new()
-	unlock_all.text = ThemeTokens.tx("🔓 Розблокувати все", "🔓 Unlock All")
+	unlock_all.text = ThemeTokens.tx("Розблокувати все", "Unlock All")
 	unlock_all.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	unlock_all.custom_minimum_size = Vector2(0, 30)
-	unlock_all.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(unlock_all, "ghost", 6, 8, 3)
+	unlock_all.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+	unlock_all.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(unlock_all, "ghost", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(unlock_all, "unlock", 17, false)
 	unlock_all.pressed.connect(func():
 		_gen_locks = DesignGenScript.make_default_locks()
 		_rebuild_ui()
@@ -487,11 +499,12 @@ func _build_generator_tab() -> void:
 	sub_row.add_child(unlock_all)
 
 	var save_gen := Button.new()
-	save_gen.text = ThemeTokens.tx("★ У Мої Збірки", "★ Save Build")
+	save_gen.text = ThemeTokens.tx("У Мої Збірки", "Save Build")
 	save_gen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	save_gen.custom_minimum_size = Vector2(0, 30)
-	save_gen.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(save_gen, "selected", 6, 8, 3)
+	save_gen.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+	save_gen.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(save_gen, "selected", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(save_gen, "star_filled", 17, false)
 	save_gen.pressed.connect(func():
 		_active_subtab = "builds"
 		subtab_changed.emit("builds")
@@ -508,16 +521,16 @@ func _build_my_builds_tab() -> void:
 
 	# Save current design box
 	var save_card := PanelContainer.new()
-	save_card.add_theme_stylebox_override("panel", ThemeTokens.style_card(false, 8, 8))
+	save_card.add_theme_stylebox_override("panel", ThemeTokens.style_card(false, ThemeTokens.gap(10), ThemeTokens.gap(10)))
 	_body_box.add_child(save_card)
 
 	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 6)
+	sv.add_theme_constant_override("separation", ThemeTokens.gap(7))
 	save_card.add_child(sv)
 
 	sv.add_child(ThemeTokens.make_label(
 		ThemeTokens.tx("ЗБЕРЕГТИ ПОТОЧНУ ЗБІРКУ", "SAVE CURRENT BUILD"),
-		10, ThemeTokens.accent(), "mono"
+		ThemeTokens.fs(14), ThemeTokens.accent(), "mono"
 	))
 
 	_save_name_edit = LineEdit.new()
@@ -526,21 +539,23 @@ func _build_my_builds_tab() -> void:
 	_save_name_edit.placeholder_text = ThemeTokens.tx("Назва (напр. BLACK PHANTOM)", "Name (e.g. BLACK PHANTOM)")
 	var suggested := _working_config.build_name if (_working_config != null and not _working_config.build_name.is_empty() and _working_config.build_name != "Factory") else ""
 	_save_name_edit.text = suggested
-	_save_name_edit.custom_minimum_size = Vector2(0, 32)
+	_save_name_edit.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	_save_name_edit.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 	ThemeTokens.style_line_edit(_save_name_edit)
 	sv.add_child(_save_name_edit)
 
 	var save_row := HBoxContainer.new()
-	save_row.add_theme_constant_override("separation", 6)
+	save_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	sv.add_child(save_row)
 
 	var save_new_btn := Button.new()
 	save_new_btn.name = "SaveNewBuildButton"
-	save_new_btn.text = ThemeTokens.tx("+ Зберегти як нову", "+ Save New Build")
+	save_new_btn.text = ThemeTokens.tx("Зберегти як нову", "Save New Build")
 	save_new_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	save_new_btn.custom_minimum_size = Vector2(0, 34)
-	save_new_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(save_new_btn, "primary", 7, 10, 4)
+	save_new_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(44))
+	save_new_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(save_new_btn, "primary", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(save_new_btn, "plus", 18, false)
 	save_new_btn.pressed.connect(func():
 		var raw_n := _save_name_edit.text.strip_edges()
 		if raw_n.is_empty():
@@ -552,10 +567,11 @@ func _build_my_builds_tab() -> void:
 	if not _active_build_id.is_empty() and not BuildManagerScript.get_build(_active_build_id).is_empty():
 		var upd_btn := Button.new()
 		upd_btn.name = "OverwriteBuildButton"
-		upd_btn.text = ThemeTokens.tx("↻ Оновити", "↻ Update")
-		upd_btn.custom_minimum_size = Vector2(0, 34)
-		upd_btn.add_theme_font_size_override("font_size", 11)
-		ThemeTokens.apply_button(upd_btn, "selected", 7, 10, 4)
+		upd_btn.text = ThemeTokens.tx("Оновити", "Update")
+		upd_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(44))
+		upd_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(upd_btn, "selected", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+		ThemeTokens.set_button_icon(upd_btn, "reset", 18, false)
 		upd_btn.pressed.connect(func():
 			var raw_n := _save_name_edit.text.strip_edges()
 			if raw_n.is_empty():
@@ -569,16 +585,16 @@ func _build_my_builds_tab() -> void:
 
 	# Filter & Restore Factory row
 	var filt_row := HBoxContainer.new()
-	filt_row.add_theme_constant_override("separation", 4)
+	filt_row.add_theme_constant_override("separation", ThemeTokens.gap(5))
 	_body_box.add_child(filt_row)
 
 	var scope_btn := Button.new()
 	scope_btn.name = "BuildsScopeToggle"
 	scope_btn.text = ThemeTokens.tx("Усі дрони", "All Drones") if _builds_all_drones else ThemeTokens.tx("Цей дрон", "This Drone")
 	scope_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scope_btn.custom_minimum_size = Vector2(0, 28)
-	scope_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(scope_btn, "selected" if _builds_all_drones else "ghost", 6, 8, 3)
+	scope_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+	scope_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(scope_btn, "selected" if _builds_all_drones else "ghost", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
 	scope_btn.pressed.connect(func():
 		_builds_all_drones = not _builds_all_drones
 		_rebuild_ui()
@@ -587,11 +603,12 @@ func _build_my_builds_tab() -> void:
 
 	var fav_btn := Button.new()
 	fav_btn.name = "BuildsFavFilterButton"
-	fav_btn.text = ThemeTokens.tx("★ Улюблені", "★ Favorites")
+	fav_btn.text = ThemeTokens.tx("Улюблені", "Favorites")
 	fav_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fav_btn.custom_minimum_size = Vector2(0, 28)
-	fav_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(fav_btn, "selected" if _builds_favs_only else "ghost", 6, 8, 3)
+	fav_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+	fav_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(fav_btn, "selected" if _builds_favs_only else "ghost", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(fav_btn, "star_filled", 16, false)
 	fav_btn.pressed.connect(func():
 		_builds_favs_only = not _builds_favs_only
 		_rebuild_ui()
@@ -600,10 +617,11 @@ func _build_my_builds_tab() -> void:
 
 	var fact_btn := Button.new()
 	fact_btn.name = "RestoreFactoryBuildButton"
-	fact_btn.text = ThemeTokens.tx("↺ Завод", "↺ Factory")
-	fact_btn.custom_minimum_size = Vector2(0, 28)
-	fact_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(fact_btn, "ghost", 6, 8, 3)
+	fact_btn.text = ThemeTokens.tx("Завод", "Factory")
+	fact_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+	fact_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(fact_btn, "ghost", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(fact_btn, "reset", 16, false)
 	fact_btn.pressed.connect(func(): restore_factory_requested.emit())
 	filt_row.add_child(fact_btn)
 
@@ -614,10 +632,10 @@ func _build_my_builds_tab() -> void:
 	if builds.is_empty():
 		var empty_lbl := ThemeTokens.make_label(
 			ThemeTokens.tx(
-				"Збережених збірок ще немає.\nСтворіть власний дизайн, виберіть пресет або згенеруйте стиль і натисніть «+ Зберегти як нову».",
-				"No saved builds yet.\nCustomize your drone, pick a preset, or roll a random design and tap «+ Save New Build»."
+				"Збережених збірок ще немає.\nСтворіть власний дизайн, виберіть пресет або згенеруйте стиль і натисніть «Зберегти як нову».",
+				"No saved builds yet.\nCustomize your drone, pick a preset, or roll a random design and tap «Save New Build»."
 			),
-			11, ThemeTokens.text_muted(), "ui"
+			ThemeTokens.fs(14), ThemeTokens.text_muted(), "ui"
 		)
 		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_body_box.add_child(empty_lbl)
@@ -640,28 +658,30 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 	var card := PanelContainer.new()
 	card.name = "BuildCard_" + bid
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	card.add_theme_stylebox_override("panel", ThemeTokens.style_card(is_active, 7, 7))
+	card.add_theme_stylebox_override("panel", ThemeTokens.style_card(is_active, ThemeTokens.gap(9), ThemeTokens.gap(9)))
 	_body_box.add_child(card)
 
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 6)
+	cv.add_theme_constant_override("separation", ThemeTokens.gap(7))
 	card.add_child(cv)
 
 	# Top row: Real 3D studio thumbnail + title/drone metadata + Favorite star
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 8)
+	top.add_theme_constant_override("separation", ThemeTokens.gap(9))
 	cv.add_child(top)
 
+	var tw := ThemeTokens.sz(102, 88)
+	var th := ThemeTokens.sz(66, 56)
 	var tframe := PanelContainer.new()
-	tframe.custom_minimum_size = Vector2(88, 56)
+	tframe.custom_minimum_size = Vector2(tw, th)
 	tframe.clip_contents = true
-	tframe.add_theme_stylebox_override("panel", ThemeTokens.style_panel(Color("0c1015"), ThemeTokens.border(), 5, 0, 0, 1))
+	tframe.add_theme_stylebox_override("panel", ThemeTokens.style_panel(Color("0c1015"), ThemeTokens.border(), 6, 0, 0, 1))
 	top.add_child(tframe)
 
 	var tr := TextureRect.new()
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	tr.custom_minimum_size = Vector2(86, 54)
+	tr.custom_minimum_size = Vector2(tw - 2, th - 2)
 	tr.texture = PresetDefScript.build_swatch_card_thumbnail(
 		str(sc.get("primary", "#16191D")), str(sc.get("secondary", "#25282D")), str(sc.get("accent", "#79A58A")), 160, 100
 	)
@@ -673,42 +693,43 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 
 	var meta := VBoxContainer.new()
 	meta.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	meta.add_theme_constant_override("separation", 2)
+	meta.add_theme_constant_override("separation", ThemeTokens.gap(3))
 	top.add_child(meta)
 
 	var name_lbl := ThemeTokens.make_label(
-		("✓ " if is_active else "") + bname,
-		12, ThemeTokens.accent() if is_active else ThemeTokens.text_primary(), "bold"
+		bname,
+		ThemeTokens.fs(15), ThemeTokens.accent() if is_active else ThemeTokens.text_primary(), "bold"
 	)
 	name_lbl.clip_text = true
 	meta.add_child(name_lbl)
 
-	var d_lbl := ThemeTokens.make_label(DroneCatalog.get_drone_name(pidx), 10, ThemeTokens.text_secondary(), "mono")
+	var d_lbl := ThemeTokens.make_label(DroneCatalog.get_drone_name(pidx), ThemeTokens.fs(13), ThemeTokens.text_secondary(), "mono")
 	meta.add_child(d_lbl)
 
 	# 3-color preview dots
 	var dot_row := HBoxContainer.new()
-	dot_row.add_theme_constant_override("separation", 3)
+	dot_row.add_theme_constant_override("separation", ThemeTokens.gap(4))
 	meta.add_child(dot_row)
 	for rk in ["primary", "secondary", "accent"]:
 		var dbox := ColorRect.new()
 		dbox.color = PaletteScript.parse_hex(str(sc.get(rk, "#16191D")))
-		dbox.custom_minimum_size = Vector2(16, 6)
+		dbox.custom_minimum_size = Vector2(ThemeTokens.sz(22, 18), ThemeTokens.sz(8, 6))
 		dot_row.add_child(dbox)
 
+	var fav_sq := ThemeTokens.btn_h(40)
 	var fav_b := Button.new()
 	fav_b.name = "BuildFav_" + bid
-	fav_b.text = "★" if is_fav else "☆"
-	fav_b.custom_minimum_size = Vector2(32, 32)
-	fav_b.add_theme_font_size_override("font_size", 14)
-	ThemeTokens.apply_button(fav_b, "accent_orange" if is_fav else "ghost", 6, 4, 2)
+	fav_b.text = ""
+	fav_b.custom_minimum_size = Vector2(fav_sq, fav_sq)
+	ThemeTokens.apply_button(fav_b, "accent_orange" if is_fav else "ghost", 8, 5, 4)
+	ThemeTokens.set_button_icon(fav_b, "star_filled" if is_fav else "star_outline", 19, true)
 	fav_b.pressed.connect(func(): toggle_favorite_requested.emit(bid))
 	top.add_child(fav_b)
 
 	# Optional inline Rename row
 	if _renaming_build_id == bid:
 		var ren_row := HBoxContainer.new()
-		ren_row.add_theme_constant_override("separation", 4)
+		ren_row.add_theme_constant_override("separation", ThemeTokens.gap(5))
 		cv.add_child(ren_row)
 
 		var le := LineEdit.new()
@@ -716,14 +737,16 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 		le.text = bname
 		le.max_length = BuildManagerScript.MAX_NAME_LEN
 		le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		le.custom_minimum_size = Vector2(0, 28)
+		le.custom_minimum_size = Vector2(0, fav_sq)
+		le.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 		ThemeTokens.style_line_edit(le)
 		ren_row.add_child(le)
 
 		var ok_b := Button.new()
-		ok_b.text = "✓"
-		ok_b.custom_minimum_size = Vector2(32, 28)
-		ThemeTokens.apply_button(ok_b, "primary", 6, 6, 2)
+		ok_b.text = ""
+		ok_b.custom_minimum_size = Vector2(fav_sq, fav_sq)
+		ThemeTokens.apply_button(ok_b, "primary", 8, 6, 4)
+		ThemeTokens.set_button_icon(ok_b, "check", 18, true)
 		ok_b.pressed.connect(func():
 			var nn := le.text.strip_edges()
 			_renaming_build_id = ""
@@ -735,9 +758,10 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 		ren_row.add_child(ok_b)
 
 		var esc_b := Button.new()
-		esc_b.text = "✕"
-		esc_b.custom_minimum_size = Vector2(30, 28)
-		ThemeTokens.apply_button(esc_b, "ghost", 6, 6, 2)
+		esc_b.text = ""
+		esc_b.custom_minimum_size = Vector2(fav_sq, fav_sq)
+		ThemeTokens.apply_button(esc_b, "ghost", 8, 6, 4)
+		ThemeTokens.set_button_icon(esc_b, "close", 18, true)
 		esc_b.pressed.connect(func():
 			_renaming_build_id = ""
 			_rebuild_ui()
@@ -748,22 +772,23 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 	# Optional 2-step Delete Confirmation row (Section 21: delete with confirmation!)
 	if _confirm_delete_id == bid:
 		var del_row := HBoxContainer.new()
-		del_row.add_theme_constant_override("separation", 5)
+		del_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 		cv.add_child(del_row)
 
 		var q_lbl := ThemeTokens.make_label(
 			ThemeTokens.tx("Видалити збірку?", "Delete build?"),
-			11, ThemeTokens.error(), "bold"
+			ThemeTokens.fs(14), ThemeTokens.error(), "bold"
 		)
 		q_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		del_row.add_child(q_lbl)
 
 		var yes_b := Button.new()
 		yes_b.name = "ConfirmDeleteYes_" + bid
-		yes_b.text = ThemeTokens.tx("✓ Так", "✓ Delete")
-		yes_b.custom_minimum_size = Vector2(0, 28)
-		yes_b.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(yes_b, "danger", 6, 8, 2)
+		yes_b.text = ThemeTokens.tx("Так", "Delete")
+		yes_b.custom_minimum_size = Vector2(0, fav_sq)
+		yes_b.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(yes_b, "danger", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
+		ThemeTokens.set_button_icon(yes_b, "check", 16, false)
 		yes_b.pressed.connect(func():
 			_confirm_delete_id = ""
 			delete_build_requested.emit(bid)
@@ -772,9 +797,9 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 
 		var no_b := Button.new()
 		no_b.text = ThemeTokens.tx("Ні", "Cancel")
-		no_b.custom_minimum_size = Vector2(0, 28)
-		no_b.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(no_b, "ghost", 6, 8, 2)
+		no_b.custom_minimum_size = Vector2(0, fav_sq)
+		no_b.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(no_b, "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 		no_b.pressed.connect(func():
 			_confirm_delete_id = ""
 			_rebuild_ui()
@@ -784,46 +809,47 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 
 	# Action row: Load / Set Active / Duplicate / Rename / Delete
 	var act_row := HBoxContainer.new()
-	act_row.add_theme_constant_override("separation", 4)
+	act_row.add_theme_constant_override("separation", ThemeTokens.gap(5))
 	cv.add_child(act_row)
 
 	var load_b := Button.new()
 	load_b.name = "BuildLoad_" + bid
 	load_b.text = ThemeTokens.tx("Огляд", "Load")
 	load_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	load_b.custom_minimum_size = Vector2(0, 28)
-	load_b.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(load_b, "default", 6, 6, 2)
+	load_b.custom_minimum_size = Vector2(0, fav_sq)
+	load_b.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(load_b, "default", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
 	load_b.pressed.connect(func(): load_build_requested.emit(bid, false))
 	act_row.add_child(load_b)
 
 	var act_b := Button.new()
 	act_b.name = "BuildActivate_" + bid
-	act_b.text = ThemeTokens.tx("✓ Активувати", "✓ Activate")
+	act_b.text = ThemeTokens.tx("Активувати", "Activate")
 	act_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	act_b.custom_minimum_size = Vector2(0, 28)
-	act_b.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(act_b, "selected" if not is_active else "primary", 6, 6, 2)
+	act_b.custom_minimum_size = Vector2(0, fav_sq)
+	act_b.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(act_b, "selected" if not is_active else "primary", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(act_b, "check", 16, false)
 	act_b.pressed.connect(func(): load_build_requested.emit(bid, true))
 	act_row.add_child(act_b)
 
 	var dup_b := Button.new()
 	dup_b.name = "BuildDup_" + bid
-	dup_b.text = "⧉"
+	dup_b.text = ""
 	dup_b.tooltip_text = ThemeTokens.tx("Дублювати збірку", "Duplicate build")
-	dup_b.custom_minimum_size = Vector2(30, 28)
-	dup_b.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(dup_b, "ghost", 6, 4, 2)
+	dup_b.custom_minimum_size = Vector2(fav_sq, fav_sq)
+	ThemeTokens.apply_button(dup_b, "ghost", 8, 5, 4)
+	ThemeTokens.set_button_icon(dup_b, "copy", 18, true)
 	dup_b.pressed.connect(func(): duplicate_build_requested.emit(bid))
 	act_row.add_child(dup_b)
 
 	var ren_b := Button.new()
 	ren_b.name = "BuildRen_" + bid
-	ren_b.text = "✎"
+	ren_b.text = ""
 	ren_b.tooltip_text = ThemeTokens.tx("Перейменувати", "Rename")
-	ren_b.custom_minimum_size = Vector2(30, 28)
-	ren_b.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(ren_b, "ghost", 6, 4, 2)
+	ren_b.custom_minimum_size = Vector2(fav_sq, fav_sq)
+	ThemeTokens.apply_button(ren_b, "ghost", 8, 5, 4)
+	ThemeTokens.set_button_icon(ren_b, "edit", 18, true)
 	ren_b.pressed.connect(func():
 		_confirm_delete_id = ""
 		_renaming_build_id = bid
@@ -833,11 +859,11 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 
 	var del_b := Button.new()
 	del_b.name = "BuildDel_" + bid
-	del_b.text = "✕"
+	del_b.text = ""
 	del_b.tooltip_text = ThemeTokens.tx("Видалити з підтвердженням", "Delete (with confirmation)")
-	del_b.custom_minimum_size = Vector2(30, 28)
-	del_b.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(del_b, "danger", 6, 4, 2)
+	del_b.custom_minimum_size = Vector2(fav_sq, fav_sq)
+	ThemeTokens.apply_button(del_b, "danger", 8, 5, 4)
+	ThemeTokens.set_button_icon(del_b, "close", 18, true)
 	del_b.pressed.connect(func():
 		_renaming_build_id = ""
 		_confirm_delete_id = bid
@@ -852,40 +878,42 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 func _build_design_code_card(en: bool) -> void:
 	var card := PanelContainer.new()
 	card.name = "DesignCodeCard"
-	card.add_theme_stylebox_override("panel", ThemeTokens.style_card(false, 8, 8))
+	card.add_theme_stylebox_override("panel", ThemeTokens.style_card(false, ThemeTokens.gap(10), ThemeTokens.gap(10)))
 	_body_box.add_child(card)
 
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 5)
+	cv.add_theme_constant_override("separation", ThemeTokens.gap(7))
 	card.add_child(cv)
 
 	cv.add_child(ThemeTokens.make_label(
 		ThemeTokens.tx("КОД ДИЗАЙНУ (ЕКСПОРТ / ІМПОРТ)", "DESIGN CODE (EXPORT / IMPORT)"),
-		10, ThemeTokens.accent(), "mono"
+		ThemeTokens.fs(14), ThemeTokens.accent(), "mono"
 	))
 
 	var code_input := LineEdit.new()
 	code_input.name = "DesignCodeInput"
 	code_input.placeholder_text = "DW1-..."
 	code_input.text = _last_exported_code
-	code_input.custom_minimum_size = Vector2(0, 30)
+	code_input.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
 	code_input.add_theme_font_override("font", ThemeTokens.font_mono())
-	code_input.add_theme_font_size_override("font_size", 10)
+	code_input.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
 	ThemeTokens.style_line_edit(code_input)
 	cv.add_child(code_input)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
+	row.add_theme_constant_override("separation", ThemeTokens.gap(5))
 	cv.add_child(row)
 
+	var bh := ThemeTokens.btn_h(40)
 	var exp_btn := Button.new()
 	exp_btn.name = "ExportDesignCodeBtn"
-	exp_btn.text = ThemeTokens.tx("⧉ Експорт", "⧉ Export")
+	exp_btn.text = ThemeTokens.tx("Експорт", "Export")
 	exp_btn.tooltip_text = ThemeTokens.tx("Згенерувати компактний код і скопіювати в буфер", "Generate compact code and copy to clipboard")
 	exp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	exp_btn.custom_minimum_size = Vector2(0, 30)
-	exp_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(exp_btn, "selected", 6, 6, 3)
+	exp_btn.custom_minimum_size = Vector2(0, bh)
+	exp_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(exp_btn, "selected", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(exp_btn, "copy", 17, false)
 	exp_btn.pressed.connect(func():
 		if _working_config == null:
 			return
@@ -893,7 +921,7 @@ func _build_design_code_card(en: bool) -> void:
 		_last_exported_code = code
 		DesignCodeScript.copy_to_clipboard(code)
 		code_input.text = code
-		_code_status_msg = ThemeTokens.tx("✓ Скопійовано код (%d симв.)", "✓ Copied code (%d chars)") % code.length()
+		_code_status_msg = ThemeTokens.tx("Скопійовано код (%d симв.)", "Copied code (%d chars)") % code.length()
 		_code_status_color = ThemeTokens.success()
 		_rebuild_ui()
 	)
@@ -901,10 +929,11 @@ func _build_design_code_card(en: bool) -> void:
 
 	var paste_btn := Button.new()
 	paste_btn.name = "PasteDesignCodeBtn"
-	paste_btn.text = ThemeTokens.tx("⎘ Вставити", "⎘ Paste")
-	paste_btn.custom_minimum_size = Vector2(0, 30)
-	paste_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(paste_btn, "ghost", 6, 6, 3)
+	paste_btn.text = ThemeTokens.tx("Вставити", "Paste")
+	paste_btn.custom_minimum_size = Vector2(0, bh)
+	paste_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(paste_btn, "ghost", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(paste_btn, "paste", 17, false)
 	paste_btn.pressed.connect(func():
 		var clip := DesignCodeScript.paste_from_clipboard()
 		if not clip.is_empty():
@@ -915,11 +944,12 @@ func _build_design_code_card(en: bool) -> void:
 
 	var imp_btn := Button.new()
 	imp_btn.name = "ImportDesignCodeBtn"
-	imp_btn.text = ThemeTokens.tx("✓ Імпорт", "✓ Import")
+	imp_btn.text = ThemeTokens.tx("Імпорт", "Import")
 	imp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	imp_btn.custom_minimum_size = Vector2(0, 30)
-	imp_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(imp_btn, "primary", 6, 6, 3)
+	imp_btn.custom_minimum_size = Vector2(0, bh)
+	imp_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(imp_btn, "primary", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(imp_btn, "check", 17, false)
 	imp_btn.pressed.connect(func():
 		var raw := code_input.text.strip_edges()
 		if raw.is_empty():
@@ -928,19 +958,19 @@ func _build_design_code_card(en: bool) -> void:
 		if bool(res.get("ok", false)):
 			_last_exported_code = raw
 			var warns: Array = res.get("warnings", [])
-			_code_status_msg = (ThemeTokens.tx("⚠ Імпортовано (%d заув.)", "⚠ Imported (%d warnings)") % warns.size()) if not warns.is_empty() \
-					else ThemeTokens.tx("✓ Код дизайну успішно імпортовано!", "✓ Design code imported!")
+			_code_status_msg = (ThemeTokens.tx("Імпортовано (%d заув.)", "Imported (%d warnings)") % warns.size()) if not warns.is_empty() \
+					else ThemeTokens.tx("Код дизайну успішно імпортовано!", "Design code imported!")
 			_code_status_color = ThemeTokens.warning() if not warns.is_empty() else ThemeTokens.success()
 			design_code_imported.emit(res)
 		else:
-			_code_status_msg = "✕ " + str(res.get("error_en" if en else "error_ua", "Invalid code"))
+			_code_status_msg = str(res.get("error_en" if en else "error_ua", "Invalid code"))
 			_code_status_color = ThemeTokens.error()
 			_rebuild_ui()
 	)
 	row.add_child(imp_btn)
 
 	if not _code_status_msg.is_empty():
-		var st_lbl := ThemeTokens.make_label(_code_status_msg, 10, _code_status_color, "mono")
+		var st_lbl := ThemeTokens.make_label(_code_status_msg, ThemeTokens.fs(13), _code_status_color, "mono")
 		st_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cv.add_child(st_lbl)
 

@@ -8,16 +8,17 @@ extends RefCounted
 ## accurate ray picking at exploded positions, and 3D->2D callout anchors.
 
 const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
+const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 
 const CALLOUT_GROUPS := [
-	{"id": "battery", "category": "battery", "zones": ["battery", "battery_strap"], "ua": "БАТАРЕЯ", "en": "BATTERY", "nudge": Vector2(0.0, -34.0)},
-	{"id": "frame", "category": "frame", "zones": ["frame", "body_primary", "body_secondary"], "ua": "РАМА", "en": "FRAME", "nudge": Vector2(-56.0, 0.0)},
-	{"id": "propellers", "category": "propellers", "zones": ["propellers_front", "propellers_rear", "propellers_tips"], "ua": "ПРОПЕЛЕРИ", "en": "PROPELLERS", "nudge": Vector2(-52.0, -28.0)},
-	{"id": "motors", "category": "motors", "zones": ["motors"], "ua": "МОТОРИ", "en": "MOTORS", "nudge": Vector2(58.0, -6.0)},
-	{"id": "camera", "category": "camera", "zones": ["camera_housing", "protected_lens"], "ua": "КАМЕРА", "en": "CAMERA", "nudge": Vector2(-62.0, 16.0)},
-	{"id": "antenna", "category": "antenna", "zones": ["antenna"], "ua": "АНТЕНА", "en": "ANTENNA", "nudge": Vector2(60.0, -20.0)},
-	{"id": "accessories", "category": "accessories", "zones": ["accent", "prop_guards", "landing_gear", "hardware"], "ua": "ЗАХИСТ / TPU", "en": "TPU / GEAR", "nudge": Vector2(48.0, 32.0)},
-	{"id": "lighting", "category": "lighting", "zones": ["leds"], "ua": "LED", "en": "LED", "nudge": Vector2(-54.0, 34.0)},
+	{"id": "battery", "category": "battery", "zones": ["battery", "battery_strap"], "ua": "БАТАРЕЯ", "en": "BATTERY", "nudge": Vector2(0.0, -76.0)},
+	{"id": "frame", "category": "frame", "zones": ["frame", "body_primary", "body_secondary"], "ua": "РАМА", "en": "FRAME", "nudge": Vector2(-132.0, 4.0)},
+	{"id": "propellers", "category": "propellers", "zones": ["propellers_front", "propellers_rear", "propellers_tips"], "ua": "ПРОПЕЛЕРИ", "en": "PROPELLERS", "nudge": Vector2(-128.0, -54.0)},
+	{"id": "motors", "category": "motors", "zones": ["motors"], "ua": "МОТОРИ", "en": "MOTORS", "nudge": Vector2(132.0, -18.0)},
+	{"id": "camera", "category": "camera", "zones": ["camera_housing", "protected_lens"], "ua": "КАМЕРА", "en": "CAMERA", "nudge": Vector2(-154.0, 14.0)},
+	{"id": "antenna", "category": "antenna", "zones": ["antenna"], "ua": "АНТЕНА", "en": "ANTENNA", "nudge": Vector2(132.0, -72.0)},
+	{"id": "accessories", "category": "accessories", "zones": ["accent", "prop_guards", "landing_gear", "hardware"], "ua": "ЗАХИСТ / TPU", "en": "TPU / GEAR", "nudge": Vector2(146.0, 26.0)},
+	{"id": "lighting", "category": "lighting", "zones": ["leds"], "ua": "LED", "en": "LED", "nudge": Vector2(148.0, -14.0)},
 ]
 
 var _model: Node3D = null
@@ -272,8 +273,13 @@ func get_callout_anchors(camera: Camera3D, container_size: Vector2,
 	var zmap: Dictionary = _classification.get("zone_to_meshes", {})
 	var scale_x := container_size.x / subviewport_size.x
 	var scale_y := container_size.y / subviewport_size.y
-	var pad_x := 82.0
-	var pad_y := 64.0
+	var ui_s := ThemeTokens.ui_scale()
+	var pad_x := maxf(120.0, 130.0 * ui_s)
+	var pad_y_top := maxf(96.0, 108.0 * ui_s)
+	var pad_y_bot := maxf(235.0, 295.0 * ui_s)
+	if pad_y_top + pad_y_bot > container_size.y - 100.0:
+		pad_y_top = container_size.y * 0.15
+		pad_y_bot = container_size.y * 0.36
 
 	for grp in CALLOUT_GROUPS:
 		var gid: String = str(grp["id"])
@@ -312,10 +318,10 @@ func get_callout_anchors(camera: Camera3D, container_size: Vector2,
 		if anchor_2d.x < 10.0 or anchor_2d.x > container_size.x - 10.0 or anchor_2d.y < 10.0 or anchor_2d.y > container_size.y - 10.0:
 			continue
 
-		var nudge: Vector2 = grp["nudge"] as Vector2
+		var nudge: Vector2 = (grp["nudge"] as Vector2) * maxf(0.95, ui_s * 1.18)
 		var pill_pos := Vector2(
 			clampf(anchor_2d.x + nudge.x, pad_x, container_size.x - pad_x),
-			clampf(anchor_2d.y + nudge.y, pad_y, container_size.y - pad_y)
+			clampf(anchor_2d.y + nudge.y, pad_y_top, container_size.y - pad_y_bot)
 		)
 		out.append({
 			"id": gid,
@@ -326,20 +332,22 @@ func get_callout_anchors(camera: Camera3D, container_size: Vector2,
 			"pill_pos": pill_pos,
 		})
 
-	# Simple vertical de-confliction pass so callout pills never stack over each other
-	for _pass in range(3):
+	# Vertical + horizontal de-confliction pass scaled to enlarged callout pills so labels never overlap
+	var sep_x := maxf(185.0, 200.0 * ui_s)
+	var sep_y := maxf(54.0, 58.0 * ui_s)
+	for _pass in range(6):
 		for i in range(out.size()):
 			for j in range(i + 1, out.size()):
 				var pi: Vector2 = out[i]["pill_pos"]
 				var pj: Vector2 = out[j]["pill_pos"]
-				if absf(pi.x - pj.x) < 106.0 and absf(pi.y - pj.y) < 30.0:
-					var push := (32.0 - absf(pi.y - pj.y)) * 0.52
+				if absf(pi.x - pj.x) < sep_x and absf(pi.y - pj.y) < sep_y:
+					var push := (sep_y + 6.0 - absf(pi.y - pj.y)) * 0.55
 					if pi.y <= pj.y:
-						pi.y = clampf(pi.y - push, pad_y, container_size.y - pad_y)
-						pj.y = clampf(pj.y + push, pad_y, container_size.y - pad_y)
+						pi.y = clampf(pi.y - push, pad_y_top, container_size.y - pad_y_bot)
+						pj.y = clampf(pj.y + push, pad_y_top, container_size.y - pad_y_bot)
 					else:
-						pi.y = clampf(pi.y + push, pad_y, container_size.y - pad_y)
-						pj.y = clampf(pj.y - push, pad_y, container_size.y - pad_y)
+						pi.y = clampf(pi.y + push, pad_y_top, container_size.y - pad_y_bot)
+						pj.y = clampf(pj.y - push, pad_y_top, container_size.y - pad_y_bot)
 					out[i]["pill_pos"] = pi
 					out[j]["pill_pos"] = pj
 

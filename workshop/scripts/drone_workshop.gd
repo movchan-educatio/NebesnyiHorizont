@@ -61,21 +61,21 @@ const MODULAR_PART_CATEGORIES: Array[String] = [
 ]
 
 const CATEGORIES := [
-	{"id": "drones", "icon": "◈", "ua": "МОЇ ДРОНИ", "en": "MY DRONES"},
-	{"id": "quick", "icon": "⚡", "ua": "ШВИДКИЙ", "en": "QUICK"},
-	{"id": "presets", "icon": "✦", "ua": "ПРЕСЕТИ", "en": "PRESETS"},
-	{"id": "paint", "icon": "●", "ua": "ФАРБУВАННЯ", "en": "PAINT"},
-	{"id": "materials", "icon": "◇", "ua": "МАТЕРІАЛИ", "en": "MATERIALS"},
-	{"id": "liveries", "icon": "▧", "ua": "ЛІВРЕЇ", "en": "LIVERIES"},
-	{"id": "stickers", "icon": "☆", "ua": "НАКЛЕЙКИ", "en": "STICKERS"},
-	{"id": "frame", "icon": "⬡", "ua": "РАМА", "en": "FRAME"},
-	{"id": "propellers", "icon": "✣", "ua": "ПРОПЕЛЕРИ", "en": "PROPELLERS"},
-	{"id": "motors", "icon": "⚙", "ua": "МОТОРИ", "en": "MOTORS"},
-	{"id": "battery", "icon": "▣", "ua": "БАТАРЕЯ", "en": "BATTERY"},
-	{"id": "camera", "icon": "◎", "ua": "КАМЕРА", "en": "CAMERA"},
-	{"id": "antenna", "icon": "⌁", "ua": "АНТЕНА", "en": "ANTENNA"},
-	{"id": "lighting", "icon": "☼", "ua": "ПІДСВІЧУВАННЯ", "en": "LIGHTING"},
-	{"id": "accessories", "icon": "❖", "ua": "АКСЕСУАРИ", "en": "ACCESSORIES"},
+	{"id": "drones", "icon_id": "cat_drones", "ua": "МОЇ ДРОНИ", "en": "MY DRONES"},
+	{"id": "quick", "icon_id": "cat_quick", "ua": "ШВИДКИЙ", "en": "QUICK"},
+	{"id": "presets", "icon_id": "cat_presets", "ua": "ПРЕСЕТИ", "en": "PRESETS"},
+	{"id": "paint", "icon_id": "cat_paint", "ua": "ФАРБУВАННЯ", "en": "PAINT"},
+	{"id": "materials", "icon_id": "cat_materials", "ua": "МАТЕРІАЛИ", "en": "MATERIALS"},
+	{"id": "liveries", "icon_id": "cat_liveries", "ua": "ЛІВРЕЇ", "en": "LIVERIES"},
+	{"id": "stickers", "icon_id": "cat_stickers", "ua": "НАКЛЕЙКИ", "en": "STICKERS"},
+	{"id": "frame", "icon_id": "cat_frame", "ua": "РАМА", "en": "FRAME"},
+	{"id": "propellers", "icon_id": "cat_propellers", "ua": "ПРОПЕЛЕРИ", "en": "PROPELLERS"},
+	{"id": "motors", "icon_id": "cat_motors", "ua": "МОТОРИ", "en": "MOTORS"},
+	{"id": "battery", "icon_id": "cat_battery", "ua": "БАТАРЕЯ", "en": "BATTERY"},
+	{"id": "camera", "icon_id": "cat_camera", "ua": "КАМЕРА", "en": "CAMERA"},
+	{"id": "antenna", "icon_id": "cat_antenna", "ua": "АНТЕНА", "en": "ANTENNA"},
+	{"id": "lighting", "icon_id": "cat_lighting", "ua": "ПІДСВІЧУВАННЯ", "en": "LIGHTING"},
+	{"id": "accessories", "icon_id": "cat_accessories", "ua": "АКСЕСУАРИ", "en": "ACCESSORIES"},
 ]
 
 const PAINT_SCOPES := [
@@ -109,10 +109,11 @@ var _drone_filter: String = "all"
 var _ui_hidden: bool = false
 var _compact_mode: bool = false
 var _short_mode: bool = false
+var _last_ui_scale: float = -1.0
 var _left_drawer_open: bool = true
 var _right_drawer_open: bool = true
-var _left_target_w: float = 186.0
-var _right_target_w: float = 318.0
+var _left_target_w: float = 224.0
+var _right_target_w: float = 372.0
 var _launching_flight: bool = false
 var _prev_spin_mode: int = PreviewScript.SpinMode.IDLE
 
@@ -170,6 +171,7 @@ var _restore_ui_btn: Button = null
 
 # Top bar
 var _top_bar_panel: PanelContainer = null
+var _top_bar_hbox: HBoxContainer = null
 var _back_btn: Button = null
 var _title_lbl: Label = null
 var _drone_header_lbl: Label = null
@@ -190,6 +192,7 @@ var _hide_ui_btn: Button = null
 
 # Left rail
 var _left_panel: PanelContainer = null
+var _cat_vbox: VBoxContainer = null
 var _category_buttons: Dictionary = {} # cat_id -> Button
 var _category_badges: Dictionary = {}  # cat_id -> Label
 
@@ -198,6 +201,9 @@ var _focus_pill: PanelContainer = null
 var _focus_pill_lbl: Label = null
 var _hint_lbl: Label = null
 var _cam_panel: PanelContainer = null
+var _cam_vbox: VBoxContainer = null
+var _cam_views_row: HBoxContainer = null
+var _cam_actions_row: HBoxContainer = null
 var _view_buttons: Dictionary = {}     # view_id -> Button
 var _auto_rotate_btn: Button = null
 var _spin_btn: Button = null
@@ -211,10 +217,14 @@ var _inspector_vbox: VBoxContainer = null
 
 # Bottom bar
 var _bottom_panel: PanelContainer = null
+var _bottom_outer: HBoxContainer = null
+var _filter_col: VBoxContainer = null
 var _filter_buttons: Dictionary = {}
 var _drone_strip_scroll: ScrollContainer = null
 var _drone_strip_hbox: HBoxContainer = null
 var _drone_cards: Dictionary = {}      # preset_idx -> Button
+var _act_col: VBoxContainer = null
+var _act_top_row: HBoxContainer = null
 var _cancel_btn: Button = null
 var _apply_btn: Button = null
 var _test_flight_btn: Button = null
@@ -231,6 +241,7 @@ var _dirty_pulse_tween: Tween = null
 
 func _ready() -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	ThemeTokens.update_viewport_metrics(get_viewport_rect().size)
 	_resolve_initial_preset()
 	_build_ui()
 	_connect_preview_signals()
@@ -316,7 +327,16 @@ func _resolve_initial_preset() -> void:
 
 
 func _read_safe_area() -> Dictionary:
-	return MenuUI.get_safe_margins(get_viewport_rect().size)
+	var vp := get_viewport_rect().size
+	var safe := MenuUI.get_safe_margins(vp)
+	if OS.get_name() == "iOS" or OS.has_environment("IPHONE_SAFE_AREA") \
+			or OS.has_environment("SIMULATE_IOS") or OS.has_environment("QA_SIMULATE_IOS"):
+		var notch := MenuUI.mobile_notch_insets(vp)
+		safe["left"] = maxf(float(safe.get("left", 0.0)), notch.x)
+		safe["top"] = maxf(float(safe.get("top", 0.0)), notch.y)
+		safe["right"] = maxf(float(safe.get("right", 0.0)), notch.z)
+		safe["bottom"] = maxf(float(safe.get("bottom", 0.0)), notch.w)
+	return safe
 
 
 # ==============================================================================
@@ -390,13 +410,15 @@ func _build_ui() -> void:
 	_restore_ui_btn = Button.new()
 	_restore_ui_btn.name = "RestoreUIButton"
 	_restore_ui_btn.visible = false
-	_restore_ui_btn.custom_minimum_size = Vector2(168, 40)
+	_restore_ui_btn.custom_minimum_size = Vector2(ThemeTokens.sz(172, 164), ThemeTokens.btn_h(44))
+	_restore_ui_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(15))
 	_restore_ui_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_restore_ui_btn.offset_left = -194
+	_restore_ui_btn.offset_left = -200
 	_restore_ui_btn.offset_top = 18
 	_restore_ui_btn.offset_right = -18
-	_restore_ui_btn.offset_bottom = 58
-	ThemeTokens.apply_button(_restore_ui_btn, "selected", 999, 14, 6)
+	_restore_ui_btn.offset_bottom = 62
+	ThemeTokens.apply_button(_restore_ui_btn, "selected", 999, ThemeTokens.gap(14), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(_restore_ui_btn, "show_ui", 20, false)
 	_restore_ui_btn.pressed.connect(func(): _set_ui_hidden(false))
 	add_child(_restore_ui_btn)
 
@@ -415,47 +437,55 @@ func _build_top_bar() -> Control:
 	var bar := PanelContainer.new()
 	_top_bar_panel = bar
 	bar.name = "TopBar"
-	bar.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(10, 6))
+	bar.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(10), ThemeTokens.gap(6)))
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 6)
+	_top_bar_hbox = h
+	h.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	bar.add_child(h)
+
+	var sq := ThemeTokens.btn_h(42)
 
 	_back_btn = Button.new()
 	_back_btn.name = "BackButton"
-	_back_btn.custom_minimum_size = Vector2(96, 36)
-	ThemeTokens.apply_button(_back_btn, "default", -1, 10, 6)
+	_back_btn.custom_minimum_size = Vector2(ThemeTokens.sz(108, 96), sq)
+	_back_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(15))
+	ThemeTokens.apply_button(_back_btn, "default", -1, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(_back_btn, "back", 19, false)
 	_back_btn.pressed.connect(_on_back_pressed)
 	h.add_child(_back_btn)
 
 	# Compact slide-out drawer toggle for Left Category Rail (mobile / narrow screens)
 	_toggle_left_btn = Button.new()
 	_toggle_left_btn.name = "ToggleLeftPanelButton"
-	_toggle_left_btn.text = "☰"
-	_toggle_left_btn.custom_minimum_size = Vector2(42, 38)
+	_toggle_left_btn.text = ""
+	_toggle_left_btn.custom_minimum_size = Vector2(sq, sq)
 	_toggle_left_btn.visible = false
-	ThemeTokens.apply_button(_toggle_left_btn, "ghost", -1, 8, 6)
+	ThemeTokens.apply_button(_toggle_left_btn, "ghost", -1, 6, 6)
+	ThemeTokens.set_button_icon(_toggle_left_btn, "menu", 22, true)
 	_toggle_left_btn.pressed.connect(_on_toggle_left_drawer)
 	h.add_child(_toggle_left_btn)
 
 	# Title & active drone readout (flexible width so long names never overflow on mobile)
 	var title_box := VBoxContainer.new()
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_box.add_theme_constant_override("separation", 0)
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_box.add_theme_constant_override("separation", 1)
 	h.add_child(title_box)
 
 	var title_row := HBoxContainer.new()
-	title_row.add_theme_constant_override("separation", 6)
+	title_row.add_theme_constant_override("separation", ThemeTokens.gap(8))
 	title_box.add_child(title_row)
 
-	_title_lbl = ThemeTokens.make_label("DRONE WORKSHOP", 15, ThemeTokens.text_primary(), "display")
+	_title_lbl = ThemeTokens.make_label("DRONE WORKSHOP", ThemeTokens.fs(17), ThemeTokens.text_primary(), "display")
+	_title_lbl.clip_text = false
 	title_row.add_child(_title_lbl)
 
-	_dirty_badge = ThemeTokens.make_label("", 11, ThemeTokens.warning(), "mono")
+	_dirty_badge = ThemeTokens.make_label("", ThemeTokens.fs(13), ThemeTokens.warning(), "mono")
 	title_row.add_child(_dirty_badge)
 
-	_drone_header_lbl = ThemeTokens.make_label("", 12, ThemeTokens.accent(), "mono")
+	_drone_header_lbl = ThemeTokens.make_label("", ThemeTokens.fs(14), ThemeTokens.accent(), "mono")
 	_drone_header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_drone_header_lbl.clip_text = true
 	title_box.add_child(_drone_header_lbl)
@@ -463,25 +493,26 @@ func _build_top_bar() -> Control:
 	# 5-mode studio lighting switcher (full row on desktop, compact cycle pill on mobile)
 	_lighting_row = HBoxContainer.new()
 	_lighting_row.name = "LightingSwitcher"
-	_lighting_row.add_theme_constant_override("separation", 4)
+	_lighting_row.add_theme_constant_override("separation", ThemeTokens.gap(4))
 	h.add_child(_lighting_row)
 
 	for mode_id in EnvScript.MODE_ORDER:
 		var btn := Button.new()
 		btn.name = "LightBtn_" + mode_id
-		btn.custom_minimum_size = Vector2(0, 32)
-		btn.add_theme_font_size_override("font_size", 11)
-		ThemeTokens.apply_button(btn, "ghost", 999, 9, 4)
+		btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(36))
+		btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		ThemeTokens.apply_button(btn, "ghost", 999, ThemeTokens.gap(11), ThemeTokens.gap(4))
 		btn.pressed.connect(_on_lighting_mode_pressed.bind(mode_id))
 		_lighting_row.add_child(btn)
 		_lighting_buttons[mode_id] = btn
 
 	_lighting_cycle_btn = Button.new()
 	_lighting_cycle_btn.name = "LightingCycleButton"
-	_lighting_cycle_btn.custom_minimum_size = Vector2(0, 36)
-	_lighting_cycle_btn.add_theme_font_size_override("font_size", 11)
+	_lighting_cycle_btn.custom_minimum_size = Vector2(ThemeTokens.sz(108, 96), sq)
+	_lighting_cycle_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 	_lighting_cycle_btn.visible = false
-	ThemeTokens.apply_button(_lighting_cycle_btn, "selected", 999, 10, 4)
+	ThemeTokens.apply_button(_lighting_cycle_btn, "selected", 999, ThemeTokens.gap(12), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(_lighting_cycle_btn, "sun", 18, false)
 	_lighting_cycle_btn.pressed.connect(func():
 		if _preview != null and _preview.get_studio_environment() != null:
 			var nxt := _preview.get_studio_environment().cycle_lighting_mode(1)
@@ -492,40 +523,41 @@ func _build_top_bar() -> Control:
 	# Interactive Quality tier switcher (LOW -> MEDIUM -> HIGH synced with Graphics & QualityManager)
 	_quality_btn = Button.new()
 	_quality_btn.name = "QualityCycleButton"
-	_quality_btn.custom_minimum_size = Vector2(0, 34)
-	_quality_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_quality_btn, "ghost", 999, 9, 4)
+	_quality_btn.custom_minimum_size = Vector2(ThemeTokens.sz(58, 52), sq)
+	_quality_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_quality_btn, "ghost", 999, ThemeTokens.gap(10), ThemeTokens.gap(5))
 	_quality_btn.pressed.connect(_on_cycle_quality_pressed)
 	h.add_child(_quality_btn)
 
 	_undo_btn = Button.new()
 	_undo_btn.name = "UndoButton"
-	_undo_btn.text = "↶"
+	_undo_btn.text = ""
 	_undo_btn.disabled = true
-	_undo_btn.custom_minimum_size = Vector2(36, 36)
-	_undo_btn.add_theme_font_size_override("font_size", 14)
-	ThemeTokens.apply_button(_undo_btn, "ghost", 8, 6, 4)
+	_undo_btn.custom_minimum_size = Vector2(sq, sq)
+	ThemeTokens.apply_button(_undo_btn, "ghost", 10, 6, 6)
+	ThemeTokens.set_button_icon(_undo_btn, "undo", 21, true)
 	_undo_btn.pressed.connect(_on_undo_pressed)
 	h.add_child(_undo_btn)
 
 	_redo_btn = Button.new()
 	_redo_btn.name = "RedoButton"
-	_redo_btn.text = "↷"
+	_redo_btn.text = ""
 	_redo_btn.disabled = true
-	_redo_btn.custom_minimum_size = Vector2(36, 36)
-	_redo_btn.add_theme_font_size_override("font_size", 14)
-	ThemeTokens.apply_button(_redo_btn, "ghost", 8, 6, 4)
+	_redo_btn.custom_minimum_size = Vector2(sq, sq)
+	ThemeTokens.apply_button(_redo_btn, "ghost", 10, 6, 6)
+	ThemeTokens.set_button_icon(_redo_btn, "redo", 21, true)
 	_redo_btn.pressed.connect(_on_redo_pressed)
 	h.add_child(_redo_btn)
 
 	# Stage 8-C: Hold-to-compare Before / After button
 	_before_after_btn = Button.new()
 	_before_after_btn.name = "BeforeAfterButton"
-	_before_after_btn.text = "◐"
+	_before_after_btn.text = ""
 	_before_after_btn.disabled = true
-	_before_after_btn.custom_minimum_size = Vector2(36, 36)
-	_before_after_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_before_after_btn, "ghost", 8, 8, 4)
+	_before_after_btn.custom_minimum_size = Vector2(sq, sq)
+	_before_after_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(_before_after_btn, "ghost", 10, 6, 6)
+	ThemeTokens.set_button_icon(_before_after_btn, "compare", 21, true)
 	_before_after_btn.button_down.connect(func(): set_before_after_active(true))
 	_before_after_btn.button_up.connect(func(): set_before_after_active(false))
 	_before_after_btn.focus_exited.connect(func():
@@ -536,44 +568,48 @@ func _build_top_bar() -> Control:
 
 	_reset_design_btn = Button.new()
 	_reset_design_btn.name = "ResetDesignButton"
-	_reset_design_btn.custom_minimum_size = Vector2(36, 36)
-	_reset_design_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_reset_design_btn, "ghost", 8, 8, 4)
+	_reset_design_btn.text = ""
+	_reset_design_btn.custom_minimum_size = Vector2(sq, sq)
+	_reset_design_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(_reset_design_btn, "ghost", 10, 6, 6)
+	ThemeTokens.set_button_icon(_reset_design_btn, "reset", 21, true)
 	_reset_design_btn.pressed.connect(_on_reset_design_pressed)
 	h.add_child(_reset_design_btn)
 
 	_lang_btn = Button.new()
 	_lang_btn.name = "LanguageToggleButton"
-	_lang_btn.custom_minimum_size = Vector2(44, 36)
-	_lang_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_lang_btn, "ghost", 8, 6, 4)
+	_lang_btn.custom_minimum_size = Vector2(ThemeTokens.sz(50, 46), sq)
+	_lang_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_lang_btn, "ghost", 10, ThemeTokens.gap(8), ThemeTokens.gap(5))
 	_lang_btn.pressed.connect(_on_toggle_language)
 	h.add_child(_lang_btn)
 
 	_toggle_right_btn = Button.new()
 	_toggle_right_btn.name = "ToggleRightPanelButton"
-	_toggle_right_btn.text = "⚙"
-	_toggle_right_btn.custom_minimum_size = Vector2(42, 38)
+	_toggle_right_btn.text = ""
+	_toggle_right_btn.custom_minimum_size = Vector2(sq, sq)
 	_toggle_right_btn.visible = false
-	ThemeTokens.apply_button(_toggle_right_btn, "ghost", 8, 8, 6)
+	ThemeTokens.apply_button(_toggle_right_btn, "ghost", 10, 6, 6)
+	ThemeTokens.set_button_icon(_toggle_right_btn, "inspector", 22, true)
 	_toggle_right_btn.pressed.connect(_on_toggle_right_drawer)
 	h.add_child(_toggle_right_btn)
 
 	# Stage 8-A: Dedicated Studio Photo Mode button
 	_photo_mode_btn = Button.new()
 	_photo_mode_btn.name = "PhotoModeButton"
-	_photo_mode_btn.text = "📷"
-	_photo_mode_btn.custom_minimum_size = Vector2(38, 36)
-	_photo_mode_btn.add_theme_font_size_override("font_size", 13)
-	ThemeTokens.apply_button(_photo_mode_btn, "ghost", 8, 7, 4)
+	_photo_mode_btn.text = ""
+	_photo_mode_btn.custom_minimum_size = Vector2(sq, sq)
+	ThemeTokens.apply_button(_photo_mode_btn, "ghost", 10, 6, 6)
+	ThemeTokens.set_button_icon(_photo_mode_btn, "camera_photo", 22, true)
 	_photo_mode_btn.pressed.connect(func(): set_photo_mode_active(true))
 	h.add_child(_photo_mode_btn)
 
 	_hide_ui_btn = Button.new()
 	_hide_ui_btn.name = "HideUIButton"
-	_hide_ui_btn.custom_minimum_size = Vector2(40, 36)
-	_hide_ui_btn.add_theme_font_size_override("font_size", 13)
-	ThemeTokens.apply_button(_hide_ui_btn, "ghost", 8, 8, 4)
+	_hide_ui_btn.text = ""
+	_hide_ui_btn.custom_minimum_size = Vector2(sq, sq)
+	ThemeTokens.apply_button(_hide_ui_btn, "ghost", 10, 6, 6)
+	ThemeTokens.set_button_icon(_hide_ui_btn, "hide_ui", 21, true)
 	_hide_ui_btn.pressed.connect(func(): _set_ui_hidden(true))
 	h.add_child(_hide_ui_btn)
 
@@ -584,16 +620,16 @@ func _build_middle_row() -> Control:
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", ThemeTokens.gap(10))
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	# Left Category Rail (clips cleanly during smooth mobile slide-out drawer animation)
 	_left_panel = PanelContainer.new()
 	_left_panel.name = "LeftCategoryPanel"
 	_left_panel.clip_contents = true
-	_left_panel.custom_minimum_size = Vector2(184, 0)
+	_left_panel.custom_minimum_size = Vector2(ThemeTokens.sz(220, 200), 0)
 	_left_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_left_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(8, 8))
+	_left_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(8), ThemeTokens.gap(8)))
 	row.add_child(_left_panel)
 
 	var left_scroll := ScrollContainer.new()
@@ -603,27 +639,30 @@ func _build_middle_row() -> Control:
 	_left_panel.add_child(left_scroll)
 
 	var cat_vbox := VBoxContainer.new()
+	_cat_vbox = cat_vbox
 	cat_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cat_vbox.add_theme_constant_override("separation", 5)
+	cat_vbox.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	left_scroll.add_child(cat_vbox)
 
 	for cat in CATEGORIES:
 		var cid: String = str(cat["id"])
 		var btn := Button.new()
 		btn.name = "CatBtn_" + cid
-		btn.custom_minimum_size = Vector2(0, 40)
+		btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(44))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.add_theme_font_size_override("font_size", 12)
-		ThemeTokens.apply_button(btn, "ghost", -1, 10, 6)
+		btn.clip_text = true
+		btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(btn, "ghost", -1, ThemeTokens.gap(10), ThemeTokens.gap(6))
+		ThemeTokens.set_button_icon(btn, str(cat["icon_id"]), 20, false)
 		btn.pressed.connect(_on_category_selected.bind(cid))
 
-		var badge := ThemeTokens.make_label("", 11, ThemeTokens.text_muted(), "mono")
+		var badge := ThemeTokens.make_label("", ThemeTokens.fs(13), ThemeTokens.text_muted(), "mono")
 		badge.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-		badge.offset_left = -38
-		badge.offset_right = -8
-		badge.offset_top = -10
-		badge.offset_bottom = 10
+		badge.offset_left = -ThemeTokens.sz(54, 44)
+		badge.offset_right = -ThemeTokens.gap(8)
+		badge.offset_top = -ThemeTokens.sz(14, 12)
+		badge.offset_bottom = ThemeTokens.sz(14, 12)
 		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -638,7 +677,7 @@ func _build_middle_row() -> Control:
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	center.add_theme_constant_override("separation", 6)
+	center.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	row.add_child(center)
 
 	# Top center subtle focus pill
@@ -649,9 +688,9 @@ func _build_middle_row() -> Control:
 
 	_focus_pill = PanelContainer.new()
 	_focus_pill.add_theme_stylebox_override("panel", ThemeTokens.style_pill(
-			ThemeTokens.panel_dark(), ThemeTokens.border(), 14, 5))
+			ThemeTokens.panel_dark(), ThemeTokens.border_strong(), ThemeTokens.gap(16), ThemeTokens.gap(6)))
 	_focus_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_focus_pill_lbl = ThemeTokens.make_label("", 11, ThemeTokens.text_secondary(), "mono")
+	_focus_pill_lbl = ThemeTokens.make_label("", ThemeTokens.fs(14), ThemeTokens.text_primary(), "mono")
 	_focus_pill_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_focus_pill.add_child(_focus_pill_lbl)
 	top_center.add_child(_focus_pill)
@@ -675,16 +714,16 @@ func _build_middle_row() -> Control:
 	_toast_panel.visible = false
 	_toast_panel.modulate.a = 0.0
 	_toast_panel.add_theme_stylebox_override("panel", ThemeTokens.style_pill(
-			ThemeTokens.panel_dark(), ThemeTokens.border_accent(), 14, 5))
+			ThemeTokens.panel_dark(), ThemeTokens.border_accent(), ThemeTokens.gap(16), ThemeTokens.gap(7)))
 	toast_wrap.add_child(_toast_panel)
 
-	_status_toast_lbl = ThemeTokens.make_label("", 12, ThemeTokens.success(), "bold")
+	_status_toast_lbl = ThemeTokens.make_label("", ThemeTokens.fs(14), ThemeTokens.success(), "bold")
 	_status_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_status_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_panel.add_child(_status_toast_lbl)
 
 	# Subtle interaction hint
-	_hint_lbl = ThemeTokens.make_label("", 11, ThemeTokens.text_muted(), "ui")
+	_hint_lbl = ThemeTokens.make_label("", ThemeTokens.fs(13), ThemeTokens.text_muted(), "ui")
 	_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(_hint_lbl)
@@ -697,71 +736,80 @@ func _build_middle_row() -> Control:
 
 	var cam_panel := PanelContainer.new()
 	_cam_panel = cam_panel
-	cam_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(8, 5))
+	cam_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(10), ThemeTokens.gap(7)))
 	cam_bar_wrap.add_child(cam_panel)
 
 	var cam_vbox := VBoxContainer.new()
-	cam_vbox.add_theme_constant_override("separation", 5)
+	_cam_vbox = cam_vbox
+	cam_vbox.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	cam_panel.add_child(cam_vbox)
 
 	var views_row := HBoxContainer.new()
+	_cam_views_row = views_row
 	views_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	views_row.add_theme_constant_override("separation", 4)
+	views_row.add_theme_constant_override("separation", ThemeTokens.gap(5))
 	cam_vbox.add_child(views_row)
 
+	var cam_h := ThemeTokens.btn_h(40)
 	for vid in CamScript.VIEW_ORDER:
 		var vbtn := Button.new()
 		vbtn.name = "CamView_" + vid
-		vbtn.custom_minimum_size = Vector2(0, 28)
-		vbtn.add_theme_font_size_override("font_size", 11)
-		ThemeTokens.apply_button(vbtn, "ghost", 6, 8, 3)
+		vbtn.custom_minimum_size = Vector2(ThemeTokens.sz(48, 42), cam_h)
+		vbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(vbtn, "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 		vbtn.pressed.connect(_on_quick_view_pressed.bind(vid))
 		views_row.add_child(vbtn)
 		_view_buttons[vid] = vbtn
 
 	var actions_row := HBoxContainer.new()
+	_cam_actions_row = actions_row
 	actions_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	actions_row.add_theme_constant_override("separation", 6)
+	actions_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	cam_vbox.add_child(actions_row)
 
 	_auto_rotate_btn = Button.new()
 	_auto_rotate_btn.name = "AutoRotateButton"
-	_auto_rotate_btn.custom_minimum_size = Vector2(0, 28)
-	_auto_rotate_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_auto_rotate_btn, "selected", 6, 10, 3)
+	_auto_rotate_btn.custom_minimum_size = Vector2(0, cam_h)
+	_auto_rotate_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_auto_rotate_btn, "selected", 8, ThemeTokens.gap(11), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(_auto_rotate_btn, "rotate", 18, false)
 	_auto_rotate_btn.pressed.connect(_on_toggle_auto_rotate)
 	actions_row.add_child(_auto_rotate_btn)
 
 	_spin_btn = Button.new()
 	_spin_btn.name = "SpinPropsButton"
-	_spin_btn.custom_minimum_size = Vector2(0, 28)
-	_spin_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_spin_btn, "ghost", 6, 10, 3)
+	_spin_btn.custom_minimum_size = Vector2(0, cam_h)
+	_spin_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_spin_btn, "ghost", 8, ThemeTokens.gap(11), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(_spin_btn, "propeller", 18, false)
 	_spin_btn.pressed.connect(_on_cycle_spin)
 	actions_row.add_child(_spin_btn)
 
 	# Stage 8-B: Exploded View (ASSEMBLY) toggle
 	_assembly_btn = Button.new()
 	_assembly_btn.name = "AssemblyExplodeButton"
-	_assembly_btn.custom_minimum_size = Vector2(0, 28)
-	_assembly_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_assembly_btn, "ghost", 6, 10, 3)
+	_assembly_btn.custom_minimum_size = Vector2(0, cam_h)
+	_assembly_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_assembly_btn, "ghost", 8, ThemeTokens.gap(11), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(_assembly_btn, "explode", 18, false)
 	_assembly_btn.pressed.connect(_on_toggle_exploded_view)
 	actions_row.add_child(_assembly_btn)
 
 	_highlight_toggle_btn = Button.new()
 	_highlight_toggle_btn.name = "HighlightToggleButton"
-	_highlight_toggle_btn.custom_minimum_size = Vector2(0, 28)
-	_highlight_toggle_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_highlight_toggle_btn, "selected", 6, 10, 3)
+	_highlight_toggle_btn.custom_minimum_size = Vector2(0, cam_h)
+	_highlight_toggle_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_highlight_toggle_btn, "selected", 8, ThemeTokens.gap(11), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(_highlight_toggle_btn, "sparkle", 18, false)
 	_highlight_toggle_btn.pressed.connect(_on_toggle_highlight)
 	actions_row.add_child(_highlight_toggle_btn)
 
 	_reset_cam_btn = Button.new()
 	_reset_cam_btn.name = "ResetCamButton"
-	_reset_cam_btn.custom_minimum_size = Vector2(0, 28)
-	_reset_cam_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_reset_cam_btn, "ghost", 6, 10, 3)
+	_reset_cam_btn.custom_minimum_size = Vector2(cam_h, cam_h)
+	_reset_cam_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_reset_cam_btn, "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(_reset_cam_btn, "crosshair", 19, false)
 	_reset_cam_btn.pressed.connect(_on_reset_camera)
 	actions_row.add_child(_reset_cam_btn)
 
@@ -769,9 +817,9 @@ func _build_middle_row() -> Control:
 	_right_panel = PanelContainer.new()
 	_right_panel.name = "RightInspectorPanel"
 	_right_panel.clip_contents = true
-	_right_panel.custom_minimum_size = Vector2(316, 0)
+	_right_panel.custom_minimum_size = Vector2(ThemeTokens.sz(380, 320), 0)
 	_right_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(12, 10))
+	_right_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(12), ThemeTokens.gap(10)))
 	row.add_child(_right_panel)
 
 	var right_scroll := ScrollContainer.new()
@@ -782,7 +830,7 @@ func _build_middle_row() -> Control:
 
 	_inspector_vbox = VBoxContainer.new()
 	_inspector_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_inspector_vbox.add_theme_constant_override("separation", 8)
+	_inspector_vbox.add_theme_constant_override("separation", ThemeTokens.gap(10))
 	right_scroll.add_child(_inspector_vbox)
 
 	return row
@@ -791,25 +839,28 @@ func _build_middle_row() -> Control:
 func _build_bottom_bar() -> Control:
 	_bottom_panel = PanelContainer.new()
 	_bottom_panel.name = "BottomStrip"
-	_bottom_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(10, 8))
+	_bottom_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(10), ThemeTokens.gap(8)))
 	_bottom_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var outer := HBoxContainer.new()
-	outer.add_theme_constant_override("separation", 10)
+	_bottom_outer = outer
+	outer.add_theme_constant_override("separation", ThemeTokens.gap(10))
 	_bottom_panel.add_child(outer)
 
 	# Left filter stack
 	var filter_col := VBoxContainer.new()
-	filter_col.add_theme_constant_override("separation", 4)
+	_filter_col = filter_col
+	filter_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	filter_col.add_theme_constant_override("separation", ThemeTokens.gap(4))
 	outer.add_child(filter_col)
 
 	for fm in FILTER_MODES:
 		var fid: String = str(fm["id"])
 		var fbtn := Button.new()
 		fbtn.name = "FilterBtn_" + fid
-		fbtn.custom_minimum_size = Vector2(84, 24)
-		fbtn.add_theme_font_size_override("font_size", 11)
-		ThemeTokens.apply_button(fbtn, "selected" if fid == _drone_filter else "ghost", 6, 8, 2)
+		fbtn.custom_minimum_size = Vector2(ThemeTokens.sz(112, 98), ThemeTokens.sz(32, 30))
+		fbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		ThemeTokens.apply_button(fbtn, "selected" if fid == _drone_filter else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(3))
 		fbtn.pressed.connect(_on_filter_selected.bind(fid))
 		filter_col.add_child(fbtn)
 		_filter_buttons[fid] = fbtn
@@ -819,45 +870,51 @@ func _build_bottom_bar() -> Control:
 	_drone_strip_scroll = strip_scroll
 	strip_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	strip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	strip_scroll.custom_minimum_size = Vector2(0, 82)
+	strip_scroll.custom_minimum_size = Vector2(0, ThemeTokens.sz(98, 92))
 	outer.add_child(strip_scroll)
 
 	_drone_strip_hbox = HBoxContainer.new()
-	_drone_strip_hbox.add_theme_constant_override("separation", 8)
+	_drone_strip_hbox.add_theme_constant_override("separation", ThemeTokens.gap(8))
 	_drone_strip_hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	strip_scroll.add_child(_drone_strip_hbox)
 
 	# Action buttons on right: Cancel / Apply / Test Flight
 	var act_col := VBoxContainer.new()
-	act_col.add_theme_constant_override("separation", 6)
+	_act_col = act_col
+	act_col.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	act_col.alignment = BoxContainer.ALIGNMENT_CENTER
 	outer.add_child(act_col)
 
 	var top_acts := HBoxContainer.new()
-	top_acts.add_theme_constant_override("separation", 6)
+	_act_top_row = top_acts
+	top_acts.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	act_col.add_child(top_acts)
+
+	var act_h := ThemeTokens.btn_h(44)
 
 	_cancel_btn = Button.new()
 	_cancel_btn.name = "CancelButton"
-	_cancel_btn.custom_minimum_size = Vector2(96, 36)
-	_cancel_btn.add_theme_font_size_override("font_size", 12)
-	ThemeTokens.apply_button(_cancel_btn, "ghost", 8, 10, 6)
+	_cancel_btn.custom_minimum_size = Vector2(ThemeTokens.sz(122, 108), act_h)
+	_cancel_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_cancel_btn, "ghost", 9, ThemeTokens.gap(12), ThemeTokens.gap(6))
 	_cancel_btn.pressed.connect(_on_cancel_pressed)
 	top_acts.add_child(_cancel_btn)
 
 	_apply_btn = Button.new()
 	_apply_btn.name = "ApplyButton"
-	_apply_btn.custom_minimum_size = Vector2(124, 36)
-	_apply_btn.add_theme_font_size_override("font_size", 12)
-	ThemeTokens.apply_button(_apply_btn, "primary", 8, 12, 6)
+	_apply_btn.custom_minimum_size = Vector2(ThemeTokens.sz(154, 134), act_h)
+	_apply_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(_apply_btn, "primary", 9, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(_apply_btn, "check", 18, false)
 	_apply_btn.pressed.connect(_on_apply_pressed)
 	top_acts.add_child(_apply_btn)
 
 	_test_flight_btn = Button.new()
 	_test_flight_btn.name = "TestFlightButton"
-	_test_flight_btn.custom_minimum_size = Vector2(226, 36)
-	_test_flight_btn.add_theme_font_size_override("font_size", 12)
-	ThemeTokens.apply_button(_test_flight_btn, "accent_orange", 8, 14, 6)
+	_test_flight_btn.custom_minimum_size = Vector2(ThemeTokens.sz(282, 248), act_h)
+	_test_flight_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(15))
+	ThemeTokens.apply_button(_test_flight_btn, "accent_orange", 9, ThemeTokens.gap(14), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(_test_flight_btn, "play", 18, false)
 	_test_flight_btn.pressed.connect(_on_test_flight_pressed)
 	act_col.add_child(_test_flight_btn)
 
@@ -973,7 +1030,7 @@ func _on_undo_pressed() -> void:
 	_rebuild_inspector()
 	if _audio != null:
 		_audio.play_undo_redo(false)
-	_show_toast(ThemeTokens.tx("↶ Скасовано дію (Undo)", "↶ Undone"), ThemeTokens.text_secondary())
+	_show_toast(ThemeTokens.tx("Скасовано дію (Undo)", "Action undone"), ThemeTokens.text_secondary())
 
 
 func _on_redo_pressed() -> void:
@@ -989,7 +1046,7 @@ func _on_redo_pressed() -> void:
 	_rebuild_inspector()
 	if _audio != null:
 		_audio.play_undo_redo(true)
-	_show_toast(ThemeTokens.tx("↷ Повернено дію (Redo)", "↷ Redone"), ThemeTokens.text_secondary())
+	_show_toast(ThemeTokens.tx("Повернено дію (Redo)", "Action redone"), ThemeTokens.text_secondary())
 
 
 func _refresh_sticker_badge() -> void:
@@ -1010,8 +1067,20 @@ func _scroll_to_active_drone_card() -> void:
 	if _drone_strip_scroll == null or not is_instance_valid(_drone_strip_scroll):
 		return
 	var card := _drone_cards.get(_preview_preset) as Control
-	if card != null and is_instance_valid(card):
+	if card == null or not is_instance_valid(card):
+		return
+	var view_w := _drone_strip_scroll.size.x
+	if view_w <= 10.0:
 		_drone_strip_scroll.ensure_control_visible(card)
+		return
+	var c_left := card.position.x
+	var c_right := c_left + card.size.x
+	var cur := float(_drone_strip_scroll.scroll_horizontal)
+	var pad := float(ThemeTokens.gap(10))
+	if c_left < cur + pad:
+		_drone_strip_scroll.scroll_horizontal = maxi(0, int(c_left - pad))
+	elif c_right > cur + view_w - pad:
+		_drone_strip_scroll.scroll_horizontal = maxi(0, int(c_right - view_w + pad))
 
 
 func _on_preview_drone_loaded(_preset_index: int, classification: Dictionary) -> void:
@@ -1036,7 +1105,7 @@ func _on_preview_surface_clicked(hit: Dictionary) -> void:
 			_audio.play_warning()
 		var zlbl := PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en())
 		_show_toast(
-			ThemeTokens.tx("🚫 На «%s» не можна клеїти наклейки (оптика/гвинти/мотори)", "🚫 Cannot place stickers on %s (optics/props/motors)") % zlbl,
+			ThemeTokens.tx("На «%s» не можна клеїти наклейки (оптика/гвинти/мотори)", "Cannot place stickers on %s (optics/props/motors)") % zlbl,
 			ThemeTokens.warning()
 		)
 		return
@@ -1057,7 +1126,7 @@ func _on_preview_surface_clicked(hit: Dictionary) -> void:
 			_audio.play_part_install()
 		var face_lbl := StickerManager.get_face_label(int(placement["face"]), ThemeTokens.is_en(), true)
 		_show_toast(
-			ThemeTokens.tx("☆ Наклейку розміщено на %s (%s)", "☆ Sticker placed on %s (%s)") % [PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en()), face_lbl],
+			ThemeTokens.tx("Наклейку розміщено на %s (%s)", "Sticker placed on %s (%s)") % [PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en()), face_lbl],
 			ThemeTokens.success()
 		)
 
@@ -1090,7 +1159,7 @@ func _on_preview_part_clicked(zone_id: String, mesh_name: String, is_protected: 
 				_audio.play_warning()
 			var prot_lbl := PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en())
 			_show_toast(
-				ThemeTokens.tx("🔒 %s — захищено від фарбування", "🔒 %s — protected from paint") % prot_lbl,
+				ThemeTokens.tx("%s — захищено від фарбування", "%s — protected from paint") % prot_lbl,
 				ThemeTokens.warning()
 			)
 			return
@@ -1210,14 +1279,15 @@ func _populate_drone_specs_inspector() -> void:
 	var p := DroneCatalog.preset(_preview_preset)
 
 	# Drone identity header
-	var name_lbl := ThemeTokens.make_label(DroneCatalog.get_drone_name(_preview_preset), 17, ThemeTokens.text_primary(), "display")
+	var name_lbl := ThemeTokens.make_label(DroneCatalog.get_drone_name(_preview_preset), ThemeTokens.fs(18), ThemeTokens.text_primary(), "display")
 	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(name_lbl)
 
-	var tag_lbl := ThemeTokens.make_label(DroneCatalog.get_drone_tag(_preview_preset), 11, ThemeTokens.accent(), "mono")
+	var tag_lbl := ThemeTokens.make_label(DroneCatalog.get_drone_tag(_preview_preset), ThemeTokens.fs(13), ThemeTokens.accent(), "mono")
+	tag_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(tag_lbl)
 
-	var desc_lbl := ThemeTokens.make_label(DroneCatalog.get_drone_desc(_preview_preset), 12, ThemeTokens.text_secondary(), "ui")
+	var desc_lbl := ThemeTokens.make_label(DroneCatalog.get_drone_desc(_preview_preset), ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(desc_lbl)
 
@@ -1267,7 +1337,7 @@ func _populate_drone_specs_inspector() -> void:
 
 	var tip := ThemeTokens.make_label(
 			ThemeTokens.tx("Натисніть на будь-яку деталь 3D-дрона або категорію зліва для наближення.", "Click any 3D drone part or a left category to autofocus."),
-			11, ThemeTokens.text_muted(), "ui")
+			ThemeTokens.fs(13), ThemeTokens.text_muted(), "ui")
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(tip)
 
@@ -1298,18 +1368,19 @@ func _populate_zone_inspector() -> void:
 		if not zones_to_list.is_empty():
 			desc_text = PartClassifier.get_zone_description(zones_to_list[0], en)
 
-	var hdr := ThemeTokens.make_label(title_text, 16, ThemeTokens.text_primary(), "display")
+	var hdr := ThemeTokens.make_label(title_text, ThemeTokens.fs(18), ThemeTokens.text_primary(), "display")
 	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(hdr)
 
 	var badge_text := ThemeTokens.tx("ЗАХИЩЕНА ЗОНА (НЕ ФАРБУЄТЬСЯ)", "PROTECTED ZONE (UNPAINTABLE)") if is_protected \
 			else ThemeTokens.tx("ІНСПЕКЦІЯ 3D-ЗОНИ", "3D ZONE INSPECTION")
 	var badge_col := ThemeTokens.warning() if is_protected else ThemeTokens.accent()
-	var badge_lbl := ThemeTokens.make_label(badge_text, 10, badge_col, "mono")
+	var badge_lbl := ThemeTokens.make_label(badge_text, ThemeTokens.fs(13), badge_col, "mono")
+	badge_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(badge_lbl)
 
 	if not desc_text.is_empty():
-		var dlbl := ThemeTokens.make_label(desc_text, 12, ThemeTokens.text_secondary(), "ui")
+		var dlbl := ThemeTokens.make_label(desc_text, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 		dlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_inspector_vbox.add_child(dlbl)
 
@@ -1334,10 +1405,11 @@ func _populate_zone_inspector() -> void:
 		"camera":
 			_add_camera_tilt_widget()
 			var fpv_btn := Button.new()
-			fpv_btn.text = ThemeTokens.tx("◎  Вигляд із FPV камери", "◎  Switch to FPV Camera View")
-			fpv_btn.custom_minimum_size = Vector2(0, 34)
-			fpv_btn.add_theme_font_size_override("font_size", 12)
-			ThemeTokens.apply_button(fpv_btn, "selected", 8, 10, 6)
+			fpv_btn.text = ThemeTokens.tx("Вигляд із FPV камери", "Switch to FPV Camera View")
+			fpv_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+			fpv_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+			ThemeTokens.apply_button(fpv_btn, "selected", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+			ThemeTokens.set_button_icon(fpv_btn, "cat_camera", 19, false)
 			fpv_btn.pressed.connect(func(): _on_quick_view_pressed("FPV"))
 			_inspector_vbox.add_child(fpv_btn)
 			_inspector_vbox.add_child(_make_divider())
@@ -1345,11 +1417,12 @@ func _populate_zone_inspector() -> void:
 			var env := _preview.get_studio_environment() if _preview != null else null
 			var is_night := env != null and env.get_lighting_mode() == "NIGHT"
 			var lbtn := Button.new()
-			lbtn.text = ThemeTokens.tx("☀  Повернути студійне світло (STUDIO)", "☀  Return to STUDIO Lighting") if is_night \
-					else ThemeTokens.tx("☾  Перевірити LED у темряві (NIGHT)", "☾  Preview LEDs in NIGHT Mode")
-			lbtn.custom_minimum_size = Vector2(0, 36)
-			lbtn.add_theme_font_size_override("font_size", 12)
-			ThemeTokens.apply_button(lbtn, "selected" if not is_night else "default", 8, 10, 6)
+			lbtn.text = ThemeTokens.tx("Повернути студійне світло (STUDIO)", "Return to STUDIO Lighting") if is_night \
+					else ThemeTokens.tx("Перевірити LED у темряві (NIGHT)", "Preview LEDs in NIGHT Mode")
+			lbtn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+			lbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+			ThemeTokens.apply_button(lbtn, "selected" if not is_night else "default", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+			ThemeTokens.set_button_icon(lbtn, "sun" if is_night else "moon", 19, false)
 			lbtn.pressed.connect(func(): _on_lighting_mode_pressed("STUDIO" if is_night else "NIGHT"))
 			_inspector_vbox.add_child(lbtn)
 			_inspector_vbox.add_child(_make_divider())
@@ -1368,8 +1441,7 @@ func _populate_zone_inspector() -> void:
 			_inspector_vbox.add_child(_make_divider())
 
 	# Interactive sub-zone focus chips
-	var sub_hdr := ThemeTokens.make_label(ThemeTokens.tx("ЗОНИ В КАТЕГОРІЇ", "ZONES IN CATEGORY"), 11, ThemeTokens.text_muted(), "mono")
-	_inspector_vbox.add_child(sub_hdr)
+	_inspector_vbox.add_child(ThemeTokens.make_section_header(ThemeTokens.tx("ЗОНИ В КАТЕГОРІЇ", "ZONES IN CATEGORY")))
 
 	var found_any := false
 	for zid in zones_to_list:
@@ -1379,11 +1451,11 @@ func _populate_zone_inspector() -> void:
 			continue
 		found_any = true
 		var zbtn := Button.new()
-		zbtn.custom_minimum_size = Vector2(0, 32)
+		zbtn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
 		zbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		zbtn.add_theme_font_size_override("font_size", 12)
+		zbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 		zbtn.text = "%s  (%d)" % [PartClassifier.get_zone_label(zid, en), cnt]
-		ThemeTokens.apply_button(zbtn, "selected" if zid == _selected_zone else "default", 7, 10, 4)
+		ThemeTokens.apply_button(zbtn, "selected" if zid == _selected_zone else "default", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
 		zbtn.pressed.connect(func():
 			_selected_zone = zid
 			_selected_mesh_name = ""
@@ -1397,7 +1469,7 @@ func _populate_zone_inspector() -> void:
 	if not found_any:
 		var empty_lbl := ThemeTokens.make_label(
 				ThemeTokens.tx("На цій моделі дрона окремі вузли цієї категорії відсутні.", "This drone airframe has no dedicated meshes in this category."),
-				11, ThemeTokens.text_muted(), "ui")
+				ThemeTokens.fs(14), ThemeTokens.text_muted(), "ui")
 		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_inspector_vbox.add_child(empty_lbl)
 
@@ -1409,11 +1481,12 @@ func _populate_zone_inspector() -> void:
 		if pmeshes.is_empty():
 			continue
 		var pbtn := Button.new()
-		pbtn.custom_minimum_size = Vector2(0, 30)
+		pbtn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
 		pbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		pbtn.add_theme_font_size_override("font_size", 11)
-		pbtn.text = "🔒 %s  (%d)" % [PartClassifier.get_zone_label(prot_id, en), pmeshes.size()]
-		ThemeTokens.apply_button(pbtn, "selected" if prot_id == _selected_zone else "ghost", 7, 10, 4)
+		pbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		pbtn.text = "%s  (%d)" % [PartClassifier.get_zone_label(prot_id, en), pmeshes.size()]
+		ThemeTokens.apply_button(pbtn, "selected" if prot_id == _selected_zone else "ghost", 8, ThemeTokens.gap(12), ThemeTokens.gap(5))
+		ThemeTokens.set_button_icon(pbtn, "lock", 17, false)
 		pbtn.pressed.connect(func():
 			_selected_zone = prot_id
 			_selected_mesh_name = ""
@@ -1428,10 +1501,11 @@ func _populate_zone_inspector() -> void:
 
 	# Return to full drone view
 	var full_btn := Button.new()
-	full_btn.text = ThemeTokens.tx("⌖  Показати весь дрон", "⌖  Show Full Drone")
-	full_btn.custom_minimum_size = Vector2(0, 34)
-	full_btn.add_theme_font_size_override("font_size", 12)
-	ThemeTokens.apply_button(full_btn, "ghost", 8, 10, 5)
+	full_btn.text = ThemeTokens.tx("Показати весь дрон", "Show Full Drone")
+	full_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	full_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(full_btn, "ghost", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(full_btn, "crosshair", 18, false)
 	full_btn.pressed.connect(func():
 		_on_category_selected("drones")
 	)
@@ -1455,44 +1529,44 @@ func _add_zone_quick_finish_box(zone_id: String) -> void:
 	var def := MaterialDefScript.get_definition(str(st["material"])) as MaterialDefScript
 	var is_custom := _working_config.has_zone_style(zone_id)
 
-	var hdr := ThemeTokens.make_label(
-			ThemeTokens.tx("ПОТОЧНЕ ПОКРИТТЯ ЗОНИ", "ACTIVE ZONE FINISH"),
-			10, ThemeTokens.text_muted(), "mono")
-	_inspector_vbox.add_child(hdr)
+	_inspector_vbox.add_child(ThemeTokens.make_section_header(
+			ThemeTokens.tx("ПОТОЧНЕ ПОКРИТТЯ ЗОНИ", "ACTIVE ZONE FINISH")))
 
 	var status_row := HBoxContainer.new()
-	status_row.add_theme_constant_override("separation", 8)
+	status_row.add_theme_constant_override("separation", ThemeTokens.gap(10))
 	_inspector_vbox.add_child(status_row)
 
+	var sw_px := ThemeTokens.sz(38, 34)
 	var sw := Panel.new()
-	sw.custom_minimum_size = Vector2(28, 28)
-	sw.add_theme_stylebox_override("panel", ThemeTokens.style_panel(col, ThemeTokens.border_strong(), 6, 0, 0, 1))
+	sw.custom_minimum_size = Vector2(sw_px, sw_px)
+	sw.add_theme_stylebox_override("panel", ThemeTokens.style_panel(col, ThemeTokens.border_strong(), 8, 0, 0, 2))
 	status_row.add_child(sw)
 
 	var info_col := VBoxContainer.new()
 	info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_col.add_theme_constant_override("separation", 1)
+	info_col.add_theme_constant_override("separation", 2)
 	status_row.add_child(info_col)
 
 	var line1 := ThemeTokens.make_label(
 		"%s · %s" % [PaletteScript.find_name_for_hex(str(st["color"]), en), str(st["color"])] if is_custom
 		else ThemeTokens.tx("Заводський вигляд", "Factory Finish"),
-		11, ThemeTokens.text_primary(), "bold"
+		ThemeTokens.fs(14), ThemeTokens.text_primary(), "bold"
 	)
 	info_col.add_child(line1)
-	var line2 := ThemeTokens.make_label(def.get_label(en), 10, ThemeTokens.text_secondary(), "mono")
+	var line2 := ThemeTokens.make_label(def.get_label(en), ThemeTokens.fs(13), ThemeTokens.text_secondary(), "mono")
 	info_col.add_child(line2)
 
 	var btns := HBoxContainer.new()
-	btns.add_theme_constant_override("separation", 6)
+	btns.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_inspector_vbox.add_child(btns)
 
 	var paint_btn := Button.new()
-	paint_btn.text = ThemeTokens.tx("● Фарбувати", "● Paint Zone")
+	paint_btn.text = ThemeTokens.tx("Фарбувати", "Paint Zone")
 	paint_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	paint_btn.custom_minimum_size = Vector2(0, 32)
-	paint_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(paint_btn, "selected", 7, 8, 4)
+	paint_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	paint_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(paint_btn, "selected", 8, ThemeTokens.gap(10), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(paint_btn, "cat_paint", 18, false)
 	paint_btn.pressed.connect(func():
 		_active_paint_zone = zone_id
 		_paint_scope = "zone"
@@ -1501,11 +1575,12 @@ func _add_zone_quick_finish_box(zone_id: String) -> void:
 	btns.add_child(paint_btn)
 
 	var mat_btn := Button.new()
-	mat_btn.text = ThemeTokens.tx("◇ Матеріал", "◇ Material")
+	mat_btn.text = ThemeTokens.tx("Матеріал", "Material")
 	mat_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mat_btn.custom_minimum_size = Vector2(0, 32)
-	mat_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(mat_btn, "default", 7, 8, 4)
+	mat_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	mat_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(mat_btn, "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(mat_btn, "cat_materials", 18, false)
 	mat_btn.pressed.connect(func():
 		_active_paint_zone = zone_id
 		_paint_scope = "zone"
@@ -1518,14 +1593,12 @@ func _build_paint_scope_selector() -> void:
 	var en := ThemeTokens.is_en()
 	var zmap: Dictionary = _preview.get_classification().get("zone_to_meshes", {}) if _preview != null else {}
 
-	var scope_hdr := ThemeTokens.make_label(
-			ThemeTokens.tx("РЕЖИМ ФАРБУВАННЯ", "PAINTING MODE"),
-			10, ThemeTokens.text_muted(), "mono")
-	_inspector_vbox.add_child(scope_hdr)
+	_inspector_vbox.add_child(ThemeTokens.make_section_header(
+			ThemeTokens.tx("РЕЖИМ ФАРБУВАННЯ", "PAINTING MODE")))
 
 	var scope_flow := HFlowContainer.new()
-	scope_flow.add_theme_constant_override("h_separation", 4)
-	scope_flow.add_theme_constant_override("v_separation", 4)
+	scope_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	scope_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	_inspector_vbox.add_child(scope_flow)
 
 	for sc in PAINT_SCOPES:
@@ -1533,9 +1606,9 @@ func _build_paint_scope_selector() -> void:
 		var b := Button.new()
 		b.name = "PaintScope_" + sid
 		b.text = str(sc["en" if en else "ua"])
-		b.custom_minimum_size = Vector2(0, 26)
-		b.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(b, "selected" if sid == _paint_scope else "ghost", 6, 8, 2)
+		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+		b.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(b, "selected" if sid == _paint_scope else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
 		b.pressed.connect(func():
 			_paint_scope = sid
 			if _paint_scope == "whole" and _preview != null:
@@ -1548,43 +1621,39 @@ func _build_paint_scope_selector() -> void:
 	# Sub-target selector depending on active Paint Scope
 	match _paint_scope:
 		"whole":
-			var r_hdr := ThemeTokens.make_label(
-					ThemeTokens.tx("КОЛЬОРОВА РОЛЬ", "COLOR ROLE"),
-					10, ThemeTokens.text_muted(), "mono")
-			_inspector_vbox.add_child(r_hdr)
+			_inspector_vbox.add_child(ThemeTokens.make_section_header(
+					ThemeTokens.tx("КОЛЬОРОВА РОЛЬ", "COLOR ROLE")))
 			var r_flow := HFlowContainer.new()
-			r_flow.add_theme_constant_override("h_separation", 4)
-			r_flow.add_theme_constant_override("v_separation", 4)
+			r_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+			r_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 			_inspector_vbox.add_child(r_flow)
 			for wr in WHOLE_ROLES:
 				var rid: String = str(wr["id"])
 				var rb := Button.new()
 				rb.name = "WholeRole_" + rid
 				rb.text = str(wr["en" if en else "ua"])
-				rb.custom_minimum_size = Vector2(0, 26)
-				rb.add_theme_font_size_override("font_size", 10)
-				ThemeTokens.apply_button(rb, "selected" if rid == _whole_role else "default", 6, 8, 2)
+				rb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+				rb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+				ThemeTokens.apply_button(rb, "selected" if rid == _whole_role else "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
 				rb.pressed.connect(func():
 					_whole_role = rid
 					_rebuild_inspector()
 				)
 				r_flow.add_child(rb)
 		"group":
-			var g_hdr := ThemeTokens.make_label(
-					ThemeTokens.tx("ГРУПА ДЕТАЛЕЙ", "PART GROUP"),
-					10, ThemeTokens.text_muted(), "mono")
-			_inspector_vbox.add_child(g_hdr)
+			_inspector_vbox.add_child(ThemeTokens.make_section_header(
+					ThemeTokens.tx("ГРУПА ДЕТАЛЕЙ", "PART GROUP")))
 			var g_flow := HFlowContainer.new()
-			g_flow.add_theme_constant_override("h_separation", 4)
-			g_flow.add_theme_constant_override("v_separation", 4)
+			g_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+			g_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 			_inspector_vbox.add_child(g_flow)
 			for gid in PartClassifier.PAINT_GROUP_ORDER:
 				var gb := Button.new()
 				gb.name = "PaintGroup_" + gid
 				gb.text = PartClassifier.get_paint_group_label(gid, en)
-				gb.custom_minimum_size = Vector2(0, 26)
-				gb.add_theme_font_size_override("font_size", 10)
-				ThemeTokens.apply_button(gb, "selected" if gid == _paint_group else "default", 6, 8, 2)
+				gb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+				gb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+				ThemeTokens.apply_button(gb, "selected" if gid == _paint_group else "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
 				gb.pressed.connect(func():
 					_paint_group = gid
 					if _preview != null:
@@ -1594,13 +1663,11 @@ func _build_paint_scope_selector() -> void:
 				g_flow.add_child(gb)
 		_:
 			# Zone chips (used by Single Zone, Symmetric, Front/Rear)
-			var z_hdr := ThemeTokens.make_label(
-					ThemeTokens.tx("ЦІЛЬОВА ЗОНА (АБО КЛІК ПО 3D)", "TARGET ZONE (OR CLICK 3D PART)"),
-					10, ThemeTokens.text_muted(), "mono")
-			_inspector_vbox.add_child(z_hdr)
+			_inspector_vbox.add_child(ThemeTokens.make_section_header(
+					ThemeTokens.tx("ЦІЛЬОВА ЗОНА (АБО КЛІК ПО 3D)", "TARGET ZONE (OR CLICK 3D PART)")))
 			var z_flow := HFlowContainer.new()
-			z_flow.add_theme_constant_override("h_separation", 4)
-			z_flow.add_theme_constant_override("v_separation", 4)
+			z_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+			z_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 			_inspector_vbox.add_child(z_flow)
 			for zid in PartClassifier.PAINTABLE_ZONE_ORDER:
 				if not zmap.has(zid) or (zmap[zid] as Array).is_empty():
@@ -1608,9 +1675,9 @@ func _build_paint_scope_selector() -> void:
 				var zb := Button.new()
 				zb.name = "PaintZone_" + zid
 				zb.text = PartClassifier.get_zone_label(zid, en)
-				zb.custom_minimum_size = Vector2(0, 26)
-				zb.add_theme_font_size_override("font_size", 10)
-				ThemeTokens.apply_button(zb, "selected" if zid == _active_paint_zone else "default", 6, 8, 2)
+				zb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+				zb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+				ThemeTokens.apply_button(zb, "selected" if zid == _active_paint_zone else "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
 				zb.pressed.connect(func():
 					_active_paint_zone = zid
 					_selected_zone = zid
@@ -1624,17 +1691,18 @@ func _build_paint_scope_selector() -> void:
 
 			if _paint_scope == "front_rear":
 				var fr_row := HBoxContainer.new()
-				fr_row.add_theme_constant_override("separation", 6)
+				fr_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 				_inspector_vbox.add_child(fr_row)
 				for half in ["front", "rear"]:
 					var hb := Button.new()
 					hb.name = "SplitHalf_" + half
-					hb.text = ThemeTokens.tx("▲ Передня частина", "▲ Front Half") if half == "front" \
-							else ThemeTokens.tx("▼ Задня частина", "▼ Rear Half")
+					hb.text = ThemeTokens.tx("Передня частина", "Front Half") if half == "front" \
+							else ThemeTokens.tx("Задня частина", "Rear Half")
 					hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-					hb.custom_minimum_size = Vector2(0, 28)
-					hb.add_theme_font_size_override("font_size", 10)
-					ThemeTokens.apply_button(hb, "selected" if _front_rear_half == half else "ghost", 6, 8, 3)
+					hb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+					hb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+					ThemeTokens.apply_button(hb, "selected" if _front_rear_half == half else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+					ThemeTokens.set_button_icon(hb, "up" if half == "front" else "down", 16, false)
 					hb.pressed.connect(func():
 						_front_rear_half = half
 						_rebuild_inspector()
@@ -1662,12 +1730,12 @@ func _get_active_target_style() -> Dictionary:
 
 func _populate_paint_inspector() -> void:
 	var en := ThemeTokens.is_en()
-	var hdr := ThemeTokens.make_label(ThemeTokens.tx("ФАРБУВАННЯ", "PAINT STUDIO"), 16, ThemeTokens.text_primary(), "display")
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("ФАРБУВАННЯ", "PAINT STUDIO"), ThemeTokens.fs(18), ThemeTokens.text_primary(), "display")
 	_inspector_vbox.add_child(hdr)
 
 	var sub := ThemeTokens.make_label(
 			ThemeTokens.tx("Колір і покриття налаштовуються незалежно. Лінзи та обмотки захищені.", "Color and coating are independent. Optics and copper windings stay protected."),
-			11, ThemeTokens.text_secondary(), "ui")
+			ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(sub)
 
@@ -1696,14 +1764,12 @@ func _populate_paint_inspector() -> void:
 	_inspector_vbox.add_child(_make_divider())
 
 	# Quick PBR finish switcher right below Color Picker (independent of color!)
-	var qm_hdr := ThemeTokens.make_label(
-			ThemeTokens.tx("ШВИДКИЙ ВИБІР ПОКРИТТЯ", "QUICK COATING FINISH"),
-			10, ThemeTokens.text_muted(), "mono")
-	_inspector_vbox.add_child(qm_hdr)
+	_inspector_vbox.add_child(ThemeTokens.make_section_header(
+			ThemeTokens.tx("ШВИДКИЙ ВИБІР ПОКРИТТЯ", "QUICK COATING FINISH")))
 
 	var qm_flow := HFlowContainer.new()
-	qm_flow.add_theme_constant_override("h_separation", 4)
-	qm_flow.add_theme_constant_override("v_separation", 4)
+	qm_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	qm_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	_inspector_vbox.add_child(qm_flow)
 
 	for mid in ["matte_paint", "satin_paint", "gloss_paint", "metallic_paint", "carbon_matte",
@@ -1712,9 +1778,9 @@ func _populate_paint_inspector() -> void:
 		var mb := Button.new()
 		mb.name = "QuickFinish_" + mid
 		mb.text = def.get_label(en)
-		mb.custom_minimum_size = Vector2(0, 26)
-		mb.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(mb, "selected" if mid == cur_mat_id else "ghost", 6, 7, 2)
+		mb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+		mb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(mb, "selected" if mid == cur_mat_id else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
 		mb.pressed.connect(func():
 			_on_material_selected(mid)
 			_rebuild_inspector()
@@ -1722,21 +1788,22 @@ func _populate_paint_inspector() -> void:
 		qm_flow.add_child(mb)
 
 	var open_mat_btn := Button.new()
-	open_mat_btn.text = ThemeTokens.tx("◇  Усі 15 PBR-матеріалів і тонке налаштування →", "◇  All 15 PBR Materials & Fine Tuning →")
-	open_mat_btn.custom_minimum_size = Vector2(0, 32)
-	open_mat_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(open_mat_btn, "default", 7, 8, 4)
+	open_mat_btn.text = ThemeTokens.tx("Усі 15 PBR-матеріалів і тонке налаштування →", "All 15 PBR Materials & Fine Tuning →")
+	open_mat_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(44))
+	open_mat_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(open_mat_btn, "default", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(open_mat_btn, "cat_materials", 18, false)
 	open_mat_btn.pressed.connect(func(): _on_category_selected("materials"))
 	_inspector_vbox.add_child(open_mat_btn)
 
 
 func _populate_materials_inspector() -> void:
-	var hdr := ThemeTokens.make_label(ThemeTokens.tx("PBR-МАТЕРІАЛИ", "PBR MATERIALS"), 16, ThemeTokens.text_primary(), "display")
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("PBR-МАТЕРІАЛИ", "PBR MATERIALS"), ThemeTokens.fs(18), ThemeTokens.text_primary(), "display")
 	_inspector_vbox.add_child(hdr)
 
 	var sub := ThemeTokens.make_label(
 			ThemeTokens.tx("15 типів покриттів: карбон, анодований метал, гума TPU, глянець, хром, перламутр, тканина.", "15 physical coatings: 3K/forged carbon, anodized alloy, TPU rubber, gloss, chrome, pearl & fabric."),
-			11, ThemeTokens.text_secondary(), "ui")
+			ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(sub)
 
@@ -1756,7 +1823,7 @@ func _populate_materials_inspector() -> void:
 	_active_material_selector.material_favorite_toggled.connect(func(_mid: String, added: bool):
 		if _audio != null:
 			_audio.play_select(1.12 if added else 0.92)
-		_show_toast(ThemeTokens.tx("★ Матеріал додано в улюблені", "★ Material bookmarked") if added else ThemeTokens.tx("☆ Прибрано з улюблених", "☆ Removed from favorites"), ThemeTokens.accent())
+		_show_toast(ThemeTokens.tx("Матеріал додано в улюблені", "Material bookmarked") if added else ThemeTokens.tx("Прибрано з улюблених", "Removed from favorites"), ThemeTokens.accent())
 	)
 	_inspector_vbox.add_child(_active_material_selector)
 
@@ -1764,15 +1831,16 @@ func _populate_materials_inspector() -> void:
 
 	# Quick Wear & Dirt + CLEAN DRONE access right from Materials
 	var wear_row := HBoxContainer.new()
-	wear_row.add_theme_constant_override("separation", 6)
+	wear_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_inspector_vbox.add_child(wear_row)
 
 	var open_wear_btn := Button.new()
-	open_wear_btn.text = ThemeTokens.tx("🌧  Зношення та бруд →", "🌧  Wear & Dirt →")
+	open_wear_btn.text = ThemeTokens.tx("Зношення та бруд →", "Wear & Dirt →")
 	open_wear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	open_wear_btn.custom_minimum_size = Vector2(0, 32)
-	open_wear_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(open_wear_btn, "default", 7, 8, 4)
+	open_wear_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	open_wear_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(open_wear_btn, "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(open_wear_btn, "wear", 18, false)
 	open_wear_btn.pressed.connect(func():
 		_quick_subtab = "wear"
 		_on_category_selected("quick")
@@ -1781,18 +1849,20 @@ func _populate_materials_inspector() -> void:
 
 	if _working_config != null and _working_config.has_wear():
 		var q_clean := Button.new()
-		q_clean.text = ThemeTokens.tx("✨ Очистити", "✨ Clean")
-		q_clean.custom_minimum_size = Vector2(0, 32)
-		q_clean.add_theme_font_size_override("font_size", 11)
-		ThemeTokens.apply_button(q_clean, "primary", 7, 10, 4)
+		q_clean.text = ThemeTokens.tx("Очистити", "Clean")
+		q_clean.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+		q_clean.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(q_clean, "primary", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+		ThemeTokens.set_button_icon(q_clean, "clean", 18, false)
 		q_clean.pressed.connect(_on_clean_drone_pressed)
 		wear_row.add_child(q_clean)
 
 	var open_paint_btn := Button.new()
-	open_paint_btn.text = ThemeTokens.tx("●  Перейти до палітри кольорів →", "●  Open Color Palette & Picker →")
-	open_paint_btn.custom_minimum_size = Vector2(0, 32)
-	open_paint_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(open_paint_btn, "default", 7, 8, 4)
+	open_paint_btn.text = ThemeTokens.tx("Перейти до палітри кольорів →", "Open Color Palette & Picker →")
+	open_paint_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(44))
+	open_paint_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(open_paint_btn, "default", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(open_paint_btn, "cat_paint", 18, false)
 	open_paint_btn.pressed.connect(func(): _on_category_selected("paint"))
 	_inspector_vbox.add_child(open_paint_btn)
 
@@ -1915,7 +1985,7 @@ func _on_reset_current_target_factory() -> void:
 	var cls := _preview.get_classification()
 	if _paint_scope == "whole":
 		_working_config.reset_all()
-		_show_toast(ThemeTokens.tx("↺ Заводські кольори відновлено", "↺ Factory finish restored"), ThemeTokens.text_secondary())
+		_show_toast(ThemeTokens.tx("Заводські кольори відновлено", "Factory finish restored"), ThemeTokens.text_secondary())
 	else:
 		var zmap: Dictionary = cls.get("zone_to_meshes", {})
 		var mkeys: Dictionary = cls.get("mesh_keys", {})
@@ -1926,7 +1996,7 @@ func _on_reset_current_target_factory() -> void:
 				if not k.is_empty():
 					clear_keys.append(k)
 			_working_config.reset_zone(zid, clear_keys)
-		_show_toast(ThemeTokens.tx("↺ Зону скинуто до заводської", "↺ Zone reset to factory"), ThemeTokens.text_secondary())
+		_show_toast(ThemeTokens.tx("Зону скинуто до заводської", "Zone reset to factory"), ThemeTokens.text_secondary())
 	_apply_working_config()
 	_commit_history()
 	_rebuild_inspector()
@@ -1942,7 +2012,7 @@ func _on_reset_current_material_default() -> void:
 	_apply_working_config()
 	_commit_history()
 	_rebuild_inspector()
-	_show_toast(ThemeTokens.tx("↺ Матеріал скинуто до базового", "↺ Material reset to zone default"), ThemeTokens.text_secondary())
+	_show_toast(ThemeTokens.tx("Матеріал скинуто до базового", "Material reset to zone default"), ThemeTokens.text_secondary())
 
 
 func _on_reset_design_pressed() -> void:
@@ -1956,7 +2026,7 @@ func _on_reset_design_pressed() -> void:
 	_apply_working_config()
 	_commit_history()
 	_rebuild_inspector()
-	_show_toast(ThemeTokens.tx("↺ Повернуто заводський дизайн дрона", "↺ Drone restored to factory design"), ThemeTokens.text_secondary())
+	_show_toast(ThemeTokens.tx("Повернуто заводський дизайн дрона", "Drone restored to factory design"), ThemeTokens.text_secondary())
 
 
 # ==============================================================================
@@ -1965,7 +2035,7 @@ func _on_reset_design_pressed() -> void:
 func _populate_presets_inspector() -> void:
 	var hdr := ThemeTokens.make_label(
 		ThemeTokens.tx("ПРЕСЕТИ ТА ЗБІРКИ", "PRESETS & MY BUILDS"),
-		16, ThemeTokens.text_primary(), "display"
+		ThemeTokens.fs(18), ThemeTokens.text_primary(), "display"
 	)
 	_inspector_vbox.add_child(hdr)
 
@@ -1996,7 +2066,7 @@ func _populate_presets_inspector() -> void:
 	_active_presets_editor.preset_favorite_toggled.connect(func(_pid: String, added: bool):
 		if _audio != null:
 			_audio.play_select(1.12 if added else 0.92)
-		_show_toast(ThemeTokens.tx("★ Стиль додано в улюблені", "★ Preset bookmarked") if added else ThemeTokens.tx("☆ Прибрано з улюблених", "☆ Removed from favorites"), ThemeTokens.accent())
+		_show_toast(ThemeTokens.tx("Стиль додано в улюблені", "Preset bookmarked") if added else ThemeTokens.tx("Прибрано з улюблених", "Removed from favorites"), ThemeTokens.accent())
 	)
 	_inspector_vbox.add_child(_active_presets_editor)
 
@@ -2020,7 +2090,7 @@ func _on_design_preset_selected(preset_id: String) -> void:
 	var pdef := PresetDefScript.get_preset(preset_id) as PresetDefScript
 	var pname := pdef.get_label(ThemeTokens.is_en()) if pdef != null else preset_id.to_upper()
 	_show_toast(
-		ThemeTokens.tx("✦ Застосовано стиль: %s (натисніть APPLY для збереження)", "✦ Applied preset: %s (tap APPLY to save)") % pname,
+		ThemeTokens.tx("Застосовано стиль: %s (натисніть ЗАСТОСУВАТИ)", "Applied preset: %s (tap APPLY to save)") % pname,
 		ThemeTokens.accent()
 	)
 
@@ -2046,7 +2116,7 @@ func _on_generate_design_requested(mode_id: String, locks: Dictionary, seed_val:
 	_commit_history()
 	_rebuild_inspector()
 	_show_toast(
-		ThemeTokens.tx("🎲 Згенеровано: %s (60/30/10)", "🎲 Generated: %s (60/30/10)") % DesignGenScript.get_mode_label(mode_id, ThemeTokens.is_en()),
+		ThemeTokens.tx("Згенеровано: %s (60/30/10)", "Generated: %s (60/30/10)") % DesignGenScript.get_mode_label(mode_id, ThemeTokens.is_en()),
 		ThemeTokens.success()
 	)
 
@@ -2067,7 +2137,7 @@ func _on_save_my_build_requested(build_name: String, overwrite_build_id: String 
 	if _audio != null:
 		_audio.play_confirm()
 	_show_toast(
-		ThemeTokens.tx("★ Збірку «%s» збережено та активовано", "★ Build «%s» saved & activated") % str(saved["name"]),
+		ThemeTokens.tx("Збірку «%s» збережено та активовано", "Build «%s» saved & activated") % str(saved["name"]),
 		ThemeTokens.success()
 	)
 
@@ -2091,12 +2161,12 @@ func _on_load_my_build_requested(build_id: String, set_active: bool) -> void:
 	if set_active:
 		_commit_selected_drone()
 		_show_toast(
-			ThemeTokens.tx("✓ Активовано збірку «%s»", "✓ Activated build «%s»") % str(rec["name"]),
+			ThemeTokens.tx("Активовано збірку «%s»", "Activated build «%s»") % str(rec["name"]),
 			ThemeTokens.success()
 		)
 	else:
 		_show_toast(
-			ThemeTokens.tx("◈ Завантажено для огляду: «%s»", "◈ Loaded preview: «%s»") % str(rec["name"]),
+			ThemeTokens.tx("Завантажено для огляду: «%s»", "Loaded preview: «%s»") % str(rec["name"]),
 			ThemeTokens.accent()
 		)
 	_rebuild_inspector()
@@ -2111,7 +2181,7 @@ func _on_duplicate_my_build_requested(build_id: String) -> void:
 	if _preview != null:
 		_update_category_badges(_preview.get_classification())
 	_show_toast(
-		ThemeTokens.tx("⧉ Створено копію: «%s»", "⧉ Duplicated as «%s»") % str(dup["name"]),
+		ThemeTokens.tx("Створено копію: «%s»", "Duplicated as «%s»") % str(dup["name"]),
 		ThemeTokens.accent()
 	)
 
@@ -2124,7 +2194,7 @@ func _on_rename_my_build_requested(build_id: String, new_name: String) -> void:
 		_update_header_state()
 	_rebuild_inspector()
 	_show_toast(
-		ThemeTokens.tx("✎ Перейменовано на «%s»", "✎ Renamed to «%s»") % BuildManagerScript.sanitize_build_name(new_name),
+		ThemeTokens.tx("Перейменовано на «%s»", "Renamed to «%s»") % BuildManagerScript.sanitize_build_name(new_name),
 		ThemeTokens.success()
 	)
 
@@ -2140,7 +2210,7 @@ func _on_delete_my_build_requested(build_id: String) -> void:
 	if _preview != null:
 		_update_category_badges(_preview.get_classification())
 	_show_toast(
-		ThemeTokens.tx("✕ Збірку «%s» видалено", "✕ Deleted build «%s»") % bname,
+		ThemeTokens.tx("Збірку «%s» видалено", "Deleted build «%s»") % bname,
 		ThemeTokens.text_secondary()
 	)
 
@@ -2149,8 +2219,8 @@ func _on_toggle_favorite_build_requested(build_id: String) -> void:
 	var is_fav := BuildManagerScript.toggle_favorite(build_id)
 	_rebuild_inspector()
 	_show_toast(
-		ThemeTokens.tx("★ Додано в улюблені", "★ Added to favorites") if is_fav
-		else ThemeTokens.tx("☆ Прибрано з улюблених", "☆ Removed from favorites"),
+		ThemeTokens.tx("Додано в улюблені", "Added to favorites") if is_fav
+		else ThemeTokens.tx("Прибрано з улюблених", "Removed from favorites"),
 		ThemeTokens.accent()
 	)
 
@@ -2159,12 +2229,12 @@ func _on_toggle_favorite_build_requested(build_id: String) -> void:
 # STAGE 4 INSPECTORS: LIVERIES (18 STYLES) & STICKER / CUSTOM TEXT EDITOR
 # ==============================================================================
 func _populate_liveries_inspector() -> void:
-	var hdr := ThemeTokens.make_label(ThemeTokens.tx("ЛІВРЕЇ ТА КАМУФЛЯЖІ", "LIVERIES & CAMO"), 16, ThemeTokens.text_primary(), "display")
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("ЛІВРЕЇ ТА КАМУФЛЯЖІ", "LIVERIES & CAMO"), ThemeTokens.fs(18), ThemeTokens.text_primary(), "display")
 	_inspector_vbox.add_child(hdr)
 
 	var sub := ThemeTokens.make_label(
 			ThemeTokens.tx("18 стилів із 3 незалежними кольорами, масштабом, поворотом і симетрією. Карбон і PBR-рельєф зберігаються.", "18 styles with 3 independent colors, scale, rotation & symmetry. Preserves carbon weave & PBR finish."),
-			11, ThemeTokens.text_secondary(), "ui")
+			ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(sub)
 
@@ -2193,16 +2263,16 @@ func _on_livery_reset() -> void:
 	_apply_working_config()
 	_commit_history()
 	_rebuild_inspector()
-	_show_toast(ThemeTokens.tx("↺ Ліврею прибрано", "↺ Livery cleared"), ThemeTokens.text_secondary())
+	_show_toast(ThemeTokens.tx("Ліврею прибрано", "Livery cleared"), ThemeTokens.text_secondary())
 
 
 func _populate_stickers_inspector() -> void:
-	var hdr := ThemeTokens.make_label(ThemeTokens.tx("РЕДАКТОР НАКЛЕЙОК", "STICKER EDITOR"), 16, ThemeTokens.text_primary(), "display")
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("РЕДАКТОР НАКЛЕЙОК", "STICKER EDITOR"), ThemeTokens.fs(18), ThemeTokens.text_primary(), "display")
 	_inspector_vbox.add_child(hdr)
 
 	var sub := ThemeTokens.make_label(
 			ThemeTokens.tx("15 категорій + UA/EN написи, 4 вінілові покриття, шари, симетрія та клік по 3D-поверхні. Результат кешується для польоту.", "15 categories + UA/EN text, 4 vinyl finishes, layers, symmetry & 3D surface placement. Cached for flight."),
-			11, ThemeTokens.text_secondary(), "ui")
+			ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(sub)
 
@@ -2237,7 +2307,7 @@ func _populate_stickers_inspector() -> void:
 		if _preview != null:
 			_preview.set_surface_pick_no_focus(active)
 		if active:
-			_show_toast(ThemeTokens.tx("⌖ Клікніть по поверхні 3D-дрона, щоб поставити наклейку", "⌖ Click a 3D surface on the drone to place the sticker"), ThemeTokens.accent())
+			_show_toast(ThemeTokens.tx("Клікніть по поверхні 3D-дрона, щоб поставити наклейку", "Click a 3D surface on the drone to place the sticker"), ThemeTokens.accent())
 	)
 	_active_sticker_editor.undo_requested.connect(_on_undo_pressed)
 	_active_sticker_editor.redo_requested.connect(_on_redo_pressed)
@@ -2267,7 +2337,7 @@ func _on_sticker_added(params: Dictionary) -> void:
 	if _audio != null:
 		_audio.play_part_install()
 	_show_toast(
-		ThemeTokens.tx("☆ Додано: %s", "☆ Added: %s") % StickerManager.get_layer_display_name(added, ThemeTokens.is_en()),
+		ThemeTokens.tx("Додано: %s", "Added: %s") % StickerManager.get_layer_display_name(added, ThemeTokens.is_en()),
 		ThemeTokens.success()
 	)
 
@@ -2317,7 +2387,7 @@ func _on_sticker_removed(uid: String) -> void:
 		_commit_history()
 		_apply_working_config()
 		_rebuild_inspector()
-		_show_toast(ThemeTokens.tx("✕ Наклейку видалено", "✕ Sticker deleted"), ThemeTokens.text_secondary())
+		_show_toast(ThemeTokens.tx("Наклейку видалено", "Sticker deleted"), ThemeTokens.text_secondary())
 
 
 func _on_sticker_duplicated(uid: String) -> void:
@@ -2331,7 +2401,7 @@ func _on_sticker_duplicated(uid: String) -> void:
 	_commit_history()
 	_apply_working_config()
 	_rebuild_inspector()
-	_show_toast(ThemeTokens.tx("⧉ Шар дубльовано", "⧉ Layer duplicated"), ThemeTokens.accent())
+	_show_toast(ThemeTokens.tx("Шар дубльовано", "Layer duplicated"), ThemeTokens.accent())
 
 
 func _on_sticker_moved(uid: String, delta: int) -> void:
@@ -2365,7 +2435,7 @@ func _on_sticker_copy_to_zone(uid: String, target_zone: String) -> void:
 	_apply_working_config()
 	_rebuild_inspector()
 	_show_toast(
-		ThemeTokens.tx("⧉ Скопійовано на: %s", "⧉ Copied to: %s") % PartClassifier.get_zone_label(target_zone, ThemeTokens.is_en()),
+		ThemeTokens.tx("Скопійовано на: %s", "Copied to: %s") % PartClassifier.get_zone_label(target_zone, ThemeTokens.is_en()),
 		ThemeTokens.success()
 	)
 
@@ -2379,7 +2449,7 @@ func _on_stickers_cleared() -> void:
 	_commit_history()
 	_apply_working_config()
 	_rebuild_inspector()
-	_show_toast(ThemeTokens.tx("✕ Усі наклейки видалено", "✕ All stickers cleared"), ThemeTokens.text_secondary())
+	_show_toast(ThemeTokens.tx("Усі наклейки видалено", "All stickers cleared"), ThemeTokens.text_secondary())
 
 
 # ==============================================================================
@@ -2393,7 +2463,7 @@ func _populate_parts_inspector() -> void:
 			title_text = str(c["en" if en else "ua"])
 			break
 
-	var hdr := ThemeTokens.make_label(title_text, 16, ThemeTokens.text_primary(), "display")
+	var hdr := ThemeTokens.make_label(title_text, ThemeTokens.fs(18), ThemeTokens.text_primary(), "display")
 	_inspector_vbox.add_child(hdr)
 
 	var sub_map := {
@@ -2405,7 +2475,7 @@ func _populate_parts_inspector() -> void:
 		"antenna": ThemeTokens.tx("VTX / ELRS антени, захисні ковпачки, матеріал кріплення та декоративне маркування.", "VTX / ELRS antennas, protective caps, mount materials & accent trim rings."),
 		"accessories": ThemeTokens.tx("Фрістайл-доповнення: захист пропелерів, TPU-бампери, ніжки, екшн-камера, плавник і табличка.", "Freestyle add-ons: prop guards, TPU bumpers, landing feet, action cam, turtle fin & nameplate."),
 	}
-	var sub := ThemeTokens.make_label(str(sub_map.get(_active_category, "")), 11, ThemeTokens.text_secondary(), "ui")
+	var sub := ThemeTokens.make_label(str(sub_map.get(_active_category, "")), ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(sub)
 
@@ -2437,7 +2507,7 @@ func _populate_parts_inspector() -> void:
 	_active_parts_editor.part_favorite_toggled.connect(func(_pid: String, added: bool):
 		if _audio != null:
 			_audio.play_select(1.12 if added else 0.92)
-		_show_toast(ThemeTokens.tx("★ Деталь додано в улюблені", "★ Part bookmarked") if added else ThemeTokens.tx("☆ Прибрано з улюблених", "☆ Removed from favorites"), ThemeTokens.accent())
+		_show_toast(ThemeTokens.tx("Деталь додано в улюблені", "Part bookmarked") if added else ThemeTokens.tx("Прибрано з улюблених", "Removed from favorites"), ThemeTokens.accent())
 	)
 	_inspector_vbox.add_child(_active_parts_editor)
 
@@ -2456,10 +2526,11 @@ func _populate_parts_inspector() -> void:
 	_inspector_vbox.add_child(_make_divider())
 
 	var full_btn := Button.new()
-	full_btn.text = ThemeTokens.tx("⌖  Показати весь дрон", "⌖  Show Full Drone")
-	full_btn.custom_minimum_size = Vector2(0, 32)
-	full_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(full_btn, "ghost", 7, 10, 4)
+	full_btn.text = ThemeTokens.tx("Показати весь дрон", "Show Full Drone")
+	full_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	full_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(full_btn, "ghost", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(full_btn, "crosshair", 18, false)
 	full_btn.pressed.connect(func(): _on_category_selected("drones"))
 	_inspector_vbox.add_child(full_btn)
 
@@ -2487,7 +2558,7 @@ func _on_parts_changed(parts_dict: Dictionary, commit_hist: bool) -> void:
 		var fdef := PartDefScript.get_part(next_frame) as PartDefScript
 		var flbl := fdef.get_label(ThemeTokens.is_en()) if fdef != null else next_frame
 		_show_toast(
-			ThemeTokens.tx("⬡ Встановлено раму: %s (кріплення синхронізовано)", "⬡ Frame fitted: %s (mounts synced)") % flbl,
+			ThemeTokens.tx("Встановлено раму: %s (кріплення синхронізовано)", "Frame fitted: %s (mounts synced)") % flbl,
 			ThemeTokens.success()
 		)
 
@@ -2560,16 +2631,16 @@ func _on_reset_category_parts(category_id: String) -> void:
 	_apply_working_config()
 	_commit_history()
 	_rebuild_inspector()
-	_show_toast(ThemeTokens.tx("↺ Заводську деталь категорії відновлено", "↺ Category restored to factory part"), ThemeTokens.text_secondary())
+	_show_toast(ThemeTokens.tx("Заводську деталь категорії відновлено", "Category restored to factory part"), ThemeTokens.text_secondary())
 
 
 func _populate_lighting_inspector() -> void:
-	var hdr := ThemeTokens.make_label(ThemeTokens.tx("LED-ПІДСВІЧУВАННЯ", "LED LIGHTING"), 16, ThemeTokens.text_primary(), "display")
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("LED-ПІДСВІЧУВАННЯ", "LED LIGHTING"), ThemeTokens.fs(18), ThemeTokens.text_primary(), "display")
 	_inspector_vbox.add_child(hdr)
 
 	var sub := ThemeTokens.make_label(
 		ThemeTokens.tx("6 незалежних зон (Перед, Зад, Промені, Мотори, Днище, Статус) та 7 плавних режимів світіння.", "6 independent zones (Front, Rear, Arms, Motors, Underglow, Status) & 7 smooth emission modes."),
-		11, ThemeTokens.text_secondary(), "ui"
+		ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui"
 	)
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspector_vbox.add_child(sub)
@@ -2594,10 +2665,11 @@ func _populate_lighting_inspector() -> void:
 	_inspector_vbox.add_child(_make_divider())
 
 	var full_btn := Button.new()
-	full_btn.text = ThemeTokens.tx("⌖  Показати весь дрон", "⌖  Show Full Drone")
-	full_btn.custom_minimum_size = Vector2(0, 32)
-	full_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(full_btn, "ghost", 7, 10, 4)
+	full_btn.text = ThemeTokens.tx("Показати весь дрон", "Show Full Drone")
+	full_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	full_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(full_btn, "ghost", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(full_btn, "crosshair", 18, false)
 	full_btn.pressed.connect(func(): _on_category_selected("drones"))
 	_inspector_vbox.add_child(full_btn)
 
@@ -2618,18 +2690,17 @@ func _on_reset_lighting() -> void:
 	_apply_working_config()
 	_commit_history()
 	_rebuild_inspector()
-	_show_toast(ThemeTokens.tx("↺ LED-підсвічування скинуто до заводського", "↺ LED lighting restored to factory"), ThemeTokens.text_secondary())
+	_show_toast(ThemeTokens.tx("LED-підсвічування скинуто до заводського", "LED lighting restored to factory"), ThemeTokens.text_secondary())
 
 
 func _add_propeller_spin_controls() -> void:
 	var en := ThemeTokens.is_en()
-	var hdr := ThemeTokens.make_label(ThemeTokens.tx("ОБЕРТАННЯ ПРОПЕЛЕРІВ (SPIN PREVIEW)", "PROPELLER SPIN PREVIEW"), 11, ThemeTokens.text_muted(), "mono")
-	_inspector_vbox.add_child(hdr)
+	_inspector_vbox.add_child(ThemeTokens.make_section_header(ThemeTokens.tx("ОБЕРТАННЯ ПРОПЕЛЕРІВ", "PROPELLER SPIN PREVIEW")))
 
 	var grid := GridContainer.new()
 	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
+	grid.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	grid.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	_inspector_vbox.add_child(grid)
 
 	var cur_spin := _preview.get_spin_mode() if _preview != null else PreviewScript.SpinMode.IDLE
@@ -2638,9 +2709,9 @@ func _add_propeller_spin_controls() -> void:
 		var b := Button.new()
 		b.text = PreviewScript.get_spin_mode_label(mode, en)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 32)
-		b.add_theme_font_size_override("font_size", 11)
-		ThemeTokens.apply_button(b, "selected" if mode == cur_spin else "default", 7, 8, 4)
+		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+		b.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(b, "selected" if mode == cur_spin else "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
 		b.pressed.connect(func():
 			if _preview != null:
 				_preview.set_spin_mode(mode)
@@ -2652,16 +2723,16 @@ func _add_camera_tilt_widget() -> void:
 	var hdr_row := HBoxContainer.new()
 	_inspector_vbox.add_child(hdr_row)
 
-	var lbl := ThemeTokens.make_label(ThemeTokens.tx("Кут камери FPV (Tilt)", "FPV Camera Tilt"), 12, ThemeTokens.text_secondary(), "ui")
+	var lbl := ThemeTokens.make_label(ThemeTokens.tx("Кут камери FPV (Tilt)", "FPV Camera Tilt"), ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr_row.add_child(lbl)
 
 	var cur_tilt := float(GameSettings.get_camera_tilt(_preview_preset))
-	var val_lbl := ThemeTokens.make_label("%d°" % int(roundf(cur_tilt)), 12, ThemeTokens.accent(), "mono")
+	var val_lbl := ThemeTokens.make_label("%d°" % int(roundf(cur_tilt)), ThemeTokens.fs(14), ThemeTokens.accent(), "mono")
 	hdr_row.add_child(val_lbl)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", ThemeTokens.gap(8))
 	_inspector_vbox.add_child(row)
 
 	var slider := HSlider.new()
@@ -2669,7 +2740,7 @@ func _add_camera_tilt_widget() -> void:
 	slider.max_value = GameSettings.MAX_CAMERA_TILT
 	slider.step = 1.0
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider.custom_minimum_size = Vector2(0, 24)
+	slider.custom_minimum_size = Vector2(0, ThemeTokens.sz(30, 28))
 	ThemeTokens.style_slider(slider)
 	slider.set_value_no_signal(cur_tilt)
 	slider.value_changed.connect(func(v: float):
@@ -2680,10 +2751,12 @@ func _add_camera_tilt_widget() -> void:
 	)
 	row.add_child(slider)
 
+	var rst_h := ThemeTokens.btn_h(40)
 	var reset_btn := Button.new()
-	reset_btn.text = "↺"
-	reset_btn.custom_minimum_size = Vector2(32, 28)
-	ThemeTokens.apply_button(reset_btn, "ghost", 6, 6, 2)
+	reset_btn.text = ""
+	reset_btn.custom_minimum_size = Vector2(rst_h, rst_h)
+	ThemeTokens.apply_button(reset_btn, "ghost", 8, 6, 4)
+	ThemeTokens.set_button_icon(reset_btn, "reset", 19, true)
 	reset_btn.pressed.connect(func():
 		GameSettings.reset_camera_tilt(_preview_preset)
 		var def_tilt := float(GameSettings.get_camera_tilt(_preview_preset))
@@ -2697,17 +2770,17 @@ func _add_camera_tilt_widget() -> void:
 
 func _add_stat_bar(title: String, value_text: String, ratio: float, bar_color: Color) -> void:
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 3)
+	box.add_theme_constant_override("separation", 4)
 	_inspector_vbox.add_child(box)
 
 	var row := HBoxContainer.new()
 	box.add_child(row)
 
-	var t_lbl := ThemeTokens.make_label(title, 11, ThemeTokens.text_secondary(), "ui")
+	var t_lbl := ThemeTokens.make_label(title, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(t_lbl)
 
-	var v_lbl := ThemeTokens.make_label(value_text, 11, ThemeTokens.text_primary(), "mono")
+	var v_lbl := ThemeTokens.make_label(value_text, ThemeTokens.fs(14), ThemeTokens.text_primary(), "mono")
 	row.add_child(v_lbl)
 
 	var bar := ProgressBar.new()
@@ -2715,25 +2788,19 @@ func _add_stat_bar(title: String, value_text: String, ratio: float, bar_color: C
 	bar.min_value = 0.0
 	bar.max_value = 1.0
 	bar.value = clampf(ratio, 0.04, 1.0)
-	bar.custom_minimum_size = Vector2(0, 6)
-	var bg_sb := StyleBoxFlat.new()
-	bg_sb.bg_color = Color(1.0, 1.0, 1.0, 0.08)
-	bg_sb.set_corner_radius_all(3)
-	var fill_sb := StyleBoxFlat.new()
-	fill_sb.bg_color = bar_color
-	fill_sb.set_corner_radius_all(3)
-	bar.add_theme_stylebox_override("background", bg_sb)
-	bar.add_theme_stylebox_override("fill", fill_sb)
+	bar.custom_minimum_size = Vector2(0, ThemeTokens.sz(7, 6))
+	ThemeTokens.style_progress_bar(bar, bar_color)
 	box.add_child(bar)
 
 
 func _add_kv_row(key_text: String, val_text: String) -> void:
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", ThemeTokens.gap(8))
 	_inspector_vbox.add_child(row)
-	var k := ThemeTokens.make_label(key_text, 11, ThemeTokens.text_secondary(), "ui")
+	var k := ThemeTokens.make_label(key_text, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(k)
-	var v := ThemeTokens.make_label(val_text, 11, ThemeTokens.text_primary(), "mono")
+	var v := ThemeTokens.make_label(val_text, ThemeTokens.fs(14), ThemeTokens.text_primary(), "mono")
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(v)
 
@@ -2757,7 +2824,6 @@ func _rebuild_drone_strip() -> void:
 		ch.queue_free()
 	_drone_cards.clear()
 
-	var en := ThemeTokens.is_en()
 	for i in range(DroneCatalog.count()):
 		if not DroneCatalog.is_preset_available(i):
 			continue
@@ -2773,27 +2839,55 @@ func _rebuild_drone_strip() -> void:
 
 		var card := Button.new()
 		card.name = "DroneCard_%d" % i
-		card.custom_minimum_size = Vector2(138, 52) if _short_mode else Vector2(158, 72)
+		card.text = ""
 		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		card.clip_text = true
+		card.clip_text = false
 		card.set_meta("preset_idx", i)
 		card.set_meta("unlocked", unlocked)
+		card.set_meta("price", price)
 
-		var dname := DroneCatalog.get_drone_name(i)
-		var dtag := DroneCatalog.get_drone_tag(i)
-		var status_tag := ""
-		if not unlocked:
-			status_tag = "🔒 ◈ %d" % price
-		elif i == Global.drone_preset:
-			status_tag = "✓ " + ("ACTIVE" if en else "АКТИВНИЙ")
-		elif i == _preview_preset:
-			status_tag = "● " + ("PREVIEW" if en else "ОГЛЯД")
-		else:
-			status_tag = dtag
+		var pad_h := ThemeTokens.gap(12)
+		var pad_v := ThemeTokens.gap(7)
+		var margin := MarginContainer.new()
+		margin.name = "CardMargin"
+		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		margin.add_theme_constant_override("margin_left", pad_h)
+		margin.add_theme_constant_override("margin_right", pad_h)
+		margin.add_theme_constant_override("margin_top", pad_v)
+		margin.add_theme_constant_override("margin_bottom", pad_v)
+		margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(margin)
 
-		card.text = "%s\n%s" % [dname, status_tag]
-		card.add_theme_font_size_override("font_size", 11)
+		var vb := VBoxContainer.new()
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override("separation", ThemeTokens.gap(3))
+		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		margin.add_child(vb)
+
+		var title_lbl := ThemeTokens.make_label("", ThemeTokens.fs(15), ThemeTokens.text_primary(), "bold")
+		title_lbl.name = "CardTitle"
+		title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.add_child(title_lbl)
+
+		var sub_row := HBoxContainer.new()
+		sub_row.name = "CardSubRow"
+		sub_row.add_theme_constant_override("separation", ThemeTokens.gap(5))
+		sub_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.add_child(sub_row)
+
+		var sub_icon := ThemeTokens.make_icon_rect("check", 14, ThemeTokens.accent())
+		sub_icon.name = "CardSubIcon"
+		sub_icon.visible = false
+		sub_row.add_child(sub_icon)
+
+		var sub_lbl := ThemeTokens.make_label("", ThemeTokens.fs(13), ThemeTokens.text_secondary(), "mono")
+		sub_lbl.name = "CardSub"
+		sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sub_row.add_child(sub_lbl)
+
+		card.set_meta("title_lbl", title_lbl)
+		card.set_meta("sub_lbl", sub_lbl)
+		card.set_meta("sub_icon", sub_icon)
 		card.pressed.connect(_on_drone_card_pressed.bind(i, unlocked, price))
 		_drone_strip_hbox.add_child(card)
 		_drone_cards[i] = card
@@ -2803,6 +2897,15 @@ func _rebuild_drone_strip() -> void:
 
 func _update_drone_card_styles() -> void:
 	var en := ThemeTokens.is_en()
+	var fs_title := ThemeTokens.fs(15)
+	var fs_sub := ThemeTokens.fs(13)
+	var pad_h := ThemeTokens.gap(12)
+	var icon_sz := ThemeTokens.icon_px(14)
+	var card_h := ThemeTokens.sz(88, 76)
+	var base_min_w := float(ThemeTokens.sz(182, 164))
+	var f_bold := ThemeTokens.font_ui_bold()
+	var f_mono := ThemeTokens.font_mono()
+
 	for idx_key in _drone_cards.keys():
 		var idx: int = int(idx_key)
 		var card := _drone_cards[idx_key] as Button
@@ -2811,20 +2914,71 @@ func _update_drone_card_styles() -> void:
 		var unlocked: bool = bool(card.get_meta("unlocked", true))
 		var dname := DroneCatalog.get_drone_name(idx)
 		var dtag := DroneCatalog.get_drone_tag(idx)
+		var title_lbl := card.get_meta("title_lbl") as Label
+		var sub_lbl := card.get_meta("sub_lbl") as Label
+		var sub_icon := card.get_meta("sub_icon") as TextureRect
+
+		var status_text := dtag
+		var variant := "ghost"
+		var title_col := ThemeTokens.text_primary()
+		var sub_col := ThemeTokens.text_secondary()
+		var icon_id := ""
+		var icon_col := ThemeTokens.accent()
+
 		if not unlocked:
 			var price := Progress.price_of(Progress.drone_unlock_id(idx))
-			card.text = "%s\n🔒 ◈ %d" % [dname, price]
-			ThemeTokens.apply_button(card, "ghost", 8, 10, 6)
+			status_text = "%d" % price
+			variant = "ghost"
+			title_col = ThemeTokens.text_secondary()
+			sub_col = ThemeTokens.warning()
+			icon_id = "lock"
+			icon_col = ThemeTokens.warning()
 		elif idx == _preview_preset:
-			var mark := ("✓ ACTIVE" if en else "✓ АКТИВНИЙ") if idx == Global.drone_preset else ("● PREVIEW" if en else "● ОГЛЯД")
-			card.text = "%s\n%s" % [dname, mark]
-			ThemeTokens.apply_button(card, "selected", 8, 10, 6)
+			variant = "selected"
+			title_col = ThemeTokens.accent()
+			sub_col = ThemeTokens.accent()
+			if idx == Global.drone_preset:
+				status_text = "ACTIVE" if en else "АКТИВНИЙ"
+				icon_id = "check"
+			else:
+				status_text = "PREVIEW" if en else "ОГЛЯД"
+				icon_id = "eye"
+			icon_col = ThemeTokens.accent()
 		elif idx == Global.drone_preset:
-			card.text = "%s\n✓ %s" % [dname, "ACTIVE" if en else "АКТИВНИЙ"]
-			ThemeTokens.apply_button(card, "default", 8, 10, 6)
-		else:
-			card.text = "%s\n%s" % [dname, dtag]
-			ThemeTokens.apply_button(card, "ghost", 8, 10, 6)
+			variant = "default"
+			status_text = "ACTIVE" if en else "АКТИВНИЙ"
+			title_col = ThemeTokens.text_primary()
+			sub_col = ThemeTokens.success()
+			icon_id = "check"
+			icon_col = ThemeTokens.success()
+
+		ThemeTokens.apply_button(card, variant, 10, 6, 4)
+		card.tooltip_text = "%s — %s" % [dname, dtag]
+
+		if title_lbl != null:
+			title_lbl.text = dname
+			title_lbl.add_theme_font_size_override("font_size", fs_title)
+			title_lbl.add_theme_color_override("font_color", title_col)
+		if sub_lbl != null:
+			sub_lbl.text = status_text
+			sub_lbl.add_theme_font_size_override("font_size", fs_sub)
+			sub_lbl.add_theme_color_override("font_color", sub_col)
+		if sub_icon != null:
+			if icon_id.is_empty():
+				sub_icon.visible = false
+			else:
+				sub_icon.visible = true
+				sub_icon.texture = ThemeTokens.IconsScript.get_icon(icon_id, icon_sz)
+				sub_icon.custom_minimum_size = Vector2(icon_sz, icon_sz)
+				sub_icon.modulate = icon_col
+
+		# Auto-size card width from measured string extents so NO drone name or class tag ever clips mid-word
+		var w1 := f_bold.get_string_size(dname, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_title).x
+		var w2 := f_mono.get_string_size(status_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_sub).x
+		if not icon_id.is_empty():
+			w2 += float(icon_sz + ThemeTokens.gap(6))
+		var target_w := maxf(base_min_w, maxf(w1, w2) + float(pad_h * 2 + 16))
+		card.custom_minimum_size = Vector2(ceilf(target_w), float(card_h))
 
 
 # ==============================================================================
@@ -2835,7 +2989,7 @@ func _on_drone_card_pressed(preset_idx: int, unlocked: bool, price: int) -> void
 		if _audio != null:
 			_audio.play_warning()
 		_show_toast(
-				ThemeTokens.tx("Потрібно відкрити в Ангарі за ◈ %d монет", "Unlock in Hangar for ◈ %d coins") % price,
+				ThemeTokens.tx("Потрібно відкрити в Ангарі за %d монет", "Unlock in Hangar for %d coins") % price,
 				ThemeTokens.warning())
 		return
 	if preset_idx == _preview_preset:
@@ -2853,7 +3007,7 @@ func _on_filter_selected(filter_id: String) -> void:
 	for fid in _filter_buttons.keys():
 		var btn := _filter_buttons[fid] as Button
 		if btn != null:
-			ThemeTokens.apply_button(btn, "selected" if str(fid) == _drone_filter else "ghost", 6, 8, 2)
+			ThemeTokens.apply_button(btn, "selected" if str(fid) == _drone_filter else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(3))
 	_rebuild_drone_strip()
 
 
@@ -2965,7 +3119,7 @@ func _on_apply_pressed() -> void:
 	if _apply_btn != null:
 		_pulse_control(_apply_btn)
 	_show_toast(
-			ThemeTokens.tx("✓ Дизайн і дрон %s збережено", "✓ Saved %s & customization") % DroneCatalog.get_drone_name(_preview_preset),
+			ThemeTokens.tx("Дизайн і дрон %s збережено", "Saved %s & customization") % DroneCatalog.get_drone_name(_preview_preset),
 			ThemeTokens.success())
 
 
@@ -3155,7 +3309,7 @@ func _on_photo_snapshot_saved(res: Dictionary) -> void:
 		_audio.play_photo_shutter()
 	if bool(res.get("ok", false)):
 		_show_toast(
-			ThemeTokens.tx("📷 Знімок збережено: %s", "📷 Snapshot saved: %s") % str(res.get("filename", "")),
+			ThemeTokens.tx("Знімок збережено: %s", "Snapshot saved: %s") % str(res.get("filename", "")),
 			ThemeTokens.success()
 		)
 
@@ -3194,7 +3348,14 @@ func _update_before_after_button_style() -> void:
 	var can_cmp := (_working_config != null and _saved_config != null) \
 			and ((not _working_config.equals_config(_saved_config)) or (not _working_config.is_factory()))
 	_before_after_btn.disabled = not can_cmp
-	ThemeTokens.apply_button(_before_after_btn, "accent_orange" if _before_after_active else "ghost", 8, 7, 4)
+	ThemeTokens.apply_button(
+		_before_after_btn,
+		"accent_orange" if _before_after_active else "ghost",
+		10,
+		6 if _compact_mode else ThemeTokens.gap(10),
+		6 if _compact_mode else ThemeTokens.gap(5)
+	)
+	ThemeTokens.set_button_icon(_before_after_btn, "compare", 20, _compact_mode)
 
 
 func set_exploded_view(enabled: bool, instant: bool = false) -> void:
@@ -3221,8 +3382,8 @@ func _on_exploded_view_changed(enabled: bool) -> void:
 		_photo_mode.refresh_ui()
 	_update_focus_pill()
 	_show_toast(
-		ThemeTokens.tx("◫ Розбирання (ASSEMBLY): натисніть на деталь або підпис для заміни", "◫ Exploded View (ASSEMBLY): tap any part or callout to customize") if enabled
-		else ThemeTokens.tx("◫ Дрон зібрано", "◫ Drone reassembled"),
+		ThemeTokens.tx("Розбирання (ASSEMBLY): натисніть на деталь або підпис для заміни", "Exploded View (ASSEMBLY): tap any part or callout to customize") if enabled
+		else ThemeTokens.tx("Дрон зібрано", "Drone reassembled"),
 		ThemeTokens.accent()
 	)
 
@@ -3257,7 +3418,7 @@ func _on_env_style_changed(style_id: String) -> void:
 func _populate_quick_inspector() -> void:
 	var hdr := ThemeTokens.make_label(
 		ThemeTokens.tx("ШВИДКИЙ ТЮНІНГ ТА СТУДІЯ", "QUICK STUDIO & TOOLS"),
-		16, ThemeTokens.text_primary(), "display"
+		ThemeTokens.fs(18), ThemeTokens.text_primary(), "display"
 	)
 	_inspector_vbox.add_child(hdr)
 
@@ -3336,7 +3497,7 @@ func _on_environment_style_selected(style_id: String) -> void:
 	if _audio != null:
 		_audio.play_select(1.04)
 	_show_toast(
-		ThemeTokens.tx("🏠 Студія: %s", "🏠 Environment: %s") % EnvScript.get_style_label(style_id, ThemeTokens.is_en()),
+		ThemeTokens.tx("Студія: %s", "Environment: %s") % EnvScript.get_style_label(style_id, ThemeTokens.is_en()),
 		ThemeTokens.accent()
 	)
 
@@ -3363,7 +3524,7 @@ func _on_clean_drone_pressed() -> void:
 	_rebuild_inspector()
 	if _audio != null:
 		_audio.play_clean_drone()
-	_show_toast(ThemeTokens.tx("✨ Дрон ідеально очищено (CLEAN DRONE)", "✨ Drone washed to Factory New!"), ThemeTokens.success())
+	_show_toast(ThemeTokens.tx("Дрон ідеально очищено (CLEAN DRONE)", "Drone washed to Factory New!"), ThemeTokens.success())
 
 
 func _on_design_code_imported(res: Dictionary) -> void:
@@ -3389,9 +3550,9 @@ func _on_design_code_imported(res: Dictionary) -> void:
 		_audio.play_confirm()
 	var warns: Array = res.get("warnings", [])
 	if not warns.is_empty():
-		_show_toast("⚠ " + str(warns[0]), ThemeTokens.warning())
+		_show_toast(str(warns[0]), ThemeTokens.warning())
 	else:
-		_show_toast(ThemeTokens.tx("✓ Код дизайну імпортовано (натисніть APPLY для збереження)", "✓ Design code imported (tap APPLY to save)"), ThemeTokens.success())
+		_show_toast(ThemeTokens.tx("Код дизайну імпортовано (натисніть ЗАСТОСУВАТИ)", "Design code imported (tap APPLY to save)"), ThemeTokens.success())
 
 
 func _on_favorite_color_applied(color: Color) -> void:
@@ -3403,7 +3564,7 @@ func _on_favorite_color_applied(color: Color) -> void:
 	_commit_history()
 	if _audio != null:
 		_audio.play_select(1.08)
-	_show_toast(ThemeTokens.tx("★ Застосовано улюблений колір: %s", "★ Applied favorite color: %s") % PaletteScript.to_hex(color), ThemeTokens.accent())
+	_show_toast(ThemeTokens.tx("Застосовано улюблений колір: %s", "Applied favorite color: %s") % PaletteScript.to_hex(color), ThemeTokens.accent())
 
 
 func _on_favorite_material_applied(mat_id: String) -> void:
@@ -3417,7 +3578,7 @@ func _on_favorite_material_applied(mat_id: String) -> void:
 	if _audio != null:
 		_audio.play_select(1.05)
 	var def := MaterialDefScript.get_definition(mat_id) as MaterialDefScript
-	_show_toast(ThemeTokens.tx("★ Матеріал: %s", "★ Material: %s") % def.get_label(ThemeTokens.is_en()), ThemeTokens.accent())
+	_show_toast(ThemeTokens.tx("Матеріал: %s", "Material: %s") % def.get_label(ThemeTokens.is_en()), ThemeTokens.accent())
 
 
 func _on_favorite_part_applied(part_id: String) -> void:
@@ -3443,7 +3604,7 @@ func _on_favorite_part_applied(part_id: String) -> void:
 	_commit_history()
 	if _audio != null:
 		_audio.play_part_install()
-	_show_toast(ThemeTokens.tx("★ Встановлено: %s", "★ Fitted: %s") % pdef.get_label(ThemeTokens.is_en()), ThemeTokens.success())
+	_show_toast(ThemeTokens.tx("Встановлено: %s", "Fitted: %s") % pdef.get_label(ThemeTokens.is_en()), ThemeTokens.success())
 
 
 func _update_restore_btn_safe_position() -> void:
@@ -3452,10 +3613,15 @@ func _update_restore_btn_safe_position() -> void:
 	var safe := _read_safe_area()
 	var right_pad := maxf(16.0, float(safe.get("right", 0.0)) + 12.0)
 	var top_pad := maxf(12.0, float(safe.get("top", 0.0)) + 10.0)
+	var rw := float(ThemeTokens.sz(190, 168))
+	var rh := float(ThemeTokens.btn_h(44))
+	_restore_ui_btn.custom_minimum_size = Vector2(rw, rh)
+	_restore_ui_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(15))
+	ThemeTokens.set_button_icon(_restore_ui_btn, "show_ui", 20, false)
 	_restore_ui_btn.offset_right = -right_pad
-	_restore_ui_btn.offset_left = -(right_pad + 174.0)
+	_restore_ui_btn.offset_left = -(right_pad + rw)
 	_restore_ui_btn.offset_top = top_pad
-	_restore_ui_btn.offset_bottom = top_pad + 42.0
+	_restore_ui_btn.offset_bottom = top_pad + rh
 
 
 # ==============================================================================
@@ -3502,70 +3668,178 @@ func set_drawers_open(left_open: bool, right_open: bool, animate: bool = false) 
 
 func _apply_responsive_layout() -> void:
 	var vp_sz := get_viewport_rect().size
+	ThemeTokens.update_viewport_metrics(vp_sz)
+	var scale_changed := absf(_last_ui_scale - ThemeTokens.ui_scale()) > 0.04
+	_last_ui_scale = ThemeTokens.ui_scale()
+
 	var prev_short := _short_mode
 	_compact_mode = vp_sz.x < 1160.0 or vp_sz.y < 640.0 or ThemeTokens.is_volt_style()
-	_short_mode = vp_sz.y < 640.0 or ThemeTokens.is_volt_style()
-	var very_narrow := vp_sz.x < 960.0
+	_short_mode = vp_sz.y < 640.0
+	var very_narrow := vp_sz.x < 920.0
+	var sq := ThemeTokens.btn_h(42)
 
 	if _menu_frame_overlay != null:
 		_menu_frame_overlay.queue_redraw()
 	if _hud_root != null:
-		_hud_root.add_theme_constant_override("separation", 5 if _short_mode else 8)
+		_hud_root.add_theme_constant_override("separation", ThemeTokens.gap(5 if _short_mode else 7))
+	if _top_bar_panel != null:
+		_top_bar_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(10), ThemeTokens.gap(6)))
+	if _top_bar_hbox != null:
+		_top_bar_hbox.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	if _toggle_left_btn != null:
 		_toggle_left_btn.visible = _compact_mode
+		_toggle_left_btn.custom_minimum_size = Vector2(sq, sq)
+		ThemeTokens.set_button_icon(_toggle_left_btn, "menu", 22, true)
 	if _toggle_right_btn != null:
 		_toggle_right_btn.visible = _compact_mode
+		_toggle_right_btn.custom_minimum_size = Vector2(sq, sq)
+		ThemeTokens.set_button_icon(_toggle_right_btn, "inspector", 22, true)
 	if _lighting_row != null:
 		_lighting_row.visible = not _compact_mode
 	if _lighting_cycle_btn != null:
 		_lighting_cycle_btn.visible = _compact_mode
+		_lighting_cycle_btn.custom_minimum_size = Vector2(ThemeTokens.sz(106, 94), sq)
+		_lighting_cycle_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 
 	if _back_btn != null:
-		_back_btn.custom_minimum_size = Vector2(44, 38) if very_narrow else Vector2(96, 36)
+		_back_btn.custom_minimum_size = Vector2(sq if very_narrow else ThemeTokens.sz(112, 98), sq)
+		_back_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(15))
+		ThemeTokens.set_button_icon(_back_btn, "back", 19, very_narrow)
 	if _title_lbl != null:
-		_title_lbl.add_theme_font_size_override("font_size", 13 if _compact_mode else 15)
+		_title_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(16 if _compact_mode else 18))
+	if _dirty_badge != null:
+		_dirty_badge.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
 	if _drone_header_lbl != null:
-		_drone_header_lbl.add_theme_font_size_override("font_size", 11 if _compact_mode else 12)
-	if _hint_lbl != null:
-		_hint_lbl.visible = not _short_mode
+		_drone_header_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	if _quality_btn != null:
+		_quality_btn.custom_minimum_size = Vector2(ThemeTokens.sz(58, 52) if _compact_mode else 0, sq)
+		_quality_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	if _lang_btn != null:
+		_lang_btn.custom_minimum_size = Vector2(ThemeTokens.sz(50, 46), sq)
+		_lang_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 
-	# Adapt bottom strip height & compact camera bar for short smartphone landscape screens
-	if _drone_strip_scroll != null:
-		_drone_strip_scroll.custom_minimum_size.y = 56.0 if _short_mode else 82.0
+	for sq_pair in [
+		[_undo_btn, "undo"],
+		[_redo_btn, "redo"],
+		[_photo_mode_btn, "camera_photo"],
+		[_hide_ui_btn, "hide_ui"],
+	]:
+		var sb := sq_pair[0] as Button
+		if sb != null:
+			sb.custom_minimum_size = Vector2(sq, sq)
+			ThemeTokens.set_button_icon(sb, str(sq_pair[1]), 21, true)
+
+	if _before_after_btn != null:
+		_before_after_btn.custom_minimum_size = Vector2(sq if _compact_mode else 0, sq)
+		_before_after_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		ThemeTokens.set_button_icon(_before_after_btn, "compare", 20, _compact_mode)
+	if _reset_design_btn != null:
+		_reset_design_btn.custom_minimum_size = Vector2(sq if _compact_mode else 0, sq)
+		_reset_design_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		ThemeTokens.set_button_icon(_reset_design_btn, "reset", 20, _compact_mode)
+
+	if _focus_pill != null:
+		_focus_pill.add_theme_stylebox_override("panel", ThemeTokens.style_pill(
+			ThemeTokens.panel_dark(), ThemeTokens.border_strong(), ThemeTokens.gap(16), ThemeTokens.gap(5)))
+	if _focus_pill_lbl != null:
+		_focus_pill_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	if _status_toast_lbl != null:
+		_status_toast_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	if _hint_lbl != null:
+		_hint_lbl.visible = not _compact_mode and not _short_mode
+		_hint_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+
+	# Scale Left Category Rail buttons, icons & badges
+	if _cat_vbox != null:
+		_cat_vbox.add_theme_constant_override("separation", ThemeTokens.gap(5))
+	for cat in CATEGORIES:
+		var cid: String = str(cat["id"])
+		var cbtn := _category_buttons.get(cid) as Button
+		if cbtn != null:
+			cbtn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(44))
+			cbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+			ThemeTokens.set_button_icon(cbtn, str(cat["icon_id"]), 20, false)
+		var blbl := _category_badges.get(cid) as Label
+		if blbl != null:
+			blbl.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+			blbl.offset_left = -ThemeTokens.sz(56, 44)
+			blbl.offset_right = -ThemeTokens.gap(8)
+
+	# Bottom dock: aligned left filters, spacious drone carousel, large action buttons
+	var act_h := ThemeTokens.btn_h(40 if not _short_mode else 38)
+	var filt_h := ThemeTokens.sz(28, 26) if _short_mode else ThemeTokens.sz(30, 28)
+	var dock_inner_h := maxi(act_h * 2 + ThemeTokens.gap(5), filt_h * 3 + ThemeTokens.gap(4) * 2)
+
+	if _bottom_panel != null:
+		_bottom_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(10), ThemeTokens.gap(6)))
+	if _bottom_outer != null:
+		_bottom_outer.add_theme_constant_override("separation", ThemeTokens.gap(9))
+	if _filter_col != null:
+		_filter_col.add_theme_constant_override("separation", ThemeTokens.gap(4))
 	for fid in _filter_buttons.keys():
 		var fbtn := _filter_buttons[fid] as Button
 		if fbtn != null:
-			fbtn.custom_minimum_size = Vector2(72, 18) if _short_mode else Vector2(84, 24)
-			fbtn.add_theme_font_size_override("font_size", 9 if _short_mode else 11)
-	if _bottom_panel != null:
-		_bottom_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(8 if _short_mode else 10, 5 if _short_mode else 8))
-	if _cancel_btn != null:
-		_cancel_btn.custom_minimum_size = Vector2(76, 30) if _short_mode else Vector2(96, 36)
-		_cancel_btn.add_theme_font_size_override("font_size", 10 if _short_mode else 12)
-	if _apply_btn != null:
-		_apply_btn.custom_minimum_size = Vector2(98, 30) if _short_mode else Vector2(124, 36)
-		_apply_btn.add_theme_font_size_override("font_size", 10 if _short_mode else 12)
-	if _test_flight_btn != null:
-		_test_flight_btn.custom_minimum_size = Vector2(180, 30) if _short_mode else Vector2(226, 36)
-		_test_flight_btn.add_theme_font_size_override("font_size", 10 if _short_mode else 12)
-	if prev_short != _short_mode and _drone_strip_hbox != null:
-		_rebuild_drone_strip()
+			fbtn.custom_minimum_size = Vector2(ThemeTokens.sz(116, 102), filt_h)
+			fbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	if _drone_strip_scroll != null:
+		_drone_strip_scroll.custom_minimum_size.y = float(dock_inner_h)
+	if _drone_strip_hbox != null:
+		_drone_strip_hbox.add_theme_constant_override("separation", ThemeTokens.gap(8))
 
-	# Compact camera bar padding & font sizes on narrow screens so all 8 views fit with zero overflow
+	if _act_col != null:
+		_act_col.add_theme_constant_override("separation", ThemeTokens.gap(5))
+	if _act_top_row != null:
+		_act_top_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
+	var cancel_w := ThemeTokens.sz(122, 106)
+	var apply_w := ThemeTokens.sz(154, 134)
+	if _cancel_btn != null:
+		_cancel_btn.custom_minimum_size = Vector2(ThemeTokens.btn_h(42) if very_narrow else cancel_w, act_h)
+		_cancel_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	if _apply_btn != null:
+		_apply_btn.custom_minimum_size = Vector2(apply_w, act_h)
+		_apply_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.set_button_icon(_apply_btn, "check", 18, false)
+	if _test_flight_btn != null:
+		_test_flight_btn.custom_minimum_size = Vector2(cancel_w + apply_w + ThemeTokens.gap(6), act_h)
+		_test_flight_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(15))
+		ThemeTokens.set_button_icon(_test_flight_btn, "play", 18, false)
+
+	if (prev_short != _short_mode or scale_changed) and _drone_strip_hbox != null:
+		_rebuild_drone_strip()
+		call_deferred("_scroll_to_active_drone_card")
+
+	# Floating Camera Bar: generous finger-friendly touch zones without overlapping drone
+	var cam_h := ThemeTokens.btn_h(38)
 	if _cam_panel != null:
-		_cam_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(5 if _compact_mode else 8, 3 if _compact_mode else 5))
+		_cam_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(8), ThemeTokens.gap(5)))
+	if _cam_vbox != null:
+		_cam_vbox.add_theme_constant_override("separation", ThemeTokens.gap(4))
+	if _cam_views_row != null:
+		_cam_views_row.add_theme_constant_override("separation", ThemeTokens.gap(4))
+	if _cam_actions_row != null:
+		_cam_actions_row.add_theme_constant_override("separation", ThemeTokens.gap(5))
 	for vid in _view_buttons.keys():
 		var vbtn := _view_buttons[vid] as Button
 		if vbtn != null:
-			vbtn.custom_minimum_size = Vector2(0, 24 if _short_mode else 28)
-			vbtn.add_theme_font_size_override("font_size", 9 if _compact_mode else 11)
+			vbtn.custom_minimum_size = Vector2(ThemeTokens.sz(46, 40), cam_h)
+			vbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 	for ab in [_auto_rotate_btn, _spin_btn, _assembly_btn, _highlight_toggle_btn, _reset_cam_btn]:
 		if ab != null:
-			ab.custom_minimum_size = Vector2(0, 24 if _short_mode else 28)
-			ab.add_theme_font_size_override("font_size", 9 if _compact_mode else 11)
+			ab.custom_minimum_size = Vector2(cam_h if ab == _reset_cam_btn else 0, cam_h)
+			ab.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
 
-	_left_target_w = clampf(vp_sz.x * 0.21, 148.0, 174.0) if _compact_mode else 186.0
-	_right_target_w = clampf(vp_sz.x * 0.34, 248.0, 304.0) if _compact_mode else 318.0
+	if _left_panel != null:
+		_left_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(8), ThemeTokens.gap(8)))
+	if _right_panel != null:
+		_right_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(12), ThemeTokens.gap(10)))
+	if _inspector_vbox != null:
+		_inspector_vbox.add_theme_constant_override("separation", ThemeTokens.gap(10))
+
+	# Generous drawer widths scaled to viewport while keeping center showcase clear
+	_left_target_w = clampf(vp_sz.x * 0.22, float(ThemeTokens.sz(222, 200)), float(ThemeTokens.sz(260, 240))) if _compact_mode \
+			else float(ThemeTokens.sz(228, 210))
+	_right_target_w = clampf(vp_sz.x * 0.34, float(ThemeTokens.sz(340, 316)), float(ThemeTokens.sz(420, 360))) if _compact_mode \
+			else float(ThemeTokens.sz(376, 344))
 
 	if _compact_mode and _should_mutually_exclude_drawers():
 		_left_drawer_open = false
@@ -3577,6 +3851,8 @@ func _apply_responsive_layout() -> void:
 	_apply_drawer_visibility(false)
 	_update_restore_btn_safe_position()
 	_refresh_compact_labels()
+	if scale_changed and _inspector_vbox != null and _inspector_vbox.get_child_count() > 0:
+		_rebuild_inspector()
 
 
 func _apply_drawer_visibility(animate: bool = false) -> void:
@@ -3588,9 +3864,11 @@ func _apply_drawer_visibility(animate: bool = false) -> void:
 	_set_drawer_panel_state(_right_panel, show_right, _right_target_w, can_anim, false)
 
 	if _toggle_left_btn != null:
-		ThemeTokens.apply_button(_toggle_left_btn, "selected" if _left_drawer_open else "ghost", 8, 8, 6)
+		ThemeTokens.apply_button(_toggle_left_btn, "selected" if _left_drawer_open else "ghost", 10, 6, 6)
+		ThemeTokens.set_button_icon(_toggle_left_btn, "menu", 22, true)
 	if _toggle_right_btn != null:
-		ThemeTokens.apply_button(_toggle_right_btn, "selected" if _right_drawer_open else "ghost", 8, 8, 6)
+		ThemeTokens.apply_button(_toggle_right_btn, "selected" if _right_drawer_open else "ghost", 10, 6, 6)
+		ThemeTokens.set_button_icon(_toggle_right_btn, "inspector", 22, true)
 
 
 func _set_drawer_panel_state(panel: PanelContainer, open: bool, target_w: float,
@@ -3636,23 +3914,33 @@ func _set_drawer_panel_state(panel: PanelContainer, open: bool, target_w: float,
 
 func _refresh_compact_labels() -> void:
 	var en := ThemeTokens.is_en()
-	var very_narrow := get_viewport_rect().size.x < 960.0
+	var very_narrow := get_viewport_rect().size.x < 920.0
 	if _back_btn != null:
-		_back_btn.text = "←" if very_narrow else ("← " + ("BACK" if en else "НАЗАД"))
+		_back_btn.text = "" if very_narrow else ("BACK" if en else "НАЗАД")
+		ThemeTokens.set_button_icon(_back_btn, "back", 19, very_narrow)
 	if _reset_design_btn != null:
-		_reset_design_btn.text = "↺" if _compact_mode else ("↺ RESET" if en else "↺ СКИД")
+		_reset_design_btn.text = "" if _compact_mode else ("RESET" if en else "СКИД")
+		ThemeTokens.set_button_icon(_reset_design_btn, "reset", 20, _compact_mode)
 	if _before_after_btn != null:
-		_before_after_btn.text = "◐" if _compact_mode else ("◐ COMPARE" if en else "◐ ДО/ПІСЛЯ")
+		_before_after_btn.text = "" if _compact_mode else ("COMPARE" if en else "ДО/ПІСЛЯ")
 		_before_after_btn.tooltip_text = "Hold to compare Before / After (B)" if en else "Утримуйте для порівняння До / Після (B)"
+		ThemeTokens.set_button_icon(_before_after_btn, "compare", 20, _compact_mode)
 	if _photo_mode_btn != null:
-		_photo_mode_btn.text = "📷"
+		_photo_mode_btn.text = ""
 		_photo_mode_btn.tooltip_text = "Photo Studio Mode (P)" if en else "Фоторежим (P)"
+		ThemeTokens.set_button_icon(_photo_mode_btn, "camera_photo", 22, true)
 	if _cancel_btn != null:
-		_cancel_btn.text = ("✕" if very_narrow else ("CANCEL" if en else "СКАСУВАТИ"))
+		_cancel_btn.text = "" if very_narrow else ("CANCEL" if en else "СКАСУВАТИ")
+		if very_narrow:
+			ThemeTokens.set_button_icon(_cancel_btn, "close", 19, true)
+		else:
+			_cancel_btn.icon = null
 	if _apply_btn != null:
-		_apply_btn.text = ("✓ SAVE" if en else "✓ ОК") if very_narrow else ("✓ APPLY" if en else "✓ ЗАСТОСУВАТИ")
+		_apply_btn.text = ("SAVE" if en else "ОК") if very_narrow else ("APPLY" if en else "ЗАСТОСУВАТИ")
+		ThemeTokens.set_button_icon(_apply_btn, "check", 18, false)
 	if _test_flight_btn != null:
-		_test_flight_btn.text = ("▶ FLY" if en else "▶ ПОЛІТ") if very_narrow else ("▶ TEST FLIGHT" if en else "▶ ТЕСТОВИЙ ПОЛІТ")
+		_test_flight_btn.text = ("FLY" if en else "ПОЛІТ") if very_narrow else ("TEST FLIGHT" if en else "ТЕСТОВИЙ ПОЛІТ")
+		ThemeTokens.set_button_icon(_test_flight_btn, "play", 18, false)
 
 	var short_views_ua := {"ISOMETRIC": "3D", "FRONT": "Пер", "BACK": "Зад", "LEFT": "Лів", "RIGHT": "Пр", "TOP": "Верх", "BOTTOM": "Низ", "FPV": "FPV"}
 	var short_views_en := {"ISOMETRIC": "3D", "FRONT": "Frt", "BACK": "Bck", "LEFT": "L", "RIGHT": "R", "TOP": "Top", "BOTTOM": "Bot", "FPV": "FPV"}
@@ -3691,8 +3979,9 @@ func _refresh_lighting_cycle_button() -> void:
 	if _preview != null and _preview.get_studio_environment() != null:
 		active_mode = _preview.get_studio_environment().get_lighting_mode()
 	var lbl := EnvScript.get_mode_label(active_mode, ThemeTokens.is_en())
-	var icon := "☾" if active_mode == "NIGHT" else "☀"
-	_lighting_cycle_btn.text = "%s %s ▸" % [icon, lbl]
+	var icon_id := "moon" if active_mode == "NIGHT" else "sun"
+	_lighting_cycle_btn.text = lbl
+	ThemeTokens.set_button_icon(_lighting_cycle_btn, icon_id, 18, false)
 
 
 func _refresh_all_texts() -> void:
@@ -3702,29 +3991,39 @@ func _refresh_all_texts() -> void:
 	if _lang_btn != null:
 		_lang_btn.text = "EN" if en else "UA"
 	if _hide_ui_btn != null:
-		_hide_ui_btn.text = "⛶"
+		_hide_ui_btn.text = ""
 		_hide_ui_btn.tooltip_text = "Hide UI (H)" if en else "Сховати інтерфейс (H)"
+		ThemeTokens.set_button_icon(_hide_ui_btn, "hide_ui", 21, true)
 	if _restore_ui_btn != null:
-		_restore_ui_btn.text = "⛶  " + ("SHOW UI" if en else "ПОКАЗАТИ UI")
+		_restore_ui_btn.text = "SHOW UI" if en else "ПОКАЗАТИ UI"
+		ThemeTokens.set_button_icon(_restore_ui_btn, "show_ui", 20, false)
 	if _undo_btn != null:
+		_undo_btn.text = ""
 		_undo_btn.tooltip_text = "Undo (Ctrl+Z)" if en else "Скасувати (Ctrl+Z)"
+		ThemeTokens.set_button_icon(_undo_btn, "undo", 21, true)
 	if _redo_btn != null:
+		_redo_btn.text = ""
 		_redo_btn.tooltip_text = "Redo (Ctrl+Y)" if en else "Повернути (Ctrl+Y)"
+		ThemeTokens.set_button_icon(_redo_btn, "redo", 21, true)
 	if _reset_design_btn != null:
 		_reset_design_btn.tooltip_text = "Reset drone to factory finish" if en else "Скинути дрон до заводського вигляду"
 	if _toggle_left_btn != null:
+		_toggle_left_btn.text = ""
 		_toggle_left_btn.tooltip_text = "Categories drawer" if en else "Панель категорій"
+		ThemeTokens.set_button_icon(_toggle_left_btn, "menu", 22, true)
 	if _toggle_right_btn != null:
+		_toggle_right_btn.text = ""
 		_toggle_right_btn.tooltip_text = "Inspector drawer" if en else "Панель параметрів"
+		ThemeTokens.set_button_icon(_toggle_right_btn, "inspector", 22, true)
 	if _hint_lbl != null:
 		_hint_lbl.text = "Drag to orbit 360° · Wheel / Pinch to zoom · Click a 3D part to inspect" if en \
 				else "Перетягуйте для огляду 360° · Колесо / Pinch — масштаб · Клік по деталі — фокус"
 	if _cancel_btn != null:
 		_cancel_btn.text = "CANCEL" if en else "СКАСУВАТИ"
 	if _apply_btn != null:
-		_apply_btn.text = "✓ APPLY" if en else "✓ ЗАСТОСУВАТИ"
+		_apply_btn.text = "APPLY" if en else "ЗАСТОСУВАТИ"
 	if _test_flight_btn != null:
-		_test_flight_btn.text = "▶ TEST FLIGHT" if en else "▶ ТЕСТОВИЙ ПОЛІТ"
+		_test_flight_btn.text = "TEST FLIGHT" if en else "ТЕСТОВИЙ ПОЛІТ"
 
 	for fm in FILTER_MODES:
 		var fid: String = str(fm["id"])
@@ -3736,7 +4035,8 @@ func _refresh_all_texts() -> void:
 		var cid: String = str(cat["id"])
 		var btn := _category_buttons.get(cid) as Button
 		if btn != null:
-			btn.text = "%s  %s" % [str(cat["icon"]), str(cat["en" if en else "ua"])]
+			btn.text = str(cat["en" if en else "ua"])
+			ThemeTokens.set_button_icon(btn, str(cat["icon_id"]), 20, false)
 
 	for mode_id in EnvScript.MODE_ORDER:
 		var lbtn := _lighting_buttons.get(mode_id) as Button
@@ -3760,7 +4060,7 @@ func _refresh_all_texts() -> void:
 func _update_header_state() -> void:
 	if _drone_header_lbl != null:
 		var bname := _working_config.build_name.strip_edges() if _working_config != null else ""
-		var build_sfx := ("  ·  ★ " + bname) if (not bname.is_empty() and bname != "Factory") else ""
+		var build_sfx := ("  ·  " + bname) if (not bname.is_empty() and bname != "Factory") else ""
 		_drone_header_lbl.text = "%s  ·  %s%s" % [
 			DroneCatalog.get_drone_name(_preview_preset),
 			DroneCatalog.get_drone_tag(_preview_preset),
@@ -3768,7 +4068,7 @@ func _update_header_state() -> void:
 		]
 	var dirty := _is_dirty()
 	if _dirty_badge != null:
-		_dirty_badge.text = ThemeTokens.tx("● НЕЗБЕРЕЖЕНО", "● UNSAVED") if dirty else ""
+		_dirty_badge.text = ThemeTokens.tx("• НЕЗБЕРЕЖЕНО", "• UNSAVED") if dirty else ""
 		if dirty:
 			if (_dirty_pulse_tween == null or not _dirty_pulse_tween.is_valid()) \
 					and is_inside_tree() and DisplayServer.get_name() != "headless":
@@ -3807,7 +4107,7 @@ func _update_category_badges(classification: Dictionary) -> void:
 			lbl.text = "%d" % DroneCatalog.count()
 		elif cid == "quick":
 			var has_w := (_working_config != null and _working_config.has_wear())
-			lbl.text = "🌧" if has_w else "6"
+			lbl.text = ThemeTokens.tx("ЗНОС", "WEAR") if has_w else "6"
 		elif cid == "presets":
 			var bcnt := BuildManagerScript.get_build_count(_preview_preset)
 			lbl.text = "12+%d" % bcnt if bcnt > 0 else "12"
@@ -3821,7 +4121,7 @@ func _update_category_badges(classification: Dictionary) -> void:
 			lbl.text = "%d" % (_working_config.stickers.size() if _working_config != null else 0)
 		elif cid == "accessories":
 			var acnt := (parts.get("accessories", []) as Array).size()
-			lbl.text = "★%d" % acnt if acnt > 0 else "%d" % PartDefScript.get_parts_for_category("accessories").size()
+			lbl.text = "+%d" % acnt if acnt > 0 else "%d" % PartDefScript.get_parts_for_category("accessories").size()
 		elif cid == "lighting":
 			var led_on := bool(led.get("customized", false)) and bool(led.get("enabled", false))
 			lbl.text = "ON" if led_on else "6"
@@ -3829,7 +4129,7 @@ func _update_category_badges(classification: Dictionary) -> void:
 			var eq := str(parts.get(cid, PartDefScript.get_default_part_id(cid)))
 			var is_mod := (not eq.is_empty() and eq != PartDefScript.get_default_part_id(cid))
 			if is_mod:
-				lbl.text = "★"
+				lbl.text = "MOD"
 			else:
 				var c := int(counts.get(cid, 0))
 				lbl.text = str(c) if c > 0 else "—"
@@ -3839,10 +4139,17 @@ func _update_category_badges(classification: Dictionary) -> void:
 
 
 func _update_category_button_styles() -> void:
+	var pad_h := ThemeTokens.gap(10)
+	var pad_v := ThemeTokens.gap(6)
+	var right_reserve := ThemeTokens.sz(54, 44)
 	for cid in _category_buttons.keys():
 		var btn := _category_buttons[cid] as Button
 		if btn != null:
-			ThemeTokens.apply_button(btn, "selected" if str(cid) == _active_category else "ghost", 8, 10, 6)
+			ThemeTokens.apply_button(btn, "selected" if str(cid) == _active_category else "ghost", 9, pad_h, pad_v)
+			for sb_key in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var sb := btn.get_theme_stylebox(sb_key) as StyleBoxFlat
+				if sb != null:
+					sb.content_margin_right = right_reserve
 
 
 func _update_lighting_button_styles() -> void:
@@ -3852,7 +4159,7 @@ func _update_lighting_button_styles() -> void:
 	for mode_id in _lighting_buttons.keys():
 		var btn := _lighting_buttons[mode_id] as Button
 		if btn != null:
-			ThemeTokens.apply_button(btn, "selected" if str(mode_id) == active_mode else "ghost", 999, 10, 4)
+			ThemeTokens.apply_button(btn, "selected" if str(mode_id) == active_mode else "ghost", 999, ThemeTokens.gap(11), ThemeTokens.gap(4))
 	_refresh_lighting_cycle_button()
 
 
@@ -3860,54 +4167,59 @@ func _update_quick_view_styles() -> void:
 	var active_view := "ISOMETRIC"
 	if _preview != null and _preview.get_workshop_camera() != null:
 		active_view = _preview.get_workshop_camera().get_active_view()
-	var ph := 5 if _compact_mode else 8
-	var pv := 2 if _short_mode else 3
+	var ph := ThemeTokens.gap(9 if _compact_mode else 11)
+	var pv := ThemeTokens.gap(4)
 	for vid in _view_buttons.keys():
 		var btn := _view_buttons[vid] as Button
 		if btn != null:
-			ThemeTokens.apply_button(btn, "selected" if str(vid) == active_view else "ghost", 6, ph, pv)
+			ThemeTokens.apply_button(btn, "selected" if str(vid) == active_view else "ghost", 8, ph, pv)
 
 
 func _refresh_studio_action_buttons() -> void:
 	var en := ThemeTokens.is_en()
-	var ph := 6 if _compact_mode else 10
-	var pv := 2 if _short_mode else 3
+	var ph := ThemeTokens.gap(10 if _compact_mode else 12)
+	var pv := ThemeTokens.gap(4)
 	if _auto_rotate_btn != null and _preview != null and _preview.get_workshop_camera() != null:
 		var auto_on := _preview.get_workshop_camera().is_auto_rotate()
 		if _compact_mode:
-			_auto_rotate_btn.text = ("⟳ ON" if auto_on else "⏸ OFF") if en else ("⟳ Авто" if auto_on else "⏸ Авто")
+			_auto_rotate_btn.text = "Auto" if en else "Авто"
 		else:
-			_auto_rotate_btn.text = ("⟳ Auto: ON" if auto_on else "⏸ Auto: OFF") if en \
-					else ("⟳ Авто: УВІМК" if auto_on else "⏸ Авто: ВИМК")
-		ThemeTokens.apply_button(_auto_rotate_btn, "selected" if auto_on else "ghost", 6, ph, pv)
+			_auto_rotate_btn.text = ("Auto: ON" if auto_on else "Auto: OFF") if en \
+					else ("Авто: УВІМК" if auto_on else "Авто: ВИМК")
+		ThemeTokens.apply_button(_auto_rotate_btn, "selected" if auto_on else "ghost", 8, ph, pv)
+		ThemeTokens.set_button_icon(_auto_rotate_btn, "rotate" if auto_on else "pause", 18, false)
 
 	if _spin_btn != null and _preview != null:
 		var sm := _preview.get_spin_mode()
 		var sm_lbl := PreviewScript.get_spin_mode_label(sm, en)
-		_spin_btn.text = ("✣ %s" % sm_lbl) if _compact_mode else (("✣ Props: %s" if en else "✣ Гвинти: %s") % sm_lbl)
-		ThemeTokens.apply_button(_spin_btn, "selected" if sm != PreviewScript.SpinMode.STOPPED else "ghost", 6, ph, pv)
+		_spin_btn.text = sm_lbl if _compact_mode else (("Props: %s" if en else "Гвинти: %s") % sm_lbl)
+		ThemeTokens.apply_button(_spin_btn, "selected" if sm != PreviewScript.SpinMode.STOPPED else "ghost", 8, ph, pv)
+		ThemeTokens.set_button_icon(_spin_btn, "propeller", 18, false)
 
 	if _assembly_btn != null and _preview != null:
 		var exp_on := _preview.is_exploded_view()
 		if _compact_mode:
-			_assembly_btn.text = ("◫ Explode" if en else "◫ Розб.")
+			_assembly_btn.text = "Explode" if en else "Розб."
 		else:
-			_assembly_btn.text = ("◫ Assembly: ON" if exp_on else "◫ Assembly") if en \
-					else ("◫ Розбирання: УВІМК" if exp_on else "◫ Розбирання")
-		ThemeTokens.apply_button(_assembly_btn, "selected" if exp_on else "ghost", 6, ph, pv)
+			_assembly_btn.text = ("Assembly: ON" if exp_on else "Assembly") if en \
+					else ("Розбирання: УВІМК" if exp_on else "Розбирання")
+		ThemeTokens.apply_button(_assembly_btn, "selected" if exp_on else "ghost", 8, ph, pv)
+		ThemeTokens.set_button_icon(_assembly_btn, "explode", 18, false)
 
 	if _highlight_toggle_btn != null and _preview != null:
 		var hl_on := _preview.is_highlight_enabled()
 		if _compact_mode:
-			_highlight_toggle_btn.text = "✦ ON" if hl_on else "✦ OFF"
+			_highlight_toggle_btn.text = ("Glow" if en else "Підсв.") if hl_on else ("OFF" if en else "ВИМК")
 		else:
-			_highlight_toggle_btn.text = ("✦ Glow: ON" if hl_on else "✦ Glow: OFF") if en \
-					else ("✦ Підсвітка: УВІМК" if hl_on else "✦ Підсвітка: ВИМК")
-		ThemeTokens.apply_button(_highlight_toggle_btn, "selected" if hl_on else "ghost", 6, ph, pv)
+			_highlight_toggle_btn.text = ("Glow: ON" if hl_on else "Glow: OFF") if en \
+					else ("Підсвітка: УВІМК" if hl_on else "Підсвітка: ВИМК")
+		ThemeTokens.apply_button(_highlight_toggle_btn, "selected" if hl_on else "ghost", 8, ph, pv)
+		ThemeTokens.set_button_icon(_highlight_toggle_btn, "sparkle", 18, false)
 
 	if _reset_cam_btn != null:
-		_reset_cam_btn.text = "⌖" if _compact_mode else ("⌖ Reset" if en else "⌖ Скинути")
-		ThemeTokens.apply_button(_reset_cam_btn, "ghost", 6, ph, pv)
+		_reset_cam_btn.text = "" if _compact_mode else ("Reset" if en else "Скинути")
+		ThemeTokens.apply_button(_reset_cam_btn, "ghost", 8, ph if not _compact_mode else 6, pv)
+		ThemeTokens.set_button_icon(_reset_cam_btn, "crosshair", 19, _compact_mode)
 
 
 func _update_focus_pill() -> void:
@@ -3916,8 +4228,8 @@ func _update_focus_pill() -> void:
 	var en := ThemeTokens.is_en()
 	if _before_after_active:
 		var has_unsaved := (_working_config != null and _saved_config != null and not _working_config.equals_config(_saved_config))
-		_focus_pill_lbl.text = ("◐ BEFORE (%s)" % ("SAVED" if has_unsaved else "FACTORY")) if en \
-				else ("◐ ДО ЗМІН (%s)" % ("ЗБЕРЕЖЕНО" if has_unsaved else "ЗАВОД"))
+		_focus_pill_lbl.text = ("BEFORE (%s)" % ("SAVED" if has_unsaved else "FACTORY")) if en \
+				else ("ДО ЗМІН (%s)" % ("ЗБЕРЕЖЕНО" if has_unsaved else "ЗАВОД"))
 		return
 	var view_id := "ISOMETRIC"
 	var light_id := "STUDIO"

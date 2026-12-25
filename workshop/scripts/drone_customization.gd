@@ -23,6 +23,7 @@ const PresetDef = preload("res://workshop/resources/drone_preset_definition.gd")
 const PartMeshes = preload("res://workshop/scripts/workshop_part_meshes.gd")
 const ThumbRenderer = preload("res://workshop/scripts/workshop_thumbnail_renderer.gd")
 const WorkshopAudioScript = preload("res://workshop/scripts/workshop_audio.gd")
+const WorkshopIconsScript = preload("res://workshop/scripts/workshop_icons.gd")
 
 static var _loaded: bool = false
 static var _active_by_preset: Dictionary = {} # int preset_index -> DroneConfiguration
@@ -246,6 +247,7 @@ static func release_workshop_ui_caches(full_purge: bool = false) -> void:
 	PresetDef.clear_cache()
 	StickerLib.clear_ui_caches()
 	TextRenderer.clear_cache()
+	WorkshopIconsScript.clear_cache()
 	if full_purge:
 		MaterialManager.clear_caches()
 		PartsManager.clear_shared_materials()

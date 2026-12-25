@@ -49,7 +49,7 @@ var _pending_compat: Dictionary = {}
 
 func _init() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 8)
+	add_theme_constant_override("separation", ThemeTokens.gap(9))
 
 
 func set_state(category_id: String, preset_idx: int, parts_dict: Dictionary,
@@ -100,10 +100,11 @@ func _rebuild() -> void:
 
 	var reset_btn := Button.new()
 	reset_btn.name = "ResetCategoryPartsBtn"
-	reset_btn.text = ThemeTokens.tx("↺  Заводська комплектація категорії", "↺  Reset Category to Factory")
-	reset_btn.custom_minimum_size = Vector2(0, 32)
-	reset_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(reset_btn, "ghost", 7, 10, 4)
+	reset_btn.text = ThemeTokens.tx("Заводська комплектація категорії", "Reset Category to Factory")
+	reset_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	reset_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(reset_btn, "ghost", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(reset_btn, "reset", 18, false)
 	reset_btn.pressed.connect(func(): reset_category_requested.emit(_category))
 	add_child(reset_btn)
 
@@ -119,7 +120,7 @@ func _build_parts_catalog_grid(en: bool) -> void:
 		hdr_txt = ThemeTokens.tx("МОДУЛЬНІ АКСЕСУАРИ (%d/%d)", "MODULAR ACCESSORIES (%d/%d)") % [equipped_cnt, list.size()]
 
 	var hdr_row := HBoxContainer.new()
-	hdr_row.add_theme_constant_override("separation", 6)
+	hdr_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	add_child(hdr_row)
 
 	var hdr_lbl := ThemeTokens.make_section_header(hdr_txt)
@@ -129,11 +130,13 @@ func _build_parts_catalog_grid(en: bool) -> void:
 	var fav_filter := Button.new()
 	fav_filter.name = "PartsFavFilterBtn"
 	var cat_fav_cnt := FavoritesScript.get_favorite_parts(_category).size()
-	fav_filter.text = "★ (%d)" % cat_fav_cnt if cat_fav_cnt > 0 else "★"
+	fav_filter.text = "(%d)" % cat_fav_cnt if cat_fav_cnt > 0 else ""
 	fav_filter.tooltip_text = ThemeTokens.tx("Показати лише улюблені деталі", "Filter favorite parts")
-	fav_filter.custom_minimum_size = Vector2(44, 24)
-	fav_filter.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(fav_filter, "selected" if _favorites_only else "ghost", 6, 6, 2)
+	var fav_h := ThemeTokens.btn_h(38)
+	fav_filter.custom_minimum_size = Vector2(ThemeTokens.sz(62, 50) if cat_fav_cnt > 0 else fav_h, fav_h)
+	fav_filter.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(fav_filter, "selected" if _favorites_only else "ghost", 8, ThemeTokens.gap(8), ThemeTokens.gap(4))
+	ThemeTokens.set_button_icon(fav_filter, "star_filled" if _favorites_only else "star_outline", 17, cat_fav_cnt == 0)
 	fav_filter.pressed.connect(func():
 		_favorites_only = not _favorites_only
 		_rebuild()
@@ -160,49 +163,102 @@ func _build_parts_catalog_grid(en: bool) -> void:
 
 		var row := HBoxContainer.new()
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", 4)
+		row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 		add_child(row)
 
-		var card := Button.new()
-		card.name = "PartCard_" + part.id
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.custom_minimum_size = Vector2(0, 56)
-		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		card.clip_text = true
-		card.disabled = not is_ok and not is_equipped
-		card.tooltip_text = part.get_description(en)
+		# Structured wrapping card: expands vertically so full part name & description NEVER clip mid-word
+		var card_panel := PanelContainer.new()
+		card_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		row.add_child(card_panel)
 
-		var status_prefix := ""
+		var card_btn := Button.new()
+		card_btn.name = "PartCard_" + part.id
+		card_btn.text = ""
+		card_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card_btn.disabled = not is_ok and not is_equipped
+		card_btn.tooltip_text = part.get_description(en)
+		ThemeTokens.apply_button(card_btn, "selected" if is_equipped else ("ghost" if not is_ok else "default"), 9, 0, 0)
+		card_btn.pressed.connect(_on_part_card_pressed.bind(part.id, is_multi))
+		card_panel.add_child(card_btn)
+
+		var inner_margin := MarginContainer.new()
+		inner_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner_margin.add_theme_constant_override("margin_left", ThemeTokens.gap(10))
+		inner_margin.add_theme_constant_override("margin_right", ThemeTokens.gap(10))
+		inner_margin.add_theme_constant_override("margin_top", ThemeTokens.gap(8))
+		inner_margin.add_theme_constant_override("margin_bottom", ThemeTokens.gap(8))
+		card_panel.add_child(inner_margin)
+
+		var inner_h := HBoxContainer.new()
+		inner_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner_h.add_theme_constant_override("separation", ThemeTokens.gap(10))
+		inner_margin.add_child(inner_h)
+
+		var thumb_sz := ThemeTokens.sz(44, 38)
+		var thumb := TextureRect.new()
+		thumb.texture = PartDefScript.get_part_thumbnail(part.id, accent_c if is_equipped else ThemeTokens.text_secondary())
+		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		thumb.custom_minimum_size = Vector2(thumb_sz, thumb_sz)
+		thumb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner_h.add_child(thumb)
+
+		var text_v := VBoxContainer.new()
+		text_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text_v.alignment = BoxContainer.ALIGNMENT_CENTER
+		text_v.add_theme_constant_override("separation", ThemeTokens.gap(2))
+		text_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner_h.add_child(text_v)
+
+		var title_row := HBoxContainer.new()
+		title_row.add_theme_constant_override("separation", ThemeTokens.gap(5))
+		title_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		text_v.add_child(title_row)
+
 		if is_equipped:
-			status_prefix = "✓ "
+			title_row.add_child(ThemeTokens.make_icon_rect("check", 15, ThemeTokens.accent()))
 		elif not is_ok:
-			status_prefix = "✕ "
+			title_row.add_child(ThemeTokens.make_icon_rect("close", 15, ThemeTokens.error()))
+
+		var t_lbl := ThemeTokens.make_label(
+			part.get_label(en),
+			ThemeTokens.fs(15),
+			ThemeTokens.accent() if is_equipped else (ThemeTokens.text_muted() if not is_ok else ThemeTokens.text_primary()),
+			"bold"
+		)
+		t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		title_row.add_child(t_lbl)
 
 		var sub_line := part.get_description(en)
 		if not is_ok:
 			var errs: Array = compat.get("errors", [])
 			if not errs.is_empty():
 				sub_line = str(errs[0])
-		elif sub_line.length() > 50:
-			sub_line = sub_line.substr(0, 48) + "…"
+		var d_lbl := ThemeTokens.make_label(
+			sub_line,
+			ThemeTokens.fs(13),
+			ThemeTokens.warning() if not is_ok else ThemeTokens.text_secondary(),
+			"ui"
+		)
+		d_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		text_v.add_child(d_lbl)
 
-		card.text = "%s%s\n%s" % [status_prefix, part.get_label(en), sub_line]
-		card.icon = PartDefScript.get_part_thumbnail(part.id, accent_c if is_equipped else ThemeTokens.text_secondary())
-		card.expand_icon = true
-		card.add_theme_constant_override("icon_max_width", 36)
-		card.add_theme_constant_override("h_separation", 10)
-		card.add_theme_font_size_override("font_size", 11)
-		ThemeTokens.apply_button(card, "selected" if is_equipped else ("ghost" if not is_ok else "default"), 8, 8, 5)
-		card.pressed.connect(_on_part_card_pressed.bind(part.id, is_multi))
-		row.add_child(card)
-
+		var fav_w := ThemeTokens.btn_h(42)
 		var fb := Button.new()
 		fb.name = "PartFav_" + part.id
-		fb.text = "★" if is_fav else "☆"
+		fb.text = ""
 		fb.tooltip_text = ThemeTokens.tx("Додати деталь в улюблені", "Bookmark favorite part")
-		fb.custom_minimum_size = Vector2(32, 56)
-		fb.add_theme_font_size_override("font_size", 14)
-		ThemeTokens.apply_button(fb, "accent_orange" if is_fav else "ghost", 8, 4, 4)
+		fb.custom_minimum_size = Vector2(fav_w, fav_w)
+		fb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		ThemeTokens.apply_button(fb, "accent_orange" if is_fav else "ghost", 9, 6, 6)
+		ThemeTokens.set_button_icon(fb, "star_filled" if is_fav else "star_outline", 20, true)
 		fb.pressed.connect(func():
 			var added := FavoritesScript.toggle_part(part.id)
 			part_favorite_toggled.emit(part.id, added)
@@ -212,8 +268,8 @@ func _build_parts_catalog_grid(en: bool) -> void:
 
 	if shown == 0 and _favorites_only:
 		var empty_lbl := ThemeTokens.make_label(
-			ThemeTokens.tx("У цій категорії ще немає улюблених деталей. Натисніть ☆ на будь-якій картці.", "No favorite parts in this category yet. Tap ☆ on any part card."),
-			11, ThemeTokens.text_muted(), "ui"
+			ThemeTokens.tx("У цій категорії ще немає улюблених деталей. Натисніть зірочку на будь-якій картці.", "No favorite parts in this category yet. Tap the star on any part card."),
+			ThemeTokens.fs(14), ThemeTokens.text_muted(), "ui"
 		)
 		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		add_child(empty_lbl)
@@ -279,28 +335,29 @@ func _build_pending_confirmation_banner(en: bool) -> void:
 	panel.add_child(vb)
 
 	var hdr := ThemeTokens.make_label(
-		ThemeTokens.tx("▲ ПІДТВЕРДЖЕННЯ ЗАМІНИ РАМИ: %s", "▲ CONFIRM FRAME SWAP: %s") % pdef.get_label(en),
-		10, ThemeTokens.warning(), "mono"
+		ThemeTokens.tx("ПІДТВЕРДЖЕННЯ ЗАМІНИ РАМИ: %s", "CONFIRM FRAME SWAP: %s") % pdef.get_label(en),
+		ThemeTokens.fs(14), ThemeTokens.warning(), "mono"
 	)
 	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(hdr)
 
 	for w in _pending_compat.get("warnings", []):
-		var wl := ThemeTokens.make_label("• " + str(w), 10, ThemeTokens.text_secondary(), "ui")
+		var wl := ThemeTokens.make_label("• " + str(w), ThemeTokens.fs(13), ThemeTokens.text_secondary(), "ui")
 		wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		vb.add_child(wl)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	vb.add_child(row)
 
 	var ok_btn := Button.new()
 	ok_btn.name = "ConfirmFrameSwapBtn"
-	ok_btn.text = ThemeTokens.tx("✓ Застосувати зміни", "✓ Apply Changes")
+	ok_btn.text = ThemeTokens.tx("Застосувати зміни", "Apply Changes")
 	ok_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ok_btn.custom_minimum_size = Vector2(0, 30)
-	ok_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(ok_btn, "primary", 6, 8, 3)
+	ok_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	ok_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(ok_btn, "primary", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(ok_btn, "check", 17, false)
 	ok_btn.pressed.connect(func():
 		var pid := _pending_part_id
 		var adjs: Array = _pending_compat.get("auto_adjustments", [])
@@ -312,9 +369,9 @@ func _build_pending_confirmation_banner(en: bool) -> void:
 
 	var cancel_btn := Button.new()
 	cancel_btn.text = ThemeTokens.tx("Скасувати", "Cancel")
-	cancel_btn.custom_minimum_size = Vector2(84, 30)
-	cancel_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(cancel_btn, "ghost", 6, 8, 3)
+	cancel_btn.custom_minimum_size = Vector2(ThemeTokens.sz(104, 92), ThemeTokens.btn_h(42))
+	cancel_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(cancel_btn, "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
 	cancel_btn.pressed.connect(func():
 		_pending_part_id = ""
 		_pending_compat = {}
@@ -397,8 +454,8 @@ func _build_propeller_controls(en: bool) -> void:
 	add_child(ThemeTokens.make_section_header(ThemeTokens.tx("ОБЕРТАННЯ (SPIN PREVIEW)", "SPIN PREVIEW")))
 	var spin_grid := GridContainer.new()
 	spin_grid.columns = 2
-	spin_grid.add_theme_constant_override("h_separation", 5)
-	spin_grid.add_theme_constant_override("v_separation", 5)
+	spin_grid.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	spin_grid.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	add_child(spin_grid)
 	for mode in [PreviewScript.SpinMode.STOPPED, PreviewScript.SpinMode.SLOW,
 			PreviewScript.SpinMode.IDLE, PreviewScript.SpinMode.HIGH_SPEED]:
@@ -406,9 +463,9 @@ func _build_propeller_controls(en: bool) -> void:
 		sb.name = "SpinMode_%d" % mode
 		sb.text = PreviewScript.get_spin_mode_label(mode, en)
 		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sb.custom_minimum_size = Vector2(0, 30)
-		sb.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(sb, "selected" if mode == _spin_mode else "default", 6, 8, 3)
+		sb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+		sb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(sb, "selected" if mode == _spin_mode else "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
 		sb.pressed.connect(func():
 			_spin_mode = mode
 			spin_mode_requested.emit(mode)
@@ -550,12 +607,17 @@ func _build_propeller_controls(en: bool) -> void:
 func _build_motor_controls(en: bool) -> void:
 	add_child(ThemeTokens.make_section_header(ThemeTokens.tx("ОЗДОБЛЕННЯ МОТОРІВ", "MOTOR FINISH & TRIM")))
 
+	var prot_row := HBoxContainer.new()
+	prot_row.add_theme_constant_override("separation", ThemeTokens.gap(7))
+	add_child(prot_row)
+	prot_row.add_child(ThemeTokens.make_icon_rect("lock", 17, ThemeTokens.warning()))
 	var prot_lbl := ThemeTokens.make_label(
-		ThemeTokens.tx("🔒 Мідні обмотки статора та сталевий вал збережені у природному металі.", "🔒 Internal copper stator windings & steel shaft remain natural metal."),
-		10, ThemeTokens.warning(), "ui"
+		ThemeTokens.tx("Мідні обмотки статора та сталевий вал збережені у природному металі.", "Internal copper stator windings & steel shaft remain natural metal."),
+		ThemeTokens.fs(13), ThemeTokens.warning(), "ui"
 	)
+	prot_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prot_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	add_child(prot_lbl)
+	prot_row.add_child(prot_lbl)
 
 	_add_chip_selector(
 		ThemeTokens.tx("Покриття корпусу (дзвону)", "Bell Metal Finish"),
@@ -602,11 +664,12 @@ func _build_motor_controls(en: bool) -> void:
 
 	var band_on := bool(_parts.get("motor_band_enabled", true))
 	var band_btn := Button.new()
-	band_btn.text = ThemeTokens.tx("✦ Декоративна смуга: УВІМК", "✦ Accent Trim Band: ON") if band_on \
-			else ThemeTokens.tx("✦ Декоративна смуга: ВИМК", "✦ Accent Trim Band: OFF")
-	band_btn.custom_minimum_size = Vector2(0, 30)
-	band_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(band_btn, "selected" if band_on else "ghost", 7, 10, 4)
+	band_btn.text = ThemeTokens.tx("Декоративна смуга: УВІМК", "Accent Trim Band: ON") if band_on \
+			else ThemeTokens.tx("Декоративна смуга: ВИМК", "Accent Trim Band: OFF")
+	band_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	band_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(band_btn, "selected" if band_on else "ghost", 8, ThemeTokens.gap(12), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(band_btn, "sparkle", 18, false)
 	band_btn.pressed.connect(func():
 		_parts["motor_band_enabled"] = not band_on
 		_parts["motor_customized"] = true
@@ -737,12 +800,17 @@ func _build_battery_controls(en: bool) -> void:
 func _build_camera_controls(en: bool) -> void:
 	add_child(ThemeTokens.make_section_header(ThemeTokens.tx("ОПТИКА ТА КУТ НАХИЛУ FPV", "FPV OPTICS & TILT")))
 
+	var prot_row := HBoxContainer.new()
+	prot_row.add_theme_constant_override("separation", ThemeTokens.gap(7))
+	add_child(prot_row)
+	prot_row.add_child(ThemeTokens.make_icon_rect("lock", 17, ThemeTokens.warning()))
 	var prot_lbl := ThemeTokens.make_label(
-		ThemeTokens.tx("🔒 Скло лінзи має окремий оптичний шейдер із темним відблиском і не фарбується.", "🔒 Optical glass lens uses dedicated dark multi-coat optics and never takes paint."),
-		10, ThemeTokens.warning(), "ui"
+		ThemeTokens.tx("Скло лінзи має окремий оптичний шейдер із темним відблиском і не фарбується.", "Optical glass lens uses dedicated dark multi-coat optics and never takes paint."),
+		ThemeTokens.fs(13), ThemeTokens.warning(), "ui"
 	)
+	prot_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prot_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	add_child(prot_lbl)
+	prot_row.add_child(prot_lbl)
 
 	# Live FPV camera tilt slider
 	var cur_tilt := float(GameSettings.get_camera_tilt(_preset_idx))
@@ -757,10 +825,11 @@ func _build_camera_controls(en: bool) -> void:
 
 	var fpv_btn := Button.new()
 	fpv_btn.name = "CameraFpvPreviewBtn"
-	fpv_btn.text = ThemeTokens.tx("◎  Попередній перегляд з FPV-камери", "◎  Preview Through FPV Camera")
-	fpv_btn.custom_minimum_size = Vector2(0, 34)
-	fpv_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(fpv_btn, "selected", 7, 10, 5)
+	fpv_btn.text = ThemeTokens.tx("Перегляд з FPV-камери", "Preview Through FPV Camera")
+	fpv_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(44))
+	fpv_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(fpv_btn, "selected", 8, ThemeTokens.gap(12), ThemeTokens.gap(6))
+	ThemeTokens.set_button_icon(fpv_btn, "cat_camera", 19, false)
 	fpv_btn.pressed.connect(func(): fpv_view_requested.emit())
 	add_child(fpv_btn)
 
@@ -787,11 +856,12 @@ func _build_camera_controls(en: bool) -> void:
 
 	var guard_on := bool(_parts.get("cam_guard_enabled", true))
 	var g_btn := Button.new()
-	g_btn.text = ThemeTokens.tx("🛡 TPU-захист / бленда: УВІМК", "🛡 TPU Hood / Guard: ON") if guard_on \
-			else ThemeTokens.tx("🛡 TPU-захист / бленда: ВИМК", "🛡 TPU Hood / Guard: OFF")
-	g_btn.custom_minimum_size = Vector2(0, 30)
-	g_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(g_btn, "selected" if guard_on else "ghost", 7, 10, 4)
+	g_btn.text = ThemeTokens.tx("TPU-захист / бленда: УВІМК", "TPU Hood / Guard: ON") if guard_on \
+			else ThemeTokens.tx("TPU-захист / бленда: ВИМК", "TPU Hood / Guard: OFF")
+	g_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	g_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(g_btn, "selected" if guard_on else "ghost", 8, ThemeTokens.gap(12), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(g_btn, "shield", 18, false)
 	g_btn.pressed.connect(func():
 		_parts["cam_guard_enabled"] = not guard_on
 		_parts["cam_customized"] = true
@@ -904,21 +974,22 @@ func _build_accessories_controls(en: bool) -> void:
 # ==============================================================================
 func _add_chip_selector(title: String, items: Array, active_id: String,
 		en: bool, on_pick: Callable) -> void:
-	var lbl := ThemeTokens.make_label(title, 10, ThemeTokens.text_secondary(), "ui")
+	var lbl := ThemeTokens.make_label(title, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(lbl)
 
 	var flow := HFlowContainer.new()
-	flow.add_theme_constant_override("h_separation", 4)
-	flow.add_theme_constant_override("v_separation", 4)
+	flow.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	flow.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	add_child(flow)
 
 	for item in items:
 		var iid := str(item["id"])
 		var btn := Button.new()
 		btn.text = str(item["en" if en else "ua"])
-		btn.custom_minimum_size = Vector2(0, 26)
-		btn.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(btn, "selected" if iid == active_id else "ghost", 6, 8, 2)
+		btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+		btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(btn, "selected" if iid == active_id else "ghost", 8, ThemeTokens.gap(11), ThemeTokens.gap(5))
 		btn.pressed.connect(func(): on_pick.call(iid))
 		flow.add_child(btn)
 
@@ -926,29 +997,31 @@ func _add_chip_selector(title: String, items: Array, active_id: String,
 func _add_swatch_row(title: String, active_hex: String, on_pick: Callable) -> void:
 	var norm_active := PaletteScript.normalize_hex(active_hex)
 	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	add_child(hdr)
-	var lbl := ThemeTokens.make_label(title, 10, ThemeTokens.text_secondary(), "ui")
+	var lbl := ThemeTokens.make_label(title, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(lbl)
-	var h_lbl := ThemeTokens.make_label(norm_active, 10, ThemeTokens.accent(), "mono")
+	var h_lbl := ThemeTokens.make_label(norm_active, ThemeTokens.fs(13), ThemeTokens.accent(), "mono")
 	hdr.add_child(h_lbl)
 
 	var grid := GridContainer.new()
-	grid.columns = 8
-	grid.add_theme_constant_override("h_separation", 4)
-	grid.add_theme_constant_override("v_separation", 4)
+	grid.columns = 6 if ThemeTokens.is_volt_style() else 8
+	grid.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	grid.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	add_child(grid)
 
+	var sw_h := ThemeTokens.sz(38, 34)
 	for hx in QUICK_SWATCHES:
 		var c := PaletteScript.parse_hex(hx)
 		var is_cur := (hx == norm_active)
 		var sw := Button.new()
-		sw.custom_minimum_size = Vector2(24, 22)
+		sw.custom_minimum_size = Vector2(sw_h, sw_h)
 		sw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sw.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		var sb := ThemeTokens.style_panel(c, ThemeTokens.accent() if is_cur else ThemeTokens.border(), 5, 0, 0, 2 if is_cur else 1)
+		var sb := ThemeTokens.style_panel(c, ThemeTokens.accent() if is_cur else ThemeTokens.border_strong(), 7, 0, 0, 3 if is_cur else 1)
 		sw.add_theme_stylebox_override("normal", sb)
-		sw.add_theme_stylebox_override("hover", ThemeTokens.style_panel(c.lightened(0.08), Color.WHITE, 5, 0, 0, 2))
+		sw.add_theme_stylebox_override("hover", ThemeTokens.style_panel(c.lightened(0.08), Color.WHITE, 7, 0, 0, 2))
 		sw.add_theme_stylebox_override("pressed", sb)
 		sw.pressed.connect(func(): on_pick.call(hx))
 		grid.add_child(sw)
@@ -958,10 +1031,10 @@ func _add_slider_row(title: String, min_v: float, max_v: float, step_v: float,
 		cur_v: float, formatter: Callable, on_change: Callable) -> void:
 	var hdr := HBoxContainer.new()
 	add_child(hdr)
-	var lbl := ThemeTokens.make_label(title, 10, ThemeTokens.text_secondary(), "ui")
+	var lbl := ThemeTokens.make_label(title, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(lbl)
-	var v_lbl := ThemeTokens.make_label(str(formatter.call(cur_v)), 10, ThemeTokens.accent(), "mono")
+	var v_lbl := ThemeTokens.make_label(str(formatter.call(cur_v)), ThemeTokens.fs(14), ThemeTokens.accent(), "mono")
 	hdr.add_child(v_lbl)
 
 	var sl := HSlider.new()
@@ -969,7 +1042,7 @@ func _add_slider_row(title: String, min_v: float, max_v: float, step_v: float,
 	sl.max_value = max_v
 	sl.step = step_v
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sl.custom_minimum_size = Vector2(0, 22)
+	sl.custom_minimum_size = Vector2(0, ThemeTokens.sz(30, 28))
 	ThemeTokens.style_slider(sl)
 	sl.set_value_no_signal(cur_v)
 	sl.value_changed.connect(func(v: float):
@@ -984,29 +1057,31 @@ func _add_slider_row(title: String, min_v: float, max_v: float, step_v: float,
 
 
 func _add_text_input_row(title: String, cur_val: String, placeholder: String, on_commit: Callable) -> void:
-	var lbl := ThemeTokens.make_label(title, 10, ThemeTokens.text_secondary(), "ui")
+	var lbl := ThemeTokens.make_label(title, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	add_child(lbl)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 5)
+	row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	add_child(row)
 
+	var row_h := ThemeTokens.btn_h(42)
 	var le := LineEdit.new()
 	le.text = cur_val
 	le.placeholder_text = placeholder
 	le.max_length = 16
 	le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	le.custom_minimum_size = Vector2(0, 30)
+	le.custom_minimum_size = Vector2(0, row_h)
 	le.add_theme_font_override("font", ThemeTokens.font_mono())
-	le.add_theme_font_size_override("font_size", 11)
+	le.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 	ThemeTokens.style_line_edit(le)
 	le.text_submitted.connect(func(t: String): on_commit.call(t))
 	le.focus_exited.connect(func(): on_commit.call(le.text))
 	row.add_child(le)
 
 	var apply_b := Button.new()
-	apply_b.text = "✓"
-	apply_b.custom_minimum_size = Vector2(34, 30)
-	ThemeTokens.apply_button(apply_b, "default", 6, 6, 2)
+	apply_b.text = ""
+	apply_b.custom_minimum_size = Vector2(row_h, row_h)
+	ThemeTokens.apply_button(apply_b, "default", 8, 6, 4)
+	ThemeTokens.set_button_icon(apply_b, "check", 19, true)
 	apply_b.pressed.connect(func(): on_commit.call(le.text))
 	row.add_child(apply_b)
 
@@ -1014,10 +1089,10 @@ func _add_text_input_row(title: String, cur_val: String, placeholder: String, on
 func _add_kv(k_txt: String, v_txt: String) -> void:
 	var row := HBoxContainer.new()
 	add_child(row)
-	var k := ThemeTokens.make_label(k_txt, 10, ThemeTokens.text_secondary(), "ui")
+	var k := ThemeTokens.make_label(k_txt, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(k)
-	var v := ThemeTokens.make_label(v_txt, 10, ThemeTokens.text_primary(), "mono")
+	var v := ThemeTokens.make_label(v_txt, ThemeTokens.fs(14), ThemeTokens.text_primary(), "mono")
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(v)
 

@@ -10,6 +10,10 @@ extends RefCounted
 ##     accents, Warm Stone (#EAE7DF) secondary highlights, Volt slider knobs & frame.
 
 const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
+const IconsScript = preload("res://workshop/scripts/workshop_icons.gd")
+
+static var _ui_scale: float = 1.0
+static var _viewport_size: Vector2 = Vector2(1920.0, 1080.0)
 
 # Desktop Feel FPV Main Menu tokens (also kept as default constants for compatibility)
 const BG := Color("080f0c")
@@ -46,6 +50,81 @@ static func is_volt_style() -> bool:
 
 static func tx(ua: String, en: String) -> String:
 	return en if is_en() else ua
+
+
+## Computes unified responsive scale from the active viewport size.
+## On iPhone 19.5:9 (Godot canvas_items+expand -> 2340x1080 logical px) scales up to ~1.50x
+## so fonts and touch zones match MobileMenu's legibility; on 1280x590 / 1024x768 keeps
+## >= 13px text and >= 40px touch buttons without any overflow; on Desktop stays crisp 1.0x.
+static func update_viewport_metrics(vp_size: Vector2) -> void:
+	if vp_size.x < 10.0 or vp_size.y < 10.0:
+		return
+	_viewport_size = vp_size
+	if is_volt_style():
+		var sh := vp_size.y / 650.0
+		var sw := vp_size.x / 1380.0
+		_ui_scale = clampf(minf(sh, sw), 0.92, 1.50)
+	else:
+		var sh := vp_size.y / 1020.0
+		var sw := vp_size.x / 1800.0
+		_ui_scale = clampf(minf(sh, sw), 0.90, 1.12)
+
+
+static func ui_scale() -> float:
+	return _ui_scale
+
+
+## Responsive font size with strict mobile legibility floors:
+##   - buttons & tabs: 14-16px base
+##   - panel / card headers: 16-18px base
+##   - specs, descriptions & params: 13-15px base
+static func fs(base_px: int) -> int:
+	var floor_px := 13 if is_volt_style() else 11
+	return maxi(floor_px, int(roundf(float(base_px) * _ui_scale)))
+
+
+static func sz(base_px: float, min_px: float = 0.0) -> int:
+	return int(roundf(maxf(min_px, base_px * _ui_scale)))
+
+
+static func gap(base_px: float) -> int:
+	return maxi(3, int(roundf(base_px * _ui_scale)))
+
+
+## Touch-friendly button height (guaranteed >= 40px on mobile/Volt, >= 42-64px on iPhone 2340x1080).
+static func btn_h(base_px: float = 42.0) -> int:
+	var floor_h := 40.0 if is_volt_style() else 34.0
+	return int(roundf(maxf(floor_h, base_px * _ui_scale)))
+
+
+static func icon_px(base_px: int = 20) -> int:
+	return maxi(16, int(roundf(float(base_px) * _ui_scale)))
+
+
+## Attaches a crisp pure-white vector SVG icon to a Button (auto-tinted by icon_*_color overrides).
+static func set_button_icon(btn: Button, icon_id: String, base_px: int = 20, centered: bool = false) -> void:
+	if btn == null:
+		return
+	var px := icon_px(base_px)
+	btn.icon = IconsScript.get_icon(icon_id, px)
+	btn.expand_icon = false
+	btn.add_theme_constant_override("icon_max_width", px)
+	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if centered else HORIZONTAL_ALIGNMENT_LEFT
+	btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
+	btn.add_theme_constant_override("h_separation", 0 if centered else gap(7))
+
+
+## Creates a tinted vector SVG icon TextureRect for custom cards / headers.
+static func make_icon_rect(icon_id: String, base_px: int = 18, tint: Color = Color(-1, -1, -1, -1)) -> TextureRect:
+	var px := icon_px(base_px)
+	var tr := TextureRect.new()
+	tr.texture = IconsScript.get_icon(icon_id, px)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.custom_minimum_size = Vector2(px, px)
+	tr.modulate = text_primary() if tint.r < 0.0 else tint
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return tr
 
 
 # Dynamic Main Menu color getters (Volt Monolith on Mobile, Feel FPV on Desktop)
@@ -94,11 +173,11 @@ static func text_primary() -> Color:
 
 
 static func text_secondary() -> Color:
-	return VoltThemeScript.STONE if is_volt_style() else Color("c4cec6")
+	return Color("ebe8e0") if is_volt_style() else Color("d2dcd4")
 
 
 static func text_muted() -> Color:
-	return VoltThemeScript.STONE_DIM if is_volt_style() else MenuUI.FPV_MUTED
+	return Color("b4afa4") if is_volt_style() else Color("9fae9f")
 
 
 static func text_dark() -> Color:
@@ -209,19 +288,46 @@ static func apply_button(btn: Button, variant: String = "default", radius: int =
 
 
 static func _apply_volt_button(btn: Button, variant: String, radius: int, pad_h: int, pad_v: int) -> void:
+	var ic_norm := VoltThemeScript.TEXT
+	var ic_hov := VoltThemeScript.TEXT
+	var ic_prs := VoltThemeScript.YELLOW
+	var ic_dis := VoltThemeScript.MUTED
 	match variant:
 		"primary":
 			VoltThemeScript.apply_button_variant(btn, "primary", radius, pad_h, pad_v)
+			ic_norm = VoltThemeScript.TEXT_DARK
+			ic_hov = VoltThemeScript.TEXT_DARK
+			ic_prs = VoltThemeScript.TEXT_DARK
 		"accent_orange":
 			VoltThemeScript.apply_button_variant(btn, "stone", radius, pad_h, pad_v)
+			ic_norm = VoltThemeScript.TEXT_DARK
+			ic_hov = VoltThemeScript.TEXT_DARK
+			ic_prs = VoltThemeScript.TEXT_DARK
 		"selected":
 			VoltThemeScript.apply_button_variant(btn, "active_soft", radius, pad_h, pad_v)
+			ic_norm = VoltThemeScript.YELLOW
+			ic_hov = VoltThemeScript.YELLOW_HOVER
+			ic_prs = VoltThemeScript.TEXT_DARK
 		"ghost":
 			VoltThemeScript.apply_button_variant(btn, "ghost", radius, pad_h, pad_v)
+			ic_norm = Color("f0ede5")
+			ic_hov = VoltThemeScript.TEXT
+			ic_prs = VoltThemeScript.YELLOW
 		"danger":
 			VoltThemeScript.apply_button_variant(btn, "danger", radius, pad_h, pad_v)
+			ic_norm = Color("ff9c9d")
+			ic_hov = Color("ffd5d6")
+			ic_prs = VoltThemeScript.TEXT_DARK
 		_:
 			VoltThemeScript.apply_button_variant(btn, "secondary", radius, pad_h, pad_v)
+			ic_norm = VoltThemeScript.TEXT
+			ic_hov = VoltThemeScript.TEXT
+			ic_prs = VoltThemeScript.YELLOW
+	btn.add_theme_color_override("icon_normal_color", ic_norm)
+	btn.add_theme_color_override("icon_hover_color", ic_hov)
+	btn.add_theme_color_override("icon_focus_color", ic_hov)
+	btn.add_theme_color_override("icon_pressed_color", ic_prs)
+	btn.add_theme_color_override("icon_disabled_color", ic_dis)
 
 
 static func _apply_desktop_menu_button(btn: Button, variant: String, radius: int, pad_h: int, pad_v: int) -> void:
@@ -303,6 +409,11 @@ static func _apply_desktop_menu_button(btn: Button, variant: String, radius: int
 	btn.add_theme_color_override("font_pressed_color", fg_prs)
 	btn.add_theme_color_override("font_focus_color", fg_hov)
 	btn.add_theme_color_override("font_disabled_color", fg_dis)
+	btn.add_theme_color_override("icon_normal_color", fg)
+	btn.add_theme_color_override("icon_hover_color", fg_hov)
+	btn.add_theme_color_override("icon_pressed_color", fg_prs)
+	btn.add_theme_color_override("icon_focus_color", fg_hov)
+	btn.add_theme_color_override("icon_disabled_color", fg_dis)
 
 
 static func _flat_btn_box(bg_col: Color, border_col: Color, radius: int,
@@ -324,11 +435,22 @@ static func _flat_btn_box(bg_col: Color, border_col: Color, radius: int,
 static func style_slider(sl: HSlider) -> void:
 	if sl == null:
 		return
+	var track_pad := maxi(3, int(roundf(4.0 * _ui_scale)))
 	if is_volt_style():
-		sl.add_theme_stylebox_override("slider", VoltThemeScript.slider_track())
-		sl.add_theme_stylebox_override("grabber_area", VoltThemeScript.slider_fill(false))
-		sl.add_theme_stylebox_override("grabber_area_highlight", VoltThemeScript.slider_fill(true))
-		var knob := VoltThemeScript.make_volt_knob_texture(18)
+		var trk := VoltThemeScript.slider_track()
+		trk.content_margin_top = track_pad
+		trk.content_margin_bottom = track_pad
+		var fill := VoltThemeScript.slider_fill(false)
+		fill.content_margin_top = track_pad
+		fill.content_margin_bottom = track_pad
+		var fill_h := VoltThemeScript.slider_fill(true)
+		fill_h.content_margin_top = track_pad
+		fill_h.content_margin_bottom = track_pad
+		sl.add_theme_stylebox_override("slider", trk)
+		sl.add_theme_stylebox_override("grabber_area", fill)
+		sl.add_theme_stylebox_override("grabber_area_highlight", fill_h)
+		var knob_px := clampi(int(roundf(22.0 * _ui_scale)), 20, 34)
+		var knob := VoltThemeScript.make_volt_knob_texture(knob_px)
 		if knob != null:
 			sl.add_theme_icon_override("grabber", knob)
 			sl.add_theme_icon_override("grabber_highlight", knob)
@@ -338,18 +460,18 @@ static func style_slider(sl: HSlider) -> void:
 		trk.border_color = MenuUI.FPV_BORDER
 		trk.set_border_width_all(1)
 		trk.set_corner_radius_all(4)
-		trk.content_margin_top = 3
-		trk.content_margin_bottom = 3
+		trk.content_margin_top = track_pad
+		trk.content_margin_bottom = track_pad
 		var fill := StyleBoxFlat.new()
 		fill.bg_color = MenuUI.MIL_GREEN
 		fill.set_corner_radius_all(4)
-		fill.content_margin_top = 3
-		fill.content_margin_bottom = 3
+		fill.content_margin_top = track_pad
+		fill.content_margin_bottom = track_pad
 		var fill_h := StyleBoxFlat.new()
 		fill_h.bg_color = MenuUI.FPV_AMBER
 		fill_h.set_corner_radius_all(4)
-		fill_h.content_margin_top = 3
-		fill_h.content_margin_bottom = 3
+		fill_h.content_margin_top = track_pad
+		fill_h.content_margin_bottom = track_pad
 		sl.add_theme_stylebox_override("slider", trk)
 		sl.add_theme_stylebox_override("grabber_area", fill)
 		sl.add_theme_stylebox_override("grabber_area_highlight", fill_h)
@@ -361,8 +483,10 @@ static func style_line_edit(le: LineEdit) -> void:
 	le.add_theme_color_override("font_color", text_primary())
 	le.add_theme_color_override("font_placeholder_color", text_muted())
 	le.add_theme_color_override("caret_color", accent())
-	le.add_theme_stylebox_override("normal", style_panel(bg_secondary(), border(), 7, 8, 3, 1))
-	le.add_theme_stylebox_override("focus", style_panel(bg_secondary(), border_accent(), 7, 8, 3, 1))
+	var ph := gap(10)
+	var pv := gap(6)
+	le.add_theme_stylebox_override("normal", style_panel(bg_secondary(), border(), 8, ph, pv, 1))
+	le.add_theme_stylebox_override("focus", style_panel(bg_secondary(), border_accent(), 8, ph, pv, 2))
 
 
 static func style_progress_bar(bar: ProgressBar, fill_col: Color = Color(-1, -1, -1, -1)) -> void:
@@ -370,7 +494,7 @@ static func style_progress_bar(bar: ProgressBar, fill_col: Color = Color(-1, -1,
 		return
 	var col := accent() if fill_col.r < 0.0 else fill_col
 	var bg_sb := StyleBoxFlat.new()
-	bg_sb.bg_color = Color(1.0, 1.0, 1.0, 0.09)
+	bg_sb.bg_color = Color(1.0, 1.0, 1.0, 0.12)
 	bg_sb.set_corner_radius_all(99)
 	var fill_sb := StyleBoxFlat.new()
 	fill_sb.bg_color = col
@@ -382,19 +506,19 @@ static func style_progress_bar(bar: ProgressBar, fill_col: Color = Color(-1, -1,
 ## Section header matching MainMenu.feel_section (Desktop) and VoltTheme mono section (Mobile).
 static func make_section_header(text: String) -> Control:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 7)
+	row.add_theme_constant_override("separation", gap(7))
 	if is_volt_style():
-		var lbl := make_label(text, 10, VoltThemeScript.YELLOW, "mono")
+		var lbl := make_label(text, fs(14), VoltThemeScript.YELLOW, "mono")
 		row.add_child(lbl)
 	else:
-		var dot := make_label("•", 13, MenuUI.FPV_GREEN, "bold")
+		var dot := make_label("•", fs(15), MenuUI.FPV_GREEN, "bold")
 		row.add_child(dot)
-		var lbl := make_label(text, 10, MenuUI.FPV_CYAN, "mono")
+		var lbl := make_label(text, fs(13), MenuUI.FPV_CYAN, "mono")
 		row.add_child(lbl)
 	var line := HSeparator.new()
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = border()
+	sb.bg_color = border_strong()
 	sb.content_margin_top = 1
 	line.add_theme_stylebox_override("separator", sb)
 	row.add_child(line)

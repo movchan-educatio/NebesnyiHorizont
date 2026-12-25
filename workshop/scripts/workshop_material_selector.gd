@@ -52,7 +52,7 @@ var _detail_lbl: Label = null
 
 func _init() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 8)
+	add_theme_constant_override("separation", ThemeTokens.gap(9))
 	_build_ui()
 
 
@@ -61,28 +61,29 @@ func _build_ui() -> void:
 
 	# 1. Category filter chips
 	var cat_flow := HFlowContainer.new()
-	cat_flow.add_theme_constant_override("h_separation", 4)
-	cat_flow.add_theme_constant_override("v_separation", 4)
+	cat_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(5))
+	cat_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(5))
 	add_child(cat_flow)
 
 	for cid in MaterialDefScript.CATEGORY_ORDER:
 		var b := Button.new()
 		b.name = "MatCat_" + cid
 		b.text = MaterialDefScript.get_category_label(cid, en)
-		b.custom_minimum_size = Vector2(0, 26)
-		b.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(b, "selected" if cid == _active_category else "ghost", 6, 8, 2)
+		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+		b.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(b, "selected" if cid == _active_category else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 		b.pressed.connect(_on_category_pressed.bind(cid))
 		cat_flow.add_child(b)
 		_cat_buttons[cid] = b
 
+	var fav_h := ThemeTokens.btn_h(40)
 	var fav_tb := Button.new()
 	fav_tb.name = "MatCat_favorites"
-	fav_tb.text = "★"
+	fav_tb.text = ""
 	fav_tb.tooltip_text = ThemeTokens.tx("Улюблені матеріали", "Favorite Materials")
-	fav_tb.custom_minimum_size = Vector2(32, 26)
-	fav_tb.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(fav_tb, "selected" if _active_category == "favorites" else "ghost", 6, 8, 2)
+	fav_tb.custom_minimum_size = Vector2(fav_h, fav_h)
+	ThemeTokens.apply_button(fav_tb, "selected" if _active_category == "favorites" else "ghost", 8, 6, 4)
+	ThemeTokens.set_button_icon(fav_tb, "star_filled" if _active_category == "favorites" else "star_outline", 19, true)
 	fav_tb.pressed.connect(_on_category_pressed.bind("favorites"))
 	cat_flow.add_child(fav_tb)
 	_cat_buttons["favorites"] = fav_tb
@@ -91,20 +92,17 @@ func _build_ui() -> void:
 	_mat_grid = GridContainer.new()
 	_mat_grid.name = "MaterialCardsGrid"
 	_mat_grid.columns = 2
-	_mat_grid.add_theme_constant_override("h_separation", 6)
-	_mat_grid.add_theme_constant_override("v_separation", 6)
+	_mat_grid.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_mat_grid.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	add_child(_mat_grid)
 
 	# 3. Active finish description
-	_desc_lbl = ThemeTokens.make_label("", 11, ThemeTokens.TEXT_SECONDARY, "ui")
+	_desc_lbl = ThemeTokens.make_label("", ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_desc_lbl)
 
 	# 4. Fine PBR parameter sliders
-	var fine_hdr := ThemeTokens.make_label(
-			ThemeTokens.tx("ТОНКІ НАЛАШТУВАННЯ ПОКРИТТЯ", "FINISH FINE-TUNING"),
-			10, ThemeTokens.TEXT_MUTED, "mono")
-	add_child(fine_hdr)
+	add_child(ThemeTokens.make_section_header(ThemeTokens.tx("ТОНКІ НАЛАШТУВАННЯ ПОКРИТТЯ", "FINISH FINE-TUNING")))
 
 	var r_pair := _make_slider_row(ThemeTokens.tx("Шорсткість (Roughness)", "Roughness"), -0.35, 0.35, 0.01)
 	_rough_slider = r_pair["slider"] as HSlider
@@ -166,25 +164,26 @@ func _build_ui() -> void:
 
 	# Pearlescent secondary shift selector (only visible when Pearlescent is selected)
 	_pearl_row = VBoxContainer.new()
-	_pearl_row.add_theme_constant_override("separation", 4)
+	_pearl_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	var pearl_hdr := ThemeTokens.make_label(
 			ThemeTokens.tx("Відтінок переливу (Pearl Shift)", "Pearlescent Shift Tint"),
-			10, ThemeTokens.TEXT_SECONDARY, "ui")
+			ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	_pearl_row.add_child(pearl_hdr)
 	var pearl_swatches := HBoxContainer.new()
-	pearl_swatches.add_theme_constant_override("separation", 5)
+	pearl_swatches.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_pearl_row.add_child(pearl_swatches)
+	var psw_h := ThemeTokens.sz(38, 34)
 	for ps in PaletteScript.PEARL_SHIFTS:
 		var hex_str: String = str(ps["hex"])
 		var col := PaletteScript.parse_hex(hex_str)
 		var pb := Button.new()
 		pb.text = ""
 		pb.tooltip_text = str(ps["name_en" if en else "name_ua"]) + " (" + hex_str + ")"
-		pb.custom_minimum_size = Vector2(28, 26)
+		pb.custom_minimum_size = Vector2(psw_h, psw_h)
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var sb := ThemeTokens.style_panel(col, ThemeTokens.BORDER_STRONG, 6, 0, 0, 1)
+		var sb := ThemeTokens.style_panel(col, ThemeTokens.border_strong(), 7, 0, 0, 1)
 		pb.add_theme_stylebox_override("normal", sb)
-		pb.add_theme_stylebox_override("hover", ThemeTokens.style_panel(col.lightened(0.08), Color.WHITE, 6, 0, 0, 2))
+		pb.add_theme_stylebox_override("hover", ThemeTokens.style_panel(col.lightened(0.08), Color.WHITE, 7, 0, 0, 2))
 		pb.add_theme_stylebox_override("pressed", sb)
 		pb.pressed.connect(func():
 			_params["pearl_color"] = hex_str
@@ -210,10 +209,11 @@ func _build_ui() -> void:
 
 	var reset_btn := Button.new()
 	reset_btn.name = "ResetMaterialParamsButton"
-	reset_btn.text = ThemeTokens.tx("↺  Скинути покриття до базового", "↺  Reset Coating to Default")
-	reset_btn.custom_minimum_size = Vector2(0, 30)
-	reset_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(reset_btn, "ghost", 7, 8, 4)
+	reset_btn.text = ThemeTokens.tx("Скинути покриття до базового", "Reset Coating to Default")
+	reset_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	reset_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(reset_btn, "ghost", 8, ThemeTokens.gap(12), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(reset_btn, "reset", 18, false)
 	reset_btn.pressed.connect(func(): reset_material_requested.emit())
 	add_child(reset_btn)
 
@@ -223,19 +223,19 @@ func _build_ui() -> void:
 
 func _make_slider_row(label_text: String, min_v: float, max_v: float, step_v: float) -> Dictionary:
 	var wrap := VBoxContainer.new()
-	wrap.add_theme_constant_override("separation", 1)
+	wrap.add_theme_constant_override("separation", ThemeTokens.gap(2))
 	var hdr := HBoxContainer.new()
 	wrap.add_child(hdr)
-	var k := ThemeTokens.make_label(label_text, 10, ThemeTokens.TEXT_SECONDARY, "ui")
+	var k := ThemeTokens.make_label(label_text, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(k)
-	var v := ThemeTokens.make_label("", 10, ThemeTokens.accent(), "mono")
+	var v := ThemeTokens.make_label("", ThemeTokens.fs(14), ThemeTokens.accent(), "mono")
 	hdr.add_child(v)
 	var sl := HSlider.new()
 	sl.min_value = min_v
 	sl.max_value = max_v
 	sl.step = step_v
-	sl.custom_minimum_size = Vector2(0, 20)
+	sl.custom_minimum_size = Vector2(0, ThemeTokens.sz(30, 28))
 	ThemeTokens.style_slider(sl)
 	wrap.add_child(sl)
 	return {"row": wrap, "slider": sl, "val_lbl": v}
@@ -260,7 +260,10 @@ func _on_category_pressed(cat_id: String) -> void:
 	for cid in _cat_buttons.keys():
 		var b := _cat_buttons[cid] as Button
 		if b != null:
-			ThemeTokens.apply_button(b, "selected" if str(cid) == _active_category else "ghost", 6, 8, 2)
+			var is_fav_tab := (str(cid) == "favorites")
+			ThemeTokens.apply_button(b, "selected" if str(cid) == _active_category else "ghost", 8, 6 if is_fav_tab else ThemeTokens.gap(10), ThemeTokens.gap(4))
+			if is_fav_tab:
+				ThemeTokens.set_button_icon(b, "star_filled" if _active_category == "favorites" else "star_outline", 19, true)
 	_rebuild_material_grid()
 
 
@@ -281,42 +284,51 @@ func _rebuild_material_grid() -> void:
 
 	if defs.is_empty():
 		var empty_lbl := ThemeTokens.make_label(
-			ThemeTokens.tx("Натисніть ☆ біля матеріалу, щоб додати його в улюблені.", "Tap ☆ beside any material to bookmark it."),
-			11, ThemeTokens.text_muted(), "ui"
+			ThemeTokens.tx("Натисніть зірочку біля матеріалу, щоб додати його в улюблені.", "Tap the star beside any material to bookmark it."),
+			ThemeTokens.fs(14), ThemeTokens.text_muted(), "ui"
 		)
 		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_mat_grid.add_child(empty_lbl)
 		return
 
+	var card_h := ThemeTokens.btn_h(46)
+	var sw_px := ThemeTokens.icon_px(26)
+	var fav_w := ThemeTokens.sz(38, 34)
 	for raw_def in defs:
 		var def := raw_def as MaterialDefScript
 		var slot := HBoxContainer.new()
 		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		slot.add_theme_constant_override("separation", 2)
+		slot.add_theme_constant_override("separation", ThemeTokens.gap(4))
 
 		var btn := Button.new()
 		btn.name = "MatCard_" + def.id
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 38)
+		btn.custom_minimum_size = Vector2(0, card_h)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.clip_text = true
 		btn.text = def.get_short_label(en)
 		btn.tooltip_text = "%s — %s" % [def.get_label(en), def.get_description(en)]
-		btn.icon = TexLibScript.get_material_swatch_icon(def, _preview_color, pearl_col, 24)
+		btn.icon = TexLibScript.get_material_swatch_icon(def, _preview_color, pearl_col, sw_px)
 		btn.expand_icon = false
-		btn.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(btn, "selected" if def.id == _selected_mat_id else "default", 8, 5, 4)
+		btn.add_theme_constant_override("h_separation", ThemeTokens.gap(7))
+		btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		ThemeTokens.apply_button(btn, "selected" if def.id == _selected_mat_id else "default", 8, ThemeTokens.gap(7), ThemeTokens.gap(5))
+		# Material swatch icons carry full color and must NOT be re-tinted by button icon color overrides
+		btn.remove_theme_color_override("icon_normal_color")
+		btn.remove_theme_color_override("icon_hover_color")
+		btn.remove_theme_color_override("icon_pressed_color")
+		btn.remove_theme_color_override("icon_focus_color")
 		btn.pressed.connect(_on_material_card_pressed.bind(def.id))
 		slot.add_child(btn)
 
 		var is_fav := FavoritesScript.is_material_favorite(def.id)
 		var fb := Button.new()
 		fb.name = "MatFav_" + def.id
-		fb.text = "★" if is_fav else "☆"
+		fb.text = ""
 		fb.tooltip_text = ThemeTokens.tx("Улюблений матеріал", "Favorite material")
-		fb.custom_minimum_size = Vector2(24, 38)
-		fb.add_theme_font_size_override("font_size", 12)
-		ThemeTokens.apply_button(fb, "accent_orange" if is_fav else "ghost", 6, 2, 2)
+		fb.custom_minimum_size = Vector2(fav_w, card_h)
+		ThemeTokens.apply_button(fb, "accent_orange" if is_fav else "ghost", 8, 4, 4)
+		ThemeTokens.set_button_icon(fb, "star_filled" if is_fav else "star_outline", 18, true)
 		fb.pressed.connect(func():
 			var added := FavoritesScript.toggle_material(def.id)
 			material_favorite_toggled.emit(def.id, added)

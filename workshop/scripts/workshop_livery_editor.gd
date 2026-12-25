@@ -49,7 +49,7 @@ var _params_box: VBoxContainer = null
 
 func _init() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 8)
+	add_theme_constant_override("separation", ThemeTokens.gap(9))
 
 
 func set_state(livery_dict: Dictionary) -> void:
@@ -77,17 +77,17 @@ func _build_ui() -> void:
 
 	# 1. Category filter strip
 	_cat_flow = HFlowContainer.new()
-	_cat_flow.add_theme_constant_override("h_separation", 4)
-	_cat_flow.add_theme_constant_override("v_separation", 4)
+	_cat_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(5))
+	_cat_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(5))
 	add_child(_cat_flow)
 
 	for cid in LiveryManager.CATEGORY_ORDER:
 		var cb := Button.new()
 		cb.name = "LivCat_" + cid
 		cb.text = LiveryManager.get_category_label(cid, en)
-		cb.custom_minimum_size = Vector2(0, 26)
-		cb.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(cb, "selected" if cid == _active_cat else "ghost", 6, 7, 2)
+		cb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+		cb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(cb, "selected" if cid == _active_cat else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 		cb.pressed.connect(func():
 			_active_cat = cid
 			_rebuild_all()
@@ -97,11 +97,13 @@ func _build_ui() -> void:
 	# 2. Style Thumbnail Grid (18 styles total)
 	_grid = GridContainer.new()
 	_grid.columns = 2
-	_grid.add_theme_constant_override("h_separation", 6)
-	_grid.add_theme_constant_override("v_separation", 6)
+	_grid.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_grid.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	add_child(_grid)
 
 	var styles := LiveryManager.get_styles_by_category(_active_cat)
+	var card_h := ThemeTokens.sz(88, 78)
+	var thumb_h := ThemeTokens.sz(48, 42)
 	for sid in styles:
 		var meta := LiveryManager.get_style_meta(sid)
 		var is_sel := (sid == active_sid)
@@ -112,19 +114,19 @@ func _build_ui() -> void:
 
 		var card := Button.new()
 		card.name = "LiveryCard_" + sid
-		card.custom_minimum_size = Vector2(0, 68)
+		card.custom_minimum_size = Vector2(0, card_h)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.tooltip_text = LiveryManager.get_style_label(sid, en)
-		ThemeTokens.apply_button(card, "selected" if is_sel else "default", 8, 4, 4)
+		ThemeTokens.apply_button(card, "selected" if is_sel else "default", 9, 5, 5)
 
 		var vb := VBoxContainer.new()
 		vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		vb.offset_left = 5
-		vb.offset_right = -5
-		vb.offset_top = 4
-		vb.offset_bottom = -4
+		vb.offset_left = 6
+		vb.offset_right = -6
+		vb.offset_top = 5
+		vb.offset_bottom = -5
 		vb.alignment = BoxContainer.ALIGNMENT_CENTER
-		vb.add_theme_constant_override("separation", 3)
+		vb.add_theme_constant_override("separation", ThemeTokens.gap(4))
 		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(vb)
 
@@ -132,12 +134,12 @@ func _build_ui() -> void:
 		tr.texture = icon
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		tr.custom_minimum_size = Vector2(0, 36)
+		tr.custom_minimum_size = Vector2(0, thumb_h)
 		tr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(tr)
 
-		var nm := ThemeTokens.make_label(LiveryManager.get_style_label(sid, en), 10,
+		var nm := ThemeTokens.make_label(LiveryManager.get_style_label(sid, en), ThemeTokens.fs(13),
 				ThemeTokens.accent() if is_sel else ThemeTokens.text_primary(), "bold" if is_sel else "ui")
 		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nm.clip_text = true
@@ -149,7 +151,7 @@ func _build_ui() -> void:
 
 	# 3. Parameter editor (shown for all active patterns except "solid")
 	_params_box = VBoxContainer.new()
-	_params_box.add_theme_constant_override("separation", 7)
+	_params_box.add_theme_constant_override("separation", ThemeTokens.gap(9))
 	_params_box.visible = (active_sid != "solid")
 	add_child(_params_box)
 
@@ -161,14 +163,11 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 	_params_box.add_child(_make_sep())
 
 	# Target Scope
-	var sc_hdr := ThemeTokens.make_label(
-			ThemeTokens.tx("ЗОНА ПОКРИТТЯ ЛІВРЕЇ", "LIVERY COVERAGE SCOPE"),
-			10, ThemeTokens.TEXT_MUTED, "mono")
-	_params_box.add_child(sc_hdr)
+	_params_box.add_child(ThemeTokens.make_section_header(ThemeTokens.tx("ЗОНА ПОКРИТТЯ ЛІВРЕЇ", "LIVERY COVERAGE SCOPE")))
 
 	_scope_flow = HFlowContainer.new()
-	_scope_flow.add_theme_constant_override("h_separation", 4)
-	_scope_flow.add_theme_constant_override("v_separation", 4)
+	_scope_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(5))
+	_scope_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(5))
 	_params_box.add_child(_scope_flow)
 
 	var cur_scope := str(_livery.get("scope", "body_frame"))
@@ -176,9 +175,9 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 		var sb := Button.new()
 		sb.name = "LivScope_" + sc_id
 		sb.text = LiveryManager.get_scope_label(sc_id, en)
-		sb.custom_minimum_size = Vector2(0, 26)
-		sb.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(sb, "selected" if sc_id == cur_scope else "ghost", 6, 7, 2)
+		sb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+		sb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(sb, "selected" if sc_id == cur_scope else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 		sb.pressed.connect(func():
 			_livery["scope"] = sc_id
 			_emit_change(true)
@@ -189,13 +188,10 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 	_params_box.add_child(_make_sep())
 
 	# 3 Color Slots (Primary / Secondary / Accent)
-	var col_hdr := ThemeTokens.make_label(
-			ThemeTokens.tx("КОЛЬОРИ ВІЗЕРУНКА (3 КАНАЛИ)", "PATTERN COLORS (3 CHANNELS)"),
-			10, ThemeTokens.TEXT_MUTED, "mono")
-	_params_box.add_child(col_hdr)
+	_params_box.add_child(ThemeTokens.make_section_header(ThemeTokens.tx("КОЛЬОРИ ВІЗЕРУНКА (3 КАНАЛИ)", "PATTERN COLORS (3 CHANNELS)")))
 
 	var slot_row := HBoxContainer.new()
-	slot_row.add_theme_constant_override("separation", 5)
+	slot_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_params_box.add_child(slot_row)
 
 	var slots := [
@@ -209,15 +205,15 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 		var b := Button.new()
 		b.name = "LivColSlot_" + skey
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 32)
-		b.text = "● " + str(sl["en" if en else "ua"])
-		b.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(b, "selected" if skey == _active_color_slot else "default", 7, 6, 4)
+		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(44))
+		b.text = str(sl["en" if en else "ua"])
+		b.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		ThemeTokens.apply_button(b, "selected" if skey == _active_color_slot else "default", 8, ThemeTokens.gap(8), ThemeTokens.gap(6))
 		# Color preview bar at bottom of button
 		var bar := ColorRect.new()
 		bar.color = PaletteScript.parse_hex(cur_hex)
 		bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-		bar.offset_top = -4
+		bar.offset_top = -ThemeTokens.sz(6, 5)
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(bar)
 		b.pressed.connect(func():
@@ -229,17 +225,18 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 
 	# HEX input + Style Default Palette button
 	var hex_row := HBoxContainer.new()
-	hex_row.add_theme_constant_override("separation", 6)
+	hex_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_params_box.add_child(hex_row)
 
-	var hex_lbl := ThemeTokens.make_label("HEX", 10, ThemeTokens.TEXT_MUTED, "mono")
+	var hex_lbl := ThemeTokens.make_label("HEX", ThemeTokens.fs(13), ThemeTokens.text_muted(), "mono")
 	hex_row.add_child(hex_lbl)
 
+	var hex_h := ThemeTokens.btn_h(40)
 	_hex_edit = LineEdit.new()
 	_hex_edit.text = str(_livery.get(_active_color_slot, "#F5F7F8"))
 	_hex_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hex_edit.custom_minimum_size = Vector2(0, 28)
-	_hex_edit.add_theme_font_size_override("font_size", 11)
+	_hex_edit.custom_minimum_size = Vector2(0, hex_h)
+	_hex_edit.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 	_hex_edit.add_theme_font_override("font", ThemeTokens.font_mono())
 	ThemeTokens.style_line_edit(_hex_edit)
 	_hex_edit.text_submitted.connect(func(txt: String):
@@ -253,9 +250,9 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 
 	var def_pal_btn := Button.new()
 	def_pal_btn.text = ThemeTokens.tx("Палітра стилю", "Style Palette")
-	def_pal_btn.custom_minimum_size = Vector2(0, 28)
-	def_pal_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(def_pal_btn, "ghost", 6, 7, 2)
+	def_pal_btn.custom_minimum_size = Vector2(0, hex_h)
+	def_pal_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+	ThemeTokens.apply_button(def_pal_btn, "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 	def_pal_btn.pressed.connect(func():
 		var m := LiveryManager.get_style_meta(active_sid)
 		_livery["primary_color"] = str(m["primary"])
@@ -266,23 +263,24 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 	)
 	hex_row.add_child(def_pal_btn)
 
-	# Compact 20-color quick swatch grid
+	# Spacious 20-color quick swatch grid (5 cols on mobile for big thumb targets)
 	_swatches_grid = GridContainer.new()
-	_swatches_grid.columns = 10
-	_swatches_grid.add_theme_constant_override("h_separation", 4)
-	_swatches_grid.add_theme_constant_override("v_separation", 4)
+	_swatches_grid.columns = 5 if ThemeTokens.is_volt_style() else 10
+	_swatches_grid.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_swatches_grid.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	_params_box.add_child(_swatches_grid)
 
 	var cur_slot_hex := PaletteScript.normalize_hex(str(_livery.get(_active_color_slot, "")))
+	var sw_h := ThemeTokens.sz(38, 34)
 	for hx in QUICK_LIVERY_COLORS:
 		var sw := Button.new()
-		sw.custom_minimum_size = Vector2(22, 22)
+		sw.custom_minimum_size = Vector2(sw_h, sw_h)
 		sw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var c := PaletteScript.parse_hex(hx)
 		var is_cur := (hx == cur_slot_hex)
-		var sb := ThemeTokens.style_panel(c, Color.WHITE if is_cur else ThemeTokens.BORDER, 5, 0, 0, 2 if is_cur else 1)
+		var sb := ThemeTokens.style_panel(c, Color.WHITE if is_cur else ThemeTokens.border_strong(), 7, 0, 0, 3 if is_cur else 1)
 		sw.add_theme_stylebox_override("normal", sb)
-		sw.add_theme_stylebox_override("hover", ThemeTokens.style_panel(c, ThemeTokens.accent(), 5, 0, 0, 2))
+		sw.add_theme_stylebox_override("hover", ThemeTokens.style_panel(c, ThemeTokens.accent(), 7, 0, 0, 2))
 		sw.add_theme_stylebox_override("pressed", sb)
 		sw.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		sw.pressed.connect(func():
@@ -295,10 +293,7 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 	_params_box.add_child(_make_sep())
 
 	# Transform & Intensity sliders
-	var tr_hdr := ThemeTokens.make_label(
-			ThemeTokens.tx("ТРАНСФОРМАЦІЯ ТА ІНТЕНСИВНІСТЬ", "TRANSFORM & INTENSITY"),
-			10, ThemeTokens.TEXT_MUTED, "mono")
-	_params_box.add_child(tr_hdr)
+	_params_box.add_child(ThemeTokens.make_section_header(ThemeTokens.tx("ТРАНСФОРМАЦІЯ ТА ІНТЕНСИВНІСТЬ", "TRANSFORM & INTENSITY")))
 
 	var sc_pair := _add_slider_row(ThemeTokens.tx("Масштаб", "Scale"), 0.35, 3.0, 0.05, float(_livery.get("scale", 1.0)), "%.2fx")
 	_scale_slider = sc_pair[0]
@@ -357,18 +352,19 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 
 	# Symmetry + Clear Livery row
 	var act_row := HBoxContainer.new()
-	act_row.add_theme_constant_override("separation", 6)
+	act_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_params_box.add_child(act_row)
 
 	var sym_on := bool(_livery.get("symmetry", true))
 	_sym_btn = Button.new()
 	_sym_btn.name = "LiverySymmetryButton"
 	_sym_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sym_btn.custom_minimum_size = Vector2(0, 32)
-	_sym_btn.add_theme_font_size_override("font_size", 11)
-	_sym_btn.text = (ThemeTokens.tx("⇄ Симетрія: УВІМК", "⇄ Symmetry: ON") if sym_on
-			else ThemeTokens.tx("⇄ Симетрія: ВИМК", "⇄ Symmetry: OFF"))
-	ThemeTokens.apply_button(_sym_btn, "selected" if sym_on else "ghost", 7, 8, 4)
+	_sym_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	_sym_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	_sym_btn.text = (ThemeTokens.tx("Симетрія: УВІМК", "Symmetry: ON") if sym_on
+			else ThemeTokens.tx("Симетрія: ВИМК", "Symmetry: OFF"))
+	ThemeTokens.apply_button(_sym_btn, "selected" if sym_on else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(_sym_btn, "symmetry", 18, false)
 	_sym_btn.pressed.connect(func():
 		_livery["symmetry"] = not bool(_livery.get("symmetry", true))
 		_emit_change(true)
@@ -378,10 +374,11 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 
 	var reset_btn := Button.new()
 	reset_btn.name = "LiveryResetButton"
-	reset_btn.text = ThemeTokens.tx("✕ Прибрати", "✕ Clear")
-	reset_btn.custom_minimum_size = Vector2(92, 32)
-	reset_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(reset_btn, "danger", 7, 8, 4)
+	reset_btn.text = ThemeTokens.tx("Прибрати", "Clear")
+	reset_btn.custom_minimum_size = Vector2(ThemeTokens.sz(116, 100), ThemeTokens.btn_h(42))
+	reset_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(reset_btn, "danger", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(reset_btn, "close", 17, false)
 	reset_btn.pressed.connect(func():
 		livery_reset_requested.emit()
 	)
@@ -402,15 +399,15 @@ func _emit_change(commit: bool) -> void:
 func _add_slider_row(title: String, min_v: float, max_v: float, step_v: float,
 		cur_v: float, fmt: String, disp_mult: float = 1.0) -> Array:
 	var wrap := VBoxContainer.new()
-	wrap.add_theme_constant_override("separation", 1)
+	wrap.add_theme_constant_override("separation", ThemeTokens.gap(2))
 	_params_box.add_child(wrap)
 
 	var hdr := HBoxContainer.new()
 	wrap.add_child(hdr)
-	var lbl := ThemeTokens.make_label(title, 11, ThemeTokens.TEXT_SECONDARY, "ui")
+	var lbl := ThemeTokens.make_label(title, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(lbl)
-	var v_lbl := ThemeTokens.make_label(fmt % (cur_v * disp_mult), 11, ThemeTokens.accent(), "mono")
+	var v_lbl := ThemeTokens.make_label(fmt % (cur_v * disp_mult), ThemeTokens.fs(14), ThemeTokens.accent(), "mono")
 	hdr.add_child(v_lbl)
 
 	var sl := HSlider.new()
@@ -418,7 +415,7 @@ func _add_slider_row(title: String, min_v: float, max_v: float, step_v: float,
 	sl.max_value = max_v
 	sl.step = step_v
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sl.custom_minimum_size = Vector2(0, 20)
+	sl.custom_minimum_size = Vector2(0, ThemeTokens.sz(30, 28))
 	ThemeTokens.style_slider(sl)
 	_suppress = true
 	sl.set_value_no_signal(cur_v)

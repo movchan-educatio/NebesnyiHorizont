@@ -27,7 +27,7 @@ class SVPadControl extends Control:
 	var _cached_tex: ImageTexture = null
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(0, 112)
+		custom_minimum_size = Vector2(0, ThemeTokens.sz(142, 120))
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		mouse_default_cursor_shape = Control.CURSOR_CROSS
 
@@ -99,7 +99,7 @@ class HueBarControl extends Control:
 	var _tex: ImageTexture = null
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(0, 20)
+		custom_minimum_size = Vector2(0, ThemeTokens.sz(28, 24))
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
@@ -201,7 +201,7 @@ var _feedback_lbl: Label = null
 
 func _init() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 7)
+	add_theme_constant_override("separation", ThemeTokens.gap(9))
 	_build_ui()
 
 
@@ -210,37 +210,38 @@ func _build_ui() -> void:
 
 	# 1. Active color preview + name + HEX field
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 8)
+	top.add_theme_constant_override("separation", ThemeTokens.gap(10))
 	add_child(top)
 
+	var sw_big := ThemeTokens.sz(54, 48)
 	_preview_swatch = Panel.new()
-	_preview_swatch.custom_minimum_size = Vector2(44, 44)
+	_preview_swatch.custom_minimum_size = Vector2(sw_big, sw_big)
 	top.add_child(_preview_swatch)
 
 	var meta_col := VBoxContainer.new()
 	meta_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	meta_col.add_theme_constant_override("separation", 3)
+	meta_col.add_theme_constant_override("separation", ThemeTokens.gap(4))
 	top.add_child(meta_col)
 
-	_color_name_lbl = ThemeTokens.make_label("Arctic White", 12, ThemeTokens.TEXT_PRIMARY, "bold")
+	_color_name_lbl = ThemeTokens.make_label("Arctic White", ThemeTokens.fs(15), ThemeTokens.text_primary(), "bold")
 	_color_name_lbl.clip_text = true
 	meta_col.add_child(_color_name_lbl)
 
 	var hex_row := HBoxContainer.new()
-	hex_row.add_theme_constant_override("separation", 4)
+	hex_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	meta_col.add_child(hex_row)
 
-	var hex_tag := ThemeTokens.make_label("HEX", 10, ThemeTokens.TEXT_MUTED, "mono")
+	var hex_tag := ThemeTokens.make_label("HEX", ThemeTokens.fs(13), ThemeTokens.text_muted(), "mono")
 	hex_row.add_child(hex_tag)
 
 	_hex_input = LineEdit.new()
 	_hex_input.name = "ColorHexInput"
 	_hex_input.placeholder_text = "#F5F7F8"
 	_hex_input.max_length = 7
-	_hex_input.custom_minimum_size = Vector2(92, 26)
+	_hex_input.custom_minimum_size = Vector2(ThemeTokens.sz(106, 94), ThemeTokens.btn_h(38))
 	_hex_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hex_input.add_theme_font_override("font", ThemeTokens.font_mono())
-	_hex_input.add_theme_font_size_override("font_size", 11)
+	_hex_input.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 	ThemeTokens.style_line_edit(_hex_input)
 	_hex_input.text_submitted.connect(_on_hex_submitted)
 	_hex_input.focus_exited.connect(func(): _on_hex_submitted(_hex_input.text))
@@ -248,71 +249,72 @@ func _build_ui() -> void:
 
 	# 2. Compact action row: Copy / Paste / Eyedropper / Favorite / Reset Factory
 	var tools := HBoxContainer.new()
-	tools.add_theme_constant_override("separation", 4)
+	tools.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	add_child(tools)
 
-	_copy_btn = _make_tool_btn("CopyColorButton", "⧉", "Copy HEX" if en else "Копіювати HEX")
+	_copy_btn = _make_tool_btn("CopyColorButton", "copy", "Copy HEX" if en else "Копіювати HEX")
 	_copy_btn.pressed.connect(_on_copy_pressed)
 	tools.add_child(_copy_btn)
 
-	_paste_btn = _make_tool_btn("PasteColorButton", "⎘", "Paste HEX" if en else "Вставити HEX")
+	_paste_btn = _make_tool_btn("PasteColorButton", "paste", "Paste HEX" if en else "Вставити HEX")
 	_paste_btn.pressed.connect(_on_paste_pressed)
 	tools.add_child(_paste_btn)
 
-	_eyedropper_btn = _make_tool_btn("EyedropperButton", "✎", "Eyedropper" if en else "Піпетка")
+	_eyedropper_btn = _make_tool_btn("EyedropperButton", "eyedropper", "Eyedropper" if en else "Піпетка")
 	_eyedropper_btn.pressed.connect(_on_toggle_eyedropper)
 	tools.add_child(_eyedropper_btn)
 
-	_fav_btn = _make_tool_btn("FavoriteColorButton", "☆", "Favorite Color" if en else "Улюблений колір")
+	_fav_btn = _make_tool_btn("FavoriteColorButton", "star_outline", "Favorite Color" if en else "Улюблений колір")
 	_fav_btn.pressed.connect(_on_toggle_favorite)
 	tools.add_child(_fav_btn)
 
-	_reset_btn = _make_tool_btn("ResetFactoryColorButton", "↺", "Reset Factory" if en else "Заводський колір")
+	_reset_btn = _make_tool_btn("ResetFactoryColorButton", "reset", "Reset Factory" if en else "Заводський колір")
 	_reset_btn.pressed.connect(func(): reset_factory_requested.emit())
 	tools.add_child(_reset_btn)
 
-	_feedback_lbl = ThemeTokens.make_label("", 10, ThemeTokens.accent(), "mono")
+	_feedback_lbl = ThemeTokens.make_label("", ThemeTokens.fs(13), ThemeTokens.accent(), "mono")
 	_feedback_lbl.visible = false
 	add_child(_feedback_lbl)
 
 	# 3. Expandable Eyedropper panel (config colors + 3D pick toggle)
 	_eyedropper_panel = VBoxContainer.new()
 	_eyedropper_panel.visible = false
-	_eyedropper_panel.add_theme_constant_override("separation", 5)
+	_eyedropper_panel.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	add_child(_eyedropper_panel)
 
 	var ed_hdr := ThemeTokens.make_label(
 			ThemeTokens.tx("ПІПЕТКА КОНФІГУРАЦІЇ", "CONFIGURATION EYEDROPPER"),
-			10, ThemeTokens.TEXT_MUTED, "mono")
+			ThemeTokens.fs(13), ThemeTokens.text_muted(), "mono")
 	_eyedropper_panel.add_child(ed_hdr)
 
 	_eyedropper_3d_btn = Button.new()
 	_eyedropper_3d_btn.name = "Eyedropper3DButton"
-	_eyedropper_3d_btn.custom_minimum_size = Vector2(0, 28)
-	_eyedropper_3d_btn.add_theme_font_size_override("font_size", 11)
-	_eyedropper_3d_btn.text = ThemeTokens.tx("◎  Взяти колір із 3D-дрона (клік)", "◎  Pick Color From 3D Drone")
-	ThemeTokens.apply_button(_eyedropper_3d_btn, "ghost", 6, 8, 3)
+	_eyedropper_3d_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
+	_eyedropper_3d_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	_eyedropper_3d_btn.text = ThemeTokens.tx("Взяти колір із 3D-дрона (клік)", "Pick Color From 3D Drone")
+	ThemeTokens.apply_button(_eyedropper_3d_btn, "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+	ThemeTokens.set_button_icon(_eyedropper_3d_btn, "crosshair", 18, false)
 	_eyedropper_3d_btn.pressed.connect(_on_toggle_3d_eyedropper)
 	_eyedropper_panel.add_child(_eyedropper_3d_btn)
 
 	_eyedropper_row = HFlowContainer.new()
-	_eyedropper_row.add_theme_constant_override("h_separation", 5)
-	_eyedropper_row.add_theme_constant_override("v_separation", 5)
+	_eyedropper_row.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_eyedropper_row.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	_eyedropper_panel.add_child(_eyedropper_row)
 
 	# 4. Palette Category Tabs + Custom HSV/RGB Tab
 	var tab_flow := HFlowContainer.new()
-	tab_flow.add_theme_constant_override("h_separation", 4)
-	tab_flow.add_theme_constant_override("v_separation", 4)
+	tab_flow.add_theme_constant_override("h_separation", ThemeTokens.gap(5))
+	tab_flow.add_theme_constant_override("v_separation", ThemeTokens.gap(5))
 	add_child(tab_flow)
 
 	for cat_id in PaletteScript.CATEGORY_ORDER:
 		var tb := Button.new()
 		tb.name = "PaletteTab_" + cat_id
 		tb.text = PaletteScript.get_category_label(cat_id, en)
-		tb.custom_minimum_size = Vector2(0, 26)
-		tb.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(tb, "selected" if cat_id == _active_tab else "ghost", 6, 7, 2)
+		tb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+		tb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(tb, "selected" if cat_id == _active_tab else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 		tb.pressed.connect(_on_tab_selected.bind(cat_id))
 		tab_flow.add_child(tb)
 		_tab_buttons[cat_id] = tb
@@ -320,9 +322,9 @@ func _build_ui() -> void:
 	var custom_tb := Button.new()
 	custom_tb.name = "PaletteTab_CUSTOM"
 	custom_tb.text = "HSV / RGB"
-	custom_tb.custom_minimum_size = Vector2(0, 26)
-	custom_tb.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(custom_tb, "selected" if _active_tab == "CUSTOM" else "ghost", 6, 8, 2)
+	custom_tb.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
+	custom_tb.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	ThemeTokens.apply_button(custom_tb, "selected" if _active_tab == "CUSTOM" else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 	custom_tb.pressed.connect(_on_tab_selected.bind("CUSTOM"))
 	tab_flow.add_child(custom_tb)
 	_tab_buttons["CUSTOM"] = custom_tb
@@ -331,15 +333,15 @@ func _build_ui() -> void:
 	_palette_grid = GridContainer.new()
 	_palette_grid.name = "PaletteSwatchGrid"
 	_palette_grid.columns = 5
-	_palette_grid.add_theme_constant_override("h_separation", 5)
-	_palette_grid.add_theme_constant_override("v_separation", 5)
+	_palette_grid.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_palette_grid.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	add_child(_palette_grid)
 
 	# 6. Custom HSV + RGB Panel
 	_custom_panel = VBoxContainer.new()
 	_custom_panel.name = "CustomHSVRGBPanel"
 	_custom_panel.visible = false
-	_custom_panel.add_theme_constant_override("separation", 6)
+	_custom_panel.add_theme_constant_override("separation", ThemeTokens.gap(8))
 	add_child(_custom_panel)
 
 	_sv_pad = SVPadControl.new()
@@ -378,18 +380,18 @@ func _build_ui() -> void:
 		_rgb_labels[ch_key] = vl
 
 	# 7. Recent & Favorite color strips
-	_recent_hdr = ThemeTokens.make_label(ThemeTokens.tx("ОСТАННІ КОЛЬОРИ", "RECENT COLORS"), 10, ThemeTokens.TEXT_MUTED, "mono")
+	_recent_hdr = ThemeTokens.make_label(ThemeTokens.tx("ОСТАННІ КОЛЬОРИ", "RECENT COLORS"), ThemeTokens.fs(13), ThemeTokens.text_muted(), "mono")
 	add_child(_recent_hdr)
 	_recent_row = HFlowContainer.new()
-	_recent_row.add_theme_constant_override("h_separation", 4)
-	_recent_row.add_theme_constant_override("v_separation", 4)
+	_recent_row.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_recent_row.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	add_child(_recent_row)
 
-	_fav_hdr = ThemeTokens.make_label(ThemeTokens.tx("УЛЮБЛЕНІ КОЛЬОРИ", "FAVORITE COLORS"), 10, ThemeTokens.TEXT_MUTED, "mono")
+	_fav_hdr = ThemeTokens.make_label(ThemeTokens.tx("УЛЮБЛЕНІ КОЛЬОРИ", "FAVORITE COLORS"), ThemeTokens.fs(13), ThemeTokens.text_muted(), "mono")
 	add_child(_fav_hdr)
 	_fav_row = HFlowContainer.new()
-	_fav_row.add_theme_constant_override("h_separation", 4)
-	_fav_row.add_theme_constant_override("v_separation", 4)
+	_fav_row.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_fav_row.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
 	add_child(_fav_row)
 
 	_rebuild_palette_grid()
@@ -397,33 +399,34 @@ func _build_ui() -> void:
 	_sync_ui_from_color()
 
 
-func _make_tool_btn(btn_name: String, icon_text: String, tip: String) -> Button:
+func _make_tool_btn(btn_name: String, icon_id: String, tip: String) -> Button:
 	var b := Button.new()
 	b.name = btn_name
-	b.text = icon_text
+	b.text = ""
 	b.tooltip_text = tip
-	b.custom_minimum_size = Vector2(36, 30)
+	var h := ThemeTokens.btn_h(42)
+	b.custom_minimum_size = Vector2(h, h)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.add_theme_font_size_override("font_size", 13)
-	ThemeTokens.apply_button(b, "default", 6, 6, 3)
+	ThemeTokens.apply_button(b, "default", 8, 6, 5)
+	ThemeTokens.set_button_icon(b, icon_id, 20, true)
 	return b
 
 
 func _build_slider_row(label_text: String, min_v: float, max_v: float, step_v: float) -> Dictionary:
 	var wrap := VBoxContainer.new()
-	wrap.add_theme_constant_override("separation", 1)
+	wrap.add_theme_constant_override("separation", ThemeTokens.gap(2))
 	var hdr := HBoxContainer.new()
 	wrap.add_child(hdr)
-	var k := ThemeTokens.make_label(label_text, 10, ThemeTokens.TEXT_SECONDARY, "ui")
+	var k := ThemeTokens.make_label(label_text, ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui")
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(k)
-	var v := ThemeTokens.make_label("0", 10, ThemeTokens.accent(), "mono")
+	var v := ThemeTokens.make_label("0", ThemeTokens.fs(14), ThemeTokens.accent(), "mono")
 	hdr.add_child(v)
 	var sl := HSlider.new()
 	sl.min_value = min_v
 	sl.max_value = max_v
 	sl.step = step_v
-	sl.custom_minimum_size = Vector2(0, 20)
+	sl.custom_minimum_size = Vector2(0, ThemeTokens.sz(30, 28))
 	ThemeTokens.style_slider(sl)
 	wrap.add_child(sl)
 	return {"row": wrap, "slider": sl, "val_lbl": v}
@@ -454,9 +457,10 @@ func set_config_colors(hexes: Array[String]) -> void:
 func set_3d_eyedropper_active(active: bool) -> void:
 	_eyedropper_3d_active = active
 	if _eyedropper_3d_btn != null:
-		ThemeTokens.apply_button(_eyedropper_3d_btn, "selected" if active else "ghost", 6, 8, 3)
-		_eyedropper_3d_btn.text = ThemeTokens.tx("◎  Клікніть по деталі дрона...", "◎  Click a Drone Part to Pick...") if active \
-				else ThemeTokens.tx("◎  Взяти колір із 3D-дрона (клік)", "◎  Pick Color From 3D Drone")
+		ThemeTokens.apply_button(_eyedropper_3d_btn, "selected" if active else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+		ThemeTokens.set_button_icon(_eyedropper_3d_btn, "crosshair", 18, false)
+		_eyedropper_3d_btn.text = ThemeTokens.tx("Клікніть по деталі дрона...", "Click a Drone Part to Pick...") if active \
+				else ThemeTokens.tx("Взяти колір із 3D-дрона (клік)", "Pick Color From 3D Drone")
 
 
 func _emit_color(commit_recent: bool) -> void:
@@ -486,8 +490,9 @@ func _sync_ui_from_color() -> void:
 		var state_i := 1 if is_fav else 0
 		if state_i != _fav_btn_cached_state:
 			_fav_btn_cached_state = state_i
-			_fav_btn.text = "★" if is_fav else "☆"
-			ThemeTokens.apply_button(_fav_btn, "selected" if is_fav else "default", 6, 6, 3)
+			_fav_btn.text = ""
+			ThemeTokens.apply_button(_fav_btn, "selected" if is_fav else "default", 8, 6, 5)
+			ThemeTokens.set_button_icon(_fav_btn, "star_filled" if is_fav else "star_outline", 20, true)
 	if _sv_pad != null:
 		_sv_pad.set_hsv(_hue, _sat, _val)
 	if _hue_bar != null:
@@ -517,7 +522,7 @@ func _on_tab_selected(tab_id: String) -> void:
 	for tid in _tab_buttons.keys():
 		var tb := _tab_buttons[tid] as Button
 		if tb != null:
-			ThemeTokens.apply_button(tb, "selected" if str(tid) == _active_tab else "ghost", 6, 7, 2)
+			ThemeTokens.apply_button(tb, "selected" if str(tid) == _active_tab else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 	var is_custom := (_active_tab == "CUSTOM")
 	_palette_grid.visible = not is_custom
 	_custom_panel.visible = is_custom
@@ -533,12 +538,13 @@ func _rebuild_palette_grid() -> void:
 	var en := ThemeTokens.is_en()
 	var items: Array = PaletteScript.get_category_swatches(_active_tab)
 	var cur_hex := PaletteScript.to_hex(_color)
+	var sw_h := ThemeTokens.sz(44, 38)
 	for raw in items:
 		var sw := raw as Dictionary
 		var hex_str: String = str(sw["hex"])
 		var col := PaletteScript.parse_hex(hex_str)
 		var b := _create_swatch_button(col, "%s (%s)" % [PaletteScript.get_swatch_name(sw, en), hex_str],
-				Vector2(0, 34), PaletteScript.normalize_hex(hex_str) == cur_hex)
+				Vector2(sw_h, sw_h), PaletteScript.normalize_hex(hex_str) == cur_hex)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.set_meta("swatch_hex", PaletteScript.normalize_hex(hex_str))
 		b.set_meta("swatch_selected", PaletteScript.normalize_hex(hex_str) == cur_hex)
@@ -666,16 +672,17 @@ func _on_toggle_favorite() -> void:
 	_sync_ui_from_color()
 	_rebuild_recent_and_favorites()
 	_show_inline_feedback(
-		ThemeTokens.tx("Додано в улюблені ★", "Added to Favorites ★") if added
+		ThemeTokens.tx("Додано в улюблені", "Added to Favorites") if added
 		else ThemeTokens.tx("Видалено з улюблених", "Removed from Favorites"),
-		ThemeTokens.SUCCESS if added else ThemeTokens.TEXT_SECONDARY
+		ThemeTokens.success() if added else ThemeTokens.text_secondary()
 	)
 
 
 func _on_toggle_eyedropper() -> void:
 	_eyedropper_open = not _eyedropper_open
 	_eyedropper_panel.visible = _eyedropper_open
-	ThemeTokens.apply_button(_eyedropper_btn, "selected" if _eyedropper_open else "default", 6, 6, 3)
+	ThemeTokens.apply_button(_eyedropper_btn, "selected" if _eyedropper_open else "default", 8, 6, 5)
+	ThemeTokens.set_button_icon(_eyedropper_btn, "eyedropper", 20, true)
 	if not _eyedropper_open and _eyedropper_3d_active:
 		set_3d_eyedropper_active(false)
 		eyedropper_3d_toggled.emit(false)
@@ -693,15 +700,17 @@ func _rebuild_eyedropper_swatches() -> void:
 	for ch in _eyedropper_row.get_children():
 		ch.queue_free()
 	var en := ThemeTokens.is_en()
+	var sz_sw := ThemeTokens.sz(36, 32)
 	for h in _config_colors:
 		var col := PaletteScript.parse_hex(h)
-		var b := _create_swatch_button(col, "%s (%s)" % [PaletteScript.find_name_for_hex(h, en), h], Vector2(26, 26), false)
+		var b := _create_swatch_button(col, "%s (%s)" % [PaletteScript.find_name_for_hex(h, en), h], Vector2(sz_sw, sz_sw), false)
 		b.pressed.connect(_on_swatch_clicked.bind(col))
 		_eyedropper_row.add_child(b)
 
 
 func _rebuild_recent_and_favorites() -> void:
 	var en := ThemeTokens.is_en()
+	var sz_sw := ThemeTokens.sz(34, 30)
 	var rec := PaletteScript.get_recent_colors()
 	_recent_hdr.visible = not rec.is_empty()
 	_recent_row.visible = not rec.is_empty()
@@ -709,7 +718,7 @@ func _rebuild_recent_and_favorites() -> void:
 		ch.queue_free()
 	for h in rec:
 		var col := PaletteScript.parse_hex(h)
-		var b := _create_swatch_button(col, "%s (%s)" % [PaletteScript.find_name_for_hex(h, en), h], Vector2(24, 24), false)
+		var b := _create_swatch_button(col, "%s (%s)" % [PaletteScript.find_name_for_hex(h, en), h], Vector2(sz_sw, sz_sw), false)
 		b.pressed.connect(_on_swatch_clicked.bind(col))
 		_recent_row.add_child(b)
 
@@ -720,7 +729,7 @@ func _rebuild_recent_and_favorites() -> void:
 		ch.queue_free()
 	for h in fav:
 		var col := PaletteScript.parse_hex(h)
-		var b := _create_swatch_button(col, "★ %s (%s)" % [PaletteScript.find_name_for_hex(h, en), h], Vector2(24, 24), false)
+		var b := _create_swatch_button(col, "%s (%s)" % [PaletteScript.find_name_for_hex(h, en), h], Vector2(sz_sw, sz_sw), false)
 		b.pressed.connect(_on_swatch_clicked.bind(col))
 		_fav_row.add_child(b)
 

@@ -41,9 +41,12 @@ var _reveal_btn: Button = null
 var _flash_rect: ColorRect = null
 var _flash_tween: Tween = null
 
+var _title_icon: TextureRect = null
 var _title_lbl: Label = null
+var _fov_tag_lbl: Label = null
 var _fov_val_lbl: Label = null
 var _fov_slider: HSlider = null
+var _fov_reset_btn: Button = null
 var _status_lbl: Label = null
 var _env_cycle_btn: Button = null
 var _spin_btn: Button = null
@@ -52,6 +55,9 @@ var _auto_btn: Button = null
 var _hide_controls_btn: Button = null
 var _exit_btn: Button = null
 var _capture_btn: Button = null
+var _row1: HFlowContainer = null
+var _row2: HFlowContainer = null
+var _row3: HBoxContainer = null
 
 var _backdrop_btns: Dictionary = {}
 var _light_btns: Dictionary = {}
@@ -63,6 +69,15 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
 	_build_ui()
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_on_viewport_resized):
+		vp.size_changed.connect(_on_viewport_resized)
+
+
+func _on_viewport_resized() -> void:
+	if _active:
+		_apply_responsive_sizes()
+		refresh_safe_area()
 
 
 func setup(preview: PreviewScript, safe_provider: Callable) -> void:
@@ -75,7 +90,16 @@ func setup(preview: PreviewScript, safe_provider: Callable) -> void:
 func _read_safe() -> Dictionary:
 	if _safe_provider.is_valid():
 		return _safe_provider.call() as Dictionary
-	return MenuUI.get_safe_margins(get_viewport_rect().size)
+	var vp := get_viewport_rect().size
+	var s: Dictionary = MenuUI.get_safe_margins(vp)
+	if OS.get_name() == "iOS" or OS.has_environment("SIMULATE_IOS") \
+			or OS.has_environment("IPHONE_SAFE_AREA") or OS.has_environment("QA_SIMULATE_IOS"):
+		var notch: Vector4 = MenuUI.mobile_notch_insets(vp)
+		s["left"] = maxf(float(s.get("left", 0.0)), notch.x)
+		s["top"] = maxf(float(s.get("top", 0.0)), notch.y)
+		s["right"] = maxf(float(s.get("right", 0.0)), notch.z)
+		s["bottom"] = maxf(float(s.get("bottom", 0.0)), notch.w)
+	return s
 
 
 func refresh_safe_area() -> void:
@@ -112,6 +136,7 @@ func enter_photo_mode(preset_idx: int, build_name: String) -> void:
 		var cam := _preview.get_workshop_camera()
 		if cam != null:
 			cam.set_custom_fov(cam.get_effective_fov(), false)
+	_apply_responsive_sizes()
 	refresh_ui()
 	refresh_safe_area()
 
@@ -151,7 +176,7 @@ func _build_ui() -> void:
 	_root_vbox = VBoxContainer.new()
 	_root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root_vbox.add_theme_constant_override("separation", 8)
+	_root_vbox.add_theme_constant_override("separation", ThemeTokens.gap(8))
 	_margin.add_child(_root_vbox)
 
 	# 1. Minimal Top Bar
@@ -162,34 +187,31 @@ func _build_ui() -> void:
 	_top_bar = PanelContainer.new()
 	_top_bar.name = "PhotoModeTopBar"
 	_top_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_top_bar.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(12, 6))
+	_top_bar.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(14), ThemeTokens.gap(8)))
 	top_wrap.add_child(_top_bar)
 
 	var th := HBoxContainer.new()
-	th.add_theme_constant_override("separation", 8)
+	th.add_theme_constant_override("separation", ThemeTokens.gap(10))
 	_top_bar.add_child(th)
 
-	_title_lbl = ThemeTokens.make_label("📷 PHOTO STUDIO", 13, ThemeTokens.accent(), "display")
+	_title_icon = ThemeTokens.make_icon_rect("camera_photo", 22, ThemeTokens.accent())
+	th.add_child(_title_icon)
+
+	_title_lbl = ThemeTokens.make_label("PHOTO STUDIO", ThemeTokens.fs(16), ThemeTokens.accent(), "display")
 	th.add_child(_title_lbl)
 
-	_status_lbl = ThemeTokens.make_label("", 11, ThemeTokens.text_secondary(), "mono")
+	_status_lbl = ThemeTokens.make_label("", ThemeTokens.fs(14), ThemeTokens.text_secondary(), "mono")
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_lbl.clip_text = true
 	th.add_child(_status_lbl)
 
 	_hide_controls_btn = Button.new()
 	_hide_controls_btn.name = "PhotoHideControlsBtn"
-	_hide_controls_btn.custom_minimum_size = Vector2(0, 32)
-	_hide_controls_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_hide_controls_btn, "ghost", 7, 10, 4)
 	_hide_controls_btn.pressed.connect(func(): set_controls_hidden(true))
 	th.add_child(_hide_controls_btn)
 
 	_exit_btn = Button.new()
 	_exit_btn.name = "PhotoExitBtn"
-	_exit_btn.custom_minimum_size = Vector2(0, 32)
-	_exit_btn.add_theme_font_size_override("font_size", 11)
-	ThemeTokens.apply_button(_exit_btn, "default", 7, 12, 4)
 	_exit_btn.pressed.connect(exit_photo_mode)
 	th.add_child(_exit_btn)
 
@@ -197,8 +219,6 @@ func _build_ui() -> void:
 	_reveal_btn = Button.new()
 	_reveal_btn.name = "PhotoRevealControlsBtn"
 	_reveal_btn.visible = false
-	_reveal_btn.custom_minimum_size = Vector2(148, 36)
-	ThemeTokens.apply_button(_reveal_btn, "selected", 999, 12, 5)
 	_reveal_btn.pressed.connect(func(): set_controls_hidden(false))
 	top_wrap.add_child(_reveal_btn)
 
@@ -217,104 +237,86 @@ func _build_ui() -> void:
 
 	_bottom_dock = PanelContainer.new()
 	_bottom_dock.name = "PhotoModeDock"
-	_bottom_dock.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(12, 8))
+	_bottom_dock.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bottom_dock.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(14), ThemeTokens.gap(10)))
 	dock_wrap.add_child(_bottom_dock)
 
 	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 6)
+	dv.add_theme_constant_override("separation", ThemeTokens.gap(8))
 	_bottom_dock.add_child(dv)
 
 	# Row 1: Backdrop + Environment Style + Lighting
-	var row1 := HFlowContainer.new()
-	row1.add_theme_constant_override("h_separation", 4)
-	row1.add_theme_constant_override("v_separation", 4)
-	dv.add_child(row1)
+	_row1 = HFlowContainer.new()
+	_row1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_row1.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_row1.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
+	dv.add_child(_row1)
 
 	for bid in EnvScript.PHOTO_BACKDROP_ORDER:
 		var bb := Button.new()
 		bb.name = "PhotoBackdrop_" + bid
-		bb.custom_minimum_size = Vector2(0, 26)
-		bb.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(bb, "ghost", 999, 8, 2)
 		bb.pressed.connect(_on_backdrop_selected.bind(bid))
-		row1.add_child(bb)
+		_row1.add_child(bb)
 		_backdrop_btns[bid] = bb
 
 	_env_cycle_btn = Button.new()
 	_env_cycle_btn.name = "PhotoEnvCycleBtn"
-	_env_cycle_btn.custom_minimum_size = Vector2(0, 26)
-	_env_cycle_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(_env_cycle_btn, "default", 999, 8, 2)
 	_env_cycle_btn.pressed.connect(_on_cycle_env_style)
-	row1.add_child(_env_cycle_btn)
+	_row1.add_child(_env_cycle_btn)
 
 	for lid in EnvScript.MODE_ORDER:
 		var lb := Button.new()
 		lb.name = "PhotoLight_" + lid
-		lb.custom_minimum_size = Vector2(0, 26)
-		lb.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(lb, "ghost", 6, 7, 2)
 		lb.pressed.connect(_on_light_selected.bind(lid))
-		row1.add_child(lb)
+		_row1.add_child(lb)
 		_light_btns[lid] = lb
 
 	# Row 2: Quick Angles + Exploded + Spin + Auto-Rotate
-	var row2 := HFlowContainer.new()
-	row2.add_theme_constant_override("h_separation", 4)
-	row2.add_theme_constant_override("v_separation", 4)
-	dv.add_child(row2)
+	_row2 = HFlowContainer.new()
+	_row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_row2.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+	_row2.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
+	dv.add_child(_row2)
 
 	for vid in ["ISOMETRIC", "FRONT", "BACK", "LEFT", "RIGHT", "TOP", "BOTTOM"]:
 		var ab := Button.new()
 		ab.name = "PhotoAngle_" + vid
-		ab.custom_minimum_size = Vector2(0, 26)
-		ab.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(ab, "ghost", 6, 7, 2)
 		ab.pressed.connect(_on_angle_selected.bind(vid))
-		row2.add_child(ab)
+		_row2.add_child(ab)
 		_angle_btns[vid] = ab
 
 	_explode_btn = Button.new()
 	_explode_btn.name = "PhotoExplodeBtn"
-	_explode_btn.custom_minimum_size = Vector2(0, 26)
-	_explode_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(_explode_btn, "ghost", 6, 8, 2)
 	_explode_btn.pressed.connect(func():
 		explode_toggle_requested.emit()
 		refresh_ui()
 	)
-	row2.add_child(_explode_btn)
+	_row2.add_child(_explode_btn)
 
 	_spin_btn = Button.new()
 	_spin_btn.name = "PhotoSpinBtn"
-	_spin_btn.custom_minimum_size = Vector2(0, 26)
-	_spin_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(_spin_btn, "ghost", 6, 8, 2)
 	_spin_btn.pressed.connect(func():
 		spin_cycle_requested.emit()
 		refresh_ui()
 	)
-	row2.add_child(_spin_btn)
+	_row2.add_child(_spin_btn)
 
 	_auto_btn = Button.new()
 	_auto_btn.name = "PhotoAutoRotateBtn"
-	_auto_btn.custom_minimum_size = Vector2(0, 26)
-	_auto_btn.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(_auto_btn, "ghost", 6, 8, 2)
 	_auto_btn.pressed.connect(func():
 		if _preview != null and _preview.get_workshop_camera() != null:
 			_preview.get_workshop_camera().toggle_auto_rotate()
 		refresh_ui()
 	)
-	row2.add_child(_auto_btn)
+	_row2.add_child(_auto_btn)
 
 	# Row 3: FOV slider + Reset 38° + Capture Snapshot CTA
-	var row3 := HBoxContainer.new()
-	row3.add_theme_constant_override("separation", 8)
-	dv.add_child(row3)
+	_row3 = HBoxContainer.new()
+	_row3.add_theme_constant_override("separation", ThemeTokens.gap(10))
+	dv.add_child(_row3)
 
-	var fov_tag := ThemeTokens.make_label("FOV", 11, ThemeTokens.text_muted(), "mono")
-	row3.add_child(fov_tag)
+	_fov_tag_lbl = ThemeTokens.make_label("FOV", ThemeTokens.fs(14), ThemeTokens.text_secondary(), "mono")
+	_row3.add_child(_fov_tag_lbl)
 
 	_fov_slider = HSlider.new()
 	_fov_slider.name = "PhotoFovSlider"
@@ -322,34 +324,25 @@ func _build_ui() -> void:
 	_fov_slider.max_value = 76.0
 	_fov_slider.step = 1.0
 	_fov_slider.value = CamScript.DEFAULT_FOV
-	_fov_slider.custom_minimum_size = Vector2(160, 24)
 	_fov_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeTokens.style_slider(_fov_slider)
 	_fov_slider.value_changed.connect(_on_fov_changed)
-	row3.add_child(_fov_slider)
+	_row3.add_child(_fov_slider)
 
-	_fov_val_lbl = ThemeTokens.make_label("38°", 11, ThemeTokens.accent(), "mono")
-	_fov_val_lbl.custom_minimum_size = Vector2(36, 0)
-	row3.add_child(_fov_val_lbl)
+	_fov_val_lbl = ThemeTokens.make_label("38°", ThemeTokens.fs(15), ThemeTokens.accent(), "mono")
+	_row3.add_child(_fov_val_lbl)
 
-	var fov_rst := Button.new()
-	fov_rst.name = "PhotoFovResetBtn"
-	fov_rst.text = "38°"
-	fov_rst.custom_minimum_size = Vector2(40, 30)
-	fov_rst.add_theme_font_size_override("font_size", 10)
-	ThemeTokens.apply_button(fov_rst, "ghost", 6, 6, 2)
-	fov_rst.pressed.connect(func():
+	_fov_reset_btn = Button.new()
+	_fov_reset_btn.name = "PhotoFovResetBtn"
+	_fov_reset_btn.text = "38°"
+	_fov_reset_btn.pressed.connect(func():
 		set_fov(CamScript.DEFAULT_FOV)
 	)
-	row3.add_child(fov_rst)
+	_row3.add_child(_fov_reset_btn)
 
 	_capture_btn = Button.new()
 	_capture_btn.name = "PhotoCaptureBtn"
-	_capture_btn.custom_minimum_size = Vector2(154, 34)
-	_capture_btn.add_theme_font_size_override("font_size", 12)
-	ThemeTokens.apply_button(_capture_btn, "primary", 8, 14, 5)
 	_capture_btn.pressed.connect(func(): capture_snapshot())
-	row3.add_child(_capture_btn)
+	_row3.add_child(_capture_btn)
 
 	# Crisp shutter flash layer (mouse-transparent)
 	_flash_rect = ColorRect.new()
@@ -358,6 +351,102 @@ func _build_ui() -> void:
 	_flash_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_flash_rect)
+
+	_apply_responsive_sizes()
+
+
+func _apply_responsive_sizes() -> void:
+	var vp := get_viewport_rect().size
+	if vp.x >= 64.0 and vp.y >= 64.0:
+		ThemeTokens.update_viewport_metrics(vp)
+
+	var top_btn_h := ThemeTokens.btn_h(44)
+	var chip_h := ThemeTokens.btn_h(40)
+	var chip_fs := ThemeTokens.fs(14)
+	var top_fs := ThemeTokens.fs(15)
+	var pad_x := ThemeTokens.gap(12)
+	var pad_y := ThemeTokens.gap(5)
+
+	if _top_bar != null:
+		_top_bar.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(14), ThemeTokens.gap(8)))
+	if _bottom_dock != null:
+		_bottom_dock.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(14), ThemeTokens.gap(10)))
+	if _title_icon != null:
+		var isz := ThemeTokens.icon_px(22)
+		_title_icon.custom_minimum_size = Vector2(isz, isz)
+	if _title_lbl != null:
+		_title_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(17))
+	if _status_lbl != null:
+		_status_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+
+	if _hide_controls_btn != null:
+		_hide_controls_btn.custom_minimum_size = Vector2(0, top_btn_h)
+		_hide_controls_btn.add_theme_font_size_override("font_size", top_fs)
+		ThemeTokens.apply_button(_hide_controls_btn, "ghost", 9, pad_x, pad_y)
+		ThemeTokens.set_button_icon(_hide_controls_btn, "eye", 18, false)
+	if _exit_btn != null:
+		_exit_btn.custom_minimum_size = Vector2(0, top_btn_h)
+		_exit_btn.add_theme_font_size_override("font_size", top_fs)
+		ThemeTokens.apply_button(_exit_btn, "default", 9, pad_x, pad_y)
+		ThemeTokens.set_button_icon(_exit_btn, "close", 18, false)
+	if _reveal_btn != null:
+		_reveal_btn.custom_minimum_size = Vector2(ThemeTokens.sz(172, 150), top_btn_h)
+		_reveal_btn.add_theme_font_size_override("font_size", top_fs)
+		ThemeTokens.apply_button(_reveal_btn, "selected", 999, ThemeTokens.gap(14), pad_y)
+		ThemeTokens.set_button_icon(_reveal_btn, "camera_photo", 18, false)
+
+	if _row1 != null:
+		_row1.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+		_row1.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
+	if _row2 != null:
+		_row2.add_theme_constant_override("h_separation", ThemeTokens.gap(6))
+		_row2.add_theme_constant_override("v_separation", ThemeTokens.gap(6))
+	if _row3 != null:
+		_row3.add_theme_constant_override("separation", ThemeTokens.gap(10))
+
+	for bb in _backdrop_btns.values():
+		var b := bb as Button
+		if b != null:
+			b.custom_minimum_size = Vector2(0, chip_h)
+			b.add_theme_font_size_override("font_size", chip_fs)
+	if _env_cycle_btn != null:
+		_env_cycle_btn.custom_minimum_size = Vector2(0, chip_h)
+		_env_cycle_btn.add_theme_font_size_override("font_size", chip_fs)
+		ThemeTokens.apply_button(_env_cycle_btn, "default", 999, ThemeTokens.gap(12), ThemeTokens.gap(4))
+		ThemeTokens.set_button_icon(_env_cycle_btn, "scene", 17, false)
+	for lb in _light_btns.values():
+		var b := lb as Button
+		if b != null:
+			b.custom_minimum_size = Vector2(0, chip_h)
+			b.add_theme_font_size_override("font_size", chip_fs)
+	for ab in _angle_btns.values():
+		var b := ab as Button
+		if b != null:
+			b.custom_minimum_size = Vector2(0, chip_h)
+			b.add_theme_font_size_override("font_size", chip_fs)
+	for tb in [_explode_btn, _spin_btn, _auto_btn]:
+		var b := tb as Button
+		if b != null:
+			b.custom_minimum_size = Vector2(0, chip_h)
+			b.add_theme_font_size_override("font_size", chip_fs)
+
+	if _fov_tag_lbl != null:
+		_fov_tag_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+	if _fov_slider != null:
+		_fov_slider.custom_minimum_size = Vector2(ThemeTokens.sz(180, 140), ThemeTokens.sz(34, 30))
+		ThemeTokens.style_slider(_fov_slider)
+	if _fov_val_lbl != null:
+		_fov_val_lbl.add_theme_font_size_override("font_size", ThemeTokens.fs(15))
+		_fov_val_lbl.custom_minimum_size = Vector2(ThemeTokens.sz(48, 42), 0)
+	if _fov_reset_btn != null:
+		_fov_reset_btn.custom_minimum_size = Vector2(ThemeTokens.sz(58, 48), ThemeTokens.btn_h(42))
+		_fov_reset_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(_fov_reset_btn, "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
+	if _capture_btn != null:
+		_capture_btn.custom_minimum_size = Vector2(ThemeTokens.sz(210, 180), ThemeTokens.btn_h(46))
+		_capture_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(16))
+		ThemeTokens.apply_button(_capture_btn, "primary", 10, ThemeTokens.gap(16), ThemeTokens.gap(6))
+		ThemeTokens.set_button_icon(_capture_btn, "camera_photo", 20, false)
 
 
 func set_fov(fov_deg: float) -> void:
@@ -391,7 +480,8 @@ func _refresh_status_label() -> void:
 		if _preview.get_workshop_camera() != null:
 			cur_fov = _preview.get_workshop_camera().get_effective_fov()
 	var dname := DroneCatalog.get_drone_name(_preset_idx)
-	var shot_sfx := (" · %d 📷" % _snapshot_count) if _snapshot_count > 0 else ""
+	var shot_word := "shots" if en else "фото"
+	var shot_sfx := (" · %d %s" % [_snapshot_count, shot_word]) if _snapshot_count > 0 else ""
 	_status_lbl.text = "%s · %s · %d°%s" % [dname, EnvScript.get_style_label(cur_env, en), int(roundf(cur_fov)), shot_sfx]
 
 
@@ -423,16 +513,22 @@ func _on_angle_selected(vid: String) -> void:
 
 func refresh_ui() -> void:
 	var en := ThemeTokens.is_en()
+	var pad_x := ThemeTokens.gap(11)
+	var pad_y := ThemeTokens.gap(4)
 	if _title_lbl != null:
-		_title_lbl.text = "📷 " + ("PHOTO MODE" if en else "ФОТОРЕЖИМ")
+		_title_lbl.text = "PHOTO MODE" if en else "ФОТОРЕЖИМ"
 	if _hide_controls_btn != null:
-		_hide_controls_btn.text = "👁 " + ("Clean Frame" if en else "Чистий кадр")
+		_hide_controls_btn.text = "Clean Frame" if en else "Чистий кадр"
+		ThemeTokens.set_button_icon(_hide_controls_btn, "eye", 18, false)
 	if _reveal_btn != null:
-		_reveal_btn.text = "📷 " + ("Controls" if en else "Панель фото")
+		_reveal_btn.text = "Controls" if en else "Панель фото"
+		ThemeTokens.set_button_icon(_reveal_btn, "camera_photo", 18, false)
 	if _exit_btn != null:
-		_exit_btn.text = "✕ " + ("Exit" if en else "Вийти")
+		_exit_btn.text = "Exit" if en else "Вийти"
+		ThemeTokens.set_button_icon(_exit_btn, "close", 18, false)
 	if _capture_btn != null:
-		_capture_btn.text = "📷 " + ("SNAPSHOT" if en else "ЗРОБИТИ ЗНІМОК")
+		_capture_btn.text = "SNAPSHOT" if en else "ЗРОБИТИ ЗНІМОК"
+		ThemeTokens.set_button_icon(_capture_btn, "camera_photo", 20, false)
 
 	var cur_backdrop := "env"
 	var cur_light := "STUDIO"
@@ -457,10 +553,7 @@ func refresh_ui() -> void:
 		is_exp = _preview.is_exploded_view()
 		spin_m = _preview.get_spin_mode()
 
-	if _status_lbl != null:
-		var dname := DroneCatalog.get_drone_name(_preset_idx)
-		var shot_sfx := (" · %d 📷" % _snapshot_count) if _snapshot_count > 0 else ""
-		_status_lbl.text = "%s · %s · %d°%s" % [dname, EnvScript.get_style_label(cur_env, en), int(roundf(cur_fov)), shot_sfx]
+	_refresh_status_label()
 
 	if _fov_slider != null:
 		_fov_slider.set_value_no_signal(clampf(cur_fov, 20.0, 76.0))
@@ -471,35 +564,40 @@ func refresh_ui() -> void:
 		var bb := _backdrop_btns[bid] as Button
 		if bb != null:
 			bb.text = EnvScript.get_photo_backdrop_label(str(bid), en)
-			ThemeTokens.apply_button(bb, "selected" if str(bid) == cur_backdrop else "ghost", 999, 8, 2)
+			ThemeTokens.apply_button(bb, "selected" if str(bid) == cur_backdrop else "ghost", 999, pad_x, pad_y)
 
 	if _env_cycle_btn != null:
-		_env_cycle_btn.text = "🏠 %s ▸" % EnvScript.get_style_label(cur_env, en)
+		_env_cycle_btn.text = EnvScript.get_style_label(cur_env, en)
+		ThemeTokens.apply_button(_env_cycle_btn, "default", 999, pad_x, pad_y)
+		ThemeTokens.set_button_icon(_env_cycle_btn, "scene", 17, false)
 
 	for lid in _light_btns.keys():
 		var lb := _light_btns[lid] as Button
 		if lb != null:
 			lb.text = EnvScript.get_mode_label(str(lid), en)
-			ThemeTokens.apply_button(lb, "selected" if str(lid) == cur_light else "ghost", 6, 7, 2)
+			ThemeTokens.apply_button(lb, "selected" if str(lid) == cur_light else "ghost", 8, pad_x, pad_y)
 
 	for vid in _angle_btns.keys():
 		var ab := _angle_btns[vid] as Button
 		if ab != null:
 			ab.text = CamScript.get_view_label(str(vid), en)
-			ThemeTokens.apply_button(ab, "selected" if str(vid) == cur_angle else "ghost", 6, 7, 2)
+			ThemeTokens.apply_button(ab, "selected" if str(vid) == cur_angle else "ghost", 8, pad_x, pad_y)
 
 	if _explode_btn != null:
-		_explode_btn.text = ("◫ " + ("Assembled" if not is_exp else "Exploded")) if en \
-				else ("◫ " + ("Зібраний" if not is_exp else "Розібраний"))
-		ThemeTokens.apply_button(_explode_btn, "selected" if is_exp else "ghost", 6, 8, 2)
+		_explode_btn.text = ("Assembled" if not is_exp else "Exploded") if en \
+				else ("Зібраний" if not is_exp else "Розібраний")
+		ThemeTokens.apply_button(_explode_btn, "selected" if is_exp else "ghost", 8, pad_x, pad_y)
+		ThemeTokens.set_button_icon(_explode_btn, "explode", 17, false)
 
 	if _spin_btn != null:
-		_spin_btn.text = "✣ " + PreviewScript.get_spin_mode_label(spin_m, en)
-		ThemeTokens.apply_button(_spin_btn, "selected" if spin_m != PreviewScript.SpinMode.STOPPED else "ghost", 6, 8, 2)
+		_spin_btn.text = PreviewScript.get_spin_mode_label(spin_m, en)
+		ThemeTokens.apply_button(_spin_btn, "selected" if spin_m != PreviewScript.SpinMode.STOPPED else "ghost", 8, pad_x, pad_y)
+		ThemeTokens.set_button_icon(_spin_btn, "propeller", 17, false)
 
 	if _auto_btn != null:
-		_auto_btn.text = ("⟳ Auto" if auto_r else "⏸ Auto") if en else ("⟳ Авто" if auto_r else "⏸ Авто")
-		ThemeTokens.apply_button(_auto_btn, "selected" if auto_r else "ghost", 6, 8, 2)
+		_auto_btn.text = "Auto" if en else "Авто"
+		ThemeTokens.apply_button(_auto_btn, "selected" if auto_r else "ghost", 8, pad_x, pad_y)
+		ThemeTokens.set_button_icon(_auto_btn, "rotate" if auto_r else "pause", 17, false)
 
 
 ## Captures a crisp UI-free studio PNG snapshot directly from the 3D SubViewport.
