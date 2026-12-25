@@ -546,7 +546,7 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 		return "prop_guards"
 
 	# --- 4. Propellers (tips, front, rear) ---
-	var is_motor_bell := _has_any(mname, ["motor_bell", "newmotorbell", "_bell", "stator"]) or mname.begins_with("motor_")
+	var is_motor_bell := _has_any(mname, ["motor_bell", "newmotorbell", "_bell", "stator", "rotor_korpus", "motor_housing", "rotor_housing"]) or mname.begins_with("motor_")
 	if not is_motor_bell and _has_any(full_key, ["propeller", "newpropmesh", "_blade", "fan_prop", "frontprop", "rearprop", "prop_0", "prop_1", "prop_2", "prop_3", "rotor", "spinner"]):
 		if _has_any(mname, ["_tips", "_tip_", "tipcap"]):
 			return "propellers_tips"

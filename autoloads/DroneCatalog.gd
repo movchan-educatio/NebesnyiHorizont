@@ -808,6 +808,10 @@ func count() -> int:
 	return PRESETS.size()
 
 
+func get_workshop_config_revision() -> int:
+	return DroneCustomizationScript.get_config_revision()
+
+
 ## Writes the preset into the quad settings (mass, rates) and saves them.
 func apply(index: int) -> void:
 	var p := preset(index)
@@ -1149,10 +1153,18 @@ func _exit_tree() -> void:
 func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D:
 	if parent == null or not is_instance_valid(parent):
 		return null
-	var existing := parent.get_node_or_null("DroneModel")
-	if existing != null:
-		parent.remove_child(existing)
-		existing.queue_free()
+	if parent is Drone and parent.has_method("clear_dynamic_drone_models"):
+		parent.call("clear_dynamic_drone_models")
+	else:
+		var old_models: Array[Node] = []
+		for ch in parent.get_children():
+			if not is_instance_valid(ch):
+				continue
+			if ch.name == "DroneModel" or (ch.is_in_group("drone_model") and ch.name != "_OldDroneModel"):
+				old_models.append(ch)
+		for old_m in old_models:
+			parent.remove_child(old_m)
+			old_m.queue_free()
 	var p := preset(index)
 	
 	# Custom modular builder drone
@@ -1160,6 +1172,10 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 		var cfg: Dictionary = p.get("model_builder_config", {})
 		var custom_model := DroneAssemblyBuilderScript.build_drone_node(cfg)
 		if custom_model != null:
+			custom_model.name = "DroneModel"
+			custom_model.add_to_group("drone_model")
+			custom_model.set_meta("preset_index", index)
+			custom_model.set_meta("workshop_config_rev", DroneCustomizationScript.get_config_revision())
 			parent.add_child(custom_model)
 			GlbMaterialUtilsScript.ensure_pbr(custom_model)
 			_strip_ukraine_markings(custom_model)
@@ -1167,6 +1183,10 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 					float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 			print("[DroneCatalog] attached custom modular model preset=", index)
 			_mount_active_weapon(custom_model, index)
+			if parent is Drone:
+				if parent.has_method("set_active_drone_model"):
+					parent.call("set_active_drone_model", custom_model)
+				sync_body_collider_to_model(parent, custom_model, index)
 			return custom_model
 
 	var path := str(p.get("model", ""))
@@ -1232,8 +1252,10 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 				model.position = -(box.get_center() - parent.global_position) * factor
 	# Body-space mapping used by the menu FPV tilt preview.
 	model.set_meta("catalog_local_xf", model.transform)
+	model.set_meta("preset_index", index)
 	DronePropellerSystem.setup_propellers(model, index,
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
+	_ensure_grim7m_warhead_split(model)
 	_apply_composite_detail(model, index)
 	_enhance_drone_pbr_finish(model, index)
 	if DroneCustomizationScript.suppress_auto_apply:
@@ -1242,10 +1264,13 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 		DroneCustomizationScript.apply_to_model(model, index)
 	else:
 		FreestylePaint.apply(model, index)
+	model.set_meta("workshop_config_rev", DroneCustomizationScript.get_config_revision())
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
 	_mount_active_weapon(model, index)
 	if parent is Drone:
+		if parent.has_method("set_active_drone_model"):
+			parent.call("set_active_drone_model", model)
 		sync_body_collider_to_model(parent, model, index)
 	return model
 
@@ -1271,7 +1296,7 @@ func sync_body_collider_to_model(drone: Node, model: Node3D, _index: int = -1) -
 		if not (cur is MeshInstance3D):
 			continue
 		var mi := cur as MeshInstance3D
-		if mi.mesh == null:
+		if mi.mesh == null or not mi.visible or mi.get_meta("workshop_replaced_hidden", false):
 			continue
 		if mi.name == "FpvPropBlurDisk" or mi.name == "VolumetricMuzzleFlash" or mi.name == "MuzzleFlashCore":
 			continue
@@ -1950,7 +1975,8 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			if lname.contains("duct"):
 				m.visible = (pid == "freestyle_3")
 				continue
-			var is_front_hw := (lname.contains("_fl") or lname.contains("_fr")) \
+			var is_mod_stator := lname.begins_with("motorbase_tech_") or lname.begins_with("motorwindings_copper_")
+			var is_front_hw := (is_mod_stator or lname.contains("_fl") or lname.contains("_fr")) \
 					and not lname.contains("screw") and not lname.contains("slot")
 			m.visible = is_front_hw and m_pos.z < cam_local_pos.z - 0.010
 		else:

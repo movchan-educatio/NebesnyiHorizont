@@ -252,17 +252,20 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 	var cls := PartClassifier.classify_model(model, preset_idx)
 	var zmap: Dictionary = cls.get("zone_to_meshes", {})
 	var model_inv := model.global_transform.affine_inverse() if model.is_inside_tree() else Transform3D.IDENTITY
+	var yaw_offset := model.rotation.y if absf(model.rotation.y) > 0.01 else 0.0
+	var yaw_xf := Transform3D(Basis(Vector3.UP, yaw_offset), Vector3.ZERO) if absf(yaw_offset) > 0.01 else Transform3D.IDENTITY
+	var src_glb := str(model.get_meta("source_glb")) if model.has_meta("source_glb") else ""
 	var p := DroneCatalog.preset(preset_idx)
 	var prop_d_m := float(p.get("prop_d", 5.0)) * 0.0254 * 0.72
 
-	# Overall model AABB in model-local space
+	# Overall model AABB in forward-aligned (-Z nose) model space
 	var full_box := AABB()
 	var first_b := true
 	for raw_mi in (cls.get("mesh_to_zone", {}) as Dictionary).keys():
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null or not mi.visible:
 			continue
-		var xf := _rel_xf(mi, model, model_inv)
+		var xf := yaw_xf * _rel_xf(mi, model, model_inv)
 		var b := xf * mi.get_aabb()
 		full_box = b if first_b else full_box.merge(b)
 		first_b = false
@@ -281,7 +284,7 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 		var pv := pivots[pi] as Node3D
 		if pv == null or not is_instance_valid(pv):
 			continue
-		var pv_rel := _rel_xf(pv, model, model_inv)
+		var pv_rel := yaw_xf * _rel_xf(pv, model, model_inv)
 		var orig_pos := pv_rel.origin
 		min_motor_y = minf(min_motor_y, orig_pos.y)
 
@@ -328,10 +331,11 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 		var is_front := orig_pos.z <= z_mid + 0.005
 		var is_left := orig_pos.x <= 0.0
 		var corner := "FL" if (is_front and is_left) else ("FR" if is_front else ("BL" if is_left else "BR"))
-		if p_name.ends_with("_FL"): corner = "FL"
-		elif p_name.ends_with("_FR"): corner = "FR"
-		elif p_name.ends_with("_BL"): corner = "BL"
-		elif p_name.ends_with("_BR"): corner = "BR"
+		if absf(yaw_offset) <= 0.01:
+			if p_name.ends_with("_FL"): corner = "FL"
+			elif p_name.ends_with("_FR"): corner = "FR"
+			elif p_name.ends_with("_BL"): corner = "BL"
+			elif p_name.ends_with("_BR"): corner = "BR"
 
 		motors_info.append({
 			"pivot": pv,
@@ -362,12 +366,12 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 			if d > 0.01:
 				min_motor_dist = minf(min_motor_dist, d)
 
-	# Measure Zone Bounding Boxes in model-local space
-	var frame_box := _zone_local_aabb(zmap.get("frame", []), model, model_inv)
-	var batt_box := _zone_local_aabb(zmap.get("battery", []), model, model_inv)
-	var lens_box := _zone_local_aabb(zmap.get("protected_lens", []), model, model_inv)
-	var cam_box := _zone_local_aabb(zmap.get("camera_housing", []), model, model_inv)
-	var ant_box := _zone_local_aabb(zmap.get("antenna", []), model, model_inv)
+	# Measure Zone Bounding Boxes in forward-aligned (-Z nose) model space
+	var frame_box := _zone_local_aabb(zmap.get("frame", []), model, model_inv, yaw_xf)
+	var batt_box := _zone_local_aabb(zmap.get("battery", []), model, model_inv, yaw_xf)
+	var lens_box := _zone_local_aabb(zmap.get("protected_lens", []), model, model_inv, yaw_xf)
+	var cam_box := _zone_local_aabb(zmap.get("camera_housing", []), model, model_inv, yaw_xf)
+	var ant_box := _zone_local_aabb(zmap.get("antenna", []), model, model_inv, yaw_xf)
 
 	var belly_y := frame_box.position.y if frame_box.size.length_squared() > 0.00001 else full_box.position.y
 	var deck_top_y := batt_box.position.y if batt_box.size.length_squared() > 0.00001 else (
@@ -386,60 +390,62 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 	var front_z := minf(cam_pos.z, -span * 0.26)
 	var rear_z := maxf(ant_pos.z, span * 0.24)
 
-	# Collect native replaceable meshes (so stock restore is 100% lossless!)
+	# Collect native replaceable meshes (excluding warhead/payload mounts so combat drop/detonation stay intact!)
 	var native_frame: Array = []
-	for zid in ["frame", "body_primary", "body_secondary", "hardware", "prop_guards"]:
+	for zid in ["frame", "body_primary", "body_secondary", "hardware", "prop_guards", "accent", "landing_gear"]:
 		for raw_mi in zmap.get(zid, []):
-			if raw_mi is MeshInstance3D:
+			if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 				native_frame.append(raw_mi)
 
 	var native_frame_aux: Array = []
 	for zid in ["protected_tech", "leds"]:
 		for raw_mi in zmap.get(zid, []):
-			if raw_mi is MeshInstance3D:
+			if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 				native_frame_aux.append(raw_mi)
 
 	var native_battery: Array = []
 	for zid in ["battery", "battery_strap"]:
 		for raw_mi in zmap.get(zid, []):
-			if raw_mi is MeshInstance3D:
+			if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 				native_battery.append(raw_mi)
 	for raw_hw in zmap.get("hardware", []):
-		if raw_hw is MeshInstance3D and String((raw_hw as MeshInstance3D).name).to_lower().contains("buckle"):
+		if raw_hw is MeshInstance3D and not _is_warhead_node(raw_hw as Node, model, src_glb) \
+				and String((raw_hw as MeshInstance3D).name).to_lower().contains("buckle"):
 			native_battery.append(raw_hw)
 
 	var native_camera: Array = []
 	var native_dark_merged: Array = []
 	for raw_mi in zmap.get("camera_housing", []):
-		if raw_mi is MeshInstance3D:
-			var b := _rel_xf(raw_mi as MeshInstance3D, model, model_inv) * (raw_mi as MeshInstance3D).get_aabb()
+		if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
+			var b := (yaw_xf * _rel_xf(raw_mi as MeshInstance3D, model, model_inv)) * (raw_mi as MeshInstance3D).get_aabb()
 			# Separate dedicated camera housing vs whole-drone merged "_dark" (motor bases + camera pod)
 			if b.size.length() < span * 0.42:
 				native_camera.append(raw_mi)
 			else:
 				native_dark_merged.append(raw_mi)
 	for raw_mi in zmap.get("protected_lens", []):
-		if raw_mi is MeshInstance3D:
+		if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 			native_camera.append(raw_mi)
 
 	var native_motors_all: Array = []
 	for raw_mi in zmap.get("motors", []):
-		if raw_mi is MeshInstance3D:
+		if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 			native_motors_all.append(raw_mi)
 
 	var native_antenna: Array = []
 	for raw_mi in zmap.get("antenna", []):
-		if raw_mi is MeshInstance3D:
+		if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 			native_antenna.append(raw_mi)
 
 	var native_copper: Array = []
 	for raw_mi in zmap.get("protected_copper", []):
-		if raw_mi is MeshInstance3D:
+		if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 			native_copper.append(raw_mi)
 
 	var hp := {
 		"preset_index": preset_idx,
 		"airframe_class": StatsCalc.get_airframe_class(preset_idx),
+		"yaw_offset": yaw_offset,
 		"full_bounds": full_box,
 		"span": span,
 		"belly_y": belly_y,
@@ -485,6 +491,9 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 
 	var mod_root := Node3D.new()
 	mod_root.name = MOD_ROOT_NAME
+	var yaw_off := float(hp.get("yaw_offset", 0.0))
+	if absf(yaw_off) > 0.001:
+		mod_root.rotation.y = -yaw_off
 	model.add_child(mod_root)
 
 	# 1. FRAME (and motor pivot positioning + prop clearance!)
@@ -554,6 +563,93 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 		"classification": classification,
 		"hardpoints": hp,
 	}
+
+
+## Physically frees all stock meshes that were replaced by Workshop modular parts
+## on flight / hangar / multiplayer models so they can never resurface under custom geometry.
+static func prune_replaced_stock_meshes(model: Node3D) -> int:
+	if model == null or not is_instance_valid(model):
+		return 0
+	var candidates: Array[MeshInstance3D] = []
+	for n in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi != null and is_instance_valid(mi) and mi.get_meta("workshop_replaced_hidden", false):
+			candidates.append(mi)
+	if candidates.is_empty():
+		return 0
+	# Process deepest nodes first so parent containers become childless if all children were replaced.
+	candidates.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool:
+		return a.get_path().get_name_count() > b.get_path().get_name_count()
+	)
+	var pruned_count := 0
+	var freed_ids: Dictionary = {}
+	for mi in candidates:
+		if not is_instance_valid(mi):
+			continue
+		if _has_non_replaced_children(mi):
+			# Node serves as a transform container for an active modular rotor or blur disk:
+			# strip its stock mesh data cleanly while preserving its active children.
+			mi.mesh = null
+			mi.material_override = null
+			if mi.has_meta("workshop_replaced_hidden"):
+				mi.remove_meta("workshop_replaced_hidden")
+			pruned_count += 1
+		else:
+			freed_ids[mi.get_instance_id()] = true
+			var parent := mi.get_parent()
+			if parent != null:
+				parent.remove_child(mi)
+			mi.queue_free()
+			pruned_count += 1
+	if not freed_ids.is_empty() and model.has_meta("workshop_mat_snapshot"):
+		var snap: Dictionary = model.get_meta("workshop_mat_snapshot", {})
+		for fid in freed_ids.keys():
+			snap.erase(fid)
+		model.set_meta("workshop_mat_snapshot", snap)
+	if not freed_ids.is_empty() and model.has_meta("workshop_hardpoints"):
+		var hp: Dictionary = model.get_meta("workshop_hardpoints", {})
+		for key in ["native_frame", "native_frame_aux", "native_dark_merged", "native_motors_all",
+				"native_battery", "native_camera", "native_antenna", "native_copper"]:
+			var arr: Variant = hp.get(key, null)
+			if arr is Array:
+				var kept: Array = []
+				for item in (arr as Array):
+					if item is Object and is_instance_valid(item) and not freed_ids.has((item as Object).get_instance_id()):
+						kept.append(item)
+				hp[key] = kept
+		for raw_m in hp.get("motors", []):
+			var m := raw_m as Dictionary
+			for mkey in ["orig_prop_meshes", "orig_bell_meshes"]:
+				var marr: Variant = m.get(mkey, null)
+				if marr is Array:
+					var mkept: Array = []
+					for item in (marr as Array):
+						if item is Object and is_instance_valid(item) and not freed_ids.has((item as Object).get_instance_id()):
+							mkept.append(item)
+					m[mkey] = mkept
+	return pruned_count
+
+
+static func _has_non_replaced_children(node: Node) -> bool:
+	for ch in node.get_children():
+		if not is_instance_valid(ch):
+			continue
+		if ch is MeshInstance3D and (ch as MeshInstance3D).get_meta("workshop_replaced_hidden", false):
+			if _has_non_replaced_children(ch):
+				return true
+		else:
+			return true
+	return false
+
+
+static func _is_warhead_node(node: Node, model: Node3D, src_glb: String) -> bool:
+	var cur: Node = node
+	while cur != null and cur != model:
+		var ln := String(cur.name).to_lower()
+		if DroneCatalog.is_warhead_mesh_name(ln, src_glb):
+			return true
+		cur = cur.get_parent()
+	return false
 
 
 ## Live visual camera pitch update when player drags FPV Camera Tilt slider.
@@ -661,15 +757,18 @@ static func _apply_frame_module(mod_root: Node3D, hp: Dictionary, frame_def: Par
 
 		var pv := m.get("pivot") as Node3D
 		if pv != null and is_instance_valid(pv):
+			var yaw_off := float(hp.get("yaw_offset", 0.0))
+			var yaw_inv := Basis(Vector3.UP, -yaw_off) if absf(yaw_off) > 0.001 else Basis.IDENTITY
+			var target_model := yaw_inv * target
 			var p_node := pv.get_parent() as Node3D
 			var model_node := mod_root.get_parent() as Node3D
 			if p_node != null and model_node != null and p_node != model_node:
 				var model_inv := model_node.global_transform.affine_inverse() if model_node.is_inside_tree() else Transform3D.IDENTITY
 				var parent_rel := _rel_xf(p_node, model_node, model_inv)
-				pv.position = parent_rel.affine_inverse() * target
+				pv.position = parent_rel.affine_inverse() * target_model
 			else:
-				var delta := target - orig
-				pv.position = (m["orig_local_pos"] as Vector3) + delta
+				var delta_model := yaw_inv * (target - orig)
+				pv.position = (m["orig_local_pos"] as Vector3) + delta_model
 		m["active_pos"] = target
 		active_positions.append(target)
 
@@ -1331,14 +1430,15 @@ static func _rel_xf(node: Node3D, root: Node3D, root_inv: Transform3D) -> Transf
 	return xf
 
 
-static func _zone_local_aabb(meshes: Array, root: Node3D, root_inv: Transform3D) -> AABB:
+static func _zone_local_aabb(meshes: Array, root: Node3D, root_inv: Transform3D,
+		yaw_xf: Transform3D = Transform3D.IDENTITY) -> AABB:
 	var box := AABB()
 	var first := true
 	for raw_mi in meshes:
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null or not mi.visible:
 			continue
-		var b := _rel_xf(mi, root, root_inv) * mi.get_aabb()
+		var b := (yaw_xf * _rel_xf(mi, root, root_inv)) * mi.get_aabb()
 		box = b if first else box.merge(b)
 		first = false
 	return box

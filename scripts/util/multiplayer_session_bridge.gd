@@ -250,6 +250,8 @@ func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 			entry["preset"] = preset_idx
 			var old_model: Node3D = entry.get("model", null) as Node3D
 			if old_model != null and is_instance_valid(old_model):
+				if old_model.get_parent() != null:
+					old_model.get_parent().remove_child(old_model)
 				old_model.queue_free()
 			var root2: Node3D = entry.get("root", null) as Node3D
 			if root2 != null and is_instance_valid(root2):

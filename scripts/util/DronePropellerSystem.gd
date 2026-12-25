@@ -689,7 +689,7 @@ static func _measure_pivot_blade_radius_and_y(pivot: Node3D, fallback_r: float, 
 			stack.append([ch, ch_xform])
 		if cur is MeshInstance3D:
 			var mi := cur as MeshInstance3D
-			if mi.mesh == null:
+			if mi.mesh == null or mi.get_meta("workshop_replaced_hidden", false):
 				continue
 			if cur != pivot and not _is_blade_mesh(mi, pivot):
 				continue
@@ -804,6 +804,8 @@ static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_o
 
 
 static func _is_blade_mesh(mi: MeshInstance3D, pivot: Node3D) -> bool:
+	if mi == null or mi.mesh == null or mi.get_meta("workshop_replaced_hidden", false):
+		return false
 	var nm := String(mi.name).to_lower()
 	if nm == "fpvpropblurdisk" or nm == "newmotorbell" or nm.contains("motor"):
 		return false
@@ -827,6 +829,9 @@ static func _set_pivot_blades_visible(pivot: Node3D, show_blades: bool) -> void:
 			stack.append(ch)
 		if cur is MeshInstance3D and cur != pivot:
 			var mi := cur as MeshInstance3D
+			if mi.get_meta("workshop_replaced_hidden", false):
+				mi.visible = false
+				continue
 			if _is_blade_mesh(mi, pivot):
 				mi.visible = show_blades
 
@@ -907,13 +912,26 @@ static func _node_pos_in_model_parent(node: Node3D, model: Node3D) -> Vector3:
 
 
 static func _assign_motor_slots(model: Node3D, pivots: Array[Node3D]) -> void:
+	var use_spatial := model != null and absf(model.rotation.y) > 0.1 and pivots.size() > 1
 	for i in range(pivots.size()):
 		var pv := pivots[i]
 		if pv == null or not is_instance_valid(pv):
 			continue
 		var nm := String(pv.name).to_lower()
 		var slot := i % 4
-		if nm.contains("_fl") or nm.ends_with("fl"):
+		if use_spatial:
+			var mp := _node_pos_in_model_parent(pv, model)
+			var front := mp.z <= 0.0
+			var left := mp.x <= 0.0
+			if front and left:
+				slot = 0
+			elif front and not left:
+				slot = 1
+			elif not front and not left:
+				slot = 2
+			else:
+				slot = 3
+		elif nm.contains("_fl") or nm.ends_with("fl"):
 			slot = 0
 		elif nm.contains("_fr") or nm.ends_with("fr"):
 			slot = 1
@@ -949,6 +967,9 @@ static func _set_blades_deformed(pivot: Node3D, chipped: bool) -> void:
 			stack.append(ch)
 		if cur is MeshInstance3D and cur != pivot:
 			var mi := cur as MeshInstance3D
+			if mi.get_meta("workshop_replaced_hidden", false):
+				mi.visible = false
+				continue
 			if _is_blade_mesh(mi, pivot):
 				if not mi.has_meta("_orig_blade_scale"):
 					mi.set_meta("_orig_blade_scale", mi.scale)

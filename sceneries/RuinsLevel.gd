@@ -1604,7 +1604,8 @@ func _place_drone_over_ground() -> void:
 		fc.reset()
 	d.freeze = true
 	var existing_model := d.get_node_or_null("DroneModel")
-	if existing_model == null or int(existing_model.get_meta("preset_index", -1)) != Global.drone_preset:
+	if existing_model == null or int(existing_model.get_meta("preset_index", -1)) != Global.drone_preset \
+			or int(existing_model.get_meta("workshop_config_rev", -1)) != DroneCatalog.get_workshop_config_revision():
 		DroneCatalog.apply_to_drone(d, Global.drone_preset)
 	else:
 		_sync_fpv_drone_model(false, false, true)

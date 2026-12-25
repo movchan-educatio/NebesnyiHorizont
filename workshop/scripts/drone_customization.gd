@@ -28,9 +28,14 @@ const WorkshopIconsScript = preload("res://workshop/scripts/workshop_icons.gd")
 static var _loaded: bool = false
 static var _active_by_preset: Dictionary = {} # int preset_index -> DroneConfiguration
 static var _last_recovery_notice: String = ""
+static var _config_revision: int = 0
 ## Temporarily set true by WorkshopPreview / WorkshopThumbnailRenderer when attaching
 ## a pristine factory model before taking its initial material & hardpoint snapshot.
 static var suppress_auto_apply: bool = false
+
+
+static func get_config_revision() -> int:
+	return _config_revision
 
 
 static func _try_parse_json(path: String) -> Dictionary:
@@ -140,18 +145,21 @@ static func save_active_config(preset_index: int, config: ConfigScript) -> Error
 		var copy := config.clone_config() as ConfigScript
 		copy.drone_preset_index = preset_index
 		_active_by_preset[preset_index] = copy
+	_config_revision += 1
 	return _save_to_disk()
 
 
 static func clear_active_config(preset_index: int) -> Error:
 	_ensure_loaded()
 	_active_by_preset.erase(preset_index)
+	_config_revision += 1
 	return _save_to_disk()
 
 
 static func reload_from_disk() -> void:
 	_loaded = false
 	_ensure_loaded()
+	_config_revision += 1
 
 
 static func get_last_recovery_notice() -> String:
@@ -208,9 +216,13 @@ static func _clear_legacy_paint_overlays(model: Node3D) -> void:
 
 ## Applies the active Workshop configuration (modular parts, LEDs, paint, PBR materials,
 ## liveries, and cached stickers) to a newly attached drone model.
+## When `prune_replaced` is true (default for flight/hangar/multiplayer models),
+## stock meshes replaced by Workshop modules are physically removed (`queue_free()`)
+## so they can never resurface or render under custom geometry.
 ## Returns true when a custom Workshop configuration was applied.
 static func apply_to_model(model: Node3D, preset_index: int,
-		config_override: ConfigScript = null, quality_level: int = -1) -> bool:
+		config_override: ConfigScript = null, quality_level: int = -1,
+		prune_replaced: bool = true) -> bool:
 	if model == null or not is_instance_valid(model):
 		return false
 	if config_override == null and suppress_auto_apply:
@@ -232,6 +244,8 @@ static func apply_to_model(model: Node3D, preset_index: int,
 	if cls.is_empty():
 		cls = PartClassifier.classify_model(model, preset_index)
 	MaterialManager.apply_configuration(model, cls, cfg, q_tier)
+	if prune_replaced:
+		PartsManager.prune_replaced_stock_meshes(model)
 	return true
 
 

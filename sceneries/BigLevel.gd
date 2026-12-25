@@ -805,9 +805,12 @@ func _ready() -> void:
 	var preset_drone := get_node_or_null("Drone")
 	if preset_drone != null:
 		# Level._ready() already applies Global.drone_preset before BigLevel
-		# runs.  Only re-apply when the preset actually changed (e.g. an env
-		# override); a second full apply duplicated model/rig setup at startup.
-		if (int(preset_drone.get("current_preset_index")) if preset_drone.get("current_preset_index") != null else 0) != Global.drone_preset:
+		# runs.  Only re-apply when the preset or active Workshop config changed.
+		var cur_model := preset_drone.get_node_or_null("DroneModel") as Node3D
+		var cur_preset := int(preset_drone.get("current_preset_index")) if preset_drone.get("current_preset_index") != null else -1
+		var cur_rev := int(cur_model.get_meta("workshop_config_rev", -1)) if cur_model != null else -1
+		if cur_model == null or cur_preset != Global.drone_preset \
+				or cur_rev != DroneCatalog.get_workshop_config_revision():
 			DroneCatalog.apply_to_drone(preset_drone, Global.drone_preset)
 		_model_root = preset_drone.get_node_or_null("DroneModel") as Node3D
 
@@ -11212,13 +11215,15 @@ func _find_model_payload(node: Node) -> Node3D:
 		return node as Node3D
 	if node is MeshInstance3D:
 		var n := String(node.name).to_lower()
-		if n.contains("morkovka_morkva") or n.contains("pg7") or n == "object_4" \
-				or n.contains("warhead"):
+		if n.contains("morkovka_morkva") or n.contains("pg7") or n.contains("warhead"):
 			return node as Node3D
 	for child in node.get_children():
 		var found := _find_model_payload(child)
 		if found != null:
 			return found
+	if node is MeshInstance3D and String(node.name).to_lower() == "object_4" \
+			and not node.get_meta("workshop_replaced_hidden", false):
+		return node as Node3D
 	return null
 
 
@@ -11237,6 +11242,9 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 		if node.name == "VolumetricMuzzleFlash":
 			return
 		var mi := node as MeshInstance3D
+		if mi.get_meta("workshop_replaced_hidden", false) or mi.get_meta("workshop_led_disabled", false):
+			mi.visible = false
+			return
 		var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
 				and not Global.combat_training
 		var n2 := String(mi.name).to_lower()
@@ -13918,6 +13926,10 @@ func _configure_fixed_wing_fpv(node: Node) -> void:
 	var hide_warhead := is_freestyle or _has_mounted_weapon() or not _has_hanging_warhead()
 	if node is MeshInstance3D:
 		if node.name == "VolumetricMuzzleFlash":
+			return
+		var fmi := node as MeshInstance3D
+		if fmi.get_meta("workshop_replaced_hidden", false) or fmi.get_meta("workshop_led_disabled", false):
+			fmi.visible = false
 			return
 		if _is_mounted_weapon_node(node):
 			(node as MeshInstance3D).visible = true

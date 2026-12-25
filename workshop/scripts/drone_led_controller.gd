@@ -256,16 +256,22 @@ static func _restore_native_leds(model: Node3D, classification: Dictionary) -> v
 static func _build_led_rig(model: Node3D, hardpoints: Dictionary) -> Node3D:
 	var rig := Node3D.new()
 	rig.name = RIG_NODE_NAME
+	var yaw_off := float(hardpoints.get("yaw_offset", 0.0))
+	if absf(yaw_off) > 0.001:
+		rig.rotation.y = -yaw_off
 	model.add_child(rig)
 	_populate_led_meshes(rig, hardpoints)
 	return rig
 
 
 static func _reposition_led_rig(rig: Node3D, hardpoints: Dictionary) -> void:
+	var yaw_off := float(hardpoints.get("yaw_offset", 0.0))
+	rig.rotation.y = -yaw_off if absf(yaw_off) > 0.001 else 0.0
 	var sig := str(hardpoints.get("frame_sig", ""))
 	if str(rig.get_meta("frame_sig", "")) == sig and rig.get_child_count() > 0:
 		return
 	for ch in rig.get_children():
+		rig.remove_child(ch)
 		ch.queue_free()
 	_populate_led_meshes(rig, hardpoints)
 

@@ -314,14 +314,8 @@ func _ready() -> void:
 	motors = [$Motor1, $Motor2, $Motor3, $Motor4]
 	_drone_model = get_node_or_null("DroneModel") as Node3D
 	_rpms.resize(motors.size())
-	# Hide legacy stock prototype visuals (Frame1 and Motor1 meshes)
-	if frame != null:
-		_hide_all_visuals(frame)
-	for motor in motors:
-		_hide_all_visuals(motor)
-		if motor.get("propeller") != null:
-			motor.propeller.suppressed = true
-			_hide_all_visuals(motor.propeller)
+	# Permanently remove/disable legacy prototype visuals (Frame1, Motor1, Propeller1, LEDMode)
+	clear_legacy_stock_visuals()
 
 	flight_controller.set_motors(motors)
 #	var prop = motors[0].propeller
@@ -2017,6 +2011,65 @@ func _hide_all_visuals(node: Node) -> void:
 		(node as VisualInstance3D).visible = false
 	for child in node.get_children():
 		_hide_all_visuals(child)
+
+
+## Guarantees that the stock prototype scene meshes (Frame1, Motor1, Propeller1, LEDMode)
+## never render underneath the active DroneModel or Workshop custom airframe, while
+## preserving physical CollisionShape3D, Motor/Propeller simulation nodes and FPVCamera.
+func clear_legacy_stock_visuals() -> void:
+	var frame := get_node_or_null("Frame")
+	if frame != null and is_instance_valid(frame):
+		var frame_vis: Array[Node] = []
+		for ch in frame.find_children("*", "VisualInstance3D", true, false):
+			frame_vis.append(ch)
+		for v in frame_vis:
+			if is_instance_valid(v):
+				var vp := v.get_parent()
+				if vp != null:
+					vp.remove_child(v)
+				v.queue_free()
+		if frame is Node3D:
+			(frame as Node3D).visible = false
+	for motor in motors:
+		if motor == null or not is_instance_valid(motor):
+			continue
+		_hide_all_visuals(motor)
+		var prop = motor.get("propeller")
+		if prop != null and is_instance_valid(prop):
+			prop.suppressed = true
+			prop.set_process(false)
+			if prop.has_method("set_visibility"):
+				prop.call("set_visibility", false)
+			var blur_disk := prop.get_node_or_null("PropBlurDisk") as VisualInstance3D
+			if blur_disk != null:
+				blur_disk.visible = false
+			_hide_all_visuals(prop)
+	var led_mode := get_node_or_null("LEDMode")
+	if led_mode != null and is_instance_valid(led_mode):
+		_hide_all_visuals(led_mode)
+		if led_mode is Node3D:
+			(led_mode as Node3D).visible = false
+
+
+## Removes and frees every dynamically attached DroneModel under this Drone before
+## mounting a newly built or updated model (re-applying Workshop tuning, switching
+## drone presets, resetting back to factory stock, or respawning).
+func clear_dynamic_drone_models() -> void:
+	var to_remove: Array[Node] = []
+	for child in get_children():
+		if not is_instance_valid(child):
+			continue
+		if child.name == "DroneModel" or child.is_in_group("drone_model"):
+			to_remove.append(child)
+	for old in to_remove:
+		remove_child(old)
+		old.queue_free()
+	_drone_model = null
+
+
+func set_active_drone_model(model: Node3D) -> void:
+	_drone_model = model
+	clear_legacy_stock_visuals()
 
 
 func is_prop_damage_enabled() -> bool:
