@@ -16,6 +16,7 @@ signal camera_tilt_changed(tilt_deg: float)
 signal fpv_view_requested()
 signal compatibility_message(msg: String, is_error: bool)
 signal reset_category_requested(category_id: String)
+signal part_favorite_toggled(part_id: String, is_favorite: bool)
 
 const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 const PartDefScript = preload("res://workshop/resources/drone_part_definition.gd")
@@ -24,6 +25,7 @@ const StatsCalc = preload("res://workshop/resources/drone_stats_calculator.gd")
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
 const PreviewScript = preload("res://workshop/scripts/workshop_preview.gd")
+const FavoritesScript = preload("res://workshop/scripts/workshop_favorites.gd")
 
 const QUICK_SWATCHES: Array[String] = [
 	"#16191D", "#25282D", "#89939D", "#F5F7F8",
@@ -38,6 +40,7 @@ var _parts: Dictionary = {}
 var _active_stickers_count: int = 0
 var _spin_mode: int = PreviewScript.SpinMode.IDLE
 var _active_prop_corner: String = "FL"
+var _favorites_only: bool = false
 
 # Pending frame change requiring player confirmation (auto-adjustments / sticker notice)
 var _pending_part_id: String = ""
@@ -114,20 +117,51 @@ func _build_parts_catalog_grid(en: bool) -> void:
 	if _category == "accessories":
 		var equipped_cnt := (_parts.get("accessories", []) as Array).size()
 		hdr_txt = ThemeTokens.tx("МОДУЛЬНІ АКСЕСУАРИ (%d/%d)", "MODULAR ACCESSORIES (%d/%d)") % [equipped_cnt, list.size()]
-	add_child(ThemeTokens.make_section_header(hdr_txt))
+
+	var hdr_row := HBoxContainer.new()
+	hdr_row.add_theme_constant_override("separation", 6)
+	add_child(hdr_row)
+
+	var hdr_lbl := ThemeTokens.make_section_header(hdr_txt)
+	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_row.add_child(hdr_lbl)
+
+	var fav_filter := Button.new()
+	fav_filter.name = "PartsFavFilterBtn"
+	var cat_fav_cnt := FavoritesScript.get_favorite_parts(_category).size()
+	fav_filter.text = "★ (%d)" % cat_fav_cnt if cat_fav_cnt > 0 else "★"
+	fav_filter.tooltip_text = ThemeTokens.tx("Показати лише улюблені деталі", "Filter favorite parts")
+	fav_filter.custom_minimum_size = Vector2(44, 24)
+	fav_filter.add_theme_font_size_override("font_size", 10)
+	ThemeTokens.apply_button(fav_filter, "selected" if _favorites_only else "ghost", 6, 6, 2)
+	fav_filter.pressed.connect(func():
+		_favorites_only = not _favorites_only
+		_rebuild()
+	)
+	hdr_row.add_child(fav_filter)
 
 	var is_multi := (_category == "accessories")
 	var equipped_id := str(_parts.get(_category, PartDefScript.get_default_part_id(_category)))
 	var equipped_accs: Array = _parts.get("accessories", [])
 	var accent_c := ThemeTokens.accent()
+	var shown := 0
 
 	for raw_p in list:
 		var part := raw_p as PartDefScript
 		if part == null:
 			continue
+		var is_fav := FavoritesScript.is_part_favorite(part.id)
+		if _favorites_only and not is_fav:
+			continue
+		shown += 1
 		var is_equipped := equipped_accs.has(part.id) if is_multi else (part.id == equipped_id)
 		var compat := StatsCalc.check_part_compatibility(_preset_idx, _parts, part.id, _active_stickers_count)
 		var is_ok := bool(compat.get("compatible", true))
+
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation", 4)
+		add_child(row)
 
 		var card := Button.new()
 		card.name = "PartCard_" + part.id
@@ -149,8 +183,8 @@ func _build_parts_catalog_grid(en: bool) -> void:
 			var errs: Array = compat.get("errors", [])
 			if not errs.is_empty():
 				sub_line = str(errs[0])
-		elif sub_line.length() > 54:
-			sub_line = sub_line.substr(0, 52) + "…"
+		elif sub_line.length() > 50:
+			sub_line = sub_line.substr(0, 48) + "…"
 
 		card.text = "%s%s\n%s" % [status_prefix, part.get_label(en), sub_line]
 		card.icon = PartDefScript.get_part_thumbnail(part.id, accent_c if is_equipped else ThemeTokens.text_secondary())
@@ -159,9 +193,30 @@ func _build_parts_catalog_grid(en: bool) -> void:
 		card.add_theme_constant_override("h_separation", 10)
 		card.add_theme_font_size_override("font_size", 11)
 		ThemeTokens.apply_button(card, "selected" if is_equipped else ("ghost" if not is_ok else "default"), 8, 8, 5)
-
 		card.pressed.connect(_on_part_card_pressed.bind(part.id, is_multi))
-		add_child(card)
+		row.add_child(card)
+
+		var fb := Button.new()
+		fb.name = "PartFav_" + part.id
+		fb.text = "★" if is_fav else "☆"
+		fb.tooltip_text = ThemeTokens.tx("Додати деталь в улюблені", "Bookmark favorite part")
+		fb.custom_minimum_size = Vector2(32, 56)
+		fb.add_theme_font_size_override("font_size", 14)
+		ThemeTokens.apply_button(fb, "accent_orange" if is_fav else "ghost", 8, 4, 4)
+		fb.pressed.connect(func():
+			var added := FavoritesScript.toggle_part(part.id)
+			part_favorite_toggled.emit(part.id, added)
+			_rebuild()
+		)
+		row.add_child(fb)
+
+	if shown == 0 and _favorites_only:
+		var empty_lbl := ThemeTokens.make_label(
+			ThemeTokens.tx("У цій категорії ще немає улюблених деталей. Натисніть ☆ на будь-якій картці.", "No favorite parts in this category yet. Tap ☆ on any part card."),
+			11, ThemeTokens.text_muted(), "ui"
+		)
+		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		add_child(empty_lbl)
 
 
 func _on_part_card_pressed(part_id: String, is_multi: bool) -> void:

@@ -49,6 +49,12 @@ const BuildManagerScript = preload("res://workshop/scripts/drone_build_manager.g
 const ThumbRendererScript = preload("res://workshop/scripts/workshop_thumbnail_renderer.gd")
 const PresetsEditorWidget = preload("res://workshop/scripts/workshop_presets_editor.gd")
 const WorkshopAudioScript = preload("res://workshop/scripts/workshop_audio.gd")
+const WearDefScript = preload("res://workshop/resources/drone_wear_definition.gd")
+const FavoritesScript = preload("res://workshop/scripts/workshop_favorites.gd")
+const DesignCodeScript = preload("res://workshop/scripts/workshop_design_code.gd")
+const ExplodedOverlayWidget = preload("res://workshop/scripts/workshop_exploded_overlay.gd")
+const PhotoModeWidget = preload("res://workshop/scripts/workshop_photo_mode.gd")
+const QuickEditorWidget = preload("res://workshop/scripts/workshop_quick_editor.gd")
 
 const MODULAR_PART_CATEGORIES: Array[String] = [
 	"frame", "propellers", "motors", "battery", "camera", "antenna", "accessories"
@@ -56,6 +62,7 @@ const MODULAR_PART_CATEGORIES: Array[String] = [
 
 const CATEGORIES := [
 	{"id": "drones", "icon": "◈", "ua": "МОЇ ДРОНИ", "en": "MY DRONES"},
+	{"id": "quick", "icon": "⚡", "ua": "ШВИДКИЙ", "en": "QUICK"},
 	{"id": "presets", "icon": "✦", "ua": "ПРЕСЕТИ", "en": "PRESETS"},
 	{"id": "paint", "icon": "●", "ua": "ФАРБУВАННЯ", "en": "PAINT"},
 	{"id": "materials", "icon": "◇", "ua": "МАТЕРІАЛИ", "en": "MATERIALS"},
@@ -145,6 +152,13 @@ var _gen_mode: String = "dark_premium"
 var _gen_locks: Dictionary = DesignGenScript.make_default_locks()
 var _last_gen_palette: Dictionary = {}
 
+# Stage 8 Premium Features: Photo Mode, Exploded View, Before/After, Wear & Dirt, Favorites, Quick Studio
+var _exploded_overlay: ExplodedOverlayWidget = null
+var _photo_mode: PhotoModeWidget = null
+var _active_quick_editor: QuickEditorWidget = null
+var _quick_subtab: String = "quick"
+var _before_after_active: bool = false
+
 # Core 3D preview & audio controller
 var _preview: PreviewScript = null
 var _audio: WorkshopAudioScript = null
@@ -167,9 +181,11 @@ var _toggle_left_btn: Button = null
 var _toggle_right_btn: Button = null
 var _undo_btn: Button = null
 var _redo_btn: Button = null
+var _before_after_btn: Button = null
 var _reset_design_btn: Button = null
 var _quality_btn: Button = null
 var _lang_btn: Button = null
+var _photo_mode_btn: Button = null
 var _hide_ui_btn: Button = null
 
 # Left rail
@@ -185,6 +201,7 @@ var _cam_panel: PanelContainer = null
 var _view_buttons: Dictionary = {}     # view_id -> Button
 var _auto_rotate_btn: Button = null
 var _spin_btn: Button = null
+var _assembly_btn: Button = null
 var _reset_cam_btn: Button = null
 var _highlight_toggle_btn: Button = null
 
@@ -240,6 +257,9 @@ func _notification(what: int) -> void:
 
 
 func _handle_back_action() -> void:
+	if _photo_mode != null and _photo_mode.is_photo_mode_active():
+		set_photo_mode_active(false)
+		return
 	if _eyedropper_3d_mode:
 		_eyedropper_3d_mode = false
 		if _active_color_picker != null and is_instance_valid(_active_color_picker):
@@ -278,6 +298,8 @@ func _on_graphics_eco_changed(_enabled: bool) -> void:
 func refresh_safe_area() -> void:
 	if _hud_margin != null and _hud_margin.has_method("_refresh"):
 		_hud_margin.call("_refresh")
+	if _photo_mode != null:
+		_photo_mode.refresh_safe_area()
 	_update_restore_btn_safe_position()
 	if _menu_frame_overlay != null:
 		_menu_frame_overlay.queue_redraw()
@@ -331,6 +353,13 @@ func _build_ui() -> void:
 	_audio.name = "WorkshopAudio"
 	add_child(_audio)
 
+	# 2d. Interactive 3D-to-2D callout overlay for Exploded View (ASSEMBLY)
+	_exploded_overlay = ExplodedOverlayWidget.new()
+	_exploded_overlay.name = "WorkshopExplodedOverlay"
+	_exploded_overlay.bind_preview(_preview)
+	_exploded_overlay.callout_clicked.connect(_on_exploded_callout_clicked)
+	add_child(_exploded_overlay)
+
 	# 3. Safe-area responsive overlay HUD
 	_hud_margin = SafeMargins.new(_read_safe_area, Vector4i(12, 8, 12, 8))
 	_hud_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -370,6 +399,16 @@ func _build_ui() -> void:
 	ThemeTokens.apply_button(_restore_ui_btn, "selected", 999, 14, 6)
 	_restore_ui_btn.pressed.connect(func(): _set_ui_hidden(false))
 	add_child(_restore_ui_btn)
+
+	# 5. Stage 8 Dedicated Photo Mode Studio Overlay
+	_photo_mode = PhotoModeWidget.new()
+	_photo_mode.name = "WorkshopPhotoMode"
+	add_child(_photo_mode)
+	_photo_mode.setup(_preview, Callable(self, "_read_safe_area"))
+	_photo_mode.photo_mode_closed.connect(_on_photo_mode_closed)
+	_photo_mode.snapshot_saved.connect(_on_photo_snapshot_saved)
+	_photo_mode.spin_cycle_requested.connect(_on_cycle_spin)
+	_photo_mode.explode_toggle_requested.connect(_on_toggle_exploded_view)
 
 
 func _build_top_bar() -> Control:
@@ -479,6 +518,22 @@ func _build_top_bar() -> Control:
 	_redo_btn.pressed.connect(_on_redo_pressed)
 	h.add_child(_redo_btn)
 
+	# Stage 8-C: Hold-to-compare Before / After button
+	_before_after_btn = Button.new()
+	_before_after_btn.name = "BeforeAfterButton"
+	_before_after_btn.text = "◐"
+	_before_after_btn.disabled = true
+	_before_after_btn.custom_minimum_size = Vector2(36, 36)
+	_before_after_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(_before_after_btn, "ghost", 8, 8, 4)
+	_before_after_btn.button_down.connect(func(): set_before_after_active(true))
+	_before_after_btn.button_up.connect(func(): set_before_after_active(false))
+	_before_after_btn.focus_exited.connect(func():
+		if _before_after_active:
+			set_before_after_active(false)
+	)
+	h.add_child(_before_after_btn)
+
 	_reset_design_btn = Button.new()
 	_reset_design_btn.name = "ResetDesignButton"
 	_reset_design_btn.custom_minimum_size = Vector2(36, 36)
@@ -503,6 +558,16 @@ func _build_top_bar() -> Control:
 	ThemeTokens.apply_button(_toggle_right_btn, "ghost", 8, 8, 6)
 	_toggle_right_btn.pressed.connect(_on_toggle_right_drawer)
 	h.add_child(_toggle_right_btn)
+
+	# Stage 8-A: Dedicated Studio Photo Mode button
+	_photo_mode_btn = Button.new()
+	_photo_mode_btn.name = "PhotoModeButton"
+	_photo_mode_btn.text = "📷"
+	_photo_mode_btn.custom_minimum_size = Vector2(38, 36)
+	_photo_mode_btn.add_theme_font_size_override("font_size", 13)
+	ThemeTokens.apply_button(_photo_mode_btn, "ghost", 8, 7, 4)
+	_photo_mode_btn.pressed.connect(func(): set_photo_mode_active(true))
+	h.add_child(_photo_mode_btn)
 
 	_hide_ui_btn = Button.new()
 	_hide_ui_btn.name = "HideUIButton"
@@ -675,6 +740,15 @@ func _build_middle_row() -> Control:
 	_spin_btn.pressed.connect(_on_cycle_spin)
 	actions_row.add_child(_spin_btn)
 
+	# Stage 8-B: Exploded View (ASSEMBLY) toggle
+	_assembly_btn = Button.new()
+	_assembly_btn.name = "AssemblyExplodeButton"
+	_assembly_btn.custom_minimum_size = Vector2(0, 28)
+	_assembly_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(_assembly_btn, "ghost", 6, 10, 3)
+	_assembly_btn.pressed.connect(_on_toggle_exploded_view)
+	actions_row.add_child(_assembly_btn)
+
 	_highlight_toggle_btn = Button.new()
 	_highlight_toggle_btn.name = "HighlightToggleButton"
 	_highlight_toggle_btn.custom_minimum_size = Vector2(0, 28)
@@ -801,6 +875,7 @@ func _connect_preview_signals() -> void:
 	_preview.part_clicked.connect(_on_preview_part_clicked)
 	_preview.surface_clicked.connect(_on_preview_surface_clicked)
 	_preview.spin_mode_changed.connect(_on_spin_mode_changed)
+	_preview.exploded_view_changed.connect(_on_exploded_view_changed)
 	_history.history_changed.connect(_on_history_changed)
 
 	var cam := _preview.get_workshop_camera()
@@ -811,6 +886,7 @@ func _connect_preview_signals() -> void:
 	var env := _preview.get_studio_environment()
 	if env != null:
 		env.lighting_mode_changed.connect(_on_lighting_mode_changed)
+		env.environment_style_changed.connect(_on_env_style_changed)
 
 
 func _load_preview_drone(preset_idx: int, snap_camera: bool = true) -> void:
@@ -820,6 +896,7 @@ func _load_preview_drone(preset_idx: int, snap_camera: bool = true) -> void:
 	_eyedropper_3d_mode = false
 	_sticker_place_3d_mode = false
 	_live_dragging_sticker = false
+	_before_after_active = false
 	_active_preset_id = ""
 	_active_build_id = ""
 	var did := str(DroneCatalog.preset(_preview_preset).get("id", ""))
@@ -1091,10 +1168,13 @@ func _rebuild_inspector() -> void:
 	_active_lighting_editor = null
 	_active_stats_panel = null
 	_active_presets_editor = null
+	_active_quick_editor = null
 	for ch in _inspector_vbox.get_children():
 		ch.queue_free()
 
-	if _active_category == "presets":
+	if _active_category == "quick":
+		_populate_quick_inspector()
+	elif _active_category == "presets":
 		_populate_presets_inspector()
 	elif _active_category == "paint":
 		_populate_paint_inspector()
@@ -1673,9 +1753,40 @@ func _populate_materials_inspector() -> void:
 	_active_material_selector.material_selected.connect(_on_material_selected)
 	_active_material_selector.material_params_changed.connect(_on_material_params_changed)
 	_active_material_selector.reset_material_requested.connect(_on_reset_current_material_default)
+	_active_material_selector.material_favorite_toggled.connect(func(_mid: String, added: bool):
+		if _audio != null:
+			_audio.play_select(1.12 if added else 0.92)
+		_show_toast(ThemeTokens.tx("★ Матеріал додано в улюблені", "★ Material bookmarked") if added else ThemeTokens.tx("☆ Прибрано з улюблених", "☆ Removed from favorites"), ThemeTokens.accent())
+	)
 	_inspector_vbox.add_child(_active_material_selector)
 
 	_inspector_vbox.add_child(_make_divider())
+
+	# Quick Wear & Dirt + CLEAN DRONE access right from Materials
+	var wear_row := HBoxContainer.new()
+	wear_row.add_theme_constant_override("separation", 6)
+	_inspector_vbox.add_child(wear_row)
+
+	var open_wear_btn := Button.new()
+	open_wear_btn.text = ThemeTokens.tx("🌧  Зношення та бруд →", "🌧  Wear & Dirt →")
+	open_wear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	open_wear_btn.custom_minimum_size = Vector2(0, 32)
+	open_wear_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(open_wear_btn, "default", 7, 8, 4)
+	open_wear_btn.pressed.connect(func():
+		_quick_subtab = "wear"
+		_on_category_selected("quick")
+	)
+	wear_row.add_child(open_wear_btn)
+
+	if _working_config != null and _working_config.has_wear():
+		var q_clean := Button.new()
+		q_clean.text = ThemeTokens.tx("✨ Очистити", "✨ Clean")
+		q_clean.custom_minimum_size = Vector2(0, 32)
+		q_clean.add_theme_font_size_override("font_size", 11)
+		ThemeTokens.apply_button(q_clean, "primary", 7, 10, 4)
+		q_clean.pressed.connect(_on_clean_drone_pressed)
+		wear_row.add_child(q_clean)
 
 	var open_paint_btn := Button.new()
 	open_paint_btn.text = ThemeTokens.tx("●  Перейти до палітри кольорів →", "●  Open Color Palette & Picker →")
@@ -1881,6 +1992,12 @@ func _populate_presets_inspector() -> void:
 	_active_presets_editor.delete_build_requested.connect(_on_delete_my_build_requested)
 	_active_presets_editor.toggle_favorite_requested.connect(_on_toggle_favorite_build_requested)
 	_active_presets_editor.restore_factory_requested.connect(_on_reset_design_pressed)
+	_active_presets_editor.design_code_imported.connect(_on_design_code_imported)
+	_active_presets_editor.preset_favorite_toggled.connect(func(_pid: String, added: bool):
+		if _audio != null:
+			_audio.play_select(1.12 if added else 0.92)
+		_show_toast(ThemeTokens.tx("★ Стиль додано в улюблені", "★ Preset bookmarked") if added else ThemeTokens.tx("☆ Прибрано з улюблених", "☆ Removed from favorites"), ThemeTokens.accent())
+	)
 	_inspector_vbox.add_child(_active_presets_editor)
 
 
@@ -2317,6 +2434,11 @@ func _populate_parts_inspector() -> void:
 		_show_toast(msg, ThemeTokens.error() if is_err else ThemeTokens.warning())
 	)
 	_active_parts_editor.reset_category_requested.connect(_on_reset_category_parts)
+	_active_parts_editor.part_favorite_toggled.connect(func(_pid: String, added: bool):
+		if _audio != null:
+			_audio.play_select(1.12 if added else 0.92)
+		_show_toast(ThemeTokens.tx("★ Деталь додано в улюблені", "★ Part bookmarked") if added else ThemeTokens.tx("☆ Прибрано з улюблених", "☆ Removed from favorites"), ThemeTokens.accent())
+	)
 	_inspector_vbox.add_child(_active_parts_editor)
 
 	_inspector_vbox.add_child(_make_divider())
@@ -2974,10 +3096,354 @@ func _set_ui_hidden(hidden: bool) -> void:
 		_hud_margin.visible = not hidden
 	if _menu_frame_overlay != null:
 		_menu_frame_overlay.visible = not hidden
+	if _exploded_overlay != null:
+		_exploded_overlay.set_suppressed(hidden or is_photo_mode_active())
 	if _restore_ui_btn != null:
 		_restore_ui_btn.visible = hidden
 		if hidden:
 			_update_restore_btn_safe_position()
+
+
+# ==============================================================================
+# STAGE 8 PREMIUM FEATURES: PHOTO MODE, EXPLODED VIEW, BEFORE/AFTER,
+# WEAR & DIRT, DESIGN CODE, FAVORITES HUB & QUICK CUSTOMIZATION
+# ==============================================================================
+func is_photo_mode_active() -> bool:
+	return _photo_mode != null and _photo_mode.is_photo_mode_active()
+
+
+func set_photo_mode_active(active: bool) -> void:
+	if _photo_mode == null:
+		return
+	if active == _photo_mode.is_photo_mode_active():
+		return
+	if active:
+		if _before_after_active:
+			set_before_after_active(false)
+		_ui_hidden = false
+		if _hud_margin != null:
+			_hud_margin.visible = false
+		if _menu_frame_overlay != null:
+			_menu_frame_overlay.visible = false
+		if _restore_ui_btn != null:
+			_restore_ui_btn.visible = false
+		if _exploded_overlay != null:
+			_exploded_overlay.set_suppressed(true)
+		var bname := _working_config.build_name if _working_config != null else "Factory"
+		_photo_mode.enter_photo_mode(_preview_preset, bname)
+		if _audio != null:
+			_audio.play_camera_focus()
+	else:
+		_photo_mode.exit_photo_mode()
+
+
+func _on_photo_mode_closed() -> void:
+	if _hud_margin != null:
+		_hud_margin.visible = not _ui_hidden
+	if _menu_frame_overlay != null:
+		_menu_frame_overlay.visible = not _ui_hidden
+	if _exploded_overlay != null:
+		_exploded_overlay.set_suppressed(_ui_hidden)
+	_update_lighting_button_styles()
+	_update_quick_view_styles()
+	_refresh_studio_action_buttons()
+	_update_focus_pill()
+
+
+func _on_photo_snapshot_saved(res: Dictionary) -> void:
+	if _audio != null:
+		_audio.play_photo_shutter()
+	if bool(res.get("ok", false)):
+		_show_toast(
+			ThemeTokens.tx("📷 Знімок збережено: %s", "📷 Snapshot saved: %s") % str(res.get("filename", "")),
+			ThemeTokens.success()
+		)
+
+
+func is_before_after_active() -> bool:
+	return _before_after_active
+
+
+func set_before_after_active(active: bool) -> void:
+	if _preview == null or _working_config == null or _saved_config == null:
+		return
+	if active == _before_after_active:
+		return
+	if active:
+		var has_unsaved := not _working_config.equals_config(_saved_config)
+		if not has_unsaved and _working_config.is_factory():
+			return
+		_before_after_active = true
+		var did := str(DroneCatalog.preset(_preview_preset).get("id", ""))
+		var compare_cfg: ConfigScript = _saved_config if has_unsaved else ConfigScript.create_default(_preview_preset, did)
+		_preview.apply_configuration(compare_cfg)
+		if _audio != null:
+			_audio.play_select(0.92)
+	else:
+		_before_after_active = false
+		_preview.apply_configuration(_working_config, _selected_sticker_uid if _live_dragging_sticker else "")
+		if _audio != null:
+			_audio.play_select(1.06)
+	_update_before_after_button_style()
+	_update_focus_pill()
+
+
+func _update_before_after_button_style() -> void:
+	if _before_after_btn == null:
+		return
+	var can_cmp := (_working_config != null and _saved_config != null) \
+			and ((not _working_config.equals_config(_saved_config)) or (not _working_config.is_factory()))
+	_before_after_btn.disabled = not can_cmp
+	ThemeTokens.apply_button(_before_after_btn, "accent_orange" if _before_after_active else "ghost", 8, 7, 4)
+
+
+func set_exploded_view(enabled: bool, instant: bool = false) -> void:
+	if _preview == null:
+		return
+	_preview.set_exploded_view(enabled, instant)
+
+
+func is_exploded_view() -> bool:
+	return _preview != null and _preview.is_exploded_view()
+
+
+func _on_toggle_exploded_view() -> void:
+	if _preview == null:
+		return
+	_preview.toggle_exploded_view(false)
+
+
+func _on_exploded_view_changed(enabled: bool) -> void:
+	if _audio != null:
+		_audio.play_exploded_toggle(enabled)
+	_refresh_studio_action_buttons()
+	if _photo_mode != null and _photo_mode.is_photo_mode_active():
+		_photo_mode.refresh_ui()
+	_update_focus_pill()
+	_show_toast(
+		ThemeTokens.tx("◫ Розбирання (ASSEMBLY): натисніть на деталь або підпис для заміни", "◫ Exploded View (ASSEMBLY): tap any part or callout to customize") if enabled
+		else ThemeTokens.tx("◫ Дрон зібрано", "◫ Drone reassembled"),
+		ThemeTokens.accent()
+	)
+
+
+func _on_exploded_callout_clicked(category_id: String, zone_id: String) -> void:
+	_selected_zone = zone_id
+	_selected_mesh_name = ""
+	if PartClassifier.is_paintable_zone(zone_id):
+		_active_paint_zone = zone_id
+	_active_category = category_id
+	_update_category_button_styles()
+	if _preview != null:
+		_preview.focus_zone(zone_id)
+	if _audio != null:
+		_audio.play_select(1.08)
+	_rebuild_inspector()
+	_update_focus_pill()
+	if _compact_mode and _should_mutually_exclude_drawers():
+		_left_drawer_open = false
+		_right_drawer_open = true
+		_apply_drawer_visibility(true)
+
+
+func _on_env_style_changed(style_id: String) -> void:
+	_update_focus_pill()
+	if _photo_mode != null and _photo_mode.is_photo_mode_active():
+		_photo_mode.refresh_ui()
+	if _active_category == "quick" and _active_quick_editor != null and is_instance_valid(_active_quick_editor):
+		_active_quick_editor.set_state(_preview_preset, _working_config, style_id, _quick_subtab)
+
+
+func _populate_quick_inspector() -> void:
+	var hdr := ThemeTokens.make_label(
+		ThemeTokens.tx("ШВИДКИЙ ТЮНІНГ ТА СТУДІЯ", "QUICK STUDIO & TOOLS"),
+		16, ThemeTokens.text_primary(), "display"
+	)
+	_inspector_vbox.add_child(hdr)
+
+	var env_style := "studio"
+	if _preview != null and _preview.get_studio_environment() != null:
+		env_style = _preview.get_studio_environment().get_environment_style()
+
+	_active_quick_editor = QuickEditorWidget.new()
+	_active_quick_editor.name = "WorkshopQuickEditor"
+	_active_quick_editor.set_state(_preview_preset, _working_config, env_style, _quick_subtab)
+	_active_quick_editor.quick_style_requested.connect(_on_quick_style_requested)
+	_active_quick_editor.quick_color_changed.connect(_on_quick_color_changed)
+	_active_quick_editor.quick_prop_changed.connect(_on_quick_prop_changed)
+	_active_quick_editor.quick_apply_requested.connect(_on_apply_pressed)
+	_active_quick_editor.environment_style_selected.connect(_on_environment_style_selected)
+	_active_quick_editor.wear_changed.connect(_on_wear_changed)
+	_active_quick_editor.clean_drone_requested.connect(_on_clean_drone_pressed)
+	_active_quick_editor.favorite_color_applied.connect(_on_favorite_color_applied)
+	_active_quick_editor.favorite_material_applied.connect(_on_favorite_material_applied)
+	_active_quick_editor.favorite_part_applied.connect(_on_favorite_part_applied)
+	_active_quick_editor.favorite_preset_applied.connect(_on_design_preset_selected)
+	_active_quick_editor.favorite_build_applied.connect(func(bid: String): _on_load_my_build_requested(bid, false))
+	_inspector_vbox.add_child(_active_quick_editor)
+
+
+func _on_quick_style_requested(preset_id: String) -> void:
+	_quick_subtab = "quick"
+	_on_design_preset_selected(preset_id)
+
+
+func _on_quick_color_changed(role: String, color: Color) -> void:
+	if _working_config == null or _preview == null:
+		return
+	_quick_subtab = "quick"
+	var cls := _preview.get_classification()
+	MaterialManager.apply_whole_drone_color(_working_config, role, color, cls)
+	if role == "accent":
+		var pts := _working_config.get_parts()
+		var hx := PaletteScript.to_hex(color)
+		pts["prop_front_color"] = hx
+		pts["prop_all_color"] = hx
+		pts["motor_band_color"] = hx
+		pts["frame_standoff_color"] = hx
+		_working_config.set_parts(pts)
+	_apply_working_config()
+	_commit_history()
+	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_select(1.06)
+
+
+func _on_quick_prop_changed(prop_part_id: String, prop_material: String) -> void:
+	if _working_config == null:
+		return
+	_quick_subtab = "quick"
+	var pts := _working_config.get_parts()
+	pts["propellers"] = prop_part_id
+	pts["prop_material"] = prop_material
+	var meta := PartDefScript.get_prop_material_meta(prop_material)
+	if float(meta.get("opacity", 1.0)) < 0.99:
+		pts["prop_opacity"] = float(meta["opacity"])
+	pts["prop_customized"] = true
+	_working_config.set_parts(pts)
+	_apply_working_config()
+	_commit_history()
+	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_part_install()
+
+
+func _on_environment_style_selected(style_id: String) -> void:
+	_quick_subtab = "env"
+	if _preview != null and _preview.get_studio_environment() != null:
+		_preview.get_studio_environment().set_environment_style(style_id, true)
+		Global.save_menu_settings()
+	if _audio != null:
+		_audio.play_select(1.04)
+	_show_toast(
+		ThemeTokens.tx("🏠 Студія: %s", "🏠 Environment: %s") % EnvScript.get_style_label(style_id, ThemeTokens.is_en()),
+		ThemeTokens.accent()
+	)
+
+
+func _on_wear_changed(wear_dict: Dictionary, commit_hist: bool) -> void:
+	if _working_config == null:
+		return
+	_quick_subtab = "wear"
+	_working_config.set_wear(wear_dict)
+	_apply_working_config()
+	if commit_hist:
+		_commit_history()
+		_rebuild_inspector()
+		if _audio != null:
+			_audio.play_select(0.98)
+
+
+func _on_clean_drone_pressed() -> void:
+	if _working_config == null:
+		return
+	_working_config.clean_drone()
+	_apply_working_config()
+	_commit_history()
+	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_clean_drone()
+	_show_toast(ThemeTokens.tx("✨ Дрон ідеально очищено (CLEAN DRONE)", "✨ Drone washed to Factory New!"), ThemeTokens.success())
+
+
+func _on_design_code_imported(res: Dictionary) -> void:
+	if not bool(res.get("ok", false)):
+		return
+	var cfg := res.get("config", null) as ConfigScript
+	if cfg == null:
+		return
+	var target_idx := clampi(int(res.get("target_preset_idx", _preview_preset)), 0, maxi(DroneCatalog.count() - 1, 0))
+	var locked := bool(res.get("drone_locked", false))
+	if not locked and target_idx != _preview_preset:
+		_load_preview_drone(target_idx, false)
+	_working_config = cfg.clone_config()
+	_active_preset_id = ""
+	_active_build_id = ""
+	_last_gen_palette = _working_config.scheme_colors.duplicate()
+	_selected_sticker_uid = str((_working_config.stickers[-1] as Dictionary).get("uid", "")) if not _working_config.stickers.is_empty() else ""
+	_live_dragging_sticker = false
+	_apply_working_config()
+	_commit_history()
+	_rebuild_inspector()
+	if _audio != null:
+		_audio.play_confirm()
+	var warns: Array = res.get("warnings", [])
+	if not warns.is_empty():
+		_show_toast("⚠ " + str(warns[0]), ThemeTokens.warning())
+	else:
+		_show_toast(ThemeTokens.tx("✓ Код дизайну імпортовано (натисніть APPLY для збереження)", "✓ Design code imported (tap APPLY to save)"), ThemeTokens.success())
+
+
+func _on_favorite_color_applied(color: Color) -> void:
+	if _working_config == null or _preview == null:
+		return
+	_quick_subtab = "favorites"
+	MaterialManager.apply_whole_drone_color(_working_config, "accent", color, _preview.get_classification())
+	_apply_working_config()
+	_commit_history()
+	if _audio != null:
+		_audio.play_select(1.08)
+	_show_toast(ThemeTokens.tx("★ Застосовано улюблений колір: %s", "★ Applied favorite color: %s") % PaletteScript.to_hex(color), ThemeTokens.accent())
+
+
+func _on_favorite_material_applied(mat_id: String) -> void:
+	if _working_config == null:
+		return
+	_quick_subtab = "favorites"
+	_ensure_valid_active_paint_zone()
+	_working_config.set_zone_material(_active_paint_zone, mat_id)
+	_apply_working_config()
+	_commit_history()
+	if _audio != null:
+		_audio.play_select(1.05)
+	var def := MaterialDefScript.get_definition(mat_id) as MaterialDefScript
+	_show_toast(ThemeTokens.tx("★ Матеріал: %s", "★ Material: %s") % def.get_label(ThemeTokens.is_en()), ThemeTokens.accent())
+
+
+func _on_favorite_part_applied(part_id: String) -> void:
+	if _working_config == null:
+		return
+	_quick_subtab = "favorites"
+	var pdef := PartDefScript.get_part(part_id) as PartDefScript
+	if pdef == null:
+		return
+	var pts := _working_config.get_parts()
+	var compat := StatsCalc.check_part_compatibility(_preview_preset, pts, part_id, _working_config.stickers.size())
+	if not bool(compat.get("compatible", true)):
+		if _audio != null:
+			_audio.play_warning()
+		var errs: Array = compat.get("errors", [])
+		_show_toast(str(errs[0]) if not errs.is_empty() else ThemeTokens.tx("Несумісна деталь", "Incompatible part"), ThemeTokens.warning())
+		return
+	if pdef.category == "accessories":
+		_working_config.toggle_accessory(part_id, true)
+	else:
+		_working_config.set_installed_part(pdef.category, part_id)
+	_apply_working_config()
+	_commit_history()
+	if _audio != null:
+		_audio.play_part_install()
+	_show_toast(ThemeTokens.tx("★ Встановлено: %s", "★ Fitted: %s") % pdef.get_label(ThemeTokens.is_en()), ThemeTokens.success())
 
 
 func _update_restore_btn_safe_position() -> void:
@@ -3093,7 +3559,7 @@ func _apply_responsive_layout() -> void:
 		if vbtn != null:
 			vbtn.custom_minimum_size = Vector2(0, 24 if _short_mode else 28)
 			vbtn.add_theme_font_size_override("font_size", 9 if _compact_mode else 11)
-	for ab in [_auto_rotate_btn, _spin_btn, _highlight_toggle_btn, _reset_cam_btn]:
+	for ab in [_auto_rotate_btn, _spin_btn, _assembly_btn, _highlight_toggle_btn, _reset_cam_btn]:
 		if ab != null:
 			ab.custom_minimum_size = Vector2(0, 24 if _short_mode else 28)
 			ab.add_theme_font_size_override("font_size", 9 if _compact_mode else 11)
@@ -3175,6 +3641,12 @@ func _refresh_compact_labels() -> void:
 		_back_btn.text = "←" if very_narrow else ("← " + ("BACK" if en else "НАЗАД"))
 	if _reset_design_btn != null:
 		_reset_design_btn.text = "↺" if _compact_mode else ("↺ RESET" if en else "↺ СКИД")
+	if _before_after_btn != null:
+		_before_after_btn.text = "◐" if _compact_mode else ("◐ COMPARE" if en else "◐ ДО/ПІСЛЯ")
+		_before_after_btn.tooltip_text = "Hold to compare Before / After (B)" if en else "Утримуйте для порівняння До / Після (B)"
+	if _photo_mode_btn != null:
+		_photo_mode_btn.text = "📷"
+		_photo_mode_btn.tooltip_text = "Photo Studio Mode (P)" if en else "Фоторежим (P)"
 	if _cancel_btn != null:
 		_cancel_btn.text = ("✕" if very_narrow else ("CANCEL" if en else "СКАСУВАТИ"))
 	if _apply_btn != null:
@@ -3310,6 +3782,7 @@ func _update_header_state() -> void:
 			_dirty_badge.modulate.a = 1.0
 	if _reset_design_btn != null:
 		_reset_design_btn.disabled = (_working_config == null or _working_config.is_factory())
+	_update_before_after_button_style()
 
 
 func _pulse_control(ctrl: Control) -> void:
@@ -3332,6 +3805,9 @@ func _update_category_badges(classification: Dictionary) -> void:
 			continue
 		if cid == "drones":
 			lbl.text = "%d" % DroneCatalog.count()
+		elif cid == "quick":
+			var has_w := (_working_config != null and _working_config.has_wear())
+			lbl.text = "🌧" if has_w else "6"
 		elif cid == "presets":
 			var bcnt := BuildManagerScript.get_build_count(_preview_preset)
 			lbl.text = "12+%d" % bcnt if bcnt > 0 else "12"
@@ -3411,6 +3887,15 @@ func _refresh_studio_action_buttons() -> void:
 		_spin_btn.text = ("✣ %s" % sm_lbl) if _compact_mode else (("✣ Props: %s" if en else "✣ Гвинти: %s") % sm_lbl)
 		ThemeTokens.apply_button(_spin_btn, "selected" if sm != PreviewScript.SpinMode.STOPPED else "ghost", 6, ph, pv)
 
+	if _assembly_btn != null and _preview != null:
+		var exp_on := _preview.is_exploded_view()
+		if _compact_mode:
+			_assembly_btn.text = ("◫ Explode" if en else "◫ Розб.")
+		else:
+			_assembly_btn.text = ("◫ Assembly: ON" if exp_on else "◫ Assembly") if en \
+					else ("◫ Розбирання: УВІМК" if exp_on else "◫ Розбирання")
+		ThemeTokens.apply_button(_assembly_btn, "selected" if exp_on else "ghost", 6, ph, pv)
+
 	if _highlight_toggle_btn != null and _preview != null:
 		var hl_on := _preview.is_highlight_enabled()
 		if _compact_mode:
@@ -3429,20 +3914,31 @@ func _update_focus_pill() -> void:
 	if _focus_pill_lbl == null:
 		return
 	var en := ThemeTokens.is_en()
+	if _before_after_active:
+		var has_unsaved := (_working_config != null and _saved_config != null and not _working_config.equals_config(_saved_config))
+		_focus_pill_lbl.text = ("◐ BEFORE (%s)" % ("SAVED" if has_unsaved else "FACTORY")) if en \
+				else ("◐ ДО ЗМІН (%s)" % ("ЗБЕРЕЖЕНО" if has_unsaved else "ЗАВОД"))
+		return
 	var view_id := "ISOMETRIC"
 	var light_id := "STUDIO"
+	var env_id := "studio"
+	var exp_sfx := ""
 	if _preview != null:
 		if _preview.get_workshop_camera() != null:
 			view_id = _preview.get_workshop_camera().get_active_view()
 		if _preview.get_studio_environment() != null:
 			light_id = _preview.get_studio_environment().get_lighting_mode()
+			env_id = _preview.get_studio_environment().get_environment_style()
+		if _preview.is_exploded_view():
+			exp_sfx = "  ·  " + ("ASSEMBLY" if en else "РОЗБИРАННЯ")
 	var light_lbl := EnvScript.get_mode_label(light_id, en)
+	var env_sfx := (" · " + EnvScript.get_style_label(env_id, en)) if env_id != "studio" else ""
 	if not _selected_zone.is_empty():
 		var z_lbl := PartClassifier.get_zone_label(_selected_zone, en)
-		_focus_pill_lbl.text = "%s  ·  %s" % [light_lbl.to_upper(), z_lbl]
+		_focus_pill_lbl.text = "%s%s  ·  %s%s" % [light_lbl.to_upper(), env_sfx, z_lbl, exp_sfx]
 	else:
 		var v_lbl := CamScript.get_view_label(view_id, en)
-		_focus_pill_lbl.text = "%s  ·  %s" % [light_lbl.to_upper(), v_lbl]
+		_focus_pill_lbl.text = "%s%s  ·  %s%s" % [light_lbl.to_upper(), env_sfx, v_lbl, exp_sfx]
 
 
 func _show_toast(message: String, color: Color = Color(-1, -1, -1, -1)) -> void:
@@ -3489,6 +3985,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		_handle_back_action()
 		return
 
+	if event is InputEventKey:
+		var kev_all := event as InputEventKey
+		if kev_all.keycode == KEY_B and not kev_all.echo:
+			if kev_all.pressed and not is_photo_mode_active():
+				set_before_after_active(true)
+				accept_event()
+				return
+			elif not kev_all.pressed and _before_after_active:
+				set_before_after_active(false)
+				accept_event()
+				return
+
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kev := event as InputEventKey
 		var key := kev.keycode
@@ -3506,8 +4014,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				accept_event()
 				return
 		match key:
+			KEY_P:
+				set_photo_mode_active(not is_photo_mode_active())
+				accept_event()
+			KEY_E:
+				_on_toggle_exploded_view()
+				accept_event()
 			KEY_H:
-				_set_ui_hidden(not _ui_hidden)
+				if is_photo_mode_active():
+					_photo_mode.set_controls_hidden(not _photo_mode._controls_hidden)
+				else:
+					_set_ui_hidden(not _ui_hidden)
 				accept_event()
 			KEY_R:
 				_on_reset_camera()

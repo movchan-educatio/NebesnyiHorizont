@@ -7,6 +7,7 @@ extends Node3D
 ## scaling integrated with QualityManager.
 
 signal lighting_mode_changed(mode_id: String)
+signal environment_style_changed(style_id: String)
 
 enum LightingMode {
 	STUDIO,
@@ -17,6 +18,152 @@ enum LightingMode {
 }
 
 const MODE_ORDER: Array[String] = ["STUDIO", "DAYLIGHT", "SUNSET", "NIGHT", "OUTDOOR"]
+
+const ENV_STYLE_ORDER: Array[String] = [
+	"studio",
+	"garage",
+	"racing_pit",
+	"industrial",
+	"cyber_lab",
+	"outdoor_table",
+]
+
+const ENV_STYLE_META := {
+	"studio": {
+		"ua": "Проф. студія",
+		"en": "Pro Studio",
+		"desc_ua": "Темна предметна фотостудія з преміальним студійним світлом",
+		"desc_en": "Neutral dark product-photography cyclorama studio",
+		"pattern_mode": 0,
+		"default_light": "STUDIO",
+		"sky_top": Color(0.088, 0.104, 0.128),
+		"sky_horizon": Color(0.155, 0.178, 0.212),
+		"sky_bottom": Color(0.056, 0.066, 0.080),
+		"floor_color": Color(0.122, 0.140, 0.168),
+		"pattern_accent": Color("36D9FF"),
+		"ring_opacity_mult": 1.0,
+		"sky_blend": 0.0,
+	},
+	"garage": {
+		"ua": "Домашній гараж",
+		"en": "Home Garage",
+		"desc_ua": "Теплий робочий стіл із антистатичним килимком для паяння FPV",
+		"desc_en": "Warm home workbench with silicone ESD soldering mat",
+		"pattern_mode": 1,
+		"default_light": "SUNSET",
+		"sky_top": Color(0.105, 0.095, 0.088),
+		"sky_horizon": Color(0.195, 0.162, 0.132),
+		"sky_bottom": Color(0.078, 0.062, 0.050),
+		"floor_color": Color(0.215, 0.162, 0.118),
+		"pattern_accent": Color("55D890"),
+		"ring_opacity_mult": 0.45,
+		"sky_blend": 0.62,
+	},
+	"racing_pit": {
+		"ua": "Гоночний піт-стоп",
+		"en": "Racing Pit",
+		"desc_ua": "Спортивна піт-зона з гоночним поребриком і контрастними прожекторами",
+		"desc_en": "Motorsport pit pad with checkered curb and crisp race lighting",
+		"pattern_mode": 2,
+		"default_light": "STUDIO",
+		"sky_top": Color(0.068, 0.086, 0.122),
+		"sky_horizon": Color(0.148, 0.168, 0.205),
+		"sky_bottom": Color(0.048, 0.054, 0.068),
+		"floor_color": Color(0.105, 0.112, 0.128),
+		"pattern_accent": Color("FF671D"),
+		"ring_opacity_mult": 0.85,
+		"sky_blend": 0.52,
+	},
+	"industrial": {
+		"ua": "Індустріальний цех",
+		"en": "Industrial Shop",
+		"desc_ua": "Металеві плити, бетонний цех і технічна розмітка майстерні",
+		"desc_en": "Brushed steel plates, concrete bay & industrial hazard markings",
+		"pattern_mode": 3,
+		"default_light": "STUDIO",
+		"sky_top": Color(0.082, 0.090, 0.094),
+		"sky_horizon": Color(0.175, 0.184, 0.186),
+		"sky_bottom": Color(0.062, 0.066, 0.068),
+		"floor_color": Color(0.142, 0.150, 0.154),
+		"pattern_accent": Color("FFBF47"),
+		"ring_opacity_mult": 0.60,
+		"sky_blend": 0.56,
+	},
+	"cyber_lab": {
+		"ua": "Кібер-лабораторія",
+		"en": "Cyber Lab",
+		"desc_ua": "Футуристична темна лабораторія з голографічною сіткою та скан-кільцем",
+		"desc_en": "Futuristic obsidian lab with clean telemetry grid & scan rings",
+		"pattern_mode": 4,
+		"default_light": "NIGHT",
+		"sky_top": Color(0.025, 0.036, 0.066),
+		"sky_horizon": Color(0.052, 0.086, 0.135),
+		"sky_bottom": Color(0.015, 0.022, 0.040),
+		"floor_color": Color(0.045, 0.056, 0.082),
+		"pattern_accent": Color("00E5FF"),
+		"ring_opacity_mult": 1.35,
+		"sky_blend": 0.74,
+	},
+	"outdoor_table": {
+		"ua": "Стіл на природі",
+		"en": "Outdoor Table",
+		"desc_ua": "Польовий дерев'яний стіл пілота під відкритим небом полігону",
+		"desc_en": "Field wooden pilot table under natural open-air sky",
+		"pattern_mode": 5,
+		"default_light": "OUTDOOR",
+		"sky_top": Color(0.14, 0.25, 0.39),
+		"sky_horizon": Color(0.35, 0.42, 0.46),
+		"sky_bottom": Color(0.14, 0.16, 0.12),
+		"floor_color": Color(0.245, 0.195, 0.142),
+		"pattern_accent": Color("55D890"),
+		"ring_opacity_mult": 0.22,
+		"sky_blend": 0.66,
+	},
+}
+
+const PHOTO_BACKDROP_ORDER: Array[String] = [
+	"env", "obsidian", "white_studio", "slate_blue", "warm_carbon"
+]
+
+const PHOTO_BACKDROP_META := {
+	"env": {"ua": "Оточення майстерні", "en": "Workshop Scene"},
+	"obsidian": {
+		"ua": "Чорна студія", "en": "Obsidian Black",
+		"sky_top": Color(0.015, 0.017, 0.022),
+		"sky_horizon": Color(0.032, 0.036, 0.045),
+		"sky_bottom": Color(0.010, 0.012, 0.016),
+		"floor_color": Color(0.028, 0.032, 0.040),
+		"ring_opacity": 0.0,
+		"pattern_mode": 0,
+	},
+	"white_studio": {
+		"ua": "Біла циклорама", "en": "White Cyclorama",
+		"sky_top": Color(0.68, 0.72, 0.77),
+		"sky_horizon": Color(0.84, 0.86, 0.89),
+		"sky_bottom": Color(0.62, 0.65, 0.70),
+		"floor_color": Color(0.76, 0.79, 0.83),
+		"ring_opacity": 0.0,
+		"pattern_mode": 0,
+	},
+	"slate_blue": {
+		"ua": "Автомобільний графіт", "en": "Automotive Slate",
+		"sky_top": Color(0.075, 0.115, 0.175),
+		"sky_horizon": Color(0.165, 0.225, 0.295),
+		"sky_bottom": Color(0.052, 0.072, 0.105),
+		"floor_color": Color(0.115, 0.155, 0.205),
+		"ring_opacity": 0.04,
+		"pattern_mode": 0,
+	},
+	"warm_carbon": {
+		"ua": "Теплий бронзовий", "en": "Warm Editorial",
+		"sky_top": Color(0.095, 0.078, 0.068),
+		"sky_horizon": Color(0.185, 0.150, 0.125),
+		"sky_bottom": Color(0.060, 0.048, 0.042),
+		"floor_color": Color(0.135, 0.110, 0.092),
+		"ring_opacity": 0.04,
+		"pattern_mode": 0,
+	},
+}
 
 const SKY_SHADER: Shader = preload("res://workshop/shaders/workshop_studio_sky.gdshader")
 const FLOOR_SHADER: Shader = preload("res://workshop/shaders/workshop_contact_shadow.gdshader")
@@ -221,6 +368,8 @@ const MODE_META := {
 }
 
 var _current_mode: String = "STUDIO"
+var _current_env_style: String = "studio"
+var _photo_backdrop: String = "env"
 var _quality_level: int = QualityManager.Level.MEDIUM
 var _is_mobile: bool = false
 
@@ -236,12 +385,18 @@ var _under_light: DirectionalLight3D = null
 
 var _floor_mesh: MeshInstance3D = null
 var _floor_mat: ShaderMaterial = null
+var _stage_props: Node3D = null
+var _last_floor_y: float = -0.002
+var _last_ring_r: float = 0.66
 
 
 func _ready() -> void:
 	_ensure_nodes()
 	_quality_level = QualityManager.level()
 	_is_mobile = QualityManager.is_mobile_renderer()
+	var saved_style := str(Global.menu_settings.get("workshop_env_style", "studio")).strip_edges().to_lower()
+	if ENV_STYLE_META.has(saved_style):
+		_current_env_style = saved_style
 	apply_quality_level(_quality_level)
 	set_lighting_mode(_current_mode)
 
@@ -313,6 +468,12 @@ func _ensure_nodes() -> void:
 	_floor_mat.shader = FLOOR_SHADER
 	_floor_mesh.material_override = _floor_mat
 
+	_stage_props = get_node_or_null("StageProps") as Node3D
+	if _stage_props == null:
+		_stage_props = Node3D.new()
+		_stage_props.name = "StageProps"
+		add_child(_stage_props)
+
 
 func _get_or_create_dir_light(light_name: String) -> DirectionalLight3D:
 	var existing := get_node_or_null(light_name) as DirectionalLight3D
@@ -326,6 +487,72 @@ func _get_or_create_dir_light(light_name: String) -> DirectionalLight3D:
 
 func get_lighting_mode() -> String:
 	return _current_mode
+
+
+func get_environment_style() -> String:
+	return _current_env_style
+
+
+func get_photo_backdrop() -> String:
+	return _photo_backdrop
+
+
+static func get_style_label(style_id: String, english: bool = false) -> String:
+	var data: Dictionary = ENV_STYLE_META.get(style_id.to_lower(), ENV_STYLE_META["studio"])
+	return str(data["en" if english else "ua"])
+
+
+static func get_style_description(style_id: String, english: bool = false) -> String:
+	var data: Dictionary = ENV_STYLE_META.get(style_id.to_lower(), ENV_STYLE_META["studio"])
+	return str(data["desc_en" if english else "desc_ua"])
+
+
+static func get_photo_backdrop_label(backdrop_id: String, english: bool = false) -> String:
+	var data: Dictionary = PHOTO_BACKDROP_META.get(backdrop_id.to_lower(), PHOTO_BACKDROP_META["env"])
+	return str(data["en" if english else "ua"])
+
+
+func set_environment_style(style_id: String, sync_lighting: bool = false) -> void:
+	_ensure_nodes()
+	var resolved := style_id.strip_edges().to_lower()
+	if not ENV_STYLE_META.has(resolved):
+		resolved = "studio"
+	_current_env_style = resolved
+	if Global != null and Global.menu_settings is Dictionary:
+		Global.menu_settings["workshop_env_style"] = resolved
+	if sync_lighting:
+		var def_l := str((ENV_STYLE_META[resolved] as Dictionary).get("default_light", "STUDIO"))
+		_current_mode = def_l
+	_apply_combined_stage_visuals()
+	_rebuild_stage_props()
+	environment_style_changed.emit(_current_env_style)
+	if sync_lighting:
+		lighting_mode_changed.emit(_current_mode)
+
+
+func cycle_environment_style(step: int = 1, sync_lighting: bool = false) -> String:
+	var idx := ENV_STYLE_ORDER.find(_current_env_style)
+	if idx < 0:
+		idx = 0
+	var nxt := ENV_STYLE_ORDER[posmod(idx + step, ENV_STYLE_ORDER.size())]
+	set_environment_style(nxt, sync_lighting)
+	return _current_env_style
+
+
+func set_photo_backdrop(backdrop_id: String) -> void:
+	_ensure_nodes()
+	var key := backdrop_id.strip_edges().to_lower()
+	if not PHOTO_BACKDROP_META.has(key):
+		key = "env"
+	_photo_backdrop = key
+	_apply_combined_stage_visuals()
+	_update_stage_props_visibility()
+	lighting_mode_changed.emit(_current_mode)
+
+
+func clear_photo_backdrop() -> void:
+	if _photo_backdrop != "env":
+		set_photo_backdrop("env")
 
 
 static func get_mode_label(mode_id: String, english: bool = false) -> String:
@@ -353,7 +580,15 @@ func set_lighting_mode(mode_id: String) -> void:
 	if not MODE_META.has(resolved):
 		resolved = "STUDIO"
 	_current_mode = resolved
-	var cfg: Dictionary = MODE_META[resolved]
+	_apply_combined_stage_visuals()
+	_rebuild_stage_props()
+	lighting_mode_changed.emit(_current_mode)
+
+
+func _apply_combined_stage_visuals() -> void:
+	var cfg: Dictionary = MODE_META.get(_current_mode, MODE_META["STUDIO"])
+	var st: Dictionary = ENV_STYLE_META.get(_current_env_style, ENV_STYLE_META["studio"])
+	var sky_blend := float(st.get("sky_blend", 0.0))
 
 	_env.tonemap_exposure = float(cfg["exposure"])
 	_env.ambient_light_energy = float(cfg["ambient_energy"])
@@ -374,9 +609,30 @@ func set_lighting_mode(mode_id: String) -> void:
 	_under_light.light_energy = float(cfg["under_energy"])
 	_under_light.light_color = cfg["under_color"] as Color
 
-	_sky_mat.set_shader_parameter("top_color", cfg["sky_top"])
-	_sky_mat.set_shader_parameter("horizon_color", cfg["sky_horizon"])
-	_sky_mat.set_shader_parameter("bottom_color", cfg["sky_bottom"])
+	var s_top: Color = (cfg["sky_top"] as Color).lerp(st["sky_top"] as Color, sky_blend)
+	var s_hor: Color = (cfg["sky_horizon"] as Color).lerp(st["sky_horizon"] as Color, sky_blend)
+	var s_bot: Color = (cfg["sky_bottom"] as Color).lerp(st["sky_bottom"] as Color, sky_blend)
+	var fl_col: Color = (cfg["floor_color"] as Color).lerp(st["floor_color"] as Color, clampf(sky_blend + 0.25, 0.0, 0.88))
+	var pat_mode: int = int(st.get("pattern_mode", 0))
+	var pat_accent: Color = st.get("pattern_accent", ThemeTokens.accent()) as Color
+	var menu_ring_col: Color = ThemeTokens.accent() if (_current_env_style == "studio" and _current_mode in ["STUDIO", "NIGHT"]) \
+			else pat_accent
+	var ring_op := float(cfg["ring_opacity"]) * float(st.get("ring_opacity_mult", 1.0))
+	var pat_strength := 1.0
+
+	if _photo_backdrop != "env" and PHOTO_BACKDROP_META.has(_photo_backdrop):
+		var pb: Dictionary = PHOTO_BACKDROP_META[_photo_backdrop]
+		s_top = pb["sky_top"] as Color
+		s_hor = pb["sky_horizon"] as Color
+		s_bot = pb["sky_bottom"] as Color
+		fl_col = pb["floor_color"] as Color
+		ring_op = float(pb.get("ring_opacity", 0.0))
+		pat_mode = int(pb.get("pattern_mode", 0))
+		pat_strength = 0.0
+
+	_sky_mat.set_shader_parameter("top_color", s_top)
+	_sky_mat.set_shader_parameter("horizon_color", s_hor)
+	_sky_mat.set_shader_parameter("bottom_color", s_bot)
 	_sky_mat.set_shader_parameter("key_panel_dir", cfg["panel_key_dir"])
 	_sky_mat.set_shader_parameter("key_panel_color", cfg["panel_key_col"])
 	_sky_mat.set_shader_parameter("key_panel_intensity", float(cfg["panel_key_int"]))
@@ -387,15 +643,88 @@ func set_lighting_mode(mode_id: String) -> void:
 	_sky_mat.set_shader_parameter("overhead_strip_intensity", float(cfg["overhead_int"]))
 	_sky_mat.set_shader_parameter("background_panel_mix", float(cfg["bg_panel_mix"]))
 
-	_floor_mat.set_shader_parameter("floor_color", cfg["floor_color"])
+	_floor_mat.set_shader_parameter("floor_color", fl_col)
 	_floor_mat.set_shader_parameter("shadow_color", cfg["shadow_color"])
 	_floor_mat.set_shader_parameter("shadow_strength", float(cfg["shadow_strength"]))
-	var menu_ring_col: Color = ThemeTokens.accent() if resolved in ["STUDIO", "NIGHT"] else (cfg["ring_color"] as Color)
 	_floor_mat.set_shader_parameter("ring_color", menu_ring_col)
-	_floor_mat.set_shader_parameter("ring_opacity", float(cfg["ring_opacity"]))
+	_floor_mat.set_shader_parameter("ring_opacity", clampf(ring_op, 0.0, 0.45))
+	_floor_mat.set_shader_parameter("floor_pattern_mode", pat_mode)
+	_floor_mat.set_shader_parameter("pattern_accent", pat_accent)
+	_floor_mat.set_shader_parameter("pattern_strength", pat_strength)
 
 	_apply_quality_dependent_flags(cfg)
-	lighting_mode_changed.emit(_current_mode)
+
+
+func _update_stage_props_visibility() -> void:
+	if _stage_props == null or not is_instance_valid(_stage_props):
+		return
+	var allow_props := (_quality_level > QualityManager.Level.LOW) and (_photo_backdrop == "env") and (_current_env_style != "studio")
+	_stage_props.visible = allow_props
+
+
+## Builds ultra-lightweight peripheral workbench accents (2-4 static primitives, zero extra lights)
+## for Medium/High quality; strictly disabled on LOW and in clean Photo Mode backdrops.
+func _rebuild_stage_props() -> void:
+	if _stage_props == null or not is_instance_valid(_stage_props):
+		return
+	for ch in _stage_props.get_children():
+		ch.queue_free()
+	_update_stage_props_visibility()
+	if not _stage_props.visible:
+		return
+
+	var r := maxf(_last_ring_r, 0.56)
+	var fy := _last_floor_y
+	var st: Dictionary = ENV_STYLE_META.get(_current_env_style, ENV_STYLE_META["studio"])
+	var accent_c: Color = st.get("pattern_accent", Color("36D9FF")) as Color
+
+	match _current_env_style:
+		"garage":
+			# Subtle anodized tray + battery checker dock at rear workbench edge
+			_add_stage_box(Vector3(0.22, 0.016, 0.12), Vector3(-r * 1.15, fy + 0.008, r * 0.92), Vector3(0, 14, 0), Color("282E36"), 0.55, 0.42)
+			_add_stage_box(Vector3(0.14, 0.026, 0.09), Vector3(r * 1.08, fy + 0.013, r * 0.98), Vector3(0, -18, 0), Color("1E2429"), 0.10, 0.62)
+			_add_stage_box(Vector3(0.10, 0.008, 0.05), Vector3(r * 1.08, fy + 0.028, r * 0.98), Vector3(0, -18, 0), accent_c, 0.0, 0.35, true)
+		"racing_pit":
+			# Sleek motorsport pit-bay boundary strips on left & right flanks
+			for s in [-1.0, 1.0]:
+				_add_stage_box(Vector3(0.032, 0.010, r * 1.75), Vector3(s * r * 1.38, fy + 0.005, 0.0), Vector3.ZERO, Color("1A1F26"), 0.25, 0.50)
+				_add_stage_box(Vector3(0.014, 0.012, r * 1.55), Vector3(s * r * 1.38, fy + 0.007, 0.0), Vector3.ZERO, accent_c, 0.0, 0.30, true)
+		"industrial":
+			# Heavy steel deck rails & corner bumpers
+			for s in [-1.0, 1.0]:
+				_add_stage_box(Vector3(r * 1.65, 0.018, 0.045), Vector3(0.0, fy + 0.009, s * r * 1.42), Vector3.ZERO, Color("383E44"), 0.78, 0.38)
+		"cyber_lab":
+			# Minimalist emitter pylons framing the holo scan pad
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					var ppos := Vector3(sx * r * 1.24, fy + 0.016, sz * r * 1.24)
+					_add_stage_box(Vector3(0.05, 0.032, 0.05), ppos, Vector3(0, 45, 0), Color("111622"), 0.6, 0.32)
+					_add_stage_box(Vector3(0.03, 0.008, 0.03), ppos + Vector3(0, 0.019, 0), Vector3(0, 45, 0), accent_c, 0.0, 0.2, true)
+		"outdoor_table":
+			# Weathered field wooden table frame rails
+			for s in [-1.0, 1.0]:
+				_add_stage_box(Vector3(r * 2.2, 0.022, 0.055), Vector3(0.0, fy + 0.011, s * r * 1.44), Vector3.ZERO, Color("4A3928"), 0.0, 0.85)
+
+
+func _add_stage_box(sz: Vector3, pos: Vector3, rot_deg: Vector3, col: Color,
+		met: float, rough: float, emissive: bool = false) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.metallic = met
+	mat.roughness = rough
+	if emissive:
+		mat.emission_enabled = true
+		mat.emission = col
+		mat.emission_energy_multiplier = 1.15
+	mi.material_override = mat
+	_stage_props.add_child(mi)
 
 
 func apply_quality_level(lvl: int) -> void:
@@ -404,6 +733,7 @@ func apply_quality_level(lvl: int) -> void:
 	_is_mobile = QualityManager.is_mobile_renderer()
 	var cfg: Dictionary = MODE_META.get(_current_mode, MODE_META["STUDIO"])
 	_apply_quality_dependent_flags(cfg)
+	_rebuild_stage_props()
 
 
 func _apply_quality_dependent_flags(cfg: Dictionary) -> void:
@@ -465,7 +795,10 @@ func fit_floor_to_bounds(bounds: AABB) -> void:
 	var rx := clampf(bounds.size.x * 0.44, 0.22, 0.95)
 	var rz := clampf(bounds.size.z * 0.44, 0.22, 0.95)
 	var max_r := maxf(rx, rz)
+	_last_ring_r = clampf(max_r * 1.48, 0.48, 1.35)
+	_last_floor_y = bounds.position.y - 0.003
 	_floor_mat.set_shader_parameter("shadow_radii", Vector2(rx, rz))
-	_floor_mat.set_shader_parameter("ring_radius", clampf(max_r * 1.48, 0.48, 1.35))
+	_floor_mat.set_shader_parameter("ring_radius", _last_ring_r)
 	_floor_mat.set_shader_parameter("floor_radius", clampf(max_r * 5.2, 2.2, 5.5))
-	_floor_mesh.position.y = bounds.position.y - 0.003
+	_floor_mesh.position.y = _last_floor_y
+	_rebuild_stage_props()

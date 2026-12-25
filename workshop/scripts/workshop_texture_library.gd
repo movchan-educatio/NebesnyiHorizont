@@ -20,6 +20,7 @@ static var _neutral_white: ImageTexture = null
 static var _neutral_mask: ImageTexture = null
 static var _neutral_normal: ImageTexture = null
 static var _swatch_cache: Dictionary = {} # "mat_id:hex" -> ImageTexture
+static var _wear_mask_cache: Dictionary = {} # size_px -> ImageTexture
 
 
 static func get_neutral_white() -> ImageTexture:
@@ -75,9 +76,73 @@ static func clear_swatch_cache() -> void:
 static func clear_cache() -> void:
 	_cache.clear()
 	_swatch_cache.clear()
+	_wear_mask_cache.clear()
 	_neutral_white = null
 	_neutral_mask = null
 	_neutral_normal = null
+
+
+## Procedural tileable Wear, Dirt & Scratches packed mask (Stage 8-D):
+##   R = organic dust/dirt blotches (multi-octave fBM)
+##   G = edge wear / paint scuff breakup mask
+##   B = crisp directional & cross-hatched scratches (propellers, guards, arms)
+##   A = fine speckle grit & sticker scuff noise
+static func get_wear_mask_texture(quality_level: int = 1) -> ImageTexture:
+	var sz := 128 if quality_level <= 0 else 256
+	if _wear_mask_cache.has(sz):
+		return _wear_mask_cache[sz] as ImageTexture
+
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var inv := 1.0 / float(sz)
+
+	# Precompute deterministic scratch line segments in [0..1] wrapped UV space
+	var scratch_count := 38 if sz >= 256 else 24
+	var scratches: Array[Array] = []
+	for s in range(scratch_count):
+		var sx := _hash2(s, 11, 901)
+		var sy := _hash2(s, 29, 907)
+		var ang := _hash2(s, 47, 919) * TAU
+		var length := lerpf(0.08, 0.30, _hash2(s, 61, 929))
+		var width := lerpf(0.0025, 0.0075, _hash2(s, 83, 937))
+		var strength := lerpf(0.55, 1.0, _hash2(s, 97, 941))
+		scratches.append([sx, sy, cos(ang), sin(ang), length, width, strength])
+
+	for y in range(sz):
+		var v := float(y) * inv
+		for x in range(sz):
+			var u := float(x) * inv
+			# R: organic field dust & grime clouding
+			var dirt_n := _fbm_tileable(u, v, 4, 4, 401)
+			var dirt_blotch := smoothstep_f(0.26, 0.78, dirt_n)
+			# G: edge chip / abrasion breakup
+			var edge_n := _fbm_tileable(u, v, 8, 3, 521)
+			var edge_mask := smoothstep_f(0.32, 0.72, edge_n)
+			# A: fine grit & micro-speckle
+			var grit := clampf(_fbm_tileable(u, v, 16, 2, 631) * 0.65 + _hash2(x, y, 719) * 0.35, 0.0, 1.0)
+			# B: fine directional scratches (wrapped seamlessly across tile edges)
+			var scr := 0.0
+			for seg in scratches:
+				var dx := wrapf(u - float(seg[0]) + 0.5, 0.0, 1.0) - 0.5
+				var dy := wrapf(v - float(seg[1]) + 0.5, 0.0, 1.0) - 0.5
+				var along := dx * float(seg[2]) + dy * float(seg[3])
+				var half_l := float(seg[4]) * 0.5
+				if absf(along) <= half_l:
+					var perp := absf(-dx * float(seg[3]) + dy * float(seg[2]))
+					var w_seg := float(seg[5])
+					if perp < w_seg:
+						var end_fade := 1.0 - smoothstep_f(half_l * 0.55, half_l, absf(along))
+						var line_val := (1.0 - perp / w_seg) * end_fade * float(seg[6])
+						scr = maxf(scr, line_val)
+			# Add subtle micro-abrasion streaks into scratch channel
+			var fine_streak := smoothstep_f(0.68, 0.92, _fbm_tileable(u * 2.0, v * 0.5, 8, 2, 811)) * 0.35
+			scr = clampf(maxf(scr, fine_streak), 0.0, 1.0)
+
+			img.set_pixel(x, y, Color(dirt_blotch, edge_mask, scr, grit))
+
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_wear_mask_cache[sz] = tex
+	return tex
 
 
 static func _hash2(x: int, y: int, seed_val: int) -> float:

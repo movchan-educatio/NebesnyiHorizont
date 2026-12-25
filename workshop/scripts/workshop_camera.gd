@@ -78,6 +78,8 @@ var _is_panning: bool = false
 var _active_view: String = "ISOMETRIC"
 var _touches: Dictionary = {}
 var _prev_pinch_dist: float = -1.0
+var _custom_fov_enabled: bool = false
+var _custom_fov_deg: float = DEFAULT_FOV
 
 
 func _ready() -> void:
@@ -133,7 +135,7 @@ func _process(delta: float) -> void:
 		if absf(_fpv_blend - fpv_t) < 0.0008:
 			_fpv_blend = fpv_t
 
-	fov = clampf(_cur_fov, 24.0, 115.0)
+	fov = clampf(_cur_fov, 18.0, 115.0)
 	_apply_transform()
 
 
@@ -218,6 +220,30 @@ func toggle_auto_rotate() -> bool:
 	return _auto_rotate
 
 
+## Custom Photo Mode FOV override (20..82 deg) preserved across quick view changes until cleared.
+func set_custom_fov(fov_deg: float, snap_immediately: bool = false) -> void:
+	_custom_fov_enabled = true
+	_custom_fov_deg = clampf(fov_deg, 20.0, 82.0)
+	if not _fpv_mode:
+		_target_fov = _custom_fov_deg
+		if snap_immediately:
+			_cur_fov = _target_fov
+			fov = _cur_fov
+	camera_activity.emit()
+
+
+func clear_custom_fov() -> void:
+	_custom_fov_enabled = false
+	_custom_fov_deg = DEFAULT_FOV
+	if not _fpv_mode:
+		_target_fov = DEFAULT_FOV
+	camera_activity.emit()
+
+
+func get_effective_fov() -> float:
+	return _custom_fov_deg if _custom_fov_enabled else _target_fov
+
+
 func set_fpv_pose(origin_world: Vector3, pitch_deg: float, fpv_fov_deg: float = 96.0) -> void:
 	_fpv_origin = origin_world
 	_fpv_pitch_deg = clampf(pitch_deg, -35.0, 55.0)
@@ -239,7 +265,7 @@ func fit_to_bounds(bounds: AABB, snap_immediately: bool = false) -> void:
 	_fpv_mode = false
 	_target_focus = _default_focus
 	_target_dist = _default_dist
-	_target_fov = DEFAULT_FOV
+	_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
 	_target_yaw = _closest_yaw_target(_yaw, PI - 0.58)
 	_target_pitch = 0.34
 	_active_view = "ISOMETRIC"
@@ -300,7 +326,7 @@ func set_quick_view(view_id: String) -> void:
 	_fpv_mode = false
 	_target_focus = _default_focus
 	_target_dist = _default_dist
-	_target_fov = DEFAULT_FOV
+	_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
 
 	# Drone nose faces -Z in workshop space:
 	# yaw = PI places camera at -Z looking toward +Z (Front view of nose/camera).
@@ -352,7 +378,7 @@ func focus_on_bounds(part_bounds: AABB, preferred_yaw: float = NAN,
 	_vel_yaw = 0.0
 	_vel_pitch = 0.0
 	_target_focus = part_bounds.get_center()
-	_target_fov = DEFAULT_FOV
+	_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
 	var fit_d := _compute_fit_distance(part_bounds, DEFAULT_FOV, zoom_mult)
 	_target_dist = clampf(fit_d, _min_dist, _default_dist * 1.15)
 	if not is_nan(preferred_yaw):
@@ -455,7 +481,7 @@ func handle_viewport_input(event: InputEvent) -> bool:
 func _exit_fpv_if_needed() -> void:
 	if _fpv_mode:
 		_fpv_mode = false
-		_target_fov = DEFAULT_FOV
+		_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
 		_active_view = "CUSTOM"
 		view_changed.emit(_active_view)
 

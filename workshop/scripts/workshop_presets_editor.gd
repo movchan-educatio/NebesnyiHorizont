@@ -17,6 +17,8 @@ signal delete_build_requested(build_id: String)
 signal toggle_favorite_requested(build_id: String)
 signal restore_factory_requested()
 signal subtab_changed(tab_id: String)
+signal design_code_imported(result: Dictionary)
+signal preset_favorite_toggled(preset_id: String, is_favorite: bool)
 
 const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
@@ -25,6 +27,8 @@ const PresetDefScript = preload("res://workshop/resources/drone_preset_definitio
 const DesignGenScript = preload("res://workshop/scripts/workshop_design_generator.gd")
 const BuildManagerScript = preload("res://workshop/scripts/drone_build_manager.gd")
 const ThumbRendererScript = preload("res://workshop/scripts/workshop_thumbnail_renderer.gd")
+const FavoritesScript = preload("res://workshop/scripts/workshop_favorites.gd")
+const DesignCodeScript = preload("res://workshop/scripts/workshop_design_code.gd")
 
 const SUBTABS := [
 	{"id": "presets", "ua": "✦ СТИЛІ (12)", "en": "✦ PRESETS"},
@@ -44,11 +48,15 @@ var _gen_mode: String = "dark_premium"
 var _gen_locks: Dictionary = DesignGenScript.make_default_locks()
 var _last_gen_palette: Dictionary = {"primary": "#16191D", "secondary": "#25282D", "accent": "#C7AA72"}
 
-# My Builds UI state
+# My Builds & Presets UI state
+var _presets_favs_only: bool = false
 var _builds_all_drones: bool = false
 var _builds_favs_only: bool = false
 var _renaming_build_id: String = ""
 var _confirm_delete_id: String = ""
+var _last_exported_code: String = ""
+var _code_status_msg: String = ""
+var _code_status_color: Color = Color("79a58a")
 
 # Live thumbnail TextureRect registry: cache_key -> Array[TextureRect]
 var _thumb_targets: Dictionary = {}
@@ -167,6 +175,37 @@ func _build_presets_tab() -> void:
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_body_box.add_child(info)
 
+	var p_filter_row := HBoxContainer.new()
+	p_filter_row.add_theme_constant_override("separation", 5)
+	_body_box.add_child(p_filter_row)
+
+	var all_p_btn := Button.new()
+	all_p_btn.name = "PresetsFilterAllBtn"
+	all_p_btn.text = ThemeTokens.tx("Усі стилі (12)", "All Presets (12)")
+	all_p_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	all_p_btn.custom_minimum_size = Vector2(0, 26)
+	all_p_btn.add_theme_font_size_override("font_size", 10)
+	ThemeTokens.apply_button(all_p_btn, "selected" if not _presets_favs_only else "ghost", 6, 8, 2)
+	all_p_btn.pressed.connect(func():
+		_presets_favs_only = false
+		_rebuild_ui()
+	)
+	p_filter_row.add_child(all_p_btn)
+
+	var fav_p_cnt := FavoritesScript.get_favorite_presets().size()
+	var fav_p_btn := Button.new()
+	fav_p_btn.name = "PresetsFilterFavBtn"
+	fav_p_btn.text = ThemeTokens.tx("★ Улюблені (%d)", "★ Favorites (%d)") % fav_p_cnt
+	fav_p_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fav_p_btn.custom_minimum_size = Vector2(0, 26)
+	fav_p_btn.add_theme_font_size_override("font_size", 10)
+	ThemeTokens.apply_button(fav_p_btn, "selected" if _presets_favs_only else "ghost", 6, 8, 2)
+	fav_p_btn.pressed.connect(func():
+		_presets_favs_only = not _presets_favs_only
+		_rebuild_ui()
+	)
+	p_filter_row.add_child(fav_p_btn)
+
 	var grid := GridContainer.new()
 	grid.name = "PresetsCardsGrid"
 	grid.columns = 2
@@ -176,8 +215,13 @@ func _build_presets_tab() -> void:
 	_body_box.add_child(grid)
 
 	var did := str(DroneCatalog.preset(_drone_preset_idx).get("id", "freestyle_5"))
+	var shown_presets := 0
 	for raw_p in PresetDefScript.get_all_presets():
 		var pdef := raw_p as PresetDefScript
+		var is_fav_p := FavoritesScript.is_preset_favorite(pdef.id)
+		if _presets_favs_only and not is_fav_p:
+			continue
+		shown_presets += 1
 		var selected := (pdef.id == _active_preset_id) or (pdef.id == "factory" and _working_config != null and _working_config.is_factory())
 
 		var card := PanelContainer.new()
@@ -229,17 +273,44 @@ func _build_presets_tab() -> void:
 			cr.custom_minimum_size = Vector2(0, 5)
 			sw_row.add_child(cr)
 
-		# Apply button with title + checkmark
+		# Apply button + Favorite star toggle
+		var btn_row := HBoxContainer.new()
+		btn_row.add_theme_constant_override("separation", 3)
+		cv.add_child(btn_row)
+
 		var apply_b := Button.new()
 		apply_b.name = "PresetBtn_" + pdef.id
 		apply_b.text = ("✓ " if selected else "") + pdef.get_label(en)
 		apply_b.tooltip_text = pdef.get_description(en)
+		apply_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		apply_b.custom_minimum_size = Vector2(0, 28)
 		apply_b.clip_text = true
 		apply_b.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(apply_b, "selected" if selected else "default", 6, 6, 3)
+		ThemeTokens.apply_button(apply_b, "selected" if selected else "default", 6, 5, 3)
 		apply_b.pressed.connect(func(): preset_selected.emit(pdef.id))
-		cv.add_child(apply_b)
+		btn_row.add_child(apply_b)
+
+		var fav_pb := Button.new()
+		fav_pb.name = "PresetFav_" + pdef.id
+		fav_pb.text = "★" if is_fav_p else "☆"
+		fav_pb.tooltip_text = ThemeTokens.tx("Додати стиль в улюблені", "Bookmark favorite preset")
+		fav_pb.custom_minimum_size = Vector2(26, 28)
+		fav_pb.add_theme_font_size_override("font_size", 12)
+		ThemeTokens.apply_button(fav_pb, "accent_orange" if is_fav_p else "ghost", 6, 2, 2)
+		fav_pb.pressed.connect(func():
+			var added := FavoritesScript.toggle_preset(pdef.id)
+			preset_favorite_toggled.emit(pdef.id, added)
+			_rebuild_ui()
+		)
+		btn_row.add_child(fav_pb)
+
+	if shown_presets == 0 and _presets_favs_only:
+		var emp_p := ThemeTokens.make_label(
+			ThemeTokens.tx("Немає улюблених пресетів. Натисніть ☆ на будь-якій картці стилю.", "No favorite presets yet. Tap ☆ on any style card."),
+			11, ThemeTokens.text_muted(), "ui"
+		)
+		emp_p.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_body_box.add_child(emp_p)
 
 	# Quick shortcut bar below the 12 presets
 	var quick_row := HBoxContainer.new()
@@ -492,6 +563,9 @@ func _build_my_builds_tab() -> void:
 			save_build_requested.emit(raw_n, _active_build_id)
 		)
 		save_row.add_child(upd_btn)
+
+	# Design Code Export / Import card (Stage 8-F)
+	_build_design_code_card(en)
 
 	# Filter & Restore Factory row
 	var filt_row := HBoxContainer.new()
@@ -770,6 +844,105 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 		_rebuild_ui()
 	)
 	act_row.add_child(del_b)
+
+
+# ==============================================================================
+# STAGE 8-F: DESIGN CODE EXPORT & VALIDATED IMPORT
+# ==============================================================================
+func _build_design_code_card(en: bool) -> void:
+	var card := PanelContainer.new()
+	card.name = "DesignCodeCard"
+	card.add_theme_stylebox_override("panel", ThemeTokens.style_card(false, 8, 8))
+	_body_box.add_child(card)
+
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 5)
+	card.add_child(cv)
+
+	cv.add_child(ThemeTokens.make_label(
+		ThemeTokens.tx("КОД ДИЗАЙНУ (ЕКСПОРТ / ІМПОРТ)", "DESIGN CODE (EXPORT / IMPORT)"),
+		10, ThemeTokens.accent(), "mono"
+	))
+
+	var code_input := LineEdit.new()
+	code_input.name = "DesignCodeInput"
+	code_input.placeholder_text = "DW1-..."
+	code_input.text = _last_exported_code
+	code_input.custom_minimum_size = Vector2(0, 30)
+	code_input.add_theme_font_override("font", ThemeTokens.font_mono())
+	code_input.add_theme_font_size_override("font_size", 10)
+	ThemeTokens.style_line_edit(code_input)
+	cv.add_child(code_input)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	cv.add_child(row)
+
+	var exp_btn := Button.new()
+	exp_btn.name = "ExportDesignCodeBtn"
+	exp_btn.text = ThemeTokens.tx("⧉ Експорт", "⧉ Export")
+	exp_btn.tooltip_text = ThemeTokens.tx("Згенерувати компактний код і скопіювати в буфер", "Generate compact code and copy to clipboard")
+	exp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	exp_btn.custom_minimum_size = Vector2(0, 30)
+	exp_btn.add_theme_font_size_override("font_size", 10)
+	ThemeTokens.apply_button(exp_btn, "selected", 6, 6, 3)
+	exp_btn.pressed.connect(func():
+		if _working_config == null:
+			return
+		var code := DesignCodeScript.encode(_working_config)
+		_last_exported_code = code
+		DesignCodeScript.copy_to_clipboard(code)
+		code_input.text = code
+		_code_status_msg = ThemeTokens.tx("✓ Скопійовано код (%d симв.)", "✓ Copied code (%d chars)") % code.length()
+		_code_status_color = ThemeTokens.success()
+		_rebuild_ui()
+	)
+	row.add_child(exp_btn)
+
+	var paste_btn := Button.new()
+	paste_btn.name = "PasteDesignCodeBtn"
+	paste_btn.text = ThemeTokens.tx("⎘ Вставити", "⎘ Paste")
+	paste_btn.custom_minimum_size = Vector2(0, 30)
+	paste_btn.add_theme_font_size_override("font_size", 10)
+	ThemeTokens.apply_button(paste_btn, "ghost", 6, 6, 3)
+	paste_btn.pressed.connect(func():
+		var clip := DesignCodeScript.paste_from_clipboard()
+		if not clip.is_empty():
+			code_input.text = clip
+			_last_exported_code = clip
+	)
+	row.add_child(paste_btn)
+
+	var imp_btn := Button.new()
+	imp_btn.name = "ImportDesignCodeBtn"
+	imp_btn.text = ThemeTokens.tx("✓ Імпорт", "✓ Import")
+	imp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	imp_btn.custom_minimum_size = Vector2(0, 30)
+	imp_btn.add_theme_font_size_override("font_size", 10)
+	ThemeTokens.apply_button(imp_btn, "primary", 6, 6, 3)
+	imp_btn.pressed.connect(func():
+		var raw := code_input.text.strip_edges()
+		if raw.is_empty():
+			raw = DesignCodeScript.paste_from_clipboard()
+		var res := DesignCodeScript.decode(raw, _drone_preset_idx, true)
+		if bool(res.get("ok", false)):
+			_last_exported_code = raw
+			var warns: Array = res.get("warnings", [])
+			_code_status_msg = (ThemeTokens.tx("⚠ Імпортовано (%d заув.)", "⚠ Imported (%d warnings)") % warns.size()) if not warns.is_empty() \
+					else ThemeTokens.tx("✓ Код дизайну успішно імпортовано!", "✓ Design code imported!")
+			_code_status_color = ThemeTokens.warning() if not warns.is_empty() else ThemeTokens.success()
+			design_code_imported.emit(res)
+		else:
+			_code_status_msg = "✕ " + str(res.get("error_en" if en else "error_ua", "Invalid code"))
+			_code_status_color = ThemeTokens.error()
+			_rebuild_ui()
+	)
+	row.add_child(imp_btn)
+
+	if not _code_status_msg.is_empty():
+		var st_lbl := ThemeTokens.make_label(_code_status_msg, 10, _code_status_color, "mono")
+		st_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cv.add_child(st_lbl)
 
 
 # ==============================================================================

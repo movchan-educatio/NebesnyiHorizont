@@ -69,6 +69,11 @@ uniform vec3 live_sticker_depth_params = vec3(0.56, 0.24, 0.0);
 uniform vec3 live_sticker_color : source_color = vec3(1.0, 1.0, 1.0);
 uniform vec4 live_sticker_style = vec4(0.0, 1.0, 0.33, 0.0);
 
+uniform sampler2D wear_mask_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 wear_params = vec4(0.0, 0.0, 0.0, 0.0);
+uniform vec3 wear_zone_mult = vec3(1.0, 1.0, 1.0);
+uniform vec3 wear_dirt_color : source_color = vec3(0.455, 0.384, 0.306);
+
 varying vec3 v_local_pos;
 varying vec3 v_local_nrm;
 varying vec3 v_drone_pos;
@@ -413,6 +418,51 @@ void fragment() {
 				}
 			}
 		}
+	}
+
+	float wear_sum = wear_params.x + wear_params.y + wear_params.z + wear_params.w;
+	if (wear_sum > 0.004) {
+		vec3 wp = v_drone_pos * 2.8 + vec3(0.5);
+		vec3 wadn = abs(normalize(v_drone_nrm));
+		vec4 w_mask;
+		if (quality_tier == 0) {
+			vec2 wuv = wadn.y >= max(wadn.x, wadn.z) ? wp.xz : (wadn.x >= wadn.z ? wp.zy : wp.xy);
+			w_mask = texture(wear_mask_tex, wuv);
+		} else {
+			vec3 ww = pow(wadn + vec3(0.0001), vec3(4.0));
+			ww /= (ww.x + ww.y + ww.z);
+			w_mask = texture(wear_mask_tex, wp.zy) * ww.x
+				+ texture(wear_mask_tex, wp.xz) * ww.y
+				+ texture(wear_mask_tex, wp.xy) * ww.z;
+		}
+		float outer_dist = clamp(length(v_drone_pos.xz) * 1.9, 0.0, 1.0);
+		float edge_exposure = clamp(pow(1.0 - ndv, 1.6) * 0.55 + outer_dist * 0.48 + (1.0 - abs(v_drone_nrm.y)) * 0.28, 0.0, 1.0);
+
+		float ew_amt = clamp(wear_params.x * wear_zone_mult.x, 0.0, 1.0);
+		float edge_wear_mask = smoothstep(1.0 - ew_amt * 0.88, 1.0 - ew_amt * 0.25, w_mask.g * 0.68 + edge_exposure * 0.52) * ew_amt;
+		vec3 worn_sub = mix(vec3(0.08, 0.085, 0.095), vec3(0.36, 0.38, 0.41), clamp(met + 0.28, 0.0, 0.85));
+		col = mix(col, worn_sub, edge_wear_mask * 0.58);
+		rough = mix(rough, clamp(rough + 0.24, 0.45, 0.94), edge_wear_mask * 0.72);
+		cc *= (1.0 - edge_wear_mask * 0.85);
+
+		float scr_amt = clamp(wear_params.z * wear_zone_mult.z, 0.0, 1.0);
+		float scr_mask = smoothstep(0.18, 0.78, w_mask.b * (0.65 + edge_exposure * 0.45)) * scr_amt;
+		vec3 scr_col = mix(col * 0.55 + vec3(0.24, 0.25, 0.27), vec3(0.58, 0.60, 0.63), clamp(met * 0.75 + 0.22, 0.0, 1.0));
+		col = mix(col, scr_col, scr_mask * 0.68);
+		rough = mix(rough, 0.58, scr_mask * 0.62);
+		cc *= (1.0 - scr_mask * 0.90);
+
+		float total_dirt = clamp((wear_params.y + wear_params.w * 0.85) * wear_zone_mult.y, 0.0, 1.0);
+		float belly_bias = smoothstep(0.18, -0.18, v_drone_pos.y) * 0.42;
+		float top_dust = smoothstep(0.25, 0.85, v_drone_nrm.y) * 0.30;
+		float dirt_field = w_mask.r * 0.72 + w_mask.a * 0.24 + belly_bias + top_dust;
+		float dirt_mask = smoothstep(0.95 - total_dirt * 0.86, 1.12 - total_dirt * 0.45, dirt_field) * total_dirt;
+		vec3 dust_col = wear_dirt_color * (0.78 + 0.36 * w_mask.a);
+		col = mix(col, dust_col, dirt_mask * 0.82);
+		rough = mix(rough, 0.92, dirt_mask * 0.88);
+		met *= (1.0 - dirt_mask * 0.85);
+		cc *= (1.0 - dirt_mask * 0.95);
+		ao_val = mix(ao_val, min(ao_val, 0.72), dirt_mask * 0.45);
 	}
 
 	float lum_out = dot(col, vec3(0.2126, 0.7152, 0.0722));

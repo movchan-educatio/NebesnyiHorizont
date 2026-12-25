@@ -14,13 +14,14 @@ extends Resource
 ##
 ## Design data is stored strictly separate from cached composited sticker textures.
 
-const SCHEMA_VERSION := 3
+const SCHEMA_VERSION := 4
 
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
 const PartClassifierScript = preload("res://workshop/scripts/drone_part_classifier.gd")
 const PartsManagerScript = preload("res://workshop/scripts/drone_parts_manager.gd")
 const LEDControllerScript = preload("res://workshop/scripts/drone_led_controller.gd")
+const WearDefScript = preload("res://workshop/resources/drone_wear_definition.gd")
 
 const VALID_VINYL_FINISHES: Array[String] = [
 	"matte_vinyl", "gloss_vinyl", "metallic_vinyl", "reflective"
@@ -66,6 +67,9 @@ const MAX_STICKERS := 32
 # Stage 5 6-Zone / 7-Mode Emission LED lighting configuration
 @export var lighting: Dictionary = {}
 
+# Stage 8 Wear, Dirt & Flight Grime configuration
+@export var wear: Dictionary = {}
+
 
 static func create_default(preset_idx: int, id_str: String = "") -> Resource:
 	var cfg = new()
@@ -84,6 +88,7 @@ static func create_default(preset_idx: int, id_str: String = "") -> Resource:
 	cfg.stickers = []
 	cfg.parts = PartsManagerScript.make_default_parts_config()
 	cfg.lighting = LEDControllerScript.make_default_led_config()
+	cfg.wear = WearDefScript.make_default_wear()
 	return cfg
 
 
@@ -271,6 +276,10 @@ func has_custom_lighting() -> bool:
 	return bool(lighting.get("customized", false))
 
 
+func has_wear() -> bool:
+	return WearDefScript.has_active_wear(wear)
+
+
 func is_factory() -> bool:
 	for zid in zone_styles.keys():
 		var st: Dictionary = zone_styles[zid]
@@ -287,6 +296,8 @@ func is_factory() -> bool:
 	if has_custom_parts():
 		return false
 	if has_custom_lighting():
+		return false
+	if has_wear():
 		return false
 	return true
 
@@ -506,6 +517,41 @@ func reset_lighting() -> void:
 	lighting = LEDControllerScript.make_default_led_config()
 
 
+# ----------------------------------------------------------------- Stage 8 Wear & Dirt Helpers
+func get_wear() -> Dictionary:
+	if wear.is_empty():
+		wear = WearDefScript.make_default_wear()
+	return wear.duplicate(true)
+
+
+func set_wear(data: Dictionary) -> void:
+	wear = WearDefScript.sanitize_wear(data)
+
+
+func set_wear_preset(preset_id: String) -> void:
+	var cur := get_wear()
+	wear = WearDefScript.make_preset_wear(
+		preset_id,
+		str(cur.get("dirt_tint", "#74624E")),
+		float(cur.get("flight_grime", 0.0))
+	)
+
+
+func clean_drone() -> void:
+	var cur_tint := str(wear.get("dirt_tint", "#74624E"))
+	wear = WearDefScript.make_preset_wear("factory_new", cur_tint, 0.0)
+
+
+func add_flight_grime(delta_grime: float) -> void:
+	if delta_grime <= 0.0:
+		return
+	var cur := get_wear()
+	cur["flight_grime"] = clampf(float(cur.get("flight_grime", 0.0)) + delta_grime, 0.0, 1.0)
+	if str(cur.get("preset", "factory_new")) == "factory_new":
+		cur["preset"] = "custom"
+	wear = WearDefScript.sanitize_wear(cur)
+
+
 func reset_all() -> void:
 	zone_styles.clear()
 	mesh_overrides.clear()
@@ -513,6 +559,7 @@ func reset_all() -> void:
 	stickers.clear()
 	parts = PartsManagerScript.make_default_parts_config()
 	lighting = LEDControllerScript.make_default_led_config()
+	wear = WearDefScript.make_default_wear()
 	build_name = "Factory"
 
 
@@ -575,6 +622,7 @@ func clone_config() -> Resource:
 	c.stickers = stickers.duplicate(true)
 	c.parts = get_parts()
 	c.lighting = get_lighting()
+	c.wear = get_wear()
 	return c
 
 
@@ -591,6 +639,7 @@ func to_dict() -> Dictionary:
 		"stickers": stickers.duplicate(true),
 		"parts": get_parts(),
 		"lighting": get_lighting(),
+		"wear": get_wear(),
 	}
 
 
@@ -636,6 +685,8 @@ static func from_dict(data: Dictionary, fallback_preset: int = 11, fallback_id: 
 		cfg.parts = PartsManagerScript.sanitize_parts_config(data.get("parts", {}))
 	if data.has("lighting"):
 		cfg.lighting = LEDControllerScript.sanitize_led_config(data.get("lighting", {}))
+	if data.has("wear"):
+		cfg.wear = WearDefScript.sanitize_wear(data.get("wear", {}))
 	return cfg
 
 

@@ -15,6 +15,7 @@ signal drone_loaded(preset_index: int, classification: Dictionary)
 signal part_clicked(zone_id: String, mesh_name: String, is_protected: bool)
 signal surface_clicked(hit: Dictionary)
 signal spin_mode_changed(spin_mode: int)
+signal exploded_view_changed(enabled: bool)
 
 enum SpinMode {
 	STOPPED = 0,
@@ -46,6 +47,7 @@ const PartsManager = preload("res://workshop/scripts/drone_parts_manager.gd")
 const LEDController = preload("res://workshop/scripts/drone_led_controller.gd")
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
 const CustomizationScript = preload("res://workshop/scripts/drone_customization.gd")
+const ExplodedViewScript = preload("res://workshop/scripts/workshop_exploded_view.gd")
 
 var _sub_viewport: SubViewport = null
 var _studio_env: WorkshopEnvironmentScript = null
@@ -74,6 +76,7 @@ var _active_highlight_zones: Array[String] = []
 var _spin_mode: int = SpinMode.IDLE
 var _current_rpm: float = 260.0
 var _blur_disks: Array[MeshInstance3D] = []
+var _exploded_view: ExplodedViewScript = ExplodedViewScript.new()
 
 # Smart idle render throttling (Section 24: never re-render static 3D preview unnecessarily)
 var _idle_sleep_enabled: bool = true
@@ -136,6 +139,8 @@ func _ensure_scene_rig() -> void:
 		_camera.camera_activity.connect(_on_camera_activity)
 	if not _studio_env.lighting_mode_changed.is_connected(_on_env_lighting_changed):
 		_studio_env.lighting_mode_changed.connect(_on_env_lighting_changed)
+	if not _studio_env.environment_style_changed.is_connected(_on_env_lighting_changed):
+		_studio_env.environment_style_changed.connect(_on_env_lighting_changed)
 
 	_drone_root = _sub_viewport.get_node_or_null("DroneRoot") as Node3D
 	if _drone_root == null:
@@ -220,6 +225,7 @@ func release_resources() -> void:
 	if _swap_tween != null and _swap_tween.is_valid():
 		_swap_tween.kill()
 	_swap_tween = null
+	_exploded_view.clear()
 	clear_highlight()
 	_mesh_faces_cache.clear()
 	_blur_disks.clear()
@@ -317,6 +323,7 @@ func apply_quality_settings(level_override: int = -1) -> void:
 func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_ensure_scene_rig()
 	var idx := clampi(preset_index, 0, maxi(DroneCatalog.count() - 1, 0))
+	_exploded_view.clear()
 	clear_highlight()
 	_mesh_faces_cache.clear()
 	_blur_disks.clear()
@@ -362,6 +369,7 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_classification = PartClassifier.classify_model(_current_model, idx)
 	MaterialManager.ensure_model_snapshot(_current_model, _classification)
 	PartsManager.measure_hardpoints(_current_model, idx)
+	_exploded_view.capture_model(_current_model, _classification)
 	_active_config = null
 	_applied_parts_sig = ""
 	_applied_led_sig = ""
@@ -404,6 +412,8 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 	)
 	if need_parts_rebuild:
 		var saved_hl := _active_highlight_zones.duplicate()
+		var was_exploded := _exploded_view.is_enabled()
+		_exploded_view.restore_rest_pose()
 		clear_highlight()
 		var res := PartsManager.apply_parts(_current_model, _preset_index, parts_dict, led_dict, q_tier)
 		if res.has("classification"):
@@ -411,6 +421,9 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 		_mesh_faces_cache.clear()
 		_collect_blur_disks()
 		_update_blur_disks_visibility()
+		_exploded_view.capture_model(_current_model, _classification)
+		if was_exploded:
+			_exploded_view.set_enabled(true, true)
 		_applied_parts_sig = parts_sig
 		_applied_led_sig = led_sig
 		if not saved_hl.is_empty():
@@ -518,6 +531,52 @@ func get_spin_mode() -> int:
 	return _spin_mode
 
 
+# ----------------------------------------------------------------- Stage 8 Exploded View (ASSEMBLY)
+func is_exploded_view() -> bool:
+	return _exploded_view.is_enabled()
+
+
+func get_exploded_factor() -> float:
+	return _exploded_view.get_factor()
+
+
+func set_exploded_view(enabled: bool, instant: bool = false) -> void:
+	if _current_model == null or not is_instance_valid(_current_model):
+		return
+	var prev := _exploded_view.is_enabled()
+	_exploded_view.set_enabled(enabled, instant)
+	mark_dirty(16)
+	if enabled and _camera != null:
+		# Slightly pull back isometric view so the entire expanded assembly fits comfortably
+		_camera.fit_to_bounds(_model_bounds.grow(_model_bounds.size.length() * 0.28), false)
+	elif not enabled and prev and _camera != null:
+		_camera.fit_to_bounds(_model_bounds, false)
+	if prev != enabled or instant:
+		exploded_view_changed.emit(enabled)
+
+
+func toggle_exploded_view(instant: bool = false) -> bool:
+	set_exploded_view(not _exploded_view.is_enabled(), instant)
+	return _exploded_view.is_enabled()
+
+
+func get_exploded_callouts(english: bool = false) -> Array[Dictionary]:
+	if _camera == null or _sub_viewport == null:
+		return []
+	return _exploded_view.get_callout_anchors(_camera, size, Vector2(_sub_viewport.size), english)
+
+
+## Captures a crisp clean 3D studio PNG directly from the SubViewport (zero HUD overlays!).
+func capture_studio_image() -> Image:
+	if DisplayServer.get_name() == "headless" or _sub_viewport == null or not is_instance_valid(_sub_viewport):
+		return null
+	mark_dirty(6)
+	var tex := _sub_viewport.get_texture()
+	if tex == null:
+		return null
+	return tex.get_image()
+
+
 func set_spin_mode(mode: int, instant: bool = false) -> void:
 	_spin_mode = clampi(mode, SpinMode.STOPPED, SpinMode.HIGH_SPEED)
 	if instant:
@@ -563,12 +622,14 @@ func _process(delta: float) -> void:
 			var rpms: Array = [_current_rpm, _current_rpm, _current_rpm, _current_rpm, _current_rpm, _current_rpm]
 			DroneCatalog.animate_propellers(_current_model, dt, rpms)
 
+	var explode_anim := _exploded_view.step(dt)
+
 	# Smart Idle Render Throttling: freeze SubViewport when completely static to save mobile GPU/battery
 	if _sub_viewport != null and is_instance_valid(_sub_viewport) and is_visible_in_tree():
 		var swap_active := (_swap_tween != null and _swap_tween.is_valid() and _swap_tween.is_running())
 		var cam_moving := (_camera != null and not _camera.is_settled())
 		var need_render := (not _idle_sleep_enabled) or (_dirty_frames > 0) \
-				or spinning or _animated_leds_active or swap_active or cam_moving
+				or spinning or _animated_leds_active or swap_active or cam_moving or explode_anim
 		if _dirty_frames > 0:
 			_dirty_frames -= 1
 		if need_render:

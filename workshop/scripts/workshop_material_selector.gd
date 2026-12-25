@@ -10,11 +10,13 @@ extends VBoxContainer
 signal material_selected(material_id: String)
 signal material_params_changed(params: Dictionary, commit_history: bool)
 signal reset_material_requested()
+signal material_favorite_toggled(material_id: String, is_favorite: bool)
 
 const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
 const TexLibScript = preload("res://workshop/scripts/workshop_texture_library.gd")
+const FavoritesScript = preload("res://workshop/scripts/workshop_favorites.gd")
 
 var _active_category: String = "all"
 var _selected_mat_id: String = "satin_paint"
@@ -73,6 +75,17 @@ func _build_ui() -> void:
 		b.pressed.connect(_on_category_pressed.bind(cid))
 		cat_flow.add_child(b)
 		_cat_buttons[cid] = b
+
+	var fav_tb := Button.new()
+	fav_tb.name = "MatCat_favorites"
+	fav_tb.text = "★"
+	fav_tb.tooltip_text = ThemeTokens.tx("Улюблені матеріали", "Favorite Materials")
+	fav_tb.custom_minimum_size = Vector2(32, 26)
+	fav_tb.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(fav_tb, "selected" if _active_category == "favorites" else "ghost", 6, 8, 2)
+	fav_tb.pressed.connect(_on_category_pressed.bind("favorites"))
+	cat_flow.add_child(fav_tb)
+	_cat_buttons["favorites"] = fav_tb
 
 	# 2. 2-column PBR material finish cards with live sphere swatch previews
 	_mat_grid = GridContainer.new()
@@ -258,11 +271,29 @@ func _rebuild_material_grid() -> void:
 		ch.queue_free()
 
 	var en := ThemeTokens.is_en()
-	var defs := MaterialDefScript.get_definitions_by_category(_active_category)
+	var defs: Array = []
+	if _active_category == "favorites":
+		for mid in FavoritesScript.get_favorite_materials():
+			defs.append(MaterialDefScript.get_definition(mid))
+	else:
+		defs = MaterialDefScript.get_definitions_by_category(_active_category)
 	var pearl_col := PaletteScript.parse_hex(str(_params.get("pearl_color", "#00E5FF")), Color("00E5FF"))
+
+	if defs.is_empty():
+		var empty_lbl := ThemeTokens.make_label(
+			ThemeTokens.tx("Натисніть ☆ біля матеріалу, щоб додати його в улюблені.", "Tap ☆ beside any material to bookmark it."),
+			11, ThemeTokens.text_muted(), "ui"
+		)
+		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_mat_grid.add_child(empty_lbl)
+		return
 
 	for raw_def in defs:
 		var def := raw_def as MaterialDefScript
+		var slot := HBoxContainer.new()
+		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slot.add_theme_constant_override("separation", 2)
+
 		var btn := Button.new()
 		btn.name = "MatCard_" + def.id
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -274,9 +305,25 @@ func _rebuild_material_grid() -> void:
 		btn.icon = TexLibScript.get_material_swatch_icon(def, _preview_color, pearl_col, 24)
 		btn.expand_icon = false
 		btn.add_theme_font_size_override("font_size", 10)
-		ThemeTokens.apply_button(btn, "selected" if def.id == _selected_mat_id else "default", 8, 6, 4)
+		ThemeTokens.apply_button(btn, "selected" if def.id == _selected_mat_id else "default", 8, 5, 4)
 		btn.pressed.connect(_on_material_card_pressed.bind(def.id))
-		_mat_grid.add_child(btn)
+		slot.add_child(btn)
+
+		var is_fav := FavoritesScript.is_material_favorite(def.id)
+		var fb := Button.new()
+		fb.name = "MatFav_" + def.id
+		fb.text = "★" if is_fav else "☆"
+		fb.tooltip_text = ThemeTokens.tx("Улюблений матеріал", "Favorite material")
+		fb.custom_minimum_size = Vector2(24, 38)
+		fb.add_theme_font_size_override("font_size", 12)
+		ThemeTokens.apply_button(fb, "accent_orange" if is_fav else "ghost", 6, 2, 2)
+		fb.pressed.connect(func():
+			var added := FavoritesScript.toggle_material(def.id)
+			material_favorite_toggled.emit(def.id, added)
+			_rebuild_material_grid()
+		)
+		slot.add_child(fb)
+		_mat_grid.add_child(slot)
 
 
 func _on_material_card_pressed(mat_id: String) -> void:

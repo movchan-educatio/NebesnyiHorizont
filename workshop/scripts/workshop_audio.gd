@@ -231,6 +231,35 @@ func play_prop_spin_engage() -> void:
 		_play_stream(st, -13.5, 1.08)
 
 
+func play_photo_shutter() -> void:
+	_record_cue("photo_shutter")
+	if not _is_audible():
+		return
+	var st := _get_cached_stream("camera_swoosh", PATH_CAMERA_SWOOSH, false)
+	if st == null:
+		st = CombatSfxScript.ui_stream("confirm")
+	_play_stream(st, -5.0, 1.42)
+
+
+func play_exploded_toggle(exploded: bool) -> void:
+	_record_cue("exploded_open" if exploded else "exploded_close")
+	if not _is_audible():
+		return
+	var st := _get_cached_stream("part_install", PATH_PART_INSTALL, false)
+	if st == null:
+		st = CombatSfxScript.ui_stream("toggle_on")
+	_play_stream(st, -7.5, 1.14 if exploded else 0.86)
+
+
+func play_clean_drone() -> void:
+	_record_cue("clean_drone")
+	if not _is_audible():
+		return
+	var st := CombatSfxScript.ui_stream("confirm")
+	if st != null:
+		_play_stream(st, -6.5, 1.24)
+
+
 # ------------------------------------------------------- Continuous Bench Audio
 func start_ambience() -> void:
 	if _amb_player == null or not is_instance_valid(_amb_player) or not _is_audible():

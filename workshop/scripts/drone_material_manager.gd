@@ -22,6 +22,7 @@ const TexLibScript = preload("res://workshop/scripts/workshop_texture_library.gd
 const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
 const LiveryManager = preload("res://workshop/scripts/drone_livery_manager.gd")
 const StickerManager = preload("res://workshop/scripts/drone_sticker_manager.gd")
+const WearDefScript = preload("res://workshop/resources/drone_wear_definition.gd")
 
 const TWO_SIDED_ZONES: Array[String] = [
 	"propellers_front",
@@ -263,6 +264,21 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 		live_sticker_dict, q_tier
 	) if not live_sticker_dict.is_empty() else {"active": false}
 
+	# Prepare Stage 8 Wear & Dirt uniforms once per call
+	var wear_cfg := config.get_wear()
+	var wear_active := config.has_wear()
+	var wear_pack := {
+		"active": wear_active,
+		"tex": TexLibScript.get_wear_mask_texture(q_tier) if wear_active else TexLibScript.get_neutral_mask(),
+		"params": Vector4(
+			float(wear_cfg.get("wear_amount", 0.0)),
+			float(wear_cfg.get("dirt_amount", 0.0)),
+			float(wear_cfg.get("scratch_amount", 0.0)),
+			float(wear_cfg.get("flight_grime", 0.0))
+		),
+		"dirt_color": PaletteScript.parse_hex(str(wear_cfg.get("dirt_tint", "#74624E")), Color("74624E")),
+	}
+
 	for raw_mi in mesh_to_zone.keys():
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
@@ -309,12 +325,12 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 
 		var iid := mi.get_instance_id()
 		var snap: Dictionary = snapshot.get(iid, {})
-		if not is_custom and not mesh_livery and not mesh_needs_stickers:
+		if not is_custom and not mesh_livery and not mesh_needs_stickers and not wear_active:
 			_restore_mesh_factory(mi, snap)
 		else:
 			_apply_style_to_mesh(
 				mi, zone_id, style, is_custom, snap, live_mats, q_tier,
-				mesh_livery, livery_pack, mesh_stk_eligible, atlas_data, live_params
+				mesh_livery, livery_pack, mesh_stk_eligible, atlas_data, live_params, wear_pack
 			)
 
 	_sync_propeller_blur_disks(model, classification, config)
@@ -438,7 +454,7 @@ static func _restore_mesh_factory(mi: MeshInstance3D, snap: Dictionary) -> void:
 static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dictionary,
 		is_custom_paint: bool, snap: Dictionary, live_mats: Dictionary, q_tier: int,
 		mesh_livery: bool, livery_pack: Dictionary, mesh_stk_eligible: bool,
-		atlas_data: Dictionary, live_params: Dictionary) -> void:
+		atlas_data: Dictionary, live_params: Dictionary, wear_pack: Dictionary = {}) -> void:
 	var mat_id := MaterialDefScript.normalize_id(str(style.get("material", PartClassifier.get_zone_default_material(zone_id))))
 	var def := MaterialDefScript.get_definition(mat_id) as MaterialDefScript
 	var use_translucent := is_custom_paint and def.is_translucent
@@ -492,6 +508,13 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 			smat.set_shader_parameter("clearcoat_val", eff_coat_t)
 			smat.set_shader_parameter("clearcoat_rough_val", def.clearcoat_roughness)
 			smat.set_shader_parameter("opacity_val", opacity)
+			if bool(wear_pack.get("active", false)):
+				smat.set_shader_parameter("wear_mask_tex", wear_pack["tex"])
+				smat.set_shader_parameter("wear_params", wear_pack["params"])
+				smat.set_shader_parameter("wear_zone_mult", WearDefScript.get_zone_wear_mult(zone_id))
+				smat.set_shader_parameter("wear_dirt_color", wear_pack["dirt_color"])
+			else:
+				smat.set_shader_parameter("wear_params", Vector4.ZERO)
 		else:
 			var src_albedo: Texture2D = src_info.get("albedo_tex", null) as Texture2D
 			var src_norm: Texture2D = src_info.get("normal_tex", null) as Texture2D
@@ -583,6 +606,15 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 				_bind_live_sticker_uniforms(smat, live_params)
 			else:
 				smat.set_shader_parameter("live_sticker_active", 0.0)
+
+			# Stage 8 Wear & Dirt uniforms
+			if bool(wear_pack.get("active", false)):
+				smat.set_shader_parameter("wear_mask_tex", wear_pack["tex"])
+				smat.set_shader_parameter("wear_params", wear_pack["params"])
+				smat.set_shader_parameter("wear_zone_mult", WearDefScript.get_zone_wear_mult(zone_id))
+				smat.set_shader_parameter("wear_dirt_color", wear_pack["dirt_color"])
+			else:
+				smat.set_shader_parameter("wear_params", Vector4.ZERO)
 
 		if surf_count == 1:
 			mi.material_override = smat

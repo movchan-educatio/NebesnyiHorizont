@@ -15,6 +15,18 @@ uniform float clearcoat_val : hint_range(0.0, 1.0) = 0.80;
 uniform float clearcoat_rough_val : hint_range(0.02, 0.8) = 0.07;
 uniform int quality_tier : hint_range(0, 2) = 1;
 
+// Stage 8: Translucent propeller scratching & dust frosting
+uniform sampler2D wear_mask_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 wear_params = vec4(0.0, 0.0, 0.0, 0.0);
+uniform vec3 wear_zone_mult = vec3(1.0, 1.0, 1.0);
+uniform vec3 wear_dirt_color : source_color = vec3(0.455, 0.384, 0.306);
+
+varying vec3 v_local_p;
+
+void vertex() {
+	v_local_p = VERTEX;
+}
+
 void fragment() {
 	vec3 n = normalize(NORMAL);
 	vec3 v = normalize(VIEW);
@@ -25,13 +37,27 @@ void fragment() {
 	vec3 center_col = mix(base_color, base_color * 1.15, 0.35);
 	vec3 edge_col = mix(center_col, base_color * 1.35 + vec3(0.08), fresnel * 0.65);
 	float alpha = clamp(opacity_val * 0.84 + fresnel * (1.0 - opacity_val * 0.55) * 0.68, 0.18, 0.94);
+	float rough = clamp(roughness_val, 0.06, 0.90);
+	float cc = quality_tier == 0 ? 0.0 : clearcoat_val;
+
+	float wear_sum = wear_params.x + wear_params.y + wear_params.z + wear_params.w;
+	if (wear_sum > 0.004) {
+		vec4 wm = texture(wear_mask_tex, v_local_p.xz * 7.5 + vec2(0.5));
+		float scr = smoothstep(0.22, 0.78, wm.b) * clamp(wear_params.z * wear_zone_mult.z, 0.0, 1.0);
+		float dst = smoothstep(0.30, 0.82, wm.r) * clamp((wear_params.y + wear_params.w * 0.8) * wear_zone_mult.y, 0.0, 1.0);
+		edge_col = mix(edge_col, vec3(0.82, 0.85, 0.88), scr * 0.45);
+		edge_col = mix(edge_col, wear_dirt_color, dst * 0.55);
+		rough = clamp(rough + scr * 0.38 + dst * 0.45, 0.06, 0.95);
+		alpha = clamp(alpha + scr * 0.18 + dst * 0.22, 0.18, 0.96);
+		cc *= (1.0 - clamp(scr + dst, 0.0, 1.0) * 0.85);
+	}
 
 	ALBEDO = clamp(edge_col, vec3(0.0), vec3(1.0));
 	METALLIC = 0.02;
-	ROUGHNESS = clamp(roughness_val, 0.06, 0.90);
+	ROUGHNESS = rough;
 	SPECULAR = specular_val;
 	// LOW tier omits dual-lobe clearcoat BRDF on translucent overdraw for mobile fill-rate
-	CLEARCOAT = quality_tier == 0 ? 0.0 : clearcoat_val;
+	CLEARCOAT = cc;
 	CLEARCOAT_ROUGHNESS = clearcoat_rough_val;
 	ALPHA = alpha;
 	EMISSION = vec3(0.0);

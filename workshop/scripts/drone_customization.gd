@@ -168,6 +168,32 @@ static func get_active_build_name(preset_index: int) -> String:
 	return cfg.build_name.strip_edges()
 
 
+## Gently accumulates post-flight dust/grime after real flights (Section 26-D / CLEAN DRONE).
+## Never modifies physics or unlocks; players can wash off accumulated grime anytime in Workshop.
+static func record_flight_wear(preset_index: int, flight_seconds: float, low_alt_ratio: float = 0.4) -> float:
+	if flight_seconds < 15.0:
+		return 0.0
+	_ensure_loaded()
+	var did := str(DroneCatalog.preset(preset_index).get("id", ""))
+	var cfg := get_active_config(preset_index, did)
+	var delta_grime := clampf((flight_seconds / 180.0) * lerpf(0.06, 0.16, clampf(low_alt_ratio, 0.0, 1.0)), 0.02, 0.18)
+	cfg.add_flight_grime(delta_grime)
+	save_active_config(preset_index, cfg)
+	return float(cfg.get_wear().get("flight_grime", 0.0))
+
+
+## Resets wear, dirt, scratches, and accumulated flight grime to spotless Factory New.
+static func clean_drone_active(preset_index: int) -> Error:
+	_ensure_loaded()
+	if not _active_by_preset.has(preset_index):
+		return OK
+	var cfg := _active_by_preset[preset_index] as ConfigScript
+	if cfg == null:
+		return OK
+	cfg.clean_drone()
+	return save_active_config(preset_index, cfg)
+
+
 static func _clear_legacy_paint_overlays(model: Node3D) -> void:
 	if model == null or not is_instance_valid(model):
 		return
