@@ -121,7 +121,7 @@ func _run() -> void:
 	var fonts_ok := 0
 	for fid in TextRenderer.FONT_ORDER:
 		var sample := {
-			"text": "СОКІЛ-01 ЇЄҐ FPV",
+			"text": "ФРІСТАЙЛ ЇЄҐ FPV",
 			"font_id": fid,
 			"color": "#F5F7F8",
 			"outline_enabled": true,
@@ -136,11 +136,15 @@ func _run() -> void:
 	_check(fonts_ok == 5, "all 5 fonts rasterize Ukrainian + Latin + outline text (%d/5)" % fonts_ok)
 
 	var badge_im := TextRenderer.render_text_image({
-		"text": "KYIV TEAM", "font_id": "jetbrains", "color": "#FFCA28",
+		"text": "ACRO TEAM", "font_id": "jetbrains", "color": "#FFCA28",
 		"outline_enabled": true, "outline_color": "#101318", "outline_width": 4,
 		"align": "left", "badge_bg": true, "badge_color": "#16191D",
 	}, 1)
-	_check(_count_opaque_pixels(badge_im) >= 40, "tactical plate background + text renders cleanly")
+	_check(_count_opaque_pixels(badge_im) >= 40, "freestyle plate background + text renders cleanly")
+	_check(not StickerLib.CATEGORY_ORDER.has("flags") and not StickerLib.CATEGORY_ORDER.has("tactical"),
+			"flags and military/tactical sticker categories removed")
+	_check(StickerLib.normalize_sticker_id("flag_ua") == "fs_powerloop",
+			"legacy flag ID safely migrates to freestyle decal")
 
 	# ------------------------------------------------------------------ 4. Surface Eligibility & Compositor Cache
 	for bad_z in ["protected_lens", "protected_copper", "protected_tech", "leds",
@@ -154,15 +158,15 @@ func _run() -> void:
 	StickerManager.clear_disk_cache()
 	var cache_layers: Array = [
 		ConfigScript.make_sticker_layer({
-			"uid": "c1", "type": "decal", "sticker_id": "flag_ua", "face": 0,
+			"uid": "c1", "type": "decal", "sticker_id": "fs_powerloop", "face": 0,
 			"pos_u": 0.0, "pos_v": -0.05, "scale": 0.22, "finish": "gloss_vinyl", "symmetry": false,
 		}),
 		ConfigScript.make_sticker_layer({
-			"uid": "c2", "type": "decal", "sticker_id": "racing_chevron", "face": 4,
+			"uid": "c2", "type": "decal", "sticker_id": "racing_apex", "face": 4,
 			"pos_u": 0.05, "pos_v": 0.0, "scale": 0.20, "finish": "metallic_vinyl", "symmetry": true,
 		}),
 		ConfigScript.make_sticker_layer({
-			"uid": "c3", "type": "text", "text": "СОКІЛ-01", "font_id": "unbounded",
+			"uid": "c3", "type": "text", "text": "ФРІСТАЙЛ", "font_id": "unbounded",
 			"face": 0, "pos_u": 0.0, "pos_v": 0.14, "scale": 0.14, "finish": "reflective",
 		}),
 	]
@@ -243,13 +247,13 @@ func _run() -> void:
 	var top_batt := StickerManager.compute_zone_anchor(preview.get_current_model(), cls, "battery", 0)
 	var top_frame := StickerManager.compute_zone_anchor(preview.get_current_model(), cls, "frame", 0)
 	ws._working_config.add_sticker({
-		"type": "decal", "sticker_id": "flag_ua", "category": "flags",
+		"type": "decal", "sticker_id": "fs_powerloop", "category": "freestyle",
 		"face": 0, "pos_u": 0.0, "pos_v": -0.02, "depth": float(top_batt["depth"]), "depth_tol": 0.14,
 		"scale": 0.085, "finish": "matte_vinyl", "target_zone": "battery",
 	})
 	ws._working_config.add_sticker({
-		"type": "text", "text": "СОКІЛ-01", "font_id": "unbounded",
-		"color": "#FFDD00", "outline_enabled": true, "outline_color": "#101318", "outline_width": 6,
+		"type": "text", "text": "ФРІСТАЙЛ", "font_id": "unbounded",
+		"color": "#FFE100", "outline_enabled": true, "outline_color": "#101318", "outline_width": 6,
 		"face": 0, "pos_u": 0.0, "pos_v": -0.15, "depth": float(top_batt["depth"]), "depth_tol": 0.16,
 		"scale": 0.068, "finish": "gloss_vinyl", "target_zone": "battery",
 	})
@@ -319,15 +323,15 @@ func _run() -> void:
 		{"type": "decal", "sticker_id": "brand_volt", "face": 0, "pos_u": 0.0, "pos_v": 0.02, "depth": float(top_batt["depth"]), "depth_tol": 0.14, "scale": 0.085, "finish": "gloss_vinyl"},
 		{"type": "text", "text": "БЛИСКАВКА", "font_id": "unbounded", "color": "#00E5FF", "outline_enabled": true, "outline_color": "#101318", "outline_width": 6, "face": 0, "pos_u": 0.0, "pos_v": -0.14, "depth": float(top_batt["depth"]), "depth_tol": 0.15, "scale": 0.068, "finish": "reflective"},
 		{"type": "decal", "sticker_id": "num_77", "face": 0, "pos_u": 0.22, "pos_v": 0.22, "depth": float(top_frame["depth"]), "depth_tol": 0.16, "scale": 0.11, "symmetry": true, "use_tint": true, "color": "#FF671D", "finish": "metallic_vinyl"},
-		{"type": "decal", "sticker_id": "racing_chevron", "face": 0, "pos_u": 0.25, "pos_v": -0.24, "depth": float(top_frame["depth"]), "depth_tol": 0.16, "scale": 0.11, "symmetry": true, "finish": "gloss_vinyl"},
-		{"type": "decal", "sticker_id": "flag_trident", "face": 0, "pos_u": 0.0, "pos_v": 0.24, "depth": float(top_body["depth"]), "depth_tol": 0.18, "scale": 0.11, "finish": "metallic_vinyl"},
+		{"type": "decal", "sticker_id": "racing_apex", "face": 0, "pos_u": 0.25, "pos_v": -0.24, "depth": float(top_frame["depth"]), "depth_tol": 0.16, "scale": 0.11, "symmetry": true, "finish": "gloss_vinyl"},
+		{"type": "decal", "sticker_id": "fs_goggles", "face": 0, "pos_u": 0.0, "pos_v": 0.24, "depth": float(top_body["depth"]), "depth_tol": 0.18, "scale": 0.11, "finish": "metallic_vinyl"},
 		{"type": "decal", "sticker_id": "tech_barcode", "face": 0, "pos_u": 0.14, "pos_v": 0.04, "depth": float(top_frame["depth"]), "depth_tol": 0.16, "scale": 0.07, "symmetry": true, "finish": "matte_vinyl"},
 		{"type": "decal", "sticker_id": "warn_hv", "face": 0, "pos_u": 0.18, "pos_v": -0.10, "depth": float(top_frame["depth"]), "depth_tol": 0.16, "scale": 0.08, "symmetry": true, "finish": "reflective"},
 		{"type": "decal", "sticker_id": "skull_pilot", "face": 2, "pos_u": 0.0, "pos_v": 0.0, "depth": 0.72, "depth_tol": 0.34, "scale": 0.15, "finish": "gloss_vinyl"},
 		{"type": "decal", "sticker_id": "stripe_hazard", "face": 4, "pos_u": 0.0, "pos_v": 0.0, "depth": 0.65, "depth_tol": 0.32, "scale": 0.12, "symmetry": true, "finish": "reflective"},
 		{"type": "decal", "sticker_id": "brand_apex_carbon", "face": 3, "pos_u": 0.0, "pos_v": 0.0, "depth": 0.72, "depth_tol": 0.34, "scale": 0.12, "finish": "metallic_vinyl"},
 		{"type": "decal", "sticker_id": "geo_hex", "face": 0, "pos_u": 0.33, "pos_v": 0.33, "depth": float(top_frame["depth"]), "depth_tol": 0.16, "scale": 0.09, "symmetry": true, "use_tint": true, "color": "#36D9FF", "finish": "reflective"},
-		{"type": "decal", "sticker_id": "tac_crosshair", "face": 0, "pos_u": 0.33, "pos_v": -0.33, "depth": float(top_frame["depth"]), "depth_tol": 0.16, "scale": 0.09, "symmetry": true, "use_tint": true, "color": "#B7FF21", "finish": "matte_vinyl"},
+		{"type": "decal", "sticker_id": "street_dive", "face": 0, "pos_u": 0.33, "pos_v": -0.33, "depth": float(top_frame["depth"]), "depth_tol": 0.16, "scale": 0.09, "symmetry": true, "use_tint": true, "color": "#B7FF21", "finish": "matte_vinyl"},
 	]
 	for sp in heavy_specs:
 		ws._working_config.add_sticker(sp)
@@ -369,7 +373,7 @@ func _run() -> void:
 	await _capture(shot_dir, "07_cyber_tech_neon_night.png")
 	env.set_lighting_mode("STUDIO")
 
-	# Shot 8: Topographic Lines over Matte Carbon + Gold Metallic Trident
+	# Shot 8: Topographic Lines over Matte Carbon + Gold Metallic Freestyle Goggles
 	ws._working_config.reset_all()
 	ws._working_config.set_zone_style("frame", ConfigScript.make_zone_style("#16191D", "carbon_matte"))
 	ws._working_config.set_zone_style("body_primary", ConfigScript.make_zone_style("#16191D", "matte_paint"))
@@ -378,11 +382,11 @@ func _run() -> void:
 	ws._working_config.set_zone_style("hardware", ConfigScript.make_zone_style("#C7AA72", "anodized_aluminum"))
 	ws._working_config.set_livery(LiveryManager.make_default_params_for_style("topographic", "body_battery"))
 	ws._working_config.add_sticker({
-		"type": "decal", "sticker_id": "flag_trident", "face": 0, "pos_u": 0.0, "pos_v": -0.02,
+		"type": "decal", "sticker_id": "fs_goggles", "face": 0, "pos_u": 0.0, "pos_v": -0.02,
 		"depth": float(top_batt["depth"]), "depth_tol": 0.15, "scale": 0.14, "finish": "metallic_vinyl",
 	})
 	ws._working_config.add_sticker({
-		"type": "text", "text": "УКРАЇНА", "font_id": "unbounded", "color": "#C7AA72",
+		"type": "text", "text": "ФРІСТАЙЛ", "font_id": "unbounded", "color": "#C7AA72",
 		"outline_enabled": true, "outline_color": "#101318", "outline_width": 6,
 		"face": 0, "pos_u": 0.0, "pos_v": -0.15, "depth": float(top_batt["depth"]), "depth_tol": 0.15,
 		"scale": 0.072, "finish": "metallic_vinyl",
@@ -398,7 +402,7 @@ func _run() -> void:
 	_check(CustomizationScript.has_custom_config(11), "Stage 4 livery + stickers config persisted to disk")
 	var rel := CustomizationScript.get_active_config(11, "freestyle_5")
 	_check(rel.has_livery() and str(rel.get_livery()["style_id"]) == "topographic", "reloaded livery matches topographic")
-	_check(rel.stickers.size() == 2 and str((rel.stickers[1] as Dictionary)["text"]) == "УКРАЇНА",
+	_check(rel.stickers.size() == 2 and str((rel.stickers[1] as Dictionary)["text"]) == "ФРІСТАЙЛ",
 			"reloaded stickers preserve Ukrainian UTF-8 text & layers")
 
 	# Attach in gameplay scene context (live_sticker_uid == "") -> uses cached O(1) atlas
@@ -417,7 +421,7 @@ func _run() -> void:
 
 	# Verify factory drone receiving ONLY a sticker (no zone_styles) stays custom & renders cleanly!
 	var stk_only := ConfigScript.create_default(11, "freestyle_5") as ConfigScript
-	stk_only.add_sticker({"type": "decal", "sticker_id": "flag_ua", "face": 0, "pos_u": 0.0, "pos_v": 0.0, "scale": 0.2})
+	stk_only.add_sticker({"type": "decal", "sticker_id": "fs_powerloop", "face": 0, "pos_u": 0.0, "pos_v": 0.0, "scale": 0.2})
 	_check(not stk_only.is_factory(), "sticker-only configuration is NOT considered factory")
 
 	# ------------------------------------------------------------------ 7. Cross-Model Checks (0-UV Shmel + Giant Baba Yaga + LOW/MED/HIGH)
@@ -428,7 +432,7 @@ func _run() -> void:
 	var c15 := preview.get_classification()
 	var anc15 := StickerManager.compute_zone_anchor(preview.get_current_model(), c15, "frame", 0)
 	ws._working_config.add_sticker({
-		"type": "decal", "sticker_id": "flag_ua", "face": 0, "pos_u": 0.0, "pos_v": -0.02,
+		"type": "decal", "sticker_id": "fs_powerloop", "face": 0, "pos_u": 0.0, "pos_v": -0.02,
 		"depth": float(anc15["depth"]), "depth_tol": 0.24, "scale": 0.11, "finish": "matte_vinyl",
 	})
 	ws._working_config.add_sticker({
@@ -446,18 +450,18 @@ func _run() -> void:
 	await _capture(shot_dir, "09_0uv_shmel_camo_stickers.png")
 	_check(preview.get_current_model() != null, "0-UV KT5_Shmel renders camo + stickers on LOW/MED/HIGH")
 
-	# Shot 10: Giant 2.8m Hexacopter Baba Yaga (idx 6) with Arctic Camo + Trident + Text
+	# Shot 10: Giant 2.8m Hexacopter Baba Yaga (idx 6) with Arctic Camo + Freestyle Decals
 	ws._load_preview_drone(6, true)
 	ws._working_config.reset_all()
 	ws._working_config.set_livery(LiveryManager.make_default_params_for_style("arctic_camo", "body_battery"))
 	var c6 := preview.get_classification()
 	var anc6 := StickerManager.compute_zone_anchor(preview.get_current_model(), c6, "body_primary", 0)
 	ws._working_config.add_sticker({
-		"type": "decal", "sticker_id": "flag_trident", "face": 0, "pos_u": 0.0, "pos_v": 0.0,
+		"type": "decal", "sticker_id": "fs_goggles", "face": 0, "pos_u": 0.0, "pos_v": 0.0,
 		"depth": float(anc6["depth"]), "depth_tol": 0.45, "scale": 0.18, "finish": "metallic_vinyl",
 	})
 	ws._working_config.add_sticker({
-		"type": "decal", "sticker_id": "racing_chevron", "face": 0, "pos_u": 0.24, "pos_v": 0.0,
+		"type": "decal", "sticker_id": "racing_apex", "face": 0, "pos_u": 0.24, "pos_v": 0.0,
 		"depth": float(anc6["depth"]), "depth_tol": 0.45, "scale": 0.14, "symmetry": true, "finish": "gloss_vinyl",
 	})
 	ws._apply_working_config()

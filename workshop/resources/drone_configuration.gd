@@ -9,14 +9,18 @@ extends Resource
 ##   - Stage 4 Livery (18 patterns/camouflages with colors, scale, rotation, offset, intensity, symmetry)
 ##   - Stage 4 Sticker layer stack (15 graphic categories + UA/EN Custom Text, 3D surface anchors,
 ##     flip/rotate/scale/symmetry/opacity/tint/4 vinyl finishes)
+##   - Stage 5 Modular Parts (frame, propellers, motors, battery, camera, antenna, accessories)
+##   - Stage 5 6-Zone / 7-Mode Emission LED Lighting
 ##
 ## Design data is stored strictly separate from cached composited sticker textures.
 
-const SCHEMA_VERSION := 2
+const SCHEMA_VERSION := 3
 
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
 const PartClassifierScript = preload("res://workshop/scripts/drone_part_classifier.gd")
+const PartsManagerScript = preload("res://workshop/scripts/drone_parts_manager.gd")
+const LEDControllerScript = preload("res://workshop/scripts/drone_led_controller.gd")
 
 const VALID_VINYL_FINISHES: Array[String] = [
 	"matte_vinyl", "gloss_vinyl", "metallic_vinyl", "reflective"
@@ -56,6 +60,12 @@ const MAX_STICKERS := 32
 # Stage 4 Ordered sticker layer stack (index 0 = bottom layer, last = top layer)
 @export var stickers: Array = []
 
+# Stage 5 Modular parts configuration (frame, props, motors, battery, camera, antenna, accessories)
+@export var parts: Dictionary = {}
+
+# Stage 5 6-Zone / 7-Mode Emission LED lighting configuration
+@export var lighting: Dictionary = {}
+
 
 static func create_default(preset_idx: int, id_str: String = "") -> Resource:
 	var cfg = new()
@@ -72,6 +82,8 @@ static func create_default(preset_idx: int, id_str: String = "") -> Resource:
 	cfg.mesh_overrides = {}
 	cfg.livery = make_default_livery()
 	cfg.stickers = []
+	cfg.parts = PartsManagerScript.make_default_parts_config()
+	cfg.lighting = LEDControllerScript.make_default_led_config()
 	return cfg
 
 
@@ -154,15 +166,15 @@ static func make_sticker_layer(params: Dictionary = {}) -> Dictionary:
 	var bg_hex := PaletteScript.normalize_hex(str(params.get("badge_color", "#16191D")))
 	if bg_hex.is_empty():
 		bg_hex = "#16191D"
-	var txt := str(params.get("text", "СОКІЛ-01")).strip_edges()
+	var txt := str(params.get("text", "FREESTYLE")).strip_edges()
 	if txt.length() > 28:
 		txt = txt.substr(0, 28)
 
 	return {
 		"uid": uid,
 		"type": stype,
-		"sticker_id": str(params.get("sticker_id", "racing_chevron")),
-		"category": str(params.get("category", "custom_text" if stype == "text" else "racing")),
+		"sticker_id": str(params.get("sticker_id", "fs_powerloop")),
+		"category": str(params.get("category", "custom_text" if stype == "text" else "freestyle")),
 		"face": clampi(int(params.get("face", 0)), 0, 5),
 		"pos_u": clampf(float(params.get("pos_u", 0.0)), -0.48, 0.48),
 		"pos_v": clampf(float(params.get("pos_v", 0.0)), -0.48, 0.48),
@@ -247,6 +259,18 @@ func has_stickers() -> bool:
 	return not stickers.is_empty()
 
 
+func has_custom_parts() -> bool:
+	if parts.is_empty():
+		return false
+	return not PartsManagerScript.is_parts_stock(parts)
+
+
+func has_custom_lighting() -> bool:
+	if lighting.is_empty():
+		return false
+	return bool(lighting.get("customized", false))
+
+
 func is_factory() -> bool:
 	for zid in zone_styles.keys():
 		var st: Dictionary = zone_styles[zid]
@@ -259,6 +283,10 @@ func is_factory() -> bool:
 	if has_livery():
 		return false
 	if has_stickers():
+		return false
+	if has_custom_parts():
+		return false
+	if has_custom_lighting():
 		return false
 	return true
 
@@ -425,11 +453,66 @@ func clear_stickers() -> void:
 	stickers.clear()
 
 
+# ----------------------------------------------------------------- Stage 5 Modular Parts & LED Helpers
+func get_parts() -> Dictionary:
+	if parts.is_empty():
+		parts = PartsManagerScript.make_default_parts_config()
+	return parts.duplicate(true)
+
+
+func set_parts(data: Dictionary) -> void:
+	parts = PartsManagerScript.sanitize_parts_config(data)
+
+
+func set_part_field(key: String, value: Variant) -> void:
+	var cur := get_parts()
+	cur[key] = value
+	parts = PartsManagerScript.sanitize_parts_config(cur)
+
+
+func set_installed_part(category: String, part_id: String) -> void:
+	var cur := get_parts()
+	cur[category] = part_id
+	parts = PartsManagerScript.sanitize_parts_config(cur)
+
+
+func toggle_accessory(accessory_id: String, enabled: bool) -> void:
+	var cur := get_parts()
+	var accs: Array = (cur.get("accessories", []) as Array).duplicate()
+	if enabled:
+		if not accs.has(accessory_id):
+			accs.append(accessory_id)
+	else:
+		accs.erase(accessory_id)
+	cur["accessories"] = accs
+	parts = PartsManagerScript.sanitize_parts_config(cur)
+
+
+func reset_parts() -> void:
+	parts = PartsManagerScript.make_default_parts_config()
+
+
+func get_lighting() -> Dictionary:
+	if lighting.is_empty():
+		lighting = LEDControllerScript.make_default_led_config()
+	return lighting.duplicate(true)
+
+
+func set_lighting(data: Dictionary) -> void:
+	lighting = LEDControllerScript.sanitize_led_config(data)
+
+
+func reset_lighting() -> void:
+	lighting = LEDControllerScript.make_default_led_config()
+
+
 func reset_all() -> void:
 	zone_styles.clear()
 	mesh_overrides.clear()
 	livery = make_default_livery()
 	stickers.clear()
+	parts = PartsManagerScript.make_default_parts_config()
+	lighting = LEDControllerScript.make_default_led_config()
 	build_name = "Factory"
 
 
@@ -460,6 +543,18 @@ func get_used_colors() -> Array[String]:
 		var sh := PaletteScript.normalize_hex(str(sd.get("color", "")))
 		if not sh.is_empty() and not out.has(sh):
 			out.append(sh)
+	if has_custom_parts():
+		var p_d := get_parts()
+		for pk in ["prop_all_color", "prop_front_color", "motor_bell_color", "batt_wrap_color", "acc_color"]:
+			var ph := PaletteScript.normalize_hex(str(p_d.get(pk, "")))
+			if not ph.is_empty() and not out.has(ph):
+				out.append(ph)
+	if has_custom_lighting():
+		var l_d := get_lighting()
+		for lk2 in ["primary_color", "secondary_color"]:
+			var lh2 := PaletteScript.normalize_hex(str(l_d.get(lk2, "")))
+			if not lh2.is_empty() and not out.has(lh2):
+				out.append(lh2)
 	for role in ["primary", "secondary", "accent"]:
 		var h := PaletteScript.normalize_hex(str(scheme_colors.get(role, "")))
 		if not h.is_empty() and not out.has(h):
@@ -478,6 +573,8 @@ func clone_config() -> Resource:
 	c.mesh_overrides = mesh_overrides.duplicate(true)
 	c.livery = get_livery()
 	c.stickers = stickers.duplicate(true)
+	c.parts = get_parts()
+	c.lighting = get_lighting()
 	return c
 
 
@@ -492,6 +589,8 @@ func to_dict() -> Dictionary:
 		"mesh_overrides": mesh_overrides.duplicate(true),
 		"livery": get_livery(),
 		"stickers": stickers.duplicate(true),
+		"parts": get_parts(),
+		"lighting": get_lighting(),
 	}
 
 
@@ -533,6 +632,10 @@ static func from_dict(data: Dictionary, fallback_preset: int = 11, fallback_id: 
 				break
 			if item is Dictionary:
 				cfg.stickers.append(make_sticker_layer(item as Dictionary))
+	if data.has("parts"):
+		cfg.parts = PartsManagerScript.sanitize_parts_config(data.get("parts", {}))
+	if data.has("lighting"):
+		cfg.lighting = LEDControllerScript.sanitize_led_config(data.get("lighting", {}))
 	return cfg
 
 

@@ -196,13 +196,14 @@ func _make_slider_row(label_text: String, min_v: float, max_v: float, step_v: fl
 	var k := ThemeTokens.make_label(label_text, 10, ThemeTokens.TEXT_SECONDARY, "ui")
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(k)
-	var v := ThemeTokens.make_label("", 10, ThemeTokens.ACCENT_CYAN, "mono")
+	var v := ThemeTokens.make_label("", 10, ThemeTokens.accent(), "mono")
 	hdr.add_child(v)
 	var sl := HSlider.new()
 	sl.min_value = min_v
 	sl.max_value = max_v
 	sl.step = step_v
 	sl.custom_minimum_size = Vector2(0, 20)
+	ThemeTokens.style_slider(sl)
 	wrap.add_child(sl)
 	return {"row": wrap, "slider": sl, "val_lbl": v}
 

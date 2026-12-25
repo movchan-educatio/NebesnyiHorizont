@@ -265,19 +265,19 @@ static func get_compatible_zones_for_model(classification: Dictionary) -> Array[
 static func get_sticker_aspect_for_layer(sticker: Dictionary) -> float:
 	if str(sticker.get("type", "decal")) == "text":
 		return TextRenderer.TEXT_ASPECT
-	return StickerLib.get_sticker_aspect(str(sticker.get("sticker_id", "racing_chevron")))
+	return StickerLib.get_sticker_aspect(str(sticker.get("sticker_id", "fs_powerloop")))
 
 
 static func get_sticker_image_for_layer(sticker: Dictionary, quality_level: int = 1) -> Image:
 	if str(sticker.get("type", "decal")) == "text":
 		return TextRenderer.render_text_image(sticker, quality_level)
-	return StickerLib.get_sticker_image(str(sticker.get("sticker_id", "racing_chevron")), quality_level)
+	return StickerLib.get_sticker_image(str(sticker.get("sticker_id", "fs_powerloop")), quality_level)
 
 
 static func get_sticker_texture_for_layer(sticker: Dictionary, quality_level: int = 1) -> Texture2D:
 	if str(sticker.get("type", "decal")) == "text":
 		return TextRenderer.render_text_texture(sticker, quality_level)
-	return StickerLib.get_sticker_texture(str(sticker.get("sticker_id", "racing_chevron")), quality_level)
+	return StickerLib.get_sticker_texture(str(sticker.get("sticker_id", "fs_powerloop")), quality_level)
 
 
 static func get_layer_display_name(sticker: Dictionary, english: bool = false) -> String:

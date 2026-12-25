@@ -2,47 +2,63 @@ class_name WorkshopStickerLibrary
 extends RefCounted
 
 ## Original 15-Category Vector Sticker Library for DRONE WORKSHOP (Section 9).
+## Pure FPV Freestyle & Motorsport styling — zero flags, national emblems, or military symbols.
 ## Categories:
-##   Racing, Numbers, Typography, Geometric, Stripes, Tactical, Technical, Warning,
-##   Animals, Skulls, Cyberpunk, Minimal, Flags, Original Brands, Custom Text.
+##   Freestyle, Racing, Numbers, Typography, Geometric, Stripes, Street & Acro,
+##   Technical, Warning, Animals, Skulls, Cyberpunk, Minimal, Original Brands, Custom Text.
 ##
 ## All graphic stickers are 100% original SVG vector artwork rendered via Godot's native
 ## ThorVG rasterizer with `fix_alpha_edges()` (zero dark/white fringe halos) and mipmaps.
 
 const CATEGORY_ORDER: Array[String] = [
+	"freestyle",
 	"racing",
 	"numbers",
 	"typography",
 	"geometric",
 	"stripes",
-	"tactical",
+	"street",
 	"technical",
 	"warning",
 	"animals",
 	"skulls",
 	"cyberpunk",
 	"minimal",
-	"flags",
 	"brands",
 	"custom_text",
 ]
 
 const CATEGORY_LABELS := {
+	"freestyle": {"ua": "Фрістайл", "en": "Freestyle"},
 	"racing": {"ua": "Гонки", "en": "Racing"},
 	"numbers": {"ua": "Номери", "en": "Numbers"},
 	"typography": {"ua": "Типографіка", "en": "Typography"},
 	"geometric": {"ua": "Геометрія", "en": "Geometric"},
 	"stripes": {"ua": "Смуги", "en": "Stripes"},
-	"tactical": {"ua": "Тактика", "en": "Tactical"},
+	"street": {"ua": "Стріт / Акро", "en": "Street & Acro"},
 	"technical": {"ua": "Технічні", "en": "Technical"},
 	"warning": {"ua": "Попередження", "en": "Warning"},
 	"animals": {"ua": "Тварини", "en": "Animals"},
 	"skulls": {"ua": "Черепи", "en": "Skulls"},
 	"cyberpunk": {"ua": "Кіберпанк", "en": "Cyberpunk"},
 	"minimal": {"ua": "Мінімал", "en": "Minimal"},
-	"flags": {"ua": "Прапори", "en": "Flags"},
 	"brands": {"ua": "Бренди", "en": "Original Brands"},
 	"custom_text": {"ua": "Власний текст", "en": "Custom Text"},
+}
+
+## Safe migration map for any older saved configs that referenced removed flags/symbols.
+const LEGACY_ID_MAP := {
+	"flag_ua": "fs_powerloop",
+	"flag_trident": "fs_goggles",
+	"flag_ua_pixel": "fs_sticks",
+	"flag_checkered": "racing_gate",
+	"racing_chevron": "racing_apex",
+	"racing_checkered": "racing_gate",
+	"tac_shield": "street_drip",
+	"tac_compass": "street_flip",
+	"tac_crosshair": "street_dive",
+	"tac_radar": "fs_propwash",
+	"tac_wings": "street_wings",
 }
 
 static var _catalog: Dictionary = {}      # id -> Dictionary
@@ -76,11 +92,20 @@ static func get_stickers_by_category(cat_id: String) -> Array[Dictionary]:
 	return out
 
 
+static func normalize_sticker_id(sticker_id: String) -> String:
+	_ensure_catalog()
+	var sid := sticker_id.strip_edges()
+	if LEGACY_ID_MAP.has(sid):
+		sid = str(LEGACY_ID_MAP[sid])
+	if _catalog.has(sid):
+		return sid
+	return _order[0] if not _order.is_empty() else "fs_powerloop"
+
+
 static func get_sticker_meta(sticker_id: String) -> Dictionary:
 	_ensure_catalog()
-	if _catalog.has(sticker_id):
-		return _catalog[sticker_id] as Dictionary
-	return _catalog[_order[0]] as Dictionary
+	var sid := normalize_sticker_id(sticker_id)
+	return _catalog[sid] as Dictionary
 
 
 static func has_sticker(sticker_id: String) -> bool:
@@ -197,23 +222,67 @@ static func _ensure_catalog() -> void:
 	if not _catalog.is_empty():
 		return
 
-	# --------------------------------------------------------- 1. RACING
-	_reg("racing_chevron", "racing", "Шеврон Apex", "Apex Chevron",
+	# --------------------------------------------------------- 1. FREESTYLE (100% FPV Freestyle Culture!)
+	_reg("fs_powerloop", "freestyle", "Паверлуп", "Power Loop",
+		'<circle cx="50" cy="50" r="38" fill="#101318" stroke="#ffe100" stroke-width="5"/>' +
+		'<path fill="none" stroke="#f5f7f8" stroke-width="6" stroke-linecap="round" d="M26 66 C14 42 32 16 56 20 C80 24 84 56 62 72"/>' +
+		'<polygon fill="#ffe100" points="58,76 76,72 64,58"/>' +
+		'<path fill="#ff671d" d="M40 44 H60 L54 56 H46 Z"/>' +
+		'<circle cx="38" cy="42" r="5" fill="#36d9ff"/><circle cx="62" cy="42" r="5" fill="#36d9ff"/>',
+		false, "#FFE100")
+
+	_reg("fs_goggles", "freestyle", "FPV-окуляри", "FPV Goggles",
+		'<rect x="10" y="28" width="180" height="54" rx="18" fill="#101318" stroke="#f5f7f8" stroke-width="5"/>' +
+		'<rect x="24" y="38" width="62" height="34" rx="9" fill="#ffe100"/>' +
+		'<rect x="114" y="38" width="62" height="34" rx="9" fill="#ffe100"/>' +
+		'<polygon fill="#ffffff" fill-opacity="0.65" points="32,42 54,42 40,68 28,68"/>' +
+		'<polygon fill="#ffffff" fill-opacity="0.65" points="122,42 144,42 130,68 118,68"/>' +
+		'<rect x="86" y="48" width="28" height="14" rx="4" fill="#25282d"/>' +
+		'<line x1="158" y1="28" x2="174" y2="8" stroke="#f5f7f8" stroke-width="5" stroke-linecap="round"/>' +
+		'<circle cx="176" cy="8" r="7" fill="#ff671d"/>',
+		false, "#FFE100", 2.0, "0 0 200 100")
+
+	_reg("fs_sticks", "freestyle", "Стіки Acro", "Acro Gimbals",
+		'<rect x="8" y="14" width="184" height="72" rx="14" fill="#101318" stroke="#f5f7f8" stroke-width="4"/>' +
+		'<circle cx="56" cy="50" r="24" fill="none" stroke="#929ead" stroke-width="4"/>' +
+		'<circle cx="144" cy="50" r="24" fill="none" stroke="#929ead" stroke-width="4"/>' +
+		'<circle cx="48" cy="40" r="9" fill="#ffe100"/><circle cx="154" cy="44" r="9" fill="#ff671d"/>' +
+		'<path fill="none" stroke="#ffe100" stroke-width="3.5" stroke-linecap="round" d="M56 50 L48 40 M144 50 L154 44"/>' +
+		'<rect x="90" y="24" width="20" height="8" rx="3" fill="#36d9ff"/>' +
+		'<rect x="90" y="68" width="20" height="8" rx="3" fill="#55d890"/>',
+		false, "#FFE100", 2.0, "0 0 200 100")
+
+	_reg("fs_drip_tag", "freestyle", "Фрістайл-тег", "Freestyle Drip",
+		'<path fill="#ffffff" d="M12 30 C24 14 76 14 88 30 C94 40 90 56 80 60 V78 C80 84 72 84 72 78 V62 H62 V88 C62 94 52 94 52 88 V62 H40 V74 C40 80 32 80 32 74 V60 C16 58 6 42 12 30 Z"/>' +
+		'<polygon fill="#101318" points="52,24 38,48 49,48 45,64 62,40 51,40"/>',
+		true, "#B7FF21")
+
+	_reg("fs_mattyflip", "freestyle", "Матті-фліп", "Matty Flip",
+		'<path fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" d="M18 68 C10 26 52 8 78 30 C94 44 88 78 58 84 C42 87 30 80 24 72"/>' +
+		'<polygon fill="#ffffff" points="16,54 32,70 12,76"/>' +
+		'<polygon fill="#ffffff" points="50,34 55,46 68,46 58,54 62,66 50,58 38,66 42,54 32,46 45,46"/>',
+		true, "#00E5FF")
+
+	_reg("fs_propwash", "freestyle", "Вихор гвинтів", "Propwash Vortex",
+		'<circle cx="50" cy="50" r="10" fill="#ffffff"/>' +
+		'<path fill="#ffffff" d="M50 38 C46 12 72 6 84 22 C70 22 62 30 58 40 Z"/>' +
+		'<path fill="#ffffff" d="M60 56 C84 62 84 88 64 92 C68 78 64 68 56 60 Z"/>' +
+		'<path fill="#ffffff" d="M40 56 C24 76 4 64 12 44 C20 56 30 58 40 52 Z"/>',
+		true, "#FF671D")
+
+	# --------------------------------------------------------- 2. RACING
+	_reg("racing_apex", "racing", "Стріла Apex", "Apex Velocity",
 		'<path fill="#101318" d="M8 62 L50 18 L92 62 L80 74 L50 42 L20 74 Z"/>' +
 		'<path fill="#ffffff" d="M12 61 L50 22 L88 61 L80 69 L50 38 L20 69 Z"/>' +
 		'<path fill="#ff671d" d="M22 80 L50 52 L78 80 L70 88 L50 68 L30 88 Z"/>',
 		false, "#FF671D")
 
-	_reg("racing_checkered", "racing", "Фінішний щит", "Checkered Crest",
-		'<polygon fill="#101318" points="12,10 88,10 82,66 50,92 18,66"/>' +
-		'<polygon fill="none" stroke="#f5f7f8" stroke-width="4" points="12,10 88,10 82,66 50,92 18,66"/>' +
-		'<g fill="#f5f7f8">' +
-		'<rect x="20" y="16" width="15" height="15"/><rect x="50" y="16" width="15" height="15"/>' +
-		'<rect x="35" y="31" width="15" height="15"/><rect x="65" y="31" width="15" height="15"/>' +
-		'<rect x="20" y="46" width="15" height="15"/><rect x="50" y="46" width="15" height="15"/>' +
-		'</g>' +
-		'<polygon fill="#d92332" points="28,66 72,66 50,84"/>',
-		false, "#D92332")
+	_reg("racing_gate", "racing", "Аероворота", "FPV Air Gate",
+		'<path fill="none" stroke="#101318" stroke-width="14" stroke-linecap="round" d="M16 86 V46 C16 20 84 20 84 46 V86"/>' +
+		'<path fill="none" stroke="#ffe100" stroke-width="8" stroke-linecap="round" d="M16 86 V46 C16 20 84 20 84 46 V86"/>' +
+		'<path fill="none" stroke="#ff671d" stroke-width="5" stroke-dasharray="10 8" stroke-linecap="round" d="M28 84 V48 C28 32 72 32 72 48 V84"/>' +
+		'<polygon fill="#f5f7f8" points="50,44 64,62 55,62 55,84 45,84 45,62 36,62"/>',
+		false, "#FFE100")
 
 	_reg("racing_wing", "racing", "Аерокрило", "Aero Speed Wing",
 		'<path fill="#ffffff" d="M6 26 H94 L82 40 H26 L18 52 H74 L62 66 H16 L8 78 H54 L44 88 H2 Z"/>',
@@ -334,39 +403,43 @@ static func _ensure_catalog() -> void:
 		'<path fill="none" stroke="#ffffff" stroke-width="9" d="M8 38 V10 H38 M62 10 H92 V38 M92 62 V90 H62 M38 90 H8 V62"/>',
 		true, "#36D9FF")
 
-	# --------------------------------------------------------- 6. TACTICAL
-	_reg("tac_compass", "tactical", "Компас-зірка", "Tactical Compass",
-		'<circle cx="50" cy="50" r="40" fill="none" stroke="#ffffff" stroke-width="3.5"/>' +
-		'<polygon fill="#ffffff" points="50,6 58,42 94,50 58,58 50,94 42,58 6,50 42,42"/>' +
-		'<circle cx="50" cy="50" r="8" fill="#101318" stroke="#ffffff" stroke-width="3"/>',
-		true, "#C2AB83")
+	# --------------------------------------------------------- 7. STREET & ACRO (Pure Freestyle)
+	_reg("street_bolt", "street", "Іскра дрифту", "Drift Spark",
+		'<polygon fill="#101318" points="58,6 22,56 46,56 36,94 78,42 54,42"/>' +
+		'<polygon fill="#ffe100" points="56,12 28,53 49,53 41,86 72,45 52,45"/>' +
+		'<polygon fill="#ff671d" points="55,20 36,49 50,49 46,72 64,47 52,47"/>',
+		false, "#FFE100")
 
-	_reg("tac_crosshair", "tactical", "Приціл", "Reticle Crosshair",
-		'<circle cx="50" cy="50" r="34" fill="none" stroke="#ffffff" stroke-width="4"/>' +
-		'<path fill="none" stroke="#ffffff" stroke-width="4" d="M50 4 V28 M50 72 V96 M4 50 H28 M72 50 H96"/>' +
-		'<circle cx="50" cy="50" r="5" fill="#ffffff"/>',
-		true, "#F5F7F8")
+	_reg("street_spray", "street", "Спрей-зірка", "Spray Burst",
+		'<polygon fill="#ffffff" points="50,6 58,34 86,20 68,44 94,54 66,60 78,88 54,70 46,94 40,66 14,76 32,54 8,40 36,38 26,14 46,32"/>' +
+		'<circle cx="50" cy="50" r="14" fill="#101318"/>' +
+		'<circle cx="50" cy="50" r="6" fill="#ffffff"/>',
+		true, "#FF2E91")
 
-	_reg("tac_shield", "tactical", "Тактичний щит", "Aegis Shield",
-		'<path fill="#254438" stroke="#c2ab83" stroke-width="5" d="M50 8 L86 22 V52 C86 72 68 86 50 94 C32 86 14 72 14 52 V22 Z"/>' +
-		'<path fill="#c2ab83" d="M50 24 L68 58 H57 L50 44 L43 58 H32 Z"/>' +
-		'<rect x="34" y="64" width="32" height="7" fill="#c2ab83"/>',
-		false, "#C2AB83")
+	_reg("street_flip", "street", "Вектор фліпу", "Flip Vector",
+		'<path fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" d="M22 44 A30 30 0 1 1 56 80"/>' +
+		'<polygon fill="#ffffff" points="16,56 12,32 34,42"/>' +
+		'<path fill="none" stroke="#ffffff" stroke-width="5" stroke-dasharray="8 6" d="M50 28 V72 M28 50 H72"/>',
+		true, "#B7FF21")
 
-	_reg("tac_radar", "tactical", "Радар", "Radar Sweep",
-		'<circle cx="50" cy="50" r="42" fill="#101318" stroke="#55d890" stroke-width="3.5"/>' +
-		'<circle cx="50" cy="50" r="28" fill="none" stroke="#55d890" stroke-width="2" stroke-opacity="0.6"/>' +
-		'<circle cx="50" cy="50" r="14" fill="none" stroke="#55d890" stroke-width="2" stroke-opacity="0.6"/>' +
-		'<path fill="#55d890" fill-opacity="0.45" d="M50 50 L50 8 A42 42 0 0 1 88 32 Z"/>' +
-		'<line x1="50" y1="50" x2="86" y2="32" stroke="#55d890" stroke-width="3"/>' +
-		'<circle cx="66" cy="34" r="4" fill="#b7ff21"/>',
-		false, "#55D890")
+	_reg("street_dive", "street", "Ворота пікірування", "Dive Line",
+		'<path fill="none" stroke="#101318" stroke-width="11" d="M16 18 L50 86 L84 18"/>' +
+		'<path fill="none" stroke="#36d9ff" stroke-width="6" d="M16 18 L50 86 L84 18"/>' +
+		'<path fill="none" stroke="#ffe100" stroke-width="4" d="M32 18 L50 56 L68 18"/>' +
+		'<circle cx="50" cy="84" r="6" fill="#ff671d"/>',
+		false, "#36D9FF")
 
-	_reg("tac_wings", "tactical", "Крила пілота", "Pilot Wings",
+	_reg("street_drip", "street", "Стріт-корона", "Freestyle Crown",
+		'<polygon fill="#101318" stroke="#ffe100" stroke-width="4" points="12,78 8,30 32,50 50,18 68,50 92,30 88,78"/>' +
+		'<polygon fill="#ffe100" points="18,72 15,39 34,55 50,27 66,55 85,39 82,72"/>' +
+		'<rect x="16" y="76" width="68" height="10" rx="3" fill="#ff671d"/>',
+		false, "#FFE100")
+
+	_reg("street_wings", "street", "Крила фрістайлу", "Freestyle Wings",
 		'<polygon fill="#ffffff" points="100,28 118,50 100,72 82,50"/>' +
 		'<path fill="#ffffff" d="M78 36 H14 L26 48 H74 Z M72 52 H28 L40 64 H68 Z M66 68 H46 L54 78 H64 Z"/>' +
 		'<path fill="#ffffff" d="M122 36 H186 L174 48 H126 Z M128 52 H172 L160 64 H132 Z M134 68 H154 L146 78 H136 Z"/>',
-		true, "#C7AA72", 2.0, "0 0 200 100")
+		true, "#FFE100", 2.0, "0 0 200 100")
 
 	# --------------------------------------------------------- 7. TECHNICAL
 	_reg("tech_barcode", "technical", "Штрихкод-мітка", "Spec Barcode",
@@ -551,39 +624,7 @@ static func _ensure_catalog() -> void:
 		'<rect x="34" y="72" width="32" height="6" rx="3" fill="#ffffff"/>',
 		true, "#F5F7F8")
 
-	# --------------------------------------------------------- 13. FLAGS
-	_reg("flag_ua", "flags", "Прапор України", "Ukraine Flag",
-		'<rect x="6" y="12" width="188" height="38" fill="#0057b7"/>' +
-		'<rect x="6" y="50" width="188" height="38" fill="#ffdd00"/>' +
-		'<rect x="6" y="12" width="188" height="76" fill="none" stroke="#f5f7f8" stroke-width="4"/>',
-		false, "#0057B7", 1.8, "0 0 200 100")
-
-	_reg("flag_trident", "flags", "Тризуб", "Ukrainian Trident",
-		'<path fill="#101318" stroke="#ffdd00" stroke-width="4" d="M16 10 H84 V56 C84 74 68 86 50 94 C32 86 16 74 16 56 Z"/>' +
-		'<path fill="none" stroke="#ffdd00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" ' +
-		'd="M50 20 V78 M28 24 V60 C28 68 38 72 50 78 C62 72 72 68 72 60 V24 M28 46 H42 C46 46 50 40 50 32 M72 46 H58 C54 46 50 40 50 32"/>' +
-		'<polygon fill="#0057b7" points="36,52 64,52 50,68"/>',
-		false, "#FFDD00")
-
-	_reg("flag_ua_pixel", "flags", "Патч UA Піксель", "Tactical UA Patch",
-		'<rect x="6" y="12" width="188" height="76" fill="#25282d" stroke="#c2ab83" stroke-width="4"/>' +
-		'<rect x="14" y="20" width="172" height="30" fill="#0057b7"/>' +
-		'<rect x="14" y="50" width="172" height="30" fill="#ffdd00"/>' +
-		'<rect x="14" y="20" width="24" height="14" fill="#1556d8"/>' +
-		'<rect x="148" y="34" width="38" height="16" fill="#112844" fill-opacity="0.45"/>' +
-		'<rect x="66" y="50" width="34" height="14" fill="#ffca28"/>',
-		false, "#0057B7", 1.8, "0 0 200 100")
-
-	_reg("flag_checkered", "flags", "Гоночний прапор", "Checkered Flag",
-		'<rect x="6" y="12" width="188" height="76" fill="#101318" stroke="#f5f7f8" stroke-width="4"/>' +
-		'<g fill="#f5f7f8">' +
-		'<rect x="10" y="16" width="30" height="24"/><rect x="70" y="16" width="30" height="24"/><rect x="130" y="16" width="30" height="24"/>' +
-		'<rect x="40" y="40" width="30" height="24"/><rect x="100" y="40" width="30" height="24"/><rect x="160" y="40" width="30" height="24"/>' +
-		'<rect x="10" y="64" width="30" height="20"/><rect x="70" y="64" width="30" height="20"/><rect x="130" y="64" width="30" height="20"/>' +
-		'</g>',
-		false, "#F5F7F8", 1.8, "0 0 200 100")
-
-	# --------------------------------------------------------- 14. ORIGINAL BRANDS (100% Fictional!)
+	# --------------------------------------------------------- 14. ORIGINAL BRANDS (100% Fictional Freestyle Brands!)
 	_reg("brand_volt", "brands", "VOLT FPV", "VOLT FPV",
 		'<polygon fill="#101318" stroke="#36d9ff" stroke-width="4" points="12,14 194,14 184,86 4,86"/>' +
 		'<polygon fill="#ffca28" points="38,24 20,56 34,56 28,78 52,44 38,44"/>' +

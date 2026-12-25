@@ -11,6 +11,7 @@ const ACTIVE_CONFIGS_PATH := "user://config_G3/workshop_active_configs.json"
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
 const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
 const MaterialManager = preload("res://workshop/scripts/drone_material_manager.gd")
+const PartsManager = preload("res://workshop/scripts/drone_parts_manager.gd")
 
 static var _loaded: bool = false
 static var _active_by_preset: Dictionary = {} # int preset_index -> DroneConfiguration
@@ -112,8 +113,9 @@ static func reload_from_disk() -> void:
 	_ensure_loaded()
 
 
-## Applies the active Workshop configuration (if any) to a newly attached drone model.
-## Returns true when a custom Workshop PBR configuration was applied.
+## Applies the active Workshop configuration (modular parts, LEDs, paint, PBR materials,
+## liveries, and cached stickers) to a newly attached drone model.
+## Returns true when a custom Workshop configuration was applied.
 static func apply_to_model(model: Node3D, preset_index: int,
 		config_override: ConfigScript = null, quality_level: int = -1) -> bool:
 	if model == null or not is_instance_valid(model):
@@ -125,6 +127,12 @@ static func apply_to_model(model: Node3D, preset_index: int,
 		cfg = _active_by_preset[preset_index] as ConfigScript
 	if cfg == null or cfg.is_factory():
 		return false
-	var cls := PartClassifier.classify_model(model, preset_index)
-	MaterialManager.apply_configuration(model, cls, cfg, quality_level)
+	var q_tier := QualityManager.level() if quality_level < 0 else clampi(quality_level, 0, 2)
+	var cls: Dictionary = {}
+	if cfg.has_custom_parts() or cfg.has_custom_lighting():
+		var res := PartsManager.apply_parts(model, preset_index, cfg.get_parts(), cfg.get_lighting(), q_tier)
+		cls = res.get("classification", {})
+	if cls.is_empty():
+		cls = PartClassifier.classify_model(model, preset_index)
+	MaterialManager.apply_configuration(model, cls, cfg, q_tier)
 	return true

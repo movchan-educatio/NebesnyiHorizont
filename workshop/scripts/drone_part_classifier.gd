@@ -522,14 +522,18 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 	var local_key := mname + " " + pname
 	var full_key := key + " " + anc
 
+	# --- 0. Explicit metadata overrides from modular parts ---
+	if mi.has_meta("workshop_protected_zone"):
+		return str(mi.get_meta("workshop_protected_zone"))
+
 	# --- 1. Protected zones (NEVER painted or stickered) ---
-	var is_lens_rim := _has_any(key, ["lens_ring", "lensrim", "lens_hood", "lens_cap"])
+	var is_lens_rim := _has_any(key, ["lens_ring", "lensrim", "lens_hood", "lens_cap", "bezelring"])
 	if (not is_lens_rim and _has_any(key, ["lens", "glass", "optic", "irst", "seeker", "pupil", "sensor_glass"])) \
 			or _has_any(key, ["lens_glass", "sensor_glass"]):
 		return "protected_lens"
 	if _has_any(key, ["copper", "winding", "coil", "stator_wire"]):
 		return "protected_copper"
-	if _has_any(key, ["pcb", "chip", "mosfet", "wire", "lead", "xt60", "capacitor", "solder", "board_fc", "esc_board"]):
+	if _has_any(key, ["protected_tech", "motorbase_tech", "pcb", "chip", "mosfet", "wire", "lead", "xt60", "capacitor", "solder", "board_fc", "esc_board"]):
 		return "protected_tech"
 
 	# --- 2. LEDs ---

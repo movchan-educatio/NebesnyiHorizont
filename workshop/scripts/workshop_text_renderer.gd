@@ -24,8 +24,8 @@ const FONT_DEFS := {
 		"path": "res://GUI/mobile/fonts/Manrope-Variable.ttf",
 	},
 	"jetbrains": {
-		"ua": "JetBrains (Тактичний)",
-		"en": "JetBrains (Tactical)",
+		"ua": "JetBrains (Моно)",
+		"en": "JetBrains (Mono)",
 		"path": "res://GUI/mobile/fonts/JetBrainsMono-Bold.ttf",
 	},
 	"noto_sans": {
@@ -41,12 +41,12 @@ const FONT_DEFS := {
 }
 
 const QUICK_CALLSIGNS: Array[Dictionary] = [
-	{"text": "СОКІЛ-01", "ua": "СОКІЛ-01", "en": "FALCON-01"},
-	{"text": "БЛИСКАВКА", "ua": "БЛИСКАВКА", "en": "LIGHTNING"},
-	{"text": "UA-77", "ua": "UA-77", "en": "UA-77"},
+	{"text": "FREESTYLE", "ua": "ФРІСТАЙЛ", "en": "FREESTYLE"},
+	{"text": "ACRO-01", "ua": "ACRO-01", "en": "ACRO-01"},
+	{"text": "RIPPER-5", "ua": "RIPPER-5", "en": "RIPPER-5"},
+	{"text": "POWERLOOP", "ua": "POWERLOOP", "en": "POWERLOOP"},
+	{"text": "FULL SEND", "ua": "FULL SEND", "en": "FULL SEND"},
 	{"text": "FPV PRO", "ua": "FPV PRO", "en": "FPV PRO"},
-	{"text": "KYIV TEAM", "ua": "KYIV TEAM", "en": "KYIV TEAM"},
-	{"text": "ЇЖАК-04", "ua": "ЇЖАК-04", "en": "VIPER-04"},
 ]
 
 const TEXT_ASPECT := 2.5 # Width / Height ratio of rendered text sticker canvas
@@ -123,7 +123,7 @@ static func clear_cache() -> void:
 
 
 static func _rasterize_text(sticker: Dictionary, w: int, h: int) -> Image:
-	var text := str(sticker.get("text", "СОКІЛ-01")).strip_edges()
+	var text := str(sticker.get("text", "FREESTYLE")).strip_edges()
 	if text.is_empty():
 		text = "FPV"
 	var font_id := str(sticker.get("font_id", "unbounded"))

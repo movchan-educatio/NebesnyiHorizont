@@ -32,13 +32,13 @@ const TextRenderer = preload("res://workshop/scripts/workshop_text_renderer.gd")
 const StickerManager = preload("res://workshop/scripts/drone_sticker_manager.gd")
 
 const QUICK_COLORS: Array[String] = [
-	"#F5F7F8", "#16191D", "#D92332", "#FF671D", "#FFCA28",
-	"#0057B7", "#36D9FF", "#B7FF21", "#FF2E91", "#C7AA72",
+	"#F5F7F8", "#16191D", "#D92332", "#FF671D", "#FFE100",
+	"#168AFF", "#36D9FF", "#B7FF21", "#FF2E91", "#C7AA72",
 ]
 
 var _stickers: Array = []
 var _selected_uid: String = ""
-var _active_cat: String = "racing"
+var _active_cat: String = "freestyle"
 var _compatible_zones: Array[String] = []
 var _place_3d_active: bool = false
 var _fine_step: bool = false
@@ -48,7 +48,7 @@ var _suppress: bool = false
 
 # Persistent draft state for Custom Text creator
 var _text_draft: Dictionary = {
-	"text": "СОКІЛ-01",
+	"text": "FREESTYLE",
 	"font_id": "unbounded",
 	"color": "#F5F7F8",
 	"outline_enabled": true,
@@ -122,7 +122,7 @@ func _build_ui() -> void:
 
 	var cnt_lbl := ThemeTokens.make_label(
 			ThemeTokens.tx("ШАРИ: %d / 32", "LAYERS: %d / 32") % _stickers.size(),
-			11, ThemeTokens.ACCENT_CYAN, "mono")
+			11, ThemeTokens.accent(), "mono")
 	cnt_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(cnt_lbl)
 
@@ -429,7 +429,7 @@ func _build_selected_layer_controls(layer: Dictionary, en: bool) -> void:
 			var is_c := use_tint and hx == cur_hex
 			var sb := ThemeTokens.style_panel(c, Color.WHITE if is_c else ThemeTokens.BORDER, 4, 0, 0, 2 if is_c else 1)
 			sw.add_theme_stylebox_override("normal", sb)
-			sw.add_theme_stylebox_override("hover", ThemeTokens.style_panel(c, ThemeTokens.ACCENT_CYAN, 4, 0, 0, 2))
+			sw.add_theme_stylebox_override("hover", ThemeTokens.style_panel(c, ThemeTokens.accent(), 4, 0, 0, 2))
 			sw.add_theme_stylebox_override("pressed", sb)
 			sw.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 			sw.pressed.connect(func(): sticker_committed.emit(uid, {"use_tint": true, "color": hx}))
@@ -497,7 +497,7 @@ func _add_live_slider(uid: String, field: String, title: String,
 	var lbl := ThemeTokens.make_label(title, 10, ThemeTokens.TEXT_SECONDARY, "ui")
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(lbl)
-	var v_lbl := ThemeTokens.make_label(fmt % (cur_v * disp_mult), 10, ThemeTokens.ACCENT_CYAN, "mono")
+	var v_lbl := ThemeTokens.make_label(fmt % (cur_v * disp_mult), 10, ThemeTokens.accent(), "mono")
 	hdr.add_child(v_lbl)
 
 	var sl := HSlider.new()
@@ -506,6 +506,7 @@ func _add_live_slider(uid: String, field: String, title: String,
 	sl.step = step_v
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sl.custom_minimum_size = Vector2(0, 18)
+	ThemeTokens.style_slider(sl)
 	_suppress = true
 	sl.set_value_no_signal(cur_v)
 	_suppress = false
@@ -590,7 +591,7 @@ func _build_custom_text_creator(en: bool) -> void:
 	# Live rendered preview banner
 	var prev_panel := PanelContainer.new()
 	prev_panel.add_theme_stylebox_override("panel", ThemeTokens.style_panel(
-			ThemeTokens.BG_SECONDARY, ThemeTokens.BORDER_STRONG, 8, 6, 6))
+			ThemeTokens.bg_secondary(), ThemeTokens.border_strong(), 8, 6, 6))
 	add_child(prev_panel)
 
 	_text_preview_rect = TextureRect.new()
@@ -609,6 +610,7 @@ func _build_custom_text_creator(en: bool) -> void:
 	inp.custom_minimum_size = Vector2(0, 32)
 	inp.add_theme_font_size_override("font_size", 12)
 	inp.add_theme_font_override("font", ThemeTokens.font_ui_bold())
+	ThemeTokens.style_line_edit(inp)
 	inp.text_changed.connect(func(new_t: String):
 		_text_draft["text"] = new_t
 		_refresh_text_preview()
@@ -782,7 +784,7 @@ func _refresh_text_preview() -> void:
 func _emit_add_text_sticker() -> void:
 	var txt := str(_text_draft.get("text", "")).strip_edges()
 	if txt.is_empty():
-		txt = "СОКІЛ-01"
+		txt = "FREESTYLE"
 	var p := _text_draft.duplicate(true)
 	p["type"] = "text"
 	p["category"] = "custom_text"
@@ -796,7 +798,7 @@ func _emit_add_text_sticker() -> void:
 func _make_sep() -> HSeparator:
 	var sep := HSeparator.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = ThemeTokens.BORDER
+	sb.bg_color = ThemeTokens.border()
 	sb.content_margin_top = 1
 	sep.add_theme_stylebox_override("separator", sb)
 	return sep

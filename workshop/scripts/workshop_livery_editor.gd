@@ -138,7 +138,7 @@ func _build_ui() -> void:
 		vb.add_child(tr)
 
 		var nm := ThemeTokens.make_label(LiveryManager.get_style_label(sid, en), 10,
-				ThemeTokens.ACCENT_CYAN if is_sel else ThemeTokens.TEXT_PRIMARY, "bold" if is_sel else "ui")
+				ThemeTokens.accent() if is_sel else ThemeTokens.text_primary(), "bold" if is_sel else "ui")
 		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nm.clip_text = true
 		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -241,6 +241,7 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 	_hex_edit.custom_minimum_size = Vector2(0, 28)
 	_hex_edit.add_theme_font_size_override("font_size", 11)
 	_hex_edit.add_theme_font_override("font", ThemeTokens.font_mono())
+	ThemeTokens.style_line_edit(_hex_edit)
 	_hex_edit.text_submitted.connect(func(txt: String):
 		var nh := PaletteScript.normalize_hex(txt)
 		if not nh.is_empty():
@@ -281,7 +282,7 @@ func _build_params_section(en: bool, active_sid: String) -> void:
 		var is_cur := (hx == cur_slot_hex)
 		var sb := ThemeTokens.style_panel(c, Color.WHITE if is_cur else ThemeTokens.BORDER, 5, 0, 0, 2 if is_cur else 1)
 		sw.add_theme_stylebox_override("normal", sb)
-		sw.add_theme_stylebox_override("hover", ThemeTokens.style_panel(c, ThemeTokens.ACCENT_CYAN, 5, 0, 0, 2))
+		sw.add_theme_stylebox_override("hover", ThemeTokens.style_panel(c, ThemeTokens.accent(), 5, 0, 0, 2))
 		sw.add_theme_stylebox_override("pressed", sb)
 		sw.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		sw.pressed.connect(func():
@@ -409,7 +410,7 @@ func _add_slider_row(title: String, min_v: float, max_v: float, step_v: float,
 	var lbl := ThemeTokens.make_label(title, 11, ThemeTokens.TEXT_SECONDARY, "ui")
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(lbl)
-	var v_lbl := ThemeTokens.make_label(fmt % (cur_v * disp_mult), 11, ThemeTokens.ACCENT_CYAN, "mono")
+	var v_lbl := ThemeTokens.make_label(fmt % (cur_v * disp_mult), 11, ThemeTokens.accent(), "mono")
 	hdr.add_child(v_lbl)
 
 	var sl := HSlider.new()
@@ -418,6 +419,7 @@ func _add_slider_row(title: String, min_v: float, max_v: float, step_v: float,
 	sl.step = step_v
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sl.custom_minimum_size = Vector2(0, 20)
+	ThemeTokens.style_slider(sl)
 	_suppress = true
 	sl.set_value_no_signal(cur_v)
 	_suppress = false
@@ -428,7 +430,7 @@ func _add_slider_row(title: String, min_v: float, max_v: float, step_v: float,
 func _make_sep() -> HSeparator:
 	var sep := HSeparator.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = ThemeTokens.BORDER
+	sb.bg_color = ThemeTokens.border()
 	sb.content_margin_top = 1
 	sep.add_theme_stylebox_override("separator", sb)
 	return sep

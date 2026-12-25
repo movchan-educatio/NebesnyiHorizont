@@ -238,9 +238,7 @@ func _build_ui() -> void:
 	_hex_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hex_input.add_theme_font_override("font", ThemeTokens.font_mono())
 	_hex_input.add_theme_font_size_override("font_size", 11)
-	_hex_input.add_theme_color_override("font_color", ThemeTokens.TEXT_PRIMARY)
-	_hex_input.add_theme_stylebox_override("normal", ThemeTokens.style_panel(ThemeTokens.BG_SECONDARY, ThemeTokens.BORDER, 6, 8, 2))
-	_hex_input.add_theme_stylebox_override("focus", ThemeTokens.style_panel(ThemeTokens.BG_SECONDARY, ThemeTokens.BORDER_CYAN, 6, 8, 2))
+	ThemeTokens.style_line_edit(_hex_input)
 	_hex_input.text_submitted.connect(_on_hex_submitted)
 	_hex_input.focus_exited.connect(func(): _on_hex_submitted(_hex_input.text))
 	hex_row.add_child(_hex_input)
@@ -270,7 +268,7 @@ func _build_ui() -> void:
 	_reset_btn.pressed.connect(func(): reset_factory_requested.emit())
 	tools.add_child(_reset_btn)
 
-	_feedback_lbl = ThemeTokens.make_label("", 10, ThemeTokens.ACCENT_CYAN, "mono")
+	_feedback_lbl = ThemeTokens.make_label("", 10, ThemeTokens.accent(), "mono")
 	_feedback_lbl.visible = false
 	add_child(_feedback_lbl)
 
@@ -416,13 +414,14 @@ func _build_slider_row(label_text: String, min_v: float, max_v: float, step_v: f
 	var k := ThemeTokens.make_label(label_text, 10, ThemeTokens.TEXT_SECONDARY, "ui")
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(k)
-	var v := ThemeTokens.make_label("0", 10, ThemeTokens.ACCENT_CYAN, "mono")
+	var v := ThemeTokens.make_label("0", 10, ThemeTokens.accent(), "mono")
 	hdr.add_child(v)
 	var sl := HSlider.new()
 	sl.min_value = min_v
 	sl.max_value = max_v
 	sl.step = step_v
 	sl.custom_minimum_size = Vector2(0, 20)
+	ThemeTokens.style_slider(sl)
 	wrap.add_child(sl)
 	return {"row": wrap, "slider": sl, "val_lbl": v}
 
@@ -557,7 +556,7 @@ func _create_swatch_button(col: Color, tip: String, min_sz: Vector2, selected: b
 
 
 func _style_swatch_button(b: Button, col: Color, selected: bool) -> void:
-	var border_col := ThemeTokens.ACCENT_CYAN if selected else Color(1.0, 1.0, 1.0, 0.24)
+	var border_col := ThemeTokens.accent() if selected else Color(1.0, 1.0, 1.0, 0.24)
 	var bw := 2 if selected else 1
 	var norm := ThemeTokens.style_panel(col, border_col, 7, 0, 0, bw)
 	var hov := ThemeTokens.style_panel(col.lightened(0.06), Color.WHITE, 7, 0, 0, 2)
@@ -628,7 +627,7 @@ func _on_hex_submitted(raw: String) -> void:
 
 func _on_copy_pressed() -> void:
 	var copied := PaletteScript.copy_color(_color)
-	_show_inline_feedback(ThemeTokens.tx("Скопійовано: %s", "Copied: %s") % copied, ThemeTokens.ACCENT_CYAN)
+	_show_inline_feedback(ThemeTokens.tx("Скопійовано: %s", "Copied: %s") % copied, ThemeTokens.accent())
 
 
 func _on_paste_pressed() -> void:

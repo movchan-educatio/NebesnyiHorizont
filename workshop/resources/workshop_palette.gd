@@ -16,7 +16,7 @@ const CATEGORY_ORDER: Array[String] = [
 const CATEGORY_META := {
 	"NEUTRAL": {"ua": "Нейтральні", "en": "Neutral"},
 	"RACING": {"ua": "Спорт", "en": "Racing"},
-	"TACTICAL": {"ua": "Тактичні", "en": "Tactical"},
+	"TACTICAL": {"ua": "Природні", "en": "Earth & Matte"},
 	"NEON": {"ua": "Неон", "en": "Neon"},
 	"PREMIUM": {"ua": "Преміум", "en": "Premium"},
 	"PASTEL": {"ua": "Пастельні", "en": "Pastel"},
@@ -26,7 +26,7 @@ const SWATCHES := {
 	"NEUTRAL": [
 		{"id": "carbon_black", "name_en": "Carbon Black", "name_ua": "Карбоновий чорний", "hex": "#16191D"},
 		{"id": "graphite_black", "name_en": "Graphite Black", "name_ua": "Графітовий чорний", "hex": "#25282D"},
-		{"id": "gunmetal", "name_en": "Gunmetal", "name_ua": "Збройова сталь", "hex": "#343B43"},
+		{"id": "gunmetal", "name_en": "Dark Steel", "name_ua": "Темна сталь", "hex": "#343B43"},
 		{"id": "titanium_grey", "name_en": "Titanium Grey", "name_ua": "Титановий сірий", "hex": "#626C76"},
 		{"id": "steel_grey", "name_en": "Steel Grey", "name_ua": "Сталевий сірий", "hex": "#89939D"},
 		{"id": "silver", "name_en": "Silver", "name_ua": "Сріблястий", "hex": "#B9C2CA"},
@@ -44,9 +44,9 @@ const SWATCHES := {
 		{"id": "emerald_green", "name_en": "Emerald Green", "name_ua": "Смарагдовий", "hex": "#08A66C"},
 	],
 	"TACTICAL": [
-		{"id": "olive_drab", "name_en": "Olive Drab", "name_ua": "Олива (Olive Drab)", "hex": "#555D3D"},
-		{"id": "army_green", "name_en": "Army Green", "name_ua": "Армійський зелений", "hex": "#454F3B"},
-		{"id": "ranger_green", "name_en": "Ranger Green", "name_ua": "Рейнджер зелений", "hex": "#495449"},
+		{"id": "olive_drab", "name_en": "Olive Matte", "name_ua": "Матова олива", "hex": "#555D3D"},
+		{"id": "army_green", "name_en": "Moss Green", "name_ua": "Моховий зелений", "hex": "#454F3B"},
+		{"id": "ranger_green", "name_en": "Pine Green", "name_ua": "Хвойний зелений", "hex": "#495449"},
 		{"id": "forest_green", "name_en": "Forest Green", "name_ua": "Лісовий зелений", "hex": "#254438"},
 		{"id": "desert_sand", "name_en": "Desert Sand", "name_ua": "Пустельний пісок", "hex": "#C2AB83"},
 		{"id": "coyote_brown", "name_en": "Coyote Brown", "name_ua": "Койот коричневий", "hex": "#8C7353"},

@@ -20,6 +20,7 @@ const MODE_ORDER: Array[String] = ["STUDIO", "DAYLIGHT", "SUNSET", "NIGHT", "OUT
 
 const SKY_SHADER: Shader = preload("res://workshop/shaders/workshop_studio_sky.gdshader")
 const FLOOR_SHADER: Shader = preload("res://workshop/shaders/workshop_contact_shadow.gdshader")
+const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 
 const MODE_META := {
 	"STUDIO": {
@@ -389,7 +390,8 @@ func set_lighting_mode(mode_id: String) -> void:
 	_floor_mat.set_shader_parameter("floor_color", cfg["floor_color"])
 	_floor_mat.set_shader_parameter("shadow_color", cfg["shadow_color"])
 	_floor_mat.set_shader_parameter("shadow_strength", float(cfg["shadow_strength"]))
-	_floor_mat.set_shader_parameter("ring_color", cfg["ring_color"])
+	var menu_ring_col: Color = ThemeTokens.accent() if resolved in ["STUDIO", "NIGHT"] else (cfg["ring_color"] as Color)
+	_floor_mat.set_shader_parameter("ring_color", menu_ring_col)
 	_floor_mat.set_shader_parameter("ring_opacity", float(cfg["ring_opacity"]))
 
 	_apply_quality_dependent_flags(cfg)

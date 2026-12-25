@@ -42,21 +42,32 @@ static func _get_lens_optics_material() -> ShaderMaterial:
 
 
 ## Captures every mesh's pristine factory materials, metric scale, and Unified Drone Space
-## transform once per model instance. Safe to call repeatedly (idempotent).
+## transform once per model instance. Safe to call repeatedly — preserves native snapshots
+## forever while smoothly adding any newly spawned Stage 5 modular meshes!
 static func ensure_model_snapshot(model: Node3D, classification: Dictionary) -> void:
 	if model == null or not is_instance_valid(model):
 		return
-	if model.has_meta("workshop_mat_snapshot"):
+	var mesh_to_zone: Dictionary = classification.get("mesh_to_zone", {})
+	var snapshot: Dictionary = model.get_meta("workshop_mat_snapshot", {})
+	var hp_sig := str((model.get_meta("workshop_hardpoints", {}) as Dictionary).get("frame_sig", "frame_stock"))
+	var ds_sig := str(model.get_meta("workshop_drone_space_frame_sig", ""))
+
+	var missing_any := false
+	for raw_mi in mesh_to_zone.keys():
+		var mi := raw_mi as MeshInstance3D
+		if mi != null and is_instance_valid(mi) and mi.mesh != null and not snapshot.has(mi.get_instance_id()):
+			missing_any = true
+			break
+	if not snapshot.is_empty() and not missing_any and ds_sig == hp_sig:
 		return
 
-	var mesh_to_zone: Dictionary = classification.get("mesh_to_zone", {})
 	var model_inv := model.global_transform.affine_inverse() if model.is_inside_tree() else Transform3D.IDENTITY
 
 	var full_box := AABB()
 	var first := true
 	for raw_mi in mesh_to_zone.keys():
 		var mi := raw_mi as MeshInstance3D
-		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
+		if mi == null or not is_instance_valid(mi) or mi.mesh == null or not mi.visible:
 			continue
 		var rel_xf := (model_inv * mi.global_transform) if (model.is_inside_tree() and mi.is_inside_tree()) else mi.transform
 		var wb := rel_xf * mi.get_aabb()
@@ -73,11 +84,26 @@ static func ensure_model_snapshot(model: Node3D, classification: Dictionary) -> 
 		-model_center * norm_factor
 	)
 
-	var snapshot: Dictionary = {}
 	for raw_mi in mesh_to_zone.keys():
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
 			continue
+		var rel_xf := (model_inv * mi.global_transform) if (model.is_inside_tree() and mi.is_inside_tree()) else mi.transform
+		var b_scale := rel_xf.basis.get_scale()
+		var metric_scale := Vector3(
+			clampf(absf(b_scale.x) * norm_factor, 0.05, 80.0),
+			clampf(absf(b_scale.y) * norm_factor, 0.05, 80.0),
+			clampf(absf(b_scale.z) * norm_factor, 0.05, 80.0)
+		)
+		var drone_space_xf := norm_from_model * rel_xf
+		var iid := mi.get_instance_id()
+		if snapshot.has(iid):
+			# Keep pristine original materials intact; refresh space transform if frame changed
+			var ex: Dictionary = snapshot[iid]
+			ex["metric_scale"] = metric_scale
+			ex["drone_space_xf"] = drone_space_xf
+			continue
+
 		var s_count := mi.mesh.get_surface_count()
 		var surf_overrides: Array = []
 		var surf_sources: Array = []
@@ -87,17 +113,8 @@ static func ensure_model_snapshot(model: Node3D, classification: Dictionary) -> 
 			var eff := mi.material_override if mi.material_override != null else (ov if ov != null else mi.mesh.surface_get_material(s))
 			surf_sources.append(_extract_source_info(eff))
 
-		var rel_xf := (model_inv * mi.global_transform) if (model.is_inside_tree() and mi.is_inside_tree()) else mi.transform
-		var b_scale := rel_xf.basis.get_scale()
-		var metric_scale := Vector3(
-			clampf(absf(b_scale.x) * norm_factor, 0.05, 80.0),
-			clampf(absf(b_scale.y) * norm_factor, 0.05, 80.0),
-			clampf(absf(b_scale.z) * norm_factor, 0.05, 80.0)
-		)
-		var drone_space_xf := norm_from_model * rel_xf
 		var lname := String(mi.name).to_lower()
-
-		snapshot[mi.get_instance_id()] = {
+		snapshot[iid] = {
 			"mesh": mi,
 			"orig_override": mi.material_override,
 			"orig_surfaces": surf_overrides,
@@ -105,21 +122,26 @@ static func ensure_model_snapshot(model: Node3D, classification: Dictionary) -> 
 			"metric_scale": metric_scale,
 			"drone_space_xf": drone_space_xf,
 			"is_vent": lname.ends_with("_vents") or lname.contains("_vent"),
+			"is_modular": bool(mi.get_meta("workshop_is_modular", false)),
 		}
 
-	var blur_snap: Dictionary = {}
-	for node in model.find_children("FpvPropBlurDisk", "MeshInstance3D", true, false):
-		var bd := node as MeshInstance3D
-		if bd != null and bd.material_override is ShaderMaterial:
-			var sm := bd.material_override as ShaderMaterial
-			blur_snap[bd.get_instance_id()] = {
-				"prop_color": sm.get_shader_parameter("prop_color"),
-				"tip_color": sm.get_shader_parameter("tip_color"),
-			}
+	if not model.has_meta("workshop_blur_snapshot"):
+		var blur_snap: Dictionary = {}
+		for node in model.find_children("FpvPropBlurDisk", "MeshInstance3D", true, false):
+			var bd := node as MeshInstance3D
+			if bd != null and bd.material_override is ShaderMaterial:
+				var sm := bd.material_override as ShaderMaterial
+				blur_snap[bd.get_instance_id()] = {
+					"prop_color": sm.get_shader_parameter("prop_color"),
+					"tip_color": sm.get_shader_parameter("tip_color"),
+					"blade_count": sm.get_shader_parameter("blade_count"),
+				}
+		model.set_meta("workshop_blur_snapshot", blur_snap)
 
 	model.set_meta("workshop_mat_snapshot", snapshot)
-	model.set_meta("workshop_blur_snapshot", blur_snap)
-	model.set_meta("workshop_live_mats", {})
+	if not model.has_meta("workshop_live_mats"):
+		model.set_meta("workshop_live_mats", {})
+	model.set_meta("workshop_drone_space_frame_sig", hp_sig)
 	model.set_meta("workshop_drone_space", {
 		"center": model_center,
 		"span": model_span,
@@ -254,20 +276,31 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 			continue
 		if zone_id == "leds":
 			continue
+		if bool(mi.get_meta("workshop_preserve_material", false)):
+			continue
 
 		var mkey: String = str(mesh_keys.get(mi, ""))
 		var style: Dictionary = {}
 		var is_custom := false
 
-		if not mkey.is_empty() and config.mesh_overrides.has(mkey):
-			var mo := config.mesh_overrides[mkey] as Dictionary
-			if bool(mo.get("customized", false)):
-				style = mo
-				is_custom = true
-		if not is_custom and config.zone_styles.has(zone_id):
-			var zs := config.zone_styles[zone_id] as Dictionary
-			if bool(zs.get("customized", false)):
-				style = zs
+		if bool(mi.get_meta("workshop_mod_force_base", false)) and mi.has_meta("workshop_mod_base_style"):
+			var mb: Dictionary = mi.get_meta("workshop_mod_base_style")
+			style = ConfigScript.make_zone_style(str(mb.get("color", "#16191D")), str(mb.get("material", "carbon_matte")), true)
+			is_custom = true
+		else:
+			if not mkey.is_empty() and config.mesh_overrides.has(mkey):
+				var mo := config.mesh_overrides[mkey] as Dictionary
+				if bool(mo.get("customized", false)):
+					style = mo
+					is_custom = true
+			if not is_custom and config.zone_styles.has(zone_id):
+				var zs := config.zone_styles[zone_id] as Dictionary
+				if bool(zs.get("customized", false)):
+					style = zs
+					is_custom = true
+			if not is_custom and mi.has_meta("workshop_mod_base_style"):
+				var mb2: Dictionary = mi.get_meta("workshop_mod_base_style")
+				style = ConfigScript.make_zone_style(str(mb2.get("color", "#16191D")), str(mb2.get("material", "carbon_matte")), true)
 				is_custom = true
 
 		var mesh_livery := livery_active and LiveryManager.is_zone_in_livery_scope(zone_id, livery_cfg)
@@ -513,6 +546,8 @@ static func _sync_propeller_blur_disks(model: Node3D, classification: Dictionary
 		var bd := node as MeshInstance3D
 		if bd == null or not (bd.material_override is ShaderMaterial):
 			continue
+		if bool(bd.get_meta("workshop_mod_blur_styled", false)):
+			continue
 		var sm := bd.material_override as ShaderMaterial
 		var pname := String(bd.get_parent().name).to_lower() if bd.get_parent() != null else ""
 		var is_front := pname.contains("_fl") or pname.contains("_fr") or pname.contains("front")
@@ -530,6 +565,8 @@ static func _sync_propeller_blur_disks(model: Node3D, classification: Dictionary
 			if not orig.is_empty():
 				sm.set_shader_parameter("prop_color", orig["prop_color"])
 				sm.set_shader_parameter("tip_color", orig["tip_color"])
+				if orig.has("blade_count") and orig["blade_count"] != null:
+					sm.set_shader_parameter("blade_count", orig["blade_count"])
 
 
 static func apply_whole_drone_color(config: ConfigScript, role: String, color: Color,

@@ -39,8 +39,11 @@ const WorkshopEnvScene: PackedScene = preload("res://workshop/scenes/workshop_en
 const WorkshopEnvironmentScript = preload("res://workshop/scripts/workshop_environment.gd")
 const WorkshopCameraScript = preload("res://workshop/scripts/workshop_camera.gd")
 const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
+const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 const MaterialManager = preload("res://workshop/scripts/drone_material_manager.gd")
 const StickerManager = preload("res://workshop/scripts/drone_sticker_manager.gd")
+const PartsManager = preload("res://workshop/scripts/drone_parts_manager.gd")
+const LEDController = preload("res://workshop/scripts/drone_led_controller.gd")
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
 
 var _sub_viewport: SubViewport = null
@@ -54,6 +57,8 @@ var _classification: Dictionary = {}
 var _model_bounds: AABB = AABB()
 var _active_config: ConfigScript = null
 var _live_sticker_uid: String = ""
+var _applied_parts_sig: String = ""
+var _applied_led_sig: String = ""
 var _quality_level: int = -1
 var _surface_pick_no_focus: bool = false
 
@@ -125,13 +130,13 @@ func _ensure_scene_rig() -> void:
 
 	_highlight_mat_normal = ShaderMaterial.new()
 	_highlight_mat_normal.shader = HIGHLIGHT_SHADER
-	_highlight_mat_normal.set_shader_parameter("highlight_color", Color("36D9FF"))
+	_highlight_mat_normal.set_shader_parameter("highlight_color", ThemeTokens.accent())
 	_highlight_mat_normal.set_shader_parameter("rim_power", 2.5)
 	_highlight_mat_normal.set_shader_parameter("intensity", 0.62)
 
 	_highlight_mat_protected = ShaderMaterial.new()
 	_highlight_mat_protected.shader = HIGHLIGHT_SHADER
-	_highlight_mat_protected.set_shader_parameter("highlight_color", Color("FFBF47"))
+	_highlight_mat_protected.set_shader_parameter("highlight_color", ThemeTokens.warning())
 	_highlight_mat_protected.set_shader_parameter("rim_power", 2.4)
 	_highlight_mat_protected.set_shader_parameter("intensity", 0.58)
 
@@ -180,6 +185,12 @@ func get_classification() -> Dictionary:
 	return _classification
 
 
+func get_hardpoints() -> Dictionary:
+	if _current_model == null or not is_instance_valid(_current_model):
+		return {}
+	return PartsManager.measure_hardpoints(_current_model, _preset_index)
+
+
 func apply_quality_settings(level_override: int = -1) -> void:
 	_ensure_scene_rig()
 	var lvl := QualityManager.level() if level_override < 0 else clampi(level_override, QualityManager.Level.LOW, QualityManager.Level.HIGH)
@@ -211,7 +222,9 @@ func apply_quality_settings(level_override: int = -1) -> void:
 			_sub_viewport.positional_shadow_atlas_size = 2048
 
 	if _current_model != null and is_instance_valid(_current_model) and _active_config != null:
-		MaterialManager.apply_configuration(_current_model, _classification, _active_config, _quality_level, _live_sticker_uid)
+		_applied_parts_sig = ""
+		_applied_led_sig = ""
+		apply_configuration(_active_config, _live_sticker_uid)
 
 
 func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
@@ -252,7 +265,10 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_update_blur_disks_visibility()
 	_classification = PartClassifier.classify_model(_current_model, idx)
 	MaterialManager.ensure_model_snapshot(_current_model, _classification)
+	PartsManager.measure_hardpoints(_current_model, idx)
 	_active_config = null
+	_applied_parts_sig = ""
+	_applied_led_sig = ""
 
 	if _studio_env != null:
 		_studio_env.fit_floor_to_bounds(_model_bounds)
@@ -264,13 +280,47 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	return true
 
 
-## Applies a live DroneConfiguration (paint, PBR materials, liveries & stickers) to the previewed drone.
+## Applies a live DroneConfiguration (modular parts, LEDs, paint, PBR materials,
+## liveries & stickers) to the previewed drone.
 func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") -> void:
 	_active_config = config
 	_live_sticker_uid = live_sticker_uid
 	if _current_model == null or not is_instance_valid(_current_model) or config == null:
 		return
-	MaterialManager.apply_configuration(_current_model, _classification, config, _quality_level, live_sticker_uid)
+
+	var q_tier := QualityManager.level() if _quality_level < 0 else _quality_level
+	var parts_dict := config.get_parts()
+	var led_dict := config.get_lighting()
+	var parts_sig := JSON.stringify(parts_dict)
+	var led_sig := JSON.stringify(led_dict)
+
+	var need_parts_rebuild := (parts_sig != _applied_parts_sig) and (
+		not _applied_parts_sig.is_empty() or config.has_custom_parts() or config.has_custom_lighting()
+	)
+	if need_parts_rebuild:
+		var saved_hl := _active_highlight_zones.duplicate()
+		clear_highlight()
+		var res := PartsManager.apply_parts(_current_model, _preset_index, parts_dict, led_dict, q_tier)
+		if res.has("classification"):
+			_classification = res["classification"] as Dictionary
+		_mesh_faces_cache.clear()
+		_collect_blur_disks()
+		_update_blur_disks_visibility()
+		_applied_parts_sig = parts_sig
+		_applied_led_sig = led_sig
+		if not saved_hl.is_empty():
+			highlight_zones(saved_hl)
+	elif led_sig != _applied_led_sig and (not _applied_led_sig.is_empty() or config.has_custom_lighting()):
+		var hp := PartsManager.measure_hardpoints(_current_model, _preset_index)
+		LEDController.apply_lighting(_current_model, _classification, hp, led_dict, q_tier)
+		_applied_led_sig = led_sig
+	else:
+		if _applied_parts_sig.is_empty():
+			_applied_parts_sig = parts_sig
+		if _applied_led_sig.is_empty():
+			_applied_led_sig = led_sig
+
+	MaterialManager.apply_configuration(_current_model, _classification, config, q_tier, live_sticker_uid)
 
 
 ## Ultra-fast uniform-only live update while dragging a sticker in the Sticker Editor.
@@ -333,6 +383,8 @@ func _update_fpv_camera_pose() -> void:
 
 
 func refresh_fpv_camera_tilt() -> void:
+	if _current_model != null and is_instance_valid(_current_model):
+		PartsManager.update_camera_tilt(_current_model, float(GameSettings.get_camera_tilt(_preset_index)))
 	_update_fpv_camera_pose()
 
 
@@ -464,6 +516,11 @@ func focus_category(category_id: String) -> bool:
 		clear_highlight()
 		# Gently frame top-3/4 view so player can immediately inspect & place stickers
 		_camera.focus_on_bounds(_model_bounds, PI - 0.35, 0.78, 1.42)
+		return true
+
+	if category_id == "lighting":
+		clear_highlight()
+		_camera.focus_on_bounds(_model_bounds, PI - 0.58, 0.24, 1.56)
 		return true
 
 	var zones := PartClassifier.get_zones_for_category(category_id)
