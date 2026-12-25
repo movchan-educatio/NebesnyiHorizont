@@ -15,30 +15,59 @@ const TRACKS := {
 
 var _player: AudioStreamPlayer = null
 var _base_db: float = -11.0
+var _biome_key: String = ""
 var _drone_ref: WeakRef = null
+var _surface_h_fn: Callable = Callable()
 
 
-static func attach(level: Node, biome: String, base_db: float = -11.0) -> Node:
+static func _resolve_surface_fn(level: Node, surface_h_fn: Callable) -> Callable:
+	if surface_h_fn.is_valid():
+		return surface_h_fn
+	if level != null and is_instance_valid(level):
+		if level.has_method("_surface_h"):
+			return Callable(level, "_surface_h")
+		if level.has_method("_terrain_height_at"):
+			return Callable(level, "_terrain_height_at")
+	return Callable()
+
+
+static func attach(level: Node, biome: String, base_db: float = -11.0,
+		surface_h_fn: Callable = Callable()) -> Node:
 	if level == null or not is_instance_valid(level):
 		return null
 	if DisplayServer.get_name() == "headless":
 		return null
+	var key := biome.to_lower()
+	var resolved_fn := _resolve_surface_fn(level, surface_h_fn)
 	var existing := level.get_node_or_null("MapAmbiencePlayer")
 	if existing != null:
+		existing._base_db = base_db
+		if resolved_fn.is_valid():
+			existing._surface_h_fn = resolved_fn
+		if existing._biome_key != key:
+			existing._start_biome(key, level.get_node_or_null("Drone") as Node3D)
+		elif existing._player != null and is_instance_valid(existing._player):
+			existing._player.volume_db = base_db
 		return existing
 	var cls := load("res://scripts/util/map_ambience_player.gd") as GDScript
 	var node: Node = cls.new()
 	node.name = "MapAmbiencePlayer"
+	node.process_mode = Node.PROCESS_MODE_ALWAYS
 	node._base_db = base_db
+	node._surface_h_fn = resolved_fn
 	level.add_child(node)
-	node._start_biome(biome, level.get_node_or_null("Drone") as Node3D)
+	node._start_biome(key, level.get_node_or_null("Drone") as Node3D)
 	return node
 
 
 func _start_biome(biome: String, drone: Node3D) -> void:
+	_biome_key = biome.to_lower()
 	_drone_ref = weakref(drone) if drone != null else null
-	var key := biome.to_lower()
-	var path: String = String(TRACKS.get(key, TRACKS["ruins"]))
+	if _player != null and is_instance_valid(_player):
+		_player.stop()
+		_player.queue_free()
+		_player = null
+	var path: String = String(TRACKS.get(_biome_key, TRACKS["ruins"]))
 	if not ResourceLoader.exists(path):
 		return
 	var stream := ResourceLoader.load(path) as AudioStream
@@ -57,13 +86,14 @@ func _start_biome(biome: String, drone: Node3D) -> void:
 	p.name = "AmbienceStream"
 	p.stream = stream
 	p.volume_db = _base_db
-	p.bus = &"Ambience" if AudioServer.get_bus_index(&"Ambience") >= 0 else (&"SFX" if AudioServer.get_bus_index(&"SFX") >= 0 else &"Master")
+	p.process_mode = Node.PROCESS_MODE_ALWAYS
+	p.bus = &"Ambience" if AudioServer.get_bus_index(&"Ambience") >= 0 else (&"Wind" if AudioServer.get_bus_index(&"Wind") >= 0 else &"Master")
 	add_child(p)
 	p.play()
 	_player = p
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
 	if not _player.playing and _player.stream != null:
@@ -72,8 +102,15 @@ func _process(_delta: float) -> void:
 	if _drone_ref != null:
 		var d := _drone_ref.get_ref() as Node3D
 		if d != null and is_instance_valid(d):
-			alt = maxf(d.global_position.y, 0.0)
+			var ground_y := 0.0
+			if _surface_h_fn.is_valid():
+				ground_y = float(_surface_h_fn.call(d.global_position.x, d.global_position.z))
+			alt = maxf(d.global_position.y - ground_y, 0.0)
 	# Subtle altitude wind openness: slightly louder & airier above 35 m AGL
 	var alt_t := clampf(alt / 90.0, 0.0, 1.0)
-	_player.volume_db = lerpf(_base_db, _base_db + 3.0, alt_t)
-	_player.pitch_scale = lerpf(0.98, 1.06, alt_t)
+	var pause_duck := -8.0 if (get_tree() != null and get_tree().paused) else 0.0
+	var target_db := lerpf(_base_db, _base_db + 3.0, alt_t) + pause_duck
+	var target_pitch := lerpf(0.98, 1.06, alt_t)
+	var k := clampf(maxf(delta, 0.001) * 6.0, 0.0, 1.0)
+	_player.volume_db = lerpf(_player.volume_db, target_db, k)
+	_player.pitch_scale = lerpf(_player.pitch_scale, target_pitch, k)

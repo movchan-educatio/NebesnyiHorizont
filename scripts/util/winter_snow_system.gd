@@ -27,6 +27,8 @@ static func attach(level: Node3D, surface_h_fn: Callable, intensity: float = 1.0
 		return null
 	var existing := level.get_node_or_null("WinterSnowSystem") as Node3D
 	if existing != null:
+		if surface_h_fn.is_valid():
+			existing._surface_h_fn = surface_h_fn
 		return existing
 	var cls := load("res://scripts/util/winter_snow_system.gd") as GDScript
 	var sys: Node3D = cls.new()
@@ -225,14 +227,24 @@ func _load_wav(res_path: String) -> AudioStream:
 
 
 func _setup_audio() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	var st := _load_wav("res://Assets/Audio/SFX/Ambience/winter_wind_loop.wav")
 	if st != null:
 		if st is AudioStreamWAV:
-			(st as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
+			var wav := (st as AudioStreamWAV).duplicate() as AudioStreamWAV
+			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			wav.loop_begin = 0
+			var bps := 2 if wav.format == AudioStreamWAV.FORMAT_16_BITS else 1
+			var ch := 2 if wav.stereo else 1
+			var fb := maxi(bps * ch, 1)
+			wav.loop_end = maxi(1, int(wav.data.size() / fb))
+			st = wav
 		_wind_player = AudioStreamPlayer.new()
 		_wind_player.name = "WinterWindAudio"
 		_wind_player.stream = st
-		_wind_player.volume_db = -17.5
+		_wind_player.bus = &"Wind" if AudioServer.get_bus_index(&"Wind") >= 0 else &"Master"
+		_wind_player.volume_db = -21.5
 		_wind_player.autoplay = true
 		add_child(_wind_player)
 	var st2 := _load_wav("res://Assets/Audio/SFX/Ambience/snow_crunch.wav")
@@ -240,6 +252,7 @@ func _setup_audio() -> void:
 		_crunch_player = AudioStreamPlayer.new()
 		_crunch_player.name = "SnowCrunchAudio"
 		_crunch_player.stream = st2
+		_crunch_player.bus = &"Ambience" if AudioServer.get_bus_index(&"Ambience") >= 0 else (&"Wind" if AudioServer.get_bus_index(&"Wind") >= 0 else &"Master")
 		_crunch_player.volume_db = -8.0
 		add_child(_crunch_player)
 

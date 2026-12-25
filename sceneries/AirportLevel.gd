@@ -285,8 +285,8 @@ func _apply_airport_grade() -> void:
 		if not _airport_materials_upgraded:
 			_airport_materials_upgraded = true
 			MaterialUpgrader.upgrade(self, "airport")
-		preload("res://scripts/util/map_ambience_player.gd").attach(self, "airport", -11.0)
-		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.15)
+		preload("res://scripts/util/map_ambience_player.gd").attach(self, "airport", -11.0, Callable(self, "_surface_h"))
+		WinterSnowSystem.attach(self, Callable(self, "_surface_h"), 1.15)
 
 	if sun != null:
 		sun.rotation_degrees = Vector3(-23.5, -56.0, 0.0)

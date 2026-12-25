@@ -1280,8 +1280,8 @@ func _tune_map_environment() -> void:
 		if not _ruins_materials_upgraded:
 			_ruins_materials_upgraded = true
 			MaterialUpgrader.upgrade(self, "ruins")
-		preload("res://scripts/util/map_ambience_player.gd").attach(self, "ruins", -10.5)
-		WinterSnowSystem.attach(self, func(_x: float, _z: float) -> float: return 0.0, 1.35)
+		preload("res://scripts/util/map_ambience_player.gd").attach(self, "ruins", -10.5, Callable(self, "_terrain_height_at"))
+		WinterSnowSystem.attach(self, Callable(self, "_terrain_height_at"), 1.35)
 		if get_node_or_null("LivingWorld") == null:
 			var _lw := LivingWorld.new()
 			_lw.name = "LivingWorld"

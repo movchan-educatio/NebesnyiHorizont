@@ -77,10 +77,10 @@ const SUB_BUSES := ["Engine", "Wind", "Combat", "Warning"]
 
 ## Dedicated buses let the mission mix the cockpit by priority instead of
 ## letting wind, engines and gunfire all fight over Master.
-const AUDIO_BUSES := ["Music", "Engine", "Wind", "Combat", "Radio", "Warning"]
+const AUDIO_BUSES := ["Music", "Engine", "Wind", "Combat", "Radio", "Warning", "Ambience"]
 
 ## Buses silenced while a mission map is being loaded.
-const MISSION_MUTE_BUSES := ["Engine", "Wind", "Combat", "Warning", "Music"]
+const MISSION_MUTE_BUSES := ["Engine", "Wind", "Combat", "Warning", "Ambience", "Music"]
 
 var _music: AudioStreamPlayer = null
 var _click: AudioStreamPlayer = null
@@ -100,6 +100,7 @@ var _subbus_volumes: Dictionary = {
 	"Combat": 1.0,
 	"Radio": 1.0,
 	"Warning": 1.0,
+	"Ambience": 1.0,
 }
 var _music_tween: Tween = null
 var _loading_muted := false
@@ -465,14 +466,14 @@ func play_radio_confirm_beep(vol_db: float = -7.5) -> void:
 
 ## Audible gate / ring pass cue. Uses the recorded race asset on the SFX
 ## (Warning) bus; falls back to the radio confirm beep when it is missing.
-func play_gate_pass(vol_db: float = 3.5, pitch_scale: float = 1.0) -> void:
+func play_gate_pass(vol_db: float = 0.0, pitch_scale: float = 1.0) -> void:
 	_ensure_audio_buses()
 	if DisplayServer.get_name() == "headless":
 		return
 	var sfx_vol := clampf(float(audio_settings.get("sfx_volume", 0.8)), 0.0, 1.5)
 	if sfx_vol <= 0.001:
 		return
-	var final_db := clampf(vol_db + linear_to_db(sfx_vol), -80.0, 6.0)
+	var final_db := clampf(vol_db + linear_to_db(sfx_vol), -80.0, 2.0)
 	var stream: AudioStream = CombatSfxScript.race_stream("gate")
 	if stream == null:
 		play_radio_confirm_beep(final_db)
@@ -875,8 +876,22 @@ func set_music_volume(value: float) -> void:
 	save_audio_settings()
 
 
+func _apply_ambience_bus_volume() -> void:
+	var idx := AudioServer.get_bus_index("Ambience")
+	if idx < 0:
+		return
+	var sfx_lin := clampf(float(audio_settings.get("sfx_volume", 0.8)), 0.0, 1.5)
+	var bus_lin := clampf(float(_subbus_volumes.get("Ambience", 1.0)), 0.0, 1.5)
+	var lin := sfx_lin * bus_lin
+	var muted := _loading_muted or lin <= 0.001
+	AudioServer.set_bus_mute(idx, muted)
+	if not muted:
+		AudioServer.set_bus_volume_db(idx, linear_to_db(lin))
+
+
 func set_sfx_volume(value: float) -> void:
 	audio_settings["sfx_volume"] = clampf(value, 0.0, 1.0)
+	_apply_ambience_bus_volume()
 	save_audio_settings()
 
 
@@ -915,6 +930,12 @@ func _on_button_pressed(button: Button) -> void:
 
 
 func _on_button_mouse_entered(_button: Button) -> void:
+	if OS.has_feature("ios") or OS.get_name() == "iOS" \
+			or OS.has_feature("android") or OS.has_feature("mobile"):
+		return
+	var tc := get_node_or_null("/root/TouchControls")
+	if tc != null and bool(tc.get("touch_mode")):
+		return
 	play_ui_hover()
 
 
@@ -1037,3 +1058,4 @@ func update_master_volume() -> void:
 	var volume: float = audio_settings["master_volume"]
 	AudioServer.set_bus_volume_db(0, linear_to_db(volume))
 	_apply_music_bus_volume()
+	_apply_ambience_bus_volume()

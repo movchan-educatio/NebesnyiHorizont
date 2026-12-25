@@ -829,6 +829,7 @@ func _ready() -> void:
 	else:
 		_build_frontline_props()
 		if Global.play_mode == Global.PlayMode.COMBAT \
+				and frontline_map != "oilrig" \
 				and not OS.has_environment("QA_NO_AMBIENT"):
 			var ambient = AmbientBattleScript.new()
 			ambient.name = "AmbientBattle"
@@ -840,7 +841,7 @@ func _ready() -> void:
 	if not OS.has_environment("QA_NO_AMBIENT") and get_node_or_null("LivingWorld") == null:
 		_living_world = LivingWorldScript.new()
 		_living_world.name = "LivingWorld"
-		preload("res://scripts/util/map_ambience_player.gd").attach(self, frontline_map if frontline_map != "" else "promzona", -11.0)
+		preload("res://scripts/util/map_ambience_player.gd").attach(self, frontline_map if frontline_map != "" else "ruins", -11.0)
 		add_child(_living_world)
 		_living_world.call("setup", frontline_map, get_node_or_null("Drone") as Node3D,
 				QualityManagerScript.get_active_level(), _ground_y)
@@ -5276,7 +5277,7 @@ func _on_ring_entered(body: Node3D, ring: Area3D) -> void:
 	_score += 50 + mini(_ring_clean_streak, 10) * 10
 	_spawn_ring_pass_effect(passed_xf)
 	if Audio != null and Audio.has_method("play_gate_pass"):
-		Audio.call("play_gate_pass", 3.5,
+		Audio.call("play_gate_pass", 0.0,
 				clampf(1.0 + float(mini(_ring_clean_streak - 1, 8)) * 0.025, 1.0, 1.20))
 	Haptics.trigger_ui_tap()
 	_sync_active_training_ring(true)
@@ -6358,8 +6359,8 @@ func _setup_audio() -> void:
 	_wind_player.play()
 	_ambient_env_player = AudioStreamPlayer.new()
 	_ambient_env_player.stream = CombatSfxScript.ambient_outdoor_stream()
-	_ambient_env_player.volume_db = -17.0
-	_ambient_env_player.bus = "Wind"
+	_ambient_env_player.volume_db = -28.0
+	_ambient_env_player.bus = "Ambience" if AudioServer.get_bus_index("Ambience") >= 0 else "Wind"
 	add_child(_ambient_env_player)
 	_ambient_env_player.play()
 	_beeper_player = AudioStreamPlayer.new()
@@ -6466,12 +6467,14 @@ func _update_audio_priority(delta: float) -> void:
 	var targets := {
 		"Engine": -1.5 if danger else 0.0,
 		"Wind": -4.0 if danger else 0.0,
+		"Ambience": -4.0 if danger else 0.0,
 		"Combat": 0.0,
 		"Music": -3.0 if danger else 0.0,
 	}
 	if link_bad:
 		targets["Music"] = -4.0
 		targets["Wind"] = -4.0
+		targets["Ambience"] = -5.0
 	var blend := 1.0 - exp(-maxf(delta, 0.001) / 0.12)
 	for bus_name in targets.keys():
 		var bname := String(bus_name)
@@ -6481,6 +6484,10 @@ func _update_audio_priority(delta: float) -> void:
 		var base_lin := 1.0
 		if bname == "Music":
 			base_lin = float(Audio.audio_settings.get("music_volume", 0.65)) if Audio != null else 0.65
+		elif bname == "Ambience":
+			var sfx_lin := float(Audio.audio_settings.get("sfx_volume", 0.8)) if Audio != null else 0.8
+			var sub_lin := float(Audio.call("get_subbus_volume_linear", bname)) if Audio != null and Audio.has_method("get_subbus_volume_linear") else 1.0
+			base_lin = sfx_lin * sub_lin
 		elif Audio != null and Audio.has_method("get_subbus_volume_linear"):
 			base_lin = float(Audio.call("get_subbus_volume_linear", bname))
 		if base_lin <= 0.001:
