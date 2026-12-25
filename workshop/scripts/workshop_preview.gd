@@ -38,6 +38,8 @@ const WorkshopEnvScene: PackedScene = preload("res://workshop/scenes/workshop_en
 const WorkshopEnvironmentScript = preload("res://workshop/scripts/workshop_environment.gd")
 const WorkshopCameraScript = preload("res://workshop/scripts/workshop_camera.gd")
 const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
+const MaterialManager = preload("res://workshop/scripts/drone_material_manager.gd")
+const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
 
 var _sub_viewport: SubViewport = null
 var _studio_env: WorkshopEnvironmentScript = null
@@ -48,6 +50,8 @@ var _current_model: Node3D = null
 var _preset_index: int = -1
 var _classification: Dictionary = {}
 var _model_bounds: AABB = AABB()
+var _active_config: ConfigScript = null
+var _quality_level: int = -1
 
 # Highlight state (preserves original material_overlay on every mesh)
 var _highlight_mat_normal: ShaderMaterial = null
@@ -175,6 +179,7 @@ func get_classification() -> Dictionary:
 func apply_quality_settings(level_override: int = -1) -> void:
 	_ensure_scene_rig()
 	var lvl := QualityManager.level() if level_override < 0 else clampi(level_override, QualityManager.Level.LOW, QualityManager.Level.HIGH)
+	_quality_level = lvl
 	var mobile := QualityManager.is_mobile_renderer()
 	var eco := QualityManager.is_eco_mode()
 
@@ -200,6 +205,9 @@ func apply_quality_settings(level_override: int = -1) -> void:
 			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X if mobile else Viewport.ANISOTROPY_16X
 			_sub_viewport.positional_shadow_atlas_size = 2048
+
+	if _current_model != null and is_instance_valid(_current_model) and _active_config != null:
+		MaterialManager.apply_configuration(_current_model, _classification, _active_config, _quality_level)
 
 
 func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
@@ -239,6 +247,8 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_collect_blur_disks()
 	_update_blur_disks_visibility()
 	_classification = PartClassifier.classify_model(_current_model, idx)
+	MaterialManager.ensure_model_snapshot(_current_model, _classification)
+	_active_config = null
 
 	if _studio_env != null:
 		_studio_env.fit_floor_to_bounds(_model_bounds)
@@ -248,6 +258,18 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 
 	drone_loaded.emit(_preset_index, _classification)
 	return true
+
+
+## Applies a live DroneConfiguration (paint & PBR materials) to the currently previewed drone.
+func apply_configuration(config: ConfigScript) -> void:
+	_active_config = config
+	if _current_model == null or not is_instance_valid(_current_model) or config == null:
+		return
+	MaterialManager.apply_configuration(_current_model, _classification, config, _quality_level)
+
+
+func sample_zone_color(zone_id: String, mesh_name: String = "") -> Color:
+	return MaterialManager.sample_effective_color(_current_model, _classification, _active_config, zone_id, mesh_name)
 
 
 func _collect_blur_disks() -> void:
@@ -352,7 +374,7 @@ func highlight_zones(zone_ids: Array[String]) -> void:
 
 
 func highlight_category(category_id: String) -> void:
-	if category_id == "drones" or category_id.is_empty():
+	if category_id in ["drones", "paint", "materials"] or category_id.is_empty():
 		clear_highlight()
 		return
 	highlight_zones(PartClassifier.get_zones_for_category(category_id))
@@ -411,7 +433,7 @@ func get_zones_bounds(zone_ids: Array[String]) -> AABB:
 func focus_category(category_id: String) -> bool:
 	if _camera == null:
 		return false
-	if category_id == "drones":
+	if category_id in ["drones", "paint", "materials"]:
 		clear_highlight()
 		_camera.set_quick_view("ISOMETRIC")
 		return true

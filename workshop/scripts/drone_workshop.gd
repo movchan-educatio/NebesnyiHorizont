@@ -24,9 +24,18 @@ const EnvScript = preload("res://workshop/scripts/workshop_environment.gd")
 const CamScript = preload("res://workshop/scripts/workshop_camera.gd")
 const PreviewScript = preload("res://workshop/scripts/workshop_preview.gd")
 const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
+const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
+const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
+const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
+const MaterialManager = preload("res://workshop/scripts/drone_material_manager.gd")
+const CustomizationScript = preload("res://workshop/scripts/drone_customization.gd")
+const ColorPickerWidget = preload("res://workshop/scripts/workshop_color_picker.gd")
+const MaterialSelectorWidget = preload("res://workshop/scripts/workshop_material_selector.gd")
 
 const CATEGORIES := [
 	{"id": "drones", "icon": "◈", "ua": "МОЇ ДРОНИ", "en": "MY DRONES"},
+	{"id": "paint", "icon": "●", "ua": "ФАРБУВАННЯ", "en": "PAINT"},
+	{"id": "materials", "icon": "◇", "ua": "МАТЕРІАЛИ", "en": "MATERIALS"},
 	{"id": "frame", "icon": "⬡", "ua": "РАМА", "en": "FRAME"},
 	{"id": "propellers", "icon": "✣", "ua": "ПРОПЕЛЕРИ", "en": "PROPELLERS"},
 	{"id": "motors", "icon": "⚙", "ua": "МОТОРИ", "en": "MOTORS"},
@@ -35,6 +44,21 @@ const CATEGORIES := [
 	{"id": "antenna", "icon": "⌁", "ua": "АНТЕНА", "en": "ANTENNA"},
 	{"id": "lighting", "icon": "☼", "ua": "ПІДСВІЧУВАННЯ", "en": "LIGHTING"},
 	{"id": "accessories", "icon": "❖", "ua": "АКСЕСУАРИ", "en": "ACCESSORIES"},
+]
+
+const PAINT_SCOPES := [
+	{"id": "whole", "ua": "Увесь дрон", "en": "Whole Drone"},
+	{"id": "group", "ua": "Група", "en": "Part Group"},
+	{"id": "zone", "ua": "Зона / Деталь", "en": "Single Zone"},
+	{"id": "symmetric", "ua": "Симетрія", "en": "Symmetric"},
+	{"id": "front_rear", "ua": "Перед / Зад", "en": "Front / Rear"},
+]
+
+const WHOLE_ROLES := [
+	{"id": "primary", "ua": "Основний", "en": "Primary"},
+	{"id": "secondary", "ua": "Додатковий", "en": "Secondary"},
+	{"id": "accent", "ua": "Акцент", "en": "Accent"},
+	{"id": "all", "ua": "Усі зони", "en": "All Zones"},
 ]
 
 const FILTER_MODES := [
@@ -56,6 +80,18 @@ var _left_drawer_open: bool = true
 var _right_drawer_open: bool = true
 var _launching_flight: bool = false
 
+# Stage 3 Paint & PBR Material state
+var _saved_config: ConfigScript = null
+var _working_config: ConfigScript = null
+var _paint_scope: String = "zone"
+var _whole_role: String = "primary"
+var _paint_group: String = "body_frame"
+var _front_rear_half: String = "front"
+var _active_paint_zone: String = "body_primary"
+var _eyedropper_3d_mode: bool = false
+var _active_color_picker: ColorPickerWidget = null
+var _active_material_selector: MaterialSelectorWidget = null
+
 # Core 3D preview node
 var _preview: PreviewScript = null
 
@@ -72,6 +108,7 @@ var _dirty_badge: Label = null
 var _lighting_buttons: Dictionary = {} # mode_id -> Button
 var _toggle_left_btn: Button = null
 var _toggle_right_btn: Button = null
+var _reset_design_btn: Button = null
 var _quality_lbl: Label = null
 var _lang_btn: Button = null
 var _hide_ui_btn: Button = null
@@ -265,6 +302,14 @@ func _build_top_bar() -> Control:
 	_quality_lbl = ThemeTokens.make_label("", 11, ThemeTokens.TEXT_SECONDARY, "mono")
 	q_pill.add_child(_quality_lbl)
 	h.add_child(q_pill)
+
+	_reset_design_btn = Button.new()
+	_reset_design_btn.name = "ResetDesignButton"
+	_reset_design_btn.custom_minimum_size = Vector2(0, 34)
+	_reset_design_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(_reset_design_btn, "ghost", 8, 9, 4)
+	_reset_design_btn.pressed.connect(_on_reset_design_pressed)
+	h.add_child(_reset_design_btn)
 
 	_lang_btn = Button.new()
 	_lang_btn.name = "LanguageToggleButton"
@@ -463,7 +508,7 @@ func _build_middle_row() -> Control:
 	# Right Context Inspector Panel
 	_right_panel = PanelContainer.new()
 	_right_panel.name = "RightInspectorPanel"
-	_right_panel.custom_minimum_size = Vector2(292, 0)
+	_right_panel.custom_minimum_size = Vector2(316, 0)
 	_right_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_right_panel.add_theme_stylebox_override("panel", ThemeTokens.style_panel(
 			ThemeTokens.PANEL_DARK_TRANSLUCENT, ThemeTokens.BORDER, 10, 12, 10))
@@ -585,11 +630,47 @@ func _load_preview_drone(preset_idx: int, snap_camera: bool = true) -> void:
 	_preview_preset = clampi(preset_idx, 0, maxi(DroneCatalog.count() - 1, 0))
 	_selected_zone = ""
 	_selected_mesh_name = ""
+	_eyedropper_3d_mode = false
+	var did := str(DroneCatalog.preset(_preview_preset).get("id", ""))
+	_saved_config = CustomizationScript.get_active_config(_preview_preset, did)
+	_working_config = _saved_config.clone_config()
 	if _preview != null:
 		_preview.load_drone(_preview_preset, snap_camera)
+		_preview.apply_configuration(_working_config)
+	_ensure_valid_active_paint_zone()
 	_update_header_state()
 	_update_drone_card_styles()
 	call_deferred("_scroll_to_active_drone_card")
+
+
+func _ensure_valid_active_paint_zone() -> void:
+	if _preview == null:
+		return
+	var zmap: Dictionary = _preview.get_classification().get("zone_to_meshes", {})
+	if PartClassifier.is_paintable_zone(_active_paint_zone) and zmap.has(_active_paint_zone) \
+			and not (zmap[_active_paint_zone] as Array).is_empty():
+		return
+	for zid in PartClassifier.PAINTABLE_ZONE_ORDER:
+		if zmap.has(zid) and not (zmap[zid] as Array).is_empty():
+			_active_paint_zone = zid
+			return
+	_active_paint_zone = "frame"
+
+
+func _apply_working_config() -> void:
+	if _preview != null and _working_config != null:
+		_preview.apply_configuration(_working_config)
+	if _active_color_picker != null and is_instance_valid(_active_color_picker) and _working_config != null:
+		_active_color_picker.set_config_colors(_working_config.get_used_colors())
+	_update_header_state()
+
+
+func _is_dirty() -> bool:
+	if _preview_preset != Global.drone_preset:
+		return true
+	if _working_config != null and _saved_config != null:
+		return not _working_config.equals_config(_saved_config)
+	return false
 
 
 func _scroll_to_active_drone_card() -> void:
@@ -602,6 +683,9 @@ func _scroll_to_active_drone_card() -> void:
 
 func _on_preview_drone_loaded(_preset_index: int, classification: Dictionary) -> void:
 	_update_category_badges(classification)
+	_ensure_valid_active_paint_zone()
+	if _working_config != null and _preview != null:
+		_preview.apply_configuration(_working_config)
 	if _active_category != "drones" and _preview != null:
 		_preview.focus_category(_active_category)
 	_rebuild_inspector()
@@ -609,10 +693,48 @@ func _on_preview_drone_loaded(_preset_index: int, classification: Dictionary) ->
 
 
 func _on_preview_part_clicked(zone_id: String, mesh_name: String, is_protected: bool) -> void:
+	# 3D Eyedropper mode: sample the clicked part's color directly into the Color Picker!
+	if _eyedropper_3d_mode and _preview != null:
+		var sampled := _preview.sample_zone_color(zone_id, mesh_name)
+		_eyedropper_3d_mode = false
+		if _active_color_picker != null and is_instance_valid(_active_color_picker):
+			_active_color_picker.set_3d_eyedropper_active(false)
+			_active_color_picker.set_color(sampled, true)
+		_on_picker_color_changed(sampled, true)
+		_show_toast(
+			ThemeTokens.tx("Піпетка: %s", "Eyedropper: %s") % PaletteScript.to_hex(sampled),
+			ThemeTokens.ACCENT_CYAN
+		)
+		return
+
+	# While inside PAINT or MATERIALS, clicking a 3D part selects that zone as active paint target!
+	if _active_category in ["paint", "materials"]:
+		if is_protected or zone_id == "leds":
+			var prot_lbl := PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en())
+			_show_toast(
+				ThemeTokens.tx("🔒 %s — захищено від фарбування", "🔒 %s — protected from paint") % prot_lbl,
+				ThemeTokens.WARNING
+			)
+			return
+		_active_paint_zone = zone_id
+		_selected_zone = zone_id
+		_selected_mesh_name = mesh_name
+		if _paint_scope == "whole":
+			_paint_scope = "zone"
+		_rebuild_inspector()
+		_update_focus_pill()
+		_show_toast(
+			ThemeTokens.tx("Зона фарбування: %s", "Paint target: %s") % PartClassifier.get_zone_label(zone_id, ThemeTokens.is_en()),
+			ThemeTokens.ACCENT_CYAN
+		)
+		return
+
 	_selected_zone = zone_id
 	_selected_mesh_name = mesh_name
 	var target_cat := PartClassifier.get_category_for_zone(zone_id)
 	_active_category = target_cat
+	if not is_protected and PartClassifier.is_paintable_zone(zone_id):
+		_active_paint_zone = zone_id
 	_update_category_button_styles()
 	_rebuild_inspector()
 	_update_focus_pill()
@@ -650,10 +772,16 @@ func _on_lighting_mode_changed(_mode_id: String) -> void:
 func _rebuild_inspector() -> void:
 	if _inspector_vbox == null:
 		return
+	_active_color_picker = null
+	_active_material_selector = null
 	for ch in _inspector_vbox.get_children():
 		ch.queue_free()
 
-	if _active_category == "drones" and _selected_zone.is_empty():
+	if _active_category == "paint":
+		_populate_paint_inspector()
+	elif _active_category == "materials":
+		_populate_materials_inspector()
+	elif _active_category == "drones" and _selected_zone.is_empty():
 		_populate_drone_specs_inspector()
 	else:
 		_populate_zone_inspector()
@@ -785,6 +913,14 @@ func _populate_zone_inspector() -> void:
 
 	_inspector_vbox.add_child(_make_divider())
 
+	# Quick paint & PBR finish actions for customizable zones
+	if not is_protected and _active_category != "lighting":
+		var target_z := _selected_zone if (not _selected_zone.is_empty() and PartClassifier.is_paintable_zone(_selected_zone)) \
+				else _first_paintable_zone_in_list(zones_to_list, zmap)
+		if not target_z.is_empty() and _working_config != null:
+			_add_zone_quick_finish_box(target_z)
+			_inspector_vbox.add_child(_make_divider())
+
 	# Category-specific live interactive tools
 	match _active_category:
 		"propellers":
@@ -895,6 +1031,478 @@ func _populate_zone_inspector() -> void:
 		_on_category_selected("drones")
 	)
 	_inspector_vbox.add_child(full_btn)
+
+
+# ==============================================================================
+# STAGE 3 INSPECTORS: PAINT & PBR MATERIALS
+# ==============================================================================
+func _first_paintable_zone_in_list(zones: Array[String], zmap: Dictionary) -> String:
+	for zid in zones:
+		if PartClassifier.is_paintable_zone(zid) and zmap.has(zid) and not (zmap[zid] as Array).is_empty():
+			return zid
+	return ""
+
+
+func _add_zone_quick_finish_box(zone_id: String) -> void:
+	var en := ThemeTokens.is_en()
+	var st := _working_config.get_zone_style(zone_id)
+	var col := PaletteScript.parse_hex(str(st["color"]))
+	var def := MaterialDefScript.get_definition(str(st["material"])) as MaterialDefScript
+	var is_custom := _working_config.has_zone_style(zone_id)
+
+	var hdr := ThemeTokens.make_label(
+			ThemeTokens.tx("ПОТОЧНЕ ПОКРИТТЯ ЗОНИ", "ACTIVE ZONE FINISH"),
+			10, ThemeTokens.TEXT_MUTED, "mono")
+	_inspector_vbox.add_child(hdr)
+
+	var status_row := HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", 8)
+	_inspector_vbox.add_child(status_row)
+
+	var sw := Panel.new()
+	sw.custom_minimum_size = Vector2(28, 28)
+	sw.add_theme_stylebox_override("panel", ThemeTokens.style_panel(col, ThemeTokens.BORDER_STRONG, 6, 0, 0, 1))
+	status_row.add_child(sw)
+
+	var info_col := VBoxContainer.new()
+	info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_col.add_theme_constant_override("separation", 1)
+	status_row.add_child(info_col)
+
+	var line1 := ThemeTokens.make_label(
+		"%s · %s" % [PaletteScript.find_name_for_hex(str(st["color"]), en), str(st["color"])] if is_custom
+		else ThemeTokens.tx("Заводський вигляд", "Factory Finish"),
+		11, ThemeTokens.TEXT_PRIMARY, "bold"
+	)
+	info_col.add_child(line1)
+	var line2 := ThemeTokens.make_label(def.get_label(en), 10, ThemeTokens.TEXT_SECONDARY, "mono")
+	info_col.add_child(line2)
+
+	var btns := HBoxContainer.new()
+	btns.add_theme_constant_override("separation", 6)
+	_inspector_vbox.add_child(btns)
+
+	var paint_btn := Button.new()
+	paint_btn.text = ThemeTokens.tx("● Фарбувати", "● Paint Zone")
+	paint_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	paint_btn.custom_minimum_size = Vector2(0, 32)
+	paint_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(paint_btn, "selected", 7, 8, 4)
+	paint_btn.pressed.connect(func():
+		_active_paint_zone = zone_id
+		_paint_scope = "zone"
+		_on_category_selected("paint")
+	)
+	btns.add_child(paint_btn)
+
+	var mat_btn := Button.new()
+	mat_btn.text = ThemeTokens.tx("◇ Матеріал", "◇ Material")
+	mat_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mat_btn.custom_minimum_size = Vector2(0, 32)
+	mat_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(mat_btn, "default", 7, 8, 4)
+	mat_btn.pressed.connect(func():
+		_active_paint_zone = zone_id
+		_paint_scope = "zone"
+		_on_category_selected("materials")
+	)
+	btns.add_child(mat_btn)
+
+
+func _build_paint_scope_selector() -> void:
+	var en := ThemeTokens.is_en()
+	var zmap: Dictionary = _preview.get_classification().get("zone_to_meshes", {}) if _preview != null else {}
+
+	var scope_hdr := ThemeTokens.make_label(
+			ThemeTokens.tx("РЕЖИМ ФАРБУВАННЯ", "PAINTING MODE"),
+			10, ThemeTokens.TEXT_MUTED, "mono")
+	_inspector_vbox.add_child(scope_hdr)
+
+	var scope_flow := HFlowContainer.new()
+	scope_flow.add_theme_constant_override("h_separation", 4)
+	scope_flow.add_theme_constant_override("v_separation", 4)
+	_inspector_vbox.add_child(scope_flow)
+
+	for sc in PAINT_SCOPES:
+		var sid: String = str(sc["id"])
+		var b := Button.new()
+		b.name = "PaintScope_" + sid
+		b.text = str(sc["en" if en else "ua"])
+		b.custom_minimum_size = Vector2(0, 26)
+		b.add_theme_font_size_override("font_size", 10)
+		ThemeTokens.apply_button(b, "selected" if sid == _paint_scope else "ghost", 6, 8, 2)
+		b.pressed.connect(func():
+			_paint_scope = sid
+			if _paint_scope == "whole" and _preview != null:
+				_preview.clear_highlight()
+			_rebuild_inspector()
+			_update_focus_pill()
+		)
+		scope_flow.add_child(b)
+
+	# Sub-target selector depending on active Paint Scope
+	match _paint_scope:
+		"whole":
+			var r_hdr := ThemeTokens.make_label(
+					ThemeTokens.tx("КОЛЬОРОВА РОЛЬ", "COLOR ROLE"),
+					10, ThemeTokens.TEXT_MUTED, "mono")
+			_inspector_vbox.add_child(r_hdr)
+			var r_flow := HFlowContainer.new()
+			r_flow.add_theme_constant_override("h_separation", 4)
+			r_flow.add_theme_constant_override("v_separation", 4)
+			_inspector_vbox.add_child(r_flow)
+			for wr in WHOLE_ROLES:
+				var rid: String = str(wr["id"])
+				var rb := Button.new()
+				rb.name = "WholeRole_" + rid
+				rb.text = str(wr["en" if en else "ua"])
+				rb.custom_minimum_size = Vector2(0, 26)
+				rb.add_theme_font_size_override("font_size", 10)
+				ThemeTokens.apply_button(rb, "selected" if rid == _whole_role else "default", 6, 8, 2)
+				rb.pressed.connect(func():
+					_whole_role = rid
+					_rebuild_inspector()
+				)
+				r_flow.add_child(rb)
+		"group":
+			var g_hdr := ThemeTokens.make_label(
+					ThemeTokens.tx("ГРУПА ДЕТАЛЕЙ", "PART GROUP"),
+					10, ThemeTokens.TEXT_MUTED, "mono")
+			_inspector_vbox.add_child(g_hdr)
+			var g_flow := HFlowContainer.new()
+			g_flow.add_theme_constant_override("h_separation", 4)
+			g_flow.add_theme_constant_override("v_separation", 4)
+			_inspector_vbox.add_child(g_flow)
+			for gid in PartClassifier.PAINT_GROUP_ORDER:
+				var gb := Button.new()
+				gb.name = "PaintGroup_" + gid
+				gb.text = PartClassifier.get_paint_group_label(gid, en)
+				gb.custom_minimum_size = Vector2(0, 26)
+				gb.add_theme_font_size_override("font_size", 10)
+				ThemeTokens.apply_button(gb, "selected" if gid == _paint_group else "default", 6, 8, 2)
+				gb.pressed.connect(func():
+					_paint_group = gid
+					if _preview != null:
+						_preview.highlight_zones(PartClassifier.get_paint_group_zones(gid))
+					_rebuild_inspector()
+				)
+				g_flow.add_child(gb)
+		_:
+			# Zone chips (used by Single Zone, Symmetric, Front/Rear)
+			var z_hdr := ThemeTokens.make_label(
+					ThemeTokens.tx("ЦІЛЬОВА ЗОНА (АБО КЛІК ПО 3D)", "TARGET ZONE (OR CLICK 3D PART)"),
+					10, ThemeTokens.TEXT_MUTED, "mono")
+			_inspector_vbox.add_child(z_hdr)
+			var z_flow := HFlowContainer.new()
+			z_flow.add_theme_constant_override("h_separation", 4)
+			z_flow.add_theme_constant_override("v_separation", 4)
+			_inspector_vbox.add_child(z_flow)
+			for zid in PartClassifier.PAINTABLE_ZONE_ORDER:
+				if not zmap.has(zid) or (zmap[zid] as Array).is_empty():
+					continue
+				var zb := Button.new()
+				zb.name = "PaintZone_" + zid
+				zb.text = PartClassifier.get_zone_label(zid, en)
+				zb.custom_minimum_size = Vector2(0, 26)
+				zb.add_theme_font_size_override("font_size", 10)
+				ThemeTokens.apply_button(zb, "selected" if zid == _active_paint_zone else "default", 6, 8, 2)
+				zb.pressed.connect(func():
+					_active_paint_zone = zid
+					_selected_zone = zid
+					_selected_mesh_name = ""
+					if _preview != null:
+						_preview.highlight_zones([zid])
+					_rebuild_inspector()
+					_update_focus_pill()
+				)
+				z_flow.add_child(zb)
+
+			if _paint_scope == "front_rear":
+				var fr_row := HBoxContainer.new()
+				fr_row.add_theme_constant_override("separation", 6)
+				_inspector_vbox.add_child(fr_row)
+				for half in ["front", "rear"]:
+					var hb := Button.new()
+					hb.name = "SplitHalf_" + half
+					hb.text = ThemeTokens.tx("▲ Передня частина", "▲ Front Half") if half == "front" \
+							else ThemeTokens.tx("▼ Задня частина", "▼ Rear Half")
+					hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					hb.custom_minimum_size = Vector2(0, 28)
+					hb.add_theme_font_size_override("font_size", 10)
+					ThemeTokens.apply_button(hb, "selected" if _front_rear_half == half else "ghost", 6, 8, 3)
+					hb.pressed.connect(func():
+						_front_rear_half = half
+						_rebuild_inspector()
+					)
+					fr_row.add_child(hb)
+
+
+func _get_active_target_style() -> Dictionary:
+	if _working_config == null:
+		return ConfigScript.make_zone_style("#F5F7F8", "satin_paint", false)
+	if _paint_scope == "whole" and _whole_role in ["primary", "secondary", "accent"]:
+		var hex_s: String = str(_working_config.scheme_colors.get(_whole_role, "#F5F7F8"))
+		var ref_z := "body_primary" if _whole_role == "primary" else ("frame" if _whole_role == "secondary" else "accent")
+		var st := _working_config.get_zone_style(ref_z)
+		st["color"] = hex_s
+		return st
+	if _paint_scope == "group":
+		var gzones := PartClassifier.get_paint_group_zones(_paint_group)
+		if not gzones.is_empty():
+			return _working_config.get_zone_style(gzones[0])
+	if _paint_scope == "front_rear" and _active_paint_zone in ["propellers_front", "propellers_rear"]:
+		return _working_config.get_zone_style("propellers_front" if _front_rear_half == "front" else "propellers_rear")
+	return _working_config.get_zone_style(_active_paint_zone)
+
+
+func _populate_paint_inspector() -> void:
+	var en := ThemeTokens.is_en()
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("ФАРБУВАННЯ", "PAINT STUDIO"), 16, ThemeTokens.TEXT_PRIMARY, "display")
+	_inspector_vbox.add_child(hdr)
+
+	var sub := ThemeTokens.make_label(
+			ThemeTokens.tx("Колір і покриття налаштовуються незалежно. Лінзи та обмотки захищені.", "Color and coating are independent. Optics and copper windings stay protected."),
+			11, ThemeTokens.TEXT_SECONDARY, "ui")
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_inspector_vbox.add_child(sub)
+
+	_build_paint_scope_selector()
+	_inspector_vbox.add_child(_make_divider())
+
+	var cur_st := _get_active_target_style()
+	var cur_col := PaletteScript.parse_hex(str(cur_st.get("color", "#F5F7F8")))
+	var cur_mat_id := str(cur_st.get("material", PartClassifier.get_zone_default_material(_active_paint_zone)))
+
+	_active_color_picker = ColorPickerWidget.new()
+	_active_color_picker.name = "WorkshopColorPicker"
+	_active_color_picker.set_color(cur_col, true)
+	if _working_config != null:
+		_active_color_picker.set_config_colors(_working_config.get_used_colors())
+	_active_color_picker.set_3d_eyedropper_active(_eyedropper_3d_mode)
+	_active_color_picker.color_changed.connect(_on_picker_color_changed)
+	_active_color_picker.eyedropper_3d_toggled.connect(func(active: bool):
+		_eyedropper_3d_mode = active
+		if active:
+			_show_toast(ThemeTokens.tx("Клікніть по будь-якій деталі 3D-дрона для піпетки", "Click any 3D drone part to pick its color"), ThemeTokens.ACCENT_CYAN)
+	)
+	_active_color_picker.reset_factory_requested.connect(_on_reset_current_target_factory)
+	_inspector_vbox.add_child(_active_color_picker)
+
+	_inspector_vbox.add_child(_make_divider())
+
+	# Quick PBR finish switcher right below Color Picker (independent of color!)
+	var qm_hdr := ThemeTokens.make_label(
+			ThemeTokens.tx("ШВИДКИЙ ВИБІР ПОКРИТТЯ", "QUICK COATING FINISH"),
+			10, ThemeTokens.TEXT_MUTED, "mono")
+	_inspector_vbox.add_child(qm_hdr)
+
+	var qm_flow := HFlowContainer.new()
+	qm_flow.add_theme_constant_override("h_separation", 4)
+	qm_flow.add_theme_constant_override("v_separation", 4)
+	_inspector_vbox.add_child(qm_flow)
+
+	for mid in ["matte_paint", "satin_paint", "gloss_paint", "metallic_paint", "carbon_matte",
+			"carbon_gloss", "anodized_aluminum", "tpu_rubber", "translucent_plastic", "pearlescent"]:
+		var def := MaterialDefScript.get_definition(mid) as MaterialDefScript
+		var mb := Button.new()
+		mb.name = "QuickFinish_" + mid
+		mb.text = def.get_label(en)
+		mb.custom_minimum_size = Vector2(0, 26)
+		mb.add_theme_font_size_override("font_size", 10)
+		ThemeTokens.apply_button(mb, "selected" if mid == cur_mat_id else "ghost", 6, 7, 2)
+		mb.pressed.connect(func():
+			_on_material_selected(mid)
+			_rebuild_inspector()
+		)
+		qm_flow.add_child(mb)
+
+	var open_mat_btn := Button.new()
+	open_mat_btn.text = ThemeTokens.tx("◇  Усі 15 PBR-матеріалів і тонке налаштування →", "◇  All 15 PBR Materials & Fine Tuning →")
+	open_mat_btn.custom_minimum_size = Vector2(0, 32)
+	open_mat_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(open_mat_btn, "default", 7, 8, 4)
+	open_mat_btn.pressed.connect(func(): _on_category_selected("materials"))
+	_inspector_vbox.add_child(open_mat_btn)
+
+
+func _populate_materials_inspector() -> void:
+	var hdr := ThemeTokens.make_label(ThemeTokens.tx("PBR-МАТЕРІАЛИ", "PBR MATERIALS"), 16, ThemeTokens.TEXT_PRIMARY, "display")
+	_inspector_vbox.add_child(hdr)
+
+	var sub := ThemeTokens.make_label(
+			ThemeTokens.tx("15 типів покриттів: карбон, анодований метал, гума TPU, глянець, хром, перламутр, тканина.", "15 physical coatings: 3K/forged carbon, anodized alloy, TPU rubber, gloss, chrome, pearl & fabric."),
+			11, ThemeTokens.TEXT_SECONDARY, "ui")
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_inspector_vbox.add_child(sub)
+
+	_build_paint_scope_selector()
+	_inspector_vbox.add_child(_make_divider())
+
+	var cur_st := _get_active_target_style()
+	var cur_col := PaletteScript.parse_hex(str(cur_st.get("color", "#F5F7F8")))
+	var cur_mat_id := str(cur_st.get("material", PartClassifier.get_zone_default_material(_active_paint_zone)))
+
+	_active_material_selector = MaterialSelectorWidget.new()
+	_active_material_selector.name = "WorkshopMaterialSelector"
+	_active_material_selector.set_state(cur_mat_id, cur_col, cur_st)
+	_active_material_selector.material_selected.connect(_on_material_selected)
+	_active_material_selector.material_params_changed.connect(_on_material_params_changed)
+	_active_material_selector.reset_material_requested.connect(_on_reset_current_material_default)
+	_inspector_vbox.add_child(_active_material_selector)
+
+	_inspector_vbox.add_child(_make_divider())
+
+	var open_paint_btn := Button.new()
+	open_paint_btn.text = ThemeTokens.tx("●  Перейти до палітри кольорів →", "●  Open Color Palette & Picker →")
+	open_paint_btn.custom_minimum_size = Vector2(0, 32)
+	open_paint_btn.add_theme_font_size_override("font_size", 11)
+	ThemeTokens.apply_button(open_paint_btn, "default", 7, 8, 4)
+	open_paint_btn.pressed.connect(func(): _on_category_selected("paint"))
+	_inspector_vbox.add_child(open_paint_btn)
+
+
+func _on_picker_color_changed(color: Color, _commit_recent: bool) -> void:
+	if _working_config == null or _preview == null:
+		return
+	var cls := _preview.get_classification()
+	match _paint_scope:
+		"whole":
+			MaterialManager.apply_whole_drone_color(_working_config, _whole_role, color, cls)
+		"group":
+			MaterialManager.apply_group_color(_working_config, _paint_group, color, cls)
+		"symmetric":
+			MaterialManager.apply_symmetric_style(_working_config, cls, _active_paint_zone, _selected_mesh_name, color)
+		"front_rear":
+			MaterialManager.apply_front_rear_style(_working_config, cls, _active_paint_zone, _front_rear_half, color)
+		_:
+			if PartClassifier.is_paintable_zone(_active_paint_zone):
+				_working_config.set_zone_color(_active_paint_zone, color)
+				var zmap: Dictionary = cls.get("zone_to_meshes", {})
+				var mkeys: Dictionary = cls.get("mesh_keys", {})
+				var clear_keys: Array[String] = []
+				for raw_mi in zmap.get(_active_paint_zone, []):
+					var k := str(mkeys.get(raw_mi, ""))
+					if not k.is_empty():
+						clear_keys.append(k)
+				_working_config.clear_mesh_overrides_for_keys(clear_keys)
+	_apply_working_config()
+
+
+func _on_material_selected(material_id: String) -> void:
+	if _working_config == null or _preview == null:
+		return
+	var cls := _preview.get_classification()
+	match _paint_scope:
+		"whole":
+			var zmap: Dictionary = cls.get("zone_to_meshes", {})
+			var target_zones: Array[String] = []
+			match _whole_role:
+				"primary":
+					target_zones = ["body_primary", "camera_housing"]
+					if not zmap.has("body_primary") or (zmap["body_primary"] as Array).is_empty():
+						target_zones.append("frame")
+				"secondary":
+					target_zones = ["frame", "body_secondary", "battery", "prop_guards", "landing_gear"]
+				"accent":
+					target_zones = ["accent", "motors", "propellers_front", "propellers_tips", "battery_strap", "antenna"]
+				_:
+					for zid in PartClassifier.PAINTABLE_ZONE_ORDER:
+						if zmap.has(zid):
+							target_zones.append(zid)
+			for zid in target_zones:
+				if PartClassifier.is_paintable_zone(zid) and zmap.has(zid):
+					_working_config.set_zone_material(zid, material_id)
+		"group":
+			MaterialManager.apply_group_material(_working_config, _paint_group, material_id, cls)
+		"symmetric":
+			MaterialManager.apply_symmetric_style(_working_config, cls, _active_paint_zone, _selected_mesh_name, Color.WHITE, material_id)
+		"front_rear":
+			MaterialManager.apply_front_rear_style(_working_config, cls, _active_paint_zone, _front_rear_half, Color.WHITE, material_id)
+		_:
+			if PartClassifier.is_paintable_zone(_active_paint_zone):
+				_working_config.set_zone_material(_active_paint_zone, material_id)
+	_apply_working_config()
+
+
+func _on_material_params_changed(params: Dictionary) -> void:
+	if _working_config == null or _preview == null:
+		return
+	var cls := _preview.get_classification()
+	var zones := _resolve_current_target_zones(cls)
+	for zid in zones:
+		if not PartClassifier.is_paintable_zone(zid):
+			continue
+		var st := _working_config.get_zone_style(zid)
+		for k in ["roughness_offset", "clearcoat_offset", "scale", "opacity", "pearl_color", "preserve_detail"]:
+			if params.has(k):
+				st[k] = params[k]
+		_working_config.set_zone_style(zid, st)
+	_apply_working_config()
+
+
+func _resolve_current_target_zones(cls: Dictionary) -> Array[String]:
+	var zmap: Dictionary = cls.get("zone_to_meshes", {})
+	var out: Array[String] = []
+	match _paint_scope:
+		"whole":
+			for zid in PartClassifier.PAINTABLE_ZONE_ORDER:
+				if zmap.has(zid):
+					out.append(zid)
+		"group":
+			for zid in PartClassifier.get_paint_group_zones(_paint_group):
+				if zmap.has(zid):
+					out.append(zid)
+		"front_rear":
+			if _active_paint_zone in ["propellers_front", "propellers_rear"]:
+				out.append("propellers_front" if _front_rear_half == "front" else "propellers_rear")
+			else:
+				out.append(_active_paint_zone)
+		_:
+			out.append(_active_paint_zone)
+	return out
+
+
+func _on_reset_current_target_factory() -> void:
+	if _working_config == null or _preview == null:
+		return
+	var cls := _preview.get_classification()
+	if _paint_scope == "whole":
+		_working_config.reset_all()
+		_show_toast(ThemeTokens.tx("↺ Заводські кольори відновлено", "↺ Factory finish restored"), ThemeTokens.TEXT_SECONDARY)
+	else:
+		var zmap: Dictionary = cls.get("zone_to_meshes", {})
+		var mkeys: Dictionary = cls.get("mesh_keys", {})
+		for zid in _resolve_current_target_zones(cls):
+			var clear_keys: Array[String] = []
+			for raw_mi in zmap.get(zid, []):
+				var k := str(mkeys.get(raw_mi, ""))
+				if not k.is_empty():
+					clear_keys.append(k)
+			_working_config.reset_zone(zid, clear_keys)
+		_show_toast(ThemeTokens.tx("↺ Зону скинуто до заводської", "↺ Zone reset to factory"), ThemeTokens.TEXT_SECONDARY)
+	_apply_working_config()
+	_rebuild_inspector()
+
+
+func _on_reset_current_material_default() -> void:
+	if _working_config == null or _preview == null:
+		return
+	var cls := _preview.get_classification()
+	for zid in _resolve_current_target_zones(cls):
+		if PartClassifier.is_paintable_zone(zid):
+			_working_config.set_zone_material(zid, PartClassifier.get_zone_default_material(zid))
+	_apply_working_config()
+	_rebuild_inspector()
+	_show_toast(ThemeTokens.tx("↺ Матеріал скинуто до базового", "↺ Material reset to zone default"), ThemeTokens.TEXT_SECONDARY)
+
+
+func _on_reset_design_pressed() -> void:
+	if _working_config == null:
+		return
+	_working_config.reset_all()
+	_apply_working_config()
+	_rebuild_inspector()
+	_show_toast(ThemeTokens.tx("↺ Повернуто заводський дизайн дрона", "↺ Drone restored to factory design"), ThemeTokens.TEXT_SECONDARY)
 
 
 func _add_propeller_spin_controls() -> void:
@@ -1127,8 +1735,10 @@ func _on_filter_selected(filter_id: String) -> void:
 
 func _on_category_selected(cat_id: String) -> void:
 	_active_category = cat_id
-	_selected_zone = ""
-	_selected_mesh_name = ""
+	_eyedropper_3d_mode = false
+	if not (cat_id in ["paint", "materials"]):
+		_selected_zone = ""
+		_selected_mesh_name = ""
 	_update_category_button_styles()
 	if _preview != null:
 		_preview.focus_category(cat_id)
@@ -1191,11 +1801,14 @@ func _on_reset_camera() -> void:
 func _on_apply_pressed() -> void:
 	_commit_selected_drone()
 	_show_toast(
-			ThemeTokens.tx("✓ Дрон %s застосовано", "✓ Applied %s") % DroneCatalog.get_drone_name(_preview_preset),
+			ThemeTokens.tx("✓ Дизайн і дрон %s збережено", "✓ Saved %s & customization") % DroneCatalog.get_drone_name(_preview_preset),
 			ThemeTokens.SUCCESS)
 
 
 func _commit_selected_drone() -> void:
+	if _working_config != null:
+		CustomizationScript.save_active_config(_preview_preset, _working_config)
+		_saved_config = _working_config.clone_config()
 	if DroneCatalog.is_uman(_preview_preset):
 		Global.play_mode = Global.PlayMode.TRAINING
 		Global.menu_settings["selected_mode"] = Global.PlayMode.TRAINING
@@ -1213,7 +1826,13 @@ func _commit_selected_drone() -> void:
 
 
 func _on_cancel_pressed() -> void:
-	if _preview_preset != _initial_preset:
+	var config_dirty := (_working_config != null and _saved_config != null and not _working_config.equals_config(_saved_config))
+	if config_dirty:
+		_working_config = _saved_config.clone_config()
+		_apply_working_config()
+		_rebuild_inspector()
+		_show_toast(ThemeTokens.tx("Зміни фарбування скасовано", "Paint changes reverted"), ThemeTokens.TEXT_SECONDARY)
+	elif _preview_preset != _initial_preset:
 		_load_preview_drone(_initial_preset, false)
 		_show_toast(ThemeTokens.tx("Зміни скасовано", "Changes reverted"), ThemeTokens.TEXT_SECONDARY)
 	else:
@@ -1303,7 +1922,7 @@ func _apply_responsive_layout() -> void:
 	if _left_panel != null:
 		_left_panel.custom_minimum_size.x = 152.0 if _compact_mode else 186.0
 	if _right_panel != null:
-		_right_panel.custom_minimum_size.x = 248.0 if _compact_mode else 296.0
+		_right_panel.custom_minimum_size.x = 266.0 if _compact_mode else 318.0
 
 	if _compact_mode and vp_sz.x < 920.0:
 		_left_drawer_open = false
@@ -1337,6 +1956,9 @@ func _refresh_all_texts() -> void:
 	if _quality_lbl != null:
 		var q_name := QualityManager.level_name(QualityManager.level()).to_upper()
 		_quality_lbl.text = ("GFX: %s" if en else "ГРАФІКА: %s") % q_name
+	if _reset_design_btn != null:
+		_reset_design_btn.text = "↺ RESET" if en else "↺ СКИД"
+		_reset_design_btn.tooltip_text = "Reset drone to factory finish" if en else "Скинути дрон до заводського вигляду"
 	if _hint_lbl != null:
 		_hint_lbl.text = "Drag to orbit 360° · Wheel / Pinch to zoom · Click a 3D part to inspect" if en \
 				else "Перетягуйте для огляду 360° · Колесо / Pinch — масштаб · Клік по деталі — фокус"
@@ -1384,8 +2006,9 @@ func _update_header_state() -> void:
 			DroneCatalog.get_drone_tag(_preview_preset)
 		]
 	if _dirty_badge != null:
-		var dirty := _preview_preset != Global.drone_preset
-		_dirty_badge.text = ThemeTokens.tx("● НЕЗБЕРЕЖЕНО", "● UNSAVED") if dirty else ""
+		_dirty_badge.text = ThemeTokens.tx("● НЕЗБЕРЕЖЕНО", "● UNSAVED") if _is_dirty() else ""
+	if _reset_design_btn != null:
+		_reset_design_btn.disabled = (_working_config == null or _working_config.is_factory())
 
 
 func _update_category_badges(classification: Dictionary) -> void:
@@ -1397,6 +2020,10 @@ func _update_category_badges(classification: Dictionary) -> void:
 			continue
 		if cid == "drones":
 			lbl.text = "%d" % DroneCatalog.count()
+		elif cid == "paint":
+			lbl.text = "%d" % PaletteScript.get_all_swatches().size()
+		elif cid == "materials":
+			lbl.text = "%d" % MaterialDefScript.MATERIAL_ORDER.size()
 		else:
 			var c := int(counts.get(cid, 0))
 			lbl.text = str(c) if c > 0 else "—"
@@ -1491,8 +2118,20 @@ func _show_toast(message: String, color: Color = ThemeTokens.SUCCESS) -> void:
 # KEYBOARD SHORTCUTS (PC)
 # ==============================================================================
 func _unhandled_input(event: InputEvent) -> void:
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	if focus_owner is LineEdit or focus_owner is TextEdit:
+		if event.is_action_pressed("ui_cancel"):
+			focus_owner.release_focus()
+			accept_event()
+		return
+
 	if event.is_action_pressed("ui_cancel"):
 		accept_event()
+		if _eyedropper_3d_mode:
+			_eyedropper_3d_mode = false
+			if _active_color_picker != null and is_instance_valid(_active_color_picker):
+				_active_color_picker.set_3d_eyedropper_active(false)
+			return
 		if _ui_hidden:
 			_set_ui_hidden(false)
 		else:

@@ -170,6 +170,8 @@ const ZONE_META := {
 
 const CATEGORY_ZONES := {
 	"drones": [],
+	"paint": ["body_primary", "frame", "accent", "motors", "propellers_front", "propellers_rear", "battery", "battery_strap"],
+	"materials": ["frame", "body_primary", "motors", "propellers_front", "accent", "battery_strap", "camera_housing", "hardware"],
 	"frame": ["frame", "body_primary", "body_secondary"],
 	"propellers": ["propellers_front", "propellers_rear", "propellers_tips", "prop_guards"],
 	"motors": ["motors"],
@@ -180,9 +182,139 @@ const CATEGORY_ZONES := {
 	"accessories": ["accent", "prop_guards", "landing_gear", "hardware"],
 }
 
+const PAINTABLE_ZONE_ORDER: Array[String] = [
+	"body_primary",
+	"body_secondary",
+	"frame",
+	"accent",
+	"motors",
+	"propellers_front",
+	"propellers_rear",
+	"propellers_tips",
+	"prop_guards",
+	"camera_housing",
+	"battery",
+	"battery_strap",
+	"antenna",
+	"landing_gear",
+	"hardware",
+]
+
+## Authentic per-zone default PBR finish (Section 8: rubber stays rubber, carbon stays carbon, metal stays metal).
+const ZONE_DEFAULT_MATERIALS := {
+	"frame": "carbon_matte",
+	"body_primary": "satin_paint",
+	"body_secondary": "abs_plastic",
+	"accent": "tpu_rubber",
+	"prop_guards": "abs_plastic",
+	"motors": "anodized_aluminum",
+	"propellers_front": "satin_paint",
+	"propellers_rear": "satin_paint",
+	"propellers_tips": "gloss_paint",
+	"battery": "matte_paint",
+	"battery_strap": "fabric",
+	"camera_housing": "abs_plastic",
+	"antenna": "tpu_rubber",
+	"landing_gear": "tpu_rubber",
+	"hardware": "brushed_metal",
+	"leds": "gloss_paint",
+}
+
+const ZONE_DEFAULT_COLORS := {
+	"frame": "#16191D",
+	"body_primary": "#F5F7F8",
+	"body_secondary": "#343B43",
+	"accent": "#FF671D",
+	"prop_guards": "#25282D",
+	"motors": "#89939D",
+	"propellers_front": "#FF671D",
+	"propellers_rear": "#25282D",
+	"propellers_tips": "#F5F7F8",
+	"battery": "#25282D",
+	"battery_strap": "#16191D",
+	"camera_housing": "#25282D",
+	"antenna": "#25282D",
+	"landing_gear": "#25282D",
+	"hardware": "#B9C2CA",
+	"leds": "#00E5FF",
+}
+
+## Logical Part Groups for "Group" painting mode (Section 6).
+const PAINT_GROUPS := {
+	"body_frame": {
+		"ua": "Корпус і рама",
+		"en": "Body & Frame",
+		"zones": ["frame", "body_primary", "body_secondary"],
+	},
+	"propellers_all": {
+		"ua": "Усі пропелери",
+		"en": "All Propellers",
+		"zones": ["propellers_front", "propellers_rear", "propellers_tips", "prop_guards"],
+	},
+	"motors_hw": {
+		"ua": "Мотори та кріплення",
+		"en": "Motors & Hardware",
+		"zones": ["motors", "hardware"],
+	},
+	"accents_tpu": {
+		"ua": "Акценти, TPU, антена",
+		"en": "Accents, TPU & Antenna",
+		"zones": ["accent", "antenna", "landing_gear", "camera_housing"],
+	},
+	"power_pack": {
+		"ua": "Батарея та ремінець",
+		"en": "Battery & Strap",
+		"zones": ["battery", "battery_strap"],
+	},
+}
+
+const PAINT_GROUP_ORDER: Array[String] = [
+	"body_frame", "propellers_all", "motors_hw", "accents_tpu", "power_pack"
+]
+
 
 static func is_protected_zone(zone_id: String) -> bool:
 	return zone_id in PROTECTED_ZONES
+
+
+static func is_paintable_zone(zone_id: String) -> bool:
+	return (not is_protected_zone(zone_id)) and zone_id != "leds" and ZONE_META.has(zone_id)
+
+
+static func get_zone_default_material(zone_id: String) -> String:
+	return str(ZONE_DEFAULT_MATERIALS.get(zone_id, "satin_paint"))
+
+
+static func get_zone_default_color_hex(zone_id: String) -> String:
+	return str(ZONE_DEFAULT_COLORS.get(zone_id, "#F5F7F8"))
+
+
+static func get_paint_group_label(group_id: String, english: bool = false) -> String:
+	var g: Dictionary = PAINT_GROUPS.get(group_id, {})
+	if g.is_empty():
+		return group_id.capitalize()
+	return str(g["en" if english else "ua"])
+
+
+static func get_paint_group_zones(group_id: String) -> Array[String]:
+	var out: Array[String] = []
+	var g: Dictionary = PAINT_GROUPS.get(group_id, {})
+	for z in g.get("zones", []):
+		out.append(str(z))
+	return out
+
+
+static func get_mesh_key(mi: MeshInstance3D, root: Node3D) -> String:
+	if mi == null or root == null:
+		return ""
+	if mi.is_inside_tree() and root.is_inside_tree():
+		return str(root.get_path_to(mi))
+	var parts: Array[String] = []
+	var cur: Node = mi
+	while cur != null and cur != root:
+		parts.push_front(String(cur.name))
+		cur = cur.get_parent()
+	return "/".join(parts)
 
 
 static func get_zone_label(zone_id: String, english: bool = false) -> String:
@@ -254,6 +386,9 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 		z_max = maxf(z_max, local_c.z)
 
 	var z_mid := (z_min + z_max) * 0.5 if z_min < z_max else 0.0
+	var mesh_keys: Dictionary = {} # MeshInstance3D -> String
+	var key_to_mesh: Dictionary = {} # String -> MeshInstance3D
+	var mesh_sides: Dictionary = {} # MeshInstance3D -> Dictionary {front_rear, left_right, corner}
 
 	for mi in meshes:
 		var local_c: Vector3 = (model_inv * mi.global_transform) * mi.get_aabb().get_center()
@@ -262,6 +397,10 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 		if not zone_to_meshes.has(zone):
 			zone_to_meshes[zone] = []
 		(zone_to_meshes[zone] as Array).append(mi)
+		var mkey := get_mesh_key(mi, model)
+		mesh_keys[mi] = mkey
+		key_to_mesh[mkey] = mi
+		mesh_sides[mi] = _classify_mesh_side(mi, local_c, z_mid, model)
 		if is_protected_zone(zone):
 			protected_count += 1
 		else:
@@ -278,10 +417,62 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 	return {
 		"mesh_to_zone": mesh_to_zone,
 		"zone_to_meshes": zone_to_meshes,
+		"mesh_keys": mesh_keys,
+		"key_to_mesh": key_to_mesh,
+		"mesh_sides": mesh_sides,
 		"category_counts": category_counts,
 		"protected_count": protected_count,
 		"customizable_count": customizable_count,
 	}
+
+
+static func _classify_mesh_side(mi: MeshInstance3D, local_c: Vector3, z_mid: float, root: Node3D) -> Dictionary:
+	var pnode := mi.get_parent()
+	var pname := String(pnode.name).to_lower() if (pnode != null and pnode != root) else ""
+	var local_key := String(mi.name).to_lower() + " " + pname
+	var fr := "center"
+	var lr := "center"
+	if _has_corner_token(local_key, "fl") or _has_any(local_key, ["frontleft", "front_left"]):
+		fr = "front"
+		lr = "left"
+	elif _has_corner_token(local_key, "fr") or _has_any(local_key, ["frontright", "front_right"]):
+		fr = "front"
+		lr = "right"
+	elif _has_corner_token(local_key, "bl") or _has_any(local_key, ["rearleft", "rear_left", "backleft"]):
+		fr = "rear"
+		lr = "left"
+	elif _has_corner_token(local_key, "br") or _has_any(local_key, ["rearright", "rear_right", "backright"]):
+		fr = "rear"
+		lr = "right"
+	else:
+		if local_c.z < z_mid - 0.015:
+			fr = "front"
+		elif local_c.z > z_mid + 0.015:
+			fr = "rear"
+		if local_c.x < -0.015:
+			lr = "left"
+		elif local_c.x > 0.015:
+			lr = "right"
+	var corner := "%s_%s" % [fr, lr] if (fr != "center" and lr != "center") else (fr if fr != "center" else lr)
+	return {"front_rear": fr, "left_right": lr, "corner": corner}
+
+
+## Delimiter-safe corner token check so "_fr" never falsely matches "uman_freestyle_5".
+static func _has_corner_token(text: String, corner: String) -> bool:
+	var needle := "_" + corner
+	var start := 0
+	while true:
+		var idx := text.find(needle, start)
+		if idx < 0:
+			return false
+		var after_idx := idx + needle.length()
+		if after_idx >= text.length():
+			return true
+		var ch := text.substr(after_idx, 1)
+		if ch == "_" or ch == " " or ch == "." or ch == "-":
+			return true
+		start = after_idx
+	return false
 
 
 static func _collect_material_names(mi: MeshInstance3D) -> Dictionary:
@@ -324,12 +515,17 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 	var mname := String(mi.name).to_lower()
 	var mat_info := _collect_material_names(mi)
 	var rnames: String = str(mat_info["names"])
+	var pnode := mi.get_parent()
+	var pname := String(pnode.name).to_lower() if (pnode != null and pnode != root) else ""
 	var anc := _ancestor_names(mi, root)
 	var key := mname + " " + rnames
+	var local_key := mname + " " + pname
 	var full_key := key + " " + anc
 
 	# --- 1. Protected zones (NEVER painted or stickered) ---
-	if _has_any(key, ["lens", "glass", "optic", "irst", "seeker", "pupil", "sensor_glass"]):
+	var is_lens_rim := _has_any(key, ["lens_ring", "lensrim", "lens_hood", "lens_cap"])
+	if (not is_lens_rim and _has_any(key, ["lens", "glass", "optic", "irst", "seeker", "pupil", "sensor_glass"])) \
+			or _has_any(key, ["lens_glass", "sensor_glass"]):
 		return "protected_lens"
 	if _has_any(key, ["copper", "winding", "coil", "stator_wire"]):
 		return "protected_copper"
@@ -350,10 +546,11 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 	if not is_motor_bell and _has_any(full_key, ["propeller", "newpropmesh", "_blade", "fan_prop", "frontprop", "rearprop", "prop_0", "prop_1", "prop_2", "prop_3", "rotor", "spinner"]):
 		if _has_any(mname, ["_tips", "_tip_", "tipcap"]):
 			return "propellers_tips"
-		if _has_any(full_key, ["_fl", "_fr", "frontprop", "prop_00", "prop_01", "propeller_0", "propeller_1"]):
+		if _has_corner_token(local_key, "fl") or _has_corner_token(local_key, "fr") or _has_any(local_key, ["frontprop"]):
 			return "propellers_front"
-		if _has_any(full_key, ["_bl", "_br", "rearprop", "prop_02", "prop_03", "propeller_rear"]):
+		if _has_corner_token(local_key, "bl") or _has_corner_token(local_key, "br") or _has_any(local_key, ["rearprop", "propeller_rear"]):
 			return "propellers_rear"
+		# Geometric front (-Z) vs rear (+Z) fallback — accurate across all GLB conventions (Prop_00..03, hex, etc.)
 		return "propellers_front" if local_center.z <= z_mid else "propellers_rear"
 
 	# --- 5. Motors ---

@@ -8,6 +8,7 @@
 extends Node
 
 const FreestylePaint := preload("res://scripts/util/FreestylePaint.gd")
+const DroneCustomizationScript := preload("res://workshop/scripts/drone_customization.gd")
 
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const DroneAssemblyBuilderScript = preload("res://scripts/util/DroneAssemblyBuilder.gd")
@@ -1236,6 +1237,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	_apply_composite_detail(model, index)
 	_enhance_drone_pbr_finish(model, index)
 	FreestylePaint.apply(model, index)
+	DroneCustomizationScript.apply_to_model(model, index)
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
 	_mount_active_weapon(model, index)
