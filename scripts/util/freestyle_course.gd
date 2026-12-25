@@ -62,6 +62,54 @@ const UMAN_WAYPOINTS: Array[Vector3] = [
 ]
 
 
+# One-based indices into authored openings. Keep the full technical lap for Ace.
+# OilRig uses the actual marker IDs (including Gate_00).
+const MOBILE_LINES := {
+	"airport": [
+		[1, 2, 3, 4, 5, 6, 9, 10, 16, 17, 19, 24],
+		[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24],
+	],
+	"ruins": [
+		[1, 28, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18, 19, 29],
+		[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 29],
+	],
+	"lis_forest_freestyle": [
+		[1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 30],
+		[1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
+	],
+	"oilrig": [
+		[44, 15, 20, 29, 26, 46, 38, 47, 48],
+		[44, 15, 16, 13, 14, 20, 45, 29, 25, 24, 27, 46, 35, 36, 40, 37, 47, 2, 3, 7, 4, 5, 48],
+	],
+}
+
+
+static func mobile_line(map_id: String) -> Array:
+	if not is_mobile() or Global.difficulty == Global.Difficulty.ACE:
+		return []
+	return MOBILE_LINES[map_id][Global.difficulty]
+
+
+static func select_specs(map_id: String, source: Array[Dictionary]) -> Array[Dictionary]:
+	var line := mobile_line(map_id)
+	if line.is_empty():
+		return source
+	var result: Array[Dictionary] = []
+	for index in line:
+		result.append(source[index - 1])
+	return result
+
+
+static func gate_color() -> Color:
+	if is_mobile():
+		match Global.difficulty:
+			Global.Difficulty.RECRUIT:
+				return Color(0.02, 0.96, 0.80)
+			Global.Difficulty.OPERATOR:
+				return Color(1.0, 0.58, 0.04)
+	return GATE_PINK
+
+
 static func is_mobile() -> bool:
 	return OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") \
 			or OS.has_environment("MOBILE_UI")
@@ -161,40 +209,43 @@ static func apply_gate_blink(frame_mat: StandardMaterial3D, glow_mat: StandardMa
 		pulse_time: float, state: int, _phase_idx: int = 0) -> void:
 	if frame_mat == null:
 		return
+	var base := gate_color()
+	var hot := GATE_PINK_HOT if base == GATE_PINK else base.lightened(0.15)
+	var dim := GATE_PINK_DIM if base == GATE_PINK else base.darkened(0.72)
 	match state:
-		0:  # Active target gate ONLY: vivid high-contrast LED strobe
-			var s := 0.5 + 0.5 * sin(pulse_time * 2.4)
-			var k := smoothstep(0.14, 0.86, s)
-			frame_mat.albedo_color = GATE_PINK_DIM.lerp(GATE_PINK_HOT, k)
-			frame_mat.emission = GATE_PINK.lerp(GATE_PINK_HOT, k)
+		0:  # Match the beacon phase and retain contrast in dark interiors.
+			var s := 0.5 + 0.5 * sin(pulse_time)
+			var k := lerpf(0.62, 1.0, s)
+			frame_mat.albedo_color = dim.lerp(hot, k)
+			frame_mat.emission = base.lerp(hot, k)
 			frame_mat.emission_energy_multiplier = lerpf(0.04, 1.50, k)
 			if glow_mat != null:
-				glow_mat.albedo_color = Color(1.0, 0.14, 0.56, lerpf(0.04, 0.35, k))
-				glow_mat.emission = GATE_PINK_HOT
+				glow_mat.albedo_color = Color(base, lerpf(0.04, 0.35, k))
+				glow_mat.emission = hot
 				glow_mat.emission_energy_multiplier = lerpf(0.10, 1.2, k)
-		1:  # On-deck gate: steady brighter non-blinking pink
-			frame_mat.albedo_color = GATE_PINK
-			frame_mat.emission = GATE_PINK
+		1:  # On-deck gate: steady brighter non-blinking
+			frame_mat.albedo_color = base
+			frame_mat.emission = base
 			frame_mat.emission_energy_multiplier = 0.62
 			if glow_mat != null:
-				glow_mat.albedo_color = Color(1.0, 0.12, 0.54, 0.10)
-				glow_mat.emission = GATE_PINK
+				glow_mat.albedo_color = Color(base, 0.10)
+				glow_mat.emission = base
 				glow_mat.emission_energy_multiplier = 0.45
-		3:  # Already passed gate: steady dim magenta
-			var passed_col := Color(0.24, 0.04, 0.13)
+		3:  # Already passed gate: steady dim
+			var passed_col := base.darkened(0.76)
 			frame_mat.albedo_color = passed_col
 			frame_mat.emission = passed_col
 			frame_mat.emission_energy_multiplier = 0.08
 			if glow_mat != null:
 				glow_mat.albedo_color = Color(passed_col.r, passed_col.g, passed_col.b, 0.03)
 				glow_mat.emission_energy_multiplier = 0.06
-		_:  # All other inactive/upcoming gates: steady non-blinking pink
-			frame_mat.albedo_color = GATE_PINK
-			frame_mat.emission = GATE_PINK
+		_:  # All other inactive/upcoming gates: steady non-blinking
+			frame_mat.albedo_color = base
+			frame_mat.emission = base
 			frame_mat.emission_energy_multiplier = 0.44
 			if glow_mat != null:
-				glow_mat.albedo_color = Color(1.0, 0.12, 0.54, 0.06)
-				glow_mat.emission = GATE_PINK
+				glow_mat.albedo_color = Color(base, 0.06)
+				glow_mat.emission = base
 				glow_mat.emission_energy_multiplier = 0.25
 
 
@@ -534,9 +585,9 @@ static func make_checkpoint(parent: Node3D, spec: Dictionary, idx: int,
 	col_shape.shape = sphere
 	gate.add_child(col_shape)
 
-	col = GATE_PINK
+	col = gate_color()
 	var frame_mat := create_horizon_face_material(col)
-	var glow_mat := _glow_material(GATE_PINK_HOT)
+	var glow_mat := _glow_material(col.lightened(0.1))
 	if shape == SHAPE_ARCH:
 		_add_gate_visual(gate, shape, size, frame_mat, glow_mat,
 				lgy - pos.y, rgy - pos.y)

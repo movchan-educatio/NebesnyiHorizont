@@ -123,6 +123,26 @@ var _ctrl_dead_lbl: Label = null
 var _ctrl_smooth_lbl: Label = null
 var _hangar_filter_btns: Dictionary = {}
 var _hangar_shell_btn: Button = null
+const Paint := preload("res://scripts/util/FreestylePaint.gd")
+var _paint_btn: Button
+var _paint_panel: Control
+var _paint_specs: Control
+var _paint_part := "body"
+var _paint_tabs := {}
+var _paint_swatches := {}
+var _placement_row: HBoxContainer
+var _placement_sliders := {}
+var _placement_labels := {}
+var _placement_reset: Button
+var _style_page: VBoxContainer
+var _hangar_page: VBoxContainer
+var _showroom: HBoxContainer
+var _style_save: Button
+var _style_reset: Button
+var _style_status: Label
+var _style_title: Label
+var _trial := {}
+var _style_drafts := {}
 var _is_dragging_hero := false
 
 # --- Sortie Setup (Play) ---
@@ -608,7 +628,7 @@ func _process(delta: float) -> void:
 				DroneCatalog.animate_propellers(child, delta * 1.15)
 
 	# 3D Drone Hangar Turntable: rotation and propeller animation when viewing Hangar
-	if _hangar_holder != null and is_instance_valid(_hangar_holder) and _current == "drone":
+	if _hangar_holder != null and is_instance_valid(_hangar_holder) and _current in ["drone", "styles"]:
 		if not _is_dragging_hangar:
 			var hangar_idle := delta * 0.45
 			_hangar_holder.rotation.y += hangar_idle
@@ -1403,7 +1423,7 @@ func _on_eco_mode_changed(_enabled: bool) -> void:
 func _sync_3d_viewports() -> void:
 	var vis := is_visible_in_tree()
 	var hero_on := vis and _current == "main"
-	var hangar_on := vis and _current == "drone"
+	var hangar_on := vis and _current in ["drone", "styles"]
 	var radio_on := vis and _current == "controls"
 	if hangar_on:
 		_ensure_hangar_3d_world()
@@ -1414,16 +1434,28 @@ func _sync_3d_viewports() -> void:
 	_set_viewport_3d_active(_radio_viewport, radio_on)
 	if hero_on and _hero_loaded_preset != Global.drone_preset and _hero_loading_preset != Global.drone_preset:
 		_load_hero_model(Global.drone_preset)
-	if hangar_on and (_hangar_preview_idx != Global.drone_preset \
+	if hangar_on and ((_current == "drone" and _hangar_preview_idx != Global.drone_preset) \
 			or (_hangar_holder != null and is_instance_valid(_hangar_holder) \
 			and _hangar_holder.get_child_count() == 0)):
-		_hangar_preview_idx = Global.drone_preset
+		if _current == "drone":
+			_hangar_preview_idx = Global.drone_preset
 		_load_hangar_model(_hangar_preview_idx)
 
 
 func _show(name: String) -> void:
 	if not _screens.has(name):
 		return
+	if is_instance_valid(_showroom) and (name == "styles" or _current == "styles"):
+		var studio := name == "styles"
+		var page := _style_page if studio else _hangar_page
+		if _showroom.get_parent() != page:
+			_showroom.reparent(page, false)
+		_paint_panel.visible = studio
+		if not studio:
+			_trial.clear()
+			_style_drafts.clear()
+			_render_trial()
+		_refresh_paint()
 	for key in _screens.keys():
 		var scr := _screens[key] as Control
 		if scr != null and is_instance_valid(scr):
@@ -1452,9 +1484,9 @@ func _show(name: String) -> void:
 		if _maps_row != null and is_instance_valid(_maps_row):
 			_update_map_cards(_maps_row)
 		_refresh_mobile_mission_strip()
-	if name == "drone":
+	if name in ["drone", "styles"]:
 		_ensure_hangar_3d_world()
-		if is_visible_in_tree() and _hangar_preview_idx != Global.drone_preset:
+		if name == "drone" and is_visible_in_tree() and _hangar_preview_idx != Global.drone_preset:
 			_hangar_preview_idx = Global.drone_preset
 			_load_hangar_model(_hangar_preview_idx)
 		_update_hangar_list_styles()
@@ -1509,6 +1541,9 @@ func _apply_masthead_layout() -> void:
 
 
 func _on_back() -> void:
+	if _current == "styles":
+		_show("drone")
+		return
 	if is_pause_mode:
 		emit_signal("closed")
 		visible = false
@@ -3230,7 +3265,7 @@ func _build_play() -> void:
 
 	_diff_bar = HBoxContainer.new()
 	_diff_bar.add_theme_constant_override("separation", _gap(5))
-	_diff_bar.visible = (_selected_mode == Global.PlayMode.COMBAT)
+	_diff_bar.visible = _selected_mode != Global.PlayMode.TUTORIAL
 	modes_row.add_child(_diff_bar)
 	var diff_defs := [
 		[Global.Difficulty.RECRUIT, "RECRUIT" if is_en else "РЕКРУТ"],
@@ -3609,7 +3644,7 @@ func _refresh_mobile_mission_strip() -> void:
 	if _mission_bar != null:
 		_mission_bar.visible = is_combat
 	if _diff_bar != null:
-		_diff_bar.visible = is_combat
+		_diff_bar.visible = is_combat or _selected_mode == Global.PlayMode.TRAINING
 	if _briefing_btn != null:
 		_briefing_btn.visible = is_combat
 	for d_id in _diff_buttons.keys():
@@ -4003,6 +4038,8 @@ func _update_play_caption() -> void:
 			int(spec.get("reward_coins", 0)),
 			int(spec.get("reward_xp", 0)),
 		]
+	const Summary := preload("res://GUI/mobile/ArcadeSummary.gd")
+	var course := Global.get_training_record(_selected_map) if _selected_mode == Global.PlayMode.TRAINING else {}
 	if _mission_intel_stages != null and is_instance_valid(_mission_intel_stages):
 		var st_parts: PackedStringArray = []
 		for s_item in spec.get("stages", []):
@@ -4011,11 +4048,16 @@ func _update_play_caption() -> void:
 		if _selected_mode == Global.PlayMode.TUTORIAL:
 			_mission_intel_stages.text = "Take off  →  Hover  →  Fly through a gate" if is_en else "Злетіть  →  Зависніть  →  Пролетіть крізь ворота"
 		elif _selected_mode == Global.PlayMode.TRAINING:
-			var course := Global.get_training_record(_selected_map)
-			var progress := preload("res://GUI/mobile/ArcadeSummary.gd").goal(course, is_en)
+			var progress := Summary.goal(course, is_en)
 			_mission_intel_stages.text = progress.hint
 			_mission_intel_reward.text = progress.badge
 	if _mission_intel_rules != null and is_instance_valid(_mission_intel_rules):
+		if _selected_mode == Global.PlayMode.TRAINING:
+			_mission_intel_rules.text = Summary.sprint(course, is_en)
+			_mission_intel_rules.visible = not _mission_intel_rules.text.is_empty()
+			_mission_intel_rules.add_theme_color_override("font_color", Summary.sprint_color(course))
+			return
+		_mission_intel_rules.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
 		_mission_intel_rules.visible = _selected_mode == Global.PlayMode.COMBAT
 		_mission_intel_rules.text = ("%s: %s   |   %s: %s" % [
 			"WIN" if is_en else "ПЕРЕМОГА",
@@ -4191,6 +4233,13 @@ func _poll_async_load() -> void:
 func _build_drone() -> void:
 	var screen := _make_screen("drone")
 	var v := VBoxContainer.new()
+	_hangar_page = v
+	_style_page = VBoxContainer.new()
+	_style_page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_make_screen("styles").add_child(_style_page)
+	_style_title = _label("", 22, VoltThemeScript.TEXT, VoltThemeScript.font_display())
+	_style_title.clip_text = true
+	_style_page.add_child(_style_title)
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	v.add_theme_constant_override("separation", _gap(8))
 	screen.add_child(v)
@@ -4212,6 +4261,7 @@ func _build_drone() -> void:
 	v.add_child(cols)
 
 	# --- Left Column: Filter Pills + All-16 Drones Scrollable List ---
+	_showroom = cols
 	var left_col := VBoxContainer.new()
 	left_col.custom_minimum_size.x = _fs(340)
 	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -4335,13 +4385,16 @@ func _build_drone() -> void:
 				return
 			if _hangar_preview_idx != cur_i:
 				_pending_unlock_id = ""
+				if _current == "styles":
+					_style_drafts[_hangar_preview_idx] = _trial
+					_trial = _style_drafts.get(cur_i, {})
 			_hangar_preview_idx = cur_i
 			var total := hangar_list.size()
 			var pos: int = maxi(hangar_list.find(cur_i), 0)
 			DroneCatalog.prefetch_model(hangar_list[(pos + 1) % total])
 			DroneCatalog.prefetch_model(hangar_list[(pos - 1 + total) % total])
 			var row_uid := Progress.drone_unlock_id(cur_i)
-			if Progress.is_unlocked(row_uid):
+			if _current != "styles" and Progress.is_unlocked(row_uid):
 				Global.drone_preset = cur_i
 				Global.menu_settings["drone_preset"] = cur_i
 				DroneCatalog.apply(cur_i)
@@ -4488,6 +4541,7 @@ func _build_drone() -> void:
 	_hangar_select_btn.add_theme_constant_override("h_separation", _gap(6))
 	_hangar_select_btn.pressed.connect(_on_hangar_choose_pressed)
 	sel_bar.add_child(_hangar_select_btn)
+	_build_paint_controls(ov_box, info_panel, sel_bar)
 
 	var hangar_shell_btn := _button("", 48, false, "secondary")
 	_hangar_shell_btn = hangar_shell_btn
@@ -4504,6 +4558,237 @@ func _build_drone() -> void:
 	sel_bar.add_child(hangar_shell_btn)
 
 	_update_hangar_info(_hangar_preview_idx)
+
+
+const STYLE_NAMES := {
+	"stock": ["Заводський", "Stock"], "ice": ["Крига", "Ice"], "sun": ["Сонце", "Sun"],
+	"ember": ["Жар", "Ember"], "berry": ["Малина", "Berry"], "aqua": ["Бірюза", "Aqua"],
+	"sky": ["Небо", "Sky"], "violet": ["Фіалка", "Violet"], "mint": Paint.REWARD_NAMES.mint,
+	"ink": ["Індиго", "Indigo"], "ruby": ["Рубін", "Ruby"], "jade": ["Нефрит", "Jade"],
+	"copper": Paint.REWARD_NAMES.copper, "gold": Paint.REWARD_NAMES.gold,
+	"none": ["Без", "None"], "racing": ["Смуги", "Stripes"], "checks": ["Шахи", "Checks"],
+	"chevron": ["Шеврон", "Chevron"], "bolt": ["Блискавка", "Bolt"],
+	"shard": ["Грані", "Facets"], "pulse": ["Пульс", "Pulse"], "drift": ["Хвилі", "Waves"],
+	"fox": ["Лис", "Fox"], "orbit": ["Орбіта", "Orbit"], "fang": ["Ікла", "Fangs"],
+	"bot": ["Бот", "Bot"], "flare": ["Полум’я", "Flame"]
+}
+
+
+func _build_paint_controls(overlay: VBoxContainer, specs: Control, actions: HBoxContainer) -> void:
+	_paint_specs = specs
+	_paint_btn = _button("", 48)
+	_paint_btn.name = "HangarPaint"
+	_paint_btn.pressed.connect(func(): _show("drone" if _current == "styles" else "styles"))
+	actions.add_child(_paint_btn)
+	_style_reset = _button("", 48)
+	_style_reset.pressed.connect(func():
+		_trial.clear()
+		_render_trial()
+		_refresh_paint()
+	)
+	actions.add_child(_style_reset)
+	_style_save = _button("", 48, true)
+	_style_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_save.pressed.connect(func():
+		if Paint.save(_hangar_preview_idx, _trial_values()):
+			_trial.clear()
+			_render_trial()
+			_refresh_paint()
+			var hero := _hero_holder.get_node_or_null("DroneModel") as Node3D if is_instance_valid(_hero_holder) else null
+			if hero and hero.get_meta("preset_idx", -1) == _hangar_preview_idx:
+				Paint.apply(hero, _hangar_preview_idx)
+		else:
+			_style_status.text = "Could not save locally" if MenuUI.is_english() else "Не вдалося зберегти на пристрої"
+	)
+	actions.add_child(_style_save)
+	_paint_panel = _panel(Color("10131af5"), VoltThemeScript.BORDER_STRONG, 1, 12)
+	_paint_panel.hide()
+	overlay.add_child(_paint_panel)
+	overlay.move_child(_paint_panel, 1)
+	var rows := VBoxContainer.new()
+	_paint_panel.add_child(rows)
+	var tabs := HBoxContainer.new()
+	rows.add_child(tabs)
+	for part in Paint.PARTS:
+		var tab := _button("", 40)
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.add_theme_font_size_override("font_size", _fs(13))
+		VoltThemeScript.apply_button_variant(tab, "secondary", 8, _gap(3), _gap(2))
+		tab.pressed.connect(func():
+			_paint_part = part
+			_refresh_paint()
+			_fit_hangar_camera()
+		)
+		tabs.add_child(tab)
+		_paint_tabs[part] = tab
+	var palette := HBoxContainer.new()
+	palette.add_theme_constant_override("separation", _gap(4))
+	rows.add_child(palette)
+	for key in STYLE_NAMES:
+		var chip := _button("", 44)
+		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chip.add_theme_font_size_override("font_size", _fs(13))
+		chip.pressed.connect(_choose_paint.bind(key))
+		palette.add_child(chip)
+		_paint_swatches[key] = chip
+	_placement_row = HBoxContainer.new()
+	_placement_row.add_theme_constant_override("separation", _gap(10))
+	rows.add_child(_placement_row)
+	for field in Paint.PLACEMENT:
+		var limits: Array = Paint.PLACEMENT[field]
+		var column := VBoxContainer.new()
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		column.add_theme_constant_override("separation", 0)
+		_placement_row.add_child(column)
+		var caption := _label("", 13, VoltThemeScript.TEXT)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		column.add_child(caption)
+		_placement_labels[field] = caption
+		var slider := _slider(limits[2], limits[0], limits[1], 1, _move_sticker.bind(field))
+		slider.custom_minimum_size.y = _ui_sz(34)
+		column.add_child(slider)
+		_placement_sliders[field] = slider
+	_placement_reset = _button("", 40)
+	VoltThemeScript.apply_button_variant(_placement_reset, "secondary", 8, _gap(6), _gap(2))
+	_placement_reset.add_theme_font_size_override("font_size", _fs(13))
+	_placement_reset.pressed.connect(func():
+		for field in Paint.PLACEMENT:
+			_trial[field] = Paint.PLACEMENT[field][2]
+		_render_trial()
+		_refresh_paint()
+	)
+	_placement_row.add_child(_placement_reset)
+	_style_status = _label("", 14, VoltThemeScript.YELLOW)
+	_style_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rows.add_child(_style_status)
+
+
+func _trial_values() -> Dictionary:
+	var values := Paint.choices(_hangar_preview_idx)
+	for part in _trial:
+		if Paint.available(_hangar_preview_idx, part):
+			values[part] = _trial[part]
+	return values
+
+
+func _move_sticker(value: float, field: String) -> void:
+	_trial[field] = roundi(value)
+	var model := _hangar_holder.get_node_or_null("DroneModel") as Node3D
+	if model and model.get_meta("preset_idx", -1) == _hangar_preview_idx:
+		Paint.position_sticker(model, _hangar_preview_idx, _trial_values())
+	_refresh_paint(true)
+
+
+func _refresh_paint(placing := false) -> void:
+	if not is_instance_valid(_paint_btn):
+		return
+	var english := MenuUI.is_english()
+	var lang := int(english)
+	var studio := _paint_panel.visible
+	_paint_specs.visible = not studio
+	_hangar_select_btn.visible = not studio
+	_hangar_shell_btn.visible = not studio
+	_style_reset.visible = studio
+	_style_save.visible = studio
+	_paint_btn.text = ("HANGAR" if english else "АНГАР") if studio else ("STUDIO" if english else "СТИЛЬ")
+	if not studio:
+		return
+	_style_title.text = ("STYLE STUDIO   /   " if english else "СТУДІЯ СТИЛЮ   /   ") + MenuUI.translate_text(DroneCatalog.get_drone_name(_hangar_preview_idx))
+	_style_reset.text = "REVERT" if english else "СКАСУВАТИ"
+	if not Paint.available(_hangar_preview_idx, _paint_part):
+		_paint_part = "body"
+	var labels := ["FRAME", "PROPS", "MOTORS", "PATTERN", "PATTERN INK", "STICKER"] if english else ["КОРПУС", "ГВИНТИ", "МОТОРИ", "ВІЗЕРУНОК", "КОЛІР УЗОРУ", "НАКЛЕЙКА"]
+	for i in Paint.PARTS.size():
+		var part: String = Paint.PARTS[i]
+		var tab: Button = _paint_tabs[part]
+		tab.visible = Paint.available(_hangar_preview_idx, part)
+		tab.text = labels[i]
+		tab.add_theme_color_override("font_color", VoltThemeScript.YELLOW if part == _paint_part else VoltThemeScript.TEXT)
+	var values := _trial_values()
+	var selected: String = values[_paint_part]
+	var ink_tab := _paint_part == "pattern_color"
+	var auto_label := "Auto" if english else "Авто"
+	_placement_row.visible = _paint_part == "sticker" and selected != "none"
+	if _placement_row.visible:
+		_placement_reset.text = "RESET" if english else "СКИНУТИ"
+		var captions := ["Size", "Left / Right", "Up / Down"] if english else ["Розмір", "Ліворуч / праворуч", "Вгору / вниз"]
+		var i := 0
+		for field in Paint.PLACEMENT:
+			_placement_sliders[field].set_value_no_signal(values[field])
+			_placement_labels[field].text = "%s  %d%%" % [captions[i], values[field]]
+			i += 1
+	var count := Global.course_finishes()
+	var threshold := 0
+	for key in values.values():
+		if key is String:
+			threshold = maxi(threshold, int(Paint.REWARDS.get(key, 0)))
+	var locked := not Progress.is_unlocked(Progress.drone_unlock_id(_hangar_preview_idx))
+	var saved := values == Paint.choices(_hangar_preview_idx)
+	_style_save.disabled = locked or saved or threshold > count
+	_style_save.text = "SAVE" if english else "ЗБЕРЕГТИ"
+	if locked or threshold > count:
+		_style_save.text = "PREVIEW ONLY" if english else "ЛИШЕ ПЕРЕГЛЯД"
+	elif saved:
+		_style_save.text = "SAVED" if english else "ЗБЕРЕЖЕНО"
+	var hint := "Drag to rotate" if english else "Проведіть по моделі для обертання"
+	if threshold > count:
+		hint = ("Finishes on all courses  %d / %d" if english else "Фініші на всіх трасах  %d / %d") % [count, threshold]
+	elif locked:
+		hint = "Unlock this drone in the hangar" if english else "Відкрийте дрон в ангарі"
+	elif selected in Paint.REWARDS:
+		hint = ("Reward for %d finishes" if english else "Нагорода за фініші • %d") % Paint.REWARDS[selected]
+	elif ink_tab and values.pattern == "none":
+		hint = "Select a pattern to see the color" if english else "Виберіть візерунок, щоб побачити колір"
+	var title: String = auto_label if ink_tab and selected == "stock" else STYLE_NAMES[selected][lang]
+	_style_status.text = "%s   ·   %s" % [title, hint]
+	if placing:
+		return
+	for key in _paint_swatches:
+		var chip: Button = _paint_swatches[key]
+		chip.visible = key in Paint.options(_paint_part)
+		if not chip.visible:
+			continue
+		var tint: bool = key in Paint.COLORS and key != "stock"
+		var graphic: bool = key != "none" and _paint_part in ["pattern", "sticker"]
+		chip.tooltip_text = auto_label if ink_tab and key == "stock" else STYLE_NAMES[key][lang]
+		var box := StyleBoxFlat.new()
+		box.bg_color = Paint.COLORS[key] if tint else Color("333842")
+		box.set_corner_radius_all(_gap(7))
+		box.set_border_width_all(_gap(3) if key == selected else 0)
+		box.border_color = Color.WHITE if tint else VoltThemeScript.YELLOW
+		for state in ["normal", "hover", "pressed", "focus"]:
+			chip.add_theme_stylebox_override(state, box)
+		chip.icon = MenuIcons.icon_lock(Color("11151b"), 15) if count < int(Paint.REWARDS.get(key, 0)) else null
+		chip.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		chip.expand_icon = graphic
+		if graphic:
+			chip.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			chip.icon = Paint.Art.texture(key, true)
+			chip.add_theme_constant_override("icon_max_width", _ui_sz(36))
+			for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color"]:
+				chip.add_theme_color_override(state, Color.WHITE)
+		chip.text = ("STD" if english else "СТД") if key == "stock" else ("" if tint else STYLE_NAMES[key][lang])
+		if graphic:
+			chip.text = ""
+		elif ink_tab and key == "stock":
+			chip.text = auto_label
+		if tint and key == selected and chip.icon == null:
+			chip.text = "●"
+		for state in ["font_color", "font_hover_color", "font_pressed_color"]:
+			chip.add_theme_color_override(state, Color("11151b") if tint and box.bg_color.get_luminance() > 0.46 else Color.WHITE)
+
+
+func _choose_paint(key: String) -> void:
+	_trial[_paint_part] = key
+	_render_trial()
+	_refresh_paint()
+
+
+func _render_trial() -> void:
+	if is_instance_valid(_hangar_holder):
+		var model := _hangar_holder.get_node_or_null("DroneModel") as Node3D
+		if model and model.get_meta("preset_idx", -1) == _hangar_preview_idx:
+			Paint.apply(model, _hangar_preview_idx, _trial_values())
 
 
 func _ensure_radio_3d_loaded() -> void:
@@ -4684,6 +4969,8 @@ func _load_hangar_model(preset_idx: int) -> void:
 		_fit_hangar_camera()
 		return
 	model.set_meta("preset_idx", preset_idx)
+	if _current == "styles":
+		_render_trial()
 	# Hide during the two-frame settle so unscaled aircraft never flash over
 	# the pedestal before MenuUI.fit_preview_model fits them to target_sz.
 	model.visible = false
@@ -4749,6 +5036,12 @@ func _fit_hangar_camera() -> void:
 	var dist_h := (radius * 1.24) / maxf(sin(half_hfov), 0.1)
 	var dist := clampf(maxf(dist_v, dist_h), 1.58, 3.20)
 	var dir := Vector3(0.48, 0.28, 0.76).normalized()
+	if is_instance_valid(_paint_panel) and _paint_panel.visible:
+		dir = Vector3(0.42, 0.60, 0.78).normalized()
+		if _paint_part == "sticker" and not DroneCatalog.is_vtol(_hangar_preview_idx):
+			dir = Vector3(0.18, 1.0, 0.32).normalized()
+		dist *= 0.84
+		focus.y += 0.025
 	var cam_pos := focus + dir * dist
 	if _hangar_camera.is_inside_tree():
 		_hangar_camera.look_at_from_position(cam_pos, focus, Vector3.UP)
@@ -4889,6 +5182,7 @@ func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 
 
 func _update_hangar_info(preset_idx: int) -> void:
+	_refresh_paint()
 	var p := DroneCatalog.preset(preset_idx)
 	var is_en := MenuUI.is_english()
 	var d_name := MenuUI.translate_text(DroneCatalog.get_drone_name(preset_idx))
@@ -6655,6 +6949,20 @@ func _reset_screen_refs() -> void:
 	_ctrl_smooth_lbl = null
 	_hangar_filter_btns.clear()
 	_hangar_shell_btn = null
+	_paint_btn = null
+	_paint_panel = null
+	_paint_specs = null
+	_paint_tabs.clear()
+	_paint_swatches.clear()
+	_placement_sliders.clear()
+	_placement_labels.clear()
+	_placement_row = null
+	_placement_reset = null
+	_style_drafts.clear()
+	_trial.clear()
+	_showroom = null
+	_style_page = null
+	_hangar_page = null
 	_tilt_rows.clear()
 	_radio = null
 	_radio_skeleton = null

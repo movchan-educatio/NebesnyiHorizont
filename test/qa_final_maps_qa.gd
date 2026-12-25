@@ -33,7 +33,7 @@ func _test_lis_forest() -> void:
 	Global.play_mode = Global.PlayMode.TRAINING
 	Global.combat_training = false
 	Global.special_mission = 0
-	Global.difficulty = Global.Difficulty.OPERATOR
+	Global.difficulty = Global.Difficulty.ACE
 	DroneCatalog.apply(0)
 
 	var packed := load("res://sceneries/LisLevel.tscn") as PackedScene
@@ -122,14 +122,14 @@ func _test_lis_forest() -> void:
 				if vr < 18.0 or vr > 24.0:
 					grass_ok = false
 			var mmi_xf := (mmi as MultiMeshInstance3D).global_transform
-			var cached_meta: Variant = mmi.get_meta("instance_transforms", null)
+			var cached_meta: Variant = mmi.get_meta("instance_transforms", mmi.get_meta("qa_instance_transforms", []))
 			var cached_list: Array = cached_meta if cached_meta is Array else []
 			for k in range(mm.instance_count):
 				var xf: Transform3D = cached_list[k] if k < cached_list.size() else mm.get_instance_transform(k)
 				if xf.basis.x.length_squared() < 0.0001:
 					continue
 				active_scatter += 1
-				var wpos := mmi_xf * xf.origin
+				var wpos := sc.global_transform * xf.origin if mmi.has_meta("qa_instance_transforms") else mmi_xf * xf.origin
 				if absf(wpos.x) <= 295.0 and absf(wpos.z) <= 295.0 and sc.has_method("_sample_terrain_grid"):
 					var ty := float(sc.call("_sample_terrain_grid", wpos.x, wpos.z))
 					if ty > -900.0 and wpos.y - ty > 0.5:
@@ -171,7 +171,7 @@ func _test_lis_night_env() -> void:
 	Global.menu_settings["selected_map"] = "lis_forest_freestyle"
 	Global.play_mode = Global.PlayMode.COMBAT
 	Global.special_mission = 12
-	Global.difficulty = Global.Difficulty.OPERATOR
+	Global.difficulty = Global.Difficulty.ACE
 	DroneCatalog.apply(0)
 	var level := (load("res://sceneries/LisLevel.tscn") as PackedScene).instantiate()
 	add_child(level)
@@ -345,10 +345,10 @@ func _test_mobile_menu_cards() -> void:
 
 	var tex_lis := load("res://Assets/Branding/mobile_map_lis_forest_freestyle.png") as Texture2D
 	var tex_rig := load("res://Assets/Branding/mobile_map_oilrig.png") as Texture2D
-	_check(tex_lis != null and tex_lis.get_size() == Vector2(1920, 1080),
-			"mobile_map_lis_forest_freestyle.png == 1920x1080 (%s)" % [str(tex_lis.get_size()) if tex_lis != null else "null"])
-	_check(tex_rig != null and tex_rig.get_size() == Vector2(1920, 1080),
-			"mobile_map_oilrig.png == 1920x1080 (%s)" % [str(tex_rig.get_size()) if tex_rig != null else "null"])
+	_check(tex_lis != null and tex_lis.get_size() == Vector2(1280, 720),
+			"mobile_map_lis_forest_freestyle.png == 1280x720 (%s)" % [str(tex_lis.get_size()) if tex_lis != null else "null"])
+	_check(tex_rig != null and tex_rig.get_size() == Vector2(1280, 720),
+			"mobile_map_oilrig.png == 1280x720 (%s)" % [str(tex_rig.get_size()) if tex_rig != null else "null"])
 
 	menu.queue_free()
 	for _f in range(3):

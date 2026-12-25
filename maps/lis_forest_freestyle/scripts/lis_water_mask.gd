@@ -58,10 +58,11 @@ static func clear_static_caches() -> void:
 static func _mask_cache_path() -> String:
 	var m1 := FileAccess.get_modified_time("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd")
 	var m2 := FileAccess.get_modified_time("res://maps/lis_forest_freestyle/lis_freestyle_map.tscn")
-	var stamp := "%d_%d" % [m1, m2]
-	if m1 == 0 and m2 == 0:
+	var m3 := FileAccess.get_modified_time("res://maps/lis_forest_freestyle/scripts/lis_outer_ground.gd")
+	var stamp := "%d_%d_%d" % [m1, m2, m3]
+	if m1 == 0 and m2 == 0 and m3 == 0:
 		stamp = str(ProjectSettings.get_setting("application/config/version", "0")).validate_filename()
-	return "%s/lis_water_mask_v2_%s.bin" % [CACHE_DIR, stamp]
+	return "%s/lis_water_mask_v3_%s.bin" % [CACHE_DIR, stamp]
 
 
 static func river_center_x(gz: float) -> float:
@@ -265,7 +266,9 @@ func _fill_from_terrain_mesh() -> bool:
 			var i11 := i01 + 1
 			var h00 := th[i00]; var h10 := th[i10]; var h01 := th[i01]; var h11 := th[i11]
 			var idx := gz_i * _grid_n + gx_i
-			if h00 <= -9000.0 or h10 <= -9000.0 or h01 <= -9000.0 or h11 <= -9000.0:
+			# Outside the authored square the clamped indices repeat the last
+			# bank height. Sample the actual outer collider instead.
+			if maxf(absf(gx), absf(gz)) > T_HALF or minf(minf(h00, h10), minf(h01, h11)) <= -9000.0:
 				var res := _ray_terrain_raw(gx, gz)
 				_heights[idx] = float(res["y"])
 				_normals[idx] = res["normal"] as Vector3

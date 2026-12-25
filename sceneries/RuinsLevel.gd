@@ -1353,7 +1353,7 @@ func _apply_ruins_agx_grade(env: Environment) -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.46
 	env.ambient_light_color = Color(0.46, 0.60, 0.80)
-	env.ambient_light_energy = 0.82
+	env.ambient_light_energy = 0.90 if _weather != 3 else 0.82
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.00
@@ -1400,7 +1400,7 @@ func _authored_freestyle_waypoints() -> Array:
 
 func _build_freestyle_ring_positions() -> bool:
 	var ground_fn := Callable(self, "_find_ground_y")
-	var specs := RuinsRingsScript.build_specs(ground_fn)
+	var specs := FreestyleCourseScript.select_specs("ruins", RuinsRingsScript.build_specs(ground_fn))
 	if specs.is_empty():
 		return false
 	_freestyle_ring_specs = specs

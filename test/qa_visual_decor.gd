@@ -214,12 +214,61 @@ func _audit_other_land_map(scene_name: String, theme: String) -> void:
 	_check(true, scene_name + " scenery ready")
 	if theme == "forest":
 		await _check_batched_decor(level, "LisCC0Props", "Lis", "LisCC0_")
+		_check_outer_forest(level)
 	elif theme == "oilrig":
 		await _check_batched_decor(level, "OilRigCC0DeckProps", "OilRig deck", "OilRigDeck_")
 	else:
 		_check_land_decor(level, theme, "_terrain_height_at")
 		await _check_batched_decor(level, "RuinsCC0Props", "Ruins", "RuinsCC0_")
 	await _release_level()
+
+
+func _check_outer_forest(level: Node3D) -> void:
+	var setup := preload("res://maps/lis_forest_freestyle/scripts/setup_collisions.gd")
+	_check(setup._trimesh_disk_cache.is_empty() and setup._convex_disk_cache.is_empty(),
+			"Lis serialized collision data released after build")
+	var ground := level.find_child("OuterForestTerrainCollision", true, false) as StaticBody3D
+	var horizon := level.find_child("terrain_horizon", true, false) as MeshInstance3D
+	_check(ground != null and horizon != null and not horizon.visible, "Lis single outer surface")
+	var terrain := level.find_child("OuterForestTerrain", true, false) as MeshInstance3D
+	var faces := terrain.mesh.get_faces()
+	var surface = level.get("_outer_ground")
+	var errors := 0
+	for k in range(0, faces.size(), 3):
+		var p := (faces[k] + faces[k + 1] + faces[k + 2]) / 3.0
+		if absf(surface.height(p.x, p.z) - p.y) > .005:
+			errors += 1
+	_check(errors == 0 and faces.size() > 0 and faces.size() <= 81000,
+			"Lis outer triangles=%d height errors=%d" % [faces.size() / 3, errors])
+	var trees := 0
+	var bad := 0
+	var probes := 0
+	var space := level.get_world_3d().direct_space_state
+	var groups := level.find_children("mm_ext_fir_*", "MultiMeshInstance3D", true, false)
+	for batch: MultiMeshInstance3D in groups:
+		var trunks := batch.get_node("Trunks") as StaticBody3D
+		var mm := batch.multimesh
+		var world: Array = batch.get_meta("qa_instance_transforms", [])
+		var owners := trunks.get_shape_owners()
+		if owners.size() != mm.instance_count or batch.visibility_range_end < 990.0:
+			bad += 1
+			continue
+		for i in mm.instance_count:
+			trees += 1
+			var xf: Transform3D = world[i] if i < world.size() else batch.global_transform * mm.get_instance_transform(i)
+			var p := xf.origin
+			var axis := trunks.global_transform * trunks.shape_owner_get_transform(owners[i])
+			if Vector2(axis.origin.x - p.x, axis.origin.z - p.z).length() > .01:
+				bad += 1
+			if i % 11 != 0:
+				continue
+			probes += 1
+			var ray := PhysicsRayQueryParameters3D.create(p + Vector3.UP * .55, p - Vector3.UP, 1, [trunks.get_rid()])
+			var hit := space.intersect_ray(ray)
+			if hit.get("collider") != ground or absf(hit.position.y - p.y - .12) > .04:
+				bad += 1
+	_check(trees == 1440 and groups.size() <= 16 and probes > 100 and bad == 0,
+			"Lis firs=%d batches=%d ground probes=%d mismatches=%d" % [trees, groups.size(), probes, bad])
 
 
 func _check_land_decor(level: Node3D, theme: String, height_method: String) -> void:

@@ -29,6 +29,10 @@ static func clear_static_caches() -> void:
 	_struct_textures.clear()
 	_shape_cache.clear()
 	_trunk_cyl_cache.clear()
+	_clear_disk_buffers()
+
+
+static func _clear_disk_buffers() -> void:
 	_convex_disk_cache.clear()
 	_convex_cache_loaded = false
 	_convex_cache_dirty = false
@@ -37,6 +41,18 @@ static func clear_static_caches() -> void:
 	_trimesh_cache_loaded = false
 	_trimesh_cache_dirty = false
 	_trimesh_cache_path = ""
+
+
+func _finish_collision_build() -> void:
+	# Shape resources now own the collision data. Retaining the serialized
+	# triangles as well costs about 39 MiB on every flight.
+	_flush_convex_disk_cache()
+	_flush_trimesh_disk_cache()
+	_clear_disk_buffers()
+	if DisplayServer.get_name() != "headless":
+		for batch in get_node("ScatterMultiMesh").get_children():
+			if batch.has_meta("instance_transforms"):
+				batch.remove_meta("instance_transforms")
 
 
 static func _load_trimesh_disk_cache() -> void:
@@ -127,8 +143,6 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 		return
 	_built = true
 	var t_b0 := Time.get_ticks_msec()
-	_load_convex_disk_cache()
-	_load_trimesh_disk_cache()
 	var gates_node := LisRingsScript.build_markers(self)
 	var scatter_node := get_node_or_null("ScatterMultiMesh") as Node3D
 	LisRingsScript.clear_scatter_near_gates(scatter_node, gates_node, 8.5)
@@ -167,8 +181,7 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	var t_h0 := Time.get_ticks_msec()
 	_harden_solid_bodies(self)
 	var t_harden := Time.get_ticks_msec() - t_h0
-	_flush_convex_disk_cache()
-	_flush_trimesh_disk_cache()
+	_finish_collision_build()
 	var t_b3 := Time.get_ticks_msec()
 	print("[LIS-TIMING] async total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms harden=%dms cols=%dms" % [
 		t_b3 - t_b0, t_b1 - t_b0, t_b2 - t_b1, t_walk, t_trunks, t_harden, t_b3 - t_b2
@@ -207,8 +220,6 @@ func _build() -> void:
 		return
 	_built = true
 	var t_b0 := Time.get_ticks_msec()
-	_load_convex_disk_cache()
-	_load_trimesh_disk_cache()
 	var gates_node := LisRingsScript.build_markers(self)
 	var scatter_node := get_node_or_null("ScatterMultiMesh") as Node3D
 	LisRingsScript.clear_scatter_near_gates(scatter_node, gates_node, 8.5)
@@ -230,8 +241,7 @@ func _build() -> void:
 	var t_h0 := Time.get_ticks_msec()
 	_harden_solid_bodies(self)
 	var t_harden := Time.get_ticks_msec() - t_h0
-	_flush_convex_disk_cache()
-	_flush_trimesh_disk_cache()
+	_finish_collision_build()
 	var t_b3 := Time.get_ticks_msec()
 	print("[LIS-TIMING] total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms harden=%dms cols=%dms" % [
 		t_b3 - t_b0, t_b1 - t_b0, t_b2 - t_b1, t_walk, t_trunks, t_harden, t_b3 - t_b2
@@ -622,6 +632,7 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 	var shape: Shape3D = _shape_cache.get(key, null) as Shape3D
 	if shape == null:
 		if use_trimesh:
+			_load_trimesh_disk_cache()
 			var dkey := src.mesh.resource_path if not src.mesh.resource_path.is_empty() \
 					else "%s|%d|%s" % [src.name, src.mesh.get_surface_count(), str(src.mesh.get_aabb())]
 			var cached_faces: Variant = _trimesh_disk_cache.get(dkey, null)
@@ -639,6 +650,7 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 			tri.set_faces(faces)
 			shape = tri
 		else:
+			_load_convex_disk_cache()
 			var cached_pts: Variant = _convex_disk_cache.get(key, null)
 			if cached_pts is PackedVector3Array and not (cached_pts as PackedVector3Array).is_empty():
 				var cvx := ConvexPolygonShape3D.new()

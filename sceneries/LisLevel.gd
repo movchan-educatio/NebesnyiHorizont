@@ -21,10 +21,8 @@ var _map_instance: Node3D = null
 var _water_mask: LisWaterMask = null
 var _sky_fill_light: DirectionalLight3D = null
 var _lis_outpost_exclusions: Array[Rect2] = []
-var _lis_edge_xp: PackedFloat32Array = PackedFloat32Array()
-var _lis_edge_xm: PackedFloat32Array = PackedFloat32Array()
-var _lis_edge_zp: PackedFloat32Array = PackedFloat32Array()
-var _lis_edge_zm: PackedFloat32Array = PackedFloat32Array()
+var _outer_ground := preload("res://maps/lis_forest_freestyle/scripts/lis_outer_ground.gd").new()
+var _outer_mesh: ArrayMesh
 var _dry_ground_accum := 0.0
 var _guard_probe_ms := 0
 var _guard_probe_xz := Vector2(1.0e20, 1.0e20)
@@ -50,10 +48,8 @@ static func clear_static_caches() -> void:
 
 func _exit_tree() -> void:
 	_lis_outpost_exclusions.clear()
-	_lis_edge_xp.clear()
-	_lis_edge_xm.clear()
-	_lis_edge_zp.clear()
-	_lis_edge_zm.clear()
+	_outer_mesh = null
+	_outer_ground = null
 	_water_mask = null
 	_sky_fill_light = null
 	_map_instance = null
@@ -106,6 +102,7 @@ func _load_map_async() -> void:
 				_map_instance = c
 				break
 	if _map_instance != null:
+		_prepare_outer_ground()
 		var scatter_node := _map_instance.get_node_or_null("ScatterMultiMesh")
 		if scatter_node != null and scatter_node.has_method("build_async"):
 			await _yield_load_frame(54.0,
@@ -174,6 +171,9 @@ func _load_map() -> void:
 				_map_instance = c
 				break
 	if _map_instance != null and _map_instance.has_method("_build"):
+		_prepare_outer_ground()
+		var scatter := _map_instance.get_node("ScatterMultiMesh")
+		scatter.call("_build_sync")
 		_map_instance.call("_build")
 	_neutralize_map_extras()
 	_build_lis_expanded_ring()
@@ -194,113 +194,25 @@ func _load_map() -> void:
 			QualityManager.is_eco_mode())
 
 
-func _sample_lis_border_y(edge_arr: PackedFloat32Array, coord: float) -> float:
-	if edge_arr.is_empty():
-		return 6.0
-	var t := clampf((coord + 300.0) / 600.0, 0.0, 1.0) * float(edge_arr.size() - 1)
-	var i0 := mini(int(floor(t)), edge_arr.size() - 2)
-	return lerpf(edge_arr[i0], edge_arr[i0 + 1], t - float(i0))
-
-
-func _lis_outer_height(x: float, z: float) -> float:
-	var ax := absf(x)
-	var az := absf(z)
-	var border_h := 7.0
-	if ax >= az:
-		border_h = _sample_lis_border_y(_lis_edge_xp if x >= 0.0 else _lis_edge_xm, z)
-	else:
-		border_h = _sample_lis_border_y(_lis_edge_zp if z >= 0.0 else _lis_edge_zm, x)
-	var rx := LisWaterMaskScript.river_center_x(z)
-	var rhw := LisWaterMaskScript.river_half_width(z)
-	var river_d := absf(x - rx)
-	var base_outer := 6.5 + 8.5 * sin(x * 0.0045 + z * 0.0038) + 4.2 * cos(z * 0.008 - x * 0.005)
-	base_outer += 3.0 * sin(x * 0.017) * cos(z * 0.016)
-	var channel_t := 1.0 - smoothstep(rhw * 0.65, rhw + 38.0, river_d)
-	base_outer = lerpf(base_outer, -16.0, channel_t)
-	var dist_edge := maxf(ax - 300.0, az - 300.0)
-	if dist_edge <= 0.0:
-		return border_h
-	var blend := smoothstep(0.0, 95.0, dist_edge)
-	return lerpf(border_h, base_outer, blend)
+func _prepare_outer_ground() -> void:
+	var tp := _map_instance.find_child("terrain_playable", true, false) as MeshInstance3D
+	var horizon := _map_instance.find_child("terrain_horizon", true, false) as MeshInstance3D
+	_outer_mesh = _outer_ground.build(tp, horizon)
+	_map_instance.get_node("ScatterMultiMesh").set("outer_height", _outer_ground.height)
 
 
 func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
-	if _map_instance == null:
+	if _map_instance == null or _outer_mesh == null:
 		return
 	var tp := _map_instance.find_child("terrain_playable", true, false) as MeshInstance3D
 	var rw := _map_instance.find_child("river_water", true, false) as MeshInstance3D
-	const N_BORDER := 101
-	_lis_edge_xp.resize(N_BORDER)
-	_lis_edge_xm.resize(N_BORDER)
-	_lis_edge_zp.resize(N_BORDER)
-	_lis_edge_zm.resize(N_BORDER)
-	_lis_edge_xp.fill(6.0); _lis_edge_xm.fill(6.0); _lis_edge_zp.fill(6.0); _lis_edge_zm.fill(6.0)
-	if tp != null and tp.mesh != null and tp.mesh.get_surface_count() > 0:
-		var arr := tp.mesh.surface_get_arrays(0)
-		var t_verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX] if arr.size() > Mesh.ARRAY_VERTEX else PackedVector3Array()
-		var t_xf := tp.global_transform
-		for v in t_verts:
-			var wp := t_xf * v
-			if absf(wp.x - 300.0) < 4.5:
-				_lis_edge_xp[clampi(roundi((wp.z + 300.0) / 6.0), 0, N_BORDER - 1)] = wp.y
-			elif absf(wp.x + 300.0) < 4.5:
-				_lis_edge_xm[clampi(roundi((wp.z + 300.0) / 6.0), 0, N_BORDER - 1)] = wp.y
-			if absf(wp.z - 300.0) < 4.5:
-				_lis_edge_zp[clampi(roundi((wp.x + 300.0) / 6.0), 0, N_BORDER - 1)] = wp.y
-			elif absf(wp.z + 300.0) < 4.5:
-				_lis_edge_zm[clampi(roundi((wp.x + 300.0) / 6.0), 0, N_BORDER - 1)] = wp.y
-
 	var ring_root := Node3D.new()
 	ring_root.name = "LisExpandedRing"
 	_map_instance.add_child(ring_root)
 
-	# 1. Single-draw-call seamless outer terrain mesh (300..920 m) + concave collider.
-	const EXT_HALF := 928.0
-	const STEP := 32.0
-	const HOLE_HALF := 288.0
-	var cells := int(EXT_HALF * 2.0 / STEP)
-	var stride := cells + 1
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var idxs := PackedInt32Array()
-	for j in range(stride):
-		var wz := -EXT_HALF + float(j) * STEP
-		for i in range(stride):
-			var wx := -EXT_HALF + float(i) * STEP
-			var wy := _lis_outer_height(wx, wz)
-			verts.append(Vector3(wx, wy, wz))
-			var dx := _lis_outer_height(wx + STEP, wz) - _lis_outer_height(wx - STEP, wz)
-			var dz := _lis_outer_height(wx, wz + STEP) - _lis_outer_height(wx, wz - STEP)
-			norms.append(Vector3(-dx, 2.0 * STEP, -dz).normalized())
-			uvs.append(Vector2(wx, wz) * 0.04)
-	for j in range(cells):
-		for i in range(cells):
-			var x0 := -EXT_HALF + float(i) * STEP
-			var z0 := -EXT_HALF + float(j) * STEP
-			if x0 >= -HOLE_HALF and x0 + STEP <= HOLE_HALF and z0 >= -HOLE_HALF and z0 + STEP <= HOLE_HALF:
-				continue
-			var a := j * stride + i
-			var b := a + 1
-			var c := a + stride
-			var d := c + 1
-			idxs.append_array([a, b, c, b, d, c])
-	var t_arrays := []
-	t_arrays.resize(Mesh.ARRAY_MAX)
-	t_arrays[Mesh.ARRAY_VERTEX] = verts
-	t_arrays[Mesh.ARRAY_NORMAL] = norms
-	t_arrays[Mesh.ARRAY_TEX_UV] = uvs
-	t_arrays[Mesh.ARRAY_INDEX] = idxs
-	var outer_mesh := ArrayMesh.new()
-	outer_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, t_arrays)
-	var terrain_mat: Material = tp.get_active_material(0) if tp != null else null
-	if terrain_mat == null:
-		var fallback_mat := StandardMaterial3D.new()
-		fallback_mat.albedo_color = Color(0.22, 0.27, 0.14)
-		fallback_mat.roughness = 0.96
-		fallback_mat.metallic = 0.0
-		terrain_mat = fallback_mat
-	outer_mesh.surface_set_material(0, terrain_mat)
+	# The terrain shader is assigned during collision setup, after scatter.
+	var outer_mesh := _outer_mesh
+	outer_mesh.surface_set_material(0, tp.get_active_material(0))
 	var outer_mi := MeshInstance3D.new()
 	outer_mi.name = "OuterForestTerrain"
 	outer_mi.mesh = outer_mesh
@@ -322,18 +234,18 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 	else:
 		ring_root.add_child(col_body)
 
-	# 2. River surface extensions (north & south of +/-300 m) using river_water material.
+	# 2. River surface extensions (north & south of +/-500 m) using river_water material.
 	var river_mat: Material = rw.get_active_material(0) if rw != null else null
 	if river_mat == null:
 		var wm := StandardMaterial3D.new()
 		wm.albedo_color = Color(0.05, 0.14, 0.18, 0.92)
 		wm.roughness = 0.12
 		river_mat = wm
-	for span in [[-920.0, -300.0, "RiverExt_N"], [300.0, 920.0, "RiverExt_S"]]:
+	for span in [[-924.0, -500.0, "RiverExt_N"], [500.0, 924.0, "RiverExt_S"]]:
 		var z0 := float(span[0])
 		var z1 := float(span[1])
 		var plane := PlaneMesh.new()
-		plane.size = Vector2(220.0, absf(z1 - z0))
+		plane.size = Vector2(280.0, absf(z1 - z0))
 		var rmi := MeshInstance3D.new()
 		rmi.name = String(span[2])
 		rmi.mesh = plane
@@ -367,7 +279,7 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 		var rx := LisWaterMaskScript.river_center_x(p2.y)
 		if absf(p2.x - rx) < 110.0:
 			p2.x = rx + (-140.0 if p2.x < rx else 140.0)
-		var gy := _lis_outer_height(p2.x, p2.y)
+		var gy := _outer_ground.height(p2.x, p2.y)
 		var pad := MeshInstance3D.new()
 		var pb := BoxMesh.new()
 		pb.size = Vector3(half2.x * 2.0, 0.8, half2.y * 2.0)
@@ -422,10 +334,10 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 							occ_i.position = full_aabb.get_center()
 							inst.add_child(occ_i)
 
-	var scatter := _map_instance.get_node_or_null("Scatter")
+	var scatter := _map_instance.get_node_or_null("ScatterMultiMesh")
 	if scatter != null and scatter.has_method("build_expanded_ring"):
 		scatter.call("build_expanded_ring", _lis_outpost_exclusions,
-				Callable(self, "_lis_outer_height"),
+				_outer_ground.height,
 				Callable(LisWaterMaskScript, "river_center_x"),
 				Callable(LisWaterMaskScript, "river_half_width"))
 	if defer_cc0:
@@ -504,7 +416,7 @@ func _build_lis_cc0_camp_props(retry: int = 0) -> void:
 				gy = float((hit["position"] as Vector3).y)
 		if is_nan(gy):
 			if absf(px) > 300.0 or absf(pz) > 300.0:
-				gy = _lis_outer_height(px, pz)
+				gy = _outer_ground.height(px, pz)
 			else:
 				var grid_y := LisAaaVisualsScript.sample_terrain_height(px, pz)
 				if grid_y > -900.0:
@@ -671,10 +583,10 @@ func _apply_lis_alpine_grade(env: Environment) -> void:
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		env.fog_density = 0.00056
-		env.fog_light_color = Color(0.55, 0.74, 0.95)
+		env.fog_light_color = Color(0.64, 0.79, 0.88)
 		env.fog_light_energy = 0.94
 		env.fog_sun_scatter = 0.40
-		env.fog_aerial_perspective = 0.74
+		env.fog_aerial_perspective = 0.62
 		env.fog_sky_affect = 0.22
 	if _is_mobile_runtime() and _weather == 0:
 		preload("res://scripts/util/mobile_daylight.gd").apply(env, "Lis")
@@ -750,11 +662,17 @@ func _spawn_training_rings() -> void:
 	for ch in gates_node.get_children():
 		if ch is Marker3D:
 			markers.append(ch as Marker3D)
+	var line := FreestyleCourseScript.mobile_line("lis_forest_freestyle")
+	if not line.is_empty():
+		var selected: Array[Marker3D] = []
+		for index in line:
+			selected.append(markers[index - 1])
+		markers = selected
 	var total := markers.size()
 	for i in range(total):
 		var marker := markers[i]
 		var radius := float(marker.get_meta("radius", 4.6))
-		var base_col := FreestyleCourseScript.GATE_PINK
+		var base_col := FreestyleCourseScript.gate_color()
 
 		var gate := Area3D.new()
 		gate.name = "LisGate%02d" % (i + 1)
@@ -769,7 +687,7 @@ func _spawn_training_rings() -> void:
 		gate.add_child(col_shape)
 
 		var frame_mat := FreestyleCourseScript.create_horizon_face_material(base_col)
-		var glow_mat := FreestyleCourseScript._glow_material(FreestyleCourseScript.GATE_PINK_HOT)
+		var glow_mat := FreestyleCourseScript._glow_material(base_col.lightened(0.1))
 
 		var mi := MeshInstance3D.new()
 		mi.name = "GatePanel"

@@ -46,6 +46,7 @@ static var _s_terr_heights: PackedFloat32Array = PackedFloat32Array()
 var chunk_count: int = 0
 var instance_count: int = 0
 var fixes_applied: int = 0
+var outer_height: Callable
 var _expanded_built := false
 var defer_auto_build := false
 var _built := false
@@ -245,6 +246,9 @@ func _collect_meshes(node: Node, out: Array[Mesh]) -> void:
 
 
 func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
+	# Tree crowns and trunks span several hundred metres. A larger cell
+	# amortizes both draws while preserving small cells for the undergrowth.
+	var cell_size := 160.0 if CONIFERS.has(mid) else CHUNK_SIZE
 	var buckets: Dictionary = {}
 	for e in entries:
 		if e.size() < 5:
@@ -258,7 +262,9 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 		# world height and whole tree bands floated or sank.
 		var p := Vector3(bx, bz, -by)
 		var ground_fix: Variant = GROUND_FIX.get("%.3f,%.3f,%.3f" % [bx, by, bz])
-		if ground_fix != null:
+		if outer_height.is_valid() and maxf(absf(p.x), absf(p.z)) > TERR_HALF:
+			p.y = float(outer_height.call(p.x, p.z)) - 0.08
+		elif ground_fix != null:
 			p.y = float(ground_fix)
 			fixes_applied += 1
 		else:
@@ -267,7 +273,7 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 				p.y = terr_y - 0.05
 				fixes_applied += 1
 		p.y -= float(_s_crown_offsets.get(mid, 0.0)) * s
-		var key := Vector2i(floori(p.x / CHUNK_SIZE), floori(p.z / CHUNK_SIZE))
+		var key := Vector2i(floori(p.x / cell_size), floori(p.z / cell_size))
 		if not buckets.has(key):
 			buckets[key] = []
 		var basis := Basis().rotated(Vector3.UP, -rz).scaled(Vector3(s, s, s))
@@ -369,11 +375,68 @@ func _sample_terrain_grid(x: float, z: float) -> float:
 	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
 
 
+# A single opaque, vertex-coloured surface per distant fir. The authored
+# two-part trees still carry the fine detail throughout the original map.
+func _ridge_fir() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	for layer in 5:
+		var trunk := layer == 0
+		var sides := 5 if trunk else 9
+		var radius := 0.23 if trunk else 3.1 - 0.42 * layer
+		var y := 0.0 if trunk else 1.0 + layer * 2.15
+		var top := Vector3.UP * (6.0 if trunk else y + 5.9)
+		var tint := Color("584433") if trunk else Color("234437").lightened(0.025 * layer)
+		for i in sides:
+			var a := Vector3.RIGHT.rotated(Vector3.UP, TAU * i / sides + layer) * radius
+			var b := Vector3.RIGHT.rotated(Vector3.UP, TAU * (i + 1) / sides + layer) * radius
+			# Stagger branch tips without adding vertices or extra surfaces.
+			var ya := y if trunk else y + 0.52 * sin(i * 2.7 + layer)
+			var yb := y if trunk else y + 0.52 * sin(((i + 1) % sides) * 2.7 + layer)
+			st.set_color(tint if trunk else tint.darkened(0.18))
+			st.add_vertex(a + Vector3.UP * ya)
+			st.set_color(tint)
+			st.add_vertex(top + (a if trunk else Vector3.ZERO))
+			st.set_color(tint if trunk else tint.darkened(0.18))
+			st.add_vertex(b + Vector3.UP * yb)
+			if trunk:
+				st.add_vertex(b)
+				st.add_vertex(top + a)
+				st.add_vertex(top + b)
+	st.generate_normals()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.roughness = 1.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(mat)
+	return st.commit()
+
+
+func _add_ridge_trunks(batch: MultiMeshInstance3D, transforms: Array, shapes: Dictionary) -> void:
+	var body := StaticBody3D.new()
+	body.name = "Trunks"
+	batch.add_child(body)
+	for xf: Transform3D in transforms:
+		var scale_key := roundi(xf.basis.y.length() * 10.0)
+		if not shapes.has(scale_key):
+			var shape := CylinderShape3D.new()
+			shape.height = 1.28 * scale_key
+			shape.radius = .023 * scale_key
+			shapes[scale_key] = shape
+		var id := body.create_shape_owner(body)
+		body.shape_owner_add_shape(id, shapes[scale_key])
+		var center: Vector3 = xf.origin - batch.position + Vector3.UP * shapes[scale_key].height * .5
+		body.shape_owner_set_transform(id, Transform3D(Basis.IDENTITY, center))
+
+
 func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Callable, river_hw_fn: Callable) -> void:
 	if _expanded_built:
 		return
 	_expanded_built = true
-	var tree_meshes := _meshes_for("fir_dense")
+	var tree_meshes: Array[Mesh] = [_ridge_fir()]
+	var trunk_shapes := {}
 	var rock_meshes := _meshes_for("boulder_01")
 	var grass_meshes := _meshes_for("grass_medium_01")
 	var rng := RandomNumberGenerator.new()
@@ -390,15 +453,15 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 		return false
 
 	var tree_buckets: Dictionary = {}
-	var rock_xfs: Array[Transform3D] = []
+	var rock_buckets := {}
 	var grass_buckets: Dictionary = {}
 	var tries := 0
 	var tree_total := 0
-	while tree_total < 960 and tries < 4200:
+	while tree_total < 1440 and tries < 5200:
 		tries += 1
 		var wx := rng.randf_range(-880.0, 880.0)
 		var wz := rng.randf_range(-880.0, 880.0)
-		if absf(wx) <= 304.0 and absf(wz) <= 304.0:
+		if maxf(absf(wx), absf(wz)) < 316.0:
 			continue
 		if is_excluded.call(wx, wz, 8.0):
 			continue
@@ -407,7 +470,7 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 			continue
 		var s := rng.randf_range(0.85, 1.38)
 		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * s), Vector3(wx, wy - 0.12, wz))
-		var key := Vector2i(floori(wx / 170.0), floori(wz / 170.0))
+		var key := Vector2i(floori(wx / 440.0), floori(wz / 440.0))
 		if not tree_buckets.has(key):
 			tree_buckets[key] = []
 		tree_buckets[key].push_back(xf)
@@ -424,7 +487,10 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 		if wy <= -11.2:
 			continue
 		var s := rng.randf_range(0.7, 1.8)
-		rock_xfs.push_back(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * 0.78, s)), Vector3(wx, wy - 0.18, wz)))
+		var key := Vector2i(floori(wx / 240.0), floori(wz / 240.0))
+		if not rock_buckets.has(key):
+			rock_buckets[key] = []
+		rock_buckets[key].push_back(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * 0.78, s)), Vector3(wx, wy - 0.18, wz)))
 
 	var grass_tries := 0
 	var grass_total := 0
@@ -464,37 +530,32 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 				var mm := MultiMesh.new()
 				mm.transform_format = MultiMesh.TRANSFORM_3D
 				mm.mesh = meshes[mi]
+				mm.use_colors = prefix == "fir"
 				mm.instance_count = list.size()
 				for i in range(list.size()):
 					var xf := list[i] as Transform3D
 					mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - center))
+					if mm.use_colors:
+						var tone := 0.5 + 0.5 * sin(xf.origin.x * 0.09 + xf.origin.z * 0.15)
+						mm.set_instance_color(i, Color(0.72, 0.84, 0.92).lerp(Color(1.18, 1.10, 0.86), tone))
 				mmi.multimesh = mm
-				mmi.set_meta("qa_instance_transforms", list)
+				if DisplayServer.get_name() == "headless":
+					mmi.set_meta("qa_instance_transforms", list)
 				mmi.position = center
 				mmi.visibility_range_end = range_end
 				mmi.visibility_range_end_margin = 25.0
 				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				add_child(mmi)
+				if prefix == "fir":
+					# These cheap silhouettes bridge the normal vegetation cutoff.
+					mmi.set_meta("keep_visibility_range", true)
+					_add_ridge_trunks(mmi, list, trunk_shapes)
 				chunk_count += 1
 				instance_count += list.size()
 
 	var q_ext := QualityManager.get_active_level()
 	var eco_or_low_ext := (q_ext == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
-	spawn_bucket_mm.call("fir", tree_meshes, tree_buckets, 360.0 if eco_or_low_ext else 460.0)
+	spawn_bucket_mm.call("fir", tree_meshes, tree_buckets, 1000.0 if eco_or_low_ext else 1250.0)
 	spawn_bucket_mm.call("grass", grass_meshes, grass_buckets, 120.0 if eco_or_low_ext else 155.0)
-	if not rock_meshes.is_empty() and not rock_xfs.is_empty():
-		var mmi_r := MultiMeshInstance3D.new()
-		mmi_r.name = "mm_ext_boulders"
-		var mm_r := MultiMesh.new()
-		mm_r.transform_format = MultiMesh.TRANSFORM_3D
-		mm_r.mesh = rock_meshes[0]
-		mm_r.instance_count = rock_xfs.size()
-		for i in range(rock_xfs.size()):
-			mm_r.set_instance_transform(i, rock_xfs[i])
-		mmi_r.multimesh = mm_r
-		mmi_r.visibility_range_end = 220.0 if eco_or_low_ext else 280.0
-		mmi_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mmi_r)
-		chunk_count += 1
-		instance_count += rock_xfs.size()
+	spawn_bucket_mm.call("boulders", rock_meshes, rock_buckets, 220.0 if eco_or_low_ext else 280.0)

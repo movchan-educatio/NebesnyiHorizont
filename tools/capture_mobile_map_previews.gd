@@ -2,6 +2,7 @@
 ## mobile maps and writes them to res://Assets/Branding/mobile_map_<id>.png.
 ##
 ## Set MOBILE_PREVIEW_DIR to save review frames outside the branding assets.
+## In review mode MOBILE_PREVIEW_MAP can select one map by ID.
 ## Run with a real renderer (not --headless):
 ##   godot --path . res://tools/capture_mobile_map_previews.tscn
 extends Node3D
@@ -39,11 +40,15 @@ func _ready() -> void:
 	for _i in range(4):
 		await get_tree().process_frame
 	var saved := 0
+	var only := OS.get_environment("MOBILE_PREVIEW_MAP") if not review_dir.is_empty() else ""
+	var expected := MAPS.size() if only.is_empty() else 1
 	for m in MAPS:
+		if not only.is_empty() and only != m["id"]:
+			continue
 		if await _capture_map(str(m["id"]), str(m["path"])):
 			saved += 1
-	print("[PREVIEW] saved %d/%d previews" % [saved, MAPS.size()])
-	get_tree().quit(int(saved != MAPS.size()))
+	print("[PREVIEW] saved %d/%d previews" % [saved, expected])
+	get_tree().quit(int(saved != expected))
 
 
 func _capture_map(map_id: String, scene_path: String) -> bool:
@@ -115,7 +120,9 @@ func _capture_map(map_id: String, scene_path: String) -> bool:
 			if img.save_png(path) == OK:
 				captured += 1
 				print("[PREVIEW] ", map_id, " view=", captured, " eye=", pos, " target=", target,
-						" fov=", cam.fov, " size=", img.get_size(), " blocked=", blocked)
+						" fov=", cam.fov, " size=", img.get_size(), " blocked=", blocked,
+						" draws=", int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+						" primitives=", int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
 		var score := _score_image(img) - (1.0 if blocked else 0.0)
 		if score > best_score:
 			best_score = score
@@ -257,7 +264,8 @@ func _candidate_poses(map_id: String, level: Node3D) -> Array[Dictionary]:
 			poses.append_array(_orbit_poses(c, r * 1.25, maxf(box.size.y, 80.0) * 0.9 + 40.0,
 					-box.size.y * 0.15, 0.8 + PI * 0.5))
 		"lis_forest_freestyle":
-			var c := _interest_center(level, 330.0, 22.0)
+			# Keep the baseline river framing independent of scatter bounds.
+			var c := Vector3(79.97587, 10.750702, -76.26391)
 			poses.append_array(_orbit_poses(c, 105.0, 48.0, -4.0, 0.7 + PI * 0.5))
 		"airport":
 			# Look back at the terminal from the apron, clear of the roof.

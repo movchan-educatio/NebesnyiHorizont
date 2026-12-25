@@ -472,10 +472,27 @@ func _lift_above_ground(pt: Vector3, space: PhysicsDirectSpaceState3D,
 	return pt
 
 
+# Use a continuous volume on mobile. Inset rays can miss the edge of a
+# pillar at the join between two short sections of a turn.
+var _course_sweep: PhysicsShapeQueryParameters3D
+var _mobile_course := FreestyleCourse.is_mobile()
+
+
 func _segment_blocked(a: Vector3, b: Vector3, space: PhysicsDirectSpaceState3D,
 		exclude_rids: Array[RID]) -> bool:
 	var dir := b - a
 	var d := dir.length()
+	if _mobile_course and d > 0.01:
+		if _course_sweep == null:
+			_course_sweep = PhysicsShapeQueryParameters3D.new()
+			var sphere := SphereShape3D.new()
+			sphere.radius = 0.55
+			_course_sweep.shape = sphere
+			_course_sweep.collision_mask = 1
+		_course_sweep.exclude = exclude_rids
+		_course_sweep.transform = Transform3D(Basis.IDENTITY, a)
+		_course_sweep.motion = dir
+		return space.cast_motion(_course_sweep)[0] < 1.0
 	if d < 1.2:
 		return false
 	var n := dir / d

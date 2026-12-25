@@ -7,6 +7,8 @@
 ## and textures capped at 2K. Because of that they skip the runtime auto-fit.
 extends Node
 
+const FreestylePaint := preload("res://scripts/util/FreestylePaint.gd")
+
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const DroneAssemblyBuilderScript = preload("res://scripts/util/DroneAssemblyBuilder.gd")
 const GlbMaterialUtilsScript = preload("res://scripts/util/glb_material_utils.gd")
@@ -1233,6 +1235,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 	_apply_composite_detail(model, index)
 	_enhance_drone_pbr_finish(model, index)
+	FreestylePaint.apply(model, index)
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
 	_mount_active_weapon(model, index)
@@ -2242,6 +2245,13 @@ static func _enhance_drone_pbr_finish(model: Node3D, _index: int) -> void:
 		var mi := ch as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
+		if mi.material_override != null:
+			# Rotor tints cover all surfaces. Keeping hidden per-surface materials
+			# here leaves stale renderer dependencies when the model is released.
+			for surface in mi.get_surface_override_material_count():
+				if mi.get_surface_override_material(surface) != null:
+					mi.set_surface_override_material(surface, null)
+			continue
 		var mname := String(mi.name).to_lower()
 		if mname.contains("propblurdisk"):
 			continue
@@ -2283,4 +2293,8 @@ static func _enhance_drone_pbr_finish(model: Node3D, _index: int) -> void:
 				dup.metallic_specular = maxf(dup.metallic_specular, 0.45)
 			else:
 				dup.metallic_specular = maxf(dup.metallic_specular, 0.34)
-			mi.set_surface_override_material(s, dup)
+			if mi.mesh.get_surface_count() == 1:
+				mi.material_override = dup
+				mi.set_surface_override_material(0, null)
+			else:
+				mi.set_surface_override_material(s, dup)

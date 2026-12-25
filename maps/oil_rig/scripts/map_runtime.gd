@@ -124,7 +124,8 @@ func _populate_visible_rings() -> void:
 	if details == null or gates_node == null:
 		return
 	var transforms: Array[Transform3D] = []
-	for idx in SELECTED_GATE_INDICES:
+	var line := FreestyleCourseScript.mobile_line("oilrig")
+	for idx in (SELECTED_GATE_INDICES if line.is_empty() else line):
 		var marker := gates_node.get_node_or_null("Gate_%02d" % idx) as Marker3D
 		if marker != null:
 			transforms.append(marker.transform)
@@ -141,7 +142,7 @@ func _populate_visible_rings() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var gate_mesh := FreestyleCourseScript.build_horizon_gate_mesh(4.6, true)
 	var bezel_mat := FreestyleCourseScript.create_horizon_bezel_material()
-	var face_mat := FreestyleCourseScript.create_horizon_face_material(FreestyleCourseScript.GATE_PINK)
+	var face_mat := FreestyleCourseScript.create_horizon_face_material(FreestyleCourseScript.gate_color())
 	gate_mesh.surface_set_material(0, bezel_mat)
 	gate_mesh.surface_set_material(1, face_mat)
 	mm.mesh = gate_mesh

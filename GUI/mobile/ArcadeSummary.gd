@@ -1,12 +1,19 @@
 extends VBoxContainer
 
 const Volt := preload("res://GUI/mobile/VoltTheme.gd")
+const Paint := preload("res://scripts/util/FreestylePaint.gd")
 
 
 static func goal(record: Dictionary, english: bool) -> Dictionary:
 	var total := int(record.get("total", 0))
 	var best := float(record.get("best_time", 0.0))
 	if total <= 0 or int(record.get("best_passed", 0)) != total or best <= 0:
+		var shared := int(record.get("finishes", 0))
+		if shared > 0:
+			return {
+				"badge": ("FINISHES  %d" if english else "ФІНІШІ  %d") % shared,
+				"hint": "Set your first time on this route." if english else "Встановіть перший час на цій трасі.",
+			}
 		return {
 			"badge": "BRONZE  0/1" if english else "БРОНЗА  0/1",
 			"hint": "Finish the course to earn bronze." if english else "Пройдіть трасу, щоб здобути бронзу.",
@@ -22,6 +29,22 @@ static func goal(record: Dictionary, english: bool) -> Dictionary:
 		hint = ("Best %s  ·  Finish #%d earns %d bonus coins." if english else "Рекорд %s  ·  За фініш №%d додатково %d монет.") % [
 			clock(best), target, Global.COURSE_BONUSES[target]]
 	return {"badge": badge, "hint": hint}
+
+
+static func sprint(record: Dictionary, english: bool) -> String:
+	var start := float(record.get("sprint_start", record.get("best_time", 0.0)))
+	if start <= 0 or int(record.get("best_passed", 0)) != int(record.get("total", 0)):
+		return ""
+	match Global.sprint_tier(record):
+		2:
+			return "◆ COMET" if english else "◆ КОМЕТА"
+		1:
+			return ("◆ SPARK · Comet ≤ " if english else "◆ ІСКРА · Комета ≤ ") + clock(floori(start * 95) / 100.0)
+	return ("Spark ≤ " if english else "Іскра ≤ ") + clock(floori(start * 98) / 100.0)
+
+
+static func sprint_color(record: Dictionary) -> Color:
+	return [Volt.TEXT, Color("59e7ff"), Color("ff92db")][Global.sprint_tier(record)]
 
 
 static func clock(seconds: float) -> String:
@@ -77,3 +100,10 @@ func configure(english: bool, elapsed: float, record: Dictionary, gates: int, sc
 		elif previous > 0 and absf(previous - elapsed) >= 0.01:
 			line += ("  ·  %+.2f s" if english else "  ·  %+.2f с") % (elapsed - previous)
 		_label(self, line, 18, colors[tier])
+		var reward: Variant = Paint.REWARDS.find_key(int(record.get("course_finishes", 0)))
+		if reward != null:
+			var unlock := "NEW PAINT  ·  %s" if english else "ВІДКРИТО КОЛІР  ·  %s"
+			_label(self, unlock % Paint.REWARD_NAMES[reward][int(english)].to_upper(), 18, Paint.COLORS[reward])
+		var title := sprint(record, english)
+		if not title.is_empty():
+			_label(self, title, 18, sprint_color(record))

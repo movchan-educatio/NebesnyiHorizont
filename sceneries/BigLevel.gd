@@ -5069,7 +5069,7 @@ func _ensure_next_ring_preview() -> void:
 		var b_mat := StandardMaterial3D.new()
 		b_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		b_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		b_mat.albedo_color = Color(1.0, 0.25, 0.68, 0.92)
+		b_mat.albedo_color = Color(FreestyleCourseScript.gate_color(), 0.92)
 		b_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		beacon.material_override = b_mat
 		beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -5317,7 +5317,7 @@ func _update_training_ring_highlight(delta: float) -> void:
 				blink_state = 0
 				if lbl != null:
 					lbl.scale = Vector3.ONE * lerpf(0.95, 1.18, blink)
-					lbl.modulate = Color(1.0, 0.45, 0.78, 0.94).lerp(Color(1.0, 0.98, 0.99, 1.0), blink)
+					lbl.modulate = Color(FreestyleCourseScript.gate_color().lightened(0.38), 0.94).lerp(Color(1.0, 0.98, 0.99, 1.0), blink)
 			else:
 				if course_live and i == next_idx + 1 and ring.visible:
 					blink_state = 1
@@ -5331,8 +5331,8 @@ func _update_training_ring_highlight(delta: float) -> void:
 		var base_s := float(_active_ring_beacon.get_meta("base_scale", 1.0))
 		_active_ring_beacon.scale = Vector3.ONE * (base_s * lerpf(0.98, 1.05, blink))
 		if _active_ring_beacon_mat != null:
-			_active_ring_beacon_mat.albedo_color = Color(1.0, 0.10, 0.52, 0.14).lerp(
-					Color(1.0, 0.56, 0.86, 0.94), blink)
+			_active_ring_beacon_mat.albedo_color = Color(FreestyleCourseScript.gate_color(), 0.14).lerp(
+					Color(FreestyleCourseScript.gate_color().lightened(0.5), 0.94), blink)
 	if _route_guide != null and is_instance_valid(_route_guide):
 		_route_guide.call("set_pulse", blink)
 
@@ -5346,6 +5346,8 @@ func _checkpoint_visual(cp: Area3D) -> MeshInstance3D:
 
 func _ghost_replay_file() -> String:
 	var key := frontline_map if not frontline_map.is_empty() else "valley"
+	if _is_mobile_runtime() and Global.difficulty != Global.Difficulty.ACE:
+		key += "_d%d" % Global.difficulty
 	return "user://ghost_training_%s.rpl" % key
 
 

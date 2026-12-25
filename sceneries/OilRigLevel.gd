@@ -411,7 +411,8 @@ func _apply_oilrig_north_sea_grade(env: Environment, qlevel: int, eco: bool) -> 
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.68
 	env.ambient_light_color = Color(0.44, 0.58, 0.74)
-	env.ambient_light_energy = 0.64
+	# Lift shaded cross-braces without brightening the sea or sky.
+	env.ambient_light_energy = 0.76 if _weather != 3 else 0.64
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 0.98
@@ -856,7 +857,7 @@ func _setup_oilrig_gate_triggers() -> void:
 		_rig_gate_labels[idx] = lbl
 	_build_rig_active_highlights()
 	_sync_oilrig_active_gate()
-	print("[OilRigLevel] active gate triggers ready: %d/30 (_rings_total=%d)" % [_rig_gate_triggers.size(), _rings_total])
+	print("[OilRigLevel] active gate triggers ready: %d (_rings_total=%d)" % [_rig_gate_triggers.size(), _rings_total])
 
 
 static func _is_visible_under_map(node: Node3D, map_root: Node) -> bool:
@@ -1420,6 +1421,10 @@ func _harden_rig_colliders(node: Node) -> void:
 
 
 func _build_ordered_rig_course(gates_node: Node) -> void:
+	var line := FreestyleCourseScript.mobile_line("oilrig")
+	if not line.is_empty():
+		_rig_ordered_indices.assign(line)
+		return
 	for raw_idx: int in ORDERED_GATE_INDICES:
 		if gates_node.get_node_or_null("Gate_%02d" % raw_idx) != null:
 			_rig_ordered_indices.append(raw_idx)
@@ -1435,7 +1440,7 @@ func _build_rig_active_highlights() -> void:
 	_rig_active_torus = MeshInstance3D.new()
 	_rig_active_torus.name = "ActiveRigGateHighlight"
 	_rig_active_torus.mesh = FreestyleCourseScript.build_horizon_gate_mesh(4.6, true)
-	_rig_active_face_mat = FreestyleCourseScript.create_horizon_face_material(FreestyleCourseScript.GATE_PINK)
+	_rig_active_face_mat = FreestyleCourseScript.create_horizon_face_material(FreestyleCourseScript.gate_color())
 	_rig_active_mat = _rig_active_face_mat
 	_rig_active_torus.set_surface_override_material(0, FreestyleCourseScript.create_horizon_bezel_material())
 	_rig_active_torus.set_surface_override_material(1, _rig_active_face_mat)
@@ -1449,7 +1454,7 @@ func _build_rig_active_highlights() -> void:
 	_rig_active_halo_mat = StandardMaterial3D.new()
 	_rig_active_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_rig_active_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_rig_active_halo_mat.albedo_color = Color(1.0, 0.45, 0.80, 0.90)
+	_rig_active_halo_mat.albedo_color = Color(FreestyleCourseScript.gate_color().lightened(0.4), 0.90)
 	_rig_active_halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_rig_active_halo.material_override = _rig_active_halo_mat
 	_rig_active_halo.visible = false
@@ -1462,7 +1467,7 @@ func _build_rig_active_highlights() -> void:
 	var next_mat := StandardMaterial3D.new()
 	next_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	next_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	next_mat.albedo_color = Color(1.0, 0.14, 0.56, 0.82)
+	next_mat.albedo_color = Color(FreestyleCourseScript.gate_color(), 0.82)
 	next_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_rig_next_torus.material_override = next_mat
 	_rig_next_torus.visible = false
@@ -1600,15 +1605,15 @@ func _process(delta: float) -> void:
 	if _rig_active_face_mat != null:
 		FreestyleCourseScript.apply_gate_blink(_rig_active_face_mat, null, _rig_pulse, 0, 0)
 	if _rig_active_halo_mat != null:
-		_rig_active_halo_mat.albedo_color = Color(1.0, 0.12, 0.55, 0.12).lerp(
-				Color(1.0, 0.55, 0.86, 0.96), blink)
+		_rig_active_halo_mat.albedo_color = Color(FreestyleCourseScript.gate_color(), 0.38).lerp(
+				Color(FreestyleCourseScript.gate_color().lightened(0.35), 0.80), blink)
 	if _rig_active_halo != null and is_instance_valid(_rig_active_halo):
 		_rig_active_halo.scale = Vector3.ONE * lerpf(0.97, 1.06, blink)
 	if _rig_active_gate_idx >= 0 and _rig_gate_labels.has(_rig_active_gate_idx):
 		var act_lbl := _rig_gate_labels[_rig_active_gate_idx] as Label3D
 		if act_lbl != null and is_instance_valid(act_lbl):
 			act_lbl.scale = Vector3.ONE * lerpf(0.94, 1.18, blink)
-			act_lbl.modulate = Color(1.0, 0.42, 0.78, 0.92).lerp(
+			act_lbl.modulate = Color(FreestyleCourseScript.gate_color().lightened(0.35), 0.92).lerp(
 					Color(1.0, 0.98, 0.99, 1.0), blink)
 	if _route_guide != null and is_instance_valid(_route_guide):
 		_route_guide.call("set_pulse", blink)
@@ -1680,7 +1685,7 @@ func _on_oilrig_gate_entered(body: Node3D, gate_idx: int) -> void:
 		if mobile:
 			_rig_best_lap = float(result.get("best_time", _rig_best_lap))
 			var challenge := Global.get_daily_challenge()
-			if challenge.map == "oilrig" and not challenge.completed and elapsed > 0.0 and total == 30:
+			if challenge.map == "oilrig" and not challenge.completed and elapsed > 0.0 and total == _rig_ordered_indices.size():
 				var balance := Progress.coins
 				Global.mark_daily_challenge_completed()
 				gained += Progress.coins - balance

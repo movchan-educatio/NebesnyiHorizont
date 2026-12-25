@@ -94,6 +94,7 @@ var chain_briefing_pending: bool = false
 const COMBAT_TIME_LIMIT := 1200.0
 ## Small set of menu-only preferences (haptics, defaults, ...).
 var menu_settings := {"haptics_enabled": true, "drone_preset": 0,
+		"freestyle_paint": {},
 		"selected_mode": PlayMode.TUTORIAL, "selected_mission": 1, "selected_special": 0,
 		"selected_map": "ruins", "difficulty": 1, "drone_weapon": "none",
 		"radio_chatter_mode": 2,
@@ -371,13 +372,13 @@ func load_menu_settings() -> void:
 	menu_settings["career_drops"] = maxi(0, int(menu_settings.get("career_drops", 0)))
 
 
-func save_menu_settings() -> void:
+func save_menu_settings() -> Error:
 	menu_settings["selected_mode"] = sanitize_play_mode(int(menu_settings.get("selected_mode", play_mode)))
 	var config := ConfigFile.new()
 	config.load(menu_settings_path())
 	for key in menu_settings.keys():
 		config.set_value("menu", key, menu_settings[key])
-	config.save(menu_settings_path())
+	return config.save(menu_settings_path())
 
 
 var campaign_records: Dictionary = {}
@@ -579,9 +580,33 @@ func compute_rating(score: int, time_s: float, passed: int, total: int,
 const COURSE_BONUSES := {5: 50, 10: 100}
 
 
+# Legacy records belong to the full course. Shorter courses have their own
+# times and scores, but milestone rewards are still earned once per map.
+func _course_section(base: String, mobile: bool) -> String:
+	# Keep the retired 15-gate lap intact. Map-wide finish bonuses still use base.
+	if mobile and base == "training_oilrig" and difficulty == Difficulty.RECRUIT:
+		return base + "_d0_v2"
+	if mobile and difficulty != Difficulty.ACE:
+		return base + "_d%d" % difficulty
+	return base
+
+
+func course_finishes() -> int:
+	var count := 0
+	for section in campaign_records:
+		# Difficulty-specific records duplicate the shared map total.
+		if not str(section).begins_with("training_"):
+			continue
+		if str(section).ends_with("_d0_v2") or str(section).right(3) in ["_d0", "_d1", "_d2"]:
+			continue
+		count += maxi(0, int(campaign_records[section].get("finishes", 0)))
+	return count
+
+
 func get_training_record(map_id: String) -> Dictionary:
-	var sec := "training_%s" % map_id.strip_edges().to_lower()
-	return campaign_records.get(sec, {
+	var base := "training_%s" % map_id.strip_edges().to_lower()
+	var sec := _course_section(base, OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"))
+	var record: Dictionary = campaign_records.get(sec, {
 		"completed": false,
 		"best_time": 0.0,
 		"best_passed": 0,
@@ -590,7 +615,22 @@ func get_training_record(map_id: String) -> Dictionary:
 		"stars": 0,
 		"rank": "-",
 		"runs": 0,
-	})
+	}).duplicate()
+	if sec != base:
+		var shared: Dictionary = campaign_records.get(base, {})
+		record["finishes"] = int(shared.get("finishes", 0))
+	return record
+
+
+func sprint_tier(record: Dictionary) -> int:
+	var baseline := float(record.get("sprint_start", 0.0))
+	var best := float(record.get("best_time", 0.0))
+	if baseline <= 0 or best <= 0:
+		return 0
+	var ticks := roundi(best * 100)
+	if ticks <= floori(baseline * 95):
+		return 2
+	return int(ticks <= floori(baseline * 98))
 
 
 func record_training_result(map_id: String, time_s: float, passed: int,
@@ -598,7 +638,8 @@ func record_training_result(map_id: String, time_s: float, passed: int,
 	var clean_id := map_id.strip_edges().to_lower()
 	if clean_id.is_empty():
 		clean_id = str(menu_settings.get("selected_map", "ruins")).to_lower()
-	var sec := "training_%s" % clean_id
+	var base := "training_%s" % clean_id
+	var sec := _course_section(base, mobile_course)
 	var prev: Dictionary = campaign_records.get(sec, {})
 	if mobile_course:
 		if total <= 0 or passed != total or not is_finite(time_s) or time_s <= 0.0:
@@ -651,8 +692,16 @@ func record_training_result(map_id: String, time_s: float, passed: int,
 		"runs": int(prev.get("runs", 0)) + 1,
 	}
 	if mobile_course:
-		var legacy_finish := int(int(prev.get("best_passed", 0)) == total)
-		rec["finishes"] = int(prev.get("finishes", legacy_finish)) + 1
+		rec["sprint_start"] = float(prev.get("sprint_start", prev_best_time if prev_best_time > 0 else time_s))
+		var shared: Dictionary = campaign_records.get(base, {})
+		var old_total := int(shared.get("total", 0))
+		var legacy_finish := int(old_total > 0 and int(shared.get("best_passed", 0)) == old_total)
+		rec["finishes"] = int(shared.get("finishes", legacy_finish)) + 1
+		if sec != base:
+			shared["finishes"] = rec["finishes"]
+			campaign_records[base] = shared
+	elif prev.has("finishes"):
+		rec["finishes"] = prev["finishes"]
 	campaign_records[sec] = rec
 	save_campaign_records()
 	var coins_gained := 0
@@ -665,6 +714,8 @@ func record_training_result(map_id: String, time_s: float, passed: int,
 			coins_gained += bonus
 	var out := rec.duplicate()
 	out["milestone_bonus"] = bonus
+	if mobile_course:
+		out["course_finishes"] = course_finishes()
 	out["previous_best"] = prev_best_time
 	out["new_best"] = is_new_best
 	out["coins_awarded"] = coins_gained

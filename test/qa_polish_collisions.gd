@@ -299,16 +299,18 @@ func _test_prop_pipe() -> void:
 
 func _test_levels() -> void:
 	var paths := [
-		"res://sceneries/IndustrialLevel.tscn",
-		"res://sceneries/WetlandsLevel.tscn",
+		"res://sceneries/RuinsLevel.tscn",
+		"res://sceneries/LisLevel.tscn",
 		"res://sceneries/AirportLevel.tscn",
-		"res://sceneries/UmanLevel.tscn",
+		"res://sceneries/OilRigLevel.tscn",
 	]
 	for path in paths:
 		await _test_one_level(path)
 
 
 func _test_one_level(path: String) -> void:
+	var map := path.get_file().trim_suffix("Level.tscn").to_lower()
+	Global.menu_settings["selected_map"] = "lis_forest_freestyle" if map == "lis" else map
 	var packed := load(path) as PackedScene
 	if packed == null:
 		_check(false, path + " failed to load")
@@ -328,7 +330,15 @@ func _test_one_level(path: String) -> void:
 	_check(space != null, tag + " has a physics space")
 
 	if tag == "AirportLevel":
-		await _check_airport(level, space, tag)
+		for suffix in ["A", "B", "C", "ApronWest", "ApronNorth"]:
+			var hangar := level.find_child("Hangar_%s_*" % suffix, true, false) as MeshInstance3D
+			_check(hangar != null, "Airport hangar " + suffix)
+			if hangar != null:
+				var center := hangar.global_position + Vector3.UP * 3.5
+				var span := hangar.global_basis.x.normalized() * 22.0
+				_sweep_clear(space, center - span, center + span, "Airport bore " + suffix)
+		if level.has_node("AirportLandmark_HangarAircraftWrecks") or level.has_node("AirportLandmark_FuelDepot"):
+			await _check_airport(level, space, tag)
 	else:
 		_check_level_pipe(level, space, tag)
 
