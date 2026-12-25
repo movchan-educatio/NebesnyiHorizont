@@ -1,6 +1,15 @@
 # Godot cache and build outputs
 .godot/
 build/
+/export/
+/exports/
+/dist/
+*.ipa
+*.apk
+*.aab
+*.xcarchive/
+*.dSYM/
+*.tpz
 dist_*/
 installer_output/
 qa_shots/*
@@ -25,6 +34,10 @@ qa_audio_before/
 qa_*.html
 qa_*.wav
 *.blend1
+*.glb.bak*
+*.tmp
+*.temp
+*~
 *.log
 
 # OS

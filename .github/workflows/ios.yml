@@ -4,6 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'docs/**/*.md'
 
 permissions:
   contents: write
@@ -22,12 +26,57 @@ jobs:
   build-ios:
     runs-on: macos-15
     timeout-minutes: 90
+    env:
+      IOS_LFS_EXCLUDE: '*.glb.bak*'
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        env:
+          GIT_LFS_SKIP_SMUDGE: '1'
         with:
-          lfs: true
+          lfs: false
+
+      # IMPORTANT for AI agents and maintainers: keep checkout pointer-only.
+      # Restore LFS before pulling. Never fetch history for a build.
+      - name: Identify required LFS objects
+        id: lfs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git lfs install --local
+          git lfs ls-files --long --exclude="$IOS_LFS_EXCLUDE" HEAD | cut -c1-64 | LC_ALL=C sort -u > "$RUNNER_TEMP/ios-lfs-oids"
+          test -s "$RUNNER_TEMP/ios-lfs-oids"
+          echo "digest=$(shasum -a 256 "$RUNNER_TEMP/ios-lfs-oids" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      # Split actions/cache@v4 so a later cancelled or failed export keeps the cache.
+      - name: Restore iOS LFS objects
+        id: lfs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .git/lfs/objects
+          key: ios-lfs-v1-${{ hashFiles('.gitattributes') }}-${{ steps.lfs.outputs.digest }}
+          restore-keys: |
+            ios-lfs-v1-${{ hashFiles('.gitattributes') }}-
+            ios-lfs-v1-
+
+      - name: Download missing objects and check out iOS assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git lfs pull --exclude="$IOS_LFS_EXCLUDE"
+          git lfs ls-files --long --exclude="$IOS_LFS_EXCLUDE" > "$RUNNER_TEMP/ios-lfs-files"
+          if grep -E '^[0-9a-f]{64} - ' "$RUNNER_TEMP/ios-lfs-files"; then
+            echo "::error::Required LFS assets are still pointers"
+            exit 1
+          fi
+
+      - name: Save iOS LFS objects before Godot import
+        if: steps.lfs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs_cache.outputs.cache-primary-key }}
 
       - name: Validate export_presets.cfg encoding (UTF-8 without BOM)
         run: |
