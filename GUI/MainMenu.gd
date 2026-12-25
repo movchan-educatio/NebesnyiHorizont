@@ -42,6 +42,7 @@ const OTHER_SCREEN := "res://GUI/OtherSettingsScreen.tscn"
 const HELP_SCREEN := "res://GUI/HelpScreen.tscn"
 const CONTROLS_SCREEN := "res://GUI/ControlsScreen.tscn"
 const DRONE_SCREEN := "res://GUI/DroneSelectScreen.tscn"
+const WORKSHOP_SCREEN := "res://workshop/scenes/drone_workshop.tscn"
 const OPTIONS_SCREEN := "res://GUI/OptionsMenu.tscn"
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const LocScript = preload("res://scripts/util/localization_manager.gd")
@@ -2336,6 +2337,13 @@ func _build_3d_drone_card() -> Control:
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	view_bar.add_child(sp)
 
+	var workshop_btn := MenuUI.feel_button(_ui_text("⚙ Майстерня", "⚙ Workshop"), 28, false)
+	workshop_btn.name = "MainMenuWorkshopCardButton"
+	workshop_btn.add_theme_font_size_override("font_size", 11)
+	workshop_btn.custom_minimum_size = Vector2(118, 28)
+	workshop_btn.pressed.connect(_open_workshop)
+	view_bar.add_child(workshop_btn)
+
 	# Interactive model viewport.
 	_viewport_container = SubViewportContainer.new()
 	_viewport_container.stretch = true
@@ -2751,6 +2759,12 @@ func _build_top_telemetry_bar() -> Control:
 	_lang_btn.pressed.connect(_on_toggle_language)
 	hbox.add_child(_lang_btn)
 
+	var workshop_top_btn := MenuUI.feel_button(_ui_text("🔧 Майстерня", "🔧 Workshop"), 34, false)
+	workshop_top_btn.name = "MainMenuWorkshopButton"
+	workshop_top_btn.custom_minimum_size.x = 122
+	workshop_top_btn.pressed.connect(_open_workshop)
+	hbox.add_child(workshop_top_btn)
+
 	var hud_btn := MenuUI.feel_button(_ui_text("🎛 HUD", "🎛 HUD"), 34, false)
 	hud_btn.name = "MainMenuHudEditorButton"
 	hud_btn.custom_minimum_size.x = 92
@@ -2762,6 +2776,12 @@ func _build_top_telemetry_bar() -> Control:
 	settings_btn.pressed.connect(_open_settings_overlay)
 	hbox.add_child(settings_btn)
 	return bar
+
+
+func _open_workshop() -> void:
+	Global.workshop_return_scene = "res://GUI/MainMenu.tscn"
+	Global.workshop_initial_preset = Global.drone_preset
+	_go(WORKSHOP_SCREEN)
 
 
 func _open_hud_editor() -> void:
@@ -2823,6 +2843,7 @@ func _build_ufds_ribbon() -> Control:
 		{"key": Global.PlayMode.TRAINING, "icon": "🌲", "title": "Фрістайл", "en": "Freestyle", "action": func(): _select_mode(Global.PlayMode.TRAINING)},
 		{"key": Global.PlayMode.COMBAT, "icon": "⚔️", "title": "Бойовий", "en": "Combat", "action": func(): _select_mode(Global.PlayMode.COMBAT)},
 		{"key": "hangar", "icon": "🛸", "title": "Ангар", "en": "Fleet Hangar", "action": func(): _go(DRONE_SCREEN)},
+		{"key": "workshop", "icon": "🔧", "title": "Майстерня", "en": "Workshop", "action": func(): _open_workshop()},
 		{"key": "calibration", "icon": "🕹️", "title": "Калібрування", "en": "RC Calibration", "action": func(): _go(CALIBRATION_SCREEN)},
 		{"key": "settings", "icon": "⚙️", "title": "Налаштування", "en": "Settings", "action": func(): _go(GRAPHICS_SCREEN)}
 	]

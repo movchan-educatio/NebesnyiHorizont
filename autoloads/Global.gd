@@ -117,6 +117,10 @@ var drone_preset: int = 0
 ## If empty, defaults to MainMenu.
 var calibration_return_scene := ""
 
+## Target scene to return to from Drone Workshop and optional initial drone preset.
+var workshop_return_scene := ""
+var workshop_initial_preset: int = -1
+
 
 func get_difficulty_name() -> String:
 	var is_en := _is_english()

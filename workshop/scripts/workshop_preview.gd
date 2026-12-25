@@ -1,0 +1,691 @@
+class_name WorkshopPreview
+extends SubViewportContainer
+
+## Isolated 3D preview container (`WorkshopPreview`) for DRONE WORKSHOP.
+## Runs zero flight physics, AI, or combat logic while rendering a real-time
+## studio turntable with:
+##   - Orbital camera (360° + inertia + pinch-zoom + 8 quick angles + zone autofocus)
+##   - 5 lighting presets via WorkshopEnvironment (STUDIO/DAYLIGHT/SUNSET/NIGHT/OUTDOOR)
+##   - Accurate ray-vs-mesh 3D part clicking without PhysicsBody overhead
+##   - Subtle Fresnel rim highlighting that preserves the real color/PBR finish
+##   - 4 propeller spin preview modes (Stopped / Slow / Idle / High Speed)
+##   - QualityManager LOW/MEDIUM/HIGH scaling and full VRAM cleanup on exit
+
+signal drone_loaded(preset_index: int, classification: Dictionary)
+signal part_clicked(zone_id: String, mesh_name: String, is_protected: bool)
+signal spin_mode_changed(spin_mode: int)
+
+enum SpinMode {
+	STOPPED = 0,
+	SLOW = 1,
+	IDLE = 2,
+	HIGH_SPEED = 3,
+}
+
+const SPIN_RPMS := {
+	SpinMode.STOPPED: 0.0,
+	SpinMode.SLOW: 85.0,
+	SpinMode.IDLE: 260.0,
+	SpinMode.HIGH_SPEED: 780.0,
+}
+
+const TARGET_DISPLAY_SIZE := 1.05
+const CLICK_MAX_DRAG_PX := 9.0
+const CLICK_MAX_TIME_MS := 380
+
+const HIGHLIGHT_SHADER: Shader = preload("res://workshop/shaders/workshop_highlight.gdshader")
+const WorkshopEnvScene: PackedScene = preload("res://workshop/scenes/workshop_environment.tscn")
+const WorkshopEnvironmentScript = preload("res://workshop/scripts/workshop_environment.gd")
+const WorkshopCameraScript = preload("res://workshop/scripts/workshop_camera.gd")
+const PartClassifier = preload("res://workshop/scripts/drone_part_classifier.gd")
+
+var _sub_viewport: SubViewport = null
+var _studio_env: WorkshopEnvironmentScript = null
+var _camera: WorkshopCameraScript = null
+var _drone_root: Node3D = null
+var _current_model: Node3D = null
+
+var _preset_index: int = -1
+var _classification: Dictionary = {}
+var _model_bounds: AABB = AABB()
+
+# Highlight state (preserves original material_overlay on every mesh)
+var _highlight_mat_normal: ShaderMaterial = null
+var _highlight_mat_protected: ShaderMaterial = null
+var _highlighted_overlays: Dictionary = {} # MeshInstance3D -> original Material (or null)
+var _highlight_enabled: bool = true
+var _active_highlight_zones: Array[String] = []
+
+# Propeller spin state
+var _spin_mode: int = SpinMode.IDLE
+var _blur_disks: Array[MeshInstance3D] = []
+
+# Mesh triangle cache for instant 3D click picking (cleared when model switches)
+var _mesh_faces_cache: Dictionary = {} # instance_id -> PackedVector3Array
+
+# Pointer tracking to distinguish a click/tap from an orbit drag
+var _press_pos: Vector2 = Vector2.ZERO
+var _press_time_ms: int = 0
+var _press_dragged: bool = false
+var _pointer_down: bool = false
+
+
+func _ready() -> void:
+	stretch = true
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	focus_mode = Control.FOCUS_CLICK
+	_ensure_scene_rig()
+	apply_quality_settings()
+	if not gui_input.is_connected(_on_gui_input):
+		gui_input.connect(_on_gui_input)
+	if not resized.is_connected(_on_container_resized):
+		resized.connect(_on_container_resized)
+
+
+func _ensure_scene_rig() -> void:
+	if _sub_viewport != null and is_instance_valid(_sub_viewport):
+		return
+
+	_sub_viewport = get_node_or_null("SubViewport") as SubViewport
+	if _sub_viewport == null:
+		_sub_viewport = SubViewport.new()
+		_sub_viewport.name = "SubViewport"
+		add_child(_sub_viewport)
+
+	_sub_viewport.own_world_3d = true
+	_sub_viewport.transparent_bg = false
+	_sub_viewport.handle_input_locally = false
+	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+
+	_studio_env = _sub_viewport.get_node_or_null("WorkshopEnvironment") as WorkshopEnvironmentScript
+	if _studio_env == null:
+		_studio_env = WorkshopEnvScene.instantiate() as WorkshopEnvironmentScript
+		_studio_env.name = "WorkshopEnvironment"
+		_sub_viewport.add_child(_studio_env)
+
+	_camera = _sub_viewport.get_node_or_null("WorkshopCamera") as WorkshopCameraScript
+	if _camera == null:
+		_camera = WorkshopCameraScript.new()
+		_camera.name = "WorkshopCamera"
+		_sub_viewport.add_child(_camera)
+
+	_drone_root = _sub_viewport.get_node_or_null("DroneRoot") as Node3D
+	if _drone_root == null:
+		_drone_root = Node3D.new()
+		_drone_root.name = "DroneRoot"
+		_sub_viewport.add_child(_drone_root)
+
+	_highlight_mat_normal = ShaderMaterial.new()
+	_highlight_mat_normal.shader = HIGHLIGHT_SHADER
+	_highlight_mat_normal.set_shader_parameter("highlight_color", Color("36D9FF"))
+	_highlight_mat_normal.set_shader_parameter("rim_power", 2.5)
+	_highlight_mat_normal.set_shader_parameter("intensity", 0.62)
+
+	_highlight_mat_protected = ShaderMaterial.new()
+	_highlight_mat_protected.shader = HIGHLIGHT_SHADER
+	_highlight_mat_protected.set_shader_parameter("highlight_color", Color("FFBF47"))
+	_highlight_mat_protected.set_shader_parameter("rim_power", 2.4)
+	_highlight_mat_protected.set_shader_parameter("intensity", 0.58)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and _sub_viewport != null and is_instance_valid(_sub_viewport):
+		_sub_viewport.render_target_update_mode = (
+			SubViewport.UPDATE_WHEN_VISIBLE if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
+		)
+
+
+func _exit_tree() -> void:
+	release_resources()
+
+
+func release_resources() -> void:
+	clear_highlight()
+	_mesh_faces_cache.clear()
+	_blur_disks.clear()
+	if _current_model != null and is_instance_valid(_current_model):
+		_current_model.queue_free()
+	_current_model = null
+	if _sub_viewport != null and is_instance_valid(_sub_viewport):
+		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+func get_studio_environment() -> WorkshopEnvironmentScript:
+	_ensure_scene_rig()
+	return _studio_env
+
+
+func get_workshop_camera() -> WorkshopCameraScript:
+	_ensure_scene_rig()
+	return _camera
+
+
+func get_current_model() -> Node3D:
+	return _current_model
+
+
+func get_preset_index() -> int:
+	return _preset_index
+
+
+func get_classification() -> Dictionary:
+	return _classification
+
+
+func apply_quality_settings(level_override: int = -1) -> void:
+	_ensure_scene_rig()
+	var lvl := QualityManager.level() if level_override < 0 else clampi(level_override, QualityManager.Level.LOW, QualityManager.Level.HIGH)
+	var mobile := QualityManager.is_mobile_renderer()
+	var eco := QualityManager.is_eco_mode()
+
+	if _studio_env != null:
+		_studio_env.apply_quality_level(lvl)
+
+	match lvl:
+		QualityManager.Level.LOW:
+			_sub_viewport.scaling_3d_scale = 0.72 if (mobile or eco) else 0.82
+			_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED
+			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_2X
+			_sub_viewport.positional_shadow_atlas_size = 0
+		QualityManager.Level.MEDIUM:
+			_sub_viewport.scaling_3d_scale = 0.85 if mobile else 1.0
+			_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED if mobile else Viewport.MSAA_2X
+			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if not mobile else Viewport.SCREEN_SPACE_AA_DISABLED
+			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if mobile else Viewport.ANISOTROPY_8X
+			_sub_viewport.positional_shadow_atlas_size = 1024
+		_:
+			_sub_viewport.scaling_3d_scale = 0.92 if mobile else 1.0
+			_sub_viewport.msaa_3d = Viewport.MSAA_2X if mobile else Viewport.MSAA_4X
+			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X if mobile else Viewport.ANISOTROPY_16X
+			_sub_viewport.positional_shadow_atlas_size = 2048
+
+
+func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
+	_ensure_scene_rig()
+	var idx := clampi(preset_index, 0, maxi(DroneCatalog.count() - 1, 0))
+	clear_highlight()
+	_mesh_faces_cache.clear()
+	_blur_disks.clear()
+
+	if _current_model != null and is_instance_valid(_current_model):
+		_drone_root.remove_child(_current_model)
+		_current_model.queue_free()
+		_current_model = null
+
+	var prefer_hq := not (QualityManager.is_mobile_renderer() and QualityManager.level() == QualityManager.Level.LOW)
+	var model := DroneCatalog.attach_model(_drone_root, idx, prefer_hq)
+	if model == null:
+		return false
+
+	_current_model = model
+	_preset_index = idx
+	_current_model.set_meta("preset_index", idx)
+
+	# Workshop inspects the clean airframe without mounted combat guns obstructing frame/camera
+	var weapon_node := _current_model.get_node_or_null("MountedWeapon") as Node3D
+	if weapon_node != null:
+		weapon_node.visible = false
+
+	# Ensure exterior full visibility (all parts visible, blur disks driven by spin mode)
+	DroneCatalog.apply_ufds_fpv_visibility(_current_model, idx, Vector3.ZERO, true, false, false)
+
+	# Normalize scale so every drone (3" whoop to 2.8m hex) centers cleanly at y=0
+	_model_bounds = MenuUI.fit_preview_model(_current_model, TARGET_DISPLAY_SIZE, 0.0)
+	if _model_bounds.size.length_squared() < 0.0001:
+		_model_bounds = AABB(Vector3(-0.4, 0.0, -0.4), Vector3(0.8, 0.25, 0.8))
+
+	_collect_blur_disks()
+	_update_blur_disks_visibility()
+	_classification = PartClassifier.classify_model(_current_model, idx)
+
+	if _studio_env != null:
+		_studio_env.fit_floor_to_bounds(_model_bounds)
+	if _camera != null:
+		_update_fpv_camera_pose()
+		_camera.fit_to_bounds(_model_bounds, snap_camera)
+
+	drone_loaded.emit(_preset_index, _classification)
+	return true
+
+
+func _collect_blur_disks() -> void:
+	_blur_disks.clear()
+	if _current_model == null or not is_instance_valid(_current_model):
+		return
+	for node in _current_model.find_children("FpvPropBlurDisk", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi != null:
+			_blur_disks.append(mi)
+
+
+func _update_blur_disks_visibility() -> void:
+	var show_blur := (_spin_mode == SpinMode.HIGH_SPEED)
+	for disk in _blur_disks:
+		if disk == null or not is_instance_valid(disk):
+			continue
+		disk.visible = show_blur
+		if show_blur and disk.material_override is ShaderMaterial:
+			var sm := disk.material_override as ShaderMaterial
+			sm.set_shader_parameter("blur_alpha", 0.58)
+			sm.set_shader_parameter("rpm_norm", 0.92)
+
+
+func _update_fpv_camera_pose() -> void:
+	if _camera == null or _current_model == null or not is_instance_valid(_current_model):
+		return
+	var p := DroneCatalog.preset(_preset_index)
+	var cam_local: Vector3 = p.get("fpv_cam_pos", Vector3(0.0, 0.05, -0.06))
+	var tilt_deg := float(GameSettings.get_camera_tilt(_preset_index))
+	var fpv_fov := float(p.get("fpv_fov", 104.0))
+	# Place camera cleanly at the authored FPV lens position in workshop space
+	# (slightly behind nose edge so spinning front props & frame corners stay visible in FPV view)
+	var cam_world: Vector3 = _current_model.global_transform * cam_local
+	var model_scale := _current_model.scale.length() / sqrt(3.0)
+	var nudge := Vector3(0.0, 0.008 * model_scale, -0.012 * model_scale)
+	_camera.set_fpv_pose(cam_world + nudge, tilt_deg, maxf(fpv_fov, 100.0))
+
+
+func refresh_fpv_camera_tilt() -> void:
+	_update_fpv_camera_pose()
+
+
+# ----------------------------------------------------------------- Propeller Spin
+func get_spin_mode() -> int:
+	return _spin_mode
+
+
+func set_spin_mode(mode: int) -> void:
+	_spin_mode = clampi(mode, SpinMode.STOPPED, SpinMode.HIGH_SPEED)
+	_update_blur_disks_visibility()
+	spin_mode_changed.emit(_spin_mode)
+
+
+func cycle_spin_mode() -> int:
+	set_spin_mode((_spin_mode + 1) % 4)
+	return _spin_mode
+
+
+static func get_spin_mode_label(mode: int, english: bool = false) -> String:
+	match mode:
+		SpinMode.STOPPED:
+			return "Stopped" if english else "Стоп"
+		SpinMode.SLOW:
+			return "Slow" if english else "Повільно"
+		SpinMode.IDLE:
+			return "Idle" if english else "Холостий"
+		SpinMode.HIGH_SPEED:
+			return "High RPM" if english else "Макс. оберти"
+		_:
+			return "Idle" if english else "Холостий"
+
+
+func _process(delta: float) -> void:
+	if _current_model == null or not is_instance_valid(_current_model):
+		return
+	var rpm: float = float(SPIN_RPMS.get(_spin_mode, 0.0))
+	if rpm > 0.1:
+		var rpms: Array = [rpm, rpm, rpm, rpm, rpm, rpm]
+		DroneCatalog.animate_propellers(_current_model, delta, rpms)
+
+
+# ----------------------------------------------------------------- Highlighting
+func is_highlight_enabled() -> bool:
+	return _highlight_enabled
+
+
+func set_highlight_enabled(enabled: bool) -> void:
+	_highlight_enabled = enabled
+	if not _highlight_enabled:
+		_restore_overlays()
+	elif not _active_highlight_zones.is_empty():
+		_apply_highlight_to_zones(_active_highlight_zones)
+
+
+func highlight_zones(zone_ids: Array[String]) -> void:
+	_active_highlight_zones = zone_ids.duplicate()
+	_restore_overlays()
+	if not _highlight_enabled or _active_highlight_zones.is_empty():
+		return
+	_apply_highlight_to_zones(_active_highlight_zones)
+
+
+func highlight_category(category_id: String) -> void:
+	if category_id == "drones" or category_id.is_empty():
+		clear_highlight()
+		return
+	highlight_zones(PartClassifier.get_zones_for_category(category_id))
+
+
+func clear_highlight() -> void:
+	_active_highlight_zones.clear()
+	_restore_overlays()
+
+
+func _apply_highlight_to_zones(zone_ids: Array[String]) -> void:
+	var zmap: Dictionary = _classification.get("zone_to_meshes", {})
+	for zid in zone_ids:
+		if not zmap.has(zid):
+			continue
+		var mat := _highlight_mat_protected if PartClassifier.is_protected_zone(zid) else _highlight_mat_normal
+		var list: Array = zmap[zid]
+		for raw_mi in list:
+			var mi := raw_mi as MeshInstance3D
+			if mi == null or not is_instance_valid(mi):
+				continue
+			if not _highlighted_overlays.has(mi):
+				_highlighted_overlays[mi] = mi.material_overlay
+			mi.material_overlay = mat
+
+
+func _restore_overlays() -> void:
+	for raw_mi in _highlighted_overlays.keys():
+		var mi := raw_mi as MeshInstance3D
+		if mi != null and is_instance_valid(mi):
+			mi.material_overlay = _highlighted_overlays[raw_mi] as Material
+	_highlighted_overlays.clear()
+
+
+# ----------------------------------------------------------------- Category / Zone Autofocus
+func get_zones_bounds(zone_ids: Array[String]) -> AABB:
+	var zmap: Dictionary = _classification.get("zone_to_meshes", {})
+	var box := AABB()
+	var first := true
+	for zid in zone_ids:
+		if not zmap.has(zid):
+			continue
+		for raw_mi in zmap[zid]:
+			var mi := raw_mi as MeshInstance3D
+			if mi == null or not is_instance_valid(mi) or not mi.visible:
+				continue
+			var wb: AABB = mi.global_transform * mi.get_aabb()
+			if first:
+				box = wb
+				first = false
+			else:
+				box = box.merge(wb)
+	return box
+
+
+func focus_category(category_id: String) -> bool:
+	if _camera == null:
+		return false
+	if category_id == "drones":
+		clear_highlight()
+		_camera.set_quick_view("ISOMETRIC")
+		return true
+
+	var zones := PartClassifier.get_zones_for_category(category_id)
+	highlight_zones(zones)
+
+	# Special focus angle per category (Section 4 of DRONE_WORKSHOP_PLAN.md)
+	var box := get_zones_bounds(zones)
+	if box.size.length_squared() < 0.00001:
+		_camera.set_quick_view("ISOMETRIC")
+		return false
+
+	match category_id:
+		"battery":
+			_camera.focus_on_bounds(box, PI * 0.28, 0.52, 1.85)
+		"motors":
+			# Focus cleanly on a single front-right motor bell rather than all four at once
+			var motor_box := _pick_single_motor_bounds()
+			if motor_box.size.length_squared() > 0.00001:
+				_camera.focus_on_bounds(motor_box, PI - 0.65, 0.36, 2.35)
+			else:
+				_camera.focus_on_bounds(box, PI - 0.55, 0.36, 1.65)
+		"camera":
+			var cam_box := _pick_camera_focus_bounds(box)
+			_camera.focus_on_bounds(cam_box, PI - 0.28, 0.16, 2.05)
+		"propellers":
+			_camera.focus_on_bounds(box, PI - 0.42, 0.88, 1.55)
+		"antenna":
+			_camera.focus_on_bounds(box, 0.42, 0.44, 2.15)
+		"lighting":
+			_camera.focus_on_bounds(box, PI - 0.58, 0.22, 1.62)
+		"frame":
+			_camera.focus_on_bounds(box, PI - 0.55, 0.56, 1.58)
+		"accessories":
+			_camera.focus_on_bounds(box, PI - 0.72, 0.26, 1.68)
+		_:
+			_camera.focus_on_bounds(box, PI - 0.58, 0.34, 1.65)
+	return true
+
+
+func focus_zone(zone_id: String) -> bool:
+	if _camera == null:
+		return false
+	var zones: Array[String] = [zone_id]
+	highlight_zones(zones)
+	var box := get_zones_bounds(zones)
+	if box.size.length_squared() < 0.00001:
+		return false
+	var pref_yaw := PI - 0.52
+	var pref_pitch := 0.34
+	var zoom_m := 1.95
+	if zone_id == "camera_housing" or zone_id == "protected_lens":
+		box = _pick_camera_focus_bounds(box)
+		pref_yaw = PI - 0.28
+		pref_pitch = 0.16
+		zoom_m = 2.05
+	elif zone_id == "antenna":
+		pref_yaw = 0.38
+		pref_pitch = 0.44
+		zoom_m = 2.25
+	elif zone_id == "battery" or zone_id == "battery_strap":
+		pref_yaw = 0.48
+		pref_pitch = 0.52
+		zoom_m = 1.95
+	elif zone_id == "motors" or zone_id == "protected_copper":
+		var single_box := _pick_single_motor_bounds()
+		if single_box.size.length_squared() > 0.00001 and zone_id == "motors":
+			box = single_box
+		pref_yaw = PI - 0.65
+		pref_pitch = 0.34
+		zoom_m = 2.40
+	elif zone_id.begins_with("propellers"):
+		pref_yaw = PI - 0.42
+		pref_pitch = 0.84
+		zoom_m = 1.60
+	_camera.focus_on_bounds(box, pref_yaw, pref_pitch, zoom_m)
+	return true
+
+
+func _pick_camera_focus_bounds(fallback_box: AABB) -> AABB:
+	if _current_model == null or not is_instance_valid(_current_model):
+		return fallback_box
+	# Prefer dedicated lens bounds if present (always tight around the actual FPV camera)
+	var lens_box := get_zones_bounds(["protected_lens"])
+	if lens_box.size.length_squared() > 0.00001 and lens_box.size.length() < _model_bounds.size.length() * 0.45:
+		return lens_box.grow(maxf(lens_box.size.length() * 0.75, 0.075))
+	# If camera_housing is a combined dark-plastic mesh spanning the whole frame, focus around authored fpv_cam_pos
+	if fallback_box.size.length() > _model_bounds.size.length() * 0.48:
+		var p := DroneCatalog.preset(_preset_index)
+		var cam_local: Vector3 = p.get("fpv_cam_pos", Vector3(0.0, 0.05, -0.06))
+		var cam_world: Vector3 = _current_model.global_transform * cam_local
+		var half := Vector3.ONE * maxf(_model_bounds.size.length() * 0.12, 0.09)
+		return AABB(cam_world - half, half * 2.0)
+	return fallback_box
+
+
+func _pick_single_motor_bounds() -> AABB:
+	var zmap: Dictionary = _classification.get("zone_to_meshes", {})
+	if not zmap.has("motors"):
+		return AABB()
+	var best_mi: MeshInstance3D = null
+	var best_score := -INF
+	for raw_mi in zmap["motors"]:
+		var mi := raw_mi as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or not mi.visible:
+			continue
+		var wb: AABB = mi.global_transform * mi.get_aabb()
+		var c := wb.get_center()
+		# Prefer front-right motor (+X, -Z) so camera smoothly zooms to an unobstructed corner
+		var score := c.x * 1.4 - c.z * 1.6 + wb.size.length() * 2.5
+		if score > best_score:
+			best_score = score
+			best_mi = mi
+	if best_mi == null:
+		return AABB()
+	return best_mi.global_transform * best_mi.get_aabb()
+
+
+# ----------------------------------------------------------------- Input & 3D Part Picking
+func _on_container_resized() -> void:
+	if _camera != null and _model_bounds.size.length_squared() > 0.0001:
+		# Keep baseline framing synced if aspect ratio changed significantly
+		var was_iso := (_camera.get_active_view() == "ISOMETRIC")
+		if was_iso:
+			_camera.fit_to_bounds(_model_bounds, false)
+
+
+func _on_gui_input(event: InputEvent) -> void:
+	if _camera == null:
+		return
+
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_pointer_down = true
+				_press_pos = mb.position
+				_press_time_ms = Time.get_ticks_msec()
+				_press_dragged = false
+			else:
+				var was_click := _pointer_down and not _press_dragged \
+						and (Time.get_ticks_msec() - _press_time_ms) <= CLICK_MAX_TIME_MS \
+						and mb.position.distance_to(_press_pos) <= CLICK_MAX_DRAG_PX
+				_pointer_down = false
+				_camera.handle_viewport_input(event)
+				if was_click:
+					_handle_part_pick(mb.position)
+				accept_event()
+				return
+
+	elif event is InputEventMouseMotion and _pointer_down:
+		var mm := event as InputEventMouseMotion
+		if mm.position.distance_to(_press_pos) > CLICK_MAX_DRAG_PX:
+			_press_dragged = true
+
+	elif event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.index == 0:
+			if st.pressed:
+				_pointer_down = true
+				_press_pos = st.position
+				_press_time_ms = Time.get_ticks_msec()
+				_press_dragged = false
+			else:
+				var was_tap := _pointer_down and not _press_dragged \
+						and (Time.get_ticks_msec() - _press_time_ms) <= CLICK_MAX_TIME_MS \
+						and st.position.distance_to(_press_pos) <= CLICK_MAX_DRAG_PX * 1.4
+				_pointer_down = false
+				_camera.handle_viewport_input(event)
+				if was_tap:
+					_handle_part_pick(st.position)
+				accept_event()
+				return
+
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.index > 0 or sd.position.distance_to(_press_pos) > CLICK_MAX_DRAG_PX * 1.4:
+			_press_dragged = true
+
+	_camera.handle_viewport_input(event)
+	accept_event()
+
+
+func _handle_part_pick(container_pos: Vector2) -> void:
+	var hit := pick_part_at(container_pos)
+	if hit.is_empty():
+		return
+	var zone_id: String = str(hit["zone"])
+	var mesh_name: String = str(hit["mesh_name"])
+	var is_prot: bool = PartClassifier.is_protected_zone(zone_id)
+	focus_zone(zone_id)
+	part_clicked.emit(zone_id, mesh_name, is_prot)
+
+
+## Accurate physics-free 3D picking against all visible drone meshes.
+func pick_part_at(container_pos: Vector2) -> Dictionary:
+	if _camera == null or _sub_viewport == null or _current_model == null or not is_instance_valid(_current_model):
+		return {}
+	var c_size := size
+	if c_size.x < 4.0 or c_size.y < 4.0:
+		return {}
+
+	var vp_size := Vector2(_sub_viewport.size)
+	var vp_pos := Vector2(
+		container_pos.x * (vp_size.x / c_size.x),
+		container_pos.y * (vp_size.y / c_size.y)
+	)
+	var ray_origin := _camera.project_ray_origin(vp_pos)
+	var ray_dir := _camera.project_ray_normal(vp_pos)
+
+	var mesh_to_zone: Dictionary = _classification.get("mesh_to_zone", {})
+	var best_dist := INF
+	var best_mi: MeshInstance3D = null
+	var best_zone := ""
+
+	for raw_mi in mesh_to_zone.keys():
+		var mi := raw_mi as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or not mi.visible or mi.mesh == null:
+			continue
+		var inv_xf := mi.global_transform.affine_inverse()
+		var local_orig := inv_xf * ray_origin
+		var local_dir := (inv_xf.basis * ray_dir).normalized()
+		if local_dir.length_squared() < 0.0001:
+			continue
+
+		var aabb := mi.get_aabb()
+		var aabb_hit = aabb.intersects_ray(local_orig, local_dir)
+		if aabb_hit == null:
+			continue
+
+		# Narrow phase: exact triangle intersection for moderate meshes, AABB hit fallback for ultra-dense meshes
+		var hit_world := Vector3.ZERO
+		var found_hit := false
+		var faces := _get_cached_faces(mi)
+		if faces.size() > 0 and faces.size() <= 24000:
+			var best_local_t := INF
+			var best_local_pt := Vector3.ZERO
+			for i in range(0, faces.size() - 2, 3):
+				var res = Geometry3D.ray_intersects_triangle(local_orig, local_dir, faces[i], faces[i + 1], faces[i + 2])
+				if res != null:
+					var pt := res as Vector3
+					var t := (pt - local_orig).dot(local_dir)
+					if t > 0.0 and t < best_local_t:
+						best_local_t = t
+						best_local_pt = pt
+						found_hit = true
+			if found_hit:
+				hit_world = mi.global_transform * best_local_pt
+		else:
+			found_hit = true
+			hit_world = mi.global_transform * (aabb_hit as Vector3)
+
+		if found_hit:
+			var world_d := ray_origin.distance_to(hit_world)
+			if world_d < best_dist:
+				best_dist = world_d
+				best_mi = mi
+				best_zone = str(mesh_to_zone[mi])
+
+	if best_mi == null:
+		return {}
+	return {
+		"mesh": best_mi,
+		"mesh_name": String(best_mi.name),
+		"zone": best_zone,
+		"distance": best_dist,
+	}
+
+
+func _get_cached_faces(mi: MeshInstance3D) -> PackedVector3Array:
+	var iid := mi.get_instance_id()
+	if _mesh_faces_cache.has(iid):
+		return _mesh_faces_cache[iid] as PackedVector3Array
+	var faces := mi.mesh.get_faces() if mi.mesh != null else PackedVector3Array()
+	_mesh_faces_cache[iid] = faces
+	return faces

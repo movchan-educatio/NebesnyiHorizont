@@ -3,6 +3,7 @@
 extends Control
 
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
+const WORKSHOP_SCENE := "res://workshop/scenes/drone_workshop.tscn"
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const GlbMaterialUtilsScript = preload("res://scripts/util/glb_material_utils.gd")
 const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
@@ -198,9 +199,22 @@ func _build() -> void:
 	right.add_child(_info)
 
 	_pending = Global.drone_preset
+	var action_row := HBoxContainer.new()
+	action_row.add_theme_constant_override("separation", 8)
+	right.add_child(action_row)
+
 	_choose = MenuUI.button("ОБРАТИ ЦЕЙ ДРОН", 40 if short_screen else 48)
+	_choose.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_choose.pressed.connect(_apply_pending)
-	right.add_child(_choose)
+	action_row.add_child(_choose)
+
+	var workshop_btn := MenuUI.button(
+			"🔧 DRONE WORKSHOP" if MenuUI.is_english() else "🔧 МАЙСТЕРНЯ ДРОНІВ",
+			40 if short_screen else 48)
+	workshop_btn.name = "HangarWorkshopButton"
+	workshop_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	workshop_btn.pressed.connect(_open_workshop)
+	action_row.add_child(workshop_btn)
 
 	_confirm = MenuUI.body("", 15, MenuUI.ACCENT)
 	_confirm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -758,6 +772,12 @@ func _process(delta: float) -> void:
 				DroneCatalog.animate_propellers(m as Node3D, delta)
 	if _diorama != null:
 		_diorama.step(delta)
+
+
+func _open_workshop() -> void:
+	Global.workshop_return_scene = "res://GUI/DroneSelectScreen.tscn"
+	Global.workshop_initial_preset = _pending
+	get_tree().change_scene_to_file(WORKSHOP_SCENE)
 
 
 func _go_back() -> void:

@@ -1,0 +1,31 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://workshop/scripts/workshop_preview.gd" id="1_preview_script"]
+[ext_resource type="PackedScene" path="res://workshop/scenes/workshop_environment.tscn" id="2_env_scene"]
+[ext_resource type="Script" path="res://workshop/scripts/workshop_camera.gd" id="3_camera_script"]
+
+[node name="WorkshopPreview" type="SubViewportContainer"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+stretch = true
+script = ExtResource("1_preview_script")
+
+[node name="SubViewport" type="SubViewport" parent="."]
+handle_input_locally = false
+own_world_3d = true
+size = Vector2i(1280, 720)
+render_target_update_mode = 3
+
+[node name="WorkshopEnvironment" parent="SubViewport" instance=ExtResource("2_env_scene")]
+
+[node name="WorkshopCamera" type="Camera3D" parent="SubViewport"]
+current = true
+fov = 38.0
+near = 0.015
+far = 120.0
+script = ExtResource("3_camera_script")
+
+[node name="DroneRoot" type="Node3D" parent="SubViewport"]

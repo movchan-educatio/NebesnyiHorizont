@@ -123,7 +123,10 @@ var _ctrl_dead_lbl: Label = null
 var _ctrl_smooth_lbl: Label = null
 var _hangar_filter_btns: Dictionary = {}
 var _hangar_shell_btn: Button = null
+const WORKSHOP_SCENE := "res://workshop/scenes/drone_workshop.tscn"
 const Paint := preload("res://scripts/util/FreestylePaint.gd")
+var _hero_workshop_btn: Button = null
+var _hangar_workshop_btn: Button = null
 var _paint_btn: Button
 var _paint_panel: Control
 var _paint_specs: Control
@@ -1913,6 +1916,16 @@ func _build_3d_hero() -> Control:
 	# Removed duplicate АНГАР (already in left sidebar) and ↻ shell-spin buttons.
 
 	bottom_selector.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
+
+	if not is_pause_mode:
+		var hero_ws_btn := _button("WORKSHOP" if MenuUI.is_english() else "МАЙСТЕРНЯ", 48, false, "secondary")
+		hero_ws_btn.name = "HeroWorkshopButton"
+		_hero_workshop_btn = hero_ws_btn
+		hero_ws_btn.add_theme_font_size_override("font_size", _fs(14))
+		hero_ws_btn.custom_minimum_size = Vector2(_ui_sz(146), maxf(46, _ui_sz(54)))
+		hero_ws_btn.size_flags_vertical = Control.SIZE_SHRINK_END
+		hero_ws_btn.pressed.connect(func(): _open_drone_workshop(Global.drone_preset))
+		bottom_selector.add_child(hero_ws_btn)
 
 	var play_text := "ПРОДОВЖИТИ ПОЛІТ" if is_pause_mode else "ПОЧАТИ ВИЛІТ"
 	var play_btn := _button(play_text, 54, true, "primary")
@@ -4122,6 +4135,24 @@ func _update_map_cards(row: HBoxContainer) -> void:
 	_update_play_caption()
 
 
+func _open_drone_workshop(preset_idx: int) -> void:
+	if _async_load_active or _handing_off_loading:
+		return
+	Global.workshop_return_scene = "res://GUI/mobile/MobileMenu.tscn"
+	Global.workshop_initial_preset = clampi(preset_idx, 0, maxi(DroneCatalog.count() - 1, 0))
+	DroneCatalog.flush_prefetch()
+	if _prefetch_timer != null and is_instance_valid(_prefetch_timer):
+		_prefetch_timer.stop()
+	_set_viewport_3d_active(_hero_viewport, false)
+	_set_viewport_3d_active(_hangar_viewport, false)
+	_set_viewport_3d_active(_radio_viewport, false)
+	var sl := get_node_or_null("/root/SceneLoader")
+	if sl != null and sl.has_method("start_menu_load"):
+		if bool(sl.call("start_menu_load", WORKSHOP_SCENE)):
+			return
+	get_tree().change_scene_to_file(WORKSHOP_SCENE)
+
+
 func _launch(combat_training: bool = false) -> void:
 	if _async_load_active or _handing_off_loading:
 		return
@@ -4543,6 +4574,14 @@ func _build_drone() -> void:
 	sel_bar.add_child(_hangar_select_btn)
 	_build_paint_controls(ov_box, info_panel, sel_bar)
 
+	var hangar_ws_btn := _button("WORKSHOP" if is_en else "МАЙСТЕРНЯ", 48, false, "secondary")
+	hangar_ws_btn.name = "HangarWorkshopButton"
+	_hangar_workshop_btn = hangar_ws_btn
+	hangar_ws_btn.add_theme_font_size_override("font_size", _fs(13))
+	hangar_ws_btn.custom_minimum_size = Vector2(_ui_sz(120), _fs(48))
+	hangar_ws_btn.pressed.connect(func(): _open_drone_workshop(_hangar_preview_idx))
+	sel_bar.add_child(hangar_ws_btn)
+
 	var hangar_shell_btn := _button("", 48, false, "secondary")
 	_hangar_shell_btn = hangar_shell_btn
 	hangar_shell_btn.name = "HangarShellSpinButton"
@@ -4688,6 +4727,9 @@ func _refresh_paint(placing := false) -> void:
 	_paint_specs.visible = not studio
 	_hangar_select_btn.visible = not studio
 	_hangar_shell_btn.visible = not studio
+	if _hangar_workshop_btn != null and is_instance_valid(_hangar_workshop_btn):
+		_hangar_workshop_btn.visible = not studio
+		_hangar_workshop_btn.text = "WORKSHOP" if english else "МАЙСТЕРНЯ"
 	_style_reset.visible = studio
 	_style_save.visible = studio
 	_paint_btn.text = ("HANGAR" if english else "АНГАР") if studio else ("STUDIO" if english else "СТИЛЬ")
@@ -6862,6 +6904,10 @@ func _apply_language_in_place() -> void:
 		if _hero_play_btn != null and is_instance_valid(_hero_play_btn):
 			_hero_play_btn.text = ("CONTINUE FLIGHT" if is_en else "ПРОДОВЖИТИ ПОЛІТ") if is_pause_mode \
 					else ("START SORTIE" if is_en else "ПОЧАТИ ВИЛІТ")
+		if _hero_workshop_btn != null and is_instance_valid(_hero_workshop_btn):
+			_hero_workshop_btn.text = "WORKSHOP" if is_en else "МАЙСТЕРНЯ"
+		if _hangar_workshop_btn != null and is_instance_valid(_hangar_workshop_btn):
+			_hangar_workshop_btn.text = "WORKSHOP" if is_en else "МАЙСТЕРНЯ"
 		_update_hero_drone_info(Global.drone_preset)
 
 		for fk in _hangar_filter_btns.keys():
@@ -6945,6 +6991,8 @@ func _reset_screen_refs() -> void:
 	_hero_tut_btn = null
 	_start_hint = null
 	_hero_play_btn = null
+	_hero_workshop_btn = null
+	_hangar_workshop_btn = null
 	_ctrl_dead_lbl = null
 	_ctrl_smooth_lbl = null
 	_hangar_filter_btns.clear()
