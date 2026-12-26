@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_back, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, specular_schlick_ggx;
 
 // Studio cyclorama floor with soft elliptical contact shadow under the drone
 // and optional subtle floor sheen on Medium/High quality tiers.
@@ -99,7 +99,7 @@ void fragment() {
 
 	// Subtle precision studio reference ring on the turntable floor
 	float ring_dist = abs(radial - ring_radius);
-	float ring_line = (1.0 - smoothstep(0.002, 0.009, ring_dist)) * ring_opacity * edge_fade;
+	float ring_line = (1.0 - smoothstep(0.001, 0.003 + fwidth(radial), ring_dist)) * ring_opacity * edge_fade;
 
 	// Subtle directional ticks at 90-degree intervals
 	float angle = atan(p.x, p.y);
@@ -108,16 +108,20 @@ void fragment() {
 		* (1.0 - smoothstep(ring_radius + 0.04, ring_radius + 0.045, radial));
 	float tick_line = cross_mask * tick_band * ring_opacity * 0.75 * edge_fade;
 
+	if (floor_pattern_mode == 0 && ring_opacity > 0.0) {
+		base_floor *= 1.0 - 0.74*smoothstep(ring_radius+0.018, ring_radius+0.026, radial);
+		tick_line = 0.0;
+	}
 	vec3 col = mix(base_floor, shadow_color, shadow_mask);
 	col += ring_color * (ring_line + tick_line) + pattern_glow * (1.0 - shadow_mask * 0.72);
 
 	// Slight floor brightening near center to emulate studio bounce on Medium/High
 	float bounce = (1.0 - smoothstep(0.0, floor_radius * 0.65, radial)) * sheen_strength * (1.0 - shadow_mask * 0.8);
-	col += vec3(bounce);
+	col += vec3(bounce*(1.0-shadow_mask));
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
 	ROUGHNESS = clamp(floor_roughness + extra_rough + shadow_mask * 0.20, 0.42, 0.98);
 	METALLIC = floor_metallic * (1.0 - shadow_mask);
 	SPECULAR = mix(0.16, 0.04, shadow_mask);
-	ALPHA = clamp(edge_fade * (0.76 + shadow_mask * 0.24), 0.0, 1.0);
+	ALPHA = clamp(edge_fade * (0.95 + shadow_mask * 0.05), 0.0, 1.0);
 }

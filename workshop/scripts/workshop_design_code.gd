@@ -148,6 +148,7 @@ static func _reconstruct_validated_config(d: Dictionary, current_preset_idx: int
 	var resolved_id := str(DroneCatalog.preset(resolved_idx).get("id", "freestyle_5"))
 	var cfg := ConfigScript.create_default(resolved_idx, resolved_id) as ConfigScript
 
+	cfg.finish_id = str(d.get("fx", ""))
 	var bname := str(d.get("n", "Imported")).strip_edges().substr(0, 32)
 	cfg.build_name = bname if not bname.is_empty() else "Imported"
 
@@ -286,6 +287,8 @@ static func _build_delta_payload(cfg: ConfigScript) -> Dictionary:
 		"p": cfg.drone_preset_index,
 		"d": cfg.drone_id,
 	}
+	if not cfg.finish_id.is_empty():
+		out["fx"] = cfg.finish_id
 	if not cfg.build_name.is_empty() and cfg.build_name != "Factory":
 		out["n"] = cfg.build_name.substr(0, 32)
 

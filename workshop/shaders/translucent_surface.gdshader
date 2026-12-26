@@ -6,6 +6,11 @@ render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specula
 // pre-pass with zero sorting glitches, while translucent blades exhibit realistic Fresnel
 // edge thickness, crisp studio clearcoat reflections, and clean LOWSPEC performance.
 
+uniform bool is_crystal = false;
+uniform int finish_id = 0;
+uniform sampler2D finish_mask : filter_linear_mipmap, repeat_enable;
+uniform vec3 part_center;
+uniform vec3 part_extent = vec3(1.0);
 uniform vec3 base_color : source_color = vec3(0.0, 0.898, 1.0);
 uniform vec3 secondary_color : source_color = vec3(1.0, 1.0, 1.0);
 uniform float opacity_val : hint_range(0.18, 0.96) = 0.54;
@@ -40,6 +45,15 @@ void fragment() {
 	float rough = clamp(roughness_val, 0.06, 0.90);
 	float cc = quality_tier == 0 ? 0.0 : clearcoat_val;
 
+	if (finish_id == 1) {
+		vec3 p = (v_local_p-part_center)/part_extent;
+		float flurry = texture(finish_mask,(p.xz+p.yy*0.17)*2.1).b;
+		float frost = is_crystal ? smoothstep(0.42,0.85,flurry)*0.62 :
+			smoothstep(0.88,1.39,length(p.xz)*0.79+flurry*0.47);
+		edge_col = mix(edge_col*(0.23+0.74*flurry),vec3(0.68,0.87,0.98),frost*0.83+0.14*fresnel);
+		alpha = clamp(alpha+0.24*frost+0.09*flurry,0.54,0.94);
+		rough = 0.16 + frost*0.31;
+	}
 	float wear_sum = wear_params.x + wear_params.y + wear_params.z + wear_params.w;
 	if (wear_sum > 0.004) {
 		vec4 wm = texture(wear_mask_tex, v_local_p.xz * 7.5 + vec2(0.5));
@@ -53,7 +67,7 @@ void fragment() {
 	}
 
 	ALBEDO = clamp(edge_col, vec3(0.0), vec3(1.0));
-	METALLIC = 0.02;
+	METALLIC = 0.0;
 	ROUGHNESS = rough;
 	SPECULAR = specular_val;
 	// LOW tier omits dual-lobe clearcoat BRDF on translucent overdraw for mobile fill-rate

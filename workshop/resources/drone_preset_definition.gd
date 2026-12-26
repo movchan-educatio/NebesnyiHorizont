@@ -1,7 +1,7 @@
 class_name DronePresetDefinition
 extends Resource
 
-## Data-driven library of 12 curated Design Presets for DRONE WORKSHOP (Section 19).
+## Data-driven library of 13 curated Design Presets for DRONE WORKSHOP (Section 19).
 ## Every preset is a cohesive, visually balanced design (paint + PBR materials + livery +
 ## stickers + compatible modular parts + LEDs) verified for color harmony and airframe safety.
 ## Pure freestyle/motorsport artwork: zero flags or military emblems.
@@ -24,6 +24,7 @@ const StatsCalc = preload("res://workshop/resources/drone_stats_calculator.gd")
 @export var accent_hex: String = "#89939D"
 
 const PRESET_ORDER: Array[String] = [
+	"ice",
 	"stealth",
 	"cyberpunk",
 	"racing_red",
@@ -97,6 +98,12 @@ static func _ensure_registry() -> void:
 	if not _registry.is_empty():
 		return
 
+	_reg({
+		"id": "ice", "cat": "luxury", "ua": "Лід", "en": "Ice",
+		"desc_ua": "Темний карбон, льодові прожилки під інеєм, синя сталь і напівпрозорі лопаті.",
+		"desc_en": "Deep carbon, fractures beneath rime, blue steel and translucent blades.",
+		"primary": "#10384F", "secondary": "#79CDE9", "accent": "#D9EFF6",
+	})
 	_reg({
 		"id": "stealth", "cat": "dark",
 		"ua": "STEALTH", "en": "STEALTH",
@@ -197,6 +204,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 
 	var pdef := _registry[pid] as DronePresetDefinition
 	cfg.build_name = pdef.name_en
+	cfg.finish_id = pid
 	cfg.scheme_colors = {
 		"primary": pdef.primary_hex,
 		"secondary": pdef.secondary_hex,
@@ -210,6 +218,34 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 	var is_rotary := (af_class == "quad" or af_class == "hex")
 
 	match pid:
+		"ice":
+			_set_zones(cfg, {
+				"frame": ["#101B25", "carbon_matte"],
+				"body_primary": ["#31546C", "satin_paint"],
+				"body_secondary": ["#16334A", "carbon_matte"],
+				"accent": ["#79CDE9", "satin_paint"],
+				"motors": ["#176389", "anodized_aluminum"],
+				"propellers_front": ["#428DB5", "translucent_plastic"],
+				"propellers_rear": ["#477EA0", "translucent_plastic"],
+				"propellers_tips": ["#D9EFF6", "translucent_plastic"],
+				"prop_guards": ["#244C62", "tpu_rubber"],
+				"battery": ["#10384F", "gloss_paint"],
+				"battery_strap": ["#344558", "fabric"],
+				"camera_housing": ["#192E41", "carbon_matte"],
+				"antenna": ["#172535", "tpu_rubber"],
+				"landing_gear": ["#152532", "tpu_rubber"],
+				"hardware": ["#394E64", "satin_paint"],
+			})
+			if drone_preset_idx in [0,11,12]:
+				# Visual shell on the stock shafts. No motor or prop upgrade.
+				parts["motor_customized"] = true
+				parts["motor_vented_cover"] = true
+				parts["motor_bell_color"] = "#176389"
+				parts["motor_crown_color"] = "#749BB1"
+				parts["motor_nut_color"] = "#B1BCC6"
+				parts["motor_band_color"] = "#284559"
+			led["customized"] = true
+			led["enabled"] = false
 		"stealth":
 			_set_zones(cfg, {
 				"frame": ["#16191D", "carbon_matte"],
@@ -221,7 +257,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				"propellers_rear": ["#16191D", "translucent_plastic"],
 				"propellers_tips": ["#626C76", "matte_paint"],
 				"prop_guards": ["#16191D", "tpu_rubber"],
-				"battery": ["#16191D", "matte_paint"],
+				"battery": ["#26303B", "satin_paint"],
 				"battery_strap": ["#16191D", "fabric"],
 				"camera_housing": ["#25282D", "abs_plastic"],
 				"antenna": ["#16191D", "tpu_rubber"],
@@ -233,7 +269,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				"primary_color": "#16191D",
 				"secondary_color": "#25282D",
 				"accent_color": "#626C76",
-				"scale": 1.35, "intensity": 0.72, "symmetry": true, "scope": "body_frame",
+				"scale": 1.35, "intensity": 0.43, "symmetry": true, "scope": "body_frame",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "min_wing", "category": "minimal",
@@ -262,11 +298,11 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["motor_band_enabled"] = false
 				parts["motor_customized"] = true
 			if is_quad:
-				parts["accessories"] = ["acc_tpu_bumpers"]
+				parts["accessories"] = ["acc_cable_clips"]
 				parts["acc_color"] = "#25282D"
 				parts["acc_material"] = "tpu_rubber"
 			led["customized"] = true
-			led["enabled"] = true
+			led["enabled"] = false
 			led["sync_zones"] = true
 			led["mode"] = "breathing"
 			led["brightness"] = 0.65
@@ -280,24 +316,24 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				"body_primary": ["#16191D", "satin_paint"],
 				"body_secondary": ["#171B20", "carbon_gloss"],
 				"accent": ["#FF2E91", "tpu_rubber"],
-				"motors": ["#00E5FF", "anodized_aluminum"],
-				"propellers_front": ["#00E5FF", "translucent_plastic"],
+				"motors": ["#00B8BE", "anodized_aluminum"],
+				"propellers_front": ["#00B8BE", "translucent_plastic"],
 				"propellers_rear": ["#FF2E91", "translucent_plastic"],
 				"propellers_tips": ["#F5F7F8", "gloss_paint"],
 				"prop_guards": ["#16191D", "abs_plastic"],
 				"battery": ["#16191D", "gloss_paint"],
-				"battery_strap": ["#FF2E91", "fabric"],
+				"battery_strap": ["#293A49", "fabric"],
 				"camera_housing": ["#25282D", "abs_plastic"],
-				"antenna": ["#00E5FF", "tpu_rubber"],
+				"antenna": ["#00B8BE", "tpu_rubber"],
 				"landing_gear": ["#FF2E91", "tpu_rubber"],
-				"hardware": ["#00E5FF", "anodized_aluminum"],
+				"hardware": ["#00B8BE", "anodized_aluminum"],
 			})
 			cfg.set_livery({
 				"style_id": "cyber_tech",
 				"primary_color": "#16191D",
-				"secondary_color": "#00E5FF",
+				"secondary_color": "#00B8BE",
 				"accent_color": "#FF2E91",
-				"scale": 1.35, "intensity": 0.96, "symmetry": true, "scope": "body_battery",
+				"scale": 1.35, "intensity": 0.46, "symmetry": true, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "cyber_core", "category": "cyberpunk",
@@ -313,14 +349,14 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["propellers"] = "prop_3blade_acro"
 				parts["prop_material"] = "transparent"
 				parts["prop_color_mode"] = "front_rear"
-				parts["prop_front_color"] = "#00E5FF"
+				parts["prop_front_color"] = "#00B8BE"
 				parts["prop_rear_color"] = "#FF2E91"
 				parts["prop_hub_color"] = "#16191D"
 				parts["prop_tip_color"] = "#F5F7F8"
 				parts["prop_opacity"] = 0.54
 				parts["prop_customized"] = true
 				parts["motors"] = "motor_race_2306"
-				parts["motor_bell_color"] = "#00E5FF"
+				parts["motor_bell_color"] = "#00B8BE"
 				parts["motor_bell_material"] = "anodized_aluminum"
 				parts["motor_crown_color"] = "#16191D"
 				parts["motor_nut_color"] = "#FF2E91"
@@ -330,11 +366,11 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			if is_quad:
 				parts["antenna"] = "ant_dual_diversity"
 				parts["ant_color"] = "#16191D"
-				parts["ant_cap_color"] = "#00E5FF"
+				parts["ant_cap_color"] = "#00B8BE"
 				parts["ant_band_color"] = "#FF2E91"
 				parts["ant_customized"] = true
 				parts["accessories"] = ["acc_tpu_bumpers", "acc_cable_clips"]
-				parts["acc_color"] = "#FF2E91"
+				parts["acc_color"] = "#17334B"
 				parts["acc_material"] = "tpu_rubber"
 			led["customized"] = true
 			led["enabled"] = true
@@ -342,36 +378,36 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			led["front_rear_split"] = true
 			led["mode"] = "custom_two"
 			led["brightness"] = 1.65
-			led["primary_color"] = "#00E5FF"
+			led["primary_color"] = "#00B8BE"
 			led["secondary_color"] = "#FF2E91"
-			led["front_color"] = "#00E5FF"
+			led["front_color"] = "#00B8BE"
 			led["rear_color"] = "#FF2E91"
 			_set_led_zones(led, {"front": true, "rear": true, "arms": true, "motors": true, "underglow": true, "status": true})
 
 		"racing_red":
 			_set_zones(cfg, {
 				"frame": ["#16191D", "carbon_gloss"],
-				"body_primary": ["#D92332", "gloss_paint"],
+				"body_primary": ["#AE1020", "gloss_paint"],
 				"body_secondary": ["#F5F7F8", "gloss_paint"],
-				"accent": ["#D92332", "tpu_rubber"],
-				"motors": ["#D92332", "anodized_aluminum"],
-				"propellers_front": ["#D92332", "gloss_paint"],
+				"accent": ["#AE1020", "tpu_rubber"],
+				"motors": ["#AE1020", "anodized_aluminum"],
+				"propellers_front": ["#AE1020", "gloss_paint"],
 				"propellers_rear": ["#F5F7F8", "gloss_paint"],
 				"propellers_tips": ["#F5F7F8", "gloss_paint"],
-				"prop_guards": ["#D92332", "abs_plastic"],
-				"battery": ["#16191D", "gloss_paint"],
-				"battery_strap": ["#D92332", "fabric"],
+				"prop_guards": ["#AE1020", "abs_plastic"],
+				"battery": ["#A30F21", "gloss_paint"],
+				"battery_strap": ["#AE1020", "fabric"],
 				"camera_housing": ["#16191D", "abs_plastic"],
-				"antenna": ["#D92332", "tpu_rubber"],
+				"antenna": ["#AE1020", "tpu_rubber"],
 				"landing_gear": ["#16191D", "tpu_rubber"],
-				"hardware": ["#B9C2CA", "chrome"],
+				"hardware": ["#424D56", "brushed_metal"],
 			})
 			cfg.set_livery({
 				"style_id": "diagonal_stripes",
-				"primary_color": "#D92332",
+				"primary_color": "#AE1020",
 				"secondary_color": "#F5F7F8",
 				"accent_color": "#16191D",
-				"scale": 1.15, "intensity": 0.96, "symmetry": true, "scope": "body_battery",
+				"scale": 1.15, "intensity": 0.38, "symmetry": false, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "num_77", "category": "numbers",
@@ -387,13 +423,13 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["propellers"] = "prop_3blade_acro"
 				parts["prop_material"] = "solid_plastic"
 				parts["prop_color_mode"] = "front_rear"
-				parts["prop_front_color"] = "#D92332"
+				parts["prop_front_color"] = "#AE1020"
 				parts["prop_rear_color"] = "#F5F7F8"
 				parts["prop_hub_color"] = "#16191D"
 				parts["prop_tip_color"] = "#F5F7F8"
 				parts["prop_customized"] = true
 				parts["motors"] = "motor_race_2306"
-				parts["motor_bell_color"] = "#D92332"
+				parts["motor_bell_color"] = "#AE1020"
 				parts["motor_bell_material"] = "anodized_aluminum"
 				parts["motor_crown_color"] = "#16191D"
 				parts["motor_nut_color"] = "#F5F7F8"
@@ -402,7 +438,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["motor_customized"] = true
 			if is_quad:
 				parts["accessories"] = ["acc_aero_fin"]
-				parts["acc_color"] = "#D92332"
+				parts["acc_color"] = "#AE1020"
 				parts["acc_material"] = "tpu_rubber"
 			led["customized"] = true
 			led["enabled"] = true
@@ -411,35 +447,35 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			led["mode"] = "static"
 			led["brightness"] = 1.35
 			led["front_color"] = "#F5F7F8"
-			led["rear_color"] = "#D92332"
-			led["primary_color"] = "#D92332"
+			led["rear_color"] = "#AE1020"
+			led["primary_color"] = "#AE1020"
 			led["secondary_color"] = "#F5F7F8"
 			_set_led_zones(led, {"front": true, "rear": true, "arms": true, "motors": false, "underglow": false, "status": true})
 
 		"arctic":
 			_set_zones(cfg, {
-				"frame": ["#E9E9E5", "satin_paint"],
-				"body_primary": ["#F5F7F8", "gloss_paint"],
-				"body_secondary": ["#A2CFE8", "satin_paint"],
-				"accent": ["#A2CFE8", "tpu_rubber"],
+				"frame": ["#666D74", "satin_paint"],
+				"body_primary": ["#E0DDD1", "satin_paint"],
+				"body_secondary": ["#8B99A5", "satin_paint"],
+				"accent": ["#8B99A5", "tpu_rubber"],
 				"motors": ["#B9C2CA", "brushed_metal"],
-				"propellers_front": ["#A2CFE8", "translucent_plastic"],
+				"propellers_front": ["#8B99A5", "translucent_plastic"],
 				"propellers_rear": ["#E9E9E5", "translucent_plastic"],
-				"propellers_tips": ["#F5F7F8", "gloss_paint"],
+				"propellers_tips": ["#E0DDD1", "satin_paint"],
 				"prop_guards": ["#E9E9E5", "abs_plastic"],
 				"battery": ["#E9E9E5", "satin_paint"],
 				"battery_strap": ["#626C76", "fabric"],
-				"camera_housing": ["#E9E9E5", "abs_plastic"],
-				"antenna": ["#A2CFE8", "tpu_rubber"],
+				"camera_housing": ["#323940", "abs_plastic"],
+				"antenna": ["#8B99A5", "tpu_rubber"],
 				"landing_gear": ["#89939D", "tpu_rubber"],
 				"hardware": ["#B9C2CA", "chrome"],
 			})
 			cfg.set_livery({
 				"style_id": "arctic_camo",
-				"primary_color": "#F5F7F8",
-				"secondary_color": "#A2CFE8",
+				"primary_color": "#E0DDD1",
+				"secondary_color": "#8B99A5",
 				"accent_color": "#89939D",
-				"scale": 1.25, "intensity": 0.85, "symmetry": true, "scope": "body_battery",
+				"scale": 1.25, "intensity": 0.63, "symmetry": true, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "min_horizon", "category": "minimal",
@@ -448,27 +484,27 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			})
 			if is_rotary:
 				parts["propellers"] = "prop_3blade_acro"
-				parts["prop_material"] = "transparent"
+				parts["prop_material"] = "matte_plastic"
 				parts["prop_color_mode"] = "all"
-				parts["prop_all_color"] = "#A2CFE8"
+				parts["prop_all_color"] = "#8B99A5"
 				parts["prop_hub_color"] = "#E9E9E5"
-				parts["prop_tip_color"] = "#F5F7F8"
+				parts["prop_tip_color"] = "#E0DDD1"
 				parts["prop_opacity"] = 0.48
 				parts["prop_customized"] = true
 				parts["motors"] = "motor_freestyle_2207"
 				parts["motor_bell_color"] = "#B9C2CA"
 				parts["motor_bell_material"] = "brushed_metal"
 				parts["motor_crown_color"] = "#E9E9E5"
-				parts["motor_nut_color"] = "#A2CFE8"
+				parts["motor_nut_color"] = "#8B99A5"
 				parts["motor_band_enabled"] = true
-				parts["motor_band_color"] = "#A2CFE8"
+				parts["motor_band_color"] = "#8B99A5"
 				parts["motor_customized"] = true
 			led["customized"] = true
 			led["enabled"] = true
 			led["sync_zones"] = true
 			led["mode"] = "breathing"
 			led["brightness"] = 1.40
-			led["primary_color"] = "#A2CFE8"
+			led["primary_color"] = "#8B99A5"
 			led["secondary_color"] = "#00E5FF"
 			_set_led_zones(led, {"front": true, "rear": true, "arms": true, "motors": true, "underglow": false, "status": true})
 
@@ -479,12 +515,12 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				"body_secondary": ["#495449", "matte_paint"],
 				"accent": ["#254438", "tpu_rubber"],
 				"motors": ["#25282D", "matte_paint"],
-				"propellers_front": ["#454F3B", "abs_plastic"],
+				"propellers_front": ["#807956", "abs_plastic"],
 				"propellers_rear": ["#25282D", "abs_plastic"],
 				"propellers_tips": ["#A39976", "matte_paint"],
 				"prop_guards": ["#25282D", "tpu_rubber"],
 				"battery": ["#254438", "matte_paint"],
-				"battery_strap": ["#454F3B", "fabric"],
+				"battery_strap": ["#807956", "fabric"],
 				"camera_housing": ["#25282D", "abs_plastic"],
 				"antenna": ["#25282D", "tpu_rubber"],
 				"landing_gear": ["#16191D", "tpu_rubber"],
@@ -495,7 +531,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				"primary_color": "#254438",
 				"secondary_color": "#555D3D",
 				"accent_color": "#495449",
-				"scale": 1.25, "intensity": 0.96, "symmetry": false, "scope": "body_battery",
+				"scale": 2.05, "intensity": 0.71, "symmetry": false, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "tech_cg_mark", "category": "technical",
@@ -519,15 +555,15 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			_set_zones(cfg, {
 				"frame": ["#25282D", "carbon_matte"],
 				"body_primary": ["#C2AB83", "matte_paint"],
-				"body_secondary": ["#8C7353", "matte_paint"],
+				"body_secondary": ["#9B573D", "matte_paint"],
 				"accent": ["#967B59", "tpu_rubber"],
-				"motors": ["#343B43", "matte_paint"],
+				"motors": ["#AE7344", "brushed_metal"],
 				"propellers_front": ["#967B59", "abs_plastic"],
 				"propellers_rear": ["#25282D", "abs_plastic"],
 				"propellers_tips": ["#C2AB83", "matte_paint"],
-				"prop_guards": ["#8C7353", "tpu_rubber"],
-				"battery": ["#8C7353", "matte_paint"],
-				"battery_strap": ["#25282D", "fabric"],
+				"prop_guards": ["#9B573D", "tpu_rubber"],
+				"battery": ["#9B573D", "matte_paint"],
+				"battery_strap": ["#543727", "fabric"],
 				"camera_housing": ["#25282D", "abs_plastic"],
 				"antenna": ["#25282D", "tpu_rubber"],
 				"landing_gear": ["#25282D", "tpu_rubber"],
@@ -536,9 +572,9 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			cfg.set_livery({
 				"style_id": "desert_camo",
 				"primary_color": "#C2AB83",
-				"secondary_color": "#8C7353",
+				"secondary_color": "#9B573D",
 				"accent_color": "#967B59",
-				"scale": 1.25, "intensity": 0.96, "symmetry": false, "scope": "body_battery",
+				"scale": 1.25, "intensity": 0.42, "symmetry": false, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "tech_barcode", "category": "technical",
@@ -555,7 +591,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["prop_customized"] = true
 			if is_quad:
 				parts["accessories"] = ["acc_tpu_bumpers"]
-				parts["acc_color"] = "#8C7353"
+				parts["acc_color"] = "#9B573D"
 				parts["acc_material"] = "tpu_rubber"
 
 		"toxic":
@@ -570,18 +606,18 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				"propellers_tips": ["#42F568", "gloss_paint"],
 				"prop_guards": ["#B7FF21", "tpu_rubber"],
 				"battery": ["#16191D", "matte_paint"],
-				"battery_strap": ["#B7FF21", "fabric"],
+				"battery_strap": ["#323938", "fabric"],
 				"camera_housing": ["#16191D", "abs_plastic"],
 				"antenna": ["#B7FF21", "tpu_rubber"],
 				"landing_gear": ["#42F568", "tpu_rubber"],
-				"hardware": ["#B7FF21", "anodized_aluminum"],
+				"hardware": ["#66713C", "anodized_aluminum"],
 			})
 			cfg.set_livery({
 				"style_id": "geometric",
 				"primary_color": "#16191D",
 				"secondary_color": "#25282D",
 				"accent_color": "#B7FF21",
-				"scale": 1.25, "intensity": 0.96, "symmetry": true, "scope": "body_battery",
+				"scale": 1.25, "intensity": 0.51, "symmetry": true, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "ani_viper", "category": "animals",
@@ -595,7 +631,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			})
 			if is_rotary:
 				parts["propellers"] = "prop_4blade_grip"
-				parts["prop_material"] = "solid_plastic"
+				parts["prop_material"] = "transparent"
 				parts["prop_color_mode"] = "front_rear"
 				parts["prop_front_color"] = "#B7FF21"
 				parts["prop_rear_color"] = "#16191D"
@@ -622,27 +658,27 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 		"royal_gold":
 			_set_zones(cfg, {
 				"frame": ["#16191D", "carbon_gloss"],
-				"body_primary": ["#16191D", "gloss_paint"],
+				"body_primary": ["#16191D", "satin_paint"],
 				"body_secondary": ["#25282D", "carbon_gloss"],
-				"accent": ["#C7AA72", "anodized_aluminum"],
-				"motors": ["#C7AA72", "anodized_aluminum"],
+				"accent": ["#DE993E", "brushed_metal"],
+				"motors": ["#DE993E", "brushed_metal"],
 				"propellers_front": ["#16191D", "carbon_gloss"],
 				"propellers_rear": ["#16191D", "carbon_gloss"],
-				"propellers_tips": ["#C7AA72", "metallic_paint"],
-				"prop_guards": ["#16191D", "gloss_paint"],
-				"battery": ["#16191D", "gloss_paint"],
+				"propellers_tips": ["#DE993E", "metallic_paint"],
+				"prop_guards": ["#16191D", "satin_paint"],
+				"battery": ["#16191D", "satin_paint"],
 				"battery_strap": ["#16191D", "fabric"],
-				"camera_housing": ["#16191D", "anodized_aluminum"],
-				"antenna": ["#C7AA72", "anodized_aluminum"],
+				"camera_housing": ["#16191D", "brushed_metal"],
+				"antenna": ["#DE993E", "brushed_metal"],
 				"landing_gear": ["#16191D", "tpu_rubber"],
-				"hardware": ["#C7AA72", "anodized_aluminum"],
+				"hardware": ["#DE993E", "brushed_metal"],
 			})
 			cfg.set_livery({
 				"style_id": "topographic",
 				"primary_color": "#16191D",
 				"secondary_color": "#25282D",
-				"accent_color": "#C7AA72",
-				"scale": 1.30, "intensity": 0.90, "symmetry": true, "scope": "body_battery",
+				"accent_color": "#DE993E",
+				"scale": 1.30, "intensity": 0.28, "symmetry": true, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "brand_apex_carbon", "category": "brands",
@@ -654,50 +690,50 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["prop_material"] = "carbon_style"
 				parts["prop_color_mode"] = "all"
 				parts["prop_all_color"] = "#16191D"
-				parts["prop_hub_color"] = "#C7AA72"
-				parts["prop_tip_color"] = "#C7AA72"
+				parts["prop_hub_color"] = "#DE993E"
+				parts["prop_tip_color"] = "#DE993E"
 				parts["prop_customized"] = true
 				parts["motors"] = "motor_freestyle_2207"
-				parts["motor_bell_color"] = "#C7AA72"
-				parts["motor_bell_material"] = "anodized_aluminum"
+				parts["motor_bell_color"] = "#DE993E"
+				parts["motor_bell_material"] = "brushed_metal"
 				parts["motor_crown_color"] = "#16191D"
-				parts["motor_nut_color"] = "#C7AA72"
+				parts["motor_nut_color"] = "#DE993E"
 				parts["motor_band_enabled"] = true
-				parts["motor_band_color"] = "#C7AA72"
+				parts["motor_band_color"] = "#DE993E"
 				parts["motor_customized"] = true
 			led["customized"] = true
 			led["enabled"] = true
 			led["sync_zones"] = true
-			led["mode"] = "breathing"
+			led["mode"] = "static"
 			led["brightness"] = 1.25
-			led["primary_color"] = "#C7AA72"
+			led["primary_color"] = "#DE993E"
 			led["secondary_color"] = "#FFCA28"
 			_set_led_zones(led, {"front": true, "rear": true, "arms": true, "motors": true, "underglow": false, "status": true})
 
 		"electric_blue":
 			_set_zones(cfg, {
 				"frame": ["#16191D", "carbon_gloss"],
-				"body_primary": ["#112844", "metallic_paint"],
-				"body_secondary": ["#168AFF", "gloss_paint"],
+				"body_primary": ["#154FAE", "anodized_aluminum"],
+				"body_secondary": ["#245EDD", "gloss_paint"],
 				"accent": ["#00E5FF", "tpu_rubber"],
-				"motors": ["#168AFF", "anodized_aluminum"],
-				"propellers_front": ["#168AFF", "translucent_plastic"],
+				"motors": ["#245EDD", "anodized_aluminum"],
+				"propellers_front": ["#245EDD", "translucent_plastic"],
 				"propellers_rear": ["#00E5FF", "translucent_plastic"],
 				"propellers_tips": ["#F5F7F8", "gloss_paint"],
 				"prop_guards": ["#112844", "abs_plastic"],
-				"battery": ["#112844", "gloss_paint"],
-				"battery_strap": ["#168AFF", "fabric"],
+				"battery": ["#164DB6", "anodized_aluminum"],
+				"battery_strap": ["#245EDD", "fabric"],
 				"camera_housing": ["#112844", "abs_plastic"],
-				"antenna": ["#168AFF", "tpu_rubber"],
+				"antenna": ["#245EDD", "tpu_rubber"],
 				"landing_gear": ["#112844", "tpu_rubber"],
 				"hardware": ["#B9C2CA", "chrome"],
 			})
 			cfg.set_livery({
 				"style_id": "gradient",
 				"primary_color": "#112844",
-				"secondary_color": "#168AFF",
+				"secondary_color": "#245EDD",
 				"accent_color": "#F5F7F8",
-				"scale": 1.0, "intensity": 0.94, "symmetry": true, "scope": "body_battery",
+				"scale": 1.0, "intensity": 0.23, "symmetry": true, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "brand_volt", "category": "brands",
@@ -706,15 +742,15 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			})
 			if is_rotary:
 				parts["propellers"] = "prop_3blade_acro"
-				parts["prop_material"] = "transparent"
+				parts["prop_material"] = "solid_plastic"
 				parts["prop_color_mode"] = "all"
-				parts["prop_all_color"] = "#168AFF"
+				parts["prop_all_color"] = "#DAE5F3"
 				parts["prop_hub_color"] = "#112844"
 				parts["prop_tip_color"] = "#F5F7F8"
 				parts["prop_opacity"] = 0.50
 				parts["prop_customized"] = true
 				parts["motors"] = "motor_race_2306"
-				parts["motor_bell_color"] = "#168AFF"
+				parts["motor_bell_color"] = "#245EDD"
 				parts["motor_bell_material"] = "anodized_aluminum"
 				parts["motor_crown_color"] = "#112844"
 				parts["motor_nut_color"] = "#F5F7F8"
@@ -727,7 +763,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			led["mode"] = "wave"
 			led["brightness"] = 1.55
 			led["primary_color"] = "#00E5FF"
-			led["secondary_color"] = "#168AFF"
+			led["secondary_color"] = "#245EDD"
 			_set_led_zones(led, {"front": true, "rear": true, "arms": true, "motors": true, "underglow": true, "status": true})
 
 		"lava":
@@ -737,23 +773,23 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				"body_secondary": ["#D92332", "metallic_paint"],
 				"accent": ["#FF671D", "tpu_rubber"],
 				"motors": ["#25282D", "anodized_aluminum"],
-				"propellers_front": ["#F04423", "gloss_paint"],
+				"propellers_front": ["#AA2916", "gloss_paint"],
 				"propellers_rear": ["#25282D", "matte_paint"],
 				"propellers_tips": ["#FF671D", "gloss_paint"],
 				"prop_guards": ["#16191D", "tpu_rubber"],
 				"battery": ["#16191D", "matte_paint"],
-				"battery_strap": ["#F04423", "fabric"],
+				"battery_strap": ["#672621", "fabric"],
 				"camera_housing": ["#25282D", "abs_plastic"],
-				"antenna": ["#F04423", "tpu_rubber"],
+				"antenna": ["#AA2916", "tpu_rubber"],
 				"landing_gear": ["#25282D", "tpu_rubber"],
-				"hardware": ["#F04423", "anodized_aluminum"],
+				"hardware": ["#432623", "anodized_aluminum"],
 			})
 			cfg.set_livery({
 				"style_id": "abstract",
 				"primary_color": "#16191D",
 				"secondary_color": "#D92332",
-				"accent_color": "#F04423",
-				"scale": 1.20, "intensity": 0.94, "symmetry": true, "scope": "body_battery",
+				"accent_color": "#AA2916",
+				"scale": 1.20, "intensity": 0.095, "symmetry": true, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "fs_propwash", "category": "freestyle",
@@ -764,7 +800,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["propellers"] = "prop_4blade_grip"
 				parts["prop_material"] = "gradient"
 				parts["prop_color_mode"] = "front_rear"
-				parts["prop_front_color"] = "#F04423"
+				parts["prop_front_color"] = "#AA2916"
 				parts["prop_rear_color"] = "#25282D"
 				parts["prop_hub_color"] = "#16191D"
 				parts["prop_tip_color"] = "#FFCA28"
@@ -772,10 +808,10 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["motors"] = "motor_freestyle_2207"
 				parts["motor_bell_color"] = "#25282D"
 				parts["motor_bell_material"] = "anodized_aluminum"
-				parts["motor_crown_color"] = "#F04423"
+				parts["motor_crown_color"] = "#AA2916"
 				parts["motor_nut_color"] = "#FF671D"
 				parts["motor_band_enabled"] = true
-				parts["motor_band_color"] = "#F04423"
+				parts["motor_band_color"] = "#AA2916"
 				parts["motor_customized"] = true
 			led["customized"] = true
 			led["enabled"] = true
@@ -790,27 +826,27 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			# Clean geometric blue-gold-carbon freestyle aesthetic (zero flags or military symbols)
 			_set_zones(cfg, {
 				"frame": ["#16191D", "carbon_gloss"],
-				"body_primary": ["#1556D8", "gloss_paint"],
+				"body_primary": ["#113DAA", "anodized_aluminum"],
 				"body_secondary": ["#16191D", "carbon_matte"],
 				"accent": ["#FFCA28", "tpu_rubber"],
 				"motors": ["#FFCA28", "anodized_aluminum"],
-				"propellers_front": ["#1556D8", "gloss_paint"],
+				"propellers_front": ["#113DAA", "anodized_aluminum"],
 				"propellers_rear": ["#FFCA28", "gloss_paint"],
 				"propellers_tips": ["#FFCA28", "gloss_paint"],
 				"prop_guards": ["#1556D8", "abs_plastic"],
-				"battery": ["#16191D", "satin_paint"],
+				"battery": ["#153887", "anodized_aluminum"],
 				"battery_strap": ["#1556D8", "fabric"],
 				"camera_housing": ["#16191D", "abs_plastic"],
 				"antenna": ["#FFCA28", "tpu_rubber"],
 				"landing_gear": ["#16191D", "tpu_rubber"],
-				"hardware": ["#FFCA28", "anodized_aluminum"],
+				"hardware": ["#546073", "anodized_aluminum"],
 			})
 			cfg.set_livery({
 				"style_id": "geometric",
 				"primary_color": "#1556D8",
 				"secondary_color": "#16191D",
 				"accent_color": "#FFCA28",
-				"scale": 1.20, "intensity": 0.94, "symmetry": true, "scope": "body_battery",
+				"scale": 1.20, "intensity": 0.41, "symmetry": true, "scope": "body_battery",
 			})
 			cfg.add_sticker({
 				"type": "decal", "sticker_id": "ani_falcon", "category": "animals",
@@ -854,7 +890,9 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 	# Validate every modular part against the target airframe class before attaching
 	parts = _filter_compatible_parts(drone_preset_idx, parts)
 	cfg.set_parts(parts)
-	led["brightness"] = clampf(float(led["brightness"]) * 0.62, 0.32, 0.96)
+	if pid in ["royal_gold","arctic","electric_blue","racing_red"]:
+		_set_led_zones(led, {"motors": false, "underglow": false, "arms": false})
+	led["brightness"] = clampf(float(led["brightness"]) * 0.46, 0.28, 0.79)
 	cfg.set_lighting(led)
 	return cfg
 

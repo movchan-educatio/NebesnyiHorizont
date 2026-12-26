@@ -40,6 +40,13 @@ const MAX_STICKERS := 32
 @export var schema_version: int = SCHEMA_VERSION
 @export var drone_preset_index: int = 11
 @export var drone_id: String = "freestyle_5"
+# Optional v4 cosmetic layer. Stable keys are independent of display names and gallery order.
+const FINISHES := ["", "ice", "stealth", "cyberpunk", "racing_red", "arctic", "forest",
+		"desert", "toxic", "royal_gold", "electric_blue", "lava", "ukraine"]
+@export var finish_id: String = "":
+	set(value):
+		finish_id = value if value in FINISHES else ""
+
 @export var build_name: String = "Factory"
 
 # 3-role high-level scheme colors (used in Whole Drone / Scheme mode & Stage 6 generator)
@@ -281,6 +288,8 @@ func has_wear() -> bool:
 
 
 func is_factory() -> bool:
+	if not finish_id.is_empty():
+		return false
 	for zid in zone_styles.keys():
 		var st: Dictionary = zone_styles[zid]
 		if bool(st.get("customized", false)):
@@ -553,6 +562,7 @@ func add_flight_grime(delta_grime: float) -> void:
 
 
 func reset_all() -> void:
+	finish_id = ""
 	zone_styles.clear()
 	mesh_overrides.clear()
 	livery = make_default_livery()
@@ -614,6 +624,7 @@ func clone_config() -> Resource:
 	c.schema_version = schema_version
 	c.drone_preset_index = drone_preset_index
 	c.drone_id = drone_id
+	c.finish_id = finish_id
 	c.build_name = build_name
 	c.scheme_colors = scheme_colors.duplicate(true)
 	c.zone_styles = zone_styles.duplicate(true)
@@ -632,6 +643,7 @@ func to_dict() -> Dictionary:
 		"drone_preset_index": drone_preset_index,
 		"drone_id": drone_id,
 		"build_name": build_name,
+		"finish_id": finish_id,
 		"scheme_colors": scheme_colors.duplicate(true),
 		"zone_styles": zone_styles.duplicate(true),
 		"mesh_overrides": mesh_overrides.duplicate(true),
@@ -649,6 +661,7 @@ static func from_dict(data: Dictionary, fallback_preset: int = 11, fallback_id: 
 		str(data.get("drone_id", fallback_id))
 	)
 	cfg.schema_version = SCHEMA_VERSION
+	cfg.finish_id = str(data.get("finish_id", ""))
 	cfg.build_name = str(data.get("build_name", "Custom"))
 	var sc: Variant = data.get("scheme_colors", {})
 	if sc is Dictionary:

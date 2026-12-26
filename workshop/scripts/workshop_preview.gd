@@ -419,6 +419,8 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 		_current_model.scale = current_scale
 		if _studio_env != null:
 			_studio_env.fit_floor_to_bounds(_model_bounds)
+		if not was_exploded:
+			_camera.update_bounds(_model_bounds)
 		if res.has("classification"):
 			_classification = res["classification"] as Dictionary
 		_mesh_faces_cache.clear()

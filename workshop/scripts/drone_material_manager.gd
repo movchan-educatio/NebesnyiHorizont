@@ -15,6 +15,7 @@ const OPAQUE_2SIDED_SHADER: Shader = preload("res://workshop/shaders/customizabl
 const TRANSLUCENT_SHADER: Shader = preload("res://workshop/shaders/translucent_surface.gdshader")
 const LENS_OPTICS_SHADER: Shader = preload("res://workshop/shaders/workshop_lens_optics.gdshader")
 
+const Parts = preload("res://workshop/scripts/drone_parts_manager.gd")
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
@@ -153,6 +154,15 @@ static func ensure_model_snapshot(model: Node3D, classification: Dictionary) -> 
 	_apply_protected_optics(model, classification)
 
 
+static func _channel(index: int) -> Vector4:
+	var weights := Vector4.ZERO
+	if index >= 0 and index < 4:
+		weights[index] = 1.0
+	else:
+		weights = Vector4(0.2126,0.7152,0.0722,0.0)
+	return weights
+
+
 static func _extract_source_info(mat: Material) -> Dictionary:
 	var info := {
 		"albedo_tex": null,
@@ -170,6 +180,10 @@ static func _extract_source_info(mat: Material) -> Dictionary:
 		info["albedo_tex"] = sm.albedo_texture
 		info["normal_tex"] = sm.normal_texture if sm.normal_enabled else null
 		info["rough_tex"] = sm.roughness_texture
+		info["rough_channel"] = _channel(sm.roughness_texture_channel)
+		if sm.ao_enabled and sm.ao_texture != null and not sm.ao_on_uv2:
+			info["ao_tex"] = sm.ao_texture
+			info["ao_channel"] = _channel(sm.ao_texture_channel)
 		info["base_color"] = sm.albedo_color
 		info["metallic"] = sm.metallic
 		info["roughness"] = sm.roughness
@@ -223,7 +237,10 @@ static func _apply_protected_optics(model: Node3D, classification: Dictionary) -
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
 			continue
-		mi.material_override = lens_mat
+		var optics := lens_mat.duplicate() as ShaderMaterial
+		optics.set_shader_parameter("lens_center", mi.get_aabb().get_center())
+		optics.set_shader_parameter("lens_half", (mi.get_aabb().size*0.5).max(Vector3.ONE*0.000001))
+		mi.material_override = optics
 
 
 ## Applies the full DroneConfiguration (paint, PBR materials, 18-style liveries,
@@ -287,7 +304,7 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 
 		# Protected zones NEVER accept paint, liveries, or stickers!
 		if PartClassifier.is_protected_zone(zone_id):
-			if zone_id == "protected_lens":
+			if zone_id == "protected_lens" and not mi.material_override is ShaderMaterial:
 				mi.material_override = _get_lens_optics_material()
 			continue
 		if zone_id == "leds":
@@ -330,9 +347,13 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 		else:
 			_apply_style_to_mesh(
 				mi, zone_id, style, is_custom, snap, live_mats, q_tier,
-				mesh_livery, livery_pack, mesh_stk_eligible, atlas_data, live_params, wear_pack
+				mesh_livery, livery_pack, mesh_stk_eligible, atlas_data, live_params, wear_pack, config.finish_id
 			)
 
+	if config.finish_id == "ice":
+		Parts.sync_rime(model, classification, config.drone_preset_index, config.get_parts(), q_tier)
+	else:
+		Parts.clear_rime(model)
 	_sync_propeller_blur_disks(model, classification, config)
 
 
@@ -454,11 +475,14 @@ static func _restore_mesh_factory(mi: MeshInstance3D, snap: Dictionary) -> void:
 static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dictionary,
 		is_custom_paint: bool, snap: Dictionary, live_mats: Dictionary, q_tier: int,
 		mesh_livery: bool, livery_pack: Dictionary, mesh_stk_eligible: bool,
-		atlas_data: Dictionary, live_params: Dictionary, wear_pack: Dictionary = {}) -> void:
+		atlas_data: Dictionary, live_params: Dictionary, wear_pack: Dictionary, finish: String) -> void:
 	var mat_id := MaterialDefScript.normalize_id(str(style.get("material", PartClassifier.get_zone_default_material(zone_id))))
 	var def := MaterialDefScript.get_definition(mat_id) as MaterialDefScript
-	var use_translucent := is_custom_paint and def.is_translucent
+	var cap := finish == "ice" and zone_id == "antenna" and String(mi.name).to_lower().ends_with("cap")
+	var use_translucent := cap or (is_custom_paint and def.is_translucent)
 	var base_col := PaletteScript.parse_hex(str(style.get("color", "#F5F7F8")))
+	if cap:
+		base_col = Color("68BCDF")
 	var pearl_col := PaletteScript.parse_hex(str(style.get("pearl_color", def.default_pearl_hex)), Color("00E5FF"))
 	var rough_off := clampf(float(style.get("roughness_offset", 0.0)), -0.35, 0.35)
 	var coat_off := clampf(float(style.get("clearcoat_offset", 0.0)), -0.50, 0.50)
@@ -498,6 +522,14 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 
 		smat.set_shader_parameter("quality_tier", q_tier)
 
+		var finish_idx := ConfigScript.FINISHES.find(finish)
+		smat.set_shader_parameter("finish_id", finish_idx)
+		if finish_idx > 0:
+			var bounds := mi.get_aabb()
+			smat.set_shader_parameter("part_center", bounds.get_center())
+			smat.set_shader_parameter("part_extent", (bounds.size*0.5).max(Vector3.ONE*0.000001))
+			if finish_idx in [1,6,7,11]:
+				smat.set_shader_parameter("finish_mask", TexLibScript.get_finish_mask())
 		if use_translucent:
 			var eff_rough_t := clampf(def.roughness + rough_off, 0.04, 0.98)
 			var eff_coat_t := clampf(def.clearcoat + coat_off, 0.0, 1.0)
@@ -534,7 +566,7 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 				smat.set_shader_parameter("detail_mask_tex", mask_tex)
 				smat.set_shader_parameter("detail_normal_tex", norm_tex)
 				smat.set_shader_parameter("detail_scale", def.detail_scale * scale_mult)
-				smat.set_shader_parameter("detail_normal_strength", def.detail_normal_strength)
+				smat.set_shader_parameter("detail_normal_strength", def.detail_normal_strength * (0.28 if mat_id == "brushed_metal" else 1.0))
 				smat.set_shader_parameter("detail_albedo_contrast", def.detail_albedo_contrast)
 				smat.set_shader_parameter("detail_roughness_var", def.detail_roughness_var)
 				smat.set_shader_parameter("detail_ao_strength", def.detail_ao_strength)
@@ -566,6 +598,12 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 				smat.set_shader_parameter("vent_darken", 0.0)
 				smat.set_shader_parameter("source_detail_strength", 0.0)
 
+			var role := int({"battery":1,"battery_strap":2,"frame":3,"motors":4,
+				"camera_housing":5,"body_primary":6,"body_secondary":6,"accent":6,"prop_guards":6}.get(zone_id,0))
+			smat.set_shader_parameter("finish_zone", role)
+			smat.set_shader_parameter("source_ao_channel",src_info.get("ao_channel",Vector4.ZERO))
+			smat.set_shader_parameter("source_ao_tex",src_info.get("ao_tex",white_tex))
+			smat.set_shader_parameter("source_rough_channel",src_info.get("rough_channel",Vector4(0,1,0,0)))
 			smat.set_shader_parameter("mesh_metric_scale", metric_scale)
 			smat.set_shader_parameter("drone_space_xf", drone_space_xf)
 

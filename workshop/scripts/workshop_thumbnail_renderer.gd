@@ -18,6 +18,7 @@ const MAX_DISK_THUMBS := 96
 const MAX_RAM_THUMBS := 64
 const TARGET_DISPLAY_SIZE := 1.05
 
+const CameraScript = preload("res://workshop/scripts/workshop_camera.gd")
 const WorkshopEnvScene: PackedScene = preload("res://workshop/scenes/workshop_environment.tscn")
 const WorkshopEnvScript = preload("res://workshop/scripts/workshop_environment.gd")
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
@@ -111,7 +112,7 @@ func apply_quality_level(lvl: int) -> void:
 	if _viewport == null or not is_instance_valid(_viewport):
 		return
 	var clamped := clampi(lvl, QualityManager.Level.LOW, QualityManager.Level.HIGH)
-	_viewport.size = Vector2i(160, 100) if clamped == QualityManager.Level.LOW else Vector2i(224, 140)
+	_viewport.size = Vector2i(320, 200) if clamped == QualityManager.Level.LOW else Vector2i(448, 280)
 	_viewport.msaa_3d = Viewport.MSAA_DISABLED if (QualityManager.is_mobile_renderer() or clamped == QualityManager.Level.LOW) else Viewport.MSAA_2X
 	if _studio_env != null and is_instance_valid(_studio_env):
 		_studio_env.apply_quality_level(mini(clamped, QualityManager.Level.MEDIUM))
@@ -121,7 +122,7 @@ func _ensure_rig() -> void:
 	if _viewport != null and is_instance_valid(_viewport):
 		return
 	var q_lvl := QualityManager.level()
-	var sz := Vector2i(160, 100) if q_lvl == QualityManager.Level.LOW else Vector2i(224, 140)
+	var sz := Vector2i(320, 200) if q_lvl == QualityManager.Level.LOW else Vector2i(448, 280)
 
 	_viewport = SubViewport.new()
 	_viewport.name = "WorkshopThumbSubViewport"
@@ -142,7 +143,7 @@ func _ensure_rig() -> void:
 
 	_camera = Camera3D.new()
 	_camera.name = "ThumbCamera"
-	_camera.fov = 36.0
+	_camera.fov = CameraScript.DEFAULT_FOV
 	_camera.near = 0.02
 	_camera.far = 40.0
 	_camera.current = true
@@ -195,9 +196,8 @@ func _ensure_model_loaded(preset_idx: int) -> bool:
 func _frame_camera_isometric() -> void:
 	if _camera == null:
 		return
-	var center := _model_bounds.get_center()
-	var radius := maxf(_model_bounds.size.length() * 0.5, 0.28)
-	var dist := clampf(radius * 2.15, 0.65, 3.2)
+	var center := _model_bounds.get_center() - Vector3.UP*maxf(_model_bounds.size.x,_model_bounds.size.z)*0.045
+	var dist := CameraScript.studio_distance(_model_bounds,_camera.fov,Vector2(_viewport.size),Vector2.ONE)
 	var yaw := PI - 0.56
 	var pitch := 0.38
 	var offset := Vector3(
@@ -237,7 +237,9 @@ func _process_queue() -> void:
 		var cls: Dictionary = res.get("classification", PartClassifier.classify_model(_current_model, pidx))
 		MaterialManager.apply_configuration(_current_model, cls, cfg, q_tier)
 
-		# Switch to dark studio subtly for heavy LED-showcase presets? Keep neutral STUDIO per Section 19!
+		_model_bounds = MenuUI.preview_world_bounds(_current_model)
+		_studio_env.fit_floor_to_bounds(_model_bounds)
+		_frame_camera_isometric()
 		_studio_env.set_lighting_mode("STUDIO")
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -251,6 +253,8 @@ func _process_queue() -> void:
 		var img := _viewport.get_texture().get_image()
 		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		if img != null and not img.is_empty():
+			# Downsample once per cache miss to retain fine blades without persistent MSAA.
+			img.resize(img.get_width()/2,img.get_height()/2,Image.INTERPOLATE_BILINEAR)
 			var tex := ImageTexture.create_from_image(img)
 			_store_ram(key, tex)
 			_save_disk(key, img)

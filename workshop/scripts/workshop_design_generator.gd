@@ -137,6 +137,9 @@ static func generate(base_config: ConfigScript, drone_preset_idx: int,
 	var lock_stickers := bool(locks.get("stickers", false))
 	var lock_lighting := bool(locks.get("lighting", false))
 
+	if not lock_mats:
+		cfg.finish_id = ""
+
 	# 1. Generate harmonious 60% Primary / 30% Secondary / 10% Accent palette
 	var trio := _generate_60_30_10_palette(m_id, rng)
 	var p_hex: String = str(trio["primary"])

@@ -32,7 +32,7 @@ const VIEW_LABELS := {
 
 const MIN_PITCH := -1.32   # ~ -75.6 deg (allows inspecting bottom plate & belly)
 const MAX_PITCH := 1.46    # ~ +83.6 deg (clean top-down inspection)
-const DEFAULT_FOV := 38.0
+const DEFAULT_FOV := 28.0
 const ORBIT_SENSITIVITY := 0.0072
 const ZOOM_STEP_FACTOR := 0.88
 const INERTIA_DAMPING := 8.5
@@ -58,6 +58,7 @@ var _vel_yaw: float = 0.0
 var _vel_pitch: float = 0.0
 
 # Model baseline bounds for reset & adaptive zoom limits
+var _stage := Rect2(0,0,1,1)
 var _model_bounds: AABB = AABB(Vector3(-0.4, 0.0, -0.4), Vector3(0.8, 0.25, 0.8))
 var _default_focus: Vector3 = Vector3(0.0, 0.14, 0.0)
 var _default_dist: float = 1.65
@@ -178,6 +179,12 @@ func _apply_transform() -> void:
 	var orbit_pos := _focus + offset
 	var orbit_basis := Transform3D(Basis.IDENTITY, orbit_pos).looking_at(_focus, Vector3.UP).basis
 
+	# Center the orbit in the unobscured HUD region. Keep the full viewport for picking.
+	var shift := _stage.get_center() - Vector2(0.5,0.5)
+	var size := get_viewport().get_visible_rect().size
+	var height := 2.0*_dist*tan(deg_to_rad(_cur_fov)*0.5)
+	orbit_pos += height*(orbit_basis.y*shift.y-orbit_basis.x*shift.x*size.x/maxf(size.y,1.0))
+
 	if _fpv_blend > 0.001:
 		# Drone nose faces -Z in workshop space
 		var fpv_basis := Basis(Vector3.RIGHT, deg_to_rad(_fpv_pitch_deg))
@@ -253,12 +260,34 @@ func set_fpv_pose(origin_world: Vector3, pitch_deg: float, fpv_fov_deg: float = 
 
 
 ## Automatically centers and scales camera distance/limits to the loaded drone AABB.
+static func studio_distance(bounds: AABB, fov_deg: float, viewport: Vector2, stage: Vector2) -> float:
+	var span := maxf(bounds.size.x,bounds.size.z)
+	var horizontal := span*(1.14 if stage == Vector2.ONE else 1.025)/(0.84*stage.x*viewport.x/maxf(viewport.y,1.0))
+	var vertical := (bounds.size.y*0.84+span*0.38)/(0.90*stage.y)
+	return clampf(maxf(horizontal,vertical)/(2.0*tan(deg_to_rad(fov_deg)*0.5)),0.25,8.0)
+
+
+func set_stage(area: Rect2) -> void:
+	if _stage.is_equal_approx(area) or area.size.x < 0.1 or area.size.y < 0.1:
+		return
+	_stage = area
+	update_bounds(_model_bounds)
+	camera_activity.emit()
+
+
+func update_bounds(bounds: AABB) -> void:
+	_model_bounds = bounds
+	_default_focus = bounds.get_center() - Vector3.UP*maxf(bounds.size.x,bounds.size.z)*0.045
+	_default_dist = studio_distance(bounds,DEFAULT_FOV,get_viewport().get_visible_rect().size,_stage.size)
+	if _active_view == "ISOMETRIC" and not _custom_fov_enabled:
+		_target_dist = _default_dist
+		_target_focus = _default_focus
+
+
 func fit_to_bounds(bounds: AABB, snap_immediately: bool = false) -> void:
 	if bounds.size.length_squared() < 0.0001:
 		return
-	_model_bounds = bounds
-	_default_focus = bounds.get_center()
-	_default_dist = _compute_fit_distance(bounds, DEFAULT_FOV, 1.52)
+	update_bounds(bounds)
 	_min_dist = clampf(_default_dist * 0.22, 0.16, 0.60)
 	_max_dist = clampf(_default_dist * 2.65, 1.8, 7.5)
 
@@ -350,11 +379,11 @@ func set_quick_view(view_id: String) -> void:
 		"TOP":
 			_target_yaw = _closest_yaw_target(_yaw, PI)
 			_target_pitch = 1.42
-			_target_dist = _default_dist * 1.04
+			_target_dist = maxf(_default_dist, _top_distance())
 		"BOTTOM":
 			_target_yaw = _closest_yaw_target(_yaw, PI)
 			_target_pitch = -1.24
-			_target_dist = _default_dist * 1.06
+			_target_dist = maxf(_default_dist, _top_distance())
 		_:
 			_active_view = "ISOMETRIC"
 			_target_yaw = _closest_yaw_target(_yaw, PI - 0.58)
@@ -362,6 +391,10 @@ func set_quick_view(view_id: String) -> void:
 			_target_dist = _default_dist
 
 	view_changed.emit(_active_view)
+
+
+func _top_distance() -> float:
+	return _model_bounds.size.z / (1.7 * _stage.size.y * tan(deg_to_rad(DEFAULT_FOV)*0.5))
 
 
 func reset_view() -> void:
@@ -479,7 +512,7 @@ func handle_viewport_input(event: InputEvent) -> bool:
 
 
 func _exit_fpv_if_needed() -> void:
-	if _fpv_mode:
+	if _active_view != "CUSTOM":
 		_fpv_mode = false
 		_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
 		_active_view = "CUSTOM"

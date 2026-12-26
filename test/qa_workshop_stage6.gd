@@ -1,7 +1,7 @@
 extends Node
 
 ## Automated QA & Visual Verification Suite for Drone Workshop Stage 6:
-##   1. 12 Curated Design Presets (Stealth, Cyberpunk, Racing Red, Arctic, Forest, Desert,
+##   1. 13 Curated Design Presets (Ice, Stealth, Cyberpunk, Racing Red, Arctic, Forest, Desert,
 ##      Toxic, Royal Gold, Electric Blue, Lava, Ukraine, Factory) across Quad/Whoop/Hex/Jet,
 ##      zero flag/military decals, protected optics/copper verified, real 3D studio thumbnails
 ##   2. Single-SubViewport 3D Thumbnail Renderer + Disk/RAM Caching + Rebuild after Cache Wipe
@@ -19,6 +19,8 @@ extends Node
 ##      (`apply_ufds_fpv_visibility` 3rd-person & FPV — ZERO revived replaced stock meshes &
 ##      ZERO disabled LED revival!), and two simultaneous instances proving 100% Resource isolation.
 
+const Stats = preload("res://workshop/resources/drone_stats_calculator.gd")
+const Code = preload("res://workshop/scripts/workshop_design_code.gd")
 const WORKSHOP_SCENE := "res://workshop/scenes/drone_workshop.tscn"
 const HANGAR_SCENE := "res://GUI/DroneSelectScreen.tscn"
 
@@ -76,6 +78,73 @@ func _count_subviewports(root: Node) -> int:
 	return root.find_children("*", "SubViewport", true, false).size()
 
 
+func _gallery_controls(ws: DroneWorkshopScript, dir: String) -> void:
+	var editor := ws._active_presets_editor
+	var first := editor.find_child("PresetBtn_ice",true,false) as Button
+	var last := editor.find_child("PresetBtn_factory",true,false) as Button
+	var scroll := ws._right_panel.get_child(0) as ScrollContainer
+	_check(first != null and last != null, "first and odd last card present")
+	if first == null or last == null:
+		return
+	var label := first.text
+	first.grab_focus()
+	await _wait_frames(2)
+	var pad := InputEventJoypadButton.new()
+	pad.button_index = JOY_BUTTON_DPAD_DOWN
+	pad.pressed = true
+	Input.parse_input_event(pad)
+	await _wait_frames(2)
+	var release := InputEventJoypadButton.new()
+	release.button_index = JOY_BUTTON_DPAD_DOWN
+	Input.parse_input_event(release)
+	_check(get_viewport().gui_get_focus_owner() != first, "D-pad advances focus")
+	last.grab_focus()
+	await _wait_frames(4)
+	_check(scroll.scroll_vertical > 0 and scroll.get_global_rect().has_point(last.get_global_rect().get_center()), "Factory scrolls into view")
+	await _capture(dir,"11_factory_card.png")
+	first.grab_focus()
+	await _wait_frames(3)
+	var pos := get_viewport().get_screen_transform() * scroll.get_global_rect().get_center()
+	var touch := InputEventScreenTouch.new()
+	touch.pressed = true
+	touch.position = pos
+	Input.parse_input_event(touch)
+	for i in 6:
+		await _wait_frames(1)
+		var drag := InputEventScreenDrag.new()
+		drag.relative = Vector2.UP*14.0
+		drag.screen_relative = drag.relative
+		pos += drag.relative
+		drag.position = pos
+		Input.parse_input_event(drag)
+	await _wait_frames(1)
+	var end := InputEventScreenTouch.new()
+	end.position = pos
+	Input.parse_input_event(end)
+	await _wait_frames(3)
+	_check(scroll.scroll_vertical > 5 and ws._working_config.finish_id == "ice", "touch drag scrolls without selection")
+	var fav := editor.find_child("PresetFav_ice",true,false) as Button
+	var already := preload("res://workshop/scripts/workshop_favorites.gd").is_preset_favorite("ice")
+	if not already:
+		fav.pressed.emit()
+		await _wait_frames(3)
+	editor.find_child("PresetsFilterFavBtn",true,false).pressed.emit()
+	await _wait_frames(4)
+	_check(editor.find_child("PresetBtn_ice",true,false) != null and editor._presets_favs_only,"favorite filter")
+	ws._on_toggle_language()
+	await _wait_frames(6)
+	editor = ws._active_presets_editor
+	var translated := editor.find_child("PresetBtn_ice",true,false) as Button
+	_check(editor._presets_favs_only and translated != null and translated.text != label,"translated gallery preserves favorites")
+	await _capture(dir,"12_localized_favorites.png")
+	if not already:
+		editor.find_child("PresetFav_ice",true,false).pressed.emit()
+		await _wait_frames(3)
+	editor.find_child("PresetsFilterAllBtn",true,false).pressed.emit()
+	ws._on_toggle_language()
+	await _wait_frames(5)
+
+
 func _run() -> void:
 	if Global.startup:
 		Global.initialize()
@@ -92,14 +161,18 @@ func _run() -> void:
 	ThumbRendererScript.clear_disk_cache()
 
 	# ==================================================================
-	# 1. 12 CURATED DESIGN PRESETS AUDIT
+	# 1. 13 CURATED DESIGN PRESETS AUDIT
 	# ==================================================================
 	var all_presets := PresetDefScript.get_all_presets()
-	_check(all_presets.size() == 12, "exact 12 curated design presets registered")
+	_check(all_presets.size() == 13, "exact 13 curated design presets registered")
 	var expected_ids := [
-		"stealth", "cyberpunk", "racing_red", "arctic", "forest", "desert",
+		"ice", "stealth", "cyberpunk", "racing_red", "arctic", "forest", "desert",
 		"toxic", "royal_gold", "electric_blue", "lava", "ukraine", "factory"
 	]
+	var registered := {}
+	for preset in all_presets:
+		registered[preset.id] = true
+	_check(registered.size() == 13 and registered.has_all(expected_ids), "13 distinct IDs, including last card")
 	var all_ids_match := true
 	var presets_clean_freestyle := true
 	for eid in expected_ids:
@@ -117,22 +190,25 @@ func _run() -> void:
 			var sid := str((raw_s as Dictionary).get("sticker_id", "")).to_lower()
 			if sid.begins_with("flag_") or sid.contains("trident") or sid.begins_with("tac_"):
 				presets_clean_freestyle = false
-	_check(all_ids_match, "all 12 expected preset IDs present & construct valid configs")
-	_check(presets_clean_freestyle, "all 12 presets use clean freestyle decals (zero flags/military emblems)")
+	_check(all_ids_match, "all 13 expected preset IDs present & construct valid configs")
+	_check(presets_clean_freestyle, "all 13 presets use clean freestyle decals (zero flags/military emblems)")
 
-	# Airframe safety across quad (11), whoop (10), hex (6), jet (9)
+	# Validate each current catalog entry, including wings and VTOL.
 	var cross_preset_ok := true
-	for drone_idx in [11, 10, 6, 9]:
+	for drone_idx in DroneCatalog.count():
 		for eid in expected_ids:
 			var c := PresetDefScript.build_configuration(eid, drone_idx)
 			if c == null:
 				cross_preset_ok = false
-			elif drone_idx == 9:
+			elif not Stats.validate_build(drone_idx, c.get_parts()).ok:
+				_check(false,"Incompatible parts %d/%s" % [drone_idx,eid])
+				cross_preset_ok = false
+			elif Stats.get_airframe_class(drone_idx) == "jet":
 				# Jet must never get quad modular frames, props, or motors
 				var pt := c.get_parts()
 				if str(pt["frame"]) != "frame_stock" or str(pt["propellers"]) != "prop_stock" or str(pt["motors"]) != "motor_stock":
 					cross_preset_ok = false
-	_check(cross_preset_ok, "all 12 presets respect airframe compatibility across quad/whoop/hex/jet")
+	_check(cross_preset_ok, "all 13 presets respect airframe compatibility across quad/whoop/hex/jet")
 
 	# ==================================================================
 	# 2. SMART DESIGN GENERATOR (9 MODES, 60/30/10, 6 LOCKS)
@@ -192,6 +268,29 @@ func _run() -> void:
 	# ==================================================================
 	# 3. MY BUILDS PERSISTENCE, FAVORITES, CORRUPTION RECOVERY & MIGRATION
 	# ==================================================================
+	var ice := PresetDefScript.build_configuration("ice",11)
+	var stock := PresetDefScript.build_configuration("factory",11)
+	_check(Stats.compute_metrics(11,ice.get_parts()) == Stats.compute_metrics(11,stock.get_parts()),"Ice is cosmetic")
+	var legacy := stock.to_dict()
+	legacy.erase("finish_id")
+	_check(ConfigScript.from_dict(legacy).is_factory(),"legacy v4 defaults to stock")
+	var old_code := Code.decode(Code.encode(stock),11,true)
+	_check(old_code.ok and old_code.config.finish_id == "","DW1 without fx")
+	ice.set_zone_color("battery",Color("163F62"))
+	ice.set_installed_part("battery","batt_6s_1300")
+	var ice_copy := ice.clone_config() as ConfigScript
+	ice_copy.build_name = "Cold Front"
+	var recovered := Code.decode(Code.encode(ice_copy),11,true)
+	_check(recovered.ok and recovered.config.finish_id == "ice"
+			and recovered.config.get_parts().battery == "batt_6s_1300"
+			and recovered.config.get_zone_style("battery").color == ice.get_zone_style("battery").color,"DW1 Ice with manual edits")
+	var saved := BuildManagerScript.save_build("Cold Front",ice_copy)
+	BuildManagerScript.reload_from_disk()
+	var persisted := BuildManagerScript.get_build_config(saved.id)
+	_check(persisted.finish_id == "ice" and persisted.get_parts().battery == "batt_6s_1300","Ice survives disk reload")
+	BuildManagerScript.delete_build(saved.id)
+	ice_copy.reset_all()
+	_check(ice_copy.is_factory() and ice.finish_id == "ice","independent reset")
 	var cfg_phantom := PresetDefScript.build_configuration("stealth", 11, "freestyle_5")
 	var cfg_cyber := PresetDefScript.build_configuration("cyberpunk", 11, "freestyle_5")
 	var cfg_gold := PresetDefScript.build_configuration("royal_gold", 12, "freestyle_7")
@@ -286,7 +385,7 @@ func _run() -> void:
 	await _wait_frames(6)
 	_check(ws._active_presets_editor != null, "WorkshopPresetsEditor mounts on PRESETS tab")
 
-	# Wait for single-SubViewport 3D thumbnail renderer to finish all 12 preset thumbnails!
+	# Wait for single-SubViewport 3D thumbnail renderer to finish all 13 preset thumbnails!
 	if render_shots and ws._thumb_renderer != null:
 		var guard := 0
 		while ws._thumb_renderer.is_busy() and guard < 180:
@@ -295,17 +394,11 @@ func _run() -> void:
 		var sv_count := _count_subviewports(ws)
 		_check(sv_count <= 2, "Workshop uses at most 2 SubViewports total (Preview + 1 shared ThumbRenderer, got %d)" % sv_count)
 		# Verify real PNG thumbnails cached on disk separately from JSON!
-		var thumb_dir := DirAccess.open(ThumbRendererScript.THUMB_CACHE_DIR)
-		var png_cnt := 0
-		if thumb_dir != null:
-			thumb_dir.list_dir_begin()
-			var fn := thumb_dir.get_next()
-			while not fn.is_empty():
-				if fn.ends_with(".png"):
-					png_cnt += 1
-				fn = thumb_dir.get_next()
-			thumb_dir.list_dir_end()
-		_check(png_cnt >= 12, "single SubViewport rendered & disk-cached >=12 real 3D studio thumbnails (%d)" % png_cnt)
+		for eid in expected_ids:
+			var design := PresetDefScript.build_configuration(eid,11)
+			var key := "preset_%s_%s" % [eid, BuildManagerScript.get_thumbnail_cache_key(11,design)]
+			var tex := ThumbRendererScript._try_load_disk(key)
+			_check(tex != null and tex.get_width() >= 160, "current studio card on disk: "+key)
 
 		# Verify cache rebuild works automatically if disk cache is deleted!
 		ThumbRendererScript.clear_memory_cache()
@@ -320,7 +413,27 @@ func _run() -> void:
 		))
 		_check(rebuilt_any, "3D studio thumbnail cache rebuilds automatically after deletion")
 
-	# Shot 1: Presets Gallery UI with all 12 real 3D studio thumbnails + Royal Gold applied
+	var model := preview.get_current_model()
+	var signature := {}
+	for step in 32:
+		var pid: String = ["ice","lava","factory","ice"][step%4]
+		var design := PresetDefScript.build_configuration(pid,11)
+		if step % 8 == 7:
+			design.set_installed_part("battery","batt_6s_1300")
+		preview.apply_configuration(design)
+		await _wait_frames(1)
+		var count := model.find_children("WorkshopRime","MeshInstance3D",true,false).size()
+		_check((count in [1,2] if pid == "ice" else count == 0), "Ice attachments %d/%s" % [step,pid])
+		var sig_key := pid + str(design.get_parts().battery)
+		var size_now := model.find_children("*","Node3D",true,false).size()
+		_check(int(signature.get(sig_key,size_now)) == size_now, "stable assembly "+sig_key)
+		signature[sig_key] = size_now
+	ws._on_design_preset_selected("ice")
+	await _wait_frames(15)
+	await _capture(shot_dir,"00_ice_gallery.png")
+	if render_shots:
+		await _gallery_controls(ws,shot_dir)
+	# Shot 1: Presets Gallery UI with all 13 real 3D studio thumbnails + Royal Gold applied
 	ws._on_design_preset_selected("royal_gold")
 	if render_shots and ws._thumb_renderer != null:
 		var g1 := 0
@@ -532,6 +645,8 @@ func _run() -> void:
 		add_child(ws_mob)
 		await _wait_frames(8)
 		ws_mob._on_category_selected("presets")
+		ws_mob._on_design_preset_selected("ice")
+		ws_mob.set_drawers_open(false,true)
 		ws_mob._preview.get_workshop_camera().set_auto_rotate(false)
 		ws_mob._preview.set_spin_mode(PreviewScript.SpinMode.STOPPED)
 		ws_mob._preview.get_workshop_camera().fit_to_bounds(ws_mob._preview._model_bounds, true)

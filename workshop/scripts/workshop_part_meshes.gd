@@ -1098,3 +1098,55 @@ static func _add_uv_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d:
 
 static func _xml_escape(s: String) -> String:
 	return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+# Build one faceted shell per moving part. Coordinates are in the aligned
+# airframe space used for the surface probes, with roots buried below the skin.
+static func build_rime(plates: Array, clusters: Array, tier: int) -> ArrayMesh:
+	if plates.is_empty() and clusters.is_empty():
+		return null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	for plate in plates:
+		var width: float = plate.width
+		var h := width * 0.64
+		var origin: Vector3 = plate.point
+		_add_chamfered_box(st, origin-Vector3.UP*h*0.16, Vector3(width,h,width*0.82),
+				width*0.16, plate.rotation)
+		if tier > 0:
+			_build_cylinder_at(st, origin+Vector3.UP*h*0.34,width*0.108,width*0.06,6)
+	for group in clusters:
+		var base: Vector3 = group.point
+		var unit: float = group.size
+		var down: bool = group.down
+		var count := 1 if down else (3 if tier == 0 else 5)
+		for i in count:
+			var angle := i * 2.4 + float(group.phase)
+			var radial := Vector3(cos(angle),0,sin(angle))
+			var foot := base + radial*unit*(0.0 if i == 0 else 0.23)
+			var direction := Vector3.DOWN if down else (Vector3.UP+radial*(0.26+0.16*i)).normalized()
+			var length := unit*(1.0 if i == 0 else 0.93-i*0.135)
+			var radius := unit*(0.136 if down else 0.176-i*0.014)
+			_add_shard(st,foot,direction,length,radius,4 if tier == 0 else 5+i%2)
+	st.generate_normals()
+	return st.commit()
+
+
+static func _add_shard(st: SurfaceTool, origin: Vector3, axis: Vector3, length: float,
+		radius: float, sides: int) -> void:
+	var basis := Basis(Quaternion(Vector3.UP,axis))
+	var root := origin-axis*radius
+	var point := origin+axis*length+basis.x*radius*0.45
+	for i in sides:
+		var a := TAU*float(i)/sides
+		var b := TAU*float(i+1)/sides
+		var u := (basis.x*cos(a)+basis.z*sin(a))*radius
+		var v := (basis.x*cos(b)+basis.z*sin(b))*radius
+		var shoulder := origin+axis*length*0.67
+		var left := shoulder+u*0.72
+		var right := shoulder+v*0.72
+		_add_uv_quad(st,root+u,root+v,right,left)
+		st.set_uv(Vector2.ZERO)
+		st.add_vertex(left)
+		st.add_vertex(right)
+		st.add_vertex(point)

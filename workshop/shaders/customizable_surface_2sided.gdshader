@@ -5,6 +5,8 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 // propeller blades and thin woven battery straps so back-faces never vanish while orbiting.
 // Keeps identical uniform layout with customizable_surface.gdshader for zero-branch uniform updates.
 
+#include "res://workshop/shaders/collection_finish.gdshaderinc"
+
 uniform vec3 base_color : source_color = vec3(0.96, 0.97, 0.97);
 uniform vec3 secondary_color : source_color = vec3(0.0, 0.898, 1.0);
 uniform float use_factory_albedo : hint_range(0.0, 1.0) = 0.0;
@@ -315,7 +317,7 @@ void fragment() {
 		rough += (d_mask.g - 0.5) * 2.0 * detail_roughness_var;
 	}
 	if (has_source_roughness > 0.5 && quality_tier >= 1) {
-		float src_r = texture(source_roughness_tex, UV).g;
+		float src_r = dot(texture(source_roughness_tex, UV),source_rough_channel);
 		rough = use_factory_albedo > 0.5 ? clamp(src_r * roughness_val, 0.04, 0.98)
 			: mix(rough, clamp(rough + (src_r - 0.5) * 0.25, 0.04, 0.98), 0.35);
 	}
@@ -324,6 +326,15 @@ void fragment() {
 	float met = clamp(metallic_val + flake_glint * 0.18, 0.0, 1.0);
 	float cc = clamp(clearcoat_val * (quality_tier == 0 ? 0.55 : 1.0), 0.0, 1.0);
 	vec3 emiss = vec3(0.0);
+	if (dot(source_ao_channel,vec4(1.0)) > 0.0) {
+		ao_val *= mix(0.22,1.0,dot(texture(source_ao_tex,UV),source_ao_channel));
+	}
+	if (finish_id > 0 && finish_zone > 0) {
+		vec3 local = (v_local_pos/mesh_metric_scale-part_center)/part_extent;
+		vec3 eye = vec3(dot(v_dir,v_view_axis_x),dot(v_dir,v_view_axis_y),dot(v_dir,v_view_axis_z));
+		apply_finish(local,an,v_drone_pos,fresnel,eye,quality_tier,col,rough,met,cc,emiss,n_view);
+		NORMAL = n_view;
+	}
 
 	if (sticker_eligible > 0.5 && (has_stickers > 0.5 || live_sticker_active > 0.5)) {
 		vec3 dn = normalize(v_drone_nrm);

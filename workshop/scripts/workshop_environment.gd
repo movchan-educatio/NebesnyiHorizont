@@ -37,7 +37,7 @@ const ENV_STYLE_META := {
 		"pattern_mode": 0,
 		"default_light": "STUDIO",
 		"sky_top": Color(0.088, 0.104, 0.128),
-		"sky_horizon": Color(0.155, 0.178, 0.212),
+		"sky_horizon": Color("111923"),
 		"sky_bottom": Color(0.056, 0.066, 0.080),
 		"floor_color": Color(0.122, 0.140, 0.168),
 		"pattern_accent": Color("36D9FF"),
@@ -176,15 +176,15 @@ const MODE_META := {
 		"desc_ua": "Нейтральне предметне студійне світло",
 		"desc_en": "Neutral product-photography studio lighting",
 		"exposure": 1.04,
-		"ambient_energy": 0.58,
+		"ambient_energy": 0.46,
 		"ambient_sky_contrib": 0.78,
-		"key_energy": 1.85,
+		"key_energy": 1.54,
 		"key_color": Color(1.0, 0.985, 0.96),
 		"key_rot": Vector3(-42.0, 36.0, 0.0),
-		"fill_energy": 0.68,
+		"fill_energy": 0.51,
 		"fill_color": Color(0.86, 0.92, 1.0),
 		"fill_rot": Vector3(-22.0, -56.0, 0.0),
-		"rim_energy": 1.40,
+		"rim_energy": 1.26,
 		"rim_color": Color(0.90, 0.96, 1.0),
 		"rim_rot": Vector3(-16.0, -148.0, 0.0),
 		"under_energy": 0.24,
@@ -617,6 +617,8 @@ func _apply_combined_stage_visuals() -> void:
 	var pat_accent: Color = st.get("pattern_accent", ThemeTokens.accent()) as Color
 	var menu_ring_col: Color = ThemeTokens.accent() if (_current_env_style == "studio" and _current_mode in ["STUDIO", "NIGHT"]) \
 			else pat_accent
+	if _current_env_style == "studio" and _current_mode == "STUDIO":
+		menu_ring_col = Color("83C4F2")
 	var ring_op := float(cfg["ring_opacity"]) * float(st.get("ring_opacity_mult", 1.0))
 	var pat_strength := 1.0
 
@@ -753,6 +755,8 @@ func _apply_quality_dependent_flags(cfg: Dictionary) -> void:
 
 	# Subtle floor sheen only when GPU budget allows; baked contact shadow stays active on all tiers
 	var sheen := 0.0 if low else (0.06 if high else 0.04)
+	if _current_env_style == "studio" and _current_mode == "STUDIO":
+		sheen *= 0.24
 	var floor_rough := 0.84 if low else (0.62 if high else 0.72)
 	var floor_metal := 0.0 if low else (0.04 if high else 0.02)
 	_floor_mat.set_shader_parameter("sheen_strength", sheen)
@@ -795,7 +799,7 @@ func fit_floor_to_bounds(bounds: AABB) -> void:
 	var rx := clampf(bounds.size.x * 0.44, 0.22, 0.95)
 	var rz := clampf(bounds.size.z * 0.44, 0.22, 0.95)
 	var max_r := maxf(rx, rz)
-	_last_ring_r = clampf(max_r * 1.48, 0.48, 1.35)
+	_last_ring_r = clampf(max_r * 1.65, 0.48, 1.35)
 	_last_floor_y = bounds.position.y - 0.003
 	_floor_mat.set_shader_parameter("shadow_radii", Vector2(rx, rz))
 	_floor_mat.set_shader_parameter("ring_radius", _last_ring_r)

@@ -145,6 +145,7 @@ var _menu_frame_overlay: Control = null
 
 # Stage 6 Design Presets, Smart Design Generator, My Builds & 3D Studio Thumbnail Renderer
 var _thumb_renderer: ThumbRendererScript = null
+var _presets_favs_only := false
 var _active_presets_editor: PresetsEditorWidget = null
 var _presets_subtab: String = "presets"
 var _active_preset_id: String = ""
@@ -299,6 +300,8 @@ func _on_graphics_quality_changed(lvl: int) -> void:
 		_preview.apply_quality_settings(lvl)
 	if _thumb_renderer != null:
 		_thumb_renderer.apply_quality_level(lvl)
+		if _active_presets_editor != null:
+			_rebuild_inspector()
 	_refresh_quality_button()
 
 
@@ -728,6 +731,9 @@ func _build_middle_row() -> Control:
 	open_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(open_stage)
 	_exploded_overlay.stage = open_stage
+	center.item_rect_changed.connect(_sync_camera_stage)
+	center.visibility_changed.connect(_sync_camera_stage)
+	open_stage.resized.connect(_sync_camera_stage)
 
 	# Sleek pill-backed toast above camera controls (readable in both DAYLIGHT & NIGHT)
 	var toast_wrap := HBoxContainer.new()
@@ -851,6 +857,7 @@ func _build_middle_row() -> Control:
 
 	var right_scroll := ScrollContainer.new()
 	right_scroll.scroll_deadzone = 6
+	right_scroll.follow_focus = true
 	right_scroll.clip_contents = true
 	right_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	right_scroll.child_entered_tree.connect(_prepare_scroll_child)
@@ -1272,6 +1279,8 @@ func _on_lighting_mode_changed(_mode_id: String) -> void:
 # INSPECTOR PANEL (CONTEXTUAL RIGHT PANEL)
 # ==============================================================================
 func _rebuild_inspector() -> void:
+	if _thumb_renderer != null:
+		_thumb_renderer.cancel_pending()
 	if _inspector_vbox == null:
 		return
 	_active_color_picker = null
@@ -2075,7 +2084,7 @@ func _on_reset_design_pressed() -> void:
 
 
 # ==============================================================================
-# STAGE 6 INSPECTOR: 12 DESIGN PRESETS, SMART GENERATOR & MY BUILDS
+# STAGE 6 INSPECTOR: 13 DESIGN PRESETS, SMART GENERATOR & MY BUILDS
 # ==============================================================================
 func _populate_presets_inspector() -> void:
 	var hdr := ThemeTokens.make_label(
@@ -2086,6 +2095,8 @@ func _populate_presets_inspector() -> void:
 
 	_active_presets_editor = PresetsEditorWidget.new()
 	_active_presets_editor.name = "WorkshopPresetsEditor"
+	_active_presets_editor._presets_favs_only = _presets_favs_only
+	_active_presets_editor.filter_changed.connect(func(active: bool): _presets_favs_only = active)
 	_active_presets_editor.set_state(
 		_preview_preset,
 		_working_config,
@@ -2642,6 +2653,7 @@ func _on_reset_category_parts(category_id: String) -> void:
 			cur["motor_band_enabled"] = def["motor_band_enabled"]
 			cur["motor_band_color"] = def["motor_band_color"]
 			cur["motor_customized"] = false
+			cur["motor_vented_cover"] = false
 		"battery":
 			cur["battery"] = def["battery"]
 			cur["batt_wrap_color"] = def["batt_wrap_color"]
@@ -3900,6 +3912,22 @@ func _apply_responsive_layout() -> void:
 		_rebuild_inspector()
 
 
+func _sync_camera_stage() -> void:
+	if not is_instance_valid(_preview) or not is_instance_valid(_cam_panel) or not is_inside_tree():
+		return
+	var camera := _preview.get_workshop_camera()
+	if camera == null or not camera.is_inside_tree() or size.x <= 0 or size.y <= 0:
+		return
+	var stage := _exploded_overlay.stage
+	if not stage.is_visible_in_tree():
+		camera.set_stage(Rect2(0,0,1,1))
+		return
+	# Ignore temporary toast height so a color change cannot move the camera.
+	var origin := stage.global_position - global_position
+	var extent := Vector2(stage.size.x,_cam_panel.global_position.y-stage.global_position.y)
+	camera.set_stage(Rect2(origin/size,extent/size))
+
+
 func _apply_drawer_visibility(animate: bool = false) -> void:
 	var can_anim := animate and is_inside_tree() and DisplayServer.get_name() != "headless"
 	var show_left := (not _compact_mode) or _left_drawer_open
@@ -4105,6 +4133,10 @@ func _refresh_all_texts() -> void:
 func _update_header_state() -> void:
 	if _drone_header_lbl != null:
 		var bname := _working_config.build_name.strip_edges() if _working_config != null else ""
+		if not _active_preset_id.is_empty() and _active_build_id.is_empty() and bname != "Factory":
+			var preset := PresetDefScript.get_preset(_active_preset_id) as PresetDefScript
+			if preset != null and bname == preset.name_en:
+				bname = preset.get_label(ThemeTokens.is_en())
 		var build_sfx := ("  ·  " + bname) if (not bname.is_empty() and bname != "Factory") else ""
 		_drone_header_lbl.text = "%s  ·  %s%s" % [
 			DroneCatalog.get_drone_name(_preview_preset),
@@ -4155,7 +4187,8 @@ func _update_category_badges(classification: Dictionary) -> void:
 			lbl.text = ThemeTokens.tx("ЗНОС", "WEAR") if has_w else "6"
 		elif cid == "presets":
 			var bcnt := BuildManagerScript.get_build_count(_preview_preset)
-			lbl.text = "12+%d" % bcnt if bcnt > 0 else "12"
+			var total := PresetDefScript.PRESET_ORDER.size()
+			lbl.text = "%d+%d" % [total,bcnt] if bcnt > 0 else str(total)
 		elif cid == "paint":
 			lbl.text = "%d" % PaletteScript.get_all_swatches().size()
 		elif cid == "materials":

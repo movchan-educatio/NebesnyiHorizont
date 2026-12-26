@@ -2,11 +2,12 @@ class_name WorkshopPresetsEditor
 extends VBoxContainer
 
 ## Unified Right-Panel Inspector for DRONE WORKSHOP Stage 6 (Sections 19, 20 & 21):
-##   - Sub-tab 1: DESIGN PRESETS (12 curated styles with real 3D studio model thumbnails)
+##   - Sub-tab 1: DESIGN PRESETS (13 curated styles with real 3D studio model thumbnails)
 ##   - Sub-tab 2: RANDOM DESIGN GENERATOR (9 harmony modes, 60/30/10 palette bar, 6 parameter locks)
 ##   - Sub-tab 3: MY BUILDS (Save, custom name, duplicate, rename, confirmed delete,
 ##     favorites, real 3D studio thumbnails, load/set active, restore factory)
 
+signal filter_changed(active: bool)
 signal preset_selected(preset_id: String)
 signal generate_design_requested(mode_id: String, locks: Dictionary)
 signal save_build_requested(build_name: String, overwrite_build_id: String)
@@ -31,7 +32,7 @@ const FavoritesScript = preload("res://workshop/scripts/workshop_favorites.gd")
 const DesignCodeScript = preload("res://workshop/scripts/workshop_design_code.gd")
 
 const SUBTABS := [
-	{"id": "presets", "icon_id": "cat_presets", "ua": "СТИЛІ (12)", "en": "PRESETS"},
+	{"id": "presets", "icon_id": "cat_presets", "ua": "СТИЛІ (13)", "en": "PRESETS"},
 	{"id": "generator", "icon_id": "dice", "ua": "ГЕНЕРАТОР", "en": "RANDOM"},
 	{"id": "builds", "icon_id": "star_filled", "ua": "ЗБІРКИ", "en": "BUILDS"},
 ]
@@ -109,6 +110,8 @@ func _exit_tree() -> void:
 
 
 func _rebuild_ui() -> void:
+	if is_instance_valid(_thumb_renderer):
+		_thumb_renderer.cancel_pending()
 	_thumb_targets.clear()
 	_subtab_buttons.clear()
 	_save_name_edit = null
@@ -168,8 +171,8 @@ func _build_presets_tab() -> void:
 	var en := ThemeTokens.is_en()
 	var info := ThemeTokens.make_label(
 		ThemeTokens.tx(
-			"12 цілісних студійних стилів із підібраними PBR-матеріалами, лівреями, наклейками, деталями та LED.",
-			"12 curated studio styles combining PBR finishes, liveries, decals, compatible parts & LEDs."
+			"13 цілісних студійних стилів із підібраними PBR-матеріалами, лівреями, наклейками, деталями та LED.",
+			"13 curated studio styles combining PBR finishes, liveries, decals, compatible parts & LEDs."
 		),
 		ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui"
 	)
@@ -182,13 +185,14 @@ func _build_presets_tab() -> void:
 
 	var all_p_btn := Button.new()
 	all_p_btn.name = "PresetsFilterAllBtn"
-	all_p_btn.text = ThemeTokens.tx("Усі стилі (12)", "All Presets (12)")
+	all_p_btn.text = ThemeTokens.tx("Усі стилі (13)", "All Presets (13)")
 	all_p_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	all_p_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
 	all_p_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 	ThemeTokens.apply_button(all_p_btn, "selected" if not _presets_favs_only else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(4))
 	all_p_btn.pressed.connect(func():
 		_presets_favs_only = false
+		filter_changed.emit(_presets_favs_only)
 		_rebuild_ui()
 	)
 	p_filter_row.add_child(all_p_btn)
@@ -204,6 +208,7 @@ func _build_presets_tab() -> void:
 	ThemeTokens.set_button_icon(fav_p_btn, "star_filled", 17, false)
 	fav_p_btn.pressed.connect(func():
 		_presets_favs_only = not _presets_favs_only
+		filter_changed.emit(_presets_favs_only)
 		_rebuild_ui()
 	)
 	p_filter_row.add_child(fav_p_btn)
@@ -250,7 +255,7 @@ func _build_presets_tab() -> void:
 		var tex_rect := TextureRect.new()
 		tex_rect.name = "PresetThumb_" + pdef.id
 		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tex_rect.custom_minimum_size = Vector2(ThemeTokens.sz(126, 116), thumb_h - 2)
 		tex_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tex_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -295,6 +300,17 @@ func _build_presets_tab() -> void:
 			ThemeTokens.set_button_icon(apply_b, "check", 16, false)
 		apply_b.pressed.connect(func(): preset_selected.emit(pdef.id))
 		btn_row.add_child(apply_b)
+		# The image shares the same action. ScrollContainer cancels button
+		# activation on drag, so a swipe over a thumbnail stays a scroll.
+		var hit := Button.new()
+		hit.name = "PreviewBtn_" + pdef.id
+		hit.flat = true
+		hit.focus_mode = Control.FOCUS_NONE
+		hit.mouse_filter = Control.MOUSE_FILTER_PASS
+		hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		hit.tooltip_text = pdef.get_description(en)
+		hit.pressed.connect(func(): preset_selected.emit(pdef.id))
+		thumb_frame.add_child(hit)
 
 		var fav_pb := Button.new()
 		fav_pb.name = "PresetFav_" + pdef.id
@@ -318,7 +334,7 @@ func _build_presets_tab() -> void:
 		emp_p.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_body_box.add_child(emp_p)
 
-	# Quick shortcut bar below the 12 presets
+	# Quick shortcut bar below the presets
 	var quick_row := HBoxContainer.new()
 	quick_row.add_theme_constant_override("separation", ThemeTokens.gap(6))
 	_body_box.add_child(quick_row)
@@ -680,7 +696,7 @@ func _add_build_card(rec: Dictionary, en: bool) -> void:
 
 	var tr := TextureRect.new()
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.custom_minimum_size = Vector2(tw - 2, th - 2)
 	tr.texture = PresetDefScript.build_swatch_card_thumbnail(
 		str(sc.get("primary", "#16191D")), str(sc.get("secondary", "#25282D")), str(sc.get("accent", "#79A58A")), 160, 100

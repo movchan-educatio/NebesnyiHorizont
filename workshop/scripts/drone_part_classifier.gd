@@ -378,7 +378,7 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 		if mi == null or mi.mesh == null or not mi.visible:
 			continue
 		var lname := String(mi.name).to_lower()
-		if DroneCatalog._is_under_mounted_weapon(mi, model) or mi.has_meta("led_zone"):
+		if DroneCatalog._is_under_mounted_weapon(mi, model) or mi.has_meta("led_zone") or mi.has_meta("workshop_cosmetic"):
 			continue
 		if lname == "fpvpropblurdisk" or lname == "volumetricmuzzleflash" or lname == "muzzleflashcore":
 			continue
@@ -564,6 +564,10 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 	if _has_any(full_key, ["motor", "bell", "turbine", "nozzle", "stator"]):
 		return "motors"
 
+	# The exported Grim-7 pack has a damaged Cyrillic prefix. Its material suffix
+	# survives export and is unique within this specific airframe.
+	if _preset_index == 0 and mname.ends_with("_material_001_0") and local_center.y > 0.0:
+		return "battery"
 	# --- 6. Battery strap & Battery ---
 	if _has_any(key, ["strap", "velcro"]) and not key.contains("buckle"):
 		return "battery_strap"

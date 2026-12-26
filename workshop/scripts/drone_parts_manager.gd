@@ -114,6 +114,7 @@ static func make_default_parts_config() -> Dictionary:
 		"motor_band_enabled": true,
 		"motor_band_color": "#FFE100",
 		"motor_customized": false,
+		"motor_vented_cover": false,
 
 		"batt_wrap_color": "#16191D",
 		"batt_wrap_gloss": false,
@@ -202,6 +203,7 @@ static func sanitize_parts_config(raw: Variant) -> Dictionary:
 	out["motor_bell_material"] = MaterialDefScript.normalize_id(str(d.get("motor_bell_material", "anodized_aluminum")))
 	out["motor_band_enabled"] = bool(d.get("motor_band_enabled", true))
 	out["motor_customized"] = bool(d.get("motor_customized", false))
+	out["motor_vented_cover"] = out["motor_customized"] and bool(d.get("motor_vented_cover",false))
 
 	out["batt_wrap_gloss"] = bool(d.get("batt_wrap_gloss", false))
 	var bl := str(d.get("batt_label_style", "volt_pro"))
@@ -565,6 +567,8 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 			if emi is MeshInstance3D and is_instance_valid(emi) and not bool(entry.get("is_modular", false)):
 				cleaned_snap[iid_k] = entry
 		model.set_meta("workshop_mat_snapshot", cleaned_snap)
+	# Removed rotors have new instance IDs on every rebuild.
+	model.set_meta("workshop_live_mats", {})
 	if model.has_meta("workshop_drone_space_frame_sig"):
 		model.remove_meta("workshop_drone_space_frame_sig")
 
@@ -684,6 +688,7 @@ static func update_camera_tilt(model: Node3D, tilt_deg: float) -> void:
 # MODULE IMPLEMENTATIONS
 # ==============================================================================
 static func _clear_modular_nodes(model: Node3D, hp: Dictionary) -> void:
+	clear_rime(model)
 	var old := model.get_node_or_null(MOD_ROOT_NAME)
 	if old != null:
 		model.remove_child(old)
@@ -890,7 +895,8 @@ static func _apply_motors_module(mod_root: Node3D, hp: Dictionary, motor_def: Pa
 	var band_on := bool(parts.get("motor_band_enabled", true))
 	var band_col := PaletteScript.parse_hex(str(parts.get("motor_band_color", "#FFE100")), Color("FFE100"))
 
-	if motor_def == null:
+	var vented: bool = parts.motor_vented_cover and hp.conventional and hp.preset_index in [0,11,12]
+	if motor_def == null and not vented:
 		# Keep native motor bells, just tint/finish them cleanly without touching copper windings!
 		var bell_mat := _make_pbr_shader_mat(bell_col, bell_mat_id, quality_level)
 		for raw_m in motors:
@@ -912,12 +918,19 @@ static func _apply_motors_module(mod_root: Node3D, hp: Dictionary, motor_def: Pa
 				hmi.visible = false
 				hmi.set_meta("workshop_replaced_hidden", true)
 
-	var m_meshes := PartMeshes.get_motor_meshes(motor_def.part_style)
+	var m_meshes := PartMeshes.get_motor_meshes(motor_def.part_style if motor_def != null else "2207_open")
 	var bell_mat := _make_pbr_shader_mat(bell_col, bell_mat_id, quality_level)
 	var crown_mat := _make_pbr_shader_mat(crown_col, "anodized_aluminum", quality_level)
 	var nut_mat := _make_pbr_shader_mat(nut_col, "brushed_metal", quality_level)
 	var band_mat := _make_pbr_shader_mat(band_col, "anodized_aluminum", quality_level)
 
+	if vented:
+		bell_mat.set_shader_parameter("finish_id",1)
+		bell_mat.set_shader_parameter("finish_zone",4)
+		bell_mat.set_shader_parameter("finish_mask",TexLibScript.get_finish_mask())
+		var box := (m_meshes["bell"] as ArrayMesh).get_aabb()
+		bell_mat.set_shader_parameter("part_center",box.get_center())
+		bell_mat.set_shader_parameter("part_extent",box.size*0.5)
 	var stator_group := Node3D.new()
 	stator_group.name = "ModMotorStators"
 	mod_root.add_child(stator_group)
@@ -1525,3 +1538,107 @@ static func _zone_local_aabb(meshes: Array, root: Node3D, root_inv: Transform3D,
 		box = b if first else box.merge(b)
 		first = false
 	return box
+
+static func clear_rime(model: Node3D) -> void:
+	if model.has_meta("workshop_rime"):
+		for child in model.get_meta("workshop_rime"):
+			if is_instance_valid(child):
+				child.get_parent().remove_child(child)
+				child.queue_free()
+		model.remove_meta("workshop_rime")
+
+
+static func sync_rime(model: Node3D, cls: Dictionary, preset: int, parts: Dictionary, tier: int) -> void:
+	if model.has_meta("workshop_rime"):
+		if model.get_meta("rime_tier") == tier:
+			return
+		clear_rime(model)
+	var hp := measure_hardpoints(model,preset)
+	if not hp.conventional or hp.airframe_class != "quad" or preset not in [0,11,12]:
+		return
+	var aligned := Transform3D(Basis(Vector3.UP,hp.yaw_offset),Vector3.ZERO)
+	var to_aligned := aligned * model.global_transform.affine_inverse()
+	var mounts: Array = []
+	var mat := ShaderMaterial.new()
+	mat.shader = TRANSLUCENT_SHADER
+	mat.set_shader_parameter("base_color",Color("7BBADA"))
+	mat.set_shader_parameter("is_crystal",true)
+	mat.set_shader_parameter("part_extent",Vector3.ONE*0.065)
+	mat.set_shader_parameter("finish_id",1)
+	mat.set_shader_parameter("finish_mask",TexLibScript.get_finish_mask())
+	mat.set_shader_parameter("opacity_val",0.72)
+	mat.set_shader_parameter("quality_tier",tier)
+	var bare: bool = (parts.accessories as Array).is_empty() and parts.frame == "frame_stock" and not parts.cam_customized
+	var center := Vector3.ZERO
+	for m in hp.motors:
+		center += m.active_pos as Vector3
+	center /= float(hp.motors.size())
+	var span: float = hp.span
+	var up := Vector3.UP*span
+	var candidates: Array = cls.zone_to_meshes.get("frame",[]).duplicate()
+	if preset == 11 and bare and parts.camera == "cam_stock" and not parts.cam_customized:
+		candidates.append_array(cls.zone_to_meshes.get("body_primary",[]))
+	for frame: MeshInstance3D in candidates:
+		var cage := String(frame.name).ends_with("_5_accent")
+		if not frame.visible or (not cage and not String(frame.name).to_lower().contains("carbon")):
+			continue
+		var surface := preload("res://workshop/scripts/airframe_surface.gd").new(model,[frame],aligned)
+		var plates := []
+		var clusters := []
+		if cage:
+			for side: float in [-1.0,1.0]:
+				var sample := Vector3(side*0.012,0,-0.053+0.002*side)
+				var spot := surface.probe(sample+up,-up*2)
+				if spot.is_finite() and spot.y > 0.041:
+					clusters.append({"point":spot,"size":0.013+side*0.002,"down":false,"phase":side})
+		for m in ([] if cage else hp.motors):
+			var motor: Vector3 = m.active_pos
+			var dir := (motor-center)*Vector3(1,0,1)
+			var width := minf(span*0.046,dir.length()*0.139)
+			for t: float in [0.45,0.595,0.74]:
+				var sample := center+dir*t
+				var top := surface.probe(sample+up,-up*2)
+				var bottom := surface.probe(sample-up,up*2)
+				if not top.is_finite() or not bottom.is_finite() or top.y-bottom.y > width:
+					continue
+				var gap := motor.y + float(m.hub_offset) - top.y
+				if bare and gap > width*0.78:
+					plates.append({"point":top,"width":width,"rotation":Basis(Vector3.UP,atan2(dir.x,dir.z))})
+				var clearance := bottom.y - float(hp.full_bounds.position.y)
+				if bare and t != 0.595 and clearance > width*0.36:
+					clusters.append({"point":bottom,"size":minf(clearance*0.87,width*t),"down":true,"phase":t})
+		# Omit growth near the pack when the envelope changes or an accessory occupies the deck.
+		if not cage and bare and parts.battery == "batt_stock" and not parts.batt_customized and parts.camera == "cam_stock":
+			for side: float in [-1.0,1.0]:
+				var at: Vector3 = hp.batt_center
+				at.x += side * hp.batt_size.x*0.59
+				at.z -= hp.batt_size.z*(0.46 if side > 0.0 else 0.33)
+				var hit := surface.probe(at+up,-up*2)
+				if not hit.is_finite():
+					continue
+				var unit := span*(0.046 if side > 0.0 else 0.032)
+				for m in hp.motors:
+					if ((hit-(m.active_pos as Vector3))*Vector3(1,0,1)).length() < m.prop_radius+unit*0.65:
+						unit = 0.0
+				if unit > 0.0:
+					clusters.append({"point":hit,"size":unit,"down":false,"phase":side})
+		if not cage and bare and parts.camera == "cam_stock" and parts.battery == "batt_stock" and not parts.batt_customized:
+			var front: Vector3 = hp.batt_center
+			front.z -= hp.batt_size.z*0.56
+			front.x -= hp.batt_size.x*0.27
+			var edge := surface.probe(front+up,-up*2)
+			if edge.is_finite() and edge.y >= hp.deck_top_y - span*0.025:
+				clusters.append({"point":edge,"size":span*0.042,"down":false,"phase":0.3})
+		var mesh := PartMeshes.build_rime(plates,clusters,tier)
+		if mesh == null:
+			continue
+		var ice := MeshInstance3D.new()
+		ice.name = "WorkshopRime"
+		ice.set_meta("workshop_cosmetic",true)
+		ice.mesh = mesh
+		ice.material_override = mat
+		ice.transform = (to_aligned*frame.global_transform).affine_inverse()
+		frame.add_child(ice)
+		mounts.append(ice)
+	model.set_meta("workshop_rime",mounts)
+	model.set_meta("rime_tier",tier)

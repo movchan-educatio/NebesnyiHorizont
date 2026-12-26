@@ -77,6 +77,7 @@ static func clear_cache() -> void:
 	_cache.clear()
 	_swatch_cache.clear()
 	_wear_mask_cache.clear()
+	_finish_mask = null
 	_neutral_white = null
 	_neutral_mask = null
 	_neutral_normal = null
@@ -574,3 +575,65 @@ static func get_material_swatch_icon(def: MaterialDefScript, base_color: Color,
 		_swatch_cache.clear()
 	_swatch_cache[key] = tex
 	return tex
+
+# R: tapered fracture wall, G: subsurface scatter, B: rime, A: basalt plate distance.
+# Rasterize only the narrow strokes. Noise fields are generated in native code.
+static var _finish_mask: ImageTexture
+
+static func get_finish_mask() -> Texture2D:
+	if _finish_mask != null:
+		return _finish_mask
+	var noise := FastNoiseLite.new()
+	noise.seed = 341
+	noise.frequency = 0.042
+	noise.fractal_octaves = 5
+	noise.fractal_gain = 0.66
+	var rime := noise.get_seamless_image(256, 256)
+	noise.noise_type = FastNoiseLite.TYPE_CELLULAR
+	noise.frequency = 0.022
+	noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+	noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+	noise.domain_warp_enabled = true
+	noise.domain_warp_amplitude = 7
+	noise.domain_warp_frequency = 0.06
+	var basalt := noise.get_seamless_image(256, 256)
+	var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+	for y in 256:
+		for x in 256:
+			img.set_pixel(x, y, Color(0, 0, rime.get_pixel(x,y).r, basalt.get_pixel(x,y).r))
+	var paths := [
+		[Vector2(9, 61), Vector2(60, 89), Vector2(82, 121), Vector2(132, 141), Vector2(163, 191), Vector2(210, 228)],
+		[Vector2(74, 239), Vector2(99, 195), Vector2(132, 141), Vector2(168, 121), Vector2(189, 86), Vector2(239, 47)],
+		[Vector2(132, 141), Vector2(140, 110), Vector2(123, 78), Vector2(127, 22)],
+		[Vector2(82, 121), Vector2(57, 149), Vector2(25, 158)],
+		[Vector2(163, 191), Vector2(195, 178), Vector2(231, 191)],
+		[Vector2(189, 86), Vector2(183, 65), Vector2(154, 36)],
+		[Vector2(99, 195), Vector2(73, 192), Vector2(55, 211)],
+	]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 72
+	for i in paths.size():
+		var path: Array = paths[i]
+		for j in range(1, path.size()):
+			_fracture(img, path[j-1], path[j], 1.0 if i < 2 else 0.58, rng)
+	img.generate_mipmaps()
+	_finish_mask = ImageTexture.create_from_image(img)
+	return _finish_mask
+
+
+static func _fracture(img: Image, a: Vector2, b: Vector2, weight: float, rng: RandomNumberGenerator) -> void:
+	var v := b - a
+	if v.length_squared() > 65:
+		var mid := (a+b)*0.5 + v.orthogonal()*rng.randf_range(-0.14,0.14)
+		_fracture(img, a, mid, weight, rng)
+		_fracture(img, mid, b, weight, rng)
+		return
+	var strength := weight * clampf(1.2 - a.distance_to(Vector2(132,141))/130.0, 0.12, 1.0)
+	for y in range(maxi(0, int(minf(a.y,b.y))-9), mini(256, int(maxf(a.y,b.y))+10)):
+		for x in range(maxi(0, int(minf(a.x,b.x))-9), mini(256, int(maxf(a.x,b.x))+10)):
+			var p := Vector2(x,y)
+			var d := p.distance_to(a + v * clampf((p-a).dot(v)/v.length_squared(),0,1))
+			var c := img.get_pixel(x,y)
+			c.r = maxf(c.r, (1.0-smoothstep(0, 0.9+strength*1.6, d))*strength)
+			c.g = maxf(c.g, (1.0-smoothstep(0, 9, d))*strength)
+			img.set_pixel(x,y,c)
