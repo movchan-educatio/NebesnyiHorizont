@@ -46,8 +46,18 @@ void fragment() {
 	float rough = clamp(roughness_val, 0.06, 0.90);
 	float cc = quality_tier == 0 ? 0.0 : clearcoat_val;
 
-	// Lofted and NewPropMesh rotors share a local shaft origin and unit diameter.
-	float radius = 2.0*length(v_local_p.xz);
+	// Normalize radial distance across all rotor scales and spin axes
+	// (unit-diameter modular props, native freestyle/hex/stealth rotors, and Z-axis pushers).
+	vec3 p_ext = max(part_extent, vec3(0.0001));
+	vec3 p_norm = (v_local_p - part_center) / p_ext;
+	float radius;
+	if (p_ext.z < min(p_ext.x, p_ext.y)) {
+		radius = length(p_norm.xy);
+	} else if (p_ext.x < min(p_ext.y, p_ext.z)) {
+		radius = length(p_norm.yz);
+	} else {
+		radius = length(p_norm.xz);
+	}
 	vec3 glow = vec3(0.0);
 	if (finish_zone == 8 && finish_id > 1) {
 		rough = 0.21;
@@ -66,8 +76,9 @@ void fragment() {
 		}
 	}
 	if (finish_id == 1) {
-		vec3 p = (v_local_p-part_center)/part_extent;
-		float flurry = texture(finish_mask,(p.xz+p.yy*0.17)*2.1).b;
+		vec3 p = p_norm;
+		vec2 frost_uv = (p_ext.z < min(p_ext.x, p_ext.y)) ? (p.xy + p.zz * 0.17) : (p.xz + p.yy * 0.17);
+		float flurry = texture(finish_mask, frost_uv * 2.1).b;
 		float frost = is_crystal ? smoothstep(0.42,0.85,flurry)*0.62 :
 			smoothstep(0.88,1.32,radius+flurry*0.47);
 		edge_col = mix(edge_col*(0.23+0.74*flurry),vec3(0.68,0.87,0.98),frost*0.83+0.14*fresnel);

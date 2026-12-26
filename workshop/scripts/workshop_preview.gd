@@ -339,7 +339,7 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 		_current_model.queue_free()
 		_current_model = null
 
-	var prefer_hq := not (QualityManager.is_mobile_renderer() and QualityManager.level() == QualityManager.Level.LOW)
+	var prefer_hq := true
 	var prev_suppress := CustomizationScript.suppress_auto_apply
 	CustomizationScript.suppress_auto_apply = true
 	var model := DroneCatalog.attach_model(_drone_root, idx, prefer_hq)
@@ -356,6 +356,7 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 
 	# Normalize scale so every drone (3" whoop to 2.8m hex) centers cleanly at y=0
 	_model_bounds = MenuUI.fit_preview_model(_current_model, TARGET_DISPLAY_SIZE, 0.0)
+	_current_model.force_update_transform()
 	if _model_bounds.size.length_squared() < 0.0001:
 		_model_bounds = AABB(Vector3(-0.4, 0.0, -0.4), Vector3(0.8, 0.25, 0.8))
 	_model_base_scale = _current_model.scale
@@ -363,7 +364,7 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_collect_blur_disks()
 	_update_blur_disks_visibility()
 	_classification = PartClassifier.classify_model(_current_model, idx)
-	MaterialManager.ensure_model_snapshot(_current_model, _classification)
+	MaterialManager.ensure_model_snapshot(_current_model, _classification, true)
 	PartsManager.measure_hardpoints(_current_model, idx)
 	_exploded_view.capture_model(_current_model, _classification)
 	_active_config = null
@@ -412,9 +413,11 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 		_exploded_view.restore_rest_pose()
 		clear_highlight()
 		var res := PartsManager.apply_parts(_current_model, _preset_index, parts_dict, led_dict, q_tier)
+		PartsManager.update_camera_tilt(_current_model, float(GameSettings.get_camera_tilt(_preset_index)))
 		# Move the studio floor, preserving the airframe's fixed scale and rotation center.
 		var current_scale := _current_model.scale
 		_current_model.scale = _model_base_scale
+		_current_model.force_update_transform()
 		_model_bounds = MenuUI.preview_world_bounds(_current_model)
 		_current_model.scale = current_scale
 		if _studio_env != null:

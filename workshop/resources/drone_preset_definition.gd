@@ -244,6 +244,19 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["motor_crown_color"] = "#749BB1"
 				parts["motor_nut_color"] = "#B1BCC6"
 				parts["motor_band_color"] = "#284559"
+			var ice_p := DroneCatalog.preset(drone_preset_idx)
+			var uses_generic_props := is_quad and not bool(ice_p.get("keep_native_props", false)) and not bool(ice_p.get("native_blade_pivots", false))
+			if uses_generic_props:
+				# Replace thick generic drone_parts paddles with crisp sculpted translucent blades
+				# so tactical/FPV quads get clean crystalline ice blades instead of bulky blobs.
+				parts["propellers"] = "prop_3blade_acro"
+				parts["prop_material"] = "transparent"
+				parts["prop_color_mode"] = "all"
+				parts["prop_all_color"] = "#428DB5"
+				parts["prop_hub_color"] = "#244C62"
+				parts["prop_tip_color"] = "#D9EFF6"
+				parts["prop_opacity"] = 0.68
+				parts["prop_customized"] = true
 			led["customized"] = true
 			led["enabled"] = false
 		"stealth":

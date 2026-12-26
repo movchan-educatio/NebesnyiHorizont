@@ -74,6 +74,16 @@ static func _get_lens_mat() -> ShaderMaterial:
 	return _shared_lens_mat
 
 
+static func _make_lens_mat_for_mesh(mi: MeshInstance3D) -> ShaderMaterial:
+	var mat := _get_lens_mat().duplicate() as ShaderMaterial
+	if mi != null and mi.mesh != null:
+		var box := mi.get_aabb()
+		mat.set_shader_parameter("lens_center", box.get_center())
+		mat.set_shader_parameter("lens_half", (box.size * 0.5).max(Vector3.ONE * 0.000001))
+		mi.set_meta("workshop_lens_bound", true)
+	return mat
+
+
 static func clear_shared_materials() -> void:
 	_shared_copper_mat = null
 	_shared_steel_mat = null
@@ -267,6 +277,8 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null or not mi.visible:
 			continue
+		if _is_warhead_node(mi, model, src_glb):
+			continue
 		var xf := yaw_xf * _rel_xf(mi, model, model_inv)
 		var b := xf * mi.get_aabb()
 		full_box = b if first_b else full_box.merge(b)
@@ -450,14 +462,15 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 		if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 			native_copper.append(raw_mi)
 
-	var conventional := motors_info.size() in [4, 6]
+	var af_class_hp := StatsCalc.get_airframe_class(preset_idx)
+	var conventional := (af_class_hp == "quad" or af_class_hp == "hex") and motors_info.size() in [4, 6]
 	for m in motors_info:
 		if (m.axis as Vector3).dot(Vector3.UP) < 0.99:
 			conventional = false
 	var hp := {
 		"conventional": conventional,
 		"preset_index": preset_idx,
-		"airframe_class": StatsCalc.get_airframe_class(preset_idx),
+		"airframe_class": af_class_hp,
 		"yaw_offset": yaw_offset,
 		"full_bounds": full_box,
 		"span": span,
@@ -1067,14 +1080,17 @@ static func _apply_propellers_module(model: Node3D, hp: Dictionary, prop_def: Pa
 		if prop_def == null:
 			# Stock geometry — apply modular prop color/material if customized in Propellers tab
 			if prop_custom:
-				var b_mat := _make_prop_shader_mat(blade_col, pmat_meta, opacity, quality_level)
-				var t_mat := _make_prop_shader_mat(eff_tip_col, pmat_meta, opacity, quality_level)
 				for pm in m.get("orig_prop_meshes", []):
 					if pm is MeshInstance3D and is_instance_valid(pm):
 						var pmi := pm as MeshInstance3D
 						var ln := String(pmi.name).to_lower()
-						pmi.material_override = t_mat if ln.contains("tip") else b_mat
+						var pmat := _make_prop_shader_mat(eff_tip_col if ln.contains("tip") else blade_col, pmat_meta, opacity, quality_level)
+						var pb := pmi.get_aabb()
+						pmat.set_shader_parameter("part_center", pb.get_center())
+						pmat.set_shader_parameter("part_extent", (pb.size * 0.5).max(Vector3.ONE * 0.000001))
+						pmi.material_override = pmat
 						pmi.set_meta("workshop_preserve_material", true)
+						pmi.set_meta("workshop_mat_unique", true)
 			continue
 
 		# Swap to engineered 2/3/4/5-blade lofted airfoil meshes with authentic CW/CCW mirror!
@@ -1101,12 +1117,20 @@ static func _apply_propellers_module(model: Node3D, hp: Dictionary, prop_def: Pa
 		hub_mi.set_meta("workshop_preserve_material", true)
 
 		var blades_mi := _spawn_mesh(rotor, "propeller_" + corner + "_blades", p_meshes["blades"] as ArrayMesh, Vector3.ZERO)
-		blades_mi.material_override = _make_prop_shader_mat(blade_col, pmat_meta, opacity, quality_level)
+		var blades_mat := _make_prop_shader_mat(blade_col, pmat_meta, opacity, quality_level)
+		var b_box := blades_mi.get_aabb()
+		blades_mat.set_shader_parameter("part_center", b_box.get_center())
+		blades_mat.set_shader_parameter("part_extent", (b_box.size * 0.5).max(Vector3.ONE * 0.000001))
+		blades_mi.material_override = blades_mat
 		blades_mi.set_meta("workshop_preserve_material", true)
 
 		var tips_mi := _spawn_mesh(rotor, "propeller_" + corner + "_tips", p_meshes["tips"] as ArrayMesh, Vector3.ZERO)
-		tips_mi.material_override = _make_prop_shader_mat(eff_tip_col, pmat_meta, opacity, quality_level)
-		(tips_mi.material_override as ShaderMaterial).set_shader_parameter("secondary_color",blade_col)
+		var tips_mat := _make_prop_shader_mat(eff_tip_col, pmat_meta, opacity, quality_level)
+		var t_box := tips_mi.get_aabb()
+		tips_mat.set_shader_parameter("part_center", t_box.get_center())
+		tips_mat.set_shader_parameter("part_extent", (t_box.size * 0.5).max(Vector3.ONE * 0.000001))
+		tips_mat.set_shader_parameter("secondary_color", blade_col)
+		tips_mi.material_override = tips_mat
 		tips_mi.set_meta("workshop_preserve_material", true)
 
 
@@ -1272,7 +1296,7 @@ static func _apply_camera_module(mod_root: Node3D, hp: Dictionary, preset_idx: i
 
 	# Optical glass lens — ALWAYS protected dark optical shader, NEVER painted!
 	var l_mi := _spawn_mesh(cam_pivot, "ModCam_lens", c_meshes["lens"] as ArrayMesh, Vector3.ZERO)
-	l_mi.material_override = _get_lens_mat()
+	l_mi.material_override = _make_lens_mat_for_mesh(l_mi)
 	l_mi.set_meta("workshop_protected_zone", "protected_lens")
 
 
@@ -1386,7 +1410,7 @@ static func _apply_accessories_module(mod_root: Node3D, hp: Dictionary,
 				bd.material_override = _make_pbr_shader_mat(Color("1E2228"), "abs_plastic", quality_level)
 				bd.set_meta("workshop_preserve_material", true)
 				var ln := _spawn_mesh(holder, "ModAcc_ActionCam_lens", ac_meshes["lens"] as ArrayMesh, Vector3.ZERO)
-				ln.material_override = _get_lens_mat()
+				ln.material_override = _make_lens_mat_for_mesh(ln)
 				ln.set_meta("workshop_protected_zone", "protected_lens")
 			"acc_aero_fin":
 				var fin_pos: Vector3 = mounts.fin
@@ -1515,9 +1539,9 @@ static func _make_prop_shader_mat(color: Color, pmat_meta: Dictionary,
 	return op
 
 
-static func _rel_xf(node: Node3D, root: Node3D, root_inv: Transform3D) -> Transform3D:
-	if root.is_inside_tree() and node.is_inside_tree():
-		return root_inv * node.global_transform
+static func _rel_xf(node: Node3D, root: Node3D, _root_inv: Transform3D) -> Transform3D:
+	# Walk local transforms strictly inside model space so measurements are 100%
+	# identical regardless of preview scale or same-frame global_transform settle.
 	var xf := Transform3D.IDENTITY
 	var cur: Node = node
 	while cur != null and cur != root:
@@ -1550,15 +1574,21 @@ static func clear_rime(model: Node3D) -> void:
 
 
 static func sync_rime(model: Node3D, cls: Dictionary, preset: int, parts: Dictionary, tier: int) -> void:
+	var accs_arr: Array = parts.get("accessories", []) as Array
+	var rime_sig := "%d|%s|%s|%s|%s|%s|%s" % [
+		tier, str(parts.get("frame", "")), str(parts.get("camera", "")),
+		str(bool(parts.get("cam_customized", false))),
+		str(parts.get("battery", "")), str(bool(parts.get("batt_customized", false))),
+		",".join(PackedStringArray(accs_arr))
+	]
 	if model.has_meta("workshop_rime"):
-		if model.get_meta("rime_tier") == tier:
+		if str(model.get_meta("rime_sig", "")) == rime_sig:
 			return
 		clear_rime(model)
 	var hp := measure_hardpoints(model,preset)
 	if not hp.conventional or hp.airframe_class != "quad" or preset not in [0,11,12]:
 		return
 	var aligned := Transform3D(Basis(Vector3.UP,hp.yaw_offset),Vector3.ZERO)
-	var to_aligned := aligned * model.global_transform.affine_inverse()
 	var mounts: Array = []
 	var mat := ShaderMaterial.new()
 	mat.shader = TRANSLUCENT_SHADER
@@ -1638,8 +1668,9 @@ static func sync_rime(model: Node3D, cls: Dictionary, preset: int, parts: Dictio
 		ice.set_meta("workshop_cosmetic",true)
 		ice.mesh = mesh
 		ice.material_override = mat
-		ice.transform = (to_aligned*frame.global_transform).affine_inverse()
+		ice.transform = (aligned * _rel_xf(frame, model, Transform3D.IDENTITY)).affine_inverse()
 		frame.add_child(ice)
 		mounts.append(ice)
 	model.set_meta("workshop_rime",mounts)
 	model.set_meta("rime_tier",tier)
+	model.set_meta("rime_sig",rime_sig)

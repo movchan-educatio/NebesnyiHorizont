@@ -137,6 +137,23 @@ static func get_active_config(preset_index: int, drone_id: String = "") -> Confi
 	return ConfigScript.create_default(preset_index, drone_id)
 
 
+static func _clear_legacy_freestyle_entry(preset_index: int) -> void:
+	var ml := Engine.get_main_loop()
+	if not (ml is SceneTree):
+		return
+	var g := (ml as SceneTree).root.get_node_or_null("Global")
+	if g == null:
+		return
+	var ms: Variant = g.get("menu_settings")
+	if not (ms is Dictionary):
+		return
+	var fp: Variant = (ms as Dictionary).get("freestyle_paint", null)
+	if fp is Dictionary and (fp as Dictionary).has(str(preset_index)):
+		(fp as Dictionary).erase(str(preset_index))
+		if g.has_method("save_menu_settings"):
+			g.call("save_menu_settings")
+
+
 static func save_active_config(preset_index: int, config: ConfigScript) -> Error:
 	_ensure_loaded()
 	if config == null or config.is_factory():
@@ -145,6 +162,9 @@ static func save_active_config(preset_index: int, config: ConfigScript) -> Error
 		var copy := config.clone_config() as ConfigScript
 		copy.drone_preset_index = preset_index
 		_active_by_preset[preset_index] = copy
+	# Workshop is the single source of truth: clear any conflicting legacy FreestylePaint
+	# override for this airframe so Factory and custom presets render identically everywhere.
+	_clear_legacy_freestyle_entry(preset_index)
 	_config_revision += 1
 	return _save_to_disk()
 
@@ -152,6 +172,7 @@ static func save_active_config(preset_index: int, config: ConfigScript) -> Error
 static func clear_active_config(preset_index: int) -> Error:
 	_ensure_loaded()
 	_active_by_preset.erase(preset_index)
+	_clear_legacy_freestyle_entry(preset_index)
 	_config_revision += 1
 	return _save_to_disk()
 
@@ -214,6 +235,57 @@ static func _clear_legacy_paint_overlays(model: Node3D) -> void:
 				mi.material_overlay = null
 
 
+## Canonical single-pipeline entry point for applying any Workshop DroneConfiguration
+## (including Factory restore on reused preview/thumbnail models) identically across
+## Workshop, Gallery thumbnails, Main Menu, Hangar, Operator Launch, and Gameplay.
+## Returns true when a custom (non-Factory) Workshop configuration was applied.
+static func apply_configuration_to_model(model: Node3D, preset_index: int,
+		config_override: ConfigScript = null, quality_level: int = -1,
+		prune_replaced: bool = true, live_sticker_uid: String = "",
+		restore_factory_if_default: bool = false) -> bool:
+	if model == null or not is_instance_valid(model):
+		return false
+	if config_override == null and suppress_auto_apply:
+		return false
+	var cfg: ConfigScript = config_override
+	if cfg == null:
+		if not has_custom_config(preset_index):
+			if not restore_factory_if_default:
+				return false
+			cfg = ConfigScript.create_default(preset_index) as ConfigScript
+		else:
+			cfg = _active_by_preset[preset_index] as ConfigScript
+	if cfg == null:
+		return false
+	var q_tier := QualityManager.level() if quality_level < 0 else clampi(quality_level, 0, 2)
+	if cfg.is_factory():
+		if not restore_factory_if_default:
+			return false
+		_clear_legacy_paint_overlays(model)
+		PartsManager.measure_hardpoints(model, preset_index)
+		var res_f := PartsManager.apply_parts(model, preset_index, cfg.get_parts(), cfg.get_lighting(), q_tier)
+		var cls_f: Dictionary = res_f.get("classification", {})
+		if cls_f.is_empty():
+			cls_f = PartClassifier.classify_model(model, preset_index)
+		MaterialManager.apply_configuration(model, cls_f, cfg, q_tier, "")
+		return false
+	_clear_legacy_paint_overlays(model)
+	# Always measure hardpoints so fittings, rime, mounts, and Drone Space stay
+	# identical across Workshop, Menu, Gallery, and Gameplay even for paint-only presets.
+	PartsManager.measure_hardpoints(model, preset_index)
+	var cls: Dictionary = {}
+	if cfg.has_custom_parts() or cfg.has_custom_lighting() or restore_factory_if_default:
+		var res := PartsManager.apply_parts(model, preset_index, cfg.get_parts(), cfg.get_lighting(), q_tier)
+		cls = res.get("classification", {})
+		PartsManager.update_camera_tilt(model, float(GameSettings.get_camera_tilt(preset_index)))
+	if cls.is_empty():
+		cls = PartClassifier.classify_model(model, preset_index)
+	MaterialManager.apply_configuration(model, cls, cfg, q_tier, live_sticker_uid)
+	if prune_replaced:
+		PartsManager.prune_replaced_stock_meshes(model)
+	return true
+
+
 ## Applies the active Workshop configuration (modular parts, LEDs, paint, PBR materials,
 ## liveries, and cached stickers) to a newly attached drone model.
 ## When `prune_replaced` is true (default for flight/hangar/multiplayer models),
@@ -223,30 +295,13 @@ static func _clear_legacy_paint_overlays(model: Node3D) -> void:
 static func apply_to_model(model: Node3D, preset_index: int,
 		config_override: ConfigScript = null, quality_level: int = -1,
 		prune_replaced: bool = true) -> bool:
-	if model == null or not is_instance_valid(model):
-		return false
-	if config_override == null and suppress_auto_apply:
-		return false
-	var cfg: ConfigScript = config_override
-	if cfg == null:
-		if not has_custom_config(preset_index):
-			return false
-		cfg = _active_by_preset[preset_index] as ConfigScript
-	if cfg == null or cfg.is_factory():
-		return false
-	_clear_legacy_paint_overlays(model)
-	var q_tier := QualityManager.level() if quality_level < 0 else clampi(quality_level, 0, 2)
-	var cls: Dictionary = {}
-	if cfg.has_custom_parts() or cfg.has_custom_lighting():
-		var res := PartsManager.apply_parts(model, preset_index, cfg.get_parts(), cfg.get_lighting(), q_tier)
-		cls = res.get("classification", {})
-		PartsManager.update_camera_tilt(model, float(GameSettings.get_camera_tilt(preset_index)))
-	if cls.is_empty():
-		cls = PartClassifier.classify_model(model, preset_index)
-	MaterialManager.apply_configuration(model, cls, cfg, q_tier)
-	if prune_replaced:
-		PartsManager.prune_replaced_stock_meshes(model)
-	return true
+	return apply_configuration_to_model(model, preset_index, config_override, quality_level, prune_replaced, "", false)
+
+
+## Applies unified AR camera lens optics to Factory models so camera lenses render
+## identically across Workshop, Gallery, Menu, Hangar, and Gameplay.
+static func apply_factory_optics(model: Node3D, preset_index: int) -> void:
+	MaterialManager.apply_factory_optics(model, preset_index)
 
 
 ## Releases Workshop UI-only RAM/VRAM caches on exit (Section 24 LOWSPEC lifecycle).

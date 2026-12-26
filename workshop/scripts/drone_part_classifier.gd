@@ -528,29 +528,59 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 	if mi.has_meta("workshop_protected_zone"):
 		return str(mi.get_meta("workshop_protected_zone"))
 
+	# --- 0.5 Suspended ordnance / warheads / bombs (preserve authentic ordnance look,
+	#     identical to MountedWeaponVisual, instead of painting with lava cracks / ice / camo) ---
+	if _is_payload_warhead_mesh(mname):
+		return "protected_tech"
+
 	# --- 1. Protected zones (NEVER painted or stickered) ---
-	var is_lens_rim := _has_any(key, ["lens_ring", "lensrim", "lens_hood", "lens_cap", "bezelring"])
-	if (not is_lens_rim and _has_any(key, ["lens", "glass", "optic", "irst", "seeker", "pupil", "sensor_glass"])) \
+	var is_lens_rim := _has_any(key, [
+		"lens_ring", "lensring", "lensrim", "lens_rim",
+		"lens_barrel", "lensbarrel", "lens_hood", "lenshood",
+		"lens_cap", "lenscap", "bezel", "housing", "mount", "collar",
+	])
+	var is_irst_glass := _has_any(key, ["irst"]) and _has_any(key, ["lens", "glass", "optic"])
+	var is_canopy_glass := (_preset_index == 13 and mname == "canopy")
+	var is_grim7m_lens := (_preset_index == 1 and mname == "object_8")
+	if _preset_index == 1 and mname == "object_2":
+		return "protected_tech"
+	if is_canopy_glass or is_grim7m_lens or is_irst_glass \
+			or (not is_lens_rim and _has_any(key, ["lens", "glass", "optic", "seeker", "pupil", "sensor_glass"])) \
 			or _has_any(key, ["lens_glass", "sensor_glass"]):
 		return "protected_lens"
 	if _has_any(key, ["copper", "winding", "coil", "stator_wire"]):
 		return "protected_copper"
-	if _has_any(key, ["protected_tech", "motorbase_tech", "pcb", "chip", "mosfet", "wire", "lead", "xt60", "capacitor", "solder", "board_fc", "esc_board", "batt_conn", "conn_batt", "battery_cable", "battery_plug"]):
+	if _has_any(key, ["protected_tech", "motorbase_tech", "pcb", "chip", "mosfet", "wire", "lead", "xt60", "capacitor", "solder", "board_fc", "esc_board", "batt_conn", "conn_batt", "battery_cable", "battery_plug", "arm_cable", "servo_cable"]):
 		return "protected_tech"
 
 	# --- 2. LEDs ---
 	# An emissive PBR map can cover the whole GLB. Only infer unnamed emitters on small parts.
-	if _has_any(key, ["_led", "led_", "armled", "armglow", "bellyglow", "glowring", "nav_red", "nav_green", "beacon", "status_light"]) \
-			or (bool(mat_info["emissive"]) and (root.global_basis.inverse() * mi.global_basis * mi.get_aabb().size).length() < 0.04):
+	# Never classify red-insulated cables/wires as LEDs just because they reuse a red material.
+	if not _has_any(mname, ["cable", "wire"]) and (
+			_has_any(key, ["_led", "led_", "armled", "armglow", "bellyglow", "glowring", "nav_red", "nav_green", "beacon", "status_light"])
+			or (bool(mat_info["emissive"]) and (root.global_basis.inverse() * mi.global_basis * mi.get_aabb().size).length() < 0.04)):
 		return "leds"
+
+	# --- 2.5 Camera mounts/arms before motors so camera tilt arms using Aluminum_Bell
+	#     material (Wraith/Komar/Shmel) never get misclassified as motors and pruned! ---
+	if _has_any(mname, ["fpv_camera", "cam_", "camera_", "tiltarm", "gimbal", "chaklun_irst", "furia_lensbarrel", "furia_lensring", "noselensring", "seekerbezel"]):
+		return "camera_housing"
 
 	# --- 3. Prop guards / ducts (check before propellers because "propguard" contains "prop") ---
 	if _has_any(key, ["_duct", "duct_", "propguard", "prop_guard", "guard_ring", "shroud"]):
 		return "prop_guards"
 
 	# --- 4. Propellers (tips, front, rear) ---
-	var is_motor_bell := _has_any(mname, ["motor_bell", "newmotorbell", "_bell", "stator", "rotor_korpus", "motor_housing", "rotor_housing"]) or mname.begins_with("motor_")
-	if not is_motor_bell and _has_any(full_key, ["propeller", "newpropmesh", "_blade", "fan_prop", "frontprop", "rearprop", "prop_0", "prop_1", "prop_2", "prop_3", "rotor", "spinner"]):
+	# Keep rotor screws, hubs, and composite spinners opaque (hardware/motors/accent)
+	# so translucent propeller presets never turn steel bolts or aircraft nose cones into clear plastic.
+	if _has_any(mname, ["hubscrew", "hub_screw"]):
+		return "hardware"
+	if _has_any(mname, ["hublower", "hubupper", "rotor_hub", "prop_hub"]):
+		return "motors"
+	if _has_any(mname, ["spinner", "rotor_cap"]):
+		return "accent"
+	var is_motor_bell := _has_any(mname, ["motor_bell", "motorbell", "newmotorbell", "_bell", "stator", "rotor_korpus", "motor_housing", "rotor_housing", "rotor_in"]) or mname.begins_with("motor_")
+	if not is_motor_bell and _has_any(full_key, ["propeller", "newpropmesh", "_blade", "fan_prop", "frontprop", "rearprop", "prop_0", "prop_1", "prop_2", "prop_3", "rotor"]):
 		if _has_any(mname, ["_tips", "_tip_", "tipcap"]):
 			return "propellers_tips"
 		if _has_corner_token(local_key, "fl") or _has_corner_token(local_key, "fr") or _has_any(local_key, ["frontprop"]):
@@ -561,7 +591,8 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 		return "propellers_front" if local_center.z <= z_mid else "propellers_rear"
 
 	# --- 5. Motors ---
-	if _has_any(full_key, ["motor", "bell", "turbine", "nozzle", "stator"]):
+	# Use explicit motor/bell tokens so "Composite_Belly" (Leleka_Wing) never matches "bell"!
+	if _has_any(full_key, ["motor", "motorbell", "motor_bell", "_bell", "bell_", "turbine", "nozzle", "stator"]):
 		return "motors"
 
 	# The exported Grim-7 pack has a damaged Cyrillic prefix. Its material suffix
@@ -600,6 +631,11 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 	if _has_any(key, ["accent", "safety_orange", "red_anodized", "tpu", "bumper", "damper", "stripe", "trim"]):
 		return "accent"
 
+	# --- 12.5 Aircraft/VTOL primary aerodynamic surfaces before generic carbon-frame rule
+	#     so Wing_Main (Wraith) and Leleka_Wing stay body_primary, not quadcopter frame arms. ---
+	if _has_any(mname, ["wing", "fuselage", "tailplane"]):
+		return "body_primary"
+
 	# --- 13. Carbon frame & arms ---
 	if _has_any(key, ["carbon", "frame", "arm_", "topplate", "bottomplate", "top_plate", "bottom_plate", "deck", "boom", "spar"]):
 		return "frame"
@@ -612,6 +648,17 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 
 	# Fallback to frame for structural meshes without explicit tags
 	return "frame"
+
+
+static func _is_payload_warhead_mesh(lower_name: String) -> bool:
+	if lower_name.contains("morkva") or lower_name.contains("provoloka") \
+			or lower_name.contains("detonator") or lower_name.contains("warhead") \
+			or lower_name.contains("pg7") or lower_name.contains("payloadmesh") \
+			or lower_name.contains("bomb_") or lower_name == "bombbay" \
+			or lower_name == "bomb_bay" or lower_name == "bomb bay" \
+			or lower_name.begins_with("bombbay_"):
+		return true
+	return false
 
 
 static func _has_any(text: String, tokens: Array[String]) -> bool:

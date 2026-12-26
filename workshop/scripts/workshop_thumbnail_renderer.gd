@@ -169,7 +169,7 @@ func _ensure_model_loaded(preset_idx: int) -> bool:
 
 	var prev_suppress := CustomizationScript.suppress_auto_apply
 	CustomizationScript.suppress_auto_apply = true
-	var model := DroneCatalog.attach_model(_drone_root, preset_idx, false)
+	var model := DroneCatalog.attach_model(_drone_root, preset_idx, true)
 	CustomizationScript.suppress_auto_apply = prev_suppress
 	if model == null:
 		return false
@@ -183,6 +183,7 @@ func _ensure_model_loaded(preset_idx: int) -> bool:
 	DroneCatalog.apply_ufds_fpv_visibility(_current_model, preset_idx, Vector3.ZERO, true, false, false)
 
 	_model_bounds = MenuUI.fit_preview_model(_current_model, TARGET_DISPLAY_SIZE, 0.0)
+	_current_model.force_update_transform()
 	if _model_bounds.size.length_squared() < 0.0001:
 		_model_bounds = AABB(Vector3(-0.4, 0.0, -0.4), Vector3(0.8, 0.25, 0.8))
 
@@ -235,11 +236,10 @@ func _process_queue() -> void:
 		if cfg == null or not _ensure_model_loaded(pidx):
 			continue
 
-		# Apply exact target configuration (cleanly clearing previous modular parts/LEDs/paint)
+		# Apply exact target configuration via the canonical unified pipeline
+		# (cleanly restoring Factory or applying custom modular parts/LEDs/paint/fittings)
 		var q_tier := QualityManager.level()
-		var res := PartsManager.apply_parts(_current_model, pidx, cfg.get_parts(), cfg.get_lighting(), q_tier)
-		var cls: Dictionary = res.classification
-		MaterialManager.apply_configuration(_current_model, cls, cfg, q_tier)
+		CustomizationScript.apply_configuration_to_model(_current_model, pidx, cfg, q_tier, false, "", true)
 		_model_bounds = MenuUI.preview_world_bounds(_current_model)
 		_studio_env.fit_floor_to_bounds(_model_bounds)
 		_studio_env.set_design(cfg,_current_model)

@@ -27,7 +27,13 @@ static func clear(model: Node3D) -> void:
 
 
 static func sync(model: Node3D, cls: Dictionary, hp: Dictionary, design: String, tier: int, parts: Dictionary) -> void:
-	var key := design + str(tier)
+	var accs_arr: Array = parts.get("accessories", []) as Array
+	var key := "%s|%d|%d|%s|%s|%s|%s|%s" % [
+		design, tier, int(hp.get("preset_index", -1)),
+		str(hp.get("frame_sig", "")), str(parts.get("camera", "")),
+		str(bool(parts.get("cam_customized", false))),
+		str(parts.get("battery", "")), ",".join(PackedStringArray(accs_arr))
+	]
 	var state: Dictionary = model.get_meta(META, {})
 	if state.get("key","") == key:
 		for item in state.nodes:

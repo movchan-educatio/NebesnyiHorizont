@@ -47,6 +47,10 @@ const OPTIONS_SCREEN := "res://GUI/OptionsMenu.tscn"
 const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
 const LocScript = preload("res://scripts/util/localization_manager.gd")
 const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
+const DroneCustomizationScript = preload("res://workshop/scripts/drone_customization.gd")
+
+var _loaded_drone_preset: int = -1
+var _loaded_config_rev: int = -1
 
 # Live FPV camera-tilt preview state (3D drone card)
 var _tilt_slider: HSlider = null
@@ -2415,7 +2419,10 @@ func _build_3d_drone_card() -> Control:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED and _sub_viewport != null and is_instance_valid(_sub_viewport):
-		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
+		var vis := is_visible_in_tree()
+		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if vis else SubViewport.UPDATE_DISABLED
+		if vis and (_loaded_drone_preset != Global.drone_preset or _loaded_config_rev != DroneCustomizationScript.get_config_revision()):
+			call_deferred("_load_drone_model")
 
 
 func _build_view_btn(text: String, en_text: String, action: Callable) -> Button:
@@ -2556,9 +2563,11 @@ func _load_drone_model() -> void:
 		return
 	for c in _model_holder.get_children():
 		c.queue_free()
-	var model := DroneCatalog.attach_model(_model_holder, Global.drone_preset)
+	var model := DroneCatalog.attach_model(_model_holder, Global.drone_preset, true)
 	if model == null:
 		return
+	_loaded_drone_preset = Global.drone_preset
+	_loaded_config_rev = DroneCustomizationScript.get_config_revision()
 
 	if not model.is_inside_tree():
 		await model.ready

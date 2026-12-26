@@ -1085,15 +1085,21 @@ func _make_preview_materials_subtle(model: Node3D) -> void:
 		var mi := ch as MeshInstance3D
 		if mi == null or mi.mesh == null or not mi.visible:
 			continue
+		var orig_ov := mi.material_override
 		mi.material_override = null
 		mi.ignore_occlusion_culling = true
 		for s in range(mi.mesh.get_surface_count()):
-			var src := mi.get_active_material(s)
+			var src: Material = orig_ov if orig_ov != null else mi.get_active_material(s)
 			if src == null:
 				src = mi.mesh.surface_get_material(s)
 			var mat: StandardMaterial3D = null
 			if src is StandardMaterial3D:
 				mat = (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+			elif src is ShaderMaterial:
+				mat = StandardMaterial3D.new()
+				var bc: Variant = (src as ShaderMaterial).get_shader_parameter("base_color")
+				mat.albedo_color = bc as Color if bc is Color else Color(0.28, 0.30, 0.32, 1.0)
+				mat.roughness = 0.60
 			else:
 				mat = StandardMaterial3D.new()
 				mat.albedo_color = Color(0.28, 0.30, 0.32, 1.0)

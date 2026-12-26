@@ -11,6 +11,7 @@ var _tilt_slider: HSlider = null
 var _tilt_value_lbl: Label = null
 
 var _pending := 0
+var _loaded_config_rev := -1
 var _rows: Array[Dictionary] = []
 var _preview: SubViewport = null
 var _preview_container: SubViewportContainer = null
@@ -48,7 +49,10 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED and _preview != null and is_instance_valid(_preview):
-		_preview.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
+		var vis := is_visible_in_tree()
+		_preview.render_target_update_mode = SubViewport.UPDATE_ALWAYS if vis else SubViewport.UPDATE_DISABLED
+		if vis and _loaded_config_rev != DroneCustomizationScript.get_config_revision():
+			call_deferred("_show_model", _pending)
 
 
 func _build() -> void:
@@ -589,6 +593,7 @@ func _show_model(index: int) -> void:
 	var model := DroneCatalog.attach_model(_holder, index, true)
 	if model == null:
 		return
+	_loaded_config_rev = DroneCustomizationScript.get_config_revision()
 	MenuUI.fit_preview_model(model, 1.25, -0.18)
 	_fit_preview_camera()
 	_refresh_tilt_ui()

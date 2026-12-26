@@ -984,8 +984,6 @@ func _model_path(index: int) -> String:
 		return ""
 	if path.ends_with(".glb"):
 		var mobile_path := path.trim_suffix(".glb") + "_mobile.glb"
-		if _is_mobile_platform() and ResourceLoader.exists(mobile_path):
-			return mobile_path
 		if not ResourceLoader.exists(path) and ResourceLoader.exists(mobile_path):
 			return mobile_path
 	return path
@@ -1154,7 +1152,12 @@ func _apply_model_finish(model: Node3D, index: int) -> void:
 	if DroneCustomizationScript.suppress_auto_apply:
 		return
 	if not DroneCustomizationScript.apply_to_model(model, index):
-		FreestylePaint.apply(model, index)
+		# Only fall back to legacy FreestylePaint when an explicit legacy entry exists
+		# for this drone; saving any preset (including Factory) in Workshop clears it.
+		var legacy_map: Variant = Global.menu_settings.get("freestyle_paint", {}) if Global != null else {}
+		if legacy_map is Dictionary and (legacy_map as Dictionary).has(str(index)):
+			FreestylePaint.apply(model, index)
+		DroneCustomizationScript.apply_factory_optics(model, index)
 
 
 func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D:
@@ -1189,9 +1192,10 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 			DronePropellerSystem.setup_propellers(custom_model, index,
 					float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 			custom_model.set_meta("catalog_local_xf", custom_model.transform)
-			_apply_model_finish(custom_model, index)
-			print("[DroneCatalog] attached custom modular model preset=", index)
 			_mount_active_weapon(custom_model, index)
+			_apply_model_finish(custom_model, index)
+			custom_model.set_meta("workshop_config_rev", DroneCustomizationScript.get_config_revision())
+			print("[DroneCatalog] attached custom modular model preset=", index)
 			if parent is Drone:
 				if parent.has_method("set_active_drone_model"):
 					parent.call("set_active_drone_model", custom_model)
@@ -1201,15 +1205,9 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	var path := str(p.get("model", ""))
 	if path.is_empty():
 		return null
-	# Certain mobile airframes have many small static GLB objects. Use their
-	# mobile-only join-by-material exports in flight (unless a high-quality menu
-	# showcase explicitly requests the full desktop asset).
-	# Joined mobile meshes cannot preserve individual Workshop paint zones.
-	if not prefer_hq and not DroneCustomizationScript.suppress_auto_apply and not DroneCustomizationScript.has_custom_config(index) and (OS.has_feature("mobile") or OS.get_name() == "iOS" \
-			or OS.has_environment("MOBILE_UI")):
-		var mobile_path := path.trim_suffix(".glb") + "_mobile.glb"
-		if ResourceLoader.exists(mobile_path):
-			path = mobile_path
+	# Always use the canonical desktop GLB when available so Workshop, Gallery,
+	# Main Menu, Hangar, and Gameplay share identical mesh topology, zones, and
+	# materials across all 16 airframes (mobile fallback only if primary GLB missing).
 	if not ResourceLoader.exists(path):
 		var mobile_fallback := path.trim_suffix(".glb") + "_mobile.glb"
 		if ResourceLoader.exists(mobile_fallback):
@@ -1266,13 +1264,13 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	DronePropellerSystem.setup_propellers(model, index,
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
 	_ensure_grim7m_warhead_split(model)
+	_strip_ukraine_markings(model)
 	_apply_composite_detail(model, index)
 	_enhance_drone_pbr_finish(model, index)
+	_mount_active_weapon(model, index)
 	_apply_model_finish(model, index)
 	model.set_meta("workshop_config_rev", DroneCustomizationScript.get_config_revision())
-	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
-	_mount_active_weapon(model, index)
 	if parent is Drone:
 		if parent.has_method("set_active_drone_model"):
 			parent.call("set_active_drone_model", model)
@@ -1913,7 +1911,7 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			# WeaponFxScript.decay_muzzle_fx(); forcing them visible here
 			# left a permanent flash core on the barrel before the first shot.
 			continue
-		if m.get_meta("workshop_replaced_hidden", false) or m.get_meta("workshop_led_disabled", false):
+		if m.get_meta("workshop_replaced_hidden", false) or m.get_meta("workshop_led_disabled", false) or m.get_meta("stripped_marking", false):
 			m.visible = false
 			continue
 		if _is_under_mounted_weapon(m, model):
@@ -2169,6 +2167,7 @@ func _strip_ukraine_markings(model: Node3D) -> void:
 					hide = true
 					break
 		if hide:
+			mi.set_meta("stripped_marking", true)
 			mi.visible = false
 
 
@@ -2371,14 +2370,24 @@ static func _enhance_drone_pbr_finish(model: Node3D, _index: int) -> void:
 			dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			var rname := String(dup.resource_name).to_lower()
 			var key := mname + " " + rname
-			if key.contains("lens") or key.contains("glass") or key.contains("optic") or key.contains("canopy") or key.contains("irst"):
+			var is_lens_rim := key.contains("lens_ring") or key.contains("lensring") \
+					or key.contains("lensrim") or key.contains("lens_rim") \
+					or key.contains("lens_barrel") or key.contains("lensbarrel") \
+					or key.contains("lens_hood") or key.contains("lenshood") \
+					or key.contains("lens_cap") or key.contains("lenscap") \
+					or key.contains("bezel")
+			var is_irst_glass := key.contains("irst") and (key.contains("lens") or key.contains("glass") or key.contains("optic"))
+			var is_motor_bell := key.contains("motorbell") or key.contains("motor_bell") \
+					or key.contains("_bell") or key.contains("bell_")
+			if (not is_lens_rim and (key.contains("lens") or key.contains("glass") or key.contains("optic") or key.contains("canopy"))) \
+					or is_irst_glass:
 				dup.roughness = minf(dup.roughness, 0.06)
 				dup.metallic = maxf(dup.metallic, 0.14)
 				dup.metallic_specular = 0.85
 				dup.clearcoat_enabled = true
 				dup.clearcoat = 0.90
 				dup.clearcoat_roughness = 0.04
-			elif key.contains("motor") or key.contains("bell") or key.contains("alu") or key.contains("metal") or key.contains("steel") or key.contains("nozzle") or key.contains("turbine") or key.contains("brass") or key.contains("titanium") or key.contains("bolt") or key.contains("screw") or key.contains("shaft"):
+			elif key.contains("motor") or is_motor_bell or key.contains("alu") or key.contains("metal") or key.contains("steel") or key.contains("nozzle") or key.contains("turbine") or key.contains("brass") or key.contains("titanium") or key.contains("bolt") or key.contains("screw") or key.contains("shaft"):
 				dup.metallic = maxf(dup.metallic, 0.80)
 				dup.roughness = clampf(dup.roughness, 0.22, 0.38)
 				dup.metallic_specular = maxf(dup.metallic_specular, 0.62)

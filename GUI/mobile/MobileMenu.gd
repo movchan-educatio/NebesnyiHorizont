@@ -111,6 +111,7 @@ var _hero_drone_tag: Label
 var _hero_drone_specs: Label
 var _hero_index_lbl: Label = null
 var _hero_loaded_preset: int = -1
+var _hero_loaded_rev: int = -1
 var _hero_loading_preset: int = -1
 var _hero_loading_badge: PanelContainer = null
 var _hero_loading_lbl: Label = null
@@ -125,6 +126,7 @@ var _hangar_filter_btns: Dictionary = {}
 var _hangar_shell_btn: Button = null
 const WORKSHOP_SCENE := "res://workshop/scenes/drone_workshop.tscn"
 const Paint := preload("res://scripts/util/FreestylePaint.gd")
+const DroneCustomizationScript := preload("res://workshop/scripts/drone_customization.gd")
 var _hero_workshop_btn: Button = null
 var _hangar_workshop_btn: Button = null
 var _paint_btn: Button
@@ -228,6 +230,7 @@ var _hangar_specs_lbl: Label = null
 var _hangar_perf_bars: Dictionary = {}
 var _hangar_select_btn: Button = null
 var _hangar_preview_idx: int = 0
+var _hangar_loaded_rev: int = -1
 var _hangar_list_container: VBoxContainer = null
 var _hangar_scroll: ScrollContainer = null
 var _hangar_scroll_dragging := false
@@ -1465,9 +1468,10 @@ func _sync_3d_viewports() -> void:
 	_set_viewport_3d_active(_hero_viewport, hero_on)
 	_set_viewport_3d_active(_hangar_viewport, hangar_on)
 	_set_viewport_3d_active(_radio_viewport, radio_on)
-	if hero_on and _hero_loaded_preset != Global.drone_preset and _hero_loading_preset != Global.drone_preset:
+	var cur_rev := DroneCustomizationScript.get_config_revision()
+	if hero_on and ((_hero_loaded_preset != Global.drone_preset or _hero_loaded_rev != cur_rev) and _hero_loading_preset != Global.drone_preset):
 		_load_hero_model(Global.drone_preset)
-	if hangar_on and ((_current == "drone" and _hangar_preview_idx != Global.drone_preset) \
+	if hangar_on and ((_current == "drone" and (_hangar_preview_idx != Global.drone_preset or _hangar_loaded_rev != cur_rev)) \
 			or (_hangar_holder != null and is_instance_valid(_hangar_holder) \
 			and _hangar_holder.get_child_count() == 0)):
 		if _current == "drone":
@@ -1511,7 +1515,8 @@ func _show(name: String) -> void:
 			elrs.call("ensure_started", true)
 	if name == "main":
 		_update_hero_drone_info(Global.drone_preset)
-		if is_visible_in_tree() and _hero_loaded_preset != Global.drone_preset and _hero_loading_preset != Global.drone_preset:
+		var main_rev := DroneCustomizationScript.get_config_revision()
+		if is_visible_in_tree() and (_hero_loaded_preset != Global.drone_preset or _hero_loaded_rev != main_rev) and _hero_loading_preset != Global.drone_preset:
 			_load_hero_model(Global.drone_preset)
 	if name == "play":
 		if _play_modes_row != null and is_instance_valid(_play_modes_row):
@@ -1521,7 +1526,8 @@ func _show(name: String) -> void:
 		_refresh_mobile_mission_strip()
 	if name in ["drone", "styles"]:
 		_ensure_hangar_3d_world()
-		if name == "drone" and is_visible_in_tree() and _hangar_preview_idx != Global.drone_preset:
+		var h_rev := DroneCustomizationScript.get_config_revision()
+		if name == "drone" and is_visible_in_tree() and (_hangar_preview_idx != Global.drone_preset or _hangar_loaded_rev != h_rev):
 			_hangar_preview_idx = Global.drone_preset
 			_load_hangar_model(_hangar_preview_idx)
 		_update_hangar_list_styles()
@@ -2060,9 +2066,14 @@ func _setup_hero_3d_world() -> void:
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.78, 0.78, 0.76)
-	env.ambient_light_energy = 1.15
+	env.ambient_light_energy = 0.78
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12
+	env.tonemap_exposure = 1.04
+	if not Graphics.is_eco_mode() and QualityManager.level() >= 1:
+		env.glow_enabled = true
+		env.glow_intensity = 0.28
+		env.glow_hdr_threshold = 1.25
+		env.glow_bloom = 0.08
 	var world := WorldEnvironment.new()
 	world.environment = env
 	world.set_meta("studio_env", true)
@@ -2171,8 +2182,9 @@ func _load_hero_model(preset_idx: int) -> void:
 		return
 	var is_vtol: bool = DroneCatalog.is_vtol(preset_idx)
 	var target_sz: float = 0.40 if is_vtol else 0.52
+	var cur_rev := DroneCustomizationScript.get_config_revision()
 	_update_hero_drone_info(preset_idx)
-	if preset_idx == _hero_loaded_preset and _hero_holder.get_child_count() > 0:
+	if preset_idx == _hero_loaded_preset and _hero_loaded_rev == cur_rev and _hero_holder.get_child_count() > 0:
 		_hero_loading_preset = -1
 		_set_hero_loading(false)
 		return
@@ -2243,6 +2255,7 @@ func _load_hero_model(preset_idx: int) -> void:
 	model.visible = true
 	_fit_hero_camera()
 	_hero_loaded_preset = preset_idx
+	_hero_loaded_rev = DroneCustomizationScript.get_config_revision()
 	_hero_loading_preset = -1
 	_set_hero_loading(false)
 
@@ -4956,6 +4969,8 @@ func _choose_paint(key: String) -> void:
 
 func _render_trial() -> void:
 	if is_instance_valid(_hangar_holder):
+		if _current != "styles" and DroneCustomizationScript.has_custom_config(_hangar_preview_idx):
+			return
 		var model := _hangar_holder.get_node_or_null("DroneModel") as Node3D
 		if model and model.get_meta("preset_idx", -1) == _hangar_preview_idx:
 			Paint.apply(model, _hangar_preview_idx, _trial_values())
@@ -4994,9 +5009,14 @@ func _setup_hangar_3d_world() -> void:
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.78, 0.78, 0.76)
-	env.ambient_light_energy = 1.15
+	env.ambient_light_energy = 0.78
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12
+	env.tonemap_exposure = 1.04
+	if not Graphics.is_eco_mode() and QualityManager.level() >= 1:
+		env.glow_enabled = true
+		env.glow_intensity = 0.28
+		env.glow_hdr_threshold = 1.25
+		env.glow_bloom = 0.08
 	var world := WorldEnvironment.new()
 	world.environment = env
 	world.set_meta("studio_env", true)
@@ -5182,6 +5202,7 @@ func _load_hangar_model(preset_idx: int) -> void:
 	_ensure_preview_scale(_hangar_holder, model, target_sz, -0.1775)
 	_enable_preview_shadows(model)
 	model.visible = true
+	_hangar_loaded_rev = DroneCustomizationScript.get_config_revision()
 	_fit_hangar_camera()
 
 
