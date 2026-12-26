@@ -384,6 +384,9 @@ var _rim_light: DirectionalLight3D = null
 var _under_light: DirectionalLight3D = null
 
 var _floor_mesh: MeshInstance3D = null
+var _podium: MeshInstance3D
+var _design := ""
+var _ring_tint := Color("718397")
 var _floor_mat: ShaderMaterial = null
 var _stage_props: Node3D = null
 var _last_floor_y: float = -0.002
@@ -467,6 +470,14 @@ func _ensure_nodes() -> void:
 	_floor_mat = ShaderMaterial.new()
 	_floor_mat.shader = FLOOR_SHADER
 	_floor_mesh.material_override = _floor_mat
+	_podium = MeshInstance3D.new()
+	_podium.name = "StudioTurntable"
+	_podium.mesh = _make_turntable()
+	_podium.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var metal := ShaderMaterial.new()
+	metal.shader = preload("res://workshop/shaders/workshop_turntable.gdshader")
+	_podium.material_override = metal
+	add_child(_podium)
 
 	_stage_props = get_node_or_null("StageProps") as Node3D
 	if _stage_props == null:
@@ -512,13 +523,13 @@ static func get_photo_backdrop_label(backdrop_id: String, english: bool = false)
 	return str(data["en" if english else "ua"])
 
 
-func set_environment_style(style_id: String, sync_lighting: bool = false) -> void:
+func set_environment_style(style_id: String, sync_lighting: bool = false, remember: bool = true) -> void:
 	_ensure_nodes()
 	var resolved := style_id.strip_edges().to_lower()
 	if not ENV_STYLE_META.has(resolved):
 		resolved = "studio"
 	_current_env_style = resolved
-	if Global != null and Global.menu_settings is Dictionary:
+	if remember and Global != null and Global.menu_settings is Dictionary:
 		Global.menu_settings["workshop_env_style"] = resolved
 	if sync_lighting:
 		var def_l := str((ENV_STYLE_META[resolved] as Dictionary).get("default_light", "STUDIO"))
@@ -653,8 +664,78 @@ func _apply_combined_stage_visuals() -> void:
 	_floor_mat.set_shader_parameter("floor_pattern_mode", pat_mode)
 	_floor_mat.set_shader_parameter("pattern_accent", pat_accent)
 	_floor_mat.set_shader_parameter("pattern_strength", pat_strength)
+	_update_turntable()
 
 	_apply_quality_dependent_flags(cfg)
+
+
+func set_design(config: Resource, model: Node3D = null) -> void:
+	_design = config.finish_id
+	_ring_tint = Color.from_string(config.scheme_colors.get("accent","#718397"),Color("718397"))
+	# The deck on a suspended-payload model is much higher than on a freestyle
+	# quad. Blur the projected arm shadows as the distance to the floor grows.
+	var feet := PackedVector4Array()
+	var hp: Dictionary = model.get_meta("workshop_hardpoints",{}) if model else {}
+	if hp.get("conventional",false) and hp.motors.size() == 4:
+		var r := _last_ring_r*0.94
+		var undo_yaw := Basis(Vector3.UP,-float(hp.yaw_offset))
+		for m in hp.motors:
+			var p: Vector3 = model.global_transform*(undo_yaw*m.active_pos)
+			var lift := clampf((p.y-_last_floor_y)/r,0.0,0.55)
+			feet.append(Vector4(p.x/r,p.z/r,0.76*exp(-lift*6.0),92.0/(1.0+lift*11.0)))
+	else:
+		feet.resize(4)
+	(_podium.material_override as ShaderMaterial).set_shader_parameter("supports",feet)
+	_update_turntable()
+
+
+func _update_turntable() -> void:
+	_podium.visible = _current_env_style == "studio" and _photo_backdrop == "env"
+	_floor_mesh.position.y = _last_floor_y
+	if not _podium.visible:
+		return
+	var r := _last_ring_r*0.94
+	_podium.scale = Vector3.ONE*r
+	_podium.position.y = _last_floor_y
+	_floor_mesh.position.y -= r*0.092
+	_floor_mat.set_shader_parameter("ring_opacity",0.0)
+	_floor_mat.set_shader_parameter("floor_color",Color("101316"))
+	var mat := _podium.material_override as ShaderMaterial
+	var cold := _design == "arctic"
+	var tint := Color("BAE4FF") if cold else _ring_tint
+	var power := 1.07 if _design in ["toxic","lava","arctic"] else 0.41
+	if _design in ["stealth","forest","desert",""]:
+		power = 0.0
+	mat.set_shader_parameter("accent",tint)
+	mat.set_shader_parameter("power",power)
+	mat.set_shader_parameter("ticks",cold)
+
+
+static func _make_turntable() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var profile := [Vector2(0,0),Vector2(0.87,0),Vector2(0.876,-0.005),
+		Vector2(0.896,-0.005),Vector2(0.902,0),Vector2(0.985,0),Vector2(1,-0.015),
+		Vector2(1,-0.074),Vector2(0.986,-0.089)]
+	for i in 96:
+		var a := Basis(Vector3.UP,TAU*i/96.0)
+		var b := Basis(Vector3.UP,TAU*(i+1)/96.0)
+		for j in range(1,profile.size()):
+			var p := Vector3(profile[j-1].x,profile[j-1].y,0)
+			var q := Vector3(profile[j].x,profile[j].y,0)
+			var n := Vector3(p.y-q.y,q.x-p.x,0).normalized()
+			st.set_normal(a*n)
+			st.add_vertex(a*p)
+			st.set_normal(b*n)
+			st.add_vertex(b*q)
+			st.set_normal(a*n)
+			st.add_vertex(a*q)
+			if j > 1:
+				st.add_vertex(a*p)
+				st.set_normal(b*n)
+				st.add_vertex(b*p)
+				st.add_vertex(b*q)
+	return st.commit()
 
 
 func _update_stage_props_visibility() -> void:
@@ -804,5 +885,5 @@ func fit_floor_to_bounds(bounds: AABB) -> void:
 	_floor_mat.set_shader_parameter("shadow_radii", Vector2(rx, rz))
 	_floor_mat.set_shader_parameter("ring_radius", _last_ring_r)
 	_floor_mat.set_shader_parameter("floor_radius", clampf(max_r * 5.2, 2.2, 5.5))
-	_floor_mesh.position.y = _last_floor_y
+	_update_turntable()
 	_rebuild_stage_props()

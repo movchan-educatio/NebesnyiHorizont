@@ -535,7 +535,7 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 		return "protected_lens"
 	if _has_any(key, ["copper", "winding", "coil", "stator_wire"]):
 		return "protected_copper"
-	if _has_any(key, ["protected_tech", "motorbase_tech", "pcb", "chip", "mosfet", "wire", "lead", "xt60", "capacitor", "solder", "board_fc", "esc_board"]):
+	if _has_any(key, ["protected_tech", "motorbase_tech", "pcb", "chip", "mosfet", "wire", "lead", "xt60", "capacitor", "solder", "board_fc", "esc_board", "batt_conn", "conn_batt", "battery_cable", "battery_plug"]):
 		return "protected_tech"
 
 	# --- 2. LEDs ---

@@ -318,7 +318,9 @@ func _run() -> void:
 	# Reload from disk persistence test
 	BuildManagerScript.reload_from_disk()
 	var b1_reloaded := BuildManagerScript.get_build_config(str(b1["id"]))
-	_check(b1_reloaded != null and b1_reloaded.build_name == "BLACK PHANTOM" and b1_reloaded.equals_config(cfg_phantom) or (b1_reloaded != null and b1_reloaded.has_livery()),
+	var expected := cfg_phantom.clone_config() as ConfigScript
+	expected.build_name = "BLACK PHANTOM"
+	_check(b1_reloaded != null and b1_reloaded.equals_config(expected),
 			"reloaded build preserves full design after restart")
 
 	# Corrupted primary JSON recovery from .bak!
@@ -415,16 +417,30 @@ func _run() -> void:
 
 	var model := preview.get_current_model()
 	var signature := {}
-	for step in 32:
-		var pid: String = ["ice","lava","factory","ice"][step%4]
+	for step in 48:
+		var pid: String = ["ice","lava","factory","stealth","arctic","toxic"][step%6]
 		var design := PresetDefScript.build_configuration(pid,11)
-		if step % 8 == 7:
-			design.set_installed_part("battery","batt_6s_1300")
+		if (step/6)%2 == 1:
+			if pid != "factory":
+				design.set_zone_color("battery",Color("356B54"))
+				design.set_installed_part("propellers","prop_2blade_speed")
+				design.set_installed_part("battery","batt_6s_1300")
+				var restored := Code.decode(Code.encode(design),11,true)
+				_check(restored.ok and restored.config.to_dict().finish_id == pid
+					and restored.config.get_parts().battery == "batt_6s_1300", "edited DW1 "+pid)
+		preview.apply_configuration(design)
 		preview.apply_configuration(design)
 		await _wait_frames(1)
 		var count := model.find_children("WorkshopRime","MeshInstance3D",true,false).size()
 		_check((count in [1,2] if pid == "ice" else count == 0), "Ice attachments %d/%s" % [step,pid])
 		var sig_key := pid + str(design.get_parts().battery)
+		var fittings := model.find_children("WorkshopFittings","MeshInstance3D",true,false)
+		_check(fittings.is_empty() == (pid in ["factory","ice"]), "fittings "+sig_key)
+		for node in fittings:
+			_check(node.material_override == node.get_parent().get_active_material(0), "attached finish "+sig_key)
+		var live_count: int = model.get_meta("workshop_live_mats",{}).size()
+		_check(live_count == signature.get(sig_key+"materials",live_count), "stable material count "+sig_key)
+		signature[sig_key+"materials"] = live_count
 		var size_now := model.find_children("*","Node3D",true,false).size()
 		_check(int(signature.get(sig_key,size_now)) == size_now, "stable assembly "+sig_key)
 		signature[sig_key] = size_now

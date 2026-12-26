@@ -8,6 +8,7 @@ render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specula
 
 uniform bool is_crystal = false;
 uniform int finish_id = 0;
+uniform int finish_zone = 0;
 uniform sampler2D finish_mask : filter_linear_mipmap, repeat_enable;
 uniform vec3 part_center;
 uniform vec3 part_extent = vec3(1.0);
@@ -45,11 +46,30 @@ void fragment() {
 	float rough = clamp(roughness_val, 0.06, 0.90);
 	float cc = quality_tier == 0 ? 0.0 : clearcoat_val;
 
+	// Lofted and NewPropMesh rotors share a local shaft origin and unit diameter.
+	float radius = 2.0*length(v_local_p.xz);
+	vec3 glow = vec3(0.0);
+	if (finish_zone == 8 && finish_id > 1) {
+		rough = 0.21;
+		alpha = max(alpha,0.63+fresnel*0.22);
+		if (finish_id == 8 || finish_id == 11 || finish_id == 7) {
+			float edge = smoothstep(0.78,1.0,radius);
+			vec3 root = secondary_color;
+			if (radius > 0.78) {
+				edge_col = mix(root,base_color,edge);
+			}
+			float intensity = finish_id == 11 ? 1.24 : (finish_id == 8 ? 0.63 : 0.0);
+			glow = base_color*edge*intensity;
+		} else if (finish_id == 5) {
+			vec3 film = mix(vec3(0.21,0.62,0.71),vec3(0.53,0.35,0.73),0.5+0.5*cos(12.0*ndv));
+			edge_col = mix(edge_col,film,0.16+0.52*fresnel+0.21*smoothstep(0.78,1.0,radius));
+		}
+	}
 	if (finish_id == 1) {
 		vec3 p = (v_local_p-part_center)/part_extent;
 		float flurry = texture(finish_mask,(p.xz+p.yy*0.17)*2.1).b;
 		float frost = is_crystal ? smoothstep(0.42,0.85,flurry)*0.62 :
-			smoothstep(0.88,1.39,length(p.xz)*0.79+flurry*0.47);
+			smoothstep(0.88,1.32,radius+flurry*0.47);
 		edge_col = mix(edge_col*(0.23+0.74*flurry),vec3(0.68,0.87,0.98),frost*0.83+0.14*fresnel);
 		alpha = clamp(alpha+0.24*frost+0.09*flurry,0.54,0.94);
 		rough = 0.16 + frost*0.31;
@@ -74,5 +94,5 @@ void fragment() {
 	CLEARCOAT = cc;
 	CLEARCOAT_ROUGHNESS = clearcoat_rough_val;
 	ALPHA = alpha;
-	EMISSION = vec3(0.0);
+	EMISSION = glow;
 }

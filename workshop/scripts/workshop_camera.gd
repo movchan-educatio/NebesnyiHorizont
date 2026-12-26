@@ -263,7 +263,7 @@ func set_fpv_pose(origin_world: Vector3, pitch_deg: float, fpv_fov_deg: float = 
 static func studio_distance(bounds: AABB, fov_deg: float, viewport: Vector2, stage: Vector2) -> float:
 	var span := maxf(bounds.size.x,bounds.size.z)
 	var horizontal := span*(1.14 if stage == Vector2.ONE else 1.025)/(0.84*stage.x*viewport.x/maxf(viewport.y,1.0))
-	var vertical := (bounds.size.y*0.84+span*0.38)/(0.90*stage.y)
+	var vertical := (bounds.size.y*0.73+span*0.52)/(0.92*stage.y)
 	return clampf(maxf(horizontal,vertical)/(2.0*tan(deg_to_rad(fov_deg)*0.5)),0.25,8.0)
 
 
@@ -277,11 +277,15 @@ func set_stage(area: Rect2) -> void:
 
 func update_bounds(bounds: AABB) -> void:
 	_model_bounds = bounds
-	_default_focus = bounds.get_center() - Vector3.UP*maxf(bounds.size.x,bounds.size.z)*0.045
+	_default_focus = studio_focus(bounds)
 	_default_dist = studio_distance(bounds,DEFAULT_FOV,get_viewport().get_visible_rect().size,_stage.size)
 	if _active_view == "ISOMETRIC" and not _custom_fov_enabled:
 		_target_dist = _default_dist
 		_target_focus = _default_focus
+
+
+static func studio_focus(bounds: AABB) -> Vector3:
+	return bounds.get_center() - Vector3.UP*maxf(bounds.size.x,bounds.size.z)*0.083
 
 
 func fit_to_bounds(bounds: AABB, snap_immediately: bool = false) -> void:
@@ -296,7 +300,7 @@ func fit_to_bounds(bounds: AABB, snap_immediately: bool = false) -> void:
 	_target_dist = _default_dist
 	_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
 	_target_yaw = _closest_yaw_target(_yaw, PI - 0.58)
-	_target_pitch = 0.34
+	_target_pitch = 0.445
 	_active_view = "ISOMETRIC"
 	camera_activity.emit()
 
@@ -387,7 +391,7 @@ func set_quick_view(view_id: String) -> void:
 		_:
 			_active_view = "ISOMETRIC"
 			_target_yaw = _closest_yaw_target(_yaw, PI - 0.58)
-			_target_pitch = 0.34
+			_target_pitch = 0.445
 			_target_dist = _default_dist
 
 	view_changed.emit(_active_view)

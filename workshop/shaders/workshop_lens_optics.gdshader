@@ -26,7 +26,7 @@ void fragment() {
 	vec3 col = glass_base + ar_tint * (fresnel * 0.34);
 
 	ALBEDO = col;
-	METALLIC = 0.18;
+	METALLIC = 0.0;
 	ROUGHNESS = 0.04;
 	SPECULAR = 0.92;
 	CLEARCOAT = 1.0;

@@ -16,6 +16,7 @@ const TRANSLUCENT_SHADER: Shader = preload("res://workshop/shaders/translucent_s
 const LENS_OPTICS_SHADER: Shader = preload("res://workshop/shaders/workshop_lens_optics.gdshader")
 
 const Parts = preload("res://workshop/scripts/drone_parts_manager.gd")
+const Fittings = preload("res://workshop/scripts/collection_fittings.gd")
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
@@ -304,12 +305,26 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 
 		# Protected zones NEVER accept paint, liveries, or stickers!
 		if PartClassifier.is_protected_zone(zone_id):
+			# These separate GLB meshes contain insulation only. Never recolour
+			# combined harnesses, connectors, boards or motor windings.
+			if zone_id == "protected_tech" and String(mi.name) in ["Uman_Freestyle_3_wire","Uman_Freestyle_5_wire","Uman_Freestyle_7_wire","Upgrade_Grim7_LeadR"]:
+				if config.finish_id.is_empty():
+					_restore_mesh_factory(mi,snapshot.get(mi.get_instance_id(),{}))
+				else:
+					var sleeve := live_mats.get("sleeve") as StandardMaterial3D
+					if sleeve == null:
+						sleeve = StandardMaterial3D.new()
+						sleeve.albedo_color = Color("222326")
+						sleeve.roughness = 0.68
+						live_mats["sleeve"] = sleeve
+					mi.material_override = sleeve
 			if zone_id == "protected_lens" and not mi.material_override is ShaderMaterial:
 				mi.material_override = _get_lens_optics_material()
 			continue
 		if zone_id == "leds":
 			continue
 		if bool(mi.get_meta("workshop_preserve_material", false)):
+			_bind_modular_finish(mi, config.finish_id, q_tier, wear_pack)
 			continue
 
 		var mkey: String = str(mesh_keys.get(mi, ""))
@@ -354,7 +369,34 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 		Parts.sync_rime(model, classification, config.drone_preset_index, config.get_parts(), q_tier)
 	else:
 		Parts.clear_rime(model)
+	Fittings.sync(model,classification,model.get_meta("workshop_hardpoints",{}),config.finish_id,q_tier,config.get_parts())
 	_sync_propeller_blur_disks(model, classification, config)
+
+
+static func _bind_modular_finish(mi: MeshInstance3D, finish: String, tier: int, wear: Dictionary) -> void:
+	var mat := mi.material_override as ShaderMaterial
+	if mat == null:
+		return
+	var name := String(mi.name).to_lower()
+	var blade := name.ends_with("_blades") or name.ends_with("_tips") or name == "newpropmesh"
+	var bell := name.ends_with("_bell") or name == "newmotorbell"
+	var cap := name == "modant_cap"
+	if not (blade or bell or cap):
+		return
+	var idx := ConfigScript.FINISHES.find(finish)
+	mat.set_shader_parameter("finish_id",idx)
+	mat.set_shader_parameter("quality_tier",tier)
+	mat.set_shader_parameter("wear_params",wear.params)
+	mat.set_shader_parameter("wear_mask_tex",wear.tex)
+	mat.set_shader_parameter("wear_dirt_color",wear.dirt_color)
+	if idx <= 0:
+		return
+	var box := mi.get_aabb()
+	mat.set_shader_parameter("part_center",box.get_center())
+	mat.set_shader_parameter("part_extent",(box.size*0.5).max(Vector3.ONE*0.000001))
+	mat.set_shader_parameter("finish_zone",8 if blade else (7 if cap else 4))
+	if idx in [1,6,7,8,9,11]:
+		mat.set_shader_parameter("finish_mask",TexLibScript.get_finish_mask())
 
 
 ## Ultra-fast 60 FPS uniform-only update for the currently dragged live sticker.
@@ -524,11 +566,20 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 
 		var finish_idx := ConfigScript.FINISHES.find(finish)
 		smat.set_shader_parameter("finish_id", finish_idx)
+		var part_name := String(mi.name).to_lower()
+		var role := int({"battery":1,"battery_strap":2,"frame":3,"motors":4,
+			"camera_housing":5,"body_primary":6,"body_secondary":6,"accent":6,"prop_guards":6,
+			"propellers_front":8,"propellers_rear":8,"propellers_tips":8}.get(zone_id,0))
+		if zone_id == "antenna" and part_name.ends_with("cap"):
+			role = 7
+		if zone_id == "battery" and ("buckle" in part_name or "stencil" in part_name or "label" in part_name or "pad" in part_name):
+			role = 0
+		smat.set_shader_parameter("finish_zone",role)
 		if finish_idx > 0:
 			var bounds := mi.get_aabb()
 			smat.set_shader_parameter("part_center", bounds.get_center())
 			smat.set_shader_parameter("part_extent", (bounds.size*0.5).max(Vector3.ONE*0.000001))
-			if finish_idx in [1,6,7,11]:
+			if finish_idx in [1,6,7,8,9,11]:
 				smat.set_shader_parameter("finish_mask", TexLibScript.get_finish_mask())
 		if use_translucent:
 			var eff_rough_t := clampf(def.roughness + rough_off, 0.04, 0.98)
@@ -566,7 +617,10 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 				smat.set_shader_parameter("detail_mask_tex", mask_tex)
 				smat.set_shader_parameter("detail_normal_tex", norm_tex)
 				smat.set_shader_parameter("detail_scale", def.detail_scale * scale_mult)
-				smat.set_shader_parameter("detail_normal_strength", def.detail_normal_strength * (0.28 if mat_id == "brushed_metal" else 1.0))
+				var relief := 0.28 if mat_id == "brushed_metal" else 1.0
+				if finish_idx>0 and zone_id == "frame":
+					relief *= 0.46
+				smat.set_shader_parameter("detail_normal_strength",def.detail_normal_strength * relief)
 				smat.set_shader_parameter("detail_albedo_contrast", def.detail_albedo_contrast)
 				smat.set_shader_parameter("detail_roughness_var", def.detail_roughness_var)
 				smat.set_shader_parameter("detail_ao_strength", def.detail_ao_strength)
@@ -598,9 +652,6 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 				smat.set_shader_parameter("vent_darken", 0.0)
 				smat.set_shader_parameter("source_detail_strength", 0.0)
 
-			var role := int({"battery":1,"battery_strap":2,"frame":3,"motors":4,
-				"camera_housing":5,"body_primary":6,"body_secondary":6,"accent":6,"prop_guards":6}.get(zone_id,0))
-			smat.set_shader_parameter("finish_zone", role)
 			smat.set_shader_parameter("source_ao_channel",src_info.get("ao_channel",Vector4.ZERO))
 			smat.set_shader_parameter("source_ao_tex",src_info.get("ao_tex",white_tex))
 			smat.set_shader_parameter("source_rough_channel",src_info.get("rough_channel",Vector4(0,1,0,0)))

@@ -30,9 +30,10 @@ uniform float background_panel_mix : hint_range(0.0, 1.0) = 0.12;
 float softbox_mask(vec3 dir, vec3 panel_dir, float radius) {
 	vec3 pdir = normalize(panel_dir);
 	float nd = dot(dir, pdir);
-	float edge0 = cos(radius * 1.45);
-	float edge1 = cos(radius * 0.55);
-	return smoothstep(edge0, edge1, nd);
+	vec3 right = normalize(cross(pdir,vec3(0.0,1.0,0.0)));
+	vec2 q = abs(vec2(dot(dir,right),dot(dir,cross(right,pdir))));
+	vec2 box = q / (max(nd,0.001)*radius*vec2(2.7,0.62));
+	return 1.0-smoothstep(0.76,1.14,max(box.x,box.y));
 }
 
 void sky() {
@@ -67,7 +68,8 @@ void sky() {
 	// AT_CUBEMAP_PASS is true when baking IBL reflections & irradiance;
 	// keep direct camera sky clean and distraction-free so the drone pops.
 	if (AT_CUBEMAP_PASS) {
-		COLOR = grad + panels;
+		float side = smoothstep(0.86,0.95,abs(d.x))*(1.0-smoothstep(0.07,0.14,abs(d.z+0.23)));
+		COLOR = grad + panels + side*rim_panel_color*rim_panel_intensity;
 	} else {
 		// Smooth neutral cyclorama horizon glow without distracting bright circles
 		float horizon_band = exp(-pow((y - 0.02) * 3.4, 2.0));

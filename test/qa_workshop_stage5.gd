@@ -223,14 +223,19 @@ func _run() -> void:
 	ws._rebuild_inspector()
 	await _wait_frames(8)
 
-	# Verify CW vs CCW mirror scale.x signs on spawned modular propellers!
+	# The handedness is baked into the airfoil to keep normal transforms positive.
+	var cw: Mesh = PartsManager.PartMeshes.get_propeller_meshes(4, false).blades
+	var ccw: Mesh = PartsManager.PartMeshes.get_propeller_meshes(4, true).blades
 	var pos_mirror := 0
 	var neg_mirror := 0
 	for rnode in preview.get_current_model().find_children(PartsManager.MOD_PROP_ROTOR_NAME, "Node3D", true, false):
 		var rn := rnode as Node3D
-		if rn.scale.x > 0.0:
+		var blade := rn.find_child("propeller_*_blades", false, false) as MeshInstance3D
+		if blade == null or blade.global_basis.determinant() <= 0.0:
+			continue
+		if blade.mesh == cw:
 			pos_mirror += 1
-		elif rn.scale.x < 0.0:
+		elif blade.mesh == ccw:
 			neg_mirror += 1
 	_check(pos_mirror == 2 and neg_mirror == 2,
 			"CW/CCW modular propellers mirrored cleanly (CW=%d, CCW=%d)" % [pos_mirror, neg_mirror])

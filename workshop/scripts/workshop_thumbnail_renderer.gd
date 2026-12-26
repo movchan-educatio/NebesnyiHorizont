@@ -109,13 +109,16 @@ func is_busy() -> bool:
 
 
 func apply_quality_level(lvl: int) -> void:
+	# Discard work queued for the old quality before the gallery repopulates.
+	_queue.clear()
+	_queued_keys.clear()
 	if _viewport == null or not is_instance_valid(_viewport):
 		return
 	var clamped := clampi(lvl, QualityManager.Level.LOW, QualityManager.Level.HIGH)
 	_viewport.size = Vector2i(320, 200) if clamped == QualityManager.Level.LOW else Vector2i(448, 280)
 	_viewport.msaa_3d = Viewport.MSAA_DISABLED if (QualityManager.is_mobile_renderer() or clamped == QualityManager.Level.LOW) else Viewport.MSAA_2X
 	if _studio_env != null and is_instance_valid(_studio_env):
-		_studio_env.apply_quality_level(mini(clamped, QualityManager.Level.MEDIUM))
+		_studio_env.apply_quality_level(clamped)
 
 
 func _ensure_rig() -> void:
@@ -138,7 +141,8 @@ func _ensure_rig() -> void:
 	_studio_env = WorkshopEnvScene.instantiate() as WorkshopEnvScript
 	_studio_env.name = "ThumbStudioEnv"
 	_viewport.add_child(_studio_env)
-	_studio_env.apply_quality_level(mini(q_lvl, QualityManager.Level.MEDIUM))
+	_studio_env.apply_quality_level(q_lvl)
+	_studio_env.set_environment_style("studio",false,false)
 	_studio_env.set_lighting_mode("STUDIO")
 
 	_camera = Camera3D.new()
@@ -196,10 +200,10 @@ func _ensure_model_loaded(preset_idx: int) -> bool:
 func _frame_camera_isometric() -> void:
 	if _camera == null:
 		return
-	var center := _model_bounds.get_center() - Vector3.UP*maxf(_model_bounds.size.x,_model_bounds.size.z)*0.045
+	var center := CameraScript.studio_focus(_model_bounds)
 	var dist := CameraScript.studio_distance(_model_bounds,_camera.fov,Vector2(_viewport.size),Vector2.ONE)
 	var yaw := PI - 0.56
-	var pitch := 0.38
+	var pitch := 0.445
 	var offset := Vector3(
 		sin(yaw) * cos(pitch),
 		sin(pitch),
@@ -232,24 +236,21 @@ func _process_queue() -> void:
 			continue
 
 		# Apply exact target configuration (cleanly clearing previous modular parts/LEDs/paint)
-		var q_tier := mini(QualityManager.level(), QualityManager.Level.MEDIUM)
+		var q_tier := QualityManager.level()
 		var res := PartsManager.apply_parts(_current_model, pidx, cfg.get_parts(), cfg.get_lighting(), q_tier)
-		var cls: Dictionary = res.get("classification", PartClassifier.classify_model(_current_model, pidx))
+		var cls: Dictionary = res.classification
 		MaterialManager.apply_configuration(_current_model, cls, cfg, q_tier)
-
 		_model_bounds = MenuUI.preview_world_bounds(_current_model)
 		_studio_env.fit_floor_to_bounds(_model_bounds)
+		_studio_env.set_design(cfg,_current_model)
 		_frame_camera_isometric()
-		_studio_env.set_lighting_mode("STUDIO")
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 		await RenderingServer.frame_post_draw
 		if _disposed or not is_inside_tree() or _viewport == null:
 			break
-		await RenderingServer.frame_post_draw
-		if _disposed or not is_inside_tree() or _viewport == null:
-			break
-
+		if q_tier != QualityManager.level():
+			continue
 		var img := _viewport.get_texture().get_image()
 		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		if img != null and not img.is_empty():

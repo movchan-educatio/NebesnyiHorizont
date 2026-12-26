@@ -406,9 +406,9 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 	var need_parts_rebuild := (parts_sig != _applied_parts_sig or (config.has_custom_lighting() and not get_hardpoints().has("mounts"))) and (
 		not _applied_parts_sig.is_empty() or config.has_custom_parts() or config.has_custom_lighting()
 	)
+	var restore_explosion := need_parts_rebuild and _exploded_view.is_enabled()
 	if need_parts_rebuild:
 		var saved_hl := _active_highlight_zones.duplicate()
-		var was_exploded := _exploded_view.is_enabled()
 		_exploded_view.restore_rest_pose()
 		clear_highlight()
 		var res := PartsManager.apply_parts(_current_model, _preset_index, parts_dict, led_dict, q_tier)
@@ -419,7 +419,7 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 		_current_model.scale = current_scale
 		if _studio_env != null:
 			_studio_env.fit_floor_to_bounds(_model_bounds)
-		if not was_exploded:
+		if not restore_explosion:
 			_camera.update_bounds(_model_bounds)
 		if res.has("classification"):
 			_classification = res["classification"] as Dictionary
@@ -427,8 +427,6 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 		_collect_blur_disks()
 		_update_blur_disks_visibility()
 		_exploded_view.capture_model(_current_model, _classification)
-		if was_exploded:
-			_exploded_view.set_enabled(true, true)
 		_applied_parts_sig = parts_sig
 		_applied_led_sig = led_sig
 		if not saved_hl.is_empty():
@@ -444,6 +442,12 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 			_applied_led_sig = led_sig
 
 	MaterialManager.apply_configuration(_current_model, _classification, config, q_tier, live_sticker_uid)
+	var animated_scale := _current_model.scale
+	_current_model.scale = _model_base_scale
+	_studio_env.set_design(config,_current_model)
+	_current_model.scale = animated_scale
+	if restore_explosion:
+		_exploded_view.set_enabled(true, true)
 	_animated_leds_active = bool(led_dict.get("customized", false)) \
 			and bool(led_dict.get("enabled", false)) \
 			and (str(led_dict.get("mode", "static")) in ["breathing", "pulse", "wave", "rainbow", "alternating"])
@@ -697,6 +701,11 @@ func _apply_highlight_to_zones(zone_ids: Array[String]) -> void:
 			if not _highlighted_overlays.has(mi):
 				_highlighted_overlays[mi] = mi.material_overlay
 			mi.material_overlay = mat
+			for child in mi.get_children():
+				if child is MeshInstance3D and child.has_meta("workshop_cosmetic"):
+					if not _highlighted_overlays.has(child):
+						_highlighted_overlays[child] = null
+					child.material_overlay = mat
 
 
 func _restore_overlays() -> void:
@@ -976,9 +985,13 @@ func pick_part_at(container_pos: Vector2) -> Dictionary:
 	var best_hit_world := Vector3.ZERO
 	var best_nrm_world := Vector3.UP
 
-	for raw_mi in mesh_to_zone.keys():
+	# Include raised hardware in the hit test without making it a new editable zone.
+	var targets := mesh_to_zone.keys()
+	var fittings: Dictionary = _current_model.get_meta("workshop_fittings",{})
+	targets.append_array(fittings.get("nodes",[]))
+	for raw_mi in targets:
 		var mi := raw_mi as MeshInstance3D
-		if mi == null or not is_instance_valid(mi) or not mi.visible or mi.mesh == null:
+		if mi == null or not is_instance_valid(mi) or not mi.is_visible_in_tree() or mi.mesh == null:
 			continue
 		var inv_xf := mi.global_transform.affine_inverse()
 		var local_orig := inv_xf * ray_origin
@@ -1011,7 +1024,7 @@ func pick_part_at(container_pos: Vector2) -> Dictionary:
 						best_local_t = t
 						best_local_pt = pt
 						var fn := (v1 - v0).cross(v2 - v0)
-						if fn.length_squared() > 0.0000001:
+						if fn.length_squared() > 1e-18:
 							fn = fn.normalized()
 							# Flip normal toward incoming ray so double-sided faces always orient outward
 							if fn.dot(local_dir) > 0.0:
@@ -1043,8 +1056,8 @@ func pick_part_at(container_pos: Vector2) -> Dictionary:
 			var world_d := ray_origin.distance_to(hit_world)
 			if world_d < best_dist:
 				best_dist = world_d
-				best_mi = mi
-				best_zone = str(mesh_to_zone[mi])
+				best_mi = mi if mesh_to_zone.has(mi) else mi.get_parent() as MeshInstance3D
+				best_zone = str(mesh_to_zone[best_mi])
 				best_hit_world = hit_world
 				best_nrm_world = nrm_world
 

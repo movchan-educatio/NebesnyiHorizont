@@ -688,6 +688,7 @@ static func update_camera_tilt(model: Node3D, tilt_deg: float) -> void:
 # MODULE IMPLEMENTATIONS
 # ==============================================================================
 static func _clear_modular_nodes(model: Node3D, hp: Dictionary) -> void:
+	preload("res://workshop/scripts/collection_fittings.gd").clear(model)
 	clear_rime(model)
 	var old := model.get_node_or_null(MOD_ROOT_NAME)
 	if old != null:
@@ -1019,7 +1020,6 @@ static func _apply_propellers_module(model: Node3D, hp: Dictionary, prop_def: Pa
 	var tip_col := PaletteScript.parse_hex(str(parts.get("prop_tip_color", "#F5F7F8")), Color("F5F7F8"))
 
 	var blades_cnt := prop_def.blade_count if (prop_def != null and prop_def.blade_count >= 2) else 0
-	var p_meshes := PartMeshes.get_propeller_meshes(blades_cnt) if blades_cnt >= 2 else {}
 
 	for raw_m in motors:
 		var m := raw_m as Dictionary
@@ -1089,9 +1089,9 @@ static func _apply_propellers_module(model: Node3D, hp: Dictionary, prop_def: Pa
 		var rotor := Node3D.new()
 		rotor.name = MOD_PROP_ROTOR_NAME
 		var axis: Vector3 = m.spin_axis
-		var mirror_x := -1.0 if spin_dir < 0.0 else 1.0
+		var p_meshes := PartMeshes.get_propeller_meshes(blades_cnt,spin_dir < 0.0)
 		var spin_basis := Basis(Quaternion(Vector3.UP, axis))
-		var in_shaft := Transform3D(spin_basis * Basis.from_scale(Vector3(mirror_x, 1, 1) * diam),
+		var in_shaft := Transform3D(spin_basis * Basis.from_scale(Vector3.ONE * diam),
 				axis * float(m.hub_offset))
 		rotor.transform = in_shaft if pn == pv else pn.transform.affine_inverse() * in_shaft
 		pn.add_child(rotor)
@@ -1106,6 +1106,7 @@ static func _apply_propellers_module(model: Node3D, hp: Dictionary, prop_def: Pa
 
 		var tips_mi := _spawn_mesh(rotor, "propeller_" + corner + "_tips", p_meshes["tips"] as ArrayMesh, Vector3.ZERO)
 		tips_mi.material_override = _make_prop_shader_mat(eff_tip_col, pmat_meta, opacity, quality_level)
+		(tips_mi.material_override as ShaderMaterial).set_shader_parameter("secondary_color",blade_col)
 		tips_mi.set_meta("workshop_preserve_material", true)
 
 

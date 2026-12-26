@@ -29,8 +29,31 @@ static func clear_caches() -> void:
 # ==============================================================================
 # 1. LOFTED TWISTED-AIRFOIL PROPELLERS (2, 3, 4, 5 BLADES — unit radius = 0.5 m -> diam = 1.0 m)
 # ==============================================================================
-static func get_propeller_meshes(blade_count: int) -> Dictionary:
+static func get_propeller_meshes(blade_count: int, mirrored := false) -> Dictionary:
 	var n := clampi(blade_count, 2, 5)
+	if mirrored:
+		# Keep a positive transform for both shaft directions. A reflected
+		# transform flips two-sided lighting on the Mobile renderer.
+		if not _prop_mesh_cache.has(-n):
+			var source := get_propeller_meshes(n)
+			var reverse := {"hub":source.hub}
+			for key in ["blades","tips"]:
+				var arrays: Array = source[key].surface_get_arrays(0)
+				var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+				var indices := PackedInt32Array()
+				for i in vertices.size():
+					vertices[i].x *= -1.0
+					normals[i].x *= -1.0
+					indices.append(i - i%3 + 2 - i%3)
+				arrays[Mesh.ARRAY_VERTEX] = vertices
+				arrays[Mesh.ARRAY_NORMAL] = normals
+				arrays[Mesh.ARRAY_INDEX] = indices
+				var mesh := ArrayMesh.new()
+				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+				reverse[key] = mesh
+			_prop_mesh_cache[-n] = reverse
+		return _prop_mesh_cache[-n]
 	if _prop_mesh_cache.has(n):
 		return _prop_mesh_cache[n] as Dictionary
 
@@ -876,11 +899,11 @@ static func _build_lathe_at(st: SurfaceTool, offset: Vector3, profile: Array, se
 			var q11 := offset + Vector3(cos(a1) * p1.x, p1.y, sin(a1) * p1.x)
 			var q01 := offset + Vector3(cos(a0) * p1.x, p1.y, sin(a0) * p1.x)
 			st.set_uv(Vector2(u0, v0)); st.add_vertex(q00)
-			st.set_uv(Vector2(u1, v1)); st.add_vertex(q11)
 			st.set_uv(Vector2(u1, v0)); st.add_vertex(q10)
-			st.set_uv(Vector2(u0, v0)); st.add_vertex(q00)
-			st.set_uv(Vector2(u0, v1)); st.add_vertex(q01)
 			st.set_uv(Vector2(u1, v1)); st.add_vertex(q11)
+			st.set_uv(Vector2(u0, v0)); st.add_vertex(q00)
+			st.set_uv(Vector2(u1, v1)); st.add_vertex(q11)
+			st.set_uv(Vector2(u0, v1)); st.add_vertex(q01)
 
 
 static func _build_lollipop_cap(st: SurfaceTool, radius: float, height: float, xf: Transform3D) -> void:
@@ -937,9 +960,9 @@ static func _build_hollow_ring_xf(st: SurfaceTool, r_in: float, r_out: float,
 		var it0 := xf * Vector3(c0 * r_in, y1, s0 * r_in)
 		var it1 := xf * Vector3(c1 * r_in, y1, s1 * r_in)
 		# Outer wall
-		_add_uv_quad(st, ob0, ot0, ot1, ob1)
+		_add_uv_quad(st, ob0, ob1, ot1, ot0)
 		# Inner wall
-		_add_uv_quad(st, ib1, it1, it0, ib0)
+		_add_uv_quad(st, ib1, ib0, it0, it1)
 		# Top cap
 		_add_uv_quad(st, it0, ot0, ot1, it1)
 		# Bottom cap
