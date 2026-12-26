@@ -55,7 +55,11 @@ func touch_available() -> bool:
 
 func elrs_available() -> bool:
 	var wifi := elrs()
-	return wifi != null and (wifi.get("valid") == true)
+	if wifi == null:
+		return false
+	if wifi.has_method("is_stream_active"):
+		return bool(wifi.call("is_stream_active"))
+	return wifi.get("valid") == true
 
 
 func available_sources() -> Array:
@@ -136,7 +140,7 @@ func axis(index: int) -> float:
 
 func _elrs_axis(index: int) -> float:
 	var wifi := elrs()
-	if wifi == null or not (wifi.get("valid") == true):
+	if wifi == null or not elrs_available():
 		return 0.0
 	match index:
 		0:

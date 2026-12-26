@@ -421,6 +421,7 @@ func begin(level: Node3D) -> bool:
 	_placed_via_controller_arm = false
 	_arm_edge_frame = -1
 	_connect_controller_signals()
+	_ensure_elrs_ready_for_operator()
 	_refresh_navigation_devices()
 	_arm_switch_prev = _is_controller_arm_active()
 	_arm_switch_ready = true
@@ -610,6 +611,9 @@ func _connect_controller_signals() -> void:
 		if elrs.has_signal("status_changed") \
 				and not elrs.is_connected("status_changed", _on_elrs_status_changed):
 			elrs.connect("status_changed", _on_elrs_status_changed)
+		if elrs.has_signal("connection_changed") \
+				and not elrs.is_connected("connection_changed", _on_elrs_connection_changed):
+			elrs.connect("connection_changed", _on_elrs_connection_changed)
 		if elrs.has_signal("arm_state_changed") \
 				and not elrs.is_connected("arm_state_changed", _on_elrs_arm_state_changed):
 			elrs.connect("arm_state_changed", _on_elrs_arm_state_changed)
@@ -631,6 +635,9 @@ func _disconnect_controller_signals() -> void:
 		if elrs.has_signal("status_changed") \
 				and elrs.is_connected("status_changed", _on_elrs_status_changed):
 			elrs.disconnect("status_changed", _on_elrs_status_changed)
+		if elrs.has_signal("connection_changed") \
+				and elrs.is_connected("connection_changed", _on_elrs_connection_changed):
+			elrs.disconnect("connection_changed", _on_elrs_connection_changed)
 		if elrs.has_signal("arm_state_changed") \
 				and elrs.is_connected("arm_state_changed", _on_elrs_arm_state_changed):
 			elrs.disconnect("arm_state_changed", _on_elrs_arm_state_changed)
@@ -653,6 +660,11 @@ func _on_elrs_status_changed(_status: String) -> void:
 		refresh_input_mode_ui()
 
 
+func _on_elrs_connection_changed(_connected: bool) -> void:
+	if is_active():
+		refresh_input_mode_ui()
+
+
 func _on_touch_mode_changed(_using_touch: bool) -> void:
 	if is_active():
 		refresh_input_mode_ui()
@@ -661,11 +673,73 @@ func _on_touch_mode_changed(_using_touch: bool) -> void:
 func _on_elrs_arm_state_changed(is_on: bool) -> void:
 	if not is_active():
 		return
+	if _configured_input_mode() == "touch":
+		return
+	if not _is_elrs_stream_active(_resolve_elrs(), 3500):
+		return
 	var prev := _arm_switch_prev
 	_arm_switch_prev = is_on
 	_arm_switch_ready = true
 	if is_on and not prev:
 		_handle_controller_arm_rising_edge()
+
+
+func _resolve_elrs() -> Node:
+	if _elrs_input != null and is_instance_valid(_elrs_input):
+		return _elrs_input
+	var elrs := _resolve_autoload("ElrsWifiInput")
+	if elrs != null and is_instance_valid(elrs):
+		_elrs_input = elrs
+	return _elrs_input
+
+
+func _is_elrs_stream_active(elrs: Node, max_age_ms: int = 3500) -> bool:
+	if elrs == null or not is_instance_valid(elrs):
+		return false
+	if elrs.has_method("is_stream_active"):
+		return bool(elrs.call("is_stream_active", max_age_ms))
+	return bool(elrs.get("valid"))
+
+
+func _configured_input_mode() -> String:
+	if Global != null and Global.get("menu_settings") is Dictionary:
+		return str((Global.get("menu_settings") as Dictionary).get("touch_input_mode", "auto")).to_lower()
+	return "auto"
+
+
+func _ensure_elrs_ready_for_operator() -> void:
+	var elrs := _resolve_elrs()
+	if elrs == null:
+		return
+	var cfg_mode := _configured_input_mode()
+	var gs := _resolve_autoload("GameSettings")
+	var wifi_enabled := OS.get_name() != "iOS" or OS.has_environment("ELRS_WIFI") \
+			or (gs != null and gs.get("hud_config") is Dictionary \
+			and bool((gs.get("hud_config") as Dictionary).get("elrs_wifi_enabled", false)))
+	if (cfg_mode == "controller" or wifi_enabled) and elrs.has_method("ensure_started"):
+		elrs.call("ensure_started", not _is_elrs_stream_active(elrs, 3500))
+	if elrs.has_method("poll_now"):
+		elrs.call("poll_now")
+
+
+func has_live_controller_signal() -> bool:
+	var elrs := _resolve_elrs()
+	if _is_elrs_stream_active(elrs, 3500):
+		return true
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		return false
+	if _navigation_calibrated_joystick and Controls != null \
+			and Controls.active_device >= 0 and pads.has(Controls.active_device):
+		return true
+	if _navigation_gamepad >= 0 and pads.has(_navigation_gamepad):
+		return true
+	if Controls != null and Controls.active_device >= 0 \
+			and pads.has(Controls.active_device) \
+			and Controls.has_method("has_radio_sticks") \
+			and bool(Controls.call("has_radio_sticks")):
+		return true
+	return false
 
 
 func _refresh_navigation_devices() -> void:
@@ -697,23 +771,12 @@ func _refresh_navigation_devices() -> void:
 
 
 func is_controller_mode_active() -> bool:
-	var cfg_mode := "auto"
-	if Global != null and Global.get("menu_settings") is Dictionary:
-		cfg_mode = str((Global.get("menu_settings") as Dictionary).get("touch_input_mode", "auto")).to_lower()
-	if cfg_mode == "controller":
-		return true
-	if cfg_mode == "touch":
+	if _configured_input_mode() == "touch":
 		return false
-	var elrs := _elrs_input if (_elrs_input != null and is_instance_valid(_elrs_input)) \
-			else _resolve_autoload("ElrsWifiInput")
-	if elrs != null and bool(elrs.get("valid")):
-		return true
-	if _navigation_calibrated_joystick or _navigation_gamepad >= 0:
-		return true
-	if Controls != null and Controls.has_method("has_radio_sticks") \
-			and bool(Controls.call("has_radio_sticks")):
-		return true
-	return false
+	# Only hide touch walk stick and Place Drone button when a physical
+	# controller or ExpressLRS Wi-Fi TX is actively delivering live signal.
+	# Never strand the player without controls if the radio is disconnected.
+	return has_live_controller_signal()
 
 
 func refresh_input_mode_ui() -> void:
@@ -1517,15 +1580,17 @@ func _calibrated_elrs(mobile: Node, channel: String, value: float) -> float:
 
 
 func _is_controller_arm_active() -> bool:
-	var elrs := _elrs_input if (_elrs_input != null and is_instance_valid(_elrs_input)) \
-			else _resolve_autoload("ElrsWifiInput")
-	if elrs != null and bool(elrs.get("valid")) \
+	if _configured_input_mode() == "touch":
+		return false
+	var elrs := _resolve_elrs()
+	if _is_elrs_stream_active(elrs, 3500) \
 			and elrs.has_method("is_arm_switch_active") \
 			and bool(elrs.call("is_arm_switch_active")):
 		return true
 	if InputMap.has_action("arm") and Input.is_action_pressed("arm"):
 		return true
-	if Controls != null and Controls.active_device >= 0:
+	if Controls != null and Controls.active_device >= 0 \
+			and Input.get_connected_joypads().has(Controls.active_device):
 		var dev := Controls.active_device
 		for act in Controls.action_list:
 			if act == null or not act.bound or String(act.action_name) != "arm":
@@ -1553,12 +1618,14 @@ func _handle_controller_arm_rising_edge() -> void:
 
 
 func _read_controller_sticks() -> Dictionary:
-	# Priority 1: ExpressLRS WiFi TX (primary physical radio on iOS and cross-platform).
-	var elrs := _elrs_input if (_elrs_input != null and is_instance_valid(_elrs_input)) \
-			else _resolve_autoload("ElrsWifiInput")
-	if elrs != null and bool(elrs.get("valid")):
-		if elrs.has_method("poll_now"):
-			elrs.call("poll_now")
+	if _configured_input_mode() == "touch":
+		return {"active": false, "move": Vector2.ZERO, "look": Vector2.ZERO}
+
+	# Priority 1: ExpressLRS WiFi TX (same source & calibration as RadioController / Drone.gd).
+	var elrs := _resolve_elrs()
+	if elrs != null and elrs.has_method("poll_now"):
+		elrs.call("poll_now")
+	if _is_elrs_stream_active(elrs, 3500):
 		var mobile := _resolve_autoload("MobileInput")
 		var thr_01 := float(elrs.call("throttle"))
 		var thr_signed := clampf(thr_01 * 2.0 - 1.0, -1.0, 1.0)
@@ -1574,7 +1641,9 @@ func _read_controller_sticks() -> Dictionary:
 		return {"active": true, "move": move_v, "look": look_v}
 
 	# Priority 2: Calibrated HID radio transmitter (USB/BT).
-	if _navigation_calibrated_joystick:
+	var pads := Input.get_connected_joypads()
+	if _navigation_calibrated_joystick and Controls != null \
+			and Controls.active_device >= 0 and pads.has(Controls.active_device):
 		var walk_vertical := _avatar_axis("throttle")
 		if is_nan(walk_vertical):
 			_navigation_vertical_ready = false
@@ -1587,7 +1656,7 @@ func _read_controller_sticks() -> Dictionary:
 		return {"active": true, "move": move_h, "look": look_h}
 
 	# Priority 3: Standard gamepad (Xbox / PlayStation / MFi).
-	if _navigation_gamepad >= 0:
+	if _navigation_gamepad >= 0 and pads.has(_navigation_gamepad):
 		return {
 			"active": true,
 			"move": GamepadNavigationScript.left_stick(_navigation_gamepad),
@@ -1658,6 +1727,11 @@ func _physics_process(delta: float) -> void:
 		_navigation_vertical_ready = false
 		_tick_placing_and_goggles(delta)
 		return
+
+	# Drain ELRS UDP packets before evaluating controller availability, ARM, or sticks.
+	var elrs_poll := _resolve_elrs()
+	if elrs_poll != null and elrs_poll.has_method("poll_now"):
+		elrs_poll.call("poll_now")
 
 	var want_ctrl_ui := is_controller_mode_active()
 	if want_ctrl_ui != _controller_ui_mode:

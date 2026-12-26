@@ -152,6 +152,8 @@ func _tx(ua: String, en: String) -> String:
 func _ready() -> void:
 	Input.joy_connection_changed.connect(_on_controller_connection)
 	ElrsWifiInput.status_changed.connect(_on_elrs_status)
+	if ElrsWifiInput.has_signal("connection_changed"):
+		ElrsWifiInput.connect("connection_changed", _on_elrs_connection_changed)
 	# Sample and publish touch state before gameplay nodes run, so the physics
 	# step that follows an InputEventScreenDrag already has the new sticks.
 	process_priority = -100
@@ -504,7 +506,9 @@ func _set_configured_input_mode(mode: String) -> void:
 
 
 func _has_active_controller() -> bool:
-	return ElrsWifiInput.valid or Controls.has_radio_sticks()
+	var elrs_live: bool = ElrsWifiInput.is_stream_active() if ElrsWifiInput.has_method("is_stream_active") \
+			else ElrsWifiInput.valid
+	return elrs_live or Controls.has_radio_sticks()
 
 
 func _on_controller_connection(_device: int, _connected: bool) -> void:
@@ -512,6 +516,10 @@ func _on_controller_connection(_device: int, _connected: bool) -> void:
 
 
 func _on_elrs_status(_status: String) -> void:
+	_sync_auto_input()
+
+
+func _on_elrs_connection_changed(_active: bool) -> void:
 	_sync_auto_input()
 
 

@@ -308,7 +308,9 @@ func read_input() -> void:
 		wifi.poll_now()
 	var touch_active: bool = touch != null and (touch.get("enabled") == true) \
 			and (touch.get("touch_mode") == true)
-	var wifi_active: bool = wifi != null and (wifi.get("valid") == true)
+	var wifi_active: bool = wifi != null and (
+			bool(wifi.call("is_stream_active")) if wifi.has_method("is_stream_active")
+			else (wifi.get("valid") == true))
 	var pad_yaw := 0.0
 	var pad_roll := 0.0
 	var pad_pitch := 0.0

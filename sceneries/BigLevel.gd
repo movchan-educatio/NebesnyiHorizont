@@ -9281,10 +9281,12 @@ func _setup_hud() -> void:
 		_elrs_status_label.add_theme_constant_override("outline_size", 4)
 		_elrs_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_elrs_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_elrs_status_label.text = ElrsWifiInput.status_text
-		_elrs_status_last_text = ElrsWifiInput.status_text
+		var init_elrs: String = str(ElrsWifiInput.get_display_status(_is_en()).get("text", ElrsWifiInput.status_text)) \
+				if ElrsWifiInput.has_method("get_display_status") else ElrsWifiInput.status_text
+		_elrs_status_label.text = init_elrs
+		_elrs_status_last_text = init_elrs
 		_elrs_status_timer = 2.5
-		_elrs_status_label.visible = not ElrsWifiInput.status_text.is_empty()
+		_elrs_status_label.visible = not init_elrs.is_empty()
 		_top_banner_stack.add_child(_elrs_status_label)
 	_radio_subtitle_panel = PanelContainer.new()
 	_radio_subtitle_panel.name = "RadioSubtitlePanel"
@@ -12493,7 +12495,8 @@ func _process(delta: float) -> void:
 			_telem_right.visible = not kc_live
 		_update_hud()
 		if _elrs_status_label != null:
-			var next_elrs := ElrsWifiInput.status_text
+			var next_elrs: String = str(ElrsWifiInput.get_display_status(_is_en()).get("text", ElrsWifiInput.status_text)) \
+					if ElrsWifiInput.has_method("get_display_status") else ElrsWifiInput.status_text
 			if _touch_controls != null \
 					and (_touch_controls.get("enabled") == true) \
 					and (_touch_controls.get("touch_mode") == true):
@@ -12846,7 +12849,10 @@ func _read_right_stick() -> Vector2:
 ## reversed for flight.  InputMap actions remain the keyboard fallback.
 func _stick_channel(channel: String, positive_action: String, negative_action: String) -> float:
 	var wifi := get_node_or_null("/root/ElrsWifiInput")
-	if wifi != null and (wifi.get("valid") == true):
+	var wifi_live: bool = wifi != null and (
+			bool(wifi.call("is_stream_active")) if wifi.has_method("is_stream_active")
+			else (wifi.get("valid") == true))
+	if wifi_live:
 		match channel:
 			"yaw": return float(wifi.yaw())
 			"roll": return float(wifi.roll())

@@ -189,6 +189,9 @@ var _radio_camera: Camera3D = null
 var _radio_3d_loaded: bool = false
 var _stick_readout: Label = null
 var _source_status: Label
+var _source_status_pill: PanelContainer = null
+var _ctrl_mode_sw: ToggleSwitch = null
+var _controls_scan_accum: float = 0.0
 var _channel_options: Dictionary = {}
 var _invert_buttons: Dictionary = {}
 var _channel_bars: Dictionary = {}
@@ -650,12 +653,24 @@ func _process(delta: float) -> void:
 	# 2D Live Stick Monitor & 3D RadioMaster TX12 Sticks Animation
 	if _current == "controls":
 		var elrs := get_node_or_null("/root/ElrsWifiInput")
+		if elrs != null and elrs.has_method("poll_now"):
+			elrs.call("poll_now")
 		var touch := get_node_or_null("/root/TouchControls")
 		var thr := 0.0
 		var yaw := 0.0
 		var pit := 0.0
 		var rol := 0.0
-		var is_elrs: bool = elrs != null and (elrs.get("valid") == true)
+		var is_elrs: bool = elrs != null and (
+				bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active")
+				else (elrs.get("valid") == true))
+		if not is_elrs and elrs != null:
+			_controls_scan_accum += delta
+			if _controls_scan_accum >= 4.0:
+				_controls_scan_accum = 0.0
+				if elrs.has_method("scan_now"):
+					elrs.call("scan_now")
+		else:
+			_controls_scan_accum = 0.0
 		if is_elrs:
 			thr = float(elrs.throttle())
 			yaw = float(elrs.yaw())
@@ -1281,14 +1296,29 @@ func _build_root() -> void:
 	_elrs_chip.gui_input.connect(func(ev: InputEvent):
 		if (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT) \
 				or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
-			_show("controls")
+			if _current == "controls":
+				var elrs_n := get_node_or_null("/root/ElrsWifiInput")
+				if elrs_n != null and elrs_n.has_method("reconnect_now"):
+					elrs_n.call("reconnect_now")
+					_last_elrs_status_key = ""
+					_update_status()
+			else:
+				_show("controls")
 	)
 	chips.add_child(_elrs_chip)
 
 	_input_chip = _chip_panel(VoltThemeScript.BORDER, VoltThemeScript.SURFACE)
+	_input_chip.mouse_filter = Control.MOUSE_FILTER_STOP
+	_input_chip.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_input_label = _label("ВХІД: СЕНСОР", 12, VoltThemeScript.STONE, VoltThemeScript.font_mono())
+	_input_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_input_label.add_theme_font_size_override("font_size", _fs_small(12))
 	_input_chip.add_child(_input_label)
+	_input_chip.gui_input.connect(func(ev: InputEvent):
+		if (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT) \
+				or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
+			_on_input_chip_pressed()
+	)
 	chips.add_child(_input_chip)
 
 	_body_hbox = HBoxContainer.new()
@@ -1474,6 +1504,8 @@ func _show(name: String) -> void:
 	_update_nav_capsule()
 	if name == "controls":
 		_ensure_radio_3d_loaded()
+		_controls_scan_accum = 0.0
+		_last_elrs_status_key = ""
 		var elrs := get_node_or_null("/root/ElrsWifiInput")
 		if elrs != null and elrs.has_method("ensure_started"):
 			elrs.call("ensure_started", true)
@@ -1594,8 +1626,44 @@ func show_settings_tab(tab_id: String) -> void:
 
 var _last_elrs_status_key := ""
 var _elrs_pill_active: StyleBoxFlat = null
+var _elrs_pill_waiting: StyleBoxFlat = null
 var _elrs_pill_idle: StyleBoxFlat = null
 var _cached_elrs_node: Node = null
+
+
+func _on_input_chip_pressed() -> void:
+	var elrs := _cached_elrs_node if (_cached_elrs_node != null and is_instance_valid(_cached_elrs_node)) \
+			else get_node_or_null("/root/ElrsWifiInput")
+	var elrs_live: bool = elrs != null and (
+			bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active")
+			else (elrs.get("valid") == true))
+	var hid := Controls.has_radio_sticks()
+	var mode := str(Global.menu_settings.get("touch_input_mode", "auto")).to_lower()
+	var tc := get_node_or_null("/root/TouchControls")
+	if elrs_live or hid:
+		# Toggle between manual touch override and automatic radio input.
+		var next_mode := "auto" if mode == "touch" else "touch"
+		if next_mode == "auto" and tc != null and tc.has_method("set_automatic_input"):
+			tc.call("set_automatic_input")
+		elif next_mode == "touch" and tc != null and tc.has_method("set_controller_only"):
+			tc.call("set_controller_only", false)
+		else:
+			Global.menu_settings["touch_input_mode"] = next_mode
+			Global.save_menu_settings()
+	elif mode == "controller":
+		if tc != null and tc.has_method("set_automatic_input"):
+			tc.call("set_automatic_input")
+		else:
+			Global.menu_settings["touch_input_mode"] = "auto"
+			Global.save_menu_settings()
+	else:
+		_show("controls")
+	if _ctrl_mode_sw != null and is_instance_valid(_ctrl_mode_sw):
+		var locked_now := str(Global.menu_settings.get("touch_input_mode", "auto")).to_lower() == "controller"
+		_ctrl_mode_sw.set_pressed_no_signal(locked_now)
+		_ctrl_mode_sw.queue_redraw()
+	_last_elrs_status_key = ""
+	_update_status()
 
 
 func _update_status() -> void:
@@ -1604,45 +1672,81 @@ func _update_status() -> void:
 	if _cached_elrs_node == null or not is_instance_valid(_cached_elrs_node):
 		_cached_elrs_node = get_node_or_null("/root/ElrsWifiInput")
 	var elrs := _cached_elrs_node
-	var valid: bool = elrs != null and (elrs.get("valid") == true)
-	var status := str(elrs.get("status_text")) if elrs != null else ""
+	var is_en := MenuUI.is_english()
+	var elrs_info: Dictionary = elrs.call("get_display_status", is_en) \
+			if (elrs != null and elrs.has_method("get_display_status")) \
+			else {
+				"active": elrs != null and (elrs.get("valid") == true),
+				"state": "streaming" if (elrs != null and (elrs.get("valid") == true)) else "searching",
+				"text": MenuUI.translate_text(str(elrs.get("status_text")) if elrs != null else "ELRS: ВИМК."),
+			}
+	var elrs_live: bool = bool(elrs_info.get("active", false))
+	var elrs_state: String = str(elrs_info.get("state", "searching"))
+	var elrs_text: String = str(elrs_info.get("text", "ELRS: SEARCHING" if is_en else "ELRS: ПОШУК"))
 	var hid := Controls.has_radio_sticks()
-	var mode := str(Global.menu_settings.get("touch_input_mode", "auto"))
-	var source := "ELRS" if valid else "HID" if hid else ""
+	var mode := str(Global.menu_settings.get("touch_input_mode", "auto")).to_lower()
+	var source := "ELRS" if elrs_live else ("HID" if hid else "")
 	if mode == "touch":
 		source = ""
-	var key := ("E:" if MenuUI.is_english() else "U:") + source + mode + status + str(valid)
+	var has_src_lbl := _source_status != null and is_instance_valid(_source_status)
+	var key := ("E:" if is_en else "U:") + source + "|" + mode + "|" + elrs_state + "|" + elrs_text + "|" + str(elrs_live) + "|" + str(has_src_lbl)
 	if key == _last_elrs_status_key:
 		return
 	_last_elrs_status_key = key
 	if _elrs_pill_active == null:
-		_elrs_pill_active = VoltThemeScript.pill_box(VoltThemeScript.SURFACE, Color(0.298, 0.851, 0.541, 0.45), _gap(10), _gap(4))
+		_elrs_pill_active = VoltThemeScript.pill_box(VoltThemeScript.SURFACE, Color(0.298, 0.851, 0.541, 0.55), _gap(10), _gap(4))
+		_elrs_pill_waiting = VoltThemeScript.pill_box(VoltThemeScript.SURFACE, Color(1.0, 0.882, 0.0, 0.45), _gap(10), _gap(4))
 		_elrs_pill_idle = VoltThemeScript.pill_box(VoltThemeScript.SURFACE, VoltThemeScript.BORDER, _gap(10), _gap(4))
-	if valid:
-		_elrs_label.text = MenuUI.translate_text("ELRS: ПОТІК")
-		_elrs_label.add_theme_color_override("font_color", VoltThemeScript.GOOD)
-		if _elrs_dot != null and is_instance_valid(_elrs_dot):
-			_elrs_dot.color = VoltThemeScript.GOOD
-		if _elrs_chip != null and is_instance_valid(_elrs_chip):
-			_elrs_chip.add_theme_stylebox_override("panel", _elrs_pill_active)
-	else:
-		_elrs_label.text = MenuUI.translate_text(status if not status.is_empty() else "ELRS: ВИМК.")
-		_elrs_label.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
-		if _elrs_dot != null and is_instance_valid(_elrs_dot):
-			_elrs_dot.color = VoltThemeScript.STONE_DIM
-		if _elrs_chip != null and is_instance_valid(_elrs_chip):
-			_elrs_chip.add_theme_stylebox_override("panel", _elrs_pill_idle)
+
+	var badge_color: Color = VoltThemeScript.STONE_DIM
+	var badge_pill: StyleBoxFlat = _elrs_pill_idle
+	if elrs_live:
+		badge_color = VoltThemeScript.GOOD
+		badge_pill = _elrs_pill_active
+	elif elrs_state == "waiting":
+		badge_color = VoltThemeScript.YELLOW
+		badge_pill = _elrs_pill_waiting
+	elif elrs_state == "error":
+		badge_color = VoltThemeScript.DANGER
+		badge_pill = _elrs_pill_idle
+
+	_elrs_label.text = elrs_text
+	_elrs_label.add_theme_color_override("font_color", badge_color)
+	if _elrs_dot != null and is_instance_valid(_elrs_dot):
+		_elrs_dot.color = badge_color
+	if _elrs_chip != null and is_instance_valid(_elrs_chip):
+		_elrs_chip.add_theme_stylebox_override("panel", badge_pill)
+
+	# Keep the Radio Setup screen badge synchronized with the exact same source of truth.
+	if has_src_lbl:
+		var src_text := elrs_text
+		var src_col := badge_color
+		var src_pill_box := badge_pill
+		if not elrs_live and hid:
+			src_text = "HID: CONNECTED" if is_en else "ПУЛЬТ (HID): ПІДКЛЮЧЕНО"
+			src_col = VoltThemeScript.GOOD
+			src_pill_box = _elrs_pill_active
+		_source_status.text = src_text
+		_source_status.add_theme_color_override("font_color", src_col)
+		if _source_status_pill != null and is_instance_valid(_source_status_pill):
+			_source_status_pill.add_theme_stylebox_override("panel", src_pill_box)
+
 	if is_instance_valid(_input_label):
 		match source:
 			"ELRS":
 				_input_label.text = MenuUI.translate_text("ВХІД: ELRS (RC)")
 			"HID":
-				_input_label.text = "INPUT: HID" if MenuUI.is_english() else "ВХІД: ПУЛЬТ"
+				_input_label.text = "INPUT: HID" if is_en else "ВХІД: ПУЛЬТ"
 			_:
 				_input_label.text = MenuUI.translate_text("ВХІД: СЕНСОР")
 				if mode == "controller":
-					_input_label.text = "RC: WAITING" if MenuUI.is_english() else "ПУЛЬТ: ПОШУК"
+					_input_label.text = "RC: WAITING" if is_en else "ПУЛЬТ: ПОШУК"
 		_input_label.add_theme_color_override("font_color", VoltThemeScript.STONE if source.is_empty() else VoltThemeScript.YELLOW)
+	if _ctrl_mode_sw != null and is_instance_valid(_ctrl_mode_sw):
+		var want_ctrl_sw := (mode == "controller")
+		if _ctrl_mode_sw.button_pressed != want_ctrl_sw:
+			_ctrl_mode_sw.set_pressed_no_signal(want_ctrl_sw)
+			_ctrl_mode_sw.queue_redraw()
 
 
 # ---------------------------------------------------------------- MAIN SCREEN WITH 3D HERO
@@ -2413,12 +2517,25 @@ func _build_controls() -> void:
 	hdr.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
 	var src_pill := PanelContainer.new()
+	_source_status_pill = src_pill
 	src_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	src_pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	src_pill.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	src_pill.add_theme_stylebox_override("panel", VoltThemeScript.pill_box(
 			VoltThemeScript.SURFACE, VoltThemeScript.BORDER, _gap(12), _gap(5)))
+	src_pill.gui_input.connect(func(ev: InputEvent):
+		if (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT) \
+				or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
+			var elrs_btn := get_node_or_null("/root/ElrsWifiInput")
+			if elrs_btn != null and elrs_btn.has_method("reconnect_now"):
+				elrs_btn.call("reconnect_now")
+				_last_elrs_status_key = ""
+				_update_status()
+	)
 	hdr.add_child(src_pill)
 
-	_source_status = _label("ELRS: ПОШУК", 12, VoltThemeScript.GOOD, VoltThemeScript.font_mono())
+	_source_status = _label("ELRS: ПОШУК", 12, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+	_source_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_source_status.add_theme_font_size_override("font_size", _fs_small(12))
 	src_pill.add_child(_source_status)
 
@@ -2714,7 +2831,10 @@ func _update_invert_style(btn: Button, is_inv: bool) -> void:
 
 func _start_auto_detect(target: String, btn: Button) -> void:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
-	if elrs == null or not (elrs.get("valid") == true):
+	var elrs_live: bool = elrs != null and (
+			bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active")
+			else (elrs.get("valid") == true))
+	if not elrs_live:
 		if _calib_hint != null:
 			_calib_hint.text = "Підключіть ELRS Wi-Fi перед призначенням!"
 		return
@@ -2728,9 +2848,11 @@ func _process_controls_screen() -> void:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	if elrs == null:
 		return
+	var elrs_live: bool = bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active") \
+			else (elrs.get("valid") == true)
 
 	# Handle Auto-Detect movement
-	if not _auto_target.is_empty() and (elrs.get("valid") == true):
+	if not _auto_target.is_empty() and elrs_live:
 		var is_aux: bool = not (_auto_target in ["roll", "pitch", "throttle", "yaw"])
 		var moved_ch: int = int(elrs.detect_moved_channel(3800.0, is_aux))
 		if moved_ch >= 0:
@@ -2754,7 +2876,7 @@ func _process_controls_screen() -> void:
 	if _arm_status_label != null and is_instance_valid(_arm_status_label):
 		var arm_ch := int(elrs.get_action_channel("arm"))
 		if arm_ch >= 0 and arm_ch < elrs.channels.size():
-			var is_armed: bool = _switch_level(float(elrs.channels[arm_ch]), _arm_status_label.text.begins_with("АРМОВАНО"))
+			var is_armed: bool = elrs_live and _switch_level(float(elrs.channels[arm_ch]), _arm_status_label.text.begins_with("АРМОВАНО"))
 			if is_armed:
 				_arm_status_label.text = "АРМОВАНО"
 				_arm_status_label.add_theme_color_override("font_color", VoltThemeScript.GOOD)
@@ -2772,7 +2894,7 @@ func _process_controls_screen() -> void:
 		if lbl == null or not is_instance_valid(lbl):
 			continue
 		if ch >= 0 and ch < elrs.channels.size():
-			var is_on: bool = _switch_level(float(elrs.channels[ch]), lbl.text == "ON")
+			var is_on: bool = elrs_live and _switch_level(float(elrs.channels[ch]), lbl.text == "ON")
 			if is_on:
 				lbl.text = "ON"
 				lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
@@ -2788,16 +2910,19 @@ func _process_controls_screen() -> void:
 		var b: ProgressBar = _channel_bars[key] as ProgressBar
 		if b == null or not is_instance_valid(b):
 			continue
-		match key:
-			"roll": b.value = elrs.roll()
-			"pitch": b.value = elrs.pitch()
-			"throttle": b.value = elrs.throttle()
-			"yaw": b.value = elrs.yaw()
+		if elrs_live:
+			match key:
+				"roll": b.value = elrs.roll()
+				"pitch": b.value = elrs.pitch()
+				"throttle": b.value = elrs.throttle()
+				"yaw": b.value = elrs.yaw()
+		else:
+			b.value = 0.0
 
 	# Live Calibration recording in Step 1.  Samples are taken in the SAME space the
 	# flight code calibrates (after inversion/deadband), otherwise inverted axes
 	# would be calibrated backwards.
-	if _calib_step == 1 and (elrs.get("valid") == true):
+	if _calib_step == 1 and elrs_live:
 		for stick_name in ["roll", "pitch", "throttle", "yaw"]:
 			var norm := _calib_sample(elrs, stick_name)
 			_calib_mins[stick_name] = minf(float(_calib_mins.get(stick_name, norm)), norm)
@@ -2825,7 +2950,9 @@ func _calib_sample(elrs: Node, stick_name: String) -> float:
 func _on_calibrate_pressed() -> void:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	var mobile := get_node_or_null("/root/MobileInput")
-	var elrs_valid: bool = elrs != null and (elrs.get("valid") == true)
+	var elrs_valid: bool = elrs != null and (
+			bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active")
+			else (elrs.get("valid") == true))
 	var joy_valid: bool = Controls.active_device >= 0 or Input.get_connected_joypads().size() > 0
 	if not elrs_valid and not joy_valid and not DisplayServer.is_touchscreen_available():
 		_calib_step = 0
@@ -5665,6 +5792,7 @@ func _build_settings_tab_sim() -> void:
 	ctrl_row.add_child(ctrl_lbl)
 	var is_ctrl_locked := str(Global.menu_settings.get("touch_input_mode", "auto")).to_lower() == "controller"
 	var ctrl_sw := ToggleSwitch.new(is_ctrl_locked)
+	_ctrl_mode_sw = ctrl_sw
 	ctrl_sw.toggled.connect(func(on: bool):
 		var tc := get_node_or_null("/root/TouchControls")
 		if not on and tc != null:
@@ -5674,6 +5802,8 @@ func _build_settings_tab_sim() -> void:
 		else:
 			Global.menu_settings["touch_input_mode"] = "controller" if on else "auto"
 			Global.save_menu_settings()
+		_last_elrs_status_key = ""
+		_update_status()
 	)
 	ctrl_row.add_child(ctrl_sw)
 	sv.add_child(ctrl_row)
@@ -7019,6 +7149,9 @@ func _reset_screen_refs() -> void:
 	_radio_3d_loaded = false
 	_stick_readout = null
 	_source_status = null
+	_source_status_pill = null
+	_ctrl_mode_sw = null
+	_last_elrs_status_key = ""
 	_arm_status_label = null
 	_arm_status_panel = null
 	_calib_btn = null

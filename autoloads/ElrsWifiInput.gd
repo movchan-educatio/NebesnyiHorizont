@@ -17,6 +17,7 @@ extends Node
 ##   stop:    POST action=joystick_end (so the module can be rediscovered)
 
 signal status_changed(text: String)
+signal connection_changed(active: bool)
 signal arm_state_changed(armed: bool)
 
 const UDP_PORT := 11000
@@ -93,6 +94,9 @@ var _pending_ip := ""
 var _fallback_scan_ip := ""
 var _last_frame_ms := 0
 var _last_valid_ms := 0
+var _has_received_frame := false
+var _awaiting_stream_since_ms := 0
+var _packets_received := 0
 var _frame_interval_ms := 100.0
 var _last_activate_ms := 0
 var _switch_state := {}
@@ -117,6 +121,7 @@ func _ready() -> void:
 	add_child(_http)
 	_http.request_completed.connect(_on_http_completed)
 	set_process(true)
+	set_physics_process(true)
 	if OS.get_name() == "iOS" and not OS.has_environment("ELRS_WIFI") \
 			and not bool(GameSettings.hud_config.get("elrs_wifi_enabled", false)):
 		status_text = "ELRS: ВИМК."
@@ -129,16 +134,40 @@ func _ready() -> void:
 var _started := false
 
 
-func _start() -> void:
-	if _started:
-		return
+func _bind_udp_socket() -> int:
+	if _udp.is_bound():
+		_udp.close()
 	var err := _udp.bind(UDP_PORT, "0.0.0.0")
 	if err != OK:
+		err = _udp.bind(UDP_PORT, "*")
+	if err == OK:
+		_udp.set_broadcast_enabled(true)
+	return err
+
+
+func _rebind_udp() -> bool:
+	var err := _bind_udp_socket()
+	if err != OK:
+		_started = false
 		status_text = "ELRS: UDP %d" % err
 		print_verbose("[ELRS] UDP port %d busy or unavailable (%d)" % [UDP_PORT, err])
+		emit_signal("status_changed", status_text)
+		return false
+	_started = true
+	return true
+
+
+func _start() -> void:
+	if _started and _udp.is_bound():
+		return
+	var err := _bind_udp_socket()
+	if err != OK:
+		_started = false
+		status_text = "ELRS: UDP %d" % err
+		print_verbose("[ELRS] UDP port %d busy or unavailable (%d)" % [UDP_PORT, err])
+		emit_signal("status_changed", status_text)
 		return
 	_started = true
-	_udp.set_broadcast_enabled(true)
 	status_text = "ELRS: ПОШУК"
 	emit_signal("status_changed", status_text)
 
@@ -147,35 +176,150 @@ func ensure_started(auto_scan: bool = false) -> void:
 	if OS.get_name() == "iOS" and not bool(GameSettings.hud_config.get("elrs_wifi_enabled", false)):
 		GameSettings.hud_config["elrs_wifi_enabled"] = true
 		GameSettings.save_hud_config()
-	if not _started:
+	if not _started or not _udp.is_bound():
 		_start()
-	if auto_scan and _started and not valid:
+	if auto_scan and _started and not is_stream_active():
 		scan_now()
 
 
-func _process(delta: float) -> void:
-	if not _started:
+## Rebind UDP socket and immediately trigger a fresh HTTP activation scan.
+## Used after iOS background/Wi-Fi switches or when the pilot taps the ELRS badge.
+func reconnect_now() -> void:
+	ensure_started(false)
+	if is_stream_active():
 		return
-	# Absorb main-thread hitches during scene/level loading so an active Wi-Fi TX
-	# session is not falsely marked stale before UDP packets are polled again.
-	if valid and delta > 0.35:
-		_last_frame_ms += int(minf(delta - 0.05, 12.0) * 1000.0)
-	poll_now()
+	if _http != null and is_instance_valid(_http) and _http_busy:
+		_http.cancel_request()
+		_http_busy = false
+	_awaiting_stream_since_ms = 0
+	if _rebind_udp():
+		scan_now()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED \
+			or (what == NOTIFICATION_APPLICATION_FOCUS_IN and _is_mobile_profile()):
+		if OS.get_name() == "iOS" and not _started \
+				and not bool(GameSettings.hud_config.get("elrs_wifi_enabled", false)):
+			return
+		var age := (Time.get_ticks_msec() - _last_frame_ms) if _last_frame_ms > 0 else 999999
+		if not is_stream_active() or age > 1500:
+			# iOS reclaims/invalidates UDP sockets after backgrounding, Wi-Fi network
+			# changes (joining ExpressLRS TX 10.0.0.1), or dismissing the Local Network
+			# permission prompt. Rebind so incoming UDP 11000 packets reach the app.
+			if _http != null and is_instance_valid(_http) and _http_busy:
+				_http.cancel_request()
+				_http_busy = false
+			if _rebind_udp():
+				call_deferred("scan_now")
+
+
+func _mark_stream_lost() -> void:
+	var was_valid := valid
+	valid = false
+	_has_received_frame = false
+	_last_frame_ms = 0
+	_awaiting_stream_since_ms = 0
+	_armed_level_state = false
+	_release_action("arm")
+	_release_action("fire_weapon")
+	if OS.get_name() == "iOS" or OS.has_feature("mobile") \
+			or OS.has_environment("MOBILE_UI"):
+		_mobile_channel_format = MOBILE_FORMAT_UNKNOWN
+	sync_switches()
+	channels.fill(CENTER)
+	status_text = "ELRS: НЕМАЄ ДАНИХ"
+	emit_signal("status_changed", status_text)
+	if was_valid:
+		emit_signal("connection_changed", false)
+
+
+## Single source of truth for whether live ELRS channel packets are actively
+## arriving (not merely an HTTP 200 OK or a stale cached flag).
+func is_stream_active(max_age_ms: int = -1) -> bool:
+	if not valid:
+		return false
+	if not _has_received_frame and _last_frame_ms == 0:
+		return false
+	var limit := _stale_limit_ms() if max_age_ms < 0 else max_age_ms
+	var age := Time.get_ticks_msec() - _last_frame_ms
+	if age > limit:
+		if max_age_ms < 0:
+			_mark_stream_lost()
+		return false
+	return true
+
+
+## Unified status descriptor shared by the top bar chip, Radio Setup badge,
+## input selector, and level HUD so every ELRS indicator reflects the same state.
+func get_display_status(english: bool = false) -> Dictionary:
+	var live := is_stream_active()
+	var text := ""
+	var state := "searching"
+	if live:
+		state = "streaming"
+		if not module_ip.is_empty():
+			text = ("ELRS: CONNECTED " if english else "ELRS: ПІДКЛЮЧЕНО ") + module_ip
+		else:
+			text = "ELRS: STREAMING" if english else "ELRS: ПОТІК"
+	elif not _started:
+		state = "off"
+		text = "ELRS: OFF" if english else "ELRS: ВИМК."
+	elif status_text.begins_with("ELRS: ВИРІВНЯЙТЕ"):
+		state = "waiting"
+		text = "ELRS: CENTER STICKS" if english else "ELRS: ВИРІВНЯЙТЕ СТІКИ"
+	elif status_text.begins_with("ELRS: UDP ") or status_text.begins_with("ELRS: HTTP "):
+		state = "error"
+		text = status_text
+	elif _awaiting_stream_since_ms > 0 and not module_ip.is_empty():
+		state = "waiting"
+		text = ("ELRS: WAITING " if english else "ELRS: ОЧІКУВАННЯ ") + module_ip
+	elif status_text.begins_with("ELRS: ЗНАЙДЕНО "):
+		state = "waiting"
+		var found_ip := status_text.trim_prefix("ELRS: ЗНАЙДЕНО ").strip_edges()
+		text = ("ELRS: FOUND " if english else "ELRS: ЗНАЙДЕНО ") + found_ip
+	elif status_text == "ELRS: НЕМАЄ ДАНИХ":
+		state = "lost"
+		text = "ELRS: NO DATA" if english else "ELRS: НЕМАЄ ДАНИХ"
+	else:
+		state = "searching"
+		text = "ELRS: SEARCHING" if english else "ELRS: ПОШУК"
+	return {
+		"active": live,
+		"state": state,
+		"text": text,
+		"ip": module_ip,
+		"packets": _packets_received,
+	}
+
+
+func _process(delta: float) -> void:
+	if _started:
+		# Absorb main-thread hitches during scene/level loading so an active Wi-Fi TX
+		# session is not falsely marked stale before UDP packets are polled again.
+		if valid and delta > 0.35:
+			_last_frame_ms += int(minf(delta - 0.05, 12.0) * 1000.0)
+		poll_now()
 	var now := Time.get_ticks_msec()
 	if valid:
-		_last_valid_ms = now
-	if valid and now - _last_frame_ms > _stale_limit_ms():
-		valid = false
-		if OS.get_name() == "iOS" or OS.has_feature("mobile") \
-				or OS.has_environment("MOBILE_UI"):
-			_mobile_channel_format = MOBILE_FORMAT_UNKNOWN
-			sync_switches()
-		status_text = "ELRS: НЕМАЄ ДАНИХ"
-		emit_signal("status_changed", status_text)
-		channels.fill(CENTER)
+		if now - _last_frame_ms > _stale_limit_ms():
+			_mark_stream_lost()
+		else:
+			_last_valid_ms = now
+			# If frames paused briefly (e.g. Wi-Fi roam or TX reset) before full
+			# stale timeout, proactively nudge /udpcontrol to resume streaming.
+			if _started and now - _last_frame_ms > 4000 and not module_ip.is_empty() \
+					and now - _last_activate_ms >= int(ACTIVATE_INTERVAL * 1000.0):
+				_try_activate(module_ip)
+	if not _started:
+		return
 	# Only retry activation when an ELRS transmitter module has actually been discovered
 	# to prevent continuous socket timeouts / micro-stutters on standard home Wi-Fi
 	if not valid and not module_ip.is_empty() and now - _last_activate_ms >= int(ACTIVATE_INTERVAL * 1000.0):
+		# If HTTP 200 OK succeeded earlier but zero UDP packets arrived, rebind the
+		# UDP socket in case iOS invalidated it across a background/Wi-Fi switch.
+		if not _udp.is_bound() or (_awaiting_stream_since_ms > 0 and now - _awaiting_stream_since_ms >= 3500):
+			_rebind_udp()
 		_try_activate(module_ip)
 
 
@@ -194,7 +338,7 @@ func _stale_limit_ms() -> int:
 
 
 func was_recently_active(window_ms: int = 20000) -> bool:
-	if valid:
+	if is_stream_active():
 		return true
 	if _last_valid_ms <= 0:
 		return false
@@ -203,7 +347,7 @@ func was_recently_active(window_ms: int = 20000) -> bool:
 
 func scan_now() -> void:
 	ensure_started(false)
-	if not valid and not _http_busy:
+	if not is_stream_active() and not _http_busy:
 		if not module_ip.is_empty():
 			_fallback_scan_ip = ""
 			_try_activate(module_ip)
@@ -217,15 +361,17 @@ func scan_now() -> void:
 ## socket buffer, so the sticks read a packet that was already stale.
 ## Draining to the latest packet adds zero queued-frame latency.
 func poll_now() -> void:
-	if not _started:
+	if not _started or not _udp.is_bound():
 		return
 	var latest_ip := ""
 	var latest_packet := PackedByteArray()
 	var beacon_ip := ""
 	var guard := 0
 	while _udp.get_available_packet_count() > 0:
-		var ip := _udp.get_packet_ip()
+		# In Godot 4, get_packet_ip() returns the sender of the *last* packet
+		# returned by get_packet(); calling it before get_packet() yields "".
 		var packet := _udp.get_packet()
+		var ip := _udp.get_packet_ip()
 		guard += 1
 		if guard > 512:
 			# Socket flood: keep draining (bounded) so the OS receive buffer
@@ -246,7 +392,7 @@ func poll_now() -> void:
 			beacon_ip = ip
 	# Discovery is only needed while no stream is live; handle it before the
 	# frame so a fresh beacon and its first frame land on the same tick.
-	if not beacon_ip.is_empty() and not valid:
+	if not beacon_ip.is_empty() and not is_stream_active():
 		module_ip = beacon_ip
 		status_text = "ELRS: ЗНАЙДЕНО " + beacon_ip
 		emit_signal("status_changed", status_text)
@@ -278,7 +424,8 @@ func _parse_channels(packet: PackedByteArray, ip: String) -> void:
 	# A structurally valid packet proves the RF link is alive even when the TX
 	# fills some channels with the NO_DATA sentinel.  Heartbeat every frame.
 	_last_frame_ms = now
-	module_ip = ip
+	if not ip.is_empty():
+		module_ip = ip
 	var fresh := PackedFloat32Array()
 	# Always publish a full CHANNEL_COUNT frame: a short (e.g. 4-channel)
 	# packet previously shrank `channels`, breaking every later fixed-index
@@ -310,7 +457,8 @@ func _parse_channels(packet: PackedByteArray, ip: String) -> void:
 		if _mobile_channel_format == MOBILE_FORMAT_UNKNOWN:
 			# An ambiguous frame must not be interpreted as full negative stick
 			# input or as an armed switch. Wait for identifiable centered axes.
-			module_ip = ip
+			if not ip.is_empty():
+				module_ip = ip
 			var waiting := "ELRS: ВИРІВНЯЙТЕ СТІКИ"
 			if status_text != waiting:
 				status_text = waiting
@@ -318,11 +466,20 @@ func _parse_channels(packet: PackedByteArray, ip: String) -> void:
 			return
 	channels = fresh
 	valid = true
-	module_ip = ip
+	_has_received_frame = true
+	_packets_received += 1
+	if not ip.is_empty():
+		module_ip = ip
 	_last_frame_ms = Time.get_ticks_msec()
-	status_text = "ELRS: ПОТІК"
-	if not was_valid:
+	_last_valid_ms = _last_frame_ms
+	_awaiting_stream_since_ms = 0
+	var next_status := ("ELRS: ПІДКЛЮЧЕНО " + module_ip) if not module_ip.is_empty() else "ELRS: ПОТІК"
+	var status_dirty := (status_text != next_status)
+	status_text = next_status
+	if not was_valid or status_dirty:
 		emit_signal("status_changed", status_text)
+	if not was_valid:
+		emit_signal("connection_changed", true)
 	_update_switches()
 
 
@@ -386,17 +543,24 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 	_http_busy = false
 	if result == HTTPRequest.RESULT_SUCCESS and response_code >= 200 and response_code < 300:
 		_fallback_scan_ip = ""
-		module_ip = _pending_ip
-		status_text = "ELRS: ПІДКЛЮЧЕНО " + module_ip
+		if not _pending_ip.is_empty():
+			module_ip = _pending_ip
+		# HTTP 200 OK only confirms /udpcontrol received joystick_begin; never
+		# report CONNECTED until live UDP channel frames actually arrive.
+		if is_stream_active():
+			return
+		_awaiting_stream_since_ms = Time.get_ticks_msec()
+		status_text = "ELRS: ОЧІКУВАННЯ " + module_ip
 		emit_signal("status_changed", status_text)
 	else:
-		if not valid and not _fallback_scan_ip.is_empty():
+		if not is_stream_active() and not _fallback_scan_ip.is_empty():
 			var next_ip := _fallback_scan_ip
 			_fallback_scan_ip = ""
 			_try_activate(next_ip)
 			return
-		if not valid:
-			status_text = "ELRS: ОЧІКУВАННЯ"
+		if not is_stream_active():
+			_awaiting_stream_since_ms = 0
+			status_text = "ELRS: ПОШУК"
 			emit_signal("status_changed", status_text)
 
 
@@ -593,7 +757,7 @@ func _release_action(action: String) -> void:
 
 
 func is_arm_switch_active() -> bool:
-	if not valid:
+	if not is_stream_active():
 		return false
 	var arm_idx := int(action_channels.get("arm", arm_channel))
 	if arm_idx < 0 or arm_idx >= channels.size():

@@ -440,6 +440,21 @@ func show_menu(show_flag: bool) -> void:
 			VoltThemeScript.animate_pop_in(panel, 0.18)
 
 
+func _is_touch_sticks_effectively_on(tc: Node) -> bool:
+	var locked := tc != null and tc.has_method("is_controller_locked") and bool(tc.call("is_controller_locked"))
+	if locked:
+		return false
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null and cur_scene.has_method("is_operator_launch_active") \
+			and bool(cur_scene.call("is_operator_launch_active")):
+		var op_ctrl := cur_scene.get_node_or_null("OperatorLaunchController")
+		if op_ctrl != null and is_instance_valid(op_ctrl) \
+				and op_ctrl.has_method("is_controller_mode_active"):
+			return not bool(op_ctrl.call("is_controller_mode_active"))
+		return true
+	return tc != null and (tc.get("touch_mode") == true)
+
+
 func _sync_touch_sticks_button() -> void:
 	if btn_touch_sticks == null:
 		return
@@ -449,9 +464,7 @@ func _sync_touch_sticks_button() -> void:
 	if not show_toggle:
 		return
 	var tc := get_node_or_null("/root/TouchControls")
-	var locked := tc != null and tc.has_method("is_controller_locked") and bool(tc.call("is_controller_locked"))
-	var active: bool = tc != null and (tc.get("touch_mode") == true)
-	var sticks_on: bool = active and not locked
+	var sticks_on := _is_touch_sticks_effectively_on(tc)
 	btn_touch_sticks.text = "  СЕНСОРНІ СТІКИ: УВІМК (НАТИСНИ ЩОБ ВИМК.)" if sticks_on \
 			else "  СЕНСОРНІ СТІКИ: ВИМК (РЕЖИМ ПУЛЬТА)"
 	var radio_col := (VoltThemeScript.YELLOW if sticks_on else VoltThemeScript.STONE_DIM) \
@@ -463,8 +476,7 @@ func _sync_touch_sticks_button() -> void:
 func _on_touch_sticks_toggled() -> void:
 	var tc := get_node_or_null("/root/TouchControls")
 	if tc != null and tc.has_method("set_controller_only"):
-		var locked := tc.has_method("is_controller_locked") and bool(tc.call("is_controller_locked"))
-		var currently_on: bool = (tc.get("touch_mode") == true) and not locked
+		var currently_on := _is_touch_sticks_effectively_on(tc)
 		tc.call("set_controller_only", currently_on)
 	_sync_touch_sticks_button()
 	var cur_scene := get_tree().current_scene if get_tree() != null else null
