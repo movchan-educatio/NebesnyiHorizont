@@ -19,7 +19,7 @@ static func get_airframe_class(preset_idx: int) -> String:
 		return "wing"
 	if bool(p.get("heavy_bomber", false)):
 		return "hex"
-	if bool(p.get("is_vtol", false)):
+	if DroneCatalog.is_aircraft(preset_idx):
 		return "vtol"
 	return "quad"
 

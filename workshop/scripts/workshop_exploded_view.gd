@@ -119,6 +119,7 @@ func capture_model(model: Node3D, classification: Dictionary) -> void:
 	_span = maxf(maxf(full_box.size.x, full_box.size.z), maxf(full_box.size.y, 0.16))
 
 	var registered_nodes: Dictionary = {} # instance_id -> true
+	var shaft_offsets := {}
 	var pivot_owned_meshes: Dictionary = {} # instance_id -> true
 
 	# 1. Handle motor & propeller pivots FIRST so spinning blades stay coaxial (zero wobble!)
@@ -131,13 +132,14 @@ func capture_model(model: Node3D, classification: Dictionary) -> void:
 		var rad_xz := Vector3(pv_rel.origin.x - center.x, 0.0, pv_rel.origin.z - center.z)
 		var arm_dir := rad_xz.normalized() if rad_xz.length_squared() > 0.00001 else Vector3(1.0, 0.0, 0.0)
 		var motor_delta_model := arm_dir * (_span * 0.25) + Vector3(0.0, _span * 0.02, 0.0)
+		shaft_offsets[pv] = motor_delta_model
 		_add_target(pv, motor_delta_model, "motors", model, model_inv, registered_nodes)
 
 		# Find dedicated propeller sub-node (stock or modular) to lift straight UP along spin axis
 		var spin_axis: Vector3 = (pv.get_meta("spin_axis", Vector3.UP) as Vector3).normalized()
 		if spin_axis.length_squared() < 0.01:
 			spin_axis = Vector3.UP
-		var prop_lift_model := spin_axis * (_span * 0.24)
+		var prop_lift_model := (pv_rel.basis * spin_axis).normalized() * (_span * 0.24)
 		var lifted_sub := false
 		for ch in pv.get_children():
 			var ch3d := ch as Node3D
@@ -146,7 +148,7 @@ func capture_model(model: Node3D, classification: Dictionary) -> void:
 			var ln := String(ch3d.name).to_lower()
 			if ln.begins_with("propeller_") or ln == "workshopmodproprotor" or ln == "fpvpropblurdisk":
 				_add_target(ch3d, prop_lift_model, "propellers_front", model, model_inv, registered_nodes)
-				lifted_sub = true
+				lifted_sub = lifted_sub or ln != "fpvpropblurdisk"
 		# Mark all meshes inside this pivot so we don't double-offset rotating motor/prop sub-meshes
 		for sub in pv.find_children("*", "MeshInstance3D", true, false):
 			var smi := sub as MeshInstance3D
@@ -162,6 +164,10 @@ func capture_model(model: Node3D, classification: Dictionary) -> void:
 	for raw_mi in mesh_to_zone.keys():
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
+			continue
+		if mi.has_meta("workshop_shaft") and shaft_offsets.has(mi.get_meta("workshop_shaft")):
+			_add_target(mi.get_parent_node_3d(), shaft_offsets[mi.get_meta("workshop_shaft")],
+					"motors", model, model_inv, registered_nodes)
 			continue
 		if pivot_owned_meshes.has(mi.get_instance_id()):
 			continue
@@ -296,7 +302,18 @@ func get_callout_anchors(camera: Camera3D, container_size: Vector2,
 					continue
 				var wb := mi.global_transform * mi.get_aabb()
 				if gid == "motors" or gid == "propellers":
-					# Pick a clean front/right representative motor/propeller so callout points straight at it
+					# Project the fixed shaft origin, never an asymmetric blade's rotating AABB.
+					var shaft := mi as Node3D
+					while shaft != null and shaft != _model and not shaft.has_meta("spin_axis"):
+						shaft = shaft.get_parent() as Node3D
+					if shaft != null and shaft != _model:
+						var point := shaft.global_position
+						if gid == "propellers":
+							var axis: Vector3 = shaft.get_meta("spin_axis")
+							point += (shaft.global_basis * axis) * (_span * 0.24 * _factor)
+						wb = AABB(point, Vector3.ZERO)
+					elif gid == "propellers":
+						continue
 					var c := wb.get_center()
 					if first or (gid == "motors" and c.x > box.get_center().x) or (gid == "propellers" and c.x < box.get_center().x):
 						box = wb

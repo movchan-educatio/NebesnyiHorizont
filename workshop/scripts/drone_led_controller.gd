@@ -267,7 +267,7 @@ static func _build_led_rig(model: Node3D, hardpoints: Dictionary) -> Node3D:
 static func _reposition_led_rig(rig: Node3D, hardpoints: Dictionary) -> void:
 	var yaw_off := float(hardpoints.get("yaw_offset", 0.0))
 	rig.rotation.y = -yaw_off if absf(yaw_off) > 0.001 else 0.0
-	var sig := str(hardpoints.get("frame_sig", ""))
+	var sig := str(hardpoints.get("led_sig", ""))
 	if str(rig.get_meta("frame_sig", "")) == sig and rig.get_child_count() > 0:
 		return
 	for ch in rig.get_children():
@@ -277,35 +277,32 @@ static func _reposition_led_rig(rig: Node3D, hardpoints: Dictionary) -> void:
 
 
 static func _populate_led_meshes(rig: Node3D, hardpoints: Dictionary) -> void:
-	rig.set_meta("frame_sig", str(hardpoints.get("frame_sig", "")))
+	rig.set_meta("frame_sig", str(hardpoints.get("led_sig", "")))
 	var span := maxf(float(hardpoints.get("span", 0.22)), 0.10)
-	var frame_y := float(hardpoints.get("frame_mid_y", 0.012))
-	var belly_y := float(hardpoints.get("belly_y", 0.002))
-	var top_y := float(hardpoints.get("deck_top_y", 0.026))
-	var cam_pos: Vector3 = hardpoints.get("cam_pos", Vector3(0.0, 0.032, -span * 0.30))
-	var rear_z := float(hardpoints.get("rear_z", span * 0.28))
-	var front_z := float(hardpoints.get("front_z", -span * 0.28))
-	var motors: Array = hardpoints.get("motors", [])
+	var mounts: Dictionary = hardpoints.get("mounts", {})
+	if mounts.is_empty():
+		return
+	var motors: Array = hardpoints.motors if hardpoints.conventional else []
 
 	var strip_t := clampf(span * 0.018, 0.0024, 0.018)
 
 	# 1. FRONT LEDs — sleek curved nose brow bar beneath/beside FPV camera
 	var front_bar := _make_strip_mesh(Vector3(clampf(span * 0.16, 0.024, 0.22), strip_t, strip_t * 1.15))
 	_add_led_node(rig, "LED_FrontBar", front_bar,
-			Vector3(0.0, clampf(cam_pos.y - span * 0.055, frame_y, top_y), front_z - strip_t),
+			mounts.get("front", Vector3.INF) + Vector3.FORWARD * strip_t * 0.32,
 			Vector3.ZERO, "front", false, 0.0, 0.0)
 
 	# 2. REAR LEDs — high-visibility freestyle tail race bar
 	var rear_bar := _make_strip_mesh(Vector3(clampf(span * 0.18, 0.026, 0.24), strip_t * 1.15, strip_t * 1.25))
 	_add_led_node(rig, "LED_RearBar", rear_bar,
-			Vector3(0.0, frame_y + strip_t * 1.2, rear_z + strip_t),
+			mounts.get("rear", Vector3.INF) + Vector3.BACK * strip_t * 0.32,
 			Vector3.ZERO, "rear", true, PI, 1.0)
 
 	# 3. ARMS LEDs + 4. MOTOR RING LEDs (matched to exact motor mount coordinates!)
 	var idx := 0
 	for raw_m in motors:
 		var m := raw_m as Dictionary
-		var mpos: Vector3 = m.get("active_pos", m.get("orig_pos", Vector3.ZERO))
+		var mpos: Vector3 = m.seat
 		var is_rear: bool = not bool(m.get("is_front", true))
 		var bell_r: float = maxf(float(m.get("bell_radius", 0.014)), 0.008)
 		var phase := float(idx) * (TAU / maxf(float(motors.size()), 1.0))
@@ -318,13 +315,13 @@ static func _populate_led_meshes(rig: Node3D, hardpoints: Dictionary) -> void:
 		var arm_len := arm_vec.length()
 		if arm_len > 0.012:
 			var arm_mesh := _make_strip_mesh(Vector3(strip_t * 1.15, strip_t * 0.85, arm_len))
-			var arm_mid := (arm_start + arm_end) * 0.5
+			var arm_mid: Vector3 = m[0.62] + Vector3.DOWN * strip_t * 0.2
 			var yaw := atan2(arm_vec.x, arm_vec.z)
 			_add_led_node(rig, "LED_Arm_%d" % idx, arm_mesh, arm_mid,
 					Vector3(0.0, yaw, 0.0), "arms", is_rear, phase, p_flag)
 
 		# Motor collar LED ring cleanly hugging motor base
-		var ring_mesh := _make_led_ring_mesh(bell_r * 1.07, strip_t * 0.65, 20)
+		var ring_mesh := _make_led_ring_mesh(bell_r * 0.96, strip_t * 0.65, 20)
 		_add_led_node(rig, "LED_MotorRing_%d" % idx, ring_mesh,
 				Vector3(mpos.x, mpos.y + strip_t * 0.45, mpos.z),
 				Vector3.ZERO, "motors", is_rear, phase + 0.6, p_flag)
@@ -332,25 +329,26 @@ static func _populate_led_meshes(rig: Node3D, hardpoints: Dictionary) -> void:
 
 	# 5. UNDERGLOW — clean twin belly diffuser rails on bottom plate
 	var ug_len := clampf(span * 0.30, 0.045, 0.42)
-	var ug_off_x := clampf(span * 0.075, 0.012, 0.11)
 	var ug_mesh := _make_strip_mesh(Vector3(strip_t * 1.3, strip_t * 0.75, ug_len))
 	_add_led_node(rig, "LED_Underglow_L", ug_mesh,
-			Vector3(-ug_off_x, belly_y - strip_t * 0.25, 0.0),
+			mounts.rail_left + Vector3.DOWN * strip_t * 0.2,
 			Vector3.ZERO, "underglow", false, 0.8, 0.0)
 	_add_led_node(rig, "LED_Underglow_R", ug_mesh,
-			Vector3(ug_off_x, belly_y - strip_t * 0.25, 0.0),
+			mounts.rail_right + Vector3.DOWN * strip_t * 0.2,
 			Vector3.ZERO, "underglow", true, 3.9, 1.0)
 
 	# 6. STATUS LED — crisp FC telemetry jewel near rear top deck
 	var st_mesh := _make_strip_mesh(Vector3(strip_t * 2.2, strip_t * 1.1, strip_t * 1.4))
 	_add_led_node(rig, "LED_StatusFC", st_mesh,
-			Vector3(0.0, top_y + strip_t * 0.4, rear_z * 0.72),
+			mounts.status + Vector3.UP * strip_t * 0.32,
 			Vector3.ZERO, "status", true, 1.5, 1.0)
 
 
 static func _add_led_node(parent: Node3D, node_name: String, mesh: Mesh,
 		pos: Vector3, rot: Vector3, zone_id: String, is_rear: bool,
 		phase: float, pair_flag: float) -> void:
+	if not pos.is_finite():
+		return
 	var mi := MeshInstance3D.new()
 	mi.name = node_name
 	mi.mesh = mesh

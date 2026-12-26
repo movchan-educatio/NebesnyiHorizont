@@ -10,6 +10,7 @@ signal callout_clicked(category_id: String, zone_id: String)
 const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 const PreviewScript = preload("res://workshop/scripts/workshop_preview.gd")
 
+var stage: Control
 var _preview: PreviewScript = null
 var _suppressed: bool = false
 var _anchors: Array[Dictionary] = []
@@ -120,6 +121,19 @@ func _sync_callout_buttons() -> void:
 		b.visible = true
 		var bsz := b.get_combined_minimum_size()
 		var ppos: Vector2 = item["pill_pos"]
+		if is_instance_valid(stage):
+			# Keep labels in two stationary lanes inside the actual drawer boundaries.
+			var area := stage.get_global_rect().grow(-6.0)
+			var left := ["battery", "propellers", "frame", "camera"]
+			var right := ["antenna", "accessories", "lighting", "motors"]
+			var lane := left if gid in left else right
+			var row := lane.find(gid)
+			var inset := minf(area.size.x * 0.32, maxf(0.0, area.size.x * 0.5 - area.size.y * 0.70))
+			var dx := maxf(bsz.x * 0.5, inset)
+			ppos.x = area.position.x + dx if lane == left else area.end.x - dx
+			ppos.y = area.position.y + area.size.y * (row + 0.5) / 4.0
+			item["pill_pos"] = ppos
+			b.visible = area.size.x >= bsz.x * 2.0 and area.size.y >= bsz.y * 4.0
 		b.position = Vector2(ppos.x - bsz.x * 0.5, ppos.y - bsz.y * 0.5)
 		b.size = bsz
 
@@ -149,6 +163,8 @@ func _draw() -> void:
 	var outer_r := maxf(5.5, 5.2 * s)
 	var inner_r := maxf(3.4, 3.2 * s)
 	for item in _anchors:
+		if not _buttons[item.id].visible:
+			continue
 		var a: Vector2 = item["anchor_2d"]
 		var p: Vector2 = item["pill_pos"]
 		draw_line(a, p, shadow_col, line_w + 2.0, true)

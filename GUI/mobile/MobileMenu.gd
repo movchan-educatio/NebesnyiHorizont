@@ -2299,18 +2299,19 @@ func _ensure_preview_scale(_holder: Node3D, model: Node3D, target: float,
 		bottom: float) -> void:
 	if model == null or target <= 0.0:
 		return
-	var box := _combined_bounds(model, true)
-	var max_dim := maxf(box.size.x, maxf(box.size.y, box.size.z))
-	if max_dim <= 0.0001:
-		return
-	var wanted := clampf(max_dim, target * 0.82, target * 1.18)
-	if absf(wanted - max_dim) <= 0.001:
-		return
-	model.scale *= wanted / max_dim
-	model.force_update_transform()
-	var fitted := _combined_bounds(model, true)
-	model.position.y += bottom - fitted.position.y
-	model.force_update_transform()
+	# Measure visible branches only, even during the two-frame hidden swap.
+	var was_visible := model.visible
+	model.visible = true
+	var box := _combined_bounds(model)
+	var max_dim := box.size[box.size.max_axis_index()]
+	if max_dim > 0.0001:
+		var wanted := clampf(max_dim, target * 0.82, target * 1.18)
+		model.scale *= wanted / max_dim
+		model.force_update_transform()
+		var fitted := _combined_bounds(model)
+		model.position.y += bottom + 0.003 - fitted.position.y
+		model.force_update_transform()
+	model.visible = was_visible
 
 
 func _update_hero_drone_info(preset_idx: int) -> void:
@@ -5317,7 +5318,7 @@ func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 		var model := holder.get_node_or_null("DroneModel") as Node3D
 		if model != null:
 			var wanted := weapon_id if DroneCatalog.weapon_allowed(int(entry[1])) else "none"
-			var weapon := DroneCatalog.attach_mounted_weapon(model, wanted, 1.0)
+			DroneCatalog.attach_mounted_weapon(model, wanted, 1.0)
 			_enable_preview_shadows(model)
 			if holder == _hangar_holder:
 				_refit_hangar_model(model)
@@ -5327,17 +5328,6 @@ func _on_weapon_selected(weapon_id: String, ctx: String = "flight") -> void:
 				MenuUI.fit_preview_model(model, hero_sz, -0.205)
 				_ensure_preview_scale(_hero_holder, model, hero_sz, -0.205)
 				_fit_hero_camera()
-			if holder == _hangar_holder and weapon != null:
-				# Hangar pods carry an authored slow "Inspect" turntable clip.
-				for ap in weapon.find_children("*", "AnimationPlayer", true, false):
-					var player := ap as AnimationPlayer
-					if player != null and player.has_animation("Inspect"):
-						player.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
-						player.play("Inspect")
-						player.speed_scale = 0.55
-						break
-	# The airframe keeps the scale it was fitted with; only the cameras re-frame
-	# so a pod swap never rescales the drone or zooms on the weapon alone.
 	_fit_hangar_camera()
 	_fit_hero_camera()
 	_update_hangar_info(_hangar_preview_idx)

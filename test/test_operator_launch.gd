@@ -9,7 +9,7 @@ extends Node
 ##     and OperatorRelayPack is spawned.
 
 const OperatorLaunchScript = preload("res://scripts/util/operator_launch_controller.gd")
-const PROMZONA_SCENE := "res://sceneries/PromzonaPlavniLevel.tscn"
+const LAUNCH_SCENE := "res://sceneries/RuinsLevel.tscn"
 
 
 func _ready() -> void:
@@ -17,9 +17,41 @@ func _ready() -> void:
 	var ok := true
 	ok = _test_operator_assets() and ok
 	ok = _test_all_combat_drones_aabb() and ok
+	ok = (await _test_step_up()) and ok
 	ok = (await _test_mode_restrictions_and_combat_flow()) and ok
 	print("[TEST_OPERATOR_LAUNCH] RESULT=", "PASS" if ok else "FAIL")
 	get_tree().quit(0 if ok else 1)
+
+
+func _test_step_up() -> bool:
+	var controller := OperatorLaunchScript.new()
+	add_child(controller)
+	var geometry := StaticBody3D.new()
+	controller.add_child(geometry)
+	for height in [0.0, 0.50, 0.65]:
+		var col := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(6, 1, 1.5 if height > 0.0 else 6.0)
+		col.shape = box
+		col.position = Vector3(0, height - 0.5, -signf(0.6 - height) * 1.5 if height > 0.0 else 0.0)
+		geometry.add_child(col)
+	await get_tree().physics_frame
+	controller._build_operator_body()
+	var body := controller._operator_body
+	var ok := true
+	for direction in [Vector3.FORWARD, Vector3.BACK]:
+		body.global_position = direction * 0.42 + Vector3.UP * 0.01
+		await get_tree().physics_frame
+		body.velocity = Vector3.DOWN * 4.0
+		body.move_and_slide()
+		var stepped := controller._try_step_up(direction * 0.045)
+		print("[STEP] ", direction, " accepted=", stepped, " y=", body.global_position.y)
+		ok = ok and (stepped == (direction == Vector3.FORWARD))
+		if stepped:
+			ok = ok and absf(body.global_position.y - 0.50) < 0.01
+	controller.queue_free()
+	await get_tree().process_frame
+	return ok
 
 
 func _test_operator_assets() -> bool:
@@ -148,13 +180,13 @@ func _load_mode_instance(play_mode: int, game_mode: int, launch_enabled: bool) -
 	Global.combat_mission = 1
 	Global.drone_preset = 0
 	Global.menu_settings["operator_first_person_launch"] = launch_enabled
-	var packed := load(PROMZONA_SCENE) as PackedScene
+	var packed := load(LAUNCH_SCENE) as PackedScene
 	if packed == null:
-		printerr("[MODE] FAIL could not load ", PROMZONA_SCENE)
+		printerr("[MODE] FAIL could not load ", LAUNCH_SCENE)
 		return null
 	var lvl := packed.instantiate() as Node3D
 	add_child(lvl)
-	for _i in range(45):
+	for _i in range(600):
 		await get_tree().physics_frame
 		await get_tree().process_frame
 		if lvl.get("is_level_ready") == true:

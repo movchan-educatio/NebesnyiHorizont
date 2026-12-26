@@ -191,6 +191,9 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 			else:
 				_apply_motor_tint(motor_node, prop_node, preset_index)
 		if target_node != null and prop_node != null:
+			if prop_node.get_parent() == motor_node:
+				# Preserve the authored axial clearance, remove radial export offsets.
+				prop_node.position = Vector3.UP * prop_node.position.y
 			_attach_fpv_blur_disk(target_node, eff_prop_d, tint_from_p(p, preset_index), prop_node.position.y)
 
 	# Fallback for authored GLBs that export individual blades instead of
@@ -230,7 +233,7 @@ static func _native_rotor_prefix(node_name: String) -> String:
 
 
 ## Groups exported per-rotor meshes (blades, tips, stripes, hubs, nuts, fairings)
-## under one pivot placed at *_HubUpper.transform.origin so rotating the pivot
+## under one pivot placed on the *_HubUpper shaft center so rotating the pivot
 ## spins the entire rotor cleanly around its motor hub instead of (0, 0, 0).
 static func _setup_blade_pivots(model: Node3D, pivots: Array[Node3D]) -> void:
 	var groups: Dictionary = {}
@@ -263,10 +266,11 @@ static func _setup_blade_pivots(model: Node3D, pivots: Array[Node3D]) -> void:
 		var parts: Array = g["parts"]
 		if parent == null or parts.is_empty():
 			continue
-		var hub_node := g["hub"] as Node3D
+		var hub_node := g["hub"] as MeshInstance3D
 		var hub_origin := Vector3.ZERO
 		if hub_node != null:
-			hub_origin = hub_node.transform.origin
+			hub_origin = hub_node.transform * hub_node.get_aabb().get_center()
+			hub_origin.y = hub_node.position.y
 		else:
 			var sum := Vector3.ZERO
 			for part in parts:

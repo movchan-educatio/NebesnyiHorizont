@@ -189,7 +189,8 @@ func _try_place_infantry(spawn: Transform3D, forward: Vector3, right: Vector3,
 		var ground := _ground_below(space, hint, spawn.origin.y + 120.0, spawn.origin.y - 80.0, exclude)
 		if ground.y < -9000.0:
 			continue
-		if not _is_clear(space, ground, 1.25, exclude):
+		ground = EnemyRiflemanScript.open_spawn(get_parent(), space, ground, exclude)
+		if not ground.is_finite() or not _is_clear(space, ground, 1.25, exclude):
 			continue
 		if _too_close_to_other(ground, 1.3):
 			continue

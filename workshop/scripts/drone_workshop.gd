@@ -161,6 +161,7 @@ var _quick_subtab: String = "quick"
 var _before_after_active: bool = false
 
 # Core 3D preview & audio controller
+var _curtain: ColorRect
 var _preview: PreviewScript = null
 var _audio: WorkshopAudioScript = null
 
@@ -252,6 +253,7 @@ func _ready() -> void:
 		if gfx.has_signal("eco_mode_changed") and not gfx.eco_mode_changed.is_connected(_on_graphics_eco_changed):
 			gfx.eco_mode_changed.connect(_on_graphics_eco_changed)
 	_load_preview_drone(_preview_preset, true)
+	_reveal_studio()
 	_apply_responsive_layout()
 	get_viewport().size_changed.connect(_apply_responsive_layout)
 	_refresh_all_texts()
@@ -326,6 +328,17 @@ func _resolve_initial_preset() -> void:
 		_preview_preset = _initial_preset
 
 
+func _reveal_studio() -> void:
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+	if not is_inside_tree():
+		return
+	var fade := create_tween()
+	fade.tween_property(_curtain, "modulate:a", 0.0, 0.18)
+	fade.tween_callback(_curtain.queue_free)
+
+
 func _read_safe_area() -> Dictionary:
 	var vp := get_viewport_rect().size
 	var safe := MenuUI.get_safe_margins(vp)
@@ -335,7 +348,7 @@ func _read_safe_area() -> Dictionary:
 		safe["left"] = maxf(float(safe.get("left", 0.0)), notch.x)
 		safe["top"] = maxf(float(safe.get("top", 0.0)), notch.y)
 		safe["right"] = maxf(float(safe.get("right", 0.0)), notch.z)
-		safe["bottom"] = maxf(float(safe.get("bottom", 0.0)), notch.w)
+		safe["bottom"] = maxf(float(safe.get("bottom", 0.0)), notch.w) + maxf(26.0, 26.0 / maxf(get_viewport().get_screen_transform().get_scale().y, 0.1))
 	return safe
 
 
@@ -363,6 +376,13 @@ func _build_ui() -> void:
 	move_child(_preview, 1)
 	_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	_curtain = ColorRect.new()
+	_curtain.name = "StudioCurtain"
+	_curtain.color = Color("0D1117")
+	_curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_curtain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_curtain)
+
 	# 2b. Single shared offscreen 3D studio thumbnail renderer (zero per-card SubViewports!)
 	_thumb_renderer = ThumbRendererScript.new()
 	_thumb_renderer.name = "WorkshopThumbnailRenderer"
@@ -384,6 +404,7 @@ func _build_ui() -> void:
 	_hud_margin = SafeMargins.new(_read_safe_area, Vector4i(12, 8, 12, 8))
 	_hud_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_margin.z_index = 1
 	add_child(_hud_margin)
 
 	_hud_root = VBoxContainer.new()
@@ -425,6 +446,7 @@ func _build_ui() -> void:
 	# 5. Stage 8 Dedicated Photo Mode Studio Overlay
 	_photo_mode = PhotoModeWidget.new()
 	_photo_mode.name = "WorkshopPhotoMode"
+	_photo_mode.z_index = 2
 	add_child(_photo_mode)
 	_photo_mode.setup(_preview, Callable(self, "_read_safe_area"))
 	_photo_mode.photo_mode_closed.connect(_on_photo_mode_closed)
@@ -633,6 +655,10 @@ func _build_middle_row() -> Control:
 	row.add_child(_left_panel)
 
 	var left_scroll := ScrollContainer.new()
+	left_scroll.scroll_deadzone = 6
+	left_scroll.clip_contents = true
+	left_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	left_scroll.child_entered_tree.connect(_prepare_scroll_child)
 	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -701,6 +727,7 @@ func _build_middle_row() -> Control:
 	open_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	open_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(open_stage)
+	_exploded_overlay.stage = open_stage
 
 	# Sleek pill-backed toast above camera controls (readable in both DAYLIGHT & NIGHT)
 	var toast_wrap := HBoxContainer.new()
@@ -823,6 +850,10 @@ func _build_middle_row() -> Control:
 	row.add_child(_right_panel)
 
 	var right_scroll := ScrollContainer.new()
+	right_scroll.scroll_deadzone = 6
+	right_scroll.clip_contents = true
+	right_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	right_scroll.child_entered_tree.connect(_prepare_scroll_child)
 	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -836,6 +867,16 @@ func _build_middle_row() -> Control:
 	return row
 
 
+# Editors rebuild nested tabs and cards on demand.
+func _prepare_scroll_child(child: Node) -> void:
+	if child is BaseButton or child is PanelContainer or child is Panel:
+		if child.mouse_filter == Control.MOUSE_FILTER_STOP:
+			child.mouse_filter = Control.MOUSE_FILTER_PASS
+	if child is Control and not child is ScrollBar:
+		if not child.child_entered_tree.is_connected(_prepare_scroll_child):
+			child.child_entered_tree.connect(_prepare_scroll_child)
+
+
 func _build_bottom_bar() -> Control:
 	_bottom_panel = PanelContainer.new()
 	_bottom_panel.name = "BottomStrip"
@@ -844,7 +885,7 @@ func _build_bottom_bar() -> Control:
 
 	var outer := HBoxContainer.new()
 	_bottom_outer = outer
-	outer.add_theme_constant_override("separation", ThemeTokens.gap(10))
+	outer.add_theme_constant_override("separation", ThemeTokens.gap(18))
 	_bottom_panel.add_child(outer)
 
 	# Left filter stack
@@ -867,6 +908,10 @@ func _build_bottom_bar() -> Control:
 
 	# Horizontal scrollable fleet carousel
 	var strip_scroll := ScrollContainer.new()
+	strip_scroll.scroll_deadzone = 6
+	strip_scroll.clip_contents = true
+	strip_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	strip_scroll.child_entered_tree.connect(_prepare_scroll_child)
 	_drone_strip_scroll = strip_scroll
 	strip_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	strip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -3773,7 +3818,7 @@ func _apply_responsive_layout() -> void:
 	if _bottom_panel != null:
 		_bottom_panel.add_theme_stylebox_override("panel", ThemeTokens.style_main_panel(ThemeTokens.gap(10), ThemeTokens.gap(6)))
 	if _bottom_outer != null:
-		_bottom_outer.add_theme_constant_override("separation", ThemeTokens.gap(9))
+		_bottom_outer.add_theme_constant_override("separation", ThemeTokens.gap(18))
 	if _filter_col != null:
 		_filter_col.add_theme_constant_override("separation", ThemeTokens.gap(4))
 	for fid in _filter_buttons.keys():

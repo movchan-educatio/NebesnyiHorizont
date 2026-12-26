@@ -854,14 +854,21 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 	# Validate every modular part against the target airframe class before attaching
 	parts = _filter_compatible_parts(drone_preset_idx, parts)
 	cfg.set_parts(parts)
+	led["brightness"] = clampf(float(led["brightness"]) * 0.62, 0.32, 0.96)
 	cfg.set_lighting(led)
 	return cfg
 
 
 static func _set_zones(cfg: ConfigScript, zone_map: Dictionary) -> void:
-	for zid in zone_map.keys():
-		var pair: Array = zone_map[zid]
-		cfg.set_zone_style(str(zid), ConfigScript.make_zone_style(str(pair[0]), str(pair[1]), true))
+	# Include zones absent from the original reference model (ducts, straps, skids).
+	for zid in ["frame", "body_primary", "body_secondary", "accent", "motors", "propellers_front",
+			"propellers_rear", "propellers_tips", "prop_guards", "battery", "battery_strap",
+			"camera_housing", "antenna", "landing_gear", "hardware"]:
+		var pair: Array = zone_map.get(zid, zone_map["frame"])
+		var pigment := Color.from_string(str(pair[0]), Color.WHITE)
+		pigment.s *= 0.90
+		pigment.v = minf(pigment.v, 0.91)
+		cfg.set_zone_style(zid, ConfigScript.make_zone_style("#" + pigment.to_html(false), str(pair[1]), true))
 
 
 static func _set_led_zones(led: Dictionary, flags: Dictionary) -> void:

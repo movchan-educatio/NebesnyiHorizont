@@ -3895,6 +3895,11 @@ func _finish_mission(reason: String, failed: bool = false) -> void:
 	_pending_kamikaze_respawn = false
 	if _special_extract_beacon != null and is_instance_valid(_special_extract_beacon):
 		_special_extract_beacon.visible = false
+	var loss := get_node_or_null("VtxLoss")
+	if loss != null and loss.visible:
+		await loss.finished
+		if not is_inside_tree():
+			return
 	_show_results(reason)
 
 
@@ -5813,6 +5818,25 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 	_register_kill_streak()
 
 
+func _open_infantry_position(hint: Vector3) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	for i in range(161):
+		var angle := float(i) * 2.399963
+		var radius := 0.0 if i == 0 else 2.0 + i * 0.65
+		var point := hint + Vector3(cos(angle), 0.0, sin(angle)) * radius
+		var occupied := false
+		for unit in _infantry_units:
+			if is_instance_valid(unit) and Vector2(unit.global_position.x - point.x, unit.global_position.z - point.z).length_squared() < 4.0:
+				occupied = true
+				break
+		if occupied:
+			continue
+		var pos := EnemyRiflemanScript.open_spawn(self, space, point)
+		if pos.is_finite():
+			return pos
+	return Vector3.INF
+
+
 func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: float,
 		patrol_spd: float, count_as_primary: bool = true,
 		variant: String = "") -> Node3D:
@@ -5844,6 +5868,10 @@ func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: floa
 			safe_inf, 16.0, 18.0, 14.0, MAP_GROUND_SAFE - 10.0)
 	pos.x = spread_inf.x
 	pos.z = spread_inf.y
+	var ground_pos := _open_infantry_position(pos)
+	if not ground_pos.is_finite():
+		push_warning("No open infantry spawn near %s" % pos)
+		return null
 	var unit := EnemyRiflemanScript.new()
 	unit.name = "MissionInfantry_%d" % _infantry_units.size()
 	unit.variant = variant
@@ -5851,8 +5879,6 @@ func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: floa
 		unit.max_health = 75.0
 		unit.points = 220
 	add_child(unit)
-	var gy := _find_ground_y(pos.x, pos.z)
-	var ground_pos := Vector3(pos.x, gy, pos.z)
 	unit.global_position = ground_pos
 	var dir := patrol_axis.normalized() if patrol_axis.length_squared() > 0.001 else Vector3.FORWARD
 	unit.rotation = Vector3(0.0, atan2(-dir.x, -dir.z), 0.0)
@@ -11464,7 +11490,7 @@ func _hide_fpv_payload() -> void:
 ## the bomber's drop).  Detonates the drone's warhead where it is, damages every
 ## combat target in the blast radius and respawns the operator after a short
 ## pause.  Bombers with a physical drop are told to use the drop button.
-func _activate_fpv_payload() -> void:
+func _activate_fpv_payload(direct_contact: bool = false) -> void:
 	if is_operator_launch_active():
 		return
 	if _has_mounted_weapon():
@@ -11499,7 +11525,11 @@ func _activate_fpv_payload() -> void:
 	var at := drone.global_position
 	var blast := 10.5
 	var dmg := 1350.0
-	ExplosionScript.spawn(self, at + Vector3.UP * 0.4, blast, dmg)
+	var explosion := ExplosionScript.spawn(self, at + Vector3.UP * 0.4, blast, dmg)
+	if direct_contact:
+		_show_strike_feedback(true, false)
+	if explosion != null:
+		explosion.damage_resolved.connect(_show_strike_feedback, CONNECT_ONE_SHOT)
 	CombatSfxScript.play_boom(self, at, 6.0, true, true)
 	Haptics.trigger_explosion(1.15)
 	var has_next_airframe := consume_sortie_airframe("STRIKE")
@@ -11533,6 +11563,11 @@ func _activate_fpv_payload() -> void:
 		_kamikaze_respawn_timer.start(2.4)
 
 
+func _show_strike_feedback(hit: bool, destroyed: bool) -> void:
+	if hit:
+		preload("res://combat/vtx_loss.gd").show_hit(self, destroyed)
+
+
 func _on_kamikaze_respawn_timer_timeout() -> void:
 	if not is_inside_tree() or _mission_finished or _victory_scheduled or _pending_combat_complete:
 		return
@@ -11543,6 +11578,9 @@ func _on_kamikaze_respawn_timer_timeout() -> void:
 
 
 func _execute_kamikaze_respawn() -> void:
+	var loss := get_node_or_null("VtxLoss")
+	if loss != null and loss.visible:
+		await loss.finished
 	if not is_inside_tree() or _mission_finished:
 		return
 	var drone := get_node_or_null("Drone") as Drone
@@ -12314,6 +12352,8 @@ func _update_nav_marker() -> void:
 		return
 	if not _mission_started:
 		var idle_text := _idle_start_hint()
+		if is_operator_launch_active() or (is_instance_valid(_hud_message) and _hud_message.visible and not _hud_message.text.is_empty()):
+			idle_text = ""
 		if _nav_marker.text != idle_text:
 			_nav_marker.text = idle_text
 			_nav_marker.add_theme_color_override("font_color", Color(0.92, 0.69, 0.21, 0.95))
@@ -13548,7 +13588,7 @@ func _try_kamikaze_impact(impact_speed: float, target_hit: bool = false) -> void
 		return
 	if not (drone.get("_was_airborne") == true):
 		return
-	_activate_fpv_payload()
+	_activate_fpv_payload(target_hit)
 	# One authoritative blast: silence CombatSystem's separate crash/target
 	# handler for the remainder of this sortie.  It resets on respawn.
 	if combat != null and combat.get("_lost") != null:

@@ -286,6 +286,8 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 			continue
 		var pv_rel := yaw_xf * _rel_xf(pv, model, model_inv)
 		var orig_pos := pv_rel.origin
+		var shaft: Vector3 = pv.get_meta("spin_axis", Vector3.UP)
+		var axis := (pv_rel.basis * shaft).normalized()
 		min_motor_y = minf(min_motor_y, orig_pos.y)
 
 		var p_name := String(pv.name)
@@ -311,7 +313,7 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 			var ln := String(mi.name).to_lower()
 			if ln == "fpvpropblurdisk":
 				continue
-			var is_prop_child := (prop_node != pv and (mi == prop_node or prop_node.is_ancestor_of(mi))) \
+			var is_prop_child := (prop_node == pv and not ln.contains("motor")) or (prop_node != pv and (mi == prop_node or prop_node.is_ancestor_of(mi))) \
 					or ln.contains("prop") or ln.contains("blade") or ln.contains("tip")
 			if is_prop_child:
 				orig_prop_meshes.append(mi)
@@ -325,8 +327,9 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 				var mr := maxf(mb.size.x, mb.size.z) * 0.5 * maxf(mi.scale.x, 0.01)
 				if mr > 0.004:
 					bell_r = mr
-				if mb.size.y > 0.004:
-					bell_h = mb.size.y * maxf(mi.scale.y, 0.01)
+				var actual_h := mb.size.y * absf(mi.scale.y)
+				if actual_h > 0.004:
+					bell_h = actual_h
 
 		var is_front := orig_pos.z <= z_mid + 0.005
 		var is_left := orig_pos.x <= 0.0
@@ -345,6 +348,9 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 			"orig_local_pos": pv.position,
 			"active_pos": orig_pos,
 			"orig_prop_y": prop_y,
+			"axis": axis,
+			"prop_origin": prop_node.position,
+			"seat": orig_pos,
 			"bell_radius": clampf(bell_r, 0.008, span * 0.14),
 			"bell_height": clampf(bell_h, 0.010, span * 0.16),
 			"prop_radius": clampf(prop_r, 0.022, span * 0.42),
@@ -442,7 +448,12 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 		if raw_mi is MeshInstance3D and not _is_warhead_node(raw_mi as Node, model, src_glb):
 			native_copper.append(raw_mi)
 
+	var conventional := motors_info.size() in [4, 6]
+	for m in motors_info:
+		if (m.axis as Vector3).dot(Vector3.UP) < 0.99:
+			conventional = false
 	var hp := {
+		"conventional": conventional,
 		"preset_index": preset_idx,
 		"airframe_class": StatsCalc.get_airframe_class(preset_idx),
 		"yaw_offset": yaw_offset,
@@ -499,12 +510,14 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 	# 1. FRAME (and motor pivot positioning + prop clearance!)
 	var frame_id := str(parts["frame"])
 	var frame_def := PartDefScript.get_part(frame_id) as PartDefScript
-	var use_custom_frame := (frame_def != null and frame_def.part_style != "stock" and af_class == "quad")
+	var use_custom_frame: bool = (frame_def != null and frame_def.part_style != "stock" and af_class == "quad" and hp.conventional)
 	hp["frame_sig"] = frame_id if use_custom_frame else "frame_stock"
 	_apply_frame_module(mod_root, hp, frame_def if use_custom_frame else null, parts, quality_level)
+	_measure_surface_mounts(model, mod_root, hp, use_custom_frame)
 
 	# 2. MOTORS (stationary exposed copper stator + rotating slotted bell/crown/band/nut)
 	var motor_id := str(parts["motors"])
+	hp["led_sig"] = str(hp.frame_sig) + "/" + motor_id
 	var motor_def := PartDefScript.get_part(motor_id) as PartDefScript
 	var use_custom_motor := (motor_def != null and motor_def.part_style != "stock" and (af_class == "quad" or af_class == "hex"))
 	_apply_motors_module(mod_root, hp, motor_def if use_custom_motor else null, parts, quality_level)
@@ -518,8 +531,9 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 	# 4. BATTERY (pack size + heat-shrink + SVG factory label + strap text + TPU caps)
 	var batt_id := str(parts["battery"])
 	var batt_def := PartDefScript.get_part(batt_id) as PartDefScript
-	var use_custom_batt := (batt_def != null and batt_def.part_style != "stock" and af_class != "jet")
-	_apply_battery_module(mod_root, hp, batt_def if use_custom_batt else null, parts, quality_level)
+	var use_custom_batt: bool = (batt_def != null and batt_def.part_style != "stock" and hp.conventional == true)
+	if hp.conventional:
+		_apply_battery_module(mod_root, hp, batt_def if use_custom_batt else null, parts, quality_level)
 
 	# 5. CAMERA (housing + bezel + guard + real visual tilt + protected optical lens!)
 	var cam_id := str(parts["camera"])
@@ -537,7 +551,8 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 	_apply_antenna_module(mod_root, hp, ant_def if use_custom_ant else null, parts, quality_level)
 
 	# 7. ACCESSORIES (8 toggleable freestyle add-ons)
-	_apply_accessories_module(mod_root, hp, parts, quality_level)
+	if hp.conventional:
+		_apply_accessories_module(mod_root, hp, parts, quality_level)
 
 	# Remove old modular-only snapshot entries so native factory snapshots stay 100% pristine
 	# while newly spawned modular meshes get freshly snapshotted in DroneMaterialManager!
@@ -555,6 +570,7 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 
 	# Re-classify full drone including all modular parts
 	var classification := PartClassifier.classify_model(model, preset_idx)
+	DroneCatalog.refresh_workshop_mount(model)
 
 	# 8. LED LIGHTING (6 zones, 7 modes — emission only, zero dynamic lights!)
 	LEDController.apply_lighting(model, classification, hp, led_raw, quality_level)
@@ -681,6 +697,10 @@ static func _clear_modular_nodes(model: Node3D, hp: Dictionary) -> void:
 		if pv != null and is_instance_valid(pv):
 			pv.position = m.get("orig_local_pos", pv.position) as Vector3
 			m["active_pos"] = m.get("orig_pos", Vector3.ZERO)
+			m.seat = m.active_pos
+			m.hub_offset = m.orig_prop_y
+			if is_instance_valid(pn) and pn != pv:
+				pn.position = m.prop_origin
 			var old_mr := pv.get_node_or_null(MOD_MOTOR_ROTOR_NAME)
 			if old_mr != null:
 				pv.remove_child(old_mr)
@@ -723,9 +743,36 @@ static func _clear_modular_nodes(model: Node3D, hp: Dictionary) -> void:
 					nmi.remove_meta("workshop_replaced_hidden")
 
 
+static func ensure_stock_mounts(model: Node3D, preset_idx: int) -> void:
+	var hp := measure_hardpoints(model, preset_idx)
+	if not hp.has("mounts"):
+		_measure_surface_mounts(model, null, hp, false)
+
+
+static func _measure_surface_mounts(model: Node3D, mod_root: Node3D, hp: Dictionary, modular: bool) -> void:
+	var signature := str(hp.frame_sig)
+	if hp.get("measured_frame", "") == signature:
+		return
+	var structure: Array = hp.native_frame + hp.native_dark_merged
+	if modular:
+		structure = [mod_root.get_node("ModFrame_CarbonArms"), mod_root.get_node("ModFrame_TopPlate")]
+	var aligned := Transform3D(Basis(Vector3.UP, float(hp.yaw_offset)), Vector3.ZERO)
+	var surface := preload("res://workshop/scripts/airframe_surface.gd").new(model, structure, aligned)
+	hp.mounts = surface.mounts(hp.span, Vector3(0, hp.frame_mid_y, 0), hp.motors)
+	hp.measured_frame = signature
+	if model.has_meta("weapon_mount"):
+		model.remove_meta("weapon_mount")
+
+
 static func _apply_frame_module(mod_root: Node3D, hp: Dictionary, frame_def: PartDefScript,
 		parts: Dictionary, quality_level: int) -> void:
 	var motors: Array = hp.get("motors", [])
+	if not hp.has("factory_dimensions"):
+		hp.factory_dimensions = {}
+		for key in ["belly_y", "deck_top_y", "frame_mid_y", "cam_pos", "ant_pos"]:
+			hp.factory_dimensions[key] = hp[key]
+	for key in hp.factory_dimensions:
+		hp[key] = hp.factory_dimensions[key]
 	if frame_def == null:
 		return
 
@@ -783,8 +830,19 @@ static func _apply_frame_module(mod_root: Node3D, hp: Dictionary, frame_def: Par
 
 	# Recompute safe prop radius from new motor spacing
 	var safe_prop_r := _compute_safe_prop_radius(motors)
-	var deck_h := maxf(float(hp["deck_top_y"]) - float(hp["belly_y"]), float(hp["span"]) * 0.12)
-	var f_meshes := PartMeshes.build_frame_meshes(style, active_positions, safe_prop_r, deck_h, float(hp["belly_y"]))
+	# The stock bounds may include a payload, skids or a camera below the arms.
+	var pad_y := INF
+	for m in motors:
+		var pos: Vector3 = m.active_pos
+		pad_y = minf(pad_y, pos.y + minf(0.0, float(m.orig_prop_y) - float(m.bell_height)))
+	var base_y := pad_y - float(hp.span) * 0.016
+	var deck_h := clampf(float(hp.deck_top_y) - base_y, hp.span * 0.075, hp.span * 0.16)
+	var f_meshes := PartMeshes.build_frame_meshes(style, active_positions, safe_prop_r, deck_h, base_y)
+	hp.belly_y = base_y
+	hp.deck_top_y = f_meshes.top_y
+	hp.frame_mid_y = (base_y + float(hp.deck_top_y)) * 0.5
+	hp.cam_pos = Vector3(0, hp.frame_mid_y, f_meshes.cam_z)
+	hp.ant_pos = Vector3(0, hp.deck_top_y, -float(f_meshes.cam_z))
 
 	var frame_custom := bool(parts.get("frame_customized", false))
 	var carbon_mat_id := str(parts.get("frame_carbon_material", "carbon_matte"))
@@ -877,27 +935,46 @@ static func _apply_motors_module(mod_root: Node3D, hp: Dictionary, motor_def: Pa
 
 		var bell_d := float(m["bell_radius"]) * 2.0
 		var bell_s := Vector3(bell_d, clampf(float(m["bell_height"]) / 0.72, bell_d * 0.80, bell_d * 1.25), bell_d)
-		var mpos: Vector3 = m.get("active_pos", m["orig_pos"])
+		var axis: Vector3 = m.axis
+		var crown_height := (m_meshes["crown"] as ArrayMesh).get_aabb().end.y
+		var prop_plane := crown_height + 0.07
+		var hub_y := float(m.orig_prop_y)
+		if hub_y > 0.001:
+			bell_s.y = hub_y / prop_plane
+		var mount_offset := hub_y - bell_s.y * prop_plane
+		var mpos: Vector3 = m.active_pos + axis * mount_offset
+		if hp.frame_sig != "frame_stock":
+			mpos.y = float(hp.belly_y) + float(hp.span) * 0.014
+			mount_offset = mpos.y - (m.active_pos as Vector3).y
+			m.hub_offset = mount_offset + bell_s.y * prop_plane
+			var pn := m.prop_node as Node3D
+			if pn != pv:
+				pn.position = Vector3.UP * float(m.hub_offset)
+		m.seat = mpos
 		var corner: String = str(m["corner"])
 
 		# Stationary base + gleaming exposed copper stator windings (NEVER painted!)
 		var st_holder := Node3D.new()
-		st_holder.name = "Stator_" + corner
+		st_holder.name = "Stator_%s_%d" % [corner, stator_group.get_child_count()]
 		st_holder.position = mpos
-		st_holder.scale = bell_s
+		st_holder.basis = Basis(Quaternion(Vector3.UP, axis)) * Basis.from_scale(bell_s)
 		stator_group.add_child(st_holder)
 
 		var sb_mi := _spawn_mesh(st_holder, "MotorBase_tech_" + corner, m_meshes["stator"] as ArrayMesh, Vector3.ZERO)
 		sb_mi.material_override = _get_steel_mat()
 		sb_mi.set_meta("workshop_protected_zone", "protected_tech")
 		var cop_mi := _spawn_mesh(st_holder, "MotorWindings_copper_" + corner, m_meshes["copper"] as ArrayMesh, Vector3.ZERO)
+		sb_mi.set_meta("workshop_shaft", pv)
+		cop_mi.set_meta("workshop_shaft", pv)
 		cop_mi.material_override = _get_copper_mat()
 		cop_mi.set_meta("workshop_protected_zone", "protected_copper")
 
 		# Rotating outrunner bell + crown + accent band + prop locknut attached directly to pivot!
 		var rotor := Node3D.new()
 		rotor.name = MOD_MOTOR_ROTOR_NAME
-		rotor.scale = bell_s
+		var local_axis: Vector3 = m.spin_axis
+		rotor.position = local_axis * mount_offset
+		rotor.basis = Basis(Quaternion(Vector3.UP, local_axis)) * Basis.from_scale(bell_s)
 		pv.add_child(rotor)
 
 		var b_mi := _spawn_mesh(rotor, "motor_" + corner + "_bell", m_meshes["bell"] as ArrayMesh, Vector3.ZERO)
@@ -955,6 +1032,11 @@ static func _apply_propellers_module(model: Node3D, hp: Dictionary, prop_def: Pa
 		if blur_disk != null:
 			if not blur_disk.has_meta("workshop_orig_scale"):
 				blur_disk.set_meta("workshop_orig_scale", blur_disk.scale)
+			if not blur_disk.has_meta("factory_center"):
+				blur_disk.set_meta("factory_center", blur_disk.position)
+			blur_disk.position = blur_disk.get_meta("factory_center")
+			if hp.frame_sig != "frame_stock":
+				blur_disk.position = (m.spin_axis as Vector3) * float(m.hub_offset)
 			var base_bs := blur_disk.get_meta("workshop_orig_scale") as Vector3
 			var r_ratio := clampf(target_r / orig_r, 0.55, 1.0)
 			blur_disk.scale = Vector3(base_bs.x * r_ratio, base_bs.y, base_bs.z * r_ratio)
@@ -990,19 +1072,15 @@ static func _apply_propellers_module(model: Node3D, hp: Dictionary, prop_def: Pa
 				hpm.set_meta("workshop_replaced_hidden", true)
 
 		var diam := target_r * 2.0
-		# Compensate parent prop_node scale if DronePropellerSystem previously normalized it
-		var pn_s := maxf(absf(pn.scale.x), 0.01)
-		var local_d := diam / pn_s
-
+		# Cancel the imported prop holder transform, retaining the shaft's own spin.
 		var rotor := Node3D.new()
 		rotor.name = MOD_PROP_ROTOR_NAME
-		# Mirror X on CCW rotors so leading-edge pitch twist physically pushes air DOWN in both CW and CCW!
+		var axis: Vector3 = m.spin_axis
 		var mirror_x := -1.0 if spin_dir < 0.0 else 1.0
-		rotor.scale = Vector3(local_d * mirror_x, local_d, local_d)
-		# Align spin plane for fixed-wing pushers spinning around +Z
-		var axis: Vector3 = m.get("spin_axis", Vector3.UP)
-		if absf(axis.z) > 0.7:
-			rotor.rotation.x = PI * 0.5
+		var spin_basis := Basis(Quaternion(Vector3.UP, axis))
+		var in_shaft := Transform3D(spin_basis * Basis.from_scale(Vector3(mirror_x, 1, 1) * diam),
+				axis * float(m.hub_offset))
+		rotor.transform = in_shaft if pn == pv else pn.transform.affine_inverse() * in_shaft
 		pn.add_child(rotor)
 
 		var hub_mi := _spawn_mesh(rotor, "propeller_" + corner + "_hub", p_meshes["hub"] as ArrayMesh, Vector3.ZERO)
@@ -1241,19 +1319,15 @@ static func _apply_accessories_module(mod_root: Node3D, hp: Dictionary,
 	var avg_bell_r := 0.014
 	for raw_m in motors:
 		var m := raw_m as Dictionary
-		motor_positions.append(m.get("active_pos", m["orig_pos"]) as Vector3)
+		motor_positions.append(m.seat as Vector3)
 		avg_bell_r = maxf(avg_bell_r, float(m.get("bell_radius", 0.014)))
 
 	var safe_prop_r := _compute_safe_prop_radius(motors)
 	var span := maxf(float(hp.get("span", 0.22)), 0.12)
-	var frame_y := float(hp.get("frame_mid_y", 0.012))
-	var belly_y := float(hp.get("belly_y", 0.002))
-	var deck_y := float(hp.get("deck_top_y", 0.026))
-	var front_z := float(hp.get("front_z", -0.068))
-	var rear_z := float(hp.get("rear_z", 0.068))
 
 	for raw_aid in accs:
 		var aid := str(raw_aid)
+		var mounts: Dictionary = hp.mounts
 		match aid:
 			"acc_prop_guards":
 				if not motor_positions.is_empty():
@@ -1262,8 +1336,10 @@ static func _apply_accessories_module(mod_root: Node3D, hp: Dictionary,
 					pg_mi.material_override = acc_mat
 					pg_mi.set_meta("workshop_preserve_material", true)
 			"acc_tpu_bumpers":
+				if not mounts.has("front"):
+					continue
 				var b_mi := _spawn_mesh(mod_root, "ModAcc_TPUBumpers",
-						PartMeshes.build_tpu_bumpers_mesh(front_z, rear_z, belly_y, span), Vector3.ZERO)
+						PartMeshes.build_tpu_bumpers_mesh(mounts.front.z, mounts.rear.z, mounts.front.y - span * 0.019, span), Vector3.ZERO)
 				b_mi.material_override = acc_mat
 				b_mi.set_meta("workshop_preserve_material", true)
 			"acc_arm_guards":
@@ -1275,7 +1351,7 @@ static func _apply_accessories_module(mod_root: Node3D, hp: Dictionary,
 			"acc_landing_gear":
 				if not motor_positions.is_empty():
 					var lg_mi := _spawn_mesh(mod_root, "ModAcc_LandingGear",
-							PartMeshes.build_landing_gear_mesh(motor_positions, belly_y, span), Vector3.ZERO)
+							PartMeshes.build_landing_gear_mesh(motor_positions, span), Vector3.ZERO)
 					lg_mi.material_override = _make_pbr_shader_mat(acc_col, "tpu_rubber", quality_level)
 					lg_mi.set_meta("workshop_preserve_material", true)
 			"acc_action_cam":
@@ -1283,7 +1359,10 @@ static func _apply_accessories_module(mod_root: Node3D, hp: Dictionary,
 				var holder := Node3D.new()
 				holder.name = "ModAcc_ActionCam"
 				var s_ac := clampf(span / 0.30, 0.52, 1.45)
-				holder.position = Vector3(0.0, deck_y + 0.002, front_z * 0.48)
+				if not (mounts.action as Vector3).is_finite():
+					holder.free()
+					continue
+				holder.position = mounts.action
 				holder.scale = Vector3.ONE * s_ac
 				mod_root.add_child(holder)
 				var mt := _spawn_mesh(holder, "ModAcc_ActionCam_TPU", ac_meshes["mount"] as ArrayMesh, Vector3.ZERO)
@@ -1296,21 +1375,25 @@ static func _apply_accessories_module(mod_root: Node3D, hp: Dictionary,
 				ln.material_override = _get_lens_mat()
 				ln.set_meta("workshop_protected_zone", "protected_lens")
 			"acc_aero_fin":
-				var fin_pos := Vector3(0.0, deck_y + float((hp.get("batt_size", Vector3(0.04, 0.034, 0.08)) as Vector3).y) * 0.85, rear_z * 0.35)
+				var fin_pos: Vector3 = mounts.fin
+				if not fin_pos.is_finite():
+					continue
 				var fin_mi := _spawn_mesh(mod_root, "ModAcc_AeroFin", PartMeshes.build_aero_fin_mesh(span), fin_pos)
 				fin_mi.material_override = acc_mat
 				fin_mi.set_meta("workshop_preserve_material", true)
 			"acc_cable_clips":
-				if not motor_positions.is_empty():
+				if motors.any(func(m: Dictionary) -> bool: return (m[0.46] as Vector3).is_finite() or (m[0.68] as Vector3).is_finite()):
 					var cc_mi := _spawn_mesh(mod_root, "ModAcc_CableClips",
-							PartMeshes.build_cable_clips_mesh(motor_positions, span), Vector3.ZERO)
+							PartMeshes.build_cable_clips_mesh(motors, span), Vector3.ZERO)
 					cc_mi.material_override = acc_mat
 					cc_mi.set_meta("workshop_preserve_material", true)
 			"acc_nameplate":
+				if not (mounts.plate as Vector3).is_finite():
+					continue
 				var np_meshes := PartMeshes.build_nameplate_meshes(span)
 				var np_holder := Node3D.new()
 				np_holder.name = "ModAcc_Nameplate"
-				np_holder.position = Vector3(0.0, deck_y + 0.002, rear_z * 0.72)
+				np_holder.position = mounts.plate
 				mod_root.add_child(np_holder)
 				var np_b := _spawn_mesh(np_holder, "ModAcc_Nameplate_Base", np_meshes["base"] as ArrayMesh, Vector3.ZERO)
 				np_b.material_override = _make_pbr_shader_mat(Color("16191D"), "anodized_aluminum", quality_level)

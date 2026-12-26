@@ -818,6 +818,7 @@ func _check_aerial_and_moving_kamikaze() -> void:
 					return
 			_message("КОНТАКТНИЙ УДАР!", Color(1.0, 0.6, 0.2), 1.6)
 			node.call("take_damage", kamikaze_damage, d_pos)
+			preload("res://combat/vtx_loss.gd").show_hit(get_parent(), ExplosionScript._is_target_dead(node))
 			_destroy_drone("ДРОН ВТРАЧЕНО — РЕСПАВН")
 			return
 
@@ -918,6 +919,11 @@ func _show_results() -> void:
 	_results_shown = true
 	_range_cleared = true
 	_timer_running = false
+	var loss := get_parent().get_node_or_null("VtxLoss")
+	if loss != null and loss.visible:
+		await loss.finished
+		if not is_inside_tree():
+			return
 	if _drone != null and is_instance_valid(_drone):
 		_drone.freeze = true
 		_drone.linear_velocity = Vector3.ZERO
@@ -982,6 +988,7 @@ func _on_drone_body_entered(body: Node) -> void:
 			return
 		_message("IMPACT STRIKE", Color(1.0, 0.6, 0.2), 1.6)
 		body.call("take_damage", kamikaze_damage, _drone.global_position)
+		preload("res://combat/vtx_loss.gd").show_hit(get_parent(), ExplosionScript._is_target_dead(body))
 		call_deferred("_destroy_drone", "DRONE LOST — RESPAWNING", false)
 		return
 	if speed >= crash_speed:

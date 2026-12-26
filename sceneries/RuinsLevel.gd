@@ -998,7 +998,15 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 			if mname.is_empty():
 				continue
 			if not upgraded.has(mname):
-				if mname in ["brick", "concrete", "concrete2", "roof"]:
+				if mname in ["quiver_tree_01_leaf", "fern_02", "grass_medium_01", "wild_rooibos_bush_twigs", "wild_rooibos_bush_leaves", "wild_rooibos_bush"] and mat.albedo_texture != null:
+					# Avoid alpha prepass and auto-generated LOD bridges between separate leaf cards.
+					var cutout := ShaderMaterial.new()
+					cutout.shader = preload("res://shaders/ruins_foliage.gdshader")
+					cutout.resource_name = mname
+					cutout.set_shader_parameter("foliage", mat.albedo_texture)
+					cutout.set_shader_parameter("tint", mat.albedo_color)
+					upgraded[mname] = cutout
+				elif mname in ["brick", "concrete", "concrete2", "roof"]:
 					var slug := String(RUINS_TEX_SLUGS.get(mname, ""))
 					var diff_t: Texture2D = _get_ruins_tex(slug, "diff") if not slug.is_empty() else null
 					if diff_t == null:
@@ -1014,6 +1022,9 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 					var clone := mat.duplicate() as StandardMaterial3D
 					_upgrade_ruins_material(clone, mname, qlevel)
 					upgraded[mname] = clone
+			if upgraded[mname] is ShaderMaterial and (upgraded[mname] as ShaderMaterial).shader == preload("res://shaders/ruins_foliage.gdshader"):
+				mi.lod_bias = 128.0
+				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			mi.set_surface_override_material(s, upgraded[mname] as Material)
 		if has_puddle and mi.mesh.get_surface_count() == 1:
 			mi.position.y += 0.014

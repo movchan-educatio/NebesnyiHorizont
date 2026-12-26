@@ -4,10 +4,7 @@ extends Control
 
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const WORKSHOP_SCENE := "res://workshop/scenes/drone_workshop.tscn"
-const DronePropellerSystem = preload("res://scripts/util/DronePropellerSystem.gd")
-const GlbMaterialUtilsScript = preload("res://scripts/util/glb_material_utils.gd")
 const MenuDioramaStageScript = preload("res://scripts/util/MenuDioramaStage.gd")
-const FreestylePaintScript = preload("res://scripts/util/FreestylePaint.gd")
 const DroneCustomizationScript = preload("res://workshop/scripts/drone_customization.gd")
 
 var _tilt_slider: HSlider = null
@@ -589,38 +586,9 @@ func _show_model(index: int) -> void:
 	_info.text = DroneCatalog.get_drone_info(index)
 	if _holder == null:
 		return
-	for child in _holder.get_children():
-		child.queue_free()
-	var path := str(p.get("model", ""))
-	if path.is_empty() or not ResourceLoader.exists(path):
-		return
-	var packed := load(path) as PackedScene
-	if packed == null:
-		return
-	var model := packed.instantiate() as Node3D
+	var model := DroneCatalog.attach_model(_holder, index, true)
 	if model == null:
 		return
-	_holder.add_child(model)
-	# The hangar preview instantiates the PackedScene directly instead of going
-	# through DroneCatalog.attach_model(), so it needs the same material wrapper.
-	if not bool(p.get("keep_authored_colors", false)):
-		GlbMaterialUtilsScript.ensure_pbr(model)
-	if index >= 10 and index <= 12:
-		DroneCatalog.apply_uman_drone_materials(model, index)
-	if bool(p.get("keep_authored_colors", false)):
-		DroneCatalog.apply_pack_colors(model)
-	model.rotation.y = float(p.get("model_yaw", 0.0))
-	model.rotation_degrees.x = float(p.get("model_pitch", 0.0))
-	DronePropellerSystem.setup_propellers(model, index,
-			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
-	DroneCatalog._apply_composite_detail(model, index)
-	DroneCatalog._enhance_drone_pbr_finish(model, index)
-	if DroneCustomizationScript.has_custom_config(index):
-		DroneCustomizationScript.apply_to_model(model, index)
-	else:
-		FreestylePaintScript.apply(model, index)
-	DroneCatalog._strip_ukraine_markings(model)
-	DroneCatalog._mount_active_weapon(model, index)
 	MenuUI.fit_preview_model(model, 1.25, -0.18)
 	_fit_preview_camera()
 	_refresh_tilt_ui()

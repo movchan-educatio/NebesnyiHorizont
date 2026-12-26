@@ -547,15 +547,17 @@ static func build_frame_meshes(style: String, motor_positions: Array[Vector3],
 	if style == "cinewhoop":
 		var duct_st := SurfaceTool.new()
 		duct_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var duct_r := prop_radius * 1.08
+		var duct_r := prop_radius * 1.045
 		var duct_wall := clampf(prop_radius * 0.11, 0.004, 0.014)
 		var duct_h := clampf(prop_radius * 0.44, 0.018, 0.048)
 		for mp in motor_positions:
-			_build_hollow_ring_at(duct_st, Vector3(mp.x, mp.y + 0.004, mp.z), duct_r, duct_r + duct_wall, 0.0, duct_h, 28)
+			_build_hollow_ring_at(duct_st, Vector3(mp.x, base_y, mp.z), duct_r, duct_r + duct_wall, 0.0, maxf(duct_h, mp.y - base_y + 0.008), 28)
 		duct_st.generate_normals()
 		duct_mesh = duct_st.commit()
 
 	return {
+		"top_y": top_y + plate_t * 0.5,
+		"cam_z": cam_z,
 		"arms": arms_st.commit(),
 		"top_plate": top_st.commit(),
 		"standoffs": hw_st.commit(),
@@ -696,13 +698,13 @@ static func build_prop_guards_mesh(motor_positions: Array[Vector3], prop_radius:
 	var r_out := prop_radius * 1.15
 	var gh := clampf(prop_radius * 0.24, 0.009, 0.028)
 	for mp in motor_positions:
-		var base_c := Vector3(mp.x, mp.y + 0.007, mp.z)
+		var base_c := Vector3(mp.x, mp.y + 0.002, mp.z)
 		_build_hollow_ring_at(st, base_c, r_in, r_out, 0.0, gh, 26)
 		# Two sleek struts linking motor mount to outer guard ring
 		for ang_off: float in [-0.65, 0.65]:
 			var base_ang: float = atan2(mp.z, mp.x) + ang_off
 			var p0 := Vector3(mp.x, mp.y + 0.003, mp.z)
-			var p1 := Vector3(mp.x + cos(base_ang) * r_in, mp.y + 0.009, mp.z + sin(base_ang) * r_in)
+			var p1 := Vector3(mp.x + cos(base_ang) * r_in, mp.y + 0.003, mp.z + sin(base_ang) * r_in)
 			var dv := p1 - p0
 			_add_box(st, (p0 + p1) * 0.5, Vector3(clampf(prop_radius * 0.06, 0.003, 0.008), clampf(prop_radius * 0.05, 0.0025, 0.006), dv.length()), Basis(Vector3.UP, atan2(dv.x, dv.z)))
 	st.generate_normals()
@@ -716,8 +718,8 @@ static func build_tpu_bumpers_mesh(front_z: float, rear_z: float, belly_y: float
 	var bh := clampf(span * 0.042, 0.008, 0.024)
 	var bt := clampf(span * 0.028, 0.0045, 0.015)
 	# Sleek low-profile front & rear edge bumpers protecting bottom plate without blocking FPV lens
-	_add_chamfered_box(st, Vector3(0.0, belly_y + bh * 0.55, front_z - bt * 0.55), Vector3(bw, bh, bt), bt * 0.30)
-	_add_chamfered_box(st, Vector3(0.0, belly_y + bh * 0.50, rear_z + bt * 0.55), Vector3(bw * 0.92, bh * 0.85, bt), bt * 0.28)
+	_add_chamfered_box(st, Vector3(0.0, belly_y + bh * 0.55, front_z - bt * 0.40), Vector3(bw, bh, bt), bt * 0.30)
+	_add_chamfered_box(st, Vector3(0.0, belly_y + bh * 0.50, rear_z + bt * 0.40), Vector3(bw * 0.92, bh * 0.85, bt), bt * 0.28)
 	st.generate_normals()
 	return st.commit()
 
@@ -736,13 +738,13 @@ static func build_arm_guards_mesh(motor_positions: Array[Vector3], bell_r: float
 	return st.commit()
 
 
-static func build_landing_gear_mesh(motor_positions: Array[Vector3], belly_y: float, span: float) -> ArrayMesh:
+static func build_landing_gear_mesh(motor_positions: Array[Vector3], span: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var fh := clampf(span * 0.055, 0.009, 0.036)
 	var fr := clampf(span * 0.032, 0.005, 0.020)
 	for mp in motor_positions:
-		var p := Vector3(mp.x * 0.82, belly_y - fh, mp.z * 0.82)
+		var p := Vector3(mp.x, mp.y - fh * 0.9, mp.z)
 		_build_lathe_at(st, p, [
 			Vector2(0.0, 0.0), Vector2(fr * 1.15, 0.0), Vector2(fr * 1.10, fh * 0.35),
 			Vector2(fr * 0.75, fh), Vector2(0.0, fh),
@@ -811,16 +813,19 @@ static func build_aero_fin_mesh(span: float) -> ArrayMesh:
 	return st.commit()
 
 
-static func build_cable_clips_mesh(motor_positions: Array[Vector3], span: float) -> ArrayMesh:
+static func build_cable_clips_mesh(motors: Array, span: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var cw := clampf(span * 0.085, 0.011, 0.042)
 	var ch := clampf(span * 0.036, 0.0055, 0.018)
 	var cl := clampf(span * 0.042, 0.007, 0.022)
-	for mp in motor_positions:
+	for m in motors:
+		var mp: Vector3 = m.active_pos
 		var yaw := atan2(mp.x, mp.z)
 		for t: float in [0.46, 0.68]:
-			var pos := Vector3(mp.x * t, mp.y + ch * 0.15, mp.z * t)
+			var pos: Vector3 = m[t]
+			if not pos.is_finite():
+				continue
 			_add_chamfered_box(st, pos, Vector3(cw, ch, cl), ch * 0.18, Basis(Vector3.UP, yaw))
 	st.generate_normals()
 	return st.commit()

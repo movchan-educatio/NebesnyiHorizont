@@ -1150,6 +1150,13 @@ func _exit_tree() -> void:
 	clear_model_cache()
 
 
+func _apply_model_finish(model: Node3D, index: int) -> void:
+	if DroneCustomizationScript.suppress_auto_apply:
+		return
+	if not DroneCustomizationScript.apply_to_model(model, index):
+		FreestylePaint.apply(model, index)
+
+
 func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D:
 	if parent == null or not is_instance_valid(parent):
 		return null
@@ -1181,6 +1188,8 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 			_strip_ukraine_markings(custom_model)
 			DronePropellerSystem.setup_propellers(custom_model, index,
 					float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
+			custom_model.set_meta("catalog_local_xf", custom_model.transform)
+			_apply_model_finish(custom_model, index)
 			print("[DroneCatalog] attached custom modular model preset=", index)
 			_mount_active_weapon(custom_model, index)
 			if parent is Drone:
@@ -1195,7 +1204,8 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	# Certain mobile airframes have many small static GLB objects. Use their
 	# mobile-only join-by-material exports in flight (unless a high-quality menu
 	# showcase explicitly requests the full desktop asset).
-	if not prefer_hq and (OS.has_feature("mobile") or OS.get_name() == "iOS" \
+	# Joined mobile meshes cannot preserve individual Workshop paint zones.
+	if not prefer_hq and not DroneCustomizationScript.suppress_auto_apply and not DroneCustomizationScript.has_custom_config(index) and (OS.has_feature("mobile") or OS.get_name() == "iOS" \
 			or OS.has_environment("MOBILE_UI")):
 		var mobile_path := path.trim_suffix(".glb") + "_mobile.glb"
 		if ResourceLoader.exists(mobile_path):
@@ -1258,12 +1268,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	_ensure_grim7m_warhead_split(model)
 	_apply_composite_detail(model, index)
 	_enhance_drone_pbr_finish(model, index)
-	if DroneCustomizationScript.suppress_auto_apply:
-		pass
-	elif DroneCustomizationScript.has_custom_config(index):
-		DroneCustomizationScript.apply_to_model(model, index)
-	else:
-		FreestylePaint.apply(model, index)
+	_apply_model_finish(model, index)
 	model.set_meta("workshop_config_rev", DroneCustomizationScript.get_config_revision())
 	_strip_ukraine_markings(model)
 	print("[DroneCatalog] model '", path.get_file(), "' preset=", index)
@@ -1592,12 +1597,40 @@ static func set_warhead_meshes_visible(model: Node3D, show_wh: bool) -> void:
 			n.visible = show_wh
 
 
+static func refresh_workshop_mount(model: Node3D) -> void:
+	var pod := model.get_node_or_null("MountedWeaponVisual") as Node3D
+	if pod != null and not model.has_meta("weapon_mount"):
+		attach_mounted_weapon(model, str(pod.get_meta("weapon_id")), 1.0)
+	var hp: Dictionary = model.get_meta("workshop_hardpoints", {})
+	var mounts: Dictionary = hp.get("mounts", {})
+	var custom: bool = hp.get("frame_sig", "frame_stock") != "frame_stock"
+	var payload: Array[MeshInstance3D] = []
+	var top := -INF
+	for child in model.find_children("*", "MeshInstance3D", true, false):
+		var part := child as MeshInstance3D
+		if part.mesh == null or _is_under_mounted_weapon(part, model) or not is_warhead_mesh_name(String(part.name).to_lower()):
+			continue
+		if not part.has_meta("factory_payload_pos"):
+			part.set_meta("factory_payload_pos", part.position)
+		part.position = part.get_meta("factory_payload_pos")
+		part.set_meta("base_wh_pos", part.position)
+		if custom and mounts.has("belly"):
+			payload.append(part)
+			var box := (model.global_transform.affine_inverse() * part.global_transform) * part.get_aabb()
+			top = maxf(top, box.end.y)
+	for part in payload:
+		var dy: float = mounts.belly.y - top + 0.001
+		part.position += part.get_parent_node_3d().global_basis.inverse() * model.global_basis.y * dy
+		part.set_meta("base_wh_pos", part.position)
+
+
 ## Mount transform (in target_node-local space) for the weapon pod.  Measured in
 ## the parent (airframe) space by walking local transforms, so it works the same
 ## inside or outside the SceneTree and cancels the model's own yaw/fit scale.
 static func _compute_weapon_mount(target_node: Node3D, scale_mult: float) -> Transform3D:
 	_ensure_grim7m_warhead_split(target_node)
 	var src_glb := str(target_node.get_meta("source_glb")) if target_node.has_meta("source_glb") else ""
+	var authored: Transform3D = target_node.get_meta("catalog_local_xf", target_node.transform)
 	var wh_box := AABB()
 	var frame_box := AABB()
 	var has_wh := false
@@ -1612,7 +1645,9 @@ static func _compute_weapon_mount(target_node: Node3D, scale_mult: float) -> Tra
 			if cur is Node3D:
 				rel = (cur as Node3D).transform * rel
 			cur = cur.get_parent()
-		var box: AABB = (target_node.transform * rel) * mi.get_aabb()
+		if mi.get_meta("workshop_replaced_hidden", false) or mi.has_meta("led_zone"):
+			continue
+		var box: AABB = (authored * rel) * mi.get_aabb()
 		var lname := String(mi.name).to_lower()
 		if is_warhead_mesh_name(lname, src_glb):
 			wh_box = box if not has_wh else wh_box.merge(box)
@@ -1634,8 +1669,12 @@ static func _compute_weapon_mount(target_node: Node3D, scale_mult: float) -> Tra
 		mount_pos = Vector3(frame_box.get_center().x,
 				frame_box.position.y + 0.008 * airframe_scale,
 				frame_box.get_center().z - 0.020 * airframe_scale)
+	var hp: Dictionary = target_node.get_meta("workshop_hardpoints", {})
+	var mounts: Dictionary = hp.get("mounts", {})
+	if mounts.has("belly"):
+		mount_pos = authored * (Basis(Vector3.UP, -float(hp.yaw_offset)) * (mounts.belly as Vector3))
 	var desired_parent_xf := Transform3D(Basis.from_scale(Vector3.ONE * airframe_scale), mount_pos)
-	var parent_xf := target_node.transform
+	var parent_xf := authored
 	if absf(parent_xf.basis.determinant()) > 0.000001:
 		return parent_xf.affine_inverse() * desired_parent_xf
 	return desired_parent_xf
@@ -1654,6 +1693,10 @@ static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
 	if old != null:
 		target_node.remove_child(old)
 		old.queue_free()
+	if weapon_id != "none" and target_node.has_meta("preset_index"):
+		_ensure_grim7m_warhead_split(target_node)
+		preload("res://workshop/scripts/drone_parts_manager.gd").ensure_stock_mounts(
+				target_node, int(target_node.get_meta("preset_index")))
 	# The mount transform is cached on the first call (before warheads are hidden
 	# or a menu preview rescales the model) so later weapon swaps stay aligned.
 	var local_xf := Transform3D.IDENTITY
@@ -1698,6 +1741,18 @@ static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
 			player.seek(0.0, true)
 	for node in weapon.find_children("*", "GeometryInstance3D", true, false):
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Seat the highest visible point of the corrected pod against the belly.
+	var hp: Dictionary = target_node.get_meta("workshop_hardpoints", {})
+	if (hp.get("mounts", {}) as Dictionary).has("belly") and target_node.is_inside_tree():
+		var top := -INF
+		var inv := target_node.global_transform.affine_inverse()
+		for node in weapon.find_children("*", "MeshInstance3D", true, false):
+			var part := node as MeshInstance3D
+			if part.mesh != null and part.visible:
+				var box := (inv * part.global_transform) * part.get_aabb()
+				top = maxf(top, box.end.y)
+		if is_finite(top):
+			weapon.position.y += local_xf.origin.y - top + 0.001
 	weapon.set_meta("third_person_xf", weapon.transform)
 	return weapon
 
@@ -1871,6 +1926,9 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 		if show_full_exterior:
 			if m.has_meta("base_wh_pos"):
 				m.position = m.get_meta("base_wh_pos") as Vector3
+			if has_weapon and is_warhead_mesh_name(String(m.name).to_lower(), src_glb):
+				m.visible = false
+				continue
 			var ext_broken := false
 			var ex_l := String(m.name).to_lower()
 			if ex_l.contains("prop") or ex_l.contains("blade") or ex_l.contains("tip") \
@@ -1885,6 +1943,10 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			continue
 
 		var lname := String(m.name).to_lower()
+		if m.has_meta("workshop_shaft"):
+			var shaft := m.get_meta("workshop_shaft") as Node3D
+			m.visible = is_instance_valid(shaft) and shaft in front_pivots
+			continue
 		var under_front_pivot := false
 		for fp in front_pivots:
 			if fp == m or fp.is_ancestor_of(m):

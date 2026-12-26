@@ -866,8 +866,8 @@ func _build_operator_body() -> void:
 	_operator_body.name = "OperatorBody"
 	_operator_body.collision_layer = 0
 	_operator_body.collision_mask = 1
-	_operator_body.floor_snap_length = 0.35
-	_operator_body.floor_max_angle = deg_to_rad(42.0)
+	_operator_body.floor_snap_length = 0.54
+	_operator_body.floor_max_angle = deg_to_rad(50.0)
 	add_child(_operator_body)
 
 	_operator_col = CollisionShape3D.new()
@@ -1061,16 +1061,18 @@ func _build_preview_rig() -> void:
 			DroneCatalog.apply_ufds_fpv_visibility(_preview_drone_model, _preset_idx, Vector3.ZERO, true, has_wh, has_wpn)
 			_prepare_static_model(_preview_drone_model)
 			_make_preview_materials_subtle(_preview_drone_model)
-	_preview_drone_holder.position = Vector3(0.0, _preview_ground_lift, 0.0)
+	_preview_drone_holder.position = Vector3(0.0, _preview_ground_lift + 0.04, 0.0)
 
 	_ground_ring = MeshInstance3D.new()
 	_ground_ring.name = "TacticalGroundRing"
 	_ground_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ground_ring.mesh = _build_tactical_ring_mesh(_preview_radius)
-	_ground_ring.position = Vector3(0.0, 0.018, 0.0)
+	_ground_ring.position = Vector3(0.0, 0.04, 0.0)
 	_ground_ring_mat = StandardMaterial3D.new()
 	_ground_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_ground_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ground_ring_mat.render_priority = 5
+	_ground_ring.ignore_occlusion_culling = true
 	_ground_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_ground_ring_mat.albedo_color = RING_VALID_COLOR
 	_ground_ring.material_override = _ground_ring_mat
@@ -1083,8 +1085,10 @@ func _make_preview_materials_subtle(model: Node3D) -> void:
 		var mi := ch as MeshInstance3D
 		if mi == null or mi.mesh == null or not mi.visible:
 			continue
+		mi.material_override = null
+		mi.ignore_occlusion_culling = true
 		for s in range(mi.mesh.get_surface_count()):
-			var src := mi.get_surface_override_material(s)
+			var src := mi.get_active_material(s)
 			if src == null:
 				src = mi.mesh.surface_get_material(s)
 			var mat: StandardMaterial3D = null
@@ -1098,7 +1102,9 @@ func _make_preview_materials_subtle(model: Node3D) -> void:
 				continue
 			var base_col := mat.albedo_color
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+			mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.render_priority = 4
 			mat.albedo_color = Color(base_col.r, base_col.g, base_col.b, PREVIEW_VALID_ALPHA)
 			mi.set_surface_override_material(s, mat)
 			_preview_materials.append({"mat": mat, "base_color": base_col})
@@ -1106,14 +1112,17 @@ func _make_preview_materials_subtle(model: Node3D) -> void:
 
 func _set_preview_valid_visual(valid: bool) -> void:
 	if _ground_ring_mat != null:
+		# Render only a validated landing marker over decorative ground above its collider.
+		_ground_ring_mat.no_depth_test = valid
 		_ground_ring_mat.albedo_color = RING_VALID_COLOR if valid else RING_INVALID_COLOR
 	for entry in _preview_materials:
 		var mat := entry["mat"] as StandardMaterial3D
 		var base_col := entry["base_color"] as Color
 		if mat == null:
 			continue
+		mat.no_depth_test = valid
 		if valid:
-			mat.albedo_color = Color(base_col.r, base_col.g, base_col.b, PREVIEW_VALID_ALPHA)
+			mat.albedo_color = Color(base_col.r, base_col.g, base_col.b, PREVIEW_VALID_ALPHA).lerp(Color(0.36, 1.0, 0.8, 0.65), 0.65)
 		else:
 			mat.albedo_color = Color(
 					lerpf(base_col.r, PREVIEW_INVALID_TINT.r, 0.45),
@@ -1430,9 +1439,7 @@ func _update_ui_state() -> void:
 			_status_label.add_theme_color_override("font_color", Color(0.88, 0.95, 0.88))
 		elif _placement_hit and _placement_valid:
 			if _controller_ui_mode:
-				_status_label.text = _tx(
-						"ТОЧКА ГОТОВА · УВІМКНІТЬ ARM ЩОБ ПОСТАВИТИ ДРОН",
-						"SPOT CLEAR · SWITCH ARM ON TO PLACE DRONE")
+				_status_label.text = _tx("ТОЧКА ГОТОВА", "SPOT CLEAR")
 			else:
 				_status_label.text = _tx(
 						"ТОЧКА ГОТОВА · НАТИСНІТЬ «ПОСТАВИТИ ДРОН»",
@@ -1715,6 +1722,38 @@ func _is_step_surface_safe(x: float, z: float, cur_y: float) -> bool:
 	return true
 
 
+# Sweep the whole capsule up, across and down. Only accept a walkable landing.
+func _try_step_up(motion: Vector3) -> bool:
+	const STEP := 0.52
+	var body := _operator_body
+	if not body.is_on_floor() or motion.length_squared() < 0.000001:
+		return false
+	var start := body.global_transform
+	var wall := KinematicCollision3D.new()
+	if not body.test_move(start, motion, wall) or wall.get_normal().y >= cos(body.floor_max_angle):
+		return false
+	var up := Vector3.UP * (STEP + 0.01)
+	if body.test_move(start, up):
+		return false
+	# Look past the rounded capsule rim to find the tread without jumping forward.
+	var ahead := motion + motion.normalized() * 0.34
+	var raised := start.translated(up)
+	if body.test_move(raised, ahead):
+		return false
+	var landing := KinematicCollision3D.new()
+	if not body.test_move(raised.translated(ahead), -up, landing):
+		return false
+	var rise := up.y + landing.get_travel().y
+	if rise < 0.005 or rise > STEP or landing.get_normal().y < cos(body.floor_max_angle):
+		return false
+	var end := start.origin + ahead
+	if not _is_step_surface_safe(end.x, end.z, start.origin.y):
+		return false
+	body.global_position.y += rise
+	_operator_head.position.y -= rise
+	return true
+
+
 func _physics_process(delta: float) -> void:
 	if not is_active() or state == State.FPV_FLIGHT:
 		_navigation_vertical_ready = false
@@ -1832,8 +1871,14 @@ func _physics_process(delta: float) -> void:
 			vel.y = -0.2
 	else:
 		vel.y -= GRAVITY * delta
+	_operator_head.position.y = lerpf(_operator_head.position.y, EYE_HEIGHT, 1.0 - exp(-14.0 * delta))
+	var stepped := _try_step_up(Vector3(horiz.x, 0.0, horiz.y) * delta)
 	_operator_body.velocity = vel
+	if stepped:
+		_operator_body.floor_snap_length = 0.01
 	_operator_body.move_and_slide()
+	if stepped:
+		_operator_body.floor_snap_length = 0.54
 
 	# Prevent falling into water, off elevated decks, or beneath terrain
 	var post_pos := _operator_body.global_position
@@ -2026,7 +2071,7 @@ func _update_placement_raycast(delta: float) -> void:
 	var aligned_fwd := hit_norm.cross(right_axis).normalized()
 	var target_basis := Basis(right_axis, hit_norm, -aligned_fwd).orthonormalized()
 
-	if not _has_preview_pose:
+	if valid or not _has_preview_pose:
 		_smoothed_preview_pos = hit_pos
 		_smoothed_preview_basis = target_basis
 		_has_preview_pose = true

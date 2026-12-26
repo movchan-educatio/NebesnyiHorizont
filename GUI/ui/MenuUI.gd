@@ -1640,20 +1640,44 @@ static func full_rect(node: Control) -> Control:
 	return node
 
 
-## Uniformly frames a 3D preview on a known display size and seats its lowest
-## point at bottom_y. It uses mesh bounds in model-local space, so model yaw and
-## non-zero GLB origins do not push the aircraft out of frame.
-static func fit_preview_model(model: Node3D, target_size: float, bottom_y: float = 0.0) -> AABB:
-	if model == null or not is_instance_valid(model) or target_size <= 0.0:
-		return AABB()
-	var root_inverse := model.global_transform.affine_inverse()
+static func _preview_visuals(model: Node3D) -> Array[VisualInstance3D]:
 	var visuals: Array[VisualInstance3D] = []
 	if model is VisualInstance3D:
 		visuals.append(model as VisualInstance3D)
 	for node in model.find_children("*", "VisualInstance3D", true, false):
 		var vi := node as VisualInstance3D
-		if vi != null and vi.visible:
+		if vi == null or vi.name == "FpvPropBlurDisk" or vi.is_queued_for_deletion():
+			continue
+		# The incoming model itself is hidden while the hangar settles.
+		var branch := vi as Node3D
+		while branch != null and branch != model and branch.visible:
+			branch = branch.get_parent_node_3d()
+		if branch == model:
 			visuals.append(vi)
+	return visuals
+
+
+static func preview_world_bounds(model: Node3D) -> AABB:
+	return _visual_bounds(_preview_visuals(model))
+
+
+static func _visual_bounds(visuals: Array[VisualInstance3D]) -> AABB:
+	var result := AABB()
+	var first := true
+	for visual in visuals:
+		var box := visual.global_transform * visual.get_aabb()
+		result = box if first else result.merge(box)
+		first = false
+	return result
+
+
+## Uniformly frame a model using its local bounds and seat the lowest visible
+## point after rotation on the requested floor, even with offset GLB origins.
+static func fit_preview_model(model: Node3D, target_size: float, bottom_y: float = 0.0) -> AABB:
+	if model == null or not is_instance_valid(model) or target_size <= 0.0:
+		return AABB()
+	var root_inverse := model.global_transform.affine_inverse()
+	var visuals := _preview_visuals(model)
 	if visuals.is_empty():
 		return AABB()
 	var local_bounds := AABB()
@@ -1672,25 +1696,15 @@ static func fit_preview_model(model: Node3D, target_size: float, bottom_y: float
 	var rotation_basis := model.transform.basis.orthonormalized()
 	var local_center := local_bounds.get_center()
 	var min_projected_y := INF
-	for x in [local_bounds.position.x, local_bounds.end.x]:
-		for y in [local_bounds.position.y, local_bounds.end.y]:
-			for z in [local_bounds.position.z, local_bounds.end.z]:
-				var offset := rotation_basis * (Vector3(x, y, z) * factor)
-				min_projected_y = minf(min_projected_y, offset.y)
+	var fitted := Transform3D(rotation_basis.scaled(Vector3.ONE * factor), Vector3.ZERO)
+	for visual in visuals:
+		var box := (fitted * root_inverse * visual.global_transform) * visual.get_aabb()
+		min_projected_y = minf(min_projected_y, box.position.y)
 	model.scale = Vector3.ONE * factor
 	var rotated_center: Vector3 = rotation_basis * (local_center * factor)
 	model.position = Vector3(-rotated_center.x, bottom_y - min_projected_y, -rotated_center.z)
 	model.force_update_transform()
-	var result := AABB()
-	first = true
-	for visual in visuals:
-		var world_box: AABB = visual.global_transform * visual.get_aabb()
-		if first:
-			result = world_box
-			first = false
-		else:
-			result = result.merge(world_box)
-	return result
+	return _visual_bounds(visuals)
 
 
 static func ufds_style(bg: Color = UFDS_BG_CARD, border: Color = UFDS_BORDER,

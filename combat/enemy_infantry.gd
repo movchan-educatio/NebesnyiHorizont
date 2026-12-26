@@ -1257,6 +1257,49 @@ func _clamp_to_map_bounds() -> void:
 		_panic_dir = -_panic_dir
 
 
+# Validate the final spawn after lane offsets and squad separation, never the original hint.
+static func open_spawn(level: Node, space: PhysicsDirectSpaceState3D, hint: Vector3,
+		exclude: Array[RID] = []) -> Vector3:
+	if level.has_method("_is_ground_spot_clear") and not level.call("_is_ground_spot_clear", hint.x, hint.z):
+		return Vector3.INF
+	if level.has_method("_in_building_footprint") and level.call("_in_building_footprint", hint.x, hint.z, 1.2):
+		return Vector3.INF
+	var expected := hint.y
+	if level.has_method("_find_ground_y"):
+		expected = float(level.call("_find_ground_y", hint.x, hint.z))
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(hint.x, 400.0, hint.z),
+			Vector3(hint.x, expected - 1.0, hint.z), 1, exclude)
+	var hit := space.intersect_ray(ray)
+	if hit.is_empty() or (hit.normal as Vector3).y < 0.90:
+		return Vector3.INF
+	var ground: Vector3 = hit.position
+	var body := hit.collider as Node
+	var surface := String(body.name).to_lower() if body != null else ""
+	for token in ["roof", "foundation", "concrete", "building", "block", "bunker", "wall", "structuralcollision", "hangar", "warehouse"]:
+		if surface.contains(token):
+			return Vector3.INF
+	if absf(ground.y - expected) > 0.32:
+		return Vector3.INF
+	var volume := CylinderShape3D.new()
+	volume.radius = 0.62
+	volume.height = 2.1
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = volume
+	clearance.collision_mask = 1
+	clearance.exclude = exclude
+	clearance.transform.origin = ground + Vector3.UP * 1.26
+	if not space.intersect_shape(clearance, 1).is_empty():
+		return Vector3.INF
+	for offset in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		var sample: Vector3 = ground + offset * 0.78
+		ray.from = sample + Vector3.UP * 0.5
+		ray.to = sample - Vector3.UP * 0.5
+		var edge := space.intersect_ray(ray)
+		if edge.is_empty() or absf((edge.position as Vector3).y - ground.y) > 0.24:
+			return Vector3.INF
+	return ground
+
+
 func _snap_to_ground() -> void:
 	_clamp_to_map_bounds()
 	# Frontline maps have an analytic height field.  A downward ray from a

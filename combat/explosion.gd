@@ -20,6 +20,8 @@ const COMBAT_COLLISION_MASK := 0xFFFFFFFF
 var radius := 8.0
 var damage := 450.0
 @export var silent := false
+signal damage_resolved(hit: bool, destroyed: bool)
+
 var _damage_pending := true
 var _age := 0.0
 var _pooled := false
@@ -358,6 +360,7 @@ func _apply_damage() -> void:
 			if (soldier as Node3D).global_position.distance_to(global_position) <= alert_dist:
 				if soldier.has_method("notify_blast"):
 					soldier.call("notify_blast", global_position, alert_dist)
+	damage_resolved.emit(any_hit, any_killed)
 	if damage > 0.0 and any_hit:
 		CombatSfxScript.play_target_hit(get_parent(), global_position, any_killed, true)
 		var scene := tree.current_scene if tree != null else null

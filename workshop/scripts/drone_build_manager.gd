@@ -366,5 +366,5 @@ static func get_thumbnail_cache_key(preset_idx: int, config: ConfigScript) -> St
 				sc.erase("uid")
 				clean_stks.append(sc)
 		d["stickers"] = clean_stks
-	var raw := "v2_p%d_%s" % [preset_idx, JSON.stringify(d)]
+	var raw := "v3_p%d_%s" % [preset_idx, JSON.stringify(d)]
 	return "th_%d_%s" % [preset_idx, raw.md5_text().substr(0, 16)]

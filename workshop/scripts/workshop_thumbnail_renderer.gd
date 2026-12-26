@@ -172,7 +172,7 @@ func _ensure_model_loaded(preset_idx: int) -> bool:
 	_loaded_preset_idx = preset_idx
 	_current_model.set_meta("preset_index", preset_idx)
 
-	var weapon_node := _current_model.get_node_or_null("MountedWeapon") as Node3D
+	var weapon_node := _current_model.get_node_or_null("MountedWeaponVisual") as Node3D
 	if weapon_node != null:
 		weapon_node.visible = false
 	DroneCatalog.apply_ufds_fpv_visibility(_current_model, preset_idx, Vector3.ZERO, true, false, false)

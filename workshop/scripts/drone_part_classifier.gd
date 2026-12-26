@@ -378,6 +378,8 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 		if mi == null or mi.mesh == null or not mi.visible:
 			continue
 		var lname := String(mi.name).to_lower()
+		if DroneCatalog._is_under_mounted_weapon(mi, model) or mi.has_meta("led_zone"):
+			continue
 		if lname == "fpvpropblurdisk" or lname == "volumetricmuzzleflash" or lname == "muzzleflashcore":
 			continue
 		meshes.append(mi)
@@ -537,8 +539,9 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 		return "protected_tech"
 
 	# --- 2. LEDs ---
+	# An emissive PBR map can cover the whole GLB. Only infer unnamed emitters on small parts.
 	if _has_any(key, ["_led", "led_", "armled", "armglow", "bellyglow", "glowring", "nav_red", "nav_green", "beacon", "status_light"]) \
-			or bool(mat_info["emissive"]):
+			or (bool(mat_info["emissive"]) and (root.global_basis.inverse() * mi.global_basis * mi.get_aabb().size).length() < 0.04):
 		return "leds"
 
 	# --- 3. Prop guards / ducts (check before propellers because "propguard" contains "prop") ---

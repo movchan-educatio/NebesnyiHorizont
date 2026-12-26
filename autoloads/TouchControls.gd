@@ -534,6 +534,7 @@ func _sync_auto_input() -> void:
 	Controls.reset_stick_filters()
 	_update_mode_button()
 	_drawer.queue_redraw()
+	_sync_arm_button_state(true)
 	mode_changed.emit(touch_mode)
 
 
@@ -565,6 +566,7 @@ func set_controller_only(controller_only: bool) -> void:
 	_update_mode_button()
 	if _drawer != null:
 		_drawer.queue_redraw()
+	_sync_arm_button_state(true)
 	mode_changed.emit(touch_mode)
 
 
@@ -657,6 +659,7 @@ func set_enabled(value: bool) -> void:
 			_drop_cam_button.visible = false
 		if _drop_zoom_button != null:
 			_drop_zoom_button.visible = false
+	_sync_arm_button_state(true)
 	mode_changed.emit(touch_mode)
 
 
@@ -1880,6 +1883,7 @@ func _apply_arm_button_layout_and_style(is_armed: bool) -> void:
 func _sync_arm_button_state(force: bool = false) -> void:
 	if _arm_button == null or _preview:
 		return
+	_arm_button.visible = _layout_editing or (enabled and touch_mode)
 	var is_armed := false if _layout_editing else _is_drone_armed()
 	var target_state := 1 if is_armed else 0
 	if not force and _arm_visual_state == target_state:

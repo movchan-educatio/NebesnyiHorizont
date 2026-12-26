@@ -5,7 +5,14 @@ extends Node
 ## 2. Nose-visible FPV framing on «ФУРІЯ» A1-СМ, «ЛЕЛЕКА-100», «ЧАКЛУН JET», and «СОКІЛ» VTOL
 ## 3. Touch БЧ buttons visible on Combat sorties across all kamikaze airframes
 
-const SHOT_DIR := "C:/Users/USER_UA/.gemini/antigravity/brain/3e1fc674-fea9-4635-a574-57c85e14dad7/scratch/qa_shots"
+const SHOT_DIR := "res://qa_shots/fpv_payload"
+
+class TestTarget extends Node3D:
+	var health := 1.0
+
+	func take_damage(amount: float, _source: Vector3) -> void:
+		health -= amount
+
 
 var _fails := 0
 var _checks := 0
@@ -68,14 +75,15 @@ func _run() -> void:
 	var saved_diff := Global.difficulty
 	var saved_training := Global.combat_training
 	var saved_chain := Global.chain_briefing_pending
-	var saved_map := str(Global.menu_settings.get("selected_map", "steppe"))
+	var saved_map := str(Global.menu_settings.get("selected_map", "ruins"))
 	var saved_settings := Global.menu_settings.duplicate(true)
 
 	OS.set_environment("DRONE_NO_RECORD", "1")
 	OS.set_environment("QA_NO_AMBIENT", "1")
+	OS.set_environment("DRONE_OPERATOR_LAUNCH", "0")
 	OS.set_environment("QA_NO_AIRFRAME_LIMIT", "1")
 	_set_mobile_env(true)
-	Global.menu_settings["selected_map"] = "steppe"
+	Global.menu_settings["selected_map"] = "ruins"
 	Global.menu_settings["language"] = "uk"
 	Global.chain_briefing_pending = false
 
@@ -211,7 +219,7 @@ func _capture_quad5_menu_preview() -> void:
 	get_tree().current_scene = null
 	menu.queue_free()
 	await get_tree().process_frame
-	Global.menu_settings["selected_map"] = "steppe"
+	Global.menu_settings["selected_map"] = "ruins"
 
 
 func _test_level_fpv(preset_idx: int, play_mode: int, combat_training: bool,
@@ -226,8 +234,8 @@ func _test_level_fpv(preset_idx: int, play_mode: int, combat_training: bool,
 	Global.difficulty = Global.Difficulty.RECRUIT
 	Global.chain_briefing_pending = false
 
-	var packed := load("res://sceneries/SteppeLevel.tscn") as PackedScene
-	_check(packed != null, "%s SteppeLevel loaded" % pname)
+	var packed := load("res://sceneries/RuinsLevel.tscn") as PackedScene
+	_check(packed != null, "%s RuinsLevel loaded" % pname)
 	if packed == null:
 		return
 	var level := packed.instantiate() as Node3D
@@ -294,8 +302,9 @@ func _test_level_fpv(preset_idx: int, play_mode: int, combat_training: bool,
 								str(db.visible if db else false), str(db.text if db else ""),
 								str(dbr.visible if dbr else false), str(dbr.text if dbr else "")])
 				else:
-					_check(db != null and db.visible and dbr != null and dbr.visible and db.text == "БЧ",
-							"%s Combat shows touch БЧ buttons (left=%s right=%s text=%s)" % [
+					_check(db != null and db.visible and dbr != null and not dbr.visible and db.text == "БЧ" \
+							and tc.call("_touch_payload_action") == "activate_payload",
+							"%s Combat shows one active БЧ button (left=%s right=%s text=%s)" % [
 								pname, str(db.visible if db else false),
 								str(dbr.visible if dbr else false), str(db.text if db else "")])
 			else:
@@ -335,7 +344,7 @@ func _test_quad5_dual_payload_actions() -> void:
 	Global.difficulty = Global.Difficulty.RECRUIT
 	Global.chain_briefing_pending = false
 
-	var packed := load("res://sceneries/SteppeLevel.tscn") as PackedScene
+	var packed := load("res://sceneries/RuinsLevel.tscn") as PackedScene
 	var level := packed.instantiate() as Node3D
 	get_tree().root.add_child(level)
 	get_tree().current_scene = level
@@ -407,9 +416,17 @@ func _test_quad5_dual_payload_actions() -> void:
 	await get_tree().create_timer(1.6).timeout
 	var drone_b := level_b.get_node_or_null("Drone") as Drone
 	var cs_b := level_b.get_node_or_null("CombatSystem")
+	var target := TestTarget.new()
+	level_b.add_child(target)
+	target.global_position = drone_b.global_position
+	target.add_to_group("combat_target")
 	var drops_before := int(level_b.get("_payload_drops"))
 	level_b.call("_activate_fpv_payload")
-	await get_tree().process_frame
+	for frame in 3:
+		await get_tree().physics_frame
+	var loss := level_b.get_node_or_null("VtxLoss")
+	_check(target.health <= 0.0 and loss != null and loss._label.text == "ЗНИЩЕНО",
+			"quad5 payload damage triggers VTX loss with a confirmed result")
 	_check(int(level_b.get("_payload_drops")) == drops_before + 1 \
 			and cs_b != null and int(cs_b.get("ammo")) == 0 \
 			and drone_b != null and not drone_b.visible,

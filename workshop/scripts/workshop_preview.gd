@@ -120,6 +120,7 @@ func _ensure_scene_rig() -> void:
 
 	_sub_viewport.own_world_3d = true
 	_sub_viewport.transparent_bg = false
+	_sub_viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	_sub_viewport.handle_input_locally = false
 	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 
@@ -350,13 +351,8 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	_preset_index = idx
 	_current_model.set_meta("preset_index", idx)
 
-	# Workshop inspects the clean airframe without mounted combat guns obstructing frame/camera
-	var weapon_node := _current_model.get_node_or_null("MountedWeapon") as Node3D
-	if weapon_node != null:
-		weapon_node.visible = false
-
-	# Ensure exterior full visibility (all parts visible, blur disks driven by spin mode)
-	DroneCatalog.apply_ufds_fpv_visibility(_current_model, idx, Vector3.ZERO, true, false, false)
+	var mounted := model.has_node("MountedWeaponVisual")
+	DroneCatalog.apply_ufds_fpv_visibility(model, idx, Vector3.ZERO, true, not mounted, mounted)
 
 	# Normalize scale so every drone (3" whoop to 2.8m hex) centers cleanly at y=0
 	_model_bounds = MenuUI.fit_preview_model(_current_model, TARGET_DISPLAY_SIZE, 0.0)
@@ -407,7 +403,7 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 	var parts_sig := JSON.stringify(parts_dict)
 	var led_sig := JSON.stringify(led_dict)
 
-	var need_parts_rebuild := (parts_sig != _applied_parts_sig) and (
+	var need_parts_rebuild := (parts_sig != _applied_parts_sig or (config.has_custom_lighting() and not get_hardpoints().has("mounts"))) and (
 		not _applied_parts_sig.is_empty() or config.has_custom_parts() or config.has_custom_lighting()
 	)
 	if need_parts_rebuild:
@@ -416,6 +412,13 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 		_exploded_view.restore_rest_pose()
 		clear_highlight()
 		var res := PartsManager.apply_parts(_current_model, _preset_index, parts_dict, led_dict, q_tier)
+		# Move the studio floor, preserving the airframe's fixed scale and rotation center.
+		var current_scale := _current_model.scale
+		_current_model.scale = _model_base_scale
+		_model_bounds = MenuUI.preview_world_bounds(_current_model)
+		_current_model.scale = current_scale
+		if _studio_env != null:
+			_studio_env.fit_floor_to_bounds(_model_bounds)
 		if res.has("classification"):
 			_classification = res["classification"] as Dictionary
 		_mesh_faces_cache.clear()
@@ -866,7 +869,18 @@ func _on_container_resized() -> void:
 			_camera.fit_to_bounds(_model_bounds, false)
 
 
+var _studio_touches: Dictionary = {}
+
+
 func _on_gui_input(event: InputEvent) -> void:
+	# A drag crossing the studio belongs to the Control that received its press.
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_studio_touches[event.index] = true
+		elif not _studio_touches.erase(event.index):
+			return
+	elif event is InputEventScreenDrag and not _studio_touches.has(event.index):
+		return
 	if _camera == null:
 		return
 
