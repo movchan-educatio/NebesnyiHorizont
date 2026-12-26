@@ -548,7 +548,6 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				parts["prop_opacity"] = 0.73
 				parts["prop_customized"] = true
 			if is_quad:
-				parts["accessories"] = ["acc_tpu_bumpers"]
 				parts["acc_color"] = "#9B573D"
 				parts["acc_material"] = "tpu_rubber"
 
