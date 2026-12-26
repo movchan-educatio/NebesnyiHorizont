@@ -51,6 +51,8 @@ const PROP_BLADES := [3, 3, 3, 2, 2, 3, 3, 3, 4, 4, 4, 3, 3, 2, 2, 3]
 const PROP_INTACT := 0
 const PROP_CHIPPED := 1
 const PROP_BROKEN := 2
+const FPV_BLUR_ON_RPM := 3000.0
+const FPV_BLUR_OFF_RPM := 2400.0
 
 static var _parts_ready := false
 static var _props := {}          # preset index -> ArrayMesh
@@ -801,7 +803,6 @@ static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_o
 	smat.set_shader_parameter("rpm_norm", 0.0)
 	smat.set_shader_parameter("spin_phase", 0.0)
 	smat.set_shader_parameter("base_alpha", 0.38)
-	smat.set_shader_parameter("near_fade", 1.0)
 	smat.set_shader_parameter("chipped", 0.0)
 	disk.material_override = smat
 	pivot.add_child(disk)
@@ -866,25 +867,27 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool,
 		var rpm := 0.0
 		if not rpms.is_empty():
 			rpm = absf(float(rpms[slot % rpms.size()]))
-		# Always keep intact/chipped 3D spinning blades visible in FPV at all RPMs;
-		# the blur disc adds a translucent motion-blur halo around them.
-		_set_pivot_blades_visible(pv, true)
-		if rpm < 1200.0 or disk == null:
-			if disk != null:
-				disk.visible = false
+		var smat := disk.material_override as ShaderMaterial if disk != null else null
+		# In FPV the swept blades replace the opaque mesh. Separate thresholds
+		# keep small RPM fluctuations from flashing sharp edges back into view.
+		var threshold := 1200.0
+		if is_fpv and disk != null:
+			threshold = FPV_BLUR_OFF_RPM if disk.visible else FPV_BLUR_ON_RPM
+		var show_disk := smat != null and rpm >= threshold
+		_set_pivot_blades_visible(pv, not (is_fpv and show_disk))
+		if disk != null:
+			disk.visible = show_disk
+		if not show_disk:
 			continue
 		var rpm_t := clampf((rpm - 1200.0) / 10000.0, 0.0, 1.0)
-		disk.visible = true
-		var smat := disk.material_override as ShaderMaterial
-		if smat != null:
-			var spin_dir := float(pv.get_meta("spin_dir", 1.0))
-			smat.set_shader_parameter("rpm_norm", rpm_t)
-			smat.set_shader_parameter("spin_phase", _prop_spin_phase * spin_dir + float(slot) * 1.37)
-			smat.set_shader_parameter("sun_dir", sun_n)
-			smat.set_shader_parameter("sun_color", sun_v)
-			smat.set_shader_parameter("base_alpha", (0.28 if is_fpv else 0.42) * smoothstep(0.0, 0.35, rpm_t))
-			smat.set_shader_parameter("chipped", 1.0 if dmg_state == PROP_CHIPPED else 0.0)
-			smat.set_shader_parameter("near_fade", 1.0)
+		var spin_dir := float(pv.get_meta("spin_dir", 1.0))
+		smat.set_shader_parameter("rpm_norm", rpm_t)
+		smat.set_shader_parameter("spin_phase", _prop_spin_phase * spin_dir + float(slot) * 1.37)
+		smat.set_shader_parameter("sun_dir", sun_n)
+		smat.set_shader_parameter("sun_color", sun_v)
+		smat.set_shader_parameter("fpv_sweep", is_fpv)
+		smat.set_shader_parameter("base_alpha", 0.40 if is_fpv else 0.42 * smoothstep(0.0, 0.35, rpm_t))
+		smat.set_shader_parameter("chipped", 1.0 if dmg_state == PROP_CHIPPED else 0.0)
 
 
 static func _align_resting_front_props(model: Node3D, pivots: Array[Node3D], preset_index: int) -> void:

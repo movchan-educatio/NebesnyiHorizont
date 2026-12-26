@@ -52,7 +52,7 @@ static func _shader_specs_for_map(map_id: String) -> Array:
 	var raw_specs: Array = [
 		[_SHARED_SHADER_PATHS["downwash_ripple"], {"progress": 0.45, "intensity": 0.05, "seed": 1.0}],
 		[_SHARED_SHADER_PATHS["shockwave_ring"], {"progress": 0.35, "intensity": 0.05, "seed": 1.0}],
-		[_SHARED_SHADER_PATHS["prop_blur_disc"], {"rpm_norm": 0.5, "base_alpha": 0.05, "near_fade": 1.0}],
+		[_SHARED_SHADER_PATHS["prop_blur_disc"], {"rpm_norm": 0.5, "base_alpha": 0.05, "fpv_sweep": true}],
 		[_SHARED_SHADER_PATHS["light_shaft_additive"], {"intensity": 0.02, "depth_fade_distance": 2.4}],
 	]
 	match key:

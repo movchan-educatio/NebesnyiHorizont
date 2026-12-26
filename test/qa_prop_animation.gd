@@ -69,8 +69,40 @@ func _run() -> void:
 	_check(absf(pivots[0].rotation.y) > deg_to_rad(10.0),
 			"menu preview keeps the idle prop spin")
 
+	_check_fpv_blur(model, pivots[0])
 	print("[PROP_QA] failures=", _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+func _check_fpv_blur(model: Node3D, pivot: Node3D) -> void:
+	var blade := MeshInstance3D.new()
+	blade.name = "NewPropMesh"
+	blade.mesh = BoxMesh.new()
+	pivot.add_child(blade)
+	var motor := MeshInstance3D.new()
+	motor.name = "NewMotorBell"
+	motor.mesh = CylinderMesh.new()
+	pivot.add_child(motor)
+	PropSystem._attach_fpv_blur_disk(pivot, 8.0, Color.BLUE)
+	var disk := pivot.get_node("FpvPropBlurDisk") as MeshInstance3D
+	var mat := disk.material_override as ShaderMaterial
+	disk.scale = Vector3(0.85, 1.0, 0.85)
+	PropSystem.update_fpv_prop_blur(model, [10500.0], true)
+	_check(disk.visible and not blade.visible and motor.visible and mat.get_shader_parameter("fpv_sweep"),
+			"FPV replaces sharp blades with the rotating sweep and keeps the motor")
+	_check(disk.scale.is_equal_approx(Vector3(0.85, 1.0, 0.85)), "custom rotor scale is preserved")
+	PropSystem.update_fpv_prop_blur(model, [2700.0], true)
+	_check(disk.visible and not blade.visible, "small RPM drop keeps the sweep")
+	PropSystem.update_fpv_prop_blur(model, [0.0], true)
+	_check(not disk.visible and blade.visible, "stopped blades are sharp")
+	PropSystem.update_fpv_prop_blur(model, [2700.0], true)
+	_check(not disk.visible and blade.visible, "spin-up waits for the higher threshold")
+	PropSystem.update_fpv_prop_blur(model, [10500.0], false)
+	_check(blade.visible and disk.visible and not mat.get_shader_parameter("fpv_sweep"),
+			"external view restores the 3D blades and halo")
+	PropSystem.set_motor_prop_state(model, 0, PropSystem.PROP_BROKEN)
+	PropSystem.update_fpv_prop_blur(model, [10500.0], true)
+	_check(not disk.visible and not blade.visible and motor.visible, "broken prop has no sweep")
 
 
 func _check(ok: bool, label: String) -> void:

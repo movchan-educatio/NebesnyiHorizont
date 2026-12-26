@@ -12,19 +12,17 @@ uniform float rpm_norm : hint_range(0.0, 1.0) = 0.0;
 uniform float spin_phase : hint_range(0.0, 62.8318) = 0.0;
 uniform float blade_count : hint_range(2.0, 5.0) = 3.0;
 uniform float base_alpha : hint_range(0.0, 0.8) = 0.36;
-uniform float near_fade : hint_range(0.0, 1.0) = 1.0;
+uniform bool fpv_sweep = false;
 uniform float chipped : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
-varying vec3 v_world_tangent;
-varying vec3 v_world_bitangent;
+varying vec3 v_world_radial;
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	v_world_tangent = normalize((MODEL_MATRIX * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
-	v_world_bitangent = normalize((MODEL_MATRIX * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+	v_world_radial = (MODEL_MATRIX * vec4(VERTEX, 0.0)).xyz;
 }
 
 void fragment() {
@@ -50,18 +48,24 @@ void fragment() {
 
 	// Shutter-strobe blade lobes smooth out into a continuous disc as RPM rises.
 	float lobe = 0.5 + 0.5 * cos(ang * blade_count + spin_phase);
-	float strobe_contrast = mix(0.62, 0.14, clamp(rpm_norm, 0.0, 1.0));
-	float chord_band = 0.86 + 0.14 * sin(r * 26.0);
-	float sweep_fill = mix(0.58, 0.92, clamp(rpm_norm, 0.0, 1.0));
-	float disc_alpha = radial_env * (sweep_fill * (1.0 - strobe_contrast) + lobe * strobe_contrast) * chord_band;
+	float disc_alpha;
+	if (fpv_sweep) {
+		// The plane turns with the motor. Keep soft blade trails at flight speed.
+		float trail = lobe * lobe;
+		disc_alpha = radial_env * mix(0.15 + 1.65 * trail, 0.52 + 0.48 * trail, rpm_norm);
+	} else {
+		float strobe_contrast = mix(0.62, 0.14, rpm_norm);
+		float chord_band = 0.86 + 0.14 * sin(r * 26.0);
+		float sweep_fill = mix(0.58, 0.92, rpm_norm);
+		disc_alpha = radial_env * mix(sweep_fill, lobe, strobe_contrast) * chord_band;
+	}
 
 	// Subtle tip accent band near outer blade arc.
 	float tip_band = smoothstep(0.76, 0.90, rn) * (1.0 - smoothstep(0.92, 0.99, rn));
 	vec3 body_col = mix(prop_color.rgb, tip_color.rgb, tip_band * 0.58);
 
 	// World-space anisotropic bow-tie sun glint across spinning brushed blades.
-	vec2 p_dir = p / max(r, 0.001);
-	vec3 r_world = normalize(v_world_tangent * p_dir.x + v_world_bitangent * p_dir.y);
+	vec3 r_world = normalize(v_world_radial);
 	vec3 n_world = normalize(v_world_normal);
 	vec3 v_world = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	vec3 l_world = normalize(sun_dir);
@@ -71,6 +75,9 @@ void fragment() {
 	float sun_facing = 0.25 + 0.75 * abs(dot(n_world, l_world));
 	float outer_glint = smoothstep(0.25, 0.85, rn);
 	float aniso = pow(clamp(1.0 - h_dot_r, 0.0001, 1.0), 10.0) * sun_facing * outer_glint * outer_fade;
+	if (fpv_sweep) {
+		aniso *= 0.48;
+	}
 	float grazing = pow(max(1.0 - abs(dot(n_world, v_world)), 0.0001), 2.2) * 0.35 * radial_env;
 
 	// Sunlit ambient lift + HDR glint peak (gently triggers 1.1 selective AgX bloom).
@@ -78,5 +85,8 @@ void fragment() {
 			+ sun_color * (aniso * 2.2 * rpm_norm + grazing * 0.28 * rpm_norm);
 
 	ALBEDO = lit_col;
-	ALPHA = clamp(disc_alpha * base_alpha * near_fade + aniso * 0.42 * rpm_norm * near_fade, 0.0, 0.82);
+	// Reverse Z reaches 1 at the near plane. Fade only the pixels crossing
+	// it, preserving the measured rotor radius everywhere else.
+	float near_fade = fpv_sweep ? 1.0 - smoothstep(0.7, 1.0, FRAGCOORD.z) : 1.0;
+	ALPHA = clamp((disc_alpha * base_alpha + aniso * 0.42 * rpm_norm) * near_fade, 0.0, 0.82);
 }
