@@ -11,8 +11,12 @@ const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 const PreviewScript = preload("res://workshop/scripts/workshop_preview.gd")
 
 var stage: Control
+var safe_content: Control
 var _preview: PreviewScript = null
 var _suppressed: bool = false
+var _drawers_visible := false
+var _showing := false
+var _fade: Tween
 var _anchors: Array[Dictionary] = []
 var _buttons: Dictionary = {} # group_id -> Button
 var _styled_scale: float = -1.0
@@ -21,7 +25,7 @@ var _styled_scale: float = -1.0
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	visible = false
+	_hide_immediately()
 
 
 func bind_preview(preview: PreviewScript) -> void:
@@ -31,38 +35,72 @@ func bind_preview(preview: PreviewScript) -> void:
 func set_suppressed(suppressed: bool) -> void:
 	_suppressed = suppressed
 	if suppressed:
-		_hide_all_buttons()
-		visible = false
+		_hide_immediately()
+
+
+func set_drawers_visible(blocked: bool) -> void:
+	_drawers_visible = blocked
+	if blocked and _showing:
+		_fade_to(false)
+
+
+func _stop_fade() -> void:
+	if _fade != null and _fade.is_valid():
+		_fade.kill()
+	_fade = null
+
+
+func _fade_to(show_labels: bool) -> void:
+	_stop_fade()
+	_showing = show_labels
+	mouse_behavior_recursive = MOUSE_BEHAVIOR_INHERITED if show_labels else MOUSE_BEHAVIOR_DISABLED
+	focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED if show_labels else FOCUS_BEHAVIOR_DISABLED
+	visible = true
+	_fade = create_tween()
+	_fade.tween_property(self, "modulate:a", 1.0 if show_labels else 0.0, 0.15 if show_labels else 0.12)
+	if not show_labels:
+		_fade.tween_callback(_hide_all_buttons)
+
+
+func _hide_immediately() -> void:
+	_stop_fade()
+	_showing = false
+	modulate.a = 0.0
+	_hide_all_buttons()
 
 
 func get_visible_callout_count() -> int:
-	if not visible:
+	if not _showing:
 		return 0
-	return _anchors.size()
+	var count := 0
+	for button: Button in _buttons.values():
+		if button.visible:
+			count += 1
+	return count
 
 
 func _process(_delta: float) -> void:
-	if _suppressed or _preview == null or not is_instance_valid(_preview):
+	if _suppressed or not is_instance_valid(_preview) or _preview.get_exploded_factor() < 0.22:
 		if visible:
-			_hide_all_buttons()
-			visible = false
+			_hide_immediately()
 		return
-	var fac := _preview.get_exploded_factor()
-	if fac < 0.22:
-		if visible:
-			_hide_all_buttons()
-			visible = false
+	# Freeze both pills and leaders during fade-out. Never sample a shrinking stage.
+	if _drawers_visible:
+		return
+	if not _preview.is_exploded_view():
+		if _showing:
+			_fade_to(false)
 		return
 
-	visible = true
-	var alpha := clampf((fac - 0.22) / 0.55, 0.0, 1.0)
-	modulate.a = alpha
 	_anchors = _preview.get_exploded_callouts(ThemeTokens.is_en())
 	_sync_callout_buttons()
 	queue_redraw()
+	if not _showing:
+		_fade_to(true)
 
 
 func _hide_all_buttons() -> void:
+	visible = false
 	_anchors.clear()
 	for raw_b in _buttons.values():
 		var b := raw_b as Button
@@ -95,6 +133,21 @@ func _style_callout_pill(b: Button) -> void:
 
 
 func _sync_callout_buttons() -> void:
+	var area := Rect2()
+	var inset := 0.0
+	if is_instance_valid(stage):
+		area = stage.get_global_rect()
+		# HBox sorting can lag behind the last drawer's hide by one frame.
+		# The HUD already spans the full Safe Area throughout the transition.
+		if is_instance_valid(safe_content):
+			area.position.x = safe_content.global_position.x
+			area.size.x = safe_content.size.x
+		area.position -= global_position
+		area = area.grow(-6.0)
+		if is_instance_valid(safe_content):
+			inset = area.size.x * 0.22
+		else:
+			inset = minf(area.size.x * 0.32, area.size.x * 0.5 - area.size.y * 0.70)
 	var cur_scale := ThemeTokens.ui_scale()
 	var need_restyle := absf(cur_scale - _styled_scale) > 0.02
 	if need_restyle:
@@ -122,13 +175,10 @@ func _sync_callout_buttons() -> void:
 		var bsz := b.get_combined_minimum_size()
 		var ppos: Vector2 = item["pill_pos"]
 		if is_instance_valid(stage):
-			# Keep labels in two stationary lanes inside the actual drawer boundaries.
-			var area := stage.get_global_rect().grow(-6.0)
 			var left := ["battery", "propellers", "frame", "camera"]
 			var right := ["antenna", "accessories", "lighting", "motors"]
 			var lane := left if gid in left else right
 			var row := lane.find(gid)
-			var inset := minf(area.size.x * 0.32, maxf(0.0, area.size.x * 0.5 - area.size.y * 0.70))
 			var dx := maxf(bsz.x * 0.5, inset)
 			ppos.x = area.position.x + dx if lane == left else area.end.x - dx
 			ppos.y = area.position.y + area.size.y * (row + 0.5) / 4.0
@@ -145,6 +195,8 @@ func _sync_callout_buttons() -> void:
 
 
 func _on_pill_pressed(gid: String) -> void:
+	if not _showing:
+		return
 	var b := _buttons.get(gid, null) as Button
 	if b == null:
 		return

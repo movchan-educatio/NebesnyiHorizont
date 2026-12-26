@@ -3731,6 +3731,7 @@ func _apply_responsive_layout() -> void:
 
 	var prev_short := _short_mode
 	_compact_mode = vp_sz.x < 1160.0 or vp_sz.y < 640.0 or ThemeTokens.is_volt_style()
+	_exploded_overlay.safe_content = _hud_root if _compact_mode else null
 	_short_mode = vp_sz.y < 640.0
 	var very_narrow := vp_sz.x < 920.0
 	var sq := ThemeTokens.btn_h(42)
@@ -3929,12 +3930,20 @@ func _sync_camera_stage() -> void:
 
 
 func _apply_drawer_visibility(animate: bool = false) -> void:
-	var can_anim := animate and is_inside_tree() and DisplayServer.get_name() != "headless"
+	var can_anim := animate and is_inside_tree()
 	var show_left := (not _compact_mode) or _left_drawer_open
 	var show_right := (not _compact_mode) or _right_drawer_open
 
+	# Leave an automatic part close-up with the last drawer. Keep manual orbits intact.
+	var closing_last := not show_left and not show_right and (_left_panel.visible or _right_panel.visible)
+	if closing_last and is_exploded_view():
+		var camera := _preview.get_workshop_camera()
+		if camera != null and camera.get_active_view() == "FOCUS":
+			camera.reset_view()
+
 	_set_drawer_panel_state(_left_panel, show_left, _left_target_w, can_anim, true)
 	_set_drawer_panel_state(_right_panel, show_right, _right_target_w, can_anim, false)
+	_sync_callout_drawers()
 
 	if _toggle_left_btn != null:
 		ThemeTokens.apply_button(_toggle_left_btn, "selected" if _left_drawer_open else "ghost", 10, 6, 6)
@@ -3942,6 +3951,12 @@ func _apply_drawer_visibility(animate: bool = false) -> void:
 	if _toggle_right_btn != null:
 		ThemeTokens.apply_button(_toggle_right_btn, "selected" if _right_drawer_open else "ghost", 10, 6, 6)
 		ThemeTokens.set_button_icon(_toggle_right_btn, "inspector", 22, true)
+
+
+func _sync_callout_drawers() -> void:
+	# Fixed desktop columns stay in the layout. Sliding drawers block callouts
+	# until the last closing panel has actually left the HBox.
+	_exploded_overlay.set_drawers_visible(_compact_mode and (_left_panel.visible or _right_panel.visible))
 
 
 func _set_drawer_panel_state(panel: PanelContainer, open: bool, target_w: float,
@@ -3978,6 +3993,7 @@ func _set_drawer_panel_state(panel: PanelContainer, open: bool, target_w: float,
 		tw.chain().tween_callback(func():
 			if is_instance_valid(panel):
 				panel.visible = false
+				_sync_callout_drawers()
 		)
 	if is_left:
 		_left_drawer_tween = tw

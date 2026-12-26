@@ -60,6 +60,72 @@ func _wait_frames(n: int = 4) -> void:
 		await get_tree().process_frame
 
 
+func _check_drawer_callouts(ws: DroneWorkshopScript) -> void:
+	var overlay := ws._exploded_overlay
+	ws._preview.get_workshop_camera().set_auto_rotate(false)
+	ws.set_exploded_view(true, true)
+	await get_tree().create_timer(0.35).timeout
+	var wide := overlay.stage.get_global_rect()
+	var positions := {}
+	var outside_center := true
+	for b: Button in overlay._buttons.values():
+		if b.visible:
+			positions[b] = b.position.x
+			var rect := b.get_global_rect()
+			outside_center = outside_center and wide.encloses(rect) and (
+					rect.end.x < wide.get_center().x - wide.size.x * 0.15 or
+					rect.position.x > wide.get_center().x + wide.size.x * 0.15)
+	_check(positions.size() == 8 and outside_center, "All eight pills flank the mobile stage inside Safe Area")
+
+	for toggle: Callable in [ws._on_toggle_right_drawer, ws._on_toggle_left_drawer]:
+		toggle.call()
+		var stationary := true
+		for b: Button in positions:
+			stationary = stationary and b.get_mouse_filter_with_override() == Control.MOUSE_FILTER_IGNORE
+		var opening := get_tree().create_timer(0.25)
+		while opening.time_left > 0:
+			await get_tree().process_frame
+			for b: Button in positions:
+				stationary = stationary and is_equal_approx(b.position.x, positions[b])
+		_check(not overlay.visible and is_zero_approx(overlay.modulate.a), "Drawer hides the complete overlay")
+		toggle.call()
+		var until := get_tree().create_timer(0.42)
+		while until.time_left > 0:
+			await get_tree().process_frame
+			if overlay.visible:
+				stationary = stationary and not ws._left_panel.visible and not ws._right_panel.visible
+				for b: Button in positions:
+					stationary = stationary and is_equal_approx(b.position.x, positions[b])
+		_check(stationary and overlay.get_visible_callout_count() == 8 and is_equal_approx(overlay.modulate.a, 1.0),
+				"First visible frame uses full-width lanes after " + str(toggle.get_method()))
+
+	# Reverse the fade repeatedly, then switch sides during the closing animation.
+	for i in 8:
+		ws.set_drawers_open(i % 2 == 0, i % 2 == 1)
+		await _wait_frames(2)
+		ws.set_drawers_open(false, false)
+		await _wait_frames(2)
+	ws.set_drawers_open(false, true, true)
+	await _wait_frames(2)
+	ws.set_drawers_open(true, false, true)
+	await get_tree().create_timer(0.28).timeout
+	_check(not overlay.visible and is_zero_approx(overlay.modulate.a), "Switching drawers keeps callouts hidden")
+	ws.set_drawers_open(false, false, true)
+	await get_tree().create_timer(0.45).timeout
+	_check(overlay.get_visible_callout_count() == 8 and is_equal_approx(overlay.modulate.a, 1.0),
+			"Rapid reversals restore all eight interactive callouts")
+	var battery := overlay.get_node_or_null("ExplodedCallout_battery") as Button
+	if battery != null:
+		_check(battery.get_mouse_filter_with_override() == Control.MOUSE_FILTER_STOP, "Restored pill receives taps")
+		overlay._on_pill_pressed("battery")
+		await get_tree().create_timer(0.45).timeout
+		_check(ws._right_panel.visible and not overlay.visible, "Part inspector hides callouts")
+		ws._on_toggle_right_drawer()
+		await get_tree().create_timer(0.55).timeout
+		_check(overlay.get_visible_callout_count() == 8, "Closing part inspector restores the full assembly")
+	ws.set_exploded_view(false, true)
+
+
 func _capture_viewport(vp: Viewport, shot_dir: String, filename: String) -> Image:
 	if shot_dir.is_empty() or DisplayServer.get_name() == "headless":
 		return null
@@ -447,13 +513,13 @@ func _run() -> void:
 	# ==================================================================
 	# 9. MOBILE SAFE AREA VERIFICATION FOR STAGE 8 CONTROLS (1280x590 iPhone Notch)
 	# ==================================================================
-	var orig_win_sz := DisplayServer.window_get_size()
 	Global.menu_settings["workshop_force_volt_preview"] = true
-	if DisplayServer.get_name() != "headless":
-		DisplayServer.window_set_size(Vector2i(1280, 590))
-		await _wait_frames(6)
+	var phone := SubViewport.new()
+	phone.size = Vector2i(1280, 590)
+	phone.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(phone)
 	var mob := TestSafeWorkshopS8.new()
-	add_child(mob)
+	phone.add_child(mob)
 	await _wait_frames(8)
 	mob.refresh_safe_area()
 	mob.set_drawers_open(false, false, false)
@@ -464,17 +530,16 @@ func _run() -> void:
 	var safe_rect := Rect2(safe_l, 0.0, msz.x - safe_l, msz.y - safe_b)
 	_check(_check_controls_inside_safe(mob._hud_margin, safe_rect, "stage8_mobile_closed"),
 			"All Stage 8 Top Bar & Camera Strip buttons stay strictly inside mobile Safe Area")
+	await _check_drawer_callouts(mob)
 	if render_shots:
 		mob._on_category_selected("quick")
 		mob.set_drawers_open(false, true, false)
 		await _wait_frames(6)
-		await _capture_viewport(get_viewport(), shot_dir, "10_quick_studio_mobile_safe.png")
-	mob.queue_free()
+		await _capture_viewport(phone, shot_dir, "10_quick_studio_mobile_safe.png")
+	phone.queue_free()
 	await _wait_frames(4)
 
 	# Cleanup & restore original settings
-	if DisplayServer.get_name() != "headless":
-		DisplayServer.window_set_size(orig_win_sz)
 	Global.menu_settings["workshop_force_volt_preview"] = orig_volt
 	Global.menu_settings["workshop_env_style"] = orig_env_style
 	Graphics.apply_quality_preset(orig_quality)
