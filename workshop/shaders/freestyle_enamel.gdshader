@@ -3,6 +3,7 @@ render_mode cull_disabled, specular_schlick_ggx;
 
 // The same scale on every panel, independent of imported UV islands.
 uniform int edition;
+uniform bool studio_five = false;
 uniform int surface_kind; // 0 enamel, 1 wrap, 2 carbon, 3 textile, 4 satin, 5 trim, 6 curved shells
 uniform vec3 accent : source_color;
 uniform vec3 center;
@@ -78,6 +79,9 @@ void fragment() {
 	if (surface_kind == 6) { p = vec2(pos.x+.55*pos.z,pos.y+.41*pos.z); }
 	vec3 rel = (pos-center)/extent;
 	vec2 panel = n.y>max(n.x,n.z) ? rel.xz : (n.x>n.z ? rel.zy : rel.xy);
+	if (studio_five && (surface_kind==1 || surface_kind==7 || surface_kind==8)) {
+		panel = UV;
+	}
 	float facing = abs(dot(NORMAL,VIEW));
 	float edge = pow(1.-min(facing,1.),3.);
 	vec2 loom = vec2(p.x+p.y,p.x-p.y)*170.;
@@ -92,8 +96,25 @@ void fragment() {
 	float rough = .29;
 	float metal = .26;
 	float coat = .48;
-	if(surface_kind == 3) {
+	if(surface_kind==10) {
+		// Brushed anodized metal, with narrow reflections from the studio strips.
+		vec3 reflected = reflect(-VIEW,NORMAL);
+		float key = pow(max(0.,dot(normalize(reflected.xz),normalize(vec2(-.91,.42)))),36.);
+		float rim = pow(max(0.,dot(normalize(reflected.xz),normalize(vec2(.93,-.31)))),72.);
+		float brush = hash(vec2(floor(pos.y*3100.),.5));
+		c = vec3(.045,.051,.062)*(.77+.32*brush);
+		glow = (vec3(.112,.135,.16)*key+mix(vec3(.18),accent*.38,.63)*rim)*(.84+.25*brush);
+		rough = .23+.12*brush;
+		metal = .84;
+		coat = .22;
+	} else if(surface_kind == 3) {
 		c = vec3(.019,.024,.035)*(.96+.35*weave);
+		if (studio_five) {
+			float stitch = abs(abs(pos.z-center.z)-.072);
+			float hem = smoothstep(.008,.009,stitch)*(1.-smoothstep(.010,.011,stitch));
+			c *= .73+.50*weave+hem*.93;
+			c += vec3(.012,.013,.015)*hem;
+		}
 		c += accent*.34*smoothstep(.76,.86,abs(rel.z))*(1.-smoothstep(.89,.96,abs(rel.z)));
 		rough = .74;
 		metal = .0;
@@ -112,10 +133,19 @@ void fragment() {
 		c = mix(vec3(.43,.089,.015),vec3(.88,.31,.067),.45+grain*.11);
 		metal = .61;
 		if(surface_kind==1) {
-			float d = abs(panel.x-.24*panel.y+.09);
+			float d = studio_five ? abs(rel.x+.24*rel.y-.23) : abs(panel.x-.24*panel.y+.09);
 			float bands = 1.-smoothstep(.105,.12,d)+.78*(1.-smoothstep(.012,.027,abs(d-.183)));
 			c = mix(vec3(.042,.059,.081),c,max(bands,border*.64));
 			rough = .43-bands*.21;
+		}
+	} else if(studio_five && edition==2) {
+		c = vec3(.26,.285,.32);
+		metal = .74;
+		rough = .23;
+		if(surface_kind==8) {
+			c = vec3(.022,.033,.041);
+			float trace = smoothstep(.89,.98,abs(sin(panel.y*16.+floor(panel.x*4.))));
+			c += vec3(.38,.24,.09)*trace*.58;
 		}
 	} else if(edition == 1) {
 		vec2 q = p*15. + vec2(3.2,9.9);
@@ -127,13 +157,31 @@ void fragment() {
 		c += vec3(.34,.023,.66)*dust;
 		glow = vec3(.21,.033,.39)*dust+vec3(.19,.45,.96)*pow(dust,3.);
 		glow += vec3(.78,.86,1.)*(1.92*stars(p*60.)+.48*stars(p*153.));
+		if(studio_five) {
+			float gas = clouds(p*32.+fog*1.9);
+			float cloud = exp(-4.3*abs(2.*gas-1.07)) * smoothstep(.24,.69,filaments);
+			vec3 nebula = mix(vec3(.45,.056,.39),vec3(.018,.42,.65),smoothstep(.29,.69,fog));
+			c = c*.23+nebula*cloud*.42;
+			glow = glow*.53+nebula*cloud*.47+vec3(.85,.83,.74)*pow(cloud,4.);
+		}
 	} else if(edition == 3) {
 		vec2 q = p*29.;
 		float water = clouds(q*.6);
 		float lace = abs(sin(q.y*3.+water*14.)+cos(q.x*3.+water*11.));
 		c = mix(vec3(.002,.016,.051),vec3(.003,.22,.29),water*water*1.8);
 		glow = vec3(.0,.48,.57)*(.18*exp(-6.*lace)+.62*stars(q*3.));
-		if(surface_kind==1) {
+		if(studio_five) {
+			c *= .61;
+			glow *= .52;
+			glow += vec3(.13,.86,.96)*stars(p*94.);
+			if(surface_kind==1 && n.y<.52) {
+				vec2 uv = panel*vec2(n.x>n.z ? 1.32 : .90,.87)-vec2(.0,.25);
+				glow += medusa(uv)*.82;
+			}
+			if(surface_kind==7 && n.y<.79) {
+				glow += medusa(panel*vec2(1.37,.72)-vec2(.0,.20))*.86;
+			}
+		} else if(surface_kind==1) {
 			vec2 uv = panel*vec2(.91,.80)+vec2(.01,-.22);
 			if(n.x>n.z && n.x>n.y) {uv.x *= 1.64;}
 			glow += medusa(uv);
@@ -147,6 +195,12 @@ void fragment() {
 		c = vec3(.014,.006,.033)+vec3(.064,.011,.16)*f*f;
 		c *= 1.+.25*weave;
 		glow = vec3(.30,.012,.87)*exp(-5.4*channel)+vec3(.75,.29,1.92)*arc;
+		if (studio_five) {
+			float haze = clouds(p*67.+f*3.);
+			glow *= .58+haze*.6;
+			glow += vec3(.46,.016,.37)*exp(-3.*fork)*haze;
+			glow += vec3(1.,.33,.77)*stars(p*105.)*.61;
+		}
 	}
 	if(surface_kind==2 || surface_kind==6) {
 		float strength = edition==0 ? .0 : (edition==4 ? .29 : .48);
@@ -160,9 +214,48 @@ void fragment() {
 		c = mix(c,accent*.55,trim);
 		glow = glow*(.29+.29*(1.-smoothstep(.52,.76,abs(rel.y))))+accent*trim*.23;
 	}
+	if(studio_five) {
+		if(surface_kind==2 || (surface_kind==9 && edition!=2)) {
+			float amount = surface_kind==2 ? .033 : .19;
+			c = mix(vec3(.014,.019,.025),c,amount)*(.92+.47*weave);
+			glow *= amount;
+			if(edition==2) { c = vec3(.085,.097,.11); }
+		}
+		if(surface_kind==6 || surface_kind==7 || surface_kind==8 || surface_kind==1) {
+			rough = .18;
+			coat = .91;
+			metal = .19;
+			glow += accent*edge*.22;
+		}
+	}
 	if(surface_kind==1) {
 		c += border*vec3(.044,.055,.064);
 		rough -= border*.08;
+	}
+	if(studio_five) {
+		if(surface_kind==2 || surface_kind==3 || surface_kind==9) {
+			rough = surface_kind==3 ? .78 : .51+.06*weave;
+			coat = .04;
+			metal = surface_kind==3 ? .0 : .15;
+			c *= .76;
+			SPECULAR = .26;
+			if(surface_kind==9 && edition==0) {c = vec3(.026,.032,.039)*(.96+.3*weave);}
+		}
+		if(surface_kind==1 || surface_kind==8 || surface_kind==7) {
+			float shade = smoothstep(.0,.31,1.-abs(panel.x)) * smoothstep(.0,.24,1.-abs(panel.y));
+			c *= .47+.34*shade;
+			glow *= .53+.28*shade;
+			coat = .57;
+			rough = .26;
+			if(surface_kind==1) {
+				float seam = max(abs(panel.x),abs(panel.y));
+				float piping = exp(-110.*abs(seam-.856));
+				float lip = smoothstep(.84,.93,seam);
+				c = mix(c,vec3(.022,.029,.04),lip*.61);
+				glow = glow*(1.-lip*.47)+accent*piping*.12;
+				rough = .19+.08*lip;
+			}
+		}
 	}
 	ALBEDO = c*(1.+grain*.082);
 	METALLIC = metal;

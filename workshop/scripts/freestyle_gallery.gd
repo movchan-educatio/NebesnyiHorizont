@@ -5,6 +5,7 @@ const Studio = preload("res://workshop/scenes/workshop_environment.tscn")
 const Enamel = preload("res://workshop/shaders/freestyle_enamel.gdshader")
 const Crystal = preload("res://workshop/shaders/freestyle_crystal.gdshader")
 const Lens = preload("res://workshop/shaders/workshop_lens_optics.gdshader")
+const StudioFive = preload("res://workshop/scripts/freestyle_five.gd")
 const SIZES := [3, 5, 7]
 const NAMES := ["Factory", "Galaxy", "Crystal", "Abyss", "Violet Storm"]
 const ACCENTS := ["ffa453", "839aff", "d2e2eb", "33f6e2", "bb63ff"]
@@ -22,6 +23,7 @@ var panels: Dictionary = {}
 var finishes: Dictionary = {}
 var current := 0
 var size_id := 5
+var five: StudioFive
 
 static func launcher(inches: int, en: bool) -> Button:
 	var button := Button.new()
@@ -94,6 +96,9 @@ func load_exhibit(inches: int) -> void:
 	model.position -= bounds.get_center()*factor
 	bounds = AABB(-bounds.size*factor*.5,bounds.size*factor)
 	studio.fit_floor_to_bounds(bounds)
+	five = null
+	if inches == 5:
+		podium.scale *= 1.16
 	var contacts := PackedVector4Array()
 	var r: float = podium.scale.x
 	for mi: MeshInstance3D in meshes:
@@ -118,8 +123,27 @@ func load_exhibit(inches: int) -> void:
 			contacts.append(Vector4(p.x/r,p.z/r,.86,62.))
 	if contacts.size()==4:
 		podium.material_override.set_shader_parameter("supports",contacts)
+	camera.fov = 27.
 	camera.position = Vector3(.59,.51,-.85).normalized()*2.20
 	camera.look_at(Vector3(-.049,-.102 if inches==3 else -.082,0.))
+	var key: DirectionalLight3D = studio.get_node("KeyLight")
+	var light: Environment = studio.get_node("WorldEnvironment").environment
+	key.rotation_degrees = Vector3(-48,-123,0) if inches==5 else Vector3(-42,36,0)
+	key.light_energy = 1.35 if inches==5 else 1.06
+	key.shadow_opacity = .72 if inches==5 else .55
+	light.ssao_enabled = inches==5 and RenderingServer.get_current_rendering_method()=="forward_plus"
+	if inches == 5:
+		light.ssao_radius = .106
+		light.ssao_intensity = 4.
+		light.ssao_power = 2.1
+		light.ssao_detail = 1.2
+		light.ssao_light_affect = .83
+		five = StudioFive.new()
+		five.build(model,meshes,panels)
+		var target := five.origin-Vector3.UP*.024
+		camera.fov = 16.
+		camera.position = target+Vector3(-.53,.539,-.85).normalized()*3.22
+		camera.look_at(target)
 	select_finish(current)
 
 func select_finish(index: int) -> void:
@@ -127,15 +151,21 @@ func select_finish(index: int) -> void:
 		return
 	current = index
 	var tint := Color(ACCENTS[index])
+	if five:
+		five.apply(index,tint)
 	if not finishes.has(index):
 		finishes[index] = _make_finish(index,tint)
 	for mi: MeshInstance3D in panels:
 		mi.material_override = finishes[index][mi]
 	var deck := podium.material_override as ShaderMaterial
-	deck.set_shader_parameter("power",.69)
+	deck.set_shader_parameter("studio_five",five!=null)
+	deck.set_shader_parameter("power",.82 if five else .69)
 	deck.set_shader_parameter("ticks",true)
 	deck.set_shader_parameter("accent",tint)
-	studio.get_node("RimLight").light_color = Color.WHITE.lerp(tint,.45)
+	var rim: DirectionalLight3D = studio.get_node("RimLight")
+	rim.light_color = Color.WHITE.lerp(tint,.57 if five else .45)
+	rim.rotation_degrees = Vector3(-17,67,0) if five else Vector3(-16,-148,0)
+	rim.light_energy = 1.43 if five else .94
 	for i in NAMES.size():
 		tiles[i].set_pressed_no_signal(i==index)
 	for i in SIZES.size():

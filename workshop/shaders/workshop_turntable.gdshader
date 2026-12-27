@@ -4,6 +4,7 @@ render_mode cull_back;
 uniform vec3 accent : source_color;
 uniform float power;
 uniform bool ticks;
+uniform bool studio_five = false;
 uniform vec4 supports[4];
 varying vec3 local;
 
@@ -50,4 +51,17 @@ void fragment() {
 	SPECULAR = 0.16*contact;
 	AO = contact;
 	EMISSION = accent*power*(ring+0.075*exp(-38.0*abs(r-0.886)));
+	if (studio_five) {
+		float channel = line(r-.471,.0023,aa)+line(r-.856,.0018,aa)+line(r-.72,.0011,aa);
+		float bolt = length(vec2(r-.81,angular*.81));
+		float head = line(bolt-.007,.002,aa);
+		float recess = line(bolt,.009,aa);
+		float light_pool = smoothstep(-.71,.78,dot(p,vec2(.48,.88)));
+		float lathe = sin(1400.*r)*.019;
+		ALBEDO *= (.72+.61*light_pool+lathe+.15*grain)*(1.-.73*channel-.68*recess);
+		ALBEDO += vec3(.036)*head + vec3(.021)*line(r-.475,.0008,aa);
+		ROUGHNESS = .63-.17*light_pool-.24*head+.035*grain;
+		METALLIC = .34+.25*rim+.36*head;
+		EMISSION += accent*power*.16*exp(-42.*abs(r-.886));
+	}
 }
