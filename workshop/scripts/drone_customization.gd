@@ -123,6 +123,8 @@ static func _save_to_disk() -> Error:
 
 
 static func has_custom_config(preset_index: int) -> bool:
+	if not FullVersion.style_allowed(false):
+		return false
 	_ensure_loaded()
 	if not _active_by_preset.has(preset_index):
 		return false
@@ -131,6 +133,8 @@ static func has_custom_config(preset_index: int) -> bool:
 
 
 static func get_active_config(preset_index: int, drone_id: String = "") -> ConfigScript:
+	if not FullVersion.style_allowed(false):
+		return ConfigScript.create_default(preset_index, drone_id)
 	_ensure_loaded()
 	if _active_by_preset.has(preset_index):
 		return (_active_by_preset[preset_index] as ConfigScript).clone_config()
@@ -155,6 +159,8 @@ static func _clear_legacy_freestyle_entry(preset_index: int) -> void:
 
 
 static func save_active_config(preset_index: int, config: ConfigScript) -> Error:
+	if not FullVersion.allows(Progress.drone_unlock_id(preset_index)) or not FullVersion.style_allowed(config == null or config.is_factory()):
+		return ERR_UNAUTHORIZED
 	_ensure_loaded()
 	if config == null or config.is_factory():
 		_active_by_preset.erase(preset_index)
@@ -189,6 +195,8 @@ static func get_last_recovery_notice() -> String:
 
 
 static func get_active_build_name(preset_index: int) -> String:
+	if not FullVersion.style_allowed(false):
+		return ""
 	_ensure_loaded()
 	if not _active_by_preset.has(preset_index):
 		return ""
@@ -201,6 +209,8 @@ static func get_active_build_name(preset_index: int) -> String:
 ## Gently accumulates post-flight dust/grime after real flights (Section 26-D / CLEAN DRONE).
 ## Never modifies physics or unlocks; players can wash off accumulated grime anytime in Workshop.
 static func record_flight_wear(preset_index: int, flight_seconds: float, low_alt_ratio: float = 0.4) -> float:
+	if not FullVersion.style_allowed(false):
+		return 0.0
 	if flight_seconds < 15.0:
 		return 0.0
 	_ensure_loaded()
@@ -214,6 +224,8 @@ static func record_flight_wear(preset_index: int, flight_seconds: float, low_alt
 
 ## Resets wear, dirt, scratches, and accumulated flight grime to spotless Factory New.
 static func clean_drone_active(preset_index: int) -> Error:
+	if not FullVersion.style_allowed(false):
+		return ERR_UNAUTHORIZED
 	_ensure_loaded()
 	if not _active_by_preset.has(preset_index):
 		return OK

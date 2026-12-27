@@ -168,7 +168,9 @@ func update_selection(active_preset_id: String, working_config: ConfigScript) ->
 		var selected := (str(pid) == _active_preset_id) or (str(pid) == "factory" and is_factory)
 		card.add_theme_stylebox_override("panel", ThemeTokens.style_card(selected, ThemeTokens.gap(6), ThemeTokens.gap(6)))
 		ThemeTokens.apply_button(btn, "selected" if selected else "default", 8, ThemeTokens.gap(7), ThemeTokens.gap(4))
-		if selected:
+		if not FullVersion.style_allowed(pid == "factory"):
+			ThemeTokens.set_button_icon(btn, "lock", 16, false)
+		elif selected:
 			ThemeTokens.set_button_icon(btn, "check", 16, false)
 		else:
 			btn.icon = null
@@ -381,7 +383,9 @@ func _build_presets_tab() -> void:
 		apply_b.clip_text = true
 		apply_b.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
 		ThemeTokens.apply_button(apply_b, "selected" if selected else "default", 8, ThemeTokens.gap(7), ThemeTokens.gap(4))
-		if selected:
+		if not FullVersion.style_allowed(pdef.id == "factory"):
+			ThemeTokens.set_button_icon(apply_b, "lock", 16, false)
+		elif selected:
 			ThemeTokens.set_button_icon(apply_b, "check", 16, false)
 		apply_b.pressed.connect(func(): preset_selected.emit(pdef.id))
 		btn_row.add_child(apply_b)
@@ -1018,6 +1022,9 @@ func _build_design_code_card(en: bool) -> void:
 	ThemeTokens.set_button_icon(exp_btn, "copy", 17, false)
 	exp_btn.pressed.connect(func():
 		if _working_config == null:
+			return
+		if not FullVersion.style_allowed(_working_config.is_factory()):
+			FullVersion.show_offer()
 			return
 		var code := DesignCodeScript.encode(_working_config)
 		_last_exported_code = code

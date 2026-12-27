@@ -467,7 +467,44 @@ class RateCurve extends Control:
 
 
 # ---------------------------------------------------------------- Lifecycle
+var _version_button: Button
+
+
+func _refresh_version_button() -> void:
+	if not is_instance_valid(_version_button):
+		return
+	_version_button.text = "FULL VERSION" if MenuUI.is_english() else "ПОВНА ВЕРСІЯ"
+	_version_button.icon = MenuIcons.icon_check(VoltThemeScript.GOOD, 22) if FullVersion.owned else MenuIcons.icon_star(VoltThemeScript.YELLOW, 22)
+
+
+func _on_access_changed() -> void:
+	_refresh_version_button()
+	if not has_meta("embedded_pause") and not FullVersion.allows(Progress.drone_unlock_id(Global.drone_preset)):
+		DroneCatalog.apply(DroneCatalog.DEFAULT_STOCK_PRESET, false)
+	if not FullVersion.allows(Progress.map_unlock_id(_selected_map)):
+		_selected_map = "ruins"
+	if not FullVersion.mission_allowed(_selected_mission, _selected_special):
+		_selected_mission = FullVersion.FREE_MISSIONS[0]
+		_selected_special = 0
+	_hero_loaded_rev = -1
+	_hangar_loaded_rev = -1
+	_update_hero_drone_info(Global.drone_preset)
+	if is_instance_valid(_maps_row):
+		_update_map_cards(_maps_row)
+		_update_play_modes(_play_modes_row)
+		_refresh_mobile_mission_strip()
+	if is_instance_valid(_hangar_list_container):
+		_update_hangar_list_styles()
+		_update_hangar_info(_hangar_preview_idx)
+		_refresh_paint()
+	if _current in ["drone", "styles"]:
+		_load_hangar_model(_hangar_preview_idx)
+	elif _current == "main":
+		_load_hero_model(Global.drone_preset)
+
+
 func _ready() -> void:
+	FullVersion.access_changed.connect(_on_access_changed)
 	if not Graphics.eco_mode_changed.is_connected(_on_eco_mode_changed):
 		Graphics.eco_mode_changed.connect(_on_eco_mode_changed)
 	_bg_tex = _safe_texture("res://Assets/Branding/mobile_menu_bg.png")
@@ -490,6 +527,8 @@ func _ready() -> void:
 	var embedded := has_meta("embedded_pause")
 	if not embedded:
 		Global.load_menu_settings()
+		if not FullVersion.allows(Progress.drone_unlock_id(Global.drone_preset)):
+			DroneCatalog.apply(DroneCatalog.DEFAULT_STOCK_PRESET, false)
 	if Global.menu_settings.has("selected_map"):
 		var sm := str(Global.menu_settings["selected_map"])
 		if not sm.is_empty():
@@ -510,8 +549,8 @@ func _ready() -> void:
 	if not map_valid:
 		_selected_map = "oilrig"
 	if not Progress.is_unlocked(Progress.map_unlock_id(_selected_map)):
-		_selected_map = "oilrig"
-		Global.menu_settings["selected_map"] = "oilrig"
+		_selected_map = "ruins" if FullVersion.enabled else "oilrig"
+		Global.menu_settings["selected_map"] = _selected_map
 	# Нафтова платформа — тільки фрістайл (без бою й туторіалу).
 	if not embedded and _is_freestyle_map(_selected_map):
 		_selected_mode = Global.PlayMode.TRAINING
@@ -543,7 +582,9 @@ func _ready() -> void:
 		Graphics.set_power_state(Graphics.PowerState.MENU)
 	if not Progress.coins_changed.is_connected(_on_mobile_coins_changed):
 		Progress.coins_changed.connect(_on_mobile_coins_changed)
-	if not Global.is_mission_unlocked(_selected_mission):
+	if not FullVersion.mission_allowed(_selected_mission):
+		_selected_mission = FullVersion.FREE_MISSIONS[0]
+	elif not Global.is_mission_unlocked(_selected_mission):
 		_selected_mission = 1 if Global.campaign_is_complete() else Global.campaign_unlocked_mission()
 	if not embedded:
 		Global.play_mode = _selected_mode
@@ -1984,6 +2025,13 @@ func _build_3d_hero() -> Control:
 	quick_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	quick_row.add_theme_constant_override("separation", _gap(6))
 	right_cluster.add_child(quick_row)
+	if FullVersion.enabled and not is_pause_mode:
+		_version_button = _button("", 56, false, "active_soft")
+		_version_button.name = "FullVersion"
+		_version_button.add_theme_font_size_override("font_size", _fs_small(14))
+		_version_button.pressed.connect(FullVersion.show_offer)
+		quick_row.add_child(_version_button)
+		_refresh_version_button()
 
 	var tut_need := not Global.is_tutorial_completed()
 	var tut_txt := ("TUTORIAL" if is_en else "НАВЧАННЯ") if not tut_need \
@@ -1999,7 +2047,7 @@ func _build_3d_hero() -> Control:
 		_selected_mode = Global.PlayMode.TUTORIAL
 		_selected_map = "ruins"
 		if DroneCatalog.is_uman(Global.drone_preset):
-			DroneCatalog.apply(0)
+			DroneCatalog.apply(DroneCatalog.first_combat_index())
 		_launch()
 	)
 	quick_row.add_child(tut_btn)
@@ -2403,8 +2451,9 @@ func _update_hero_drone_info(preset_idx: int) -> void:
 			_hero_drone_specs.text = "МАСА %dГ  //  ТЯГА %.1f:1  //  %d KV" % [mass, twr, kv]
 	if _hero_index_lbl != null and is_instance_valid(_hero_index_lbl):
 		# Number airframes by canonical menu display order (3", 5", 7" -> 01..03 / 16).
-		var tot := maxi(DroneCatalog.count(), 1)
-		var pos := DroneCatalog.display_position(preset_idx)
+		var order := DroneCatalog.allowed_for_map() if FullVersion.enabled else DroneCatalog.menu_display_order()
+		var tot := maxi(order.size(), 1)
+		var pos := maxi(order.find(preset_idx), 0)
 		_hero_index_lbl.text = "%02d / %02d" % [pos + 1, tot]
 	_update_perf_bars(_hero_perf_bars, p)
 	_refresh_tilt_row("hero")
@@ -3722,6 +3771,9 @@ func _on_mobile_coins_changed(value: int) -> void:
 
 
 func _try_confirm_unlock(uid: String, status_lbl: Label = null) -> bool:
+	if not FullVersion.allows(uid):
+		FullVersion.show_offer()
+		return false
 	if Progress.is_unlocked(uid):
 		_pending_unlock_id = ""
 		return true
@@ -3815,7 +3867,7 @@ func _build_mobile_mission_strip(parent: VBoxContainer, is_en: bool) -> void:
 		var b := _button("TAC-%02d" % m_id, 34, _selected_special == 0 and _selected_mission == m_id)
 		b.custom_minimum_size = Vector2(_ui_sz(82), _fs(34))
 		b.add_theme_font_size_override("font_size", _fs(13))
-		b.disabled = not unlocked
+		b.disabled = not (unlocked or FullVersion.enabled)
 		b.modulate = Color(1, 1, 1, 1 if unlocked else 0.45)
 		b.pressed.connect(_select_mobile_mission.bind(m_id, 0))
 		strip.add_child(b)
@@ -3843,6 +3895,9 @@ func _build_mobile_mission_strip(parent: VBoxContainer, is_en: bool) -> void:
 
 
 func _select_mobile_mission(mission_id: int, special_id: int) -> void:
+	if not FullVersion.mission_allowed(mission_id, special_id):
+		FullVersion.show_offer()
+		return
 	var target_special := clampi(special_id, 0, 13)
 	if target_special >= 11:
 		var uid := "mode_special_%d" % target_special
@@ -3886,7 +3941,7 @@ func _refresh_mobile_mission_strip() -> void:
 			var m_stars := int(mrec.get("stars", 0)) if bool(mrec.get("completed", false)) else 0
 			b.text = ("TAC-%02d [%d*]" % [m_id, m_stars]) if m_stars > 0 else ("TAC-%02d" % m_id)
 			b.icon = null if unlocked else MenuIcons.icon_lock(VoltThemeScript.YELLOW, 14)
-			b.disabled = not unlocked
+			b.disabled = not (unlocked or FullVersion.enabled)
 			b.modulate = Color(1, 1, 1, 1 if unlocked else 0.45)
 			_apply_button_primary_style(b, _selected_special == 0 and _selected_mission == m_id)
 	var op_prefix := "OP" if is_en else "СО"
@@ -3897,8 +3952,8 @@ func _refresh_mobile_mission_strip() -> void:
 			var s_stars := int(srec.get("stars", 0)) if bool(srec.get("completed", false)) else 0
 			var suffix := (" [%d*]" % s_stars) if s_stars > 0 else ""
 			var lock_txt := ""
-			var is_locked_spec := false
-			if s_id >= 11:
+			var is_locked_spec := not FullVersion.mission_allowed(-1, s_id)
+			if not FullVersion.enabled and s_id >= 11:
 				var suid := "mode_special_%d" % s_id
 				var scost := Progress.price_of(suid)
 				if not Progress.is_unlocked(suid) and scost > 0:
@@ -4326,7 +4381,10 @@ func _update_map_cards(row: HBoxContainer) -> void:
 		if b != null:
 			var uid := Progress.map_unlock_id(mid)
 			var cost := Progress.price_of(uid)
-			if not Progress.is_unlocked(uid) and cost > 0:
+			if not FullVersion.allows(uid):
+				b.icon = MenuIcons.icon_lock(VoltThemeScript.YELLOW, 18)
+				b.text = "FULL VERSION" if is_en else "ПОВНА ВЕРСІЯ"
+			elif not Progress.is_unlocked(uid) and cost > 0:
 				b.icon = MenuIcons.icon_lock(VoltThemeScript.YELLOW, 16)
 				b.add_theme_constant_override("h_separation", _gap(6))
 				if _pending_unlock_id == uid:
@@ -4368,6 +4426,11 @@ func _open_drone_workshop(preset_idx: int) -> void:
 
 
 func _launch(combat_training: bool = false) -> void:
+	if not FullVersion.allows(Progress.map_unlock_id(_selected_map)) \
+			or not FullVersion.allows(Progress.drone_unlock_id(1 if combat_training else Global.drone_preset)) \
+			or (_selected_mode == Global.PlayMode.COMBAT and not FullVersion.mission_allowed(_selected_mission, _selected_special)):
+		FullVersion.show_offer()
+		return
 	if _async_load_active or _handing_off_loading:
 		return
 	_flush_pending_menu_saves()
@@ -4575,12 +4638,11 @@ func _build_drone() -> void:
 	if allowed.find(Global.drone_preset) < 0:
 		DroneCatalog.apply(allowed[0])
 	_hangar_preview_idx = Global.drone_preset
-	# Include locked purchasable airframes (presets 13-15) in the showroom list
-	# so mobile players can inspect and unlock them with local coins.
+	# Keep locked airframes available for 3D inspection.
 	var hangar_list: Array[int] = allowed.duplicate()
 	for idx_all in DroneCatalog.menu_display_order():
 		var duid := Progress.drone_unlock_id(idx_all)
-		if Progress.price_of(duid) > 0 and hangar_list.find(idx_all) < 0:
+		if (Progress.price_of(duid) > 0 or FullVersion.enabled) and not hangar_list.has(idx_all) and DroneCatalog.is_preset_available(idx_all):
 			hangar_list.append(idx_all)
 
 	for i in hangar_list:
@@ -4635,6 +4697,8 @@ func _build_drone() -> void:
 			DroneCatalog.prefetch_model(hangar_list[(pos + 1) % total])
 			DroneCatalog.prefetch_model(hangar_list[(pos - 1 + total) % total])
 			var row_uid := Progress.drone_unlock_id(cur_i)
+			if _current != "styles" and not FullVersion.allows(row_uid):
+				FullVersion.show_offer()
 			if _current != "styles" and Progress.is_unlocked(row_uid):
 				Global.drone_preset = cur_i
 				Global.menu_settings["drone_preset"] = cur_i
@@ -4839,6 +4903,9 @@ func _build_paint_controls(overlay: VBoxContainer, specs: Control, actions: HBox
 	_style_save = _button("", 48, true)
 	_style_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_save.pressed.connect(func():
+		if not FullVersion.style_allowed(false):
+			FullVersion.show_offer()
+			return
 		if Paint.save(_hangar_preview_idx, _trial_values()):
 			_trial.clear()
 			_render_trial()
@@ -4972,7 +5039,7 @@ func _refresh_paint(placing := false) -> void:
 	var count := Global.course_finishes()
 	var threshold := 0
 	for key in values.values():
-		if key is String:
+		if key is String and not FullVersion.enabled:
 			threshold = maxi(threshold, int(Paint.REWARDS.get(key, 0)))
 	var locked := not Progress.is_unlocked(Progress.drone_unlock_id(_hangar_preview_idx))
 	var saved := values == Paint.choices(_hangar_preview_idx)
@@ -4987,10 +5054,14 @@ func _refresh_paint(placing := false) -> void:
 		hint = ("Finishes on all courses  %d / %d" if english else "Фініші на всіх трасах  %d / %d") % [count, threshold]
 	elif locked:
 		hint = "Unlock this drone in the hangar" if english else "Відкрийте дрон в ангарі"
-	elif selected in Paint.REWARDS:
+	elif not FullVersion.enabled and selected in Paint.REWARDS:
 		hint = ("Reward for %d finishes" if english else "Нагорода за фініші • %d") % Paint.REWARDS[selected]
 	elif ink_tab and values.pattern == "none":
 		hint = "Select a pattern to see the color" if english else "Виберіть візерунок, щоб побачити колір"
+	if not FullVersion.style_allowed(false):
+		_style_save.disabled = false
+		_style_save.text = "FULL VERSION" if english else "ПОВНА ВЕРСІЯ"
+		hint = "Preview only" if english else "Лише перегляд"
 	var title: String = auto_label if ink_tab and selected == "stock" else STYLE_NAMES[selected][lang]
 	_style_status.text = "%s   ·   %s" % [title, hint]
 	if placing:
@@ -5010,7 +5081,9 @@ func _refresh_paint(placing := false) -> void:
 		box.border_color = Color.WHITE if tint else VoltThemeScript.YELLOW
 		for state in ["normal", "hover", "pressed", "focus"]:
 			chip.add_theme_stylebox_override(state, box)
-		chip.icon = MenuIcons.icon_lock(Color("11151b"), 15) if count < int(Paint.REWARDS.get(key, 0)) else null
+		var paid_color := FullVersion.enabled and not FullVersion.owned and tint
+		var reward_locked := not FullVersion.enabled and count < int(Paint.REWARDS.get(key, 0))
+		chip.icon = MenuIcons.icon_lock(Color("11151b") if box.bg_color.get_luminance() > 0.46 else Color.WHITE, 15) if paid_color or reward_locked else null
 		chip.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		chip.expand_icon = graphic
 		if graphic:
@@ -5486,7 +5559,11 @@ func _update_hangar_info(preset_idx: int) -> void:
 		var duid := Progress.drone_unlock_id(preset_idx)
 		var dcost := Progress.price_of(duid)
 		_hangar_select_btn.modulate = Color.WHITE
-		if not Progress.is_unlocked(duid) and dcost > 0:
+		if not FullVersion.allows(duid):
+			_hangar_select_btn.icon = MenuIcons.icon_lock(VoltThemeScript.YELLOW, 18)
+			VoltThemeScript.apply_button_variant(_hangar_select_btn, "active_soft", 10)
+			_hangar_select_btn.text = "FULL VERSION" if is_en else "ПОВНА ВЕРСІЯ"
+		elif not Progress.is_unlocked(duid) and dcost > 0:
 			_hangar_select_btn.icon = MenuIcons.icon_lock(VoltThemeScript.YELLOW, 18)
 			VoltThemeScript.apply_button_variant(_hangar_select_btn, "active_soft", 10)
 			if _pending_unlock_id == duid:
@@ -5521,6 +5598,10 @@ func _update_hangar_list_styles() -> void:
 			var duid := Progress.drone_unlock_id(idx)
 			var dcost := Progress.price_of(duid)
 			var is_locked := (not Progress.is_unlocked(duid) and dcost > 0)
+			if FullVersion.enabled:
+				is_locked = false
+				c.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				c.icon = null if FullVersion.allows(duid) else MenuIcons.icon_lock(VoltThemeScript.YELLOW, 19)
 			var mark := (" · %d CR" % dcost) if is_locked \
 					else ((" · SELECTED" if is_en else " · ОБРАНО") if is_cur else "")
 
@@ -7052,6 +7133,7 @@ func _refresh_masthead_and_nav_language() -> void:
 ## Refresh all 3D screens in-place without tearing down SubViewports, and
 ## rebuild only lightweight pure-2D screens (play/rates/settings) atomically.
 func _apply_language_in_place() -> void:
+	_refresh_version_button()
 	if not is_inside_tree() or not is_instance_valid(self) \
 			or _content == null or not is_instance_valid(_content):
 		_lang_toggle_busy = false

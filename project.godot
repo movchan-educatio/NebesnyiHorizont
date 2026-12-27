@@ -27,6 +27,7 @@ driver/max_voices=64
 
 [autoload]
 
+FullVersion="*res://autoloads/FullVersion.gd"
 Global="*res://autoloads/Global.gd"
 Progress="*res://autoloads/Progress.gd"
 Controls="*res://autoloads/Controls.gd"

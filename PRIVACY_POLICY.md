@@ -12,6 +12,9 @@
 ### Дані на пристрої
 Гра зберігає налаштування графіки, звуку, інтерфейсу, керування й калібрування, прогрес, рекорди та вибрані оформлення. Для повторів можуть зберігатися траєкторії польотів. Якщо ви вибрали позивний, він зберігається в налаштуваннях меню.
 
+### Покупка на iOS
+Apple обробляє оплату повної версії. Гра отримує ціну й перевіряє право доступу через StoreKit. Вона не зберігає реквізити картки та не передає транзакції на сервер розробника.
+
 ### Додаткові мережеві функції
 Для з’єднання з пультом через ELRS Wi-Fi гра отримує локальні пакети керування через UDP 11000 і надсилає HTTP-запити до пульта. Якщо це підключення збережене як увімкнене, гра може спробувати запустити його при наступному старті. Сенсорне керування доступне окремо.
 
@@ -23,6 +26,9 @@
 
 ### On-device data
 The game saves graphics, audio, interface, control and calibration preferences, progress, personal records and cosmetic choices. Replays may store flight paths. If you choose a callsign, it is saved in menu preferences.
+
+### In-app purchase on iOS
+Apple processes payments for the Full Version. The game uses StoreKit for pricing and entitlement verification. It does not store card details or send transactions to a developer server.
 
 ### Optional networking
 ELRS Wi-Fi uses local control packets on UDP port 11000 and HTTP requests to the transmitter. If you previously enabled this connection, the game may try to start it on launch. Touch controls work independently.

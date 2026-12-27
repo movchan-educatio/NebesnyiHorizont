@@ -329,6 +329,13 @@ jobs:
           sudo xcode-select -s "$NEWEST_XCODE"
           xcodebuild -version
 
+      - name: Integrate StoreKit 2 in the app target
+        run: |
+          set -eu
+          ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' || gem install xcodeproj -v 1.27.0 --no-document
+          ruby tools/install_storekit.rb "build/ios/${NAME}.xcodeproj"
+          plutil -lint "build/ios/${NAME}.xcodeproj/project.pbxproj"
+
       - name: Install Apple Certificate & Provisioning Profile
         if: steps.sign_check.outputs.signed == 'true'
         id: apple_creds
@@ -459,6 +466,15 @@ jobs:
           apps = glob.glob("build/ios/App.xcarchive/Products/Applications/*.app")
           assert apps, "Missing .app inside App.xcarchive!"
           app_dir = apps[0]
+
+          assert not glob.glob(app_dir + "/**/*.storekit", recursive=True), "Local StoreKit file bundled"
+          import mmap
+          packs = glob.glob(app_dir + "/**/*.pck", recursive=True)
+          assert packs, "No Godot pack for release checks"
+          for pack in packs:
+              with open(pack, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                  for marker in (b"test_store_account.cfg", b"test/LocalStore.gdc", b"SkyHorizon.storekit"):
+                      assert data.find(marker) == -1, f"Test billing content in {pack}: {marker}"
 
           pm_path = os.path.join(app_dir, "PrivacyInfo.xcprivacy")
           assert os.path.isfile(pm_path), f"Missing PrivacyInfo.xcprivacy inside {app_dir}!"

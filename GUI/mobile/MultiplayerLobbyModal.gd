@@ -212,6 +212,13 @@ func _build_ui() -> void:
 		var lbls: Array = MultiplayerManager.MAP_LABELS.get(mid, [mid, mid]) as Array
 		_map_opt.add_item(str(lbls[1] if is_en else lbls[0]))
 	opt_row.add_child(_map_opt)
+	if FullVersion.enabled:
+		_map_opt.select(MAP_IDS.find("ruins"))
+		_map_opt.item_selected.connect(func(i: int):
+			if not FullVersion.allows("map_" + MAP_IDS[i]):
+				_map_opt.select(MAP_IDS.find("ruins"))
+				FullVersion.show_offer()
+		)
 
 	_mode_opt = OptionButton.new()
 	_mode_opt.custom_minimum_size = Vector2(145, 36)

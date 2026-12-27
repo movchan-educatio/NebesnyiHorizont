@@ -213,6 +213,8 @@ static func _find_index(build_id: String) -> int:
 
 ## Saves a new build or overwrites an existing build if `existing_build_id` is found.
 static func save_build(build_name: String, config: ConfigScript, existing_build_id: String = "") -> Dictionary:
+	if config != null and (not FullVersion.style_allowed(config.is_factory()) or not FullVersion.allows(Progress.drone_unlock_id(config.drone_preset_index))):
+		return {}
 	_ensure_loaded()
 	if config == null:
 		return {}

@@ -31,6 +31,7 @@ SUCH DAMAGE.
 static func content(is_en: bool) -> String:
 	var legal_txt := (
 		"СОЛЬНА ГРА\nНалаштування, калібрування, прогрес, оформлення та рекорди зберігаються на пристрої. Для сольної гри можна використовувати сенсорні стики офлайн.\n\n"
+		+ "ПОКУПКИ НА iOS\nApple обробляє оплату. Гра перевіряє право на повну версію через StoreKit і не зберігає реквізити картки.\n\n"
 		+ "ЛОКАЛЬНА МЕРЕЖА\nELRS Wi-Fi приймає дані керування через UDP 11000 і надсилає HTTP-запити до пульта. Збережене підключення може запускатися разом із грою.\n\n"
 		+ "МЕРЕЖЕВА ГРА\nДля локальної або онлайн-гри використовується GD-Sync. При підключенні передаються позивний та вибрана модель дрона. Дані кімнати включають карту й режим гри. Уникайте персональних даних у позивному.\n\n"
 		+ "АВТОРИ ТА ЛІЦЕНЗІЇ\n"
@@ -38,6 +39,7 @@ static func content(is_en: bool) -> String:
 	if is_en:
 		legal_txt = (
 			"SOLO PLAY\nPreferences, calibration, progress, cosmetic choices and records are stored on this device. You can play solo offline with touch controls.\n\n"
+			+ "PURCHASES ON iOS\nApple processes payments. The game checks Full Version access through StoreKit and does not store card details.\n\n"
 			+ "LOCAL NETWORK\nELRS Wi-Fi receives control data on UDP port 11000 and sends HTTP requests to the transmitter. A saved connection may start when the game launches.\n\n"
 			+ "MULTIPLAYER\nLocal or online sessions use GD-Sync. When connected, the client shares your callsign and drone selection. Lobby data includes the map and game mode. Avoid personal details in your callsign.\n\n"
 			+ "CREDITS AND LICENSES\n"

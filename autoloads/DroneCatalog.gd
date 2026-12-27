@@ -692,7 +692,7 @@ func display_position(preset_idx: int) -> int:
 func allowed_for_map(_map_id: String = "") -> Array[int]:
 	var out: Array[int] = []
 	for i in menu_display_order():
-		if is_preset_available(i) and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
+		if is_preset_available(i) and Progress.is_unlocked(Progress.drone_unlock_id(i)):
 			out.append(i)
 	return out
 
@@ -704,7 +704,7 @@ func allowed_for_mode(mode: int) -> Array[int]:
 	var freestyle := (mode == Global.PlayMode.TRAINING)
 	for i in menu_display_order():
 		if is_preset_available(i) and (freestyle or not is_uman(i)) \
-				and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
+				and Progress.is_unlocked(Progress.drone_unlock_id(i)):
 			out.append(i)
 	return out
 
@@ -728,7 +728,7 @@ func supports_payload_actions(index: int) -> bool:
 ## First usable combat airframe (index 0).
 func first_combat_index() -> int:
 	for i in range(PRESETS.size()):
-		if is_combat(i) and is_preset_available(i):
+		if is_combat(i) and is_preset_available(i) and Progress.is_unlocked(Progress.drone_unlock_id(i)):
 			return i
 	return 0
 

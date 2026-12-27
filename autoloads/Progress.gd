@@ -1,6 +1,6 @@
 extends Node
 ## Локальна економіка пілота: монети, відкриття дронів/карт/режимів.
-##Offline-first: жодних IAP/акаунтів/серверів. Збереження — ConfigFile поруч
+## Offline profile only. StoreKit ownership is never written here.
 ## з іншими профілями (user://config_G3/Progress.cfg), з версією схеми й бекапом.
 
 signal coins_changed(value: int)
@@ -114,6 +114,8 @@ func save_progress() -> void:
 
 
 func is_unlocked(id: String) -> bool:
+	if FullVersion.enabled:
+		return FullVersion.allows(id)
 	if is_qa_unlock_all() or DEFAULT_UNLOCKED.has(id) or not PRICES.has(id):
 		return true
 	return bool(unlocked.get(id, false))
@@ -125,6 +127,8 @@ func price_of(id: String) -> int:
 
 ## Списання монет. Повертає true, якщо предмет уже відкритий або щойно куплений.
 func try_unlock(id: String) -> bool:
+	if FullVersion.enabled:
+		return FullVersion.allows(id)
 	if is_unlocked(id):
 		return true
 	var cost := price_of(id)

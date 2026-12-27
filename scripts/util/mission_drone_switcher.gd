@@ -251,7 +251,7 @@ func _eligible_presets() -> Array[int]:
 		var out: Array[int] = []
 		for i in range(DroneCatalog.count()):
 			if DroneCatalog.is_preset_available(i) and not DroneCatalog.is_uman(i) \
-					and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
+					and Progress.is_unlocked(Progress.drone_unlock_id(i)):
 				out.append(i)
 		return out
 	return DroneCatalog.allowed_for_mode(Global.play_mode)

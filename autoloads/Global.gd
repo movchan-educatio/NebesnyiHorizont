@@ -510,6 +510,8 @@ func campaign_unlocked_mission() -> int:
 
 
 func is_mission_unlocked(mission_id: int) -> bool:
+	if FullVersion.enabled:
+		return mission_id >= 1 and mission_id <= CAMPAIGN_MISSION_COUNT and FullVersion.mission_allowed(mission_id)
 	return mission_id >= 1 and mission_id <= campaign_unlocked_mission()
 
 

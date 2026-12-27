@@ -4265,6 +4265,9 @@ func _hide_mobile_gameplay_hud() -> void:
 
 
 func _on_next_mission_pressed() -> void:
+	if not FullVersion.mission_allowed(Global.combat_mission + 1) or not FullVersion.allows("map_" + _get_current_map_id()):
+		FullVersion.show_offer()
+		return
 	if Audio != null and Audio.has_method("stop_radio"):
 		Audio.call("stop_radio")
 	Audio.prepare_for_map_load()
@@ -4287,6 +4290,11 @@ func _on_next_mission_pressed() -> void:
 
 
 func _on_retry_pressed() -> void:
+	if not FullVersion.allows("map_" + _get_current_map_id()) \
+			or not FullVersion.allows(Progress.drone_unlock_id(Global.drone_preset)) \
+			or (Global.play_mode == Global.PlayMode.COMBAT and not FullVersion.mission_allowed(Global.combat_mission, Global.special_mission)):
+		FullVersion.show_offer()
+		return
 	if Audio != null and Audio.has_method("stop_radio"):
 		Audio.call("stop_radio")
 	Audio.prepare_for_map_load()

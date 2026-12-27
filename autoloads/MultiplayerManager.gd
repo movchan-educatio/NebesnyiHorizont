@@ -234,6 +234,9 @@ func _generate_room_code() -> String:
 
 
 func create_room(map_id: String = "airport", mode_id: String = "freestyle", is_public: bool = true) -> void:
+	if not FullVersion.allows("map_" + map_id):
+		FullVersion.show_offer()
+		return
 	var gs: Node = _gdsync()
 	if gs == null or not is_connected_to_server():
 		error_received.emit(_tx("Спочатку підключіться до сервера", "Connect to the server first"))
@@ -274,6 +277,9 @@ func leave_room() -> void:
 
 
 func start_match(map_id: String, mode_id: String) -> void:
+	if not FullVersion.allows("map_" + map_id):
+		FullVersion.show_offer()
+		return
 	var gs: Node = _gdsync()
 	if gs == null or not is_room_host():
 		return
@@ -313,11 +319,17 @@ func _rpc_match_event(sender_id: int, sender_name: String, ev: Dictionary) -> vo
 
 
 func _rpc_start_match(map_id: String, mode_id: String) -> void:
+	if not FullVersion.allows("map_" + map_id):
+		FullVersion.show_offer()
+		return
 	match_started.emit(map_id, mode_id)
 	launch_scene_for_match(map_id, mode_id)
 
 
 func launch_scene_for_match(map_id: String, mode_id: String) -> void:
+	if not FullVersion.allows("map_" + map_id):
+		FullVersion.show_offer()
+		return
 	var scene_path: String = str(MAP_SCENES.get(map_id, "res://sceneries/AirportLevel.tscn"))
 	if mode_id == "combat":
 		Global.play_mode = Global.PlayMode.COMBAT

@@ -1236,7 +1236,7 @@ static func _style(bg: Color, border: Color, border_w: int, radius: int,
 ## True on iOS/Android, or when a desktop QA run asks for the phone skin.
 ## The PC layout and the phone layout intentionally use separate styles.
 static func is_mobile_ui() -> bool:
-	return OS.has_feature("mobile") or OS.has_environment("MOBILE_UI")
+	return FullVersion.enabled or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI")
 
 
 ## Empty space between the screen edge and any tappable control.  Around 3%

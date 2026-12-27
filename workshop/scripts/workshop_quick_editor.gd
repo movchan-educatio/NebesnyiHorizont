@@ -155,6 +155,8 @@ func _build_quick_tab(en: bool) -> void:
 		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
 		b.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 		ThemeTokens.apply_button(b, "default", 8, ThemeTokens.gap(10), ThemeTokens.gap(5))
+		if not FullVersion.style_allowed(pid == "factory"):
+			ThemeTokens.set_button_icon(b, "lock", 16, false)
 		b.pressed.connect(func(): quick_style_requested.emit(pid))
 		s_grid.add_child(b)
 

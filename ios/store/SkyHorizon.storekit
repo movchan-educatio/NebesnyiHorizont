@@ -1,0 +1,34 @@
+{
+  "identifier" : "572FA2F7",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "3.99",
+      "familyShareable" : false,
+      "internalID" : "6702241001",
+      "localizations" : [
+        {
+          "description" : "All drones, maps, missions and styles in 1.0",
+          "displayName" : "Full Version",
+          "locale" : "en_US"
+        },
+        {
+          "description" : "Усі дрони, карти, місії та стилі версії 1.0",
+          "displayName" : "Повна версія",
+          "locale" : "uk"
+        }
+      ],
+      "productID" : "com.nebesnyihorizont.game.full_version",
+      "referenceName" : "Sky Horizon Full Version 1.0",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : []
+  },
+  "subscriptionGroups" : [],
+  "version" : { "major" : 3, "minor" : 0 }
+}

@@ -242,6 +242,11 @@ var _dirty_pulse_tween: Tween = null
 
 
 func _ready() -> void:
+	FullVersion.access_changed.connect(func():
+		_rebuild_drone_strip()
+		_rebuild_inspector()
+		_update_header_state()
+	)
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	ThemeTokens.update_viewport_metrics(get_viewport_rect().size)
 	_resolve_initial_preset()
@@ -2148,6 +2153,9 @@ func _on_design_preset_selected(preset_id: String) -> void:
 		_audio.play_confirm()
 	var pdef := PresetDefScript.get_preset(preset_id) as PresetDefScript
 	var pname := pdef.get_label(ThemeTokens.is_en()) if pdef != null else preset_id.to_upper()
+	if not FullVersion.style_allowed(preset_id == "factory"):
+		_show_toast(ThemeTokens.tx("3D-огляд · Збереження у повній версії", "3D preview · Save with Full Version"), ThemeTokens.warning())
+		return
 	_show_toast(
 		ThemeTokens.tx("Застосовано стиль: %s (натисніть ЗАСТОСУВАТИ)", "Applied preset: %s (tap APPLY to save)") % pname,
 		ThemeTokens.accent()
@@ -2181,6 +2189,8 @@ func _on_generate_design_requested(mode_id: String, locks: Dictionary, seed_val:
 
 
 func _on_save_my_build_requested(build_name: String, overwrite_build_id: String = "") -> void:
+	if not _can_commit():
+		return
 	if _working_config == null:
 		return
 	_working_config.drone_preset_index = _preview_preset
@@ -2218,6 +2228,9 @@ func _on_load_my_build_requested(build_id: String, set_active: bool) -> void:
 	_apply_working_config()
 	_commit_history()
 	if set_active:
+		if not _can_commit():
+			_rebuild_inspector()
+			return
 		_commit_selected_drone()
 		_show_toast(
 			ThemeTokens.tx("Активовано збірку «%s»", "Activated build «%s»") % str(rec["name"]),
@@ -2232,6 +2245,9 @@ func _on_load_my_build_requested(build_id: String, set_active: bool) -> void:
 
 
 func _on_duplicate_my_build_requested(build_id: String) -> void:
+	if not FullVersion.style_allowed(false):
+		FullVersion.show_offer()
+		return
 	var copy_sfx := "Copy" if ThemeTokens.is_en() else "Копія"
 	var dup := BuildManagerScript.duplicate_build(build_id, copy_sfx)
 	if dup.is_empty():
@@ -2894,7 +2910,7 @@ func _rebuild_drone_strip() -> void:
 			continue
 
 		var uid := Progress.drone_unlock_id(i)
-		var unlocked := (i < 13) or Progress.is_unlocked(uid)
+		var unlocked := Progress.is_unlocked(uid)
 		var price := Progress.price_of(uid)
 
 		var card := Button.new()
@@ -2987,7 +3003,7 @@ func _update_drone_card_styles() -> void:
 
 		if not unlocked:
 			var price := Progress.price_of(Progress.drone_unlock_id(idx))
-			status_text = "%d" % price
+			status_text = ("FULL VERSION" if en else "ПОВНА ВЕРСІЯ") if FullVersion.enabled else "%d" % price
 			variant = "ghost"
 			title_col = ThemeTokens.text_secondary()
 			sub_col = ThemeTokens.warning()
@@ -3045,7 +3061,9 @@ func _update_drone_card_styles() -> void:
 # USER ACTIONS
 # ==============================================================================
 func _on_drone_card_pressed(preset_idx: int, unlocked: bool, price: int) -> void:
-	if not unlocked:
+	if not FullVersion.allows(Progress.drone_unlock_id(preset_idx)):
+		FullVersion.show_offer()
+	elif not unlocked:
 		if _audio != null:
 			_audio.play_warning()
 		_show_toast(
@@ -3172,7 +3190,17 @@ func _on_reset_camera() -> void:
 	_update_focus_pill()
 
 
+func _can_commit() -> bool:
+	if not FullVersion.allows(Progress.drone_unlock_id(_preview_preset)) \
+			or not FullVersion.style_allowed(_working_config != null and _working_config.is_factory()):
+		FullVersion.show_offer()
+		return false
+	return true
+
+
 func _on_apply_pressed() -> void:
+	if not _can_commit():
+		return
 	_commit_selected_drone()
 	if _audio != null:
 		_audio.play_confirm()
@@ -3224,6 +3252,8 @@ func _on_cancel_pressed() -> void:
 
 
 func _on_test_flight_pressed() -> void:
+	if not _can_commit():
+		return
 	if _launching_flight:
 		return
 	_launching_flight = true
@@ -3238,6 +3268,8 @@ func _on_test_flight_pressed() -> void:
 	var sel_map := str(Global.menu_settings.get("selected_map", "oilrig"))
 	if not TEST_FLIGHT_SCENES.has(sel_map):
 		sel_map = "oilrig"
+	if not FullVersion.allows("map_" + sel_map):
+		sel_map = "ruins"
 	Global.menu_settings["selected_map"] = sel_map
 	Global.save_menu_settings()
 

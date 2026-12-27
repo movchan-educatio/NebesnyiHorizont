@@ -43,14 +43,14 @@ static func available(index: int, part: String) -> bool:
 
 static func choices(index: int) -> Dictionary:
 	var saved: Variant = Global.menu_settings.get("freestyle_paint", {})
-	var values: Variant = saved.get(str(index), {}) if saved is Dictionary else {}
+	var values: Variant = saved.get(str(index), {}) if saved is Dictionary and FullVersion.style_allowed(false) else {}
 	var result := {}
 	for part in PARTS:
 		var fallback: String = options(part)[0]
 		var key := str(values.get(part, fallback)) if values is Dictionary else fallback
 		if part == "sticker":
 			key = LEGACY_STICKERS.get(key, key)
-		if not available(index, part) or key not in options(part) or (key in REWARDS and Global.course_finishes() < REWARDS[key]):
+		if not available(index, part) or key not in options(part) or (not FullVersion.owned and key in REWARDS and Global.course_finishes() < REWARDS[key]):
 			key = fallback
 		result[part] = key
 	for field in PLACEMENT:
@@ -67,6 +67,8 @@ static func select(index: int, part: String, key: String) -> void:
 
 
 static func save(index: int, values: Dictionary) -> bool:
+	if not FullVersion.style_allowed(false):
+		return false
 	if index < 0 or index >= DroneCatalog.count() or not Progress.is_unlocked(Progress.drone_unlock_id(index)):
 		return false
 	if values.size() != PARTS.size() + PLACEMENT.size():
@@ -77,7 +79,7 @@ static func save(index: int, values: Dictionary) -> bool:
 	var count := Global.course_finishes()
 	for part in PARTS:
 		var key := str(values.get(part, ""))
-		if key not in options(part) or count < int(REWARDS.get(key, 0)):
+		if key not in options(part) or (not FullVersion.owned and count < int(REWARDS.get(key, 0))):
 			return false
 		if not available(index, part) and key != "stock":
 			return false
