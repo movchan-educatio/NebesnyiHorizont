@@ -368,7 +368,7 @@ void fragment() {
 		vec3 eye = vec3(dot(v_dir,v_view_axis_x),dot(v_dir,v_view_axis_y),dot(v_dir,v_view_axis_z));
 		// Fittings have their own UVs. The GLB normal map describes only the original surface.
 		if (UV2.x < -40.5 && UV2.x > -46.5) { n_view = normalize(v_view_axis_x*v_local_nrm.x + v_view_axis_y*v_local_nrm.y + v_view_axis_z*v_local_nrm.z); }
-		apply_finish(local,an,v_drone_pos,fresnel,eye,quality_tier,UV,UV2.x,col,rough,met,cc,emiss,n_view);
+		apply_finish(local,an,v_drone_pos,normalize(v_drone_nrm),fresnel,eye,quality_tier,UV,UV2.x,col,rough,met,cc,emiss,n_view);
 		NORMAL = n_view;
 	}
 

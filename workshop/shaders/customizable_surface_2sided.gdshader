@@ -334,8 +334,21 @@ void fragment() {
 		vec3 eye = vec3(dot(v_dir,v_view_axis_x),dot(v_dir,v_view_axis_y),dot(v_dir,v_view_axis_z));
 		// Fittings have their own UVs. The GLB normal map describes only the original surface.
 		if (UV2.x < -40.5 && UV2.x > -46.5) { n_view = normalize(v_view_axis_x*v_local_nrm.x + v_view_axis_y*v_local_nrm.y + v_view_axis_z*v_local_nrm.z); }
-		apply_finish(local,an,v_drone_pos,fresnel,eye,quality_tier,UV,UV2.x,col,rough,met,cc,emiss,n_view);
-		NORMAL = n_view;
+		apply_finish(local,an,v_drone_pos,normalize(v_drone_nrm),fresnel,eye,quality_tier,UV,UV2.x,col,rough,met,cc,emiss,n_view);
+		// A closed decorative hood hides the original glass on the KT exports.
+		if (finish_zone == 10 && length(v_drone_pos.xy-part_origin.xy) < part_span.x*0.38) {
+			discard;
+		}
+		// The Grim M atlas includes the front optic on a large shell. Its
+		// normalized centre shifts down when the Racing fin is present.
+		float lens_y = finish_id == 4 ? -0.043 : 0.0;
+		if (airframe_id == 1 && has_source_albedo > 0.5 && v_drone_pos.z < -0.203 && length(v_drone_pos.xy-vec2(0.0,lens_y)) < 0.016) {
+			col = texture(source_albedo_tex,UV).rgb;
+			rough = 0.22;
+			met = 0.28;
+			emiss = vec3(0.0);
+		}
+		NORMAL = normalize(n_view+v_dir*max(0.0,0.08-dot(n_view,v_dir)));
 	}
 
 	if (sticker_eligible > 0.5 && (has_stickers > 0.5 || live_sticker_active > 0.5)) {

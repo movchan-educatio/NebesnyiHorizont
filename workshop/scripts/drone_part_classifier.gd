@@ -367,7 +367,15 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 			"customizable_count": 0,
 		}
 
-	var model_inv := model.global_transform.affine_inverse()
+	# Capture the authored pose once. Never stop or reposition a live rotor.
+	# An idle preview must not move the pattern when a new finish is selected.
+	if not model.has_meta("workshop_paint_basis"):
+		var rest := {}
+		for pivot in model.get_meta("prop_pivots", []):
+			if is_instance_valid(pivot) and pivot is Node3D:
+				rest[pivot.get_instance_id()] = pivot.basis
+		model.set_meta("workshop_paint_basis",rest)
+	var local_transforms := {}
 	var is_uman := (preset_index >= 10 and preset_index <= 12)
 	var meshes: Array[MeshInstance3D] = []
 	var z_min := INF
@@ -383,7 +391,9 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 		if lname == "fpvpropblurdisk" or lname == "volumetricmuzzleflash" or lname == "muzzleflashcore":
 			continue
 		meshes.append(mi)
-		var local_c: Vector3 = (model_inv * mi.global_transform) * mi.get_aabb().get_center()
+		var xf := paint_transform(mi,model)
+		local_transforms[mi] = xf
+		var local_c: Vector3 = xf * mi.get_aabb().get_center()
 		z_min = minf(z_min, local_c.z)
 		z_max = maxf(z_max, local_c.z)
 
@@ -393,8 +403,9 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 	var mesh_sides: Dictionary = {} # MeshInstance3D -> Dictionary {front_rear, left_right, corner}
 
 	for mi in meshes:
-		var local_c: Vector3 = (model_inv * mi.global_transform) * mi.get_aabb().get_center()
-		var zone := _classify_mesh(mi, preset_index, is_uman, local_c, z_mid, model)
+		var xf: Transform3D = local_transforms[mi]
+		var local_c: Vector3 = xf * mi.get_aabb().get_center()
+		var zone := _classify_mesh(mi, preset_index, is_uman, local_c, z_mid, model, xf.basis)
 		mesh_to_zone[mi] = zone
 		if not zone_to_meshes.has(zone):
 			zone_to_meshes[zone] = []
@@ -426,6 +437,23 @@ static func classify_model(model: Node3D, preset_index: int) -> Dictionary:
 		"protected_count": protected_count,
 		"customizable_count": customizable_count,
 	}
+
+
+## Local traversal also works in detached menu previews. Preserve current
+## translations, including custom part offsets, and only freeze animated axes.
+static func paint_transform(node: Node3D, root: Node3D) -> Transform3D:
+	var rest: Dictionary = root.get_meta("workshop_paint_basis", {})
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != root:
+		if cur is Node3D:
+			var local := (cur as Node3D).transform
+			var key := cur.get_instance_id()
+			if rest.has(key):
+				local.basis = rest[key]
+			xf = local * xf
+		cur = cur.get_parent()
+	return xf
 
 
 static func _classify_mesh_side(mi: MeshInstance3D, local_c: Vector3, z_mid: float, root: Node3D) -> Dictionary:
@@ -477,18 +505,22 @@ static func _has_corner_token(text: String, corner: String) -> bool:
 	return false
 
 
-static func _collect_material_names(mi: MeshInstance3D) -> Dictionary:
+## Paint shaders and LED overrides do not carry the GLB material names.
+## Always use the original effective materials when a preview is reused.
+static func _collect_material_names(mi: MeshInstance3D, snapshot: Dictionary = {}) -> Dictionary:
+	var original: Material = snapshot.get("orig_override",mi.material_override)
+	var surfaces: Array = snapshot.get("orig_surfaces",[])
 	var names := ""
 	var is_emissive_led := false
-	if mi.material_override != null:
-		names += " " + String(mi.material_override.resource_name).to_lower()
-		if mi.material_override is BaseMaterial3D:
-			var bm := mi.material_override as BaseMaterial3D
+	if original != null:
+		names += " " + String(original.resource_name).to_lower()
+		if original is BaseMaterial3D:
+			var bm := original as BaseMaterial3D
 			if bm.emission_enabled and bm.emission_energy_multiplier > 0.45 and not bm.get_meta("uman_accent", false):
 				is_emissive_led = true
 	elif mi.mesh != null:
 		for s in range(mi.mesh.get_surface_count()):
-			var mat := mi.get_surface_override_material(s)
+			var mat: Material = surfaces[s] if s < surfaces.size() else mi.get_surface_override_material(s)
 			if mat == null:
 				mat = mi.mesh.surface_get_material(s)
 			if mat == null:
@@ -499,6 +531,16 @@ static func _collect_material_names(mi: MeshInstance3D) -> Dictionary:
 				if bm.emission_enabled and bm.emission_energy_multiplier > 0.45 and not bm.get_meta("uman_accent", false):
 					is_emissive_led = true
 	return {"names": names, "emissive": is_emissive_led}
+
+
+## Separate face and return materials on the three multi-surface wings.
+## Selection, modules and the mesh override key still belong to the whole mesh.
+static func surface_zone(mi: MeshInstance3D, slot: int, zone: String) -> String:
+	if zone == "body_primary" and mi.name in [&"Leleka_Wing", &"Furia_Wing", &"Wing_Main"]:
+		var source := mi.mesh.surface_get_material(slot)
+		if source and source.resource_name in ["Composite_Belly", "Composite_Dark", "Plastic_MatteBlack"]:
+			return "body_secondary"
+	return zone
 
 
 static func _ancestor_names(mi: MeshInstance3D, stop_root: Node3D) -> String:
@@ -513,9 +555,10 @@ static func _ancestor_names(mi: MeshInstance3D, stop_root: Node3D) -> String:
 
 
 static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool,
-		local_center: Vector3, z_mid: float, root: Node3D) -> String:
+		local_center: Vector3, z_mid: float, root: Node3D, local_basis: Basis) -> String:
 	var mname := String(mi.name).to_lower()
-	var mat_info := _collect_material_names(mi)
+	var snapshot: Dictionary = root.get_meta("workshop_mat_snapshot", {})
+	var mat_info := _collect_material_names(mi, snapshot.get(mi.get_instance_id(),{}))
 	var rnames: String = str(mat_info["names"])
 	var pnode := mi.get_parent()
 	var pname := String(pnode.name).to_lower() if (pnode != null and pnode != root) else ""
@@ -553,12 +596,51 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 	if _has_any(key, ["protected_tech", "motorbase_tech", "pcb", "chip", "mosfet", "wire", "lead", "xt60", "capacitor", "solder", "board_fc", "esc_board", "batt_conn", "conn_batt", "battery_cable", "battery_plug", "arm_cable", "servo_cable"]):
 		return "protected_tech"
 
+	# Explicit names take priority over shared material tokens ("Composite_Belly",
+	# "Aluminum_Bell") and the small emissive accents on the micro frames.
+	if _preset_index in [2,5] and mname == "camera_low_drone_0":
+		return "protected_tech" # Lens baked into the same atlas as the camera body.
+	if mname in ["leleka_wing","furia_wing","wing_main","chaklun_wing","upgrade_tac_topshroud"]:
+		return "body_primary"
+	if mname.ends_with("_cable") or mname.begins_with("provod"):
+		return "protected_tech"
+	if mname.begins_with("battery_buckle") or mname.begins_with("battery_stencil_mark"):
+		return "hardware"
+	if mname in ["battery_label","battery_stencil_plate"] or mname.begins_with("battery_cell_"):
+		return "body_secondary"
+	if mname.begins_with("ductlip_"):
+		return "accent"
+	if mname.begins_with("duct_"):
+		return "prop_guards"
+	if _preset_index == 3:
+		if mname in ["object_113","object_115","object_119","object_121"]:
+			return "body_primary"
+		if mname == "object_312":
+			return "protected_tech" # Single sealed front optic.
+		if mname == "object_310":
+			return "camera_housing"
+		if rnames.strip_edges() == "gold" or mname in ["object_171","object_173","object_175","object_408"]:
+			return "protected_tech"
+		if rnames.contains("aluminium_gunmetal"):
+			return "hardware"
+	if _preset_index == 1 and mname in ["object_4","object_6"]:
+		return "body_primary"
+	if mname.begins_with("izolenta_"):
+		return "battery_strap"
+	if _preset_index in [14,15] and mname.begins_with("vtx_antenna_"):
+		return "antenna"
+	# The mounting plate and lower trim are part of the arm, not a rotating shell.
+	if _preset_index == 15 and mname.begins_with("motor_") and (mname.ends_with("_mountplate") or mname.ends_with("_base")):
+		return "hardware"
+	if _preset_index in [13,14,15] and not rnames.contains("led_") and _has_any(mname,["_tip_","_topring"]):
+		return "propellers_tips" if "_tip_" in mname else "accent"
+
 	# --- 2. LEDs ---
 	# An emissive PBR map can cover the whole GLB. Only infer unnamed emitters on small parts.
 	# Never classify red-insulated cables/wires as LEDs just because they reuse a red material.
 	if not _has_any(mname, ["cable", "wire"]) and (
 			_has_any(key, ["_led", "led_", "armled", "armglow", "bellyglow", "glowring", "nav_red", "nav_green", "beacon", "status_light"])
-			or (bool(mat_info["emissive"]) and (root.global_basis.inverse() * mi.global_basis * mi.get_aabb().size).length() < 0.04)):
+			or (bool(mat_info["emissive"]) and (local_basis * mi.get_aabb().size).length() < 0.04)):
 		return "leds"
 
 	# --- 2.5 Camera mounts/arms before motors so camera tilt arms using Aluminum_Bell

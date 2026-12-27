@@ -60,7 +60,8 @@ void fragment() {
 	}
 	vec3 glow = vec3(0.0);
 	if (finish_zone == 8 && finish_id > 1) {
-		rough = 0.21;
+		rough = finish_id == 2 || finish_id == 7 ? 0.38 : 0.245;
+		cc *= 0.55;
 		alpha = max(alpha,0.63+fresnel*0.22);
 		if (finish_id == 8 || finish_id == 11 || finish_id == 7) {
 			float edge = smoothstep(0.78,1.0,radius);
@@ -68,7 +69,7 @@ void fragment() {
 			if (radius > 0.78) {
 				edge_col = mix(root,base_color,edge);
 			}
-			float intensity = finish_id == 11 ? 1.24 : (finish_id == 8 ? 0.63 : 0.0);
+			float intensity = finish_id == 11 ? 0.64 : (finish_id == 8 ? 0.32 : 0.0);
 			glow = base_color*edge*intensity;
 		} else if (finish_id == 5) {
 			vec3 film = mix(vec3(0.21,0.62,0.71),vec3(0.53,0.35,0.73),0.5+0.5*cos(12.0*ndv));
@@ -76,13 +77,13 @@ void fragment() {
 		}
 	}
 	if (finish_id == 1) {
-		vec3 p = p_norm;
-		vec2 frost_uv = (p_ext.z < min(p_ext.x, p_ext.y)) ? (p.xy + p.zz * 0.17) : (p.xz + p.yy * 0.17);
+		vec3 p = (v_local_p - part_center) / max(max(p_ext.x,p_ext.y),p_ext.z);
+		vec2 frost_uv = (p_ext.z < min(p_ext.x, p_ext.y)) ? (p.xy + p.zz * 0.17) : (p_ext.x < p_ext.y ? p.yz + p.xx*0.17 : p.xz + p.yy*0.17);
 		float flurry = texture(finish_mask, frost_uv * 2.1).b;
 		float frost = is_crystal ? smoothstep(0.42,0.85,flurry)*0.62 :
 			smoothstep(0.88,1.32,radius+flurry*0.47);
-		edge_col = mix(edge_col*(0.23+0.74*flurry),vec3(0.68,0.87,0.98),frost*0.83+0.14*fresnel);
-		alpha = clamp(alpha+0.24*frost+0.09*flurry,0.54,0.94);
+		edge_col = mix(edge_col*(0.23+0.74*flurry),vec3(0.68,0.87,0.98),frost*0.39+0.11*fresnel);
+		alpha = clamp(alpha*0.92+0.16*frost+0.04*flurry,0.38,0.83);
 		rough = 0.16 + frost*0.31;
 	}
 	float wear_sum = wear_params.x + wear_params.y + wear_params.z + wear_params.w;

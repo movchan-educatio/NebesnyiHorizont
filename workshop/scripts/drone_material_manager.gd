@@ -33,6 +33,27 @@ const TWO_SIDED_ZONES: Array[String] = [
 	"battery_strap",
 ]
 
+# In fractions of the span: lateral offset, sweep, elbow station, inlay half-width.
+# The vertical VTOL, ducted frames and swept wings use different projections.
+const LAYOUTS := [
+	Vector4(0.127, 0.72, 0.064, 0.013), # Grim
+	Vector4(0.097, 0.45, 0.108, 0.021), # Grim M
+	Vector4(0.155, 0.86, 0.094, 0.016), # Strila
+	Vector4(0.172, 0.45, 0.051, 0.022), # Quad
+	Vector4(0.273, 0.31, 0.064, 0.021), # VTOL
+	Vector4(0.128,-0.39, 0.075, 0.019), # Tactical
+	Vector4(0.221, 0.32, 0.115, 0.017), # Atlant
+	Vector4(0.328, 0.66, 0.014, 0.021), # Albatros
+	Vector4(0.386,-0.37, 0.036, 0.020), # Krechet
+	Vector4(0.199, 0.57, 0.025, 0.016), # Jet
+	Vector4(0.174,-0.36, 0.068, 0.022), # Dzhmil 3
+	Vector4(0.138, 0.62, 0.085, 0.018), # Sokil 5
+	Vector4(0.171, 0.28, 0.044, 0.014), # Burevii
+	Vector4(0.155, 0.49, 0.077, 0.016), # Wraith
+	Vector4(0.255,-0.58, 0.036, 0.017), # Komar
+	Vector4(0.184, 0.71, 0.121, 0.027), # Dzhmil 5
+]
+
 static var _texture_luma_cache: Dictionary = {}
 static var _shared_lens_mat: ShaderMaterial = null
 
@@ -42,16 +63,6 @@ static func _get_lens_optics_material() -> ShaderMaterial:
 		_shared_lens_mat = ShaderMaterial.new()
 		_shared_lens_mat.shader = LENS_OPTICS_SHADER
 	return _shared_lens_mat
-
-
-static func _rel_xf_in_model(node: Node3D, root: Node3D) -> Transform3D:
-	var xf := Transform3D.IDENTITY
-	var cur: Node = node
-	while cur != null and cur != root:
-		if cur is Node3D:
-			xf = (cur as Node3D).transform * xf
-		cur = cur.get_parent()
-	return xf
 
 
 ## Captures every mesh's pristine factory materials, metric scale, and Unified Drone Space
@@ -87,7 +98,7 @@ static func ensure_model_snapshot(model: Node3D, classification: Dictionary, app
 		# warhead is mounted or dropped.
 		if DroneCatalog.is_warhead_mesh_name(String(mi.name).to_lower()):
 			continue
-		var rel_xf := _rel_xf_in_model(mi, model)
+		var rel_xf := PartClassifier.paint_transform(mi, model)
 		var wb := rel_xf * mi.get_aabb()
 		full_box = wb if first else full_box.merge(wb)
 		first = false
@@ -106,12 +117,12 @@ static func ensure_model_snapshot(model: Node3D, classification: Dictionary, app
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
 			continue
-		var rel_xf := _rel_xf_in_model(mi, model)
+		var rel_xf := PartClassifier.paint_transform(mi, model)
 		var b_scale := rel_xf.basis.get_scale()
 		var metric_scale := Vector3(
-			clampf(absf(b_scale.x) * norm_factor, 0.05, 80.0),
-			clampf(absf(b_scale.y) * norm_factor, 0.05, 80.0),
-			clampf(absf(b_scale.z) * norm_factor, 0.05, 80.0)
+			maxf(absf(b_scale.x) * norm_factor, 0.000001),
+			maxf(absf(b_scale.y) * norm_factor, 0.000001),
+			maxf(absf(b_scale.z) * norm_factor, 0.000001)
 		)
 		var drone_space_xf := norm_from_model * rel_xf
 		var iid := mi.get_instance_id()
@@ -129,7 +140,12 @@ static func ensure_model_snapshot(model: Node3D, classification: Dictionary, app
 			var ov := mi.get_surface_override_material(s)
 			surf_overrides.append(ov)
 			var eff := mi.material_override if mi.material_override != null else (ov if ov != null else mi.mesh.surface_get_material(s))
-			surf_sources.append(_extract_source_info(eff))
+			# Ignore a missing UV channel rather than sampling one texel across a plate.
+			# Procedural detail and collection graphics use metric coordinates.
+			var has_uv := true
+			if mi.mesh is ArrayMesh:
+				has_uv = (mi.mesh.surface_get_format(s) & Mesh.ARRAY_FORMAT_TEX_UV) != 0
+			surf_sources.append(_extract_source_info(eff, has_uv))
 
 		var lname := String(mi.name).to_lower()
 		snapshot[iid] = {
@@ -180,7 +196,7 @@ static func _channel(index: int) -> Vector4:
 	return weights
 
 
-static func _extract_source_info(mat: Material) -> Dictionary:
+static func _extract_source_info(mat: Material, has_uv: bool = true) -> Dictionary:
 	var info := {
 		"albedo_tex": null,
 		"mean_luma": 0.5,
@@ -194,6 +210,13 @@ static func _extract_source_info(mat: Material) -> Dictionary:
 	}
 	if mat is StandardMaterial3D:
 		var sm := mat as StandardMaterial3D
+		info["base_color"] = sm.albedo_color
+		info["metallic"] = sm.metallic
+		info["roughness"] = sm.roughness
+		info["specular"] = sm.metallic_specular
+		info["two_sided"] = (sm.cull_mode == BaseMaterial3D.CULL_DISABLED)
+		if not has_uv:
+			return info
 		info["albedo_tex"] = sm.albedo_texture
 		info["normal_tex"] = sm.normal_texture if sm.normal_enabled else null
 		info["rough_tex"] = sm.roughness_texture
@@ -201,11 +224,6 @@ static func _extract_source_info(mat: Material) -> Dictionary:
 		if sm.ao_enabled and sm.ao_texture != null and not sm.ao_on_uv2:
 			info["ao_tex"] = sm.ao_texture
 			info["ao_channel"] = _channel(sm.ao_texture_channel)
-		info["base_color"] = sm.albedo_color
-		info["metallic"] = sm.metallic
-		info["roughness"] = sm.roughness
-		info["specular"] = sm.metallic_specular
-		info["two_sided"] = (sm.cull_mode == BaseMaterial3D.CULL_DISABLED)
 		if sm.albedo_texture != null:
 			info["mean_luma"] = _measure_texture_linear_luma(sm.albedo_texture)
 	return info
@@ -313,6 +331,7 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 			_restore_mesh_factory(mi, snapshot.get(mi.get_instance_id(), {}))
 			if str(mesh_to_zone[mi]) == "protected_lens":
 				_ensure_mesh_lens_optics(mi)
+		live_mats.clear()
 		Parts.clear_rime(model)
 		Fittings.clear(model)
 		_sync_propeller_blur_disks(model, classification, config)
@@ -383,6 +402,19 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 		if zone_id == "leds":
 			continue
 		if bool(mi.get_meta("workshop_preserve_material", false)):
+			# Keep the saved assembly/stats intact. The shared decorative bumper
+			# obscures the graphic or floats in front of the shorter shells.
+			if mi.name == &"ModAcc_TPUBumpers" and config.finish_id == "cyberpunk":
+				if not mi.has_meta("workshop_bumper_material"):
+					mi.set_meta("workshop_bumper_material",mi.material_override)
+					var mask := StandardMaterial3D.new()
+					mask.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+					mask.albedo_color = Color.TRANSPARENT
+					mi.material_override = mask
+				continue
+			if mi.has_meta("workshop_bumper_material"):
+				mi.material_override = mi.get_meta("workshop_bumper_material")
+				mi.remove_meta("workshop_bumper_material")
 			_bind_modular_finish(mi, config.finish_id, q_tier, wear_pack)
 			continue
 
@@ -425,10 +457,14 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 					prop_root_col = PaletteScript.parse_hex(str(config.get_zone_style("propellers_front").get("color", "#16191D")))
 				elif config.has_zone_style("propellers_rear"):
 					prop_root_col = PaletteScript.parse_hex(str(config.get_zone_style("propellers_rear").get("color", "#16191D")))
-			_apply_style_to_mesh(
-				mi, zone_id, style, is_custom, snap, live_mats, q_tier,
-				mesh_livery, livery_pack, mesh_stk_eligible, atlas_data, live_params, wear_pack, config.finish_id, prop_root_col
-			)
+			for slot in mi.mesh.get_surface_count():
+				var surface_zone := PartClassifier.surface_zone(mi, slot, zone_id)
+				var surface_style := style
+				if surface_zone != zone_id and not config.finish_id.is_empty() and not config.mesh_overrides.has(mkey) and config.has_zone_style(surface_zone):
+					surface_style = config.get_zone_style(surface_zone)
+				_apply_surface(mi, slot, config.drone_preset_index, surface_zone, surface_style,
+					is_custom, snap, live_mats, q_tier, mesh_livery, livery_pack,
+					mesh_stk_eligible, atlas_data, live_params, wear_pack, config.finish_id, prop_root_col)
 
 	if config.finish_id == "ice":
 		Parts.sync_rime(model, classification, config.drone_preset_index, config.get_parts(), q_tier)
@@ -526,6 +562,8 @@ static func update_zone_colors_fast(model: Node3D, classification: Dictionary,
 			continue
 		var col := PaletteScript.parse_hex(str(style.get("color", "#F5F7F8")))
 		var surf_count := mi.mesh.get_surface_count()
+		if surf_count > 1 and not config.finish_id.is_empty():
+			return false
 		for s in range(surf_count):
 			var cache_k := "%d:%d" % [mi.get_instance_id(), s]
 			var smat := live_mats.get(cache_k, null) as ShaderMaterial
@@ -585,7 +623,7 @@ static func _restore_mesh_factory(mi: MeshInstance3D, snap: Dictionary) -> void:
 		mi.set_surface_override_material(s, orig_surfs[s] as Material)
 
 
-static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dictionary,
+static func _apply_surface(mi: MeshInstance3D, s: int, airframe: int, zone_id: String, style: Dictionary,
 		is_custom_paint: bool, snap: Dictionary, live_mats: Dictionary, q_tier: int,
 		mesh_livery: bool, livery_pack: Dictionary, mesh_stk_eligible: bool,
 		atlas_data: Dictionary, live_params: Dictionary, wear_pack: Dictionary, finish: String,
@@ -620,175 +658,182 @@ static func _apply_style_to_mesh(mi: MeshInstance3D, zone_id: String, style: Dic
 	if surf_count > 1:
 		mi.material_override = null
 
-	for s in range(surf_count):
-		var src_info: Dictionary = surf_sources[s] if s < surf_sources.size() else {}
-		var needs_2sided := zone_needs_2sided or bool(src_info.get("two_sided", false))
-		var target_shader: Shader = TRANSLUCENT_SHADER if use_translucent else (
-			OPAQUE_2SIDED_SHADER if needs_2sided else OPAQUE_SHADER
-		)
+	var src_info: Dictionary = surf_sources[s] if s < surf_sources.size() else {}
+	var needs_2sided := zone_needs_2sided or bool(src_info.get("two_sided", false))
+	var target_shader: Shader = TRANSLUCENT_SHADER if use_translucent else (
+		OPAQUE_2SIDED_SHADER if needs_2sided else OPAQUE_SHADER
+	)
 
-		var cache_k := "%d:%d" % [mi.get_instance_id(), s]
-		var smat := live_mats.get(cache_k, null) as ShaderMaterial
-		if smat == null or smat.shader != target_shader:
-			smat = ShaderMaterial.new()
-			smat.shader = target_shader
-			live_mats[cache_k] = smat
+	var cache_k := "%d:%d" % [mi.get_instance_id(), s]
+	var smat := live_mats.get(cache_k, null) as ShaderMaterial
+	if smat == null or smat.shader != target_shader:
+		smat = ShaderMaterial.new()
+		smat.shader = target_shader
+		live_mats[cache_k] = smat
 
-		smat.set_shader_parameter("quality_tier", q_tier)
+	smat.set_shader_parameter("quality_tier", q_tier)
 
-		var finish_idx := ConfigScript.FINISHES.find(finish)
-		smat.set_shader_parameter("finish_id", finish_idx)
-		var part_name := String(mi.name).to_lower()
-		var role := int({"battery":1,"battery_strap":2,"frame":3,"motors":4,
-			"camera_housing":5,"body_primary":6,"body_secondary":6,"accent":6,"prop_guards":6,
-			"propellers_front":8,"propellers_rear":8,"propellers_tips":8}.get(zone_id,0))
-		if zone_id == "antenna" and part_name.ends_with("cap"):
-			role = 7
-		if zone_id == "battery" and ("buckle" in part_name or "stencil" in part_name or "label" in part_name or "pad" in part_name):
-			role = 0
-		smat.set_shader_parameter("finish_zone",role)
-		if finish_idx > 0 or use_translucent:
-			var bounds := mi.get_aabb()
-			smat.set_shader_parameter("part_center", bounds.get_center())
-			smat.set_shader_parameter("part_extent", (bounds.size*0.5).max(Vector3.ONE*0.000001))
-			if finish_idx in [1,6,7,8,9,11]:
-				smat.set_shader_parameter("finish_mask", TexLibScript.get_finish_mask())
-		if use_translucent:
-			var eff_rough_t := clampf(def.roughness + rough_off, 0.04, 0.98)
-			var eff_coat_t := clampf(def.clearcoat + coat_off, 0.0, 1.0)
-			# Translucent propellers use secondary_color as the inner-blade root tint for tip
-			# transitions (finish_id 7/8/11); avoid defaulting to pearlescent cyan (#00E5FF).
-			var trans_sec_col := base_col
-			if zone_id == "propellers_tips" and prop_root_col.a > 0.5:
-				trans_sec_col = prop_root_col
-			elif zone_id != "propellers_front" and zone_id != "propellers_rear" and zone_id != "propellers_tips":
-				trans_sec_col = base_col.lightened(0.25)
+	var finish_idx := ConfigScript.FINISHES.find(finish)
+	smat.set_shader_parameter("finish_id", finish_idx)
+	var part_name := String(mi.name).to_lower()
+	var role := int({"battery":1,"battery_strap":2,"frame":3,"motors":4,
+		"camera_housing":5,"body_primary":6,"body_secondary":6,"accent":6,"prop_guards":9,
+		"propellers_front":8,"propellers_rear":8,"propellers_tips":8}.get(zone_id,0))
+	if airframe in [13,14,15] and part_name == "fpv_camera_hood":
+		role = 10
+	if zone_id == "antenna" and part_name.ends_with("cap"):
+		role = 7
+	if zone_id == "battery" and ("buckle" in part_name or "stencil" in part_name or "label" in part_name or "pad" in part_name):
+		role = 0
+	smat.set_shader_parameter("finish_zone",role)
+	if not use_translucent and finish_idx > 0:
+		smat.set_shader_parameter("art_layout",LAYOUTS[airframe] if airframe >= 0 and airframe < LAYOUTS.size() else LAYOUTS[11])
+		smat.set_shader_parameter("airframe_id",airframe)
+		var metric_box := drone_space_xf * mi.get_aabb()
+		smat.set_shader_parameter("part_span",metric_box.size)
+		smat.set_shader_parameter("part_origin",metric_box.get_center())
+	if finish_idx > 0 or use_translucent:
+		var bounds := mi.get_aabb()
+		smat.set_shader_parameter("part_center", bounds.get_center())
+		smat.set_shader_parameter("part_extent", (bounds.size*0.5).max(Vector3.ONE*0.000001))
+		if finish_idx in [1,6,7,8,9,11]:
+			smat.set_shader_parameter("finish_mask", TexLibScript.get_finish_mask())
+	if use_translucent:
+		var eff_rough_t := clampf(def.roughness + rough_off, 0.04, 0.98)
+		var eff_coat_t := clampf(def.clearcoat + coat_off, 0.0, 1.0)
+		# Translucent propellers use secondary_color as the inner-blade root tint for tip
+		# transitions (finish_id 7/8/11); avoid defaulting to pearlescent cyan (#00E5FF).
+		var trans_sec_col := base_col
+		if zone_id == "propellers_tips" and prop_root_col.a > 0.5:
+			trans_sec_col = prop_root_col
+		elif zone_id != "propellers_front" and zone_id != "propellers_rear" and zone_id != "propellers_tips":
+			trans_sec_col = base_col.lightened(0.25)
+		smat.set_shader_parameter("base_color", base_col)
+		smat.set_shader_parameter("secondary_color", trans_sec_col)
+		smat.set_shader_parameter("roughness_val", eff_rough_t)
+		smat.set_shader_parameter("specular_val", def.specular)
+		smat.set_shader_parameter("clearcoat_val", eff_coat_t)
+		smat.set_shader_parameter("clearcoat_rough_val", def.clearcoat_roughness)
+		smat.set_shader_parameter("opacity_val", opacity)
+		if bool(wear_pack.get("active", false)):
+			smat.set_shader_parameter("wear_mask_tex", wear_pack["tex"])
+			smat.set_shader_parameter("wear_params", wear_pack["params"])
+			smat.set_shader_parameter("wear_zone_mult", WearDefScript.get_zone_wear_mult(zone_id))
+			smat.set_shader_parameter("wear_dirt_color", wear_pack["dirt_color"])
+		else:
+			smat.set_shader_parameter("wear_params", Vector4.ZERO)
+	else:
+		var src_albedo: Texture2D = src_info.get("albedo_tex", null) as Texture2D
+		var src_norm: Texture2D = src_info.get("normal_tex", null) as Texture2D
+		var src_rough: Texture2D = src_info.get("rough_tex", null) as Texture2D
+
+		if is_custom_paint:
+			var eff_rough := clampf(def.roughness + rough_off, 0.04, 0.98)
+			var eff_coat := clampf(def.clearcoat + coat_off, 0.0, 1.0)
+			smat.set_shader_parameter("use_factory_albedo", 0.0)
 			smat.set_shader_parameter("base_color", base_col)
-			smat.set_shader_parameter("secondary_color", trans_sec_col)
-			smat.set_shader_parameter("roughness_val", eff_rough_t)
+			smat.set_shader_parameter("secondary_color", pearl_col)
+			smat.set_shader_parameter("metallic_val", def.metallic)
+			smat.set_shader_parameter("roughness_val", eff_rough)
 			smat.set_shader_parameter("specular_val", def.specular)
-			smat.set_shader_parameter("clearcoat_val", eff_coat_t)
+			smat.set_shader_parameter("clearcoat_val", eff_coat)
 			smat.set_shader_parameter("clearcoat_rough_val", def.clearcoat_roughness)
-			smat.set_shader_parameter("opacity_val", opacity)
-			if bool(wear_pack.get("active", false)):
-				smat.set_shader_parameter("wear_mask_tex", wear_pack["tex"])
-				smat.set_shader_parameter("wear_params", wear_pack["params"])
-				smat.set_shader_parameter("wear_zone_mult", WearDefScript.get_zone_wear_mult(zone_id))
-				smat.set_shader_parameter("wear_dirt_color", wear_pack["dirt_color"])
-			else:
-				smat.set_shader_parameter("wear_params", Vector4.ZERO)
+			smat.set_shader_parameter("detail_mask_tex", mask_tex)
+			smat.set_shader_parameter("detail_normal_tex", norm_tex)
+			smat.set_shader_parameter("detail_scale", def.detail_scale * scale_mult)
+			var relief := 0.28 if mat_id == "brushed_metal" else 1.0
+			if finish_idx>0 and zone_id == "frame":
+				relief *= 0.46
+			smat.set_shader_parameter("detail_normal_strength",def.detail_normal_strength * relief)
+			smat.set_shader_parameter("detail_albedo_contrast", def.detail_albedo_contrast)
+			smat.set_shader_parameter("detail_roughness_var", def.detail_roughness_var)
+			smat.set_shader_parameter("detail_ao_strength", def.detail_ao_strength)
+			smat.set_shader_parameter("weave_aniso_sheen", def.weave_aniso_sheen)
+			smat.set_shader_parameter("flake_strength", def.flake_strength)
+			smat.set_shader_parameter("pearl_strength", def.pearl_strength)
+			smat.set_shader_parameter("vent_darken", 0.76 if is_vent else 0.0)
+			smat.set_shader_parameter("source_detail_strength", preserve_detail)
 		else:
-			var src_albedo: Texture2D = src_info.get("albedo_tex", null) as Texture2D
-			var src_norm: Texture2D = src_info.get("normal_tex", null) as Texture2D
-			var src_rough: Texture2D = src_info.get("rough_tex", null) as Texture2D
+			# Unpainted factory mesh carrying a Livery and/or Stickers -> preserve authentic GLB look!
+			smat.set_shader_parameter("use_factory_albedo", 1.0)
+			smat.set_shader_parameter("base_color", src_info.get("base_color", Color.WHITE))
+			smat.set_shader_parameter("secondary_color", Color.WHITE)
+			smat.set_shader_parameter("metallic_val", float(src_info.get("metallic", 0.0)))
+			smat.set_shader_parameter("roughness_val", clampf(float(src_info.get("roughness", 0.55)), 0.06, 0.96))
+			smat.set_shader_parameter("specular_val", float(src_info.get("specular", 0.50)))
+			smat.set_shader_parameter("clearcoat_val", 0.08)
+			smat.set_shader_parameter("clearcoat_rough_val", 0.25)
+			smat.set_shader_parameter("detail_mask_tex", TexLibScript.get_neutral_mask())
+			smat.set_shader_parameter("detail_normal_tex", flat_norm)
+			smat.set_shader_parameter("detail_scale", 10.0)
+			smat.set_shader_parameter("detail_normal_strength", 0.0)
+			smat.set_shader_parameter("detail_albedo_contrast", 0.0)
+			smat.set_shader_parameter("detail_roughness_var", 0.0)
+			smat.set_shader_parameter("detail_ao_strength", 0.0)
+			smat.set_shader_parameter("weave_aniso_sheen", 0.0)
+			smat.set_shader_parameter("flake_strength", 0.0)
+			smat.set_shader_parameter("pearl_strength", 0.0)
+			smat.set_shader_parameter("vent_darken", 0.0)
+			smat.set_shader_parameter("source_detail_strength", 0.0)
 
-			if is_custom_paint:
-				var eff_rough := clampf(def.roughness + rough_off, 0.04, 0.98)
-				var eff_coat := clampf(def.clearcoat + coat_off, 0.0, 1.0)
-				smat.set_shader_parameter("use_factory_albedo", 0.0)
-				smat.set_shader_parameter("base_color", base_col)
-				smat.set_shader_parameter("secondary_color", pearl_col)
-				smat.set_shader_parameter("metallic_val", def.metallic)
-				smat.set_shader_parameter("roughness_val", eff_rough)
-				smat.set_shader_parameter("specular_val", def.specular)
-				smat.set_shader_parameter("clearcoat_val", eff_coat)
-				smat.set_shader_parameter("clearcoat_rough_val", def.clearcoat_roughness)
-				smat.set_shader_parameter("detail_mask_tex", mask_tex)
-				smat.set_shader_parameter("detail_normal_tex", norm_tex)
-				smat.set_shader_parameter("detail_scale", def.detail_scale * scale_mult)
-				var relief := 0.28 if mat_id == "brushed_metal" else 1.0
-				if finish_idx>0 and zone_id == "frame":
-					relief *= 0.46
-				smat.set_shader_parameter("detail_normal_strength",def.detail_normal_strength * relief)
-				smat.set_shader_parameter("detail_albedo_contrast", def.detail_albedo_contrast)
-				smat.set_shader_parameter("detail_roughness_var", def.detail_roughness_var)
-				smat.set_shader_parameter("detail_ao_strength", def.detail_ao_strength)
-				smat.set_shader_parameter("weave_aniso_sheen", def.weave_aniso_sheen)
-				smat.set_shader_parameter("flake_strength", def.flake_strength)
-				smat.set_shader_parameter("pearl_strength", def.pearl_strength)
-				smat.set_shader_parameter("vent_darken", 0.76 if is_vent else 0.0)
-				smat.set_shader_parameter("source_detail_strength", preserve_detail)
-			else:
-				# Unpainted factory mesh carrying a Livery and/or Stickers -> preserve authentic GLB look!
-				smat.set_shader_parameter("use_factory_albedo", 1.0)
-				smat.set_shader_parameter("base_color", src_info.get("base_color", Color.WHITE))
-				smat.set_shader_parameter("secondary_color", Color.WHITE)
-				smat.set_shader_parameter("metallic_val", float(src_info.get("metallic", 0.0)))
-				smat.set_shader_parameter("roughness_val", clampf(float(src_info.get("roughness", 0.55)), 0.06, 0.96))
-				smat.set_shader_parameter("specular_val", float(src_info.get("specular", 0.50)))
-				smat.set_shader_parameter("clearcoat_val", 0.08)
-				smat.set_shader_parameter("clearcoat_rough_val", 0.25)
-				smat.set_shader_parameter("detail_mask_tex", TexLibScript.get_neutral_mask())
-				smat.set_shader_parameter("detail_normal_tex", flat_norm)
-				smat.set_shader_parameter("detail_scale", 10.0)
-				smat.set_shader_parameter("detail_normal_strength", 0.0)
-				smat.set_shader_parameter("detail_albedo_contrast", 0.0)
-				smat.set_shader_parameter("detail_roughness_var", 0.0)
-				smat.set_shader_parameter("detail_ao_strength", 0.0)
-				smat.set_shader_parameter("weave_aniso_sheen", 0.0)
-				smat.set_shader_parameter("flake_strength", 0.0)
-				smat.set_shader_parameter("pearl_strength", 0.0)
-				smat.set_shader_parameter("vent_darken", 0.0)
-				smat.set_shader_parameter("source_detail_strength", 0.0)
+		smat.set_shader_parameter("source_ao_channel",src_info.get("ao_channel",Vector4.ZERO))
+		smat.set_shader_parameter("source_ao_tex",src_info.get("ao_tex",white_tex))
+		smat.set_shader_parameter("source_rough_channel",src_info.get("rough_channel",Vector4(0,1,0,0)))
+		smat.set_shader_parameter("mesh_metric_scale", metric_scale)
+		smat.set_shader_parameter("drone_space_xf", drone_space_xf)
 
-			smat.set_shader_parameter("source_ao_channel",src_info.get("ao_channel",Vector4.ZERO))
-			smat.set_shader_parameter("source_ao_tex",src_info.get("ao_tex",white_tex))
-			smat.set_shader_parameter("source_rough_channel",src_info.get("rough_channel",Vector4(0,1,0,0)))
-			smat.set_shader_parameter("mesh_metric_scale", metric_scale)
-			smat.set_shader_parameter("drone_space_xf", drone_space_xf)
+		smat.set_shader_parameter("source_albedo_tex", src_albedo if src_albedo != null else white_tex)
+		smat.set_shader_parameter("has_source_albedo", 1.0 if src_albedo != null else 0.0)
+		smat.set_shader_parameter("source_mean_luma", float(src_info.get("mean_luma", 0.5)))
 
-			smat.set_shader_parameter("source_albedo_tex", src_albedo if src_albedo != null else white_tex)
-			smat.set_shader_parameter("has_source_albedo", 1.0 if src_albedo != null else 0.0)
-			smat.set_shader_parameter("source_mean_luma", float(src_info.get("mean_luma", 0.5)))
+		smat.set_shader_parameter("source_normal_tex", src_norm if src_norm != null else flat_norm)
+		smat.set_shader_parameter("has_source_normal", 1.0 if src_norm != null else 0.0)
+		smat.set_shader_parameter("source_normal_strength", 0.85 if not is_custom_paint else (0.65 if def.detail_kind == "micro_grain" else 0.35))
 
-			smat.set_shader_parameter("source_normal_tex", src_norm if src_norm != null else flat_norm)
-			smat.set_shader_parameter("has_source_normal", 1.0 if src_norm != null else 0.0)
-			smat.set_shader_parameter("source_normal_strength", 0.85 if not is_custom_paint else (0.65 if def.detail_kind == "micro_grain" else 0.35))
+		smat.set_shader_parameter("source_roughness_tex", src_rough if src_rough != null else white_tex)
+		smat.set_shader_parameter("has_source_roughness", 1.0 if src_rough != null else 0.0)
 
-			smat.set_shader_parameter("source_roughness_tex", src_rough if src_rough != null else white_tex)
-			smat.set_shader_parameter("has_source_roughness", 1.0 if src_rough != null else 0.0)
-
-			# Livery layer uniforms
-			if mesh_livery and not livery_pack.is_empty():
-				smat.set_shader_parameter("has_livery", 1.0)
-				smat.set_shader_parameter("livery_mask_tex", livery_pack["mask_tex"])
-				smat.set_shader_parameter("livery_primary", livery_pack["primary"])
-				smat.set_shader_parameter("livery_secondary", livery_pack["secondary"])
-				smat.set_shader_parameter("livery_accent", livery_pack["accent"])
-				smat.set_shader_parameter("livery_scale", livery_pack["scale"])
-				smat.set_shader_parameter("livery_rot_cs", livery_pack["rot_cs"])
-				smat.set_shader_parameter("livery_offset", livery_pack["offset"])
-				smat.set_shader_parameter("livery_intensity", livery_pack["intensity"])
-				smat.set_shader_parameter("livery_symmetry", livery_pack["symmetry"])
-			else:
-				smat.set_shader_parameter("has_livery", 0.0)
-				smat.set_shader_parameter("livery_mask_tex", empty_liv)
-
-			# Sticker Atlas + Live Preview uniforms
-			smat.set_shader_parameter("sticker_eligible", 1.0 if mesh_stk_eligible else 0.0)
-			var atlas_has := bool(atlas_data.get("has_any", false))
-			smat.set_shader_parameter("has_stickers", 1.0 if (mesh_stk_eligible and atlas_has) else 0.0)
-			smat.set_shader_parameter("sticker_albedo_arr", atlas_data.get("albedo", StickerManager.get_empty_albedo_array()))
-			smat.set_shader_parameter("sticker_props_arr", atlas_data.get("props", StickerManager.get_empty_props_array()))
-			if mesh_stk_eligible:
-				_bind_live_sticker_uniforms(smat, live_params)
-			else:
-				smat.set_shader_parameter("live_sticker_active", 0.0)
-
-			# Stage 8 Wear & Dirt uniforms
-			if bool(wear_pack.get("active", false)):
-				smat.set_shader_parameter("wear_mask_tex", wear_pack["tex"])
-				smat.set_shader_parameter("wear_params", wear_pack["params"])
-				smat.set_shader_parameter("wear_zone_mult", WearDefScript.get_zone_wear_mult(zone_id))
-				smat.set_shader_parameter("wear_dirt_color", wear_pack["dirt_color"])
-			else:
-				smat.set_shader_parameter("wear_params", Vector4.ZERO)
-
-		if surf_count == 1:
-			mi.material_override = smat
-			mi.set_surface_override_material(0, null)
+		# Livery layer uniforms
+		if mesh_livery and not livery_pack.is_empty():
+			smat.set_shader_parameter("has_livery", 1.0)
+			smat.set_shader_parameter("livery_mask_tex", livery_pack["mask_tex"])
+			smat.set_shader_parameter("livery_primary", livery_pack["primary"])
+			smat.set_shader_parameter("livery_secondary", livery_pack["secondary"])
+			smat.set_shader_parameter("livery_accent", livery_pack["accent"])
+			smat.set_shader_parameter("livery_scale", livery_pack["scale"])
+			smat.set_shader_parameter("livery_rot_cs", livery_pack["rot_cs"])
+			smat.set_shader_parameter("livery_offset", livery_pack["offset"])
+			smat.set_shader_parameter("livery_intensity", livery_pack["intensity"])
+			smat.set_shader_parameter("livery_symmetry", livery_pack["symmetry"])
 		else:
-			mi.set_surface_override_material(s, smat)
+			smat.set_shader_parameter("has_livery", 0.0)
+			smat.set_shader_parameter("livery_mask_tex", empty_liv)
+
+		# Sticker Atlas + Live Preview uniforms
+		smat.set_shader_parameter("sticker_eligible", 1.0 if mesh_stk_eligible else 0.0)
+		var atlas_has := bool(atlas_data.get("has_any", false))
+		smat.set_shader_parameter("has_stickers", 1.0 if (mesh_stk_eligible and atlas_has) else 0.0)
+		smat.set_shader_parameter("sticker_albedo_arr", atlas_data.get("albedo", StickerManager.get_empty_albedo_array()))
+		smat.set_shader_parameter("sticker_props_arr", atlas_data.get("props", StickerManager.get_empty_props_array()))
+		if mesh_stk_eligible:
+			_bind_live_sticker_uniforms(smat, live_params)
+		else:
+			smat.set_shader_parameter("live_sticker_active", 0.0)
+
+		# Stage 8 Wear & Dirt uniforms
+		if bool(wear_pack.get("active", false)):
+			smat.set_shader_parameter("wear_mask_tex", wear_pack["tex"])
+			smat.set_shader_parameter("wear_params", wear_pack["params"])
+			smat.set_shader_parameter("wear_zone_mult", WearDefScript.get_zone_wear_mult(zone_id))
+			smat.set_shader_parameter("wear_dirt_color", wear_pack["dirt_color"])
+		else:
+			smat.set_shader_parameter("wear_params", Vector4.ZERO)
+
+	if surf_count == 1:
+		mi.material_override = smat
+		mi.set_surface_override_material(0, null)
+	else:
+		mi.set_surface_override_material(s, smat)
 
 
 static func _sync_propeller_blur_disks(model: Node3D, classification: Dictionary, config: ConfigScript) -> void:

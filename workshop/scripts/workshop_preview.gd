@@ -244,7 +244,7 @@ func release_resources() -> void:
 static func _clear_model_meta_refs(model: Node3D) -> void:
 	if model == null or not is_instance_valid(model):
 		return
-	for mk in ["workshop_mat_snapshot", "workshop_live_mats", "workshop_blur_snapshot",
+	for mk in ["workshop_mat_snapshot", "workshop_paint_basis", "workshop_live_mats", "workshop_blur_snapshot",
 			"workshop_native_led_orig", "workshop_hardpoints", "workshop_drone_space"]:
 		if model.has_meta(mk):
 			model.remove_meta(mk)
