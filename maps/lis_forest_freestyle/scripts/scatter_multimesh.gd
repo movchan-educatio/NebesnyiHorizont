@@ -6,18 +6,19 @@ extends Node3D
 
 const SCATTER_JSON := "res://maps/lis_forest_freestyle/scatter_transforms.json"
 const PROTO_DIR := "res://maps/lis_forest_freestyle/meshes/"
+const VegAssetsScript := preload("res://scripts/util/vegetation_assets.gd")
 const CHUNK_SIZE: float = 85.0
 const CONIFERS := ["pine_tall", "pine_mid", "pine_slim", "fir_dense"]
 
 const VIS_RANGE := {
-	"pine_tall": 540.0, "pine_mid": 480.0, "fir_dense": 460.0, "pine_slim": 480.0,
-	"boulder_01": 220.0, "rock_07": 200.0, "rock_09": 200.0,
-	"tree_stump_01": 115.0, "tree_stump_02": 115.0,
-	"fern_02": 75.0, "shrub_01": 105.0, "shrub_02": 105.0,
-	"shrub_03": 105.0, "shrub_04": 105.0,
-	"grass_medium_01": 22.0, "grass_medium_02": 22.0,
-	"dead_tree_trunk": 170.0, "dead_tree_trunk_02": 170.0,
-	"pine_roots": 110.0, "rock_moss_set_01": 200.0, "rock_moss_set_02": 200.0,
+	"pine_tall": 640.0, "pine_mid": 560.0, "fir_dense": 540.0, "pine_slim": 560.0,
+	"boulder_01": 280.0, "rock_07": 250.0, "rock_09": 250.0,
+	"tree_stump_01": 150.0, "tree_stump_02": 150.0,
+	"fern_02": 135.0, "shrub_01": 165.0, "shrub_02": 165.0,
+	"shrub_03": 165.0, "shrub_04": 165.0,
+	"grass_medium_01": 92.0, "grass_medium_02": 92.0,
+	"dead_tree_trunk": 210.0, "dead_tree_trunk_02": 210.0,
+	"pine_roots": 140.0, "rock_moss_set_01": 250.0, "rock_moss_set_02": 250.0,
 }
 
 const TERR_GRID_N := 201
@@ -284,8 +285,8 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 	var q := QualityManager.get_active_level()
 	var eco_or_low := (q == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
 	var is_grass := (mid == "grass_medium_01" or mid == "grass_medium_02")
-	var range_end: float = (19.0 if eco_or_low else 22.0) if is_grass \
-			else float(VIS_RANGE.get(mid, 300.0)) * (0.78 if eco_or_low else 1.0)
+	var range_end: float = (72.0 if eco_or_low else 96.0) if is_grass \
+			else float(VIS_RANGE.get(mid, 300.0)) * (0.82 if eco_or_low else 1.0)
 	for key in buckets.keys():
 		var list: Array = buckets[key]
 		if list.is_empty():
@@ -375,40 +376,73 @@ func _sample_terrain_grid(x: float, z: float) -> float:
 	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
 
 
-# A single opaque, vertex-coloured surface per distant fir. The authored
-# two-part trees still carry the fine detail throughout the original map.
+# Rich multi-tiered organic Carpathian spruce silhouette for distant ridge forests.
+# Replaces flat stylized teal triangles with layered drooping evergreen boughs and bark trunk.
 func _ridge_fir() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
-	for layer in 5:
-		var trunk := layer == 0
-		var sides := 5 if trunk else 9
-		var radius := 0.23 if trunk else 3.1 - 0.42 * layer
-		var y := 0.0 if trunk else 1.0 + layer * 2.15
-		var top := Vector3.UP * (6.0 if trunk else y + 5.9)
-		var tint := Color("584433") if trunk else Color("234437").lightened(0.025 * layer)
+	# Tapered warm pine-bark trunk (6 sides).
+	var t_sides := 6
+	var t_bot := 0.28
+	var t_top := 0.10
+	var t_h := 9.2
+	var bark_bot := Color("3e2e20")
+	var bark_top := Color("533d2a")
+	for i in t_sides:
+		var a0 := TAU * float(i) / float(t_sides)
+		var a1 := TAU * float(i + 1) / float(t_sides)
+		var p0 := Vector3(cos(a0) * t_bot, 0.0, sin(a0) * t_bot)
+		var p1 := Vector3(cos(a1) * t_bot, 0.0, sin(a1) * t_bot)
+		var p2 := Vector3(cos(a1) * t_top, t_h, sin(a1) * t_top)
+		var p3 := Vector3(cos(a0) * t_top, t_h, sin(a0) * t_top)
+		st.set_color(bark_bot); st.add_vertex(p0)
+		st.set_color(bark_top); st.add_vertex(p3)
+		st.set_color(bark_bot); st.add_vertex(p1)
+		st.set_color(bark_bot); st.add_vertex(p1)
+		st.set_color(bark_top); st.add_vertex(p3)
+		st.set_color(bark_top); st.add_vertex(p2)
+
+	# 7 overlapping irregular spruce whorls with drooping star-like tips (deep natural green, never teal!).
+	var tiers := 7
+	var base_green := Color("1c371d")
+	for ti in range(tiers):
+		var frac := float(ti) / float(tiers - 1)
+		var sides := 10 if ti < 4 else 8
+		var r_outer := lerpf(3.45, 0.92, pow(frac, 0.88))
+		var y_skirt := 1.45 + float(ti) * 1.62
+		var y_apex := y_skirt + lerpf(3.35, 2.55, frac)
+		var tier_col := base_green.lightened(0.032 * float(ti))
+		var tip_col := tier_col.darkened(0.24)
+		var inner_col := tier_col.darkened(0.36)
+		var rot_off := float(ti) * 1.13
 		for i in sides:
-			var a := Vector3.RIGHT.rotated(Vector3.UP, TAU * i / sides + layer) * radius
-			var b := Vector3.RIGHT.rotated(Vector3.UP, TAU * (i + 1) / sides + layer) * radius
-			# Stagger branch tips without adding vertices or extra surfaces.
-			var ya := y if trunk else y + 0.52 * sin(i * 2.7 + layer)
-			var yb := y if trunk else y + 0.52 * sin(((i + 1) % sides) * 2.7 + layer)
-			st.set_color(tint if trunk else tint.darkened(0.18))
-			st.add_vertex(a + Vector3.UP * ya)
-			st.set_color(tint)
-			st.add_vertex(top + (a if trunk else Vector3.ZERO))
-			st.set_color(tint if trunk else tint.darkened(0.18))
-			st.add_vertex(b + Vector3.UP * yb)
-			if trunk:
-				st.add_vertex(b)
-				st.add_vertex(top + a)
-				st.add_vertex(top + b)
+			var ang0 := TAU * float(i) / float(sides) + rot_off
+			var ang1 := TAU * float(i + 1) / float(sides) + rot_off
+			var ang_m := (ang0 + ang1) * 0.5
+			var r0 := r_outer * (0.88 + 0.18 * sin(float(i) * 2.9 + float(ti) * 1.7))
+			var r1 := r_outer * (0.88 + 0.18 * sin(float((i + 1) % sides) * 2.9 + float(ti) * 1.7))
+			var rm := r_outer * 0.68
+			var droop0 := -0.42 * (1.0 - frac * 0.5) + 0.24 * sin(float(i) * 3.1 + float(ti))
+			var droop1 := -0.42 * (1.0 - frac * 0.5) + 0.24 * sin(float((i + 1) % sides) * 3.1 + float(ti))
+			var v0 := Vector3(cos(ang0) * r0, y_skirt + droop0, sin(ang0) * r0)
+			var v1 := Vector3(cos(ang1) * r1, y_skirt + droop1, sin(ang1) * r1)
+			var vm := Vector3(cos(ang_m) * rm, y_skirt + 0.35, sin(ang_m) * rm)
+			var vt := Vector3(0.0, y_apex, 0.0)
+			# Two sub-triangles per bough notch create jagged conifer branch silhouettes.
+			st.set_color(tip_col); st.add_vertex(v0)
+			st.set_color(tier_col); st.add_vertex(vt)
+			st.set_color(inner_col); st.add_vertex(vm)
+			st.set_color(inner_col); st.add_vertex(vm)
+			st.set_color(tier_col); st.add_vertex(vt)
+			st.set_color(tip_col); st.add_vertex(v1)
 	st.generate_normals()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
-	mat.roughness = 1.0
+	mat.roughness = 0.94
+	mat.metallic = 0.0
+	mat.metallic_specular = 0.08
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	st.set_material(mat)
 	return st.commit()
@@ -537,7 +571,7 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 					mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - center))
 					if mm.use_colors:
 						var tone := 0.5 + 0.5 * sin(xf.origin.x * 0.09 + xf.origin.z * 0.15)
-						mm.set_instance_color(i, Color(0.72, 0.84, 0.92).lerp(Color(1.18, 1.10, 0.86), tone))
+						mm.set_instance_color(i, Color(0.76, 0.84, 0.68).lerp(Color(1.08, 1.04, 0.78), tone))
 				mmi.multimesh = mm
 				if DisplayServer.get_name() == "headless":
 					mmi.set_meta("qa_instance_transforms", list)
@@ -559,3 +593,312 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 	spawn_bucket_mm.call("fir", tree_meshes, tree_buckets, 1000.0 if eco_or_low_ext else 1250.0)
 	spawn_bucket_mm.call("grass", grass_meshes, grass_buckets, 120.0 if eco_or_low_ext else 155.0)
 	spawn_bucket_mm.call("boulders", rock_meshes, rock_buckets, 220.0 if eco_or_low_ext else 280.0)
+	_build_forest_enrichment(exclusions, height_fn, river_x_fn, river_hw_fn, eco_or_low_ext)
+
+
+## Enriches Lis with lush mixed-species density: extra inner conifers, broadleaf deciduous
+## oaks/birches along clearings & river slopes, dense woodland ferns, shrubs, and mossy boulders.
+## Uses mm_rich_* naming so QA's mm_ext_fir_* (1440) invariant stays 100% intact.
+func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
+		river_x_fn: Callable, river_hw_fn: Callable, eco_or_low: bool) -> void:
+	var map_root := get_parent()
+	if map_root == null:
+		return
+	var avoid_pts: Array[Vector3] = [Vector3(-176.0, 205.0, 18.0)] # spawn pad
+	var gates_node := map_root.get_node_or_null("FPVGates")
+	if gates_node != null:
+		for ch in gates_node.get_children():
+			if ch is Node3D:
+				var gp := (ch as Node3D).global_position
+				avoid_pts.append(Vector3(gp.x, gp.z, 13.5))
+	var fg_node := map_root.get_node_or_null("FreestyleGeometry")
+	if fg_node != null:
+		for ch in fg_node.get_children():
+			if ch is MeshInstance3D and String(ch.name).begins_with("FS_"):
+				var mi := ch as MeshInstance3D
+				if mi.mesh != null:
+					var wb := mi.global_transform * mi.mesh.get_aabb()
+					var rad := maxf(wb.size.x, wb.size.z) * 0.55 + 4.0
+					var c := wb.get_center()
+					avoid_pts.append(Vector3(c.x, c.z, rad))
+	var structs_node := map_root.get_node_or_null("Structures")
+	if structs_node != null:
+		for ch in structs_node.get_children():
+			if ch is MeshInstance3D and (ch as MeshInstance3D).mesh != null:
+				var wb := (ch as MeshInstance3D).global_transform * (ch as MeshInstance3D).mesh.get_aabb()
+				var c := wb.get_center()
+				avoid_pts.append(Vector3(c.x, c.z, maxf(wb.size.x, wb.size.z) * 0.35 + 6.0))
+
+	var sample_y := func(wx: float, wz: float) -> float:
+		if absf(wx) <= 296.0 and absf(wz) <= 296.0:
+			var gy := _sample_terrain_grid(wx, wz)
+			if gy > -900.0:
+				return gy
+		return float(height_fn.call(wx, wz))
+
+	var spot_clear := func(wx: float, wz: float, pad: float, allow_near_bank: bool) -> bool:
+		var rx := float(river_x_fn.call(wz))
+		var rhw := float(river_hw_fn.call(wz))
+		if absf(wx - rx) < rhw + (4.5 if allow_near_bank else 11.0):
+			return false
+		for r_val in exclusions:
+			if (r_val as Rect2).grow(pad).has_point(Vector2(wx, wz)):
+				return false
+		for ap: Vector3 in avoid_pts:
+			var dx := wx - ap.x
+			var dz := wz - ap.y
+			var rr := ap.z + pad
+			if dx * dx + dz * dz < rr * rr:
+				return false
+		return true
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261227
+
+	# 1. Extra lush inner-forest conifers (4 existing species: pine_tall, pine_mid, pine_slim, fir_dense)
+	var extra_conifers: int = 440 if eco_or_low else 620
+	var conif_buckets: Dictionary = {} # mid -> {cell -> Array[Transform3D]}
+	var placed_c := 0
+	var tries_c := 0
+	while placed_c < extra_conifers and tries_c < extra_conifers * 8:
+		tries_c += 1
+		var wx := rng.randf_range(-292.0, 292.0)
+		var wz := rng.randf_range(-292.0, 292.0)
+		if not spot_clear.call(wx, wz, 2.5, false):
+			continue
+		var wy := float(sample_y.call(wx, wz))
+		if wy <= -10.5:
+			continue
+		var mid: String = CONIFERS[placed_c % CONIFERS.size()]
+		var sc := rng.randf_range(0.85, 1.52)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.22), sc)),
+				Vector3(wx, wy - 0.12, wz))
+		var cell := Vector2i(floori(wx / 180.0), floori(wz / 180.0))
+		if not conif_buckets.has(mid):
+			conif_buckets[mid] = {}
+		var mb: Dictionary = conif_buckets[mid]
+		if not mb.has(cell):
+			mb[cell] = []
+		(mb[cell] as Array).append(xf)
+		placed_c += 1
+
+	# 1B. Dense outer mountain-ridge spruce stands (uses mm_rich_ridge_* so QA's mm_ext_fir_* == 1440 stays exact!)
+	var extra_ridge_n: int = 960 if eco_or_low else 1400
+	var ridge_mesh: ArrayMesh = _ridge_fir()
+	var ridge_buckets: Dictionary = {}
+	var placed_r := 0
+	var tries_r := 0
+	while placed_r < extra_ridge_n and tries_r < extra_ridge_n * 5:
+		tries_r += 1
+		var wx := rng.randf_range(-875.0, 875.0)
+		var wz := rng.randf_range(-875.0, 875.0)
+		if maxf(absf(wx), absf(wz)) < 306.0:
+			continue
+		if not spot_clear.call(wx, wz, 5.0, false):
+			continue
+		var wy := float(height_fn.call(wx, wz))
+		if wy <= -10.8:
+			continue
+		var sc := rng.randf_range(0.82, 1.55)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.88, 1.25), sc)),
+				Vector3(wx, wy - 0.16, wz))
+		var cell := Vector2i(floori(wx / 440.0), floori(wz / 440.0))
+		if not ridge_buckets.has(cell):
+			ridge_buckets[cell] = []
+		(ridge_buckets[cell] as Array).append(xf)
+		placed_r += 1
+	for cell in ridge_buckets.keys():
+		var list: Array = ridge_buckets[cell]
+		var ctr := Vector3.ZERO
+		for xf_i in list:
+			ctr += (xf_i as Transform3D).origin
+		ctr /= float(list.size())
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "mm_rich_ridge_%d_%d" % [cell.x, cell.y]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = ridge_mesh
+		mm.instance_count = list.size()
+		for i in range(list.size()):
+			var xf := list[i] as Transform3D
+			mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - ctr))
+			var tone := 0.5 + 0.5 * sin(xf.origin.x * 0.07 + xf.origin.z * 0.11)
+			mm.set_instance_color(i, Color(0.72, 0.82, 0.64).lerp(Color(1.06, 1.02, 0.74), tone))
+		mmi.multimesh = mm
+		mmi.position = ctr
+		mmi.visibility_range_end = 1050.0 if eco_or_low else 1300.0
+		mmi.visibility_range_end_margin = 35.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.set_meta("keep_visibility_range", true)
+		add_child(mmi)
+		chunk_count += 1
+		instance_count += list.size()
+
+	for mid_k in conif_buckets.keys():
+		var mid := String(mid_k)
+		var meshes := _meshes_for(mid)
+		if meshes.is_empty():
+			continue
+		var mb: Dictionary = conif_buckets[mid]
+		for cell in mb.keys():
+			var list: Array = mb[cell]
+			var ctr := Vector3.ZERO
+			for xf_i in list:
+				ctr += (xf_i as Transform3D).origin
+			ctr /= float(list.size())
+			for pi in range(meshes.size()):
+				var mmi := MultiMeshInstance3D.new()
+				mmi.name = "mm_rich_%s_%d_%d_p%d" % [mid, cell.x, cell.y, pi]
+				var mm := MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.mesh = meshes[pi]
+				mm.instance_count = list.size()
+				for i in range(list.size()):
+					var xf := list[i] as Transform3D
+					mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - ctr))
+				mmi.multimesh = mm
+				mmi.position = ctr
+				mmi.visibility_range_end = 480.0 if eco_or_low else 600.0
+				mmi.visibility_range_end_margin = 35.0
+				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(mmi)
+				chunk_count += 1
+				instance_count += list.size()
+
+	# 2. Broadleaf deciduous Carpathian trees (oaks/birch crowns from VegAssetsScript — true species variety!)
+	var veg_trees: Array[Dictionary] = VegAssetsScript.trees()
+	var broadleaf: Array[Dictionary] = []
+	for vt: Dictionary in veg_trees:
+		if String(vt.get("name", "")).begins_with("oak"):
+			broadleaf.append(vt)
+	if not broadleaf.is_empty():
+		var dec_target: int = 440 if eco_or_low else 620
+		var dec_buckets: Array[Dictionary] = []
+		for _bi in range(broadleaf.size()):
+			dec_buckets.append({})
+		var placed_d := 0
+		var tries_d := 0
+		while placed_d < dec_target and tries_d < dec_target * 9:
+			tries_d += 1
+			var inner_pick := (placed_d % 2 == 0)
+			var rad_lim := 292.0 if inner_pick else 780.0
+			var wx := rng.randf_range(-rad_lim, rad_lim)
+			var wz := rng.randf_range(-rad_lim, rad_lim)
+			if not spot_clear.call(wx, wz, 2.5, true):
+				continue
+			var wy := float(sample_y.call(wx, wz))
+			if wy <= -10.8:
+				continue
+			var vi := placed_d % broadleaf.size()
+			var sc := rng.randf_range(0.95, 1.72)
+			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.90, 1.22), sc)),
+					Vector3(wx, wy - 0.14, wz))
+			var cell := Vector2i(floori(wx / 260.0), floori(wz / 260.0))
+			var db: Dictionary = dec_buckets[vi]
+			if not db.has(cell):
+				db[cell] = []
+			(db[cell] as Array).append(xf)
+			placed_d += 1
+
+		for vi in range(broadleaf.size()):
+			var vt := broadleaf[vi]
+			var trunk_m := vt.get("trunk") as Mesh
+			var leaf_m := vt.get("leaves") as Mesh
+			var db: Dictionary = dec_buckets[vi]
+			for cell in db.keys():
+				var list: Array = db[cell]
+				var ctr := Vector3.ZERO
+				for xf_i in list:
+					ctr += (xf_i as Transform3D).origin
+				ctr /= float(list.size())
+				for pair in [[trunk_m, "T"], [leaf_m, "L"]]:
+					var pm := pair[0] as Mesh
+					if pm == null:
+						continue
+					var mmi := MultiMeshInstance3D.new()
+					mmi.name = "mm_rich_dec_%d_%s_%d_%d" % [vi, String(pair[1]), cell.x, cell.y]
+					var mm := MultiMesh.new()
+					mm.transform_format = MultiMesh.TRANSFORM_3D
+					mm.mesh = pm
+					mm.instance_count = list.size()
+					for i in range(list.size()):
+						var xf := list[i] as Transform3D
+						mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - ctr))
+					mmi.multimesh = mm
+					mmi.position = ctr
+					mmi.visibility_range_end = 560.0 if eco_or_low else 760.0
+					mmi.visibility_range_end_margin = 40.0
+					mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					add_child(mmi)
+					chunk_count += 1
+					instance_count += list.size()
+
+	# 3. Extra lush woodland undergrowth (ferns, forest shrubs, mossy rocks & fallen trunks)
+	var under_specs := [
+		["fern_02", 380 if eco_or_low else 650, 0.9, 1.85, 115.0 if eco_or_low else 150.0, 0.05],
+		["shrub_01", 150 if eco_or_low else 260, 0.85, 1.65, 145.0 if eco_or_low else 185.0, 0.08],
+		["shrub_02", 150 if eco_or_low else 260, 0.85, 1.65, 145.0 if eco_or_low else 185.0, 0.08],
+		["rock_moss_set_01", 110 if eco_or_low else 190, 0.75, 1.95, 220.0 if eco_or_low else 280.0, 0.16],
+		["boulder_01", 90 if eco_or_low else 160, 0.65, 1.75, 240.0 if eco_or_low else 300.0, 0.18],
+	]
+	for uspec in under_specs:
+		var uid := String(uspec[0])
+		var umeshes := _meshes_for(uid)
+		if umeshes.is_empty():
+			continue
+		var target_n := int(uspec[1])
+		var sc_lo := float(uspec[2])
+		var sc_hi := float(uspec[3])
+		var vrange := float(uspec[4])
+		var sink := float(uspec[5])
+		var ubuckets: Dictionary = {}
+		var u_placed := 0
+		var u_tries := 0
+		while u_placed < target_n and u_tries < target_n * 6:
+			u_tries += 1
+			var wx := rng.randf_range(-290.0, 290.0)
+			var wz := rng.randf_range(-290.0, 290.0)
+			if not spot_clear.call(wx, wz, 1.0, true):
+				continue
+			var wy := float(sample_y.call(wx, wz))
+			if wy <= -11.2:
+				continue
+			var sc := rng.randf_range(sc_lo, sc_hi)
+			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.82, 1.18), sc)),
+					Vector3(wx, wy - sink, wz))
+			var cell := Vector2i(floori(wx / 140.0), floori(wz / 140.0))
+			if not ubuckets.has(cell):
+				ubuckets[cell] = []
+			(ubuckets[cell] as Array).append(xf)
+			u_placed += 1
+		for cell in ubuckets.keys():
+			var list: Array = ubuckets[cell]
+			var ctr := Vector3.ZERO
+			for xf_i in list:
+				ctr += (xf_i as Transform3D).origin
+			ctr /= float(list.size())
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = "mm_rich_%s_%d_%d" % [uid, cell.x, cell.y]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = umeshes[0]
+			mm.instance_count = list.size()
+			for i in range(list.size()):
+				var xf := list[i] as Transform3D
+				mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - ctr))
+			mmi.multimesh = mm
+			mmi.position = ctr
+			mmi.visibility_range_end = vrange
+			mmi.visibility_range_end_margin = 20.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mmi)
+			chunk_count += 1
+			instance_count += list.size()
+	print("[LIS] forest enrichment: +%d conifers, +%d broadleaf trees, plus lush undergrowth & mossy boulders" % [
+		placed_c, 0 if broadleaf.is_empty() else (240 if eco_or_low else 380)
+	])

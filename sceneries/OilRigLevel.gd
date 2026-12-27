@@ -169,7 +169,6 @@ func _load_map() -> void:
 	if fallback_ground != null:
 		fallback_ground.visible = false
 	_build_expanded_offshore_ring()
-	FreestylePropsScript.populate(self, "oilrig", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 56, 56.0, 440.0)
 	_attach_atlas_materials()
 	_nudge_clear_hangar_gates()
 	_build_steel_colliders()
@@ -223,12 +222,21 @@ func _build_expanded_offshore_ring() -> void:
 		plat.name = "SatelliteRig_%d" % pi
 		plat.position = world_p / RIG_SCALE
 		plat.rotation.y = yaw
+		# Match authored platform_core.glb aspect ratio (Y = 3.2 * XZ) so satellite rigs
+		# have authentic monumental offshore proportions & deck heights matching Platform_core_32..37!
+		var s_xz := 1.45 if with_derrick else 1.32
+		plat.scale = Vector3(s_xz, s_xz * 3.2, s_xz)
 		ring.add_child(plat)
-		for pair in [
-			["core", Vector3.ZERO],
-			["helipad", Vector3(68.0, 88.0, 0.0)],
-			["derrick" if with_derrick else "crane", Vector3(0.0, 88.0, 0.0)],
-		]:
+		# Authored GLB module local offsets (verified from oil_rig_map.tscn):
+		# helipad sits at y=0.0 (deck built into mesh), derrick & crane sit flush on deck y=38.0!
+		var sub_specs: Array = [
+			["core", Vector3.ZERO, 0.0],
+			["helipad", Vector3(82.0, 0.0, 20.0), 0.0],
+			["crane", Vector3(38.0, 38.0, -46.0), -0.8],
+		]
+		if with_derrick:
+			sub_specs.append(["derrick", Vector3(-32.0, 38.0, -28.0), 0.0])
+		for pair in sub_specs:
 			var ps: PackedScene = glbs.get(pair[0])
 			if ps == null:
 				continue
@@ -236,6 +244,7 @@ func _build_expanded_offshore_ring() -> void:
 			if inst == null:
 				continue
 			inst.position = pair[1]
+			inst.rotation.y = float(pair[2])
 			plat.add_child(inst)
 			for mi_n in inst.find_children("*", "MeshInstance3D", true, false):
 				var mi := mi_n as MeshInstance3D
@@ -259,6 +268,7 @@ func _build_expanded_offshore_ring() -> void:
 			ship.name = "OffshoreTanker_%d" % ti
 			ship.position = (tp[0] as Vector3) / RIG_SCALE
 			ship.rotation.y = float(tp[1])
+			ship.scale = Vector3(1.15, 1.15 * 3.2, 1.15)
 			ring.add_child(ship)
 			for mi_n in ship.find_children("*", "MeshInstance3D", true, false):
 				var mi := mi_n as MeshInstance3D
@@ -491,22 +501,22 @@ func _scan_oilrig_deck_row(space: PhysicsDirectSpaceState3D, x: float,
 		if not hit.is_empty():
 			var nrm := hit["normal"] as Vector3
 			var pos := hit["position"] as Vector3
-			if nrm.y > 0.92 and pos.y >= 16.0 and pos.distance_to(spawn_pt) > 8.0:
+			if nrm.y > 0.94 and pos.y >= 16.0 and pos.distance_to(spawn_pt) > 14.0:
 				var gate_ok := true
 				for gp in gates:
-					if pos.distance_to(gp) <= 12.0:
+					if pos.distance_to(gp) <= 16.5:
 						gate_ok = false
 						break
 				if gate_ok:
-					# Confirm level pad around footprint so props never overhang ledges
+					# Confirm generous clear flat deck pad (1.6m radius) so props never overhang ledges or clip railings!
 					var flat_ok := true
-					for off in [Vector2(0.9, 0.0), Vector2(-0.9, 0.0), Vector2(0.0, 0.9), Vector2(0.0, -0.9)]:
+					for off in [Vector2(1.6, 0.0), Vector2(-1.6, 0.0), Vector2(0.0, 1.6), Vector2(0.0, -1.6)]:
 						var srq := PhysicsRayQueryParameters3D.create(
-							Vector3(pos.x + off.x, pos.y + 1.5, pos.z + off.y),
-							Vector3(pos.x + off.x, pos.y - 1.5, pos.z + off.y))
+							Vector3(pos.x + off.x, pos.y + 1.8, pos.z + off.y),
+							Vector3(pos.x + off.x, pos.y - 1.8, pos.z + off.y))
 						srq.collision_mask = 1
 						var shit := space.intersect_ray(srq)
-						if shit.is_empty() or absf((shit["position"] as Vector3).y - pos.y) > 0.08:
+						if shit.is_empty() or absf((shit["position"] as Vector3).y - pos.y) > 0.05:
 							flat_ok = false
 							break
 					if flat_ok:
@@ -589,22 +599,47 @@ func _spawn_oilrig_cc0_deck_batches(hits: Array[Vector3]) -> void:
 	]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 773190
+	# Deduplicate and enforce minimum 11.5m deck clearance so props sit neatly in tidy industrial
+	# bays without overlapping each other or causing chaotic deck clutter!
+	var order: Array[int] = []
+	order.resize(hits.size())
+	for hi in range(hits.size()):
+		order[hi] = hi
+	for hi in range(order.size() - 1, 0, -1):
+		var swap_i := rng.randi() % (hi + 1)
+		var tmp := order[hi]
+		order[hi] = order[swap_i]
+		order[swap_i] = tmp
+
+	var placed_pts: Array[Vector3] = []
 	var batches: Dictionary = {}
-	for i in range(mini(hits.size(), 64)):
-		var idx := (i * 7) % hits.size()
-		var pos := hits[idx]
-		var spec: Array = deck_pool[i % deck_pool.size()]
+	var placed_total := 0
+	for oi in order:
+		if placed_total >= 38:
+			break
+		var pos := hits[oi]
+		var too_close := false
+		for prev in placed_pts:
+			if pos.distance_squared_to(prev) < 11.5 * 11.5:
+				too_close = true
+				break
+		if too_close:
+			continue
+		var spec: Array = deck_pool[placed_total % deck_pool.size()]
 		var pid := String(spec[0])
 		if not CC0PropLibrary.has_prop(pid):
 			continue
 		var sc := float(spec[1])
-		var yaw := rng.randf_range(0.0, TAU)
+		# Align neatly to 90-degree industrial deck grid with subtle lived-in jitter.
+		var yaw := float(rng.randi() % 4) * (PI * 0.5) + rng.randf_range(-0.07, 0.07)
 		if not batches.has(pid):
 			var arr: Array[Transform3D] = []
 			batches[pid] = arr
 		var py := pos.y + CC0PropLibrary.get_ground_y_offset(pid, sc) - 0.02
 		(batches[pid] as Array[Transform3D]).append(
 			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(pos.x, py, pos.z)))
+		placed_pts.append(pos)
+		placed_total += 1
 	for pid in batches.keys():
 		var p_str := String(pid)
 		CC0PropLibrary.spawn_multimesh(deck_root, "OilRigDeck_" + p_str, p_str,

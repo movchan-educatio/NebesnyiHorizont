@@ -18,6 +18,7 @@ const FreecourseScript := preload("res://scripts/util/freestyle_course.gd")
 const AirportRingsScript := preload("res://maps/airport_new/scripts/airport_freestyle_rings.gd")
 const FreestyleTerminalScript := preload("res://maps/airport_new/scripts/freestyle_terminal.gd")
 const AirportAaaVisualsScript := preload("res://maps/airport_new/scripts/airport_aaa_visuals.gd")
+const AirportArchOverhaulScript := preload("res://maps/airport_new/scripts/airport_architecture_overhaul.gd")
 
 const DEFAULT_SPAWN_POS := Vector3(0.0, 2.8, -175.0)
 const DEFAULT_SPAWN_YAW := PI
@@ -33,17 +34,17 @@ const BUILDING_EXCLUSIONS := [
 	[196.0, -24.0, 240.0, 18.0],     # ControlTower shaft & base
 	[244.0, -108.0, 276.0, -52.0],   # FuelTanks
 	[282.0, -98.0, 318.0, -62.0],    # RadarStation
-	[314.0, -214.0, 366.0, -156.0],  # Hangar_A
-	[596.0, 10.0, 654.0, 70.0],     # Hangar_B (clear east pad)
-	[-528.0, -70.0, -472.0, -10.0],  # Hangar_C
+	[310.0, -218.0, 370.0, -152.0],  # Hangar_A
+	[592.0, 6.0, 658.0, 74.0],       # Hangar_B (clear east pad)
+	[-532.0, -74.0, -468.0, -6.0],   # Hangar_C
 	[-608.0, -168.0, -552.0, -112.0],# CollapsedHangar
 	[352.0, 372.0, 442.0, 456.0],    # OldTerminalRuins
 	[-235.0, 116.0, 235.0, 162.0],   # DepartureOverpass corridor
 	[595.0, -195.0, 645.0, -145.0],  # AircraftWreck_A
 	[-545.0, -60.0, -495.0, -10.0],  # AircraftWreck_B
 	[405.0, 515.0, 455.0, 565.0],    # AirlinerWreck2
-	[-182.0, -162.0, -128.0, -108.0],# Hangar_ApronWest
-	[128.0, -292.0, 182.0, -238.0],  # Hangar_ApronNorth
+	[-186.0, -166.0, -124.0, -104.0],# Hangar_ApronWest
+	[124.0, -296.0, 186.0, -234.0],  # Hangar_ApronNorth
 	[-235.0, -255.0, -195.0, -215.0],# RadarStation_West
 ]
 
@@ -208,6 +209,9 @@ func _load_map_async() -> void:
 			Callable(self, "_surface_h"),
 			QualityManagerScript.get_active_level(),
 			QualityManagerScript.is_eco_mode())
+	AirportArchOverhaulScript.build_all(
+			self, Callable(self, "_surface_h"), _mats,
+			AirportAaaVisualsScript.HANGAR_SPECS, _uses_fictional_terminal())
 	var t_aaa := Time.get_ticks_msec() - t_ap
 	print("[LOAD_TIMING] Airport total=%dms hf=%dms mats=%dms core=%dms structs=%dms markings=%dms props=%dms trees=%dms grass=%dms aaa=%dms" % [
 		Time.get_ticks_msec() - t_ap_start, t_hf, t_mats, t_core, t_structs, t_mark, t_props, t_trees, t_grass, t_aaa
@@ -236,6 +240,9 @@ func _load_map() -> void:
 			Callable(self, "_surface_h"),
 			QualityManagerScript.get_active_level(),
 			QualityManagerScript.is_eco_mode())
+	AirportArchOverhaulScript.build_all(
+			self, Callable(self, "_surface_h"), _mats,
+			AirportAaaVisualsScript.HANGAR_SPECS, _uses_fictional_terminal())
 	_apply_airport_grade()
 
 
@@ -692,7 +699,7 @@ func _is_in_hangar_corridor(x: float, z_godot: float, pad: float = 16.0) -> bool
 		var hc: Vector3 = h[0]
 		var yaw: float = float(h[1])
 		var rel := Vector3(x - hc.x, 0.0, z_godot - hc.z).rotated(Vector3.UP, -yaw)
-		if absf(rel.x) < 21.0 + pad and absf(rel.z) < 14.0 + pad * 0.4:
+		if absf(rel.x) < 28.5 + pad and absf(rel.z) < 17.5 + pad * 0.4:
 			return true
 	return false
 
@@ -915,12 +922,12 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, true, "WaterTower", 1.0, true, false, false)
 	_load_airport_model("CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, true, "CollapsedHangar", 1.0, true)
 
-	# Clean fly-through Hangars A, B, C + apron fly-through hangars (open 21x6m bore, hollow trimesh)
-	_load_airport_model("Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, true, "Hangar_A", 1.20)
-	_load_airport_model("Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, true, "Hangar_B", 1.20)
-	_load_airport_model("Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, true, "Hangar_C", 1.20)
-	_load_airport_model("Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, true, "Hangar_ApronWest", 1.18)
-	_load_airport_model("Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, true, "Hangar_ApronNorth", 1.18)
+	# Clean widebody fly-through Hangars A, B, C + apron fly-through hangars (monumental scale 1.34)
+	_load_airport_model("Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, true, "Hangar_A", 1.34)
+	_load_airport_model("Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, true, "Hangar_B", 1.34)
+	_load_airport_model("Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, true, "Hangar_C", 1.34)
+	_load_airport_model("Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, true, "Hangar_ApronWest", 1.34)
+	_load_airport_model("Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, true, "Hangar_ApronNorth", 1.34)
 
 	# The unsupported decorative crane is not instantiated.
 
@@ -1033,11 +1040,11 @@ func _build_airport_world_structures_async() -> void:
 		["Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, "Substation", 1.0, true, true],
 		["WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, "WaterTower", 1.0, true, false],
 		["CollapsedHangar.glb", Vector3(-580.0, _surface_h(-580.0, -140.0), -140.0), 0.5, "CollapsedHangar", 1.0, true, false],
-		["Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, "Hangar_A", 1.20, false, false],
-		["Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, "Hangar_B", 1.20, false, false],
-		["Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, "Hangar_C", 1.20, false, false],
-		["Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, "Hangar_ApronWest", 1.18, false, false],
-		["Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, "Hangar_ApronNorth", 1.18, false, false],
+		["Hangar.glb", Vector3(340.0, _surface_h(340.0, -185.0), -185.0), 0.35, "Hangar_A", 1.34, false, false],
+		["Hangar.glb", Vector3(625.0, _surface_h(625.0, 40.0), 40.0), -0.20, "Hangar_B", 1.34, false, false],
+		["Hangar.glb", Vector3(-500.0, _surface_h(-500.0, -40.0), -40.0), 0.90, "Hangar_C", 1.34, false, false],
+		["Hangar.glb", Vector3(-155.0, _surface_h(-155.0, -135.0), -135.0), 0.15, "Hangar_ApronWest", 1.34, false, false],
+		["Hangar.glb", Vector3(155.0, _surface_h(155.0, -265.0), -265.0), -0.25, "Hangar_ApronNorth", 1.34, false, false],
 	]
 	for item in struct_items:
 		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
@@ -1560,7 +1567,7 @@ func _build_airport_props_multimesh() -> void:
 		var est := _surface_h(px, pz)
 		var sp := get_world_3d().direct_space_state
 		if sp != null:
-			var rq := PhysicsRayQueryParameters3D.create(Vector3(px, est + 2.5, pz), Vector3(px, est - 3.5, pz))
+			var rq := PhysicsRayQueryParameters3D.create(Vector3(px, est + 3.5, pz), Vector3(px, est - 3.5, pz))
 			rq.collision_mask = 1
 			var excl: Array[RID] = []
 			for _i in range(6):
@@ -1569,8 +1576,12 @@ func _build_airport_props_multimesh() -> void:
 				if h.is_empty():
 					break
 				var col_obj: Object = h.get("collider")
-				if col_obj is Node and String((col_obj as Node).name).begins_with("ApronAndRunway"):
-					return (h["position"] as Vector3).y
+				var nrm: Vector3 = h.get("normal", Vector3.UP)
+				if col_obj is Node and String((col_obj as Node).name).begins_with("ApronAndRunway") and nrm.y > 0.65:
+					var hy: float = (h["position"] as Vector3).y
+					# Prefer true terrain hit when within plausible DEM tolerance of _surface_h.
+					if absf(hy - est) < 1.8:
+						return hy
 				if col_obj is CollisionObject3D:
 					excl.append((col_obj as CollisionObject3D).get_rid())
 				else:
@@ -1795,8 +1806,8 @@ func _build_airport_apron_course_density() -> void:
 	var spawn_2d := Vector2(DEFAULT_SPAWN_POS.x, DEFAULT_SPAWN_POS.z)
 	var slab_xfs: Array[Transform3D] = []
 	for pad_c in [
-		Vector2(-92.0, -142.0), Vector2(128.0, -146.0), Vector2(-155.0, -135.0),
-		Vector2(155.0, -265.0), Vector2(-215.0, -235.0), Vector2(228.0, -112.0),
+		Vector2(-92.0, -142.0), Vector2(128.0, -146.0),
+		Vector2(-215.0, -235.0), Vector2(228.0, -112.0),
 	]:
 		for ox in [-6.0, 0.0, 6.0]:
 			for oz in [-4.0, 0.0, 4.0]:
@@ -1821,12 +1832,12 @@ func _build_airport_apron_course_density() -> void:
 			var arr: Array[Transform3D] = []
 			batches[prop_id] = arr
 		var base_y := _surface_h(px, pz) - 0.03
-		if MenuUI.is_mobile_ui():
-			# Imported pivots can be at the centre of the cargo, not at its foot.
-			for slab in slab_xfs:
-				if absf(slab.origin.x - px) <= 2.95 and absf(slab.origin.z - pz) <= 1.95:
-					base_y = maxf(base_y, slab.origin.y + 0.07 - 0.03)
-			base_y += CC0PropLibrary.get_ground_y_offset(prop_id, sc)
+		# Always ground imported CC0 meshes (pivot may be centered!) on BOTH desktop and mobile,
+		# elevating cleanly on top of concrete service slabs when overlapping a pad.
+		for slab in slab_xfs:
+			if absf(slab.origin.x - px) <= 3.05 and absf(slab.origin.z - pz) <= 2.05:
+				base_y = maxf(base_y, slab.origin.y + 0.07 - 0.02)
+		base_y += CC0PropLibrary.get_ground_y_offset(prop_id, sc)
 		(batches[prop_id] as Array[Transform3D]).append(
 			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc),
 				Vector3(px, base_y, pz)))
@@ -1900,8 +1911,7 @@ func _build_airport_apron_course_density() -> void:
 	if not slab_xfs.is_empty():
 		var slab_mesh := BoxMesh.new()
 		slab_mesh.size = Vector3(5.9, 0.14, 3.9)
-		var slab_mat := CC0PropLibrary.make_pbr_material(
-				"hangar_concrete_floor", Color(0.68, 0.67, 0.64), 0.22, 0.94, 0.0, 0.14)
+		var slab_mat: Material = _mats.get("ConcreteSlab", _mats.get("Concrete"))
 		if slab_mat != null:
 			slab_mesh.surface_set_material(0, slab_mat)
 		var slab_mm := MultiMesh.new()

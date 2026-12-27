@@ -12,6 +12,7 @@ extends RefCounted
 const STEEL_PBR_SHADER := preload("res://shaders/oilrig_steel_pbr.gdshader")
 const BEACON_DOME_SHADER := preload("res://shaders/oilrig_beacon_dome.gdshader")
 const BEACON_GLOW_SHADER := preload("res://shaders/oilrig_beacon_glow.gdshader")
+const FLARE_SMOKE_SHADER := preload("res://shaders/ruins_plume_fx.gdshader")
 const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
 const FLAME_OUTER_MAT_PATH := "res://maps/oil_rig/materials/flame_outer.tres"
 const FLAME_CORE_MAT_PATH := "res://maps/oil_rig/materials/flame.tres"
@@ -578,6 +579,76 @@ static func build_oilrig_aaa_pass(level_root: Node3D, map_instance: Node3D,
 	upgrade_ocean(map_instance, sun, 0, is_low)
 	_build_reflection_probes(root, is_low)
 	_build_beacons_and_floodlights(root, map_instance)
+	_build_flare_smoke_plumes(root, map_instance, is_low)
+
+
+static func _build_flare_smoke_plumes(root: Node3D, map_instance: Node3D, is_low: bool) -> void:
+	if map_instance == null or not is_instance_valid(map_instance):
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rsegs := 10 if is_low else 14
+	var hsegs := 10 if is_low else 14
+	var r_bot := 2.6
+	var r_top := 12.5
+	var height := 52.0
+	for j in range(hsegs):
+		var v0 := float(j) / float(hsegs)
+		var v1 := float(j + 1) / float(hsegs)
+		var y0 := v0 * height
+		var y1 := v1 * height
+		var r0 := lerpf(r_bot, r_top, pow(v0, 0.85))
+		var r1 := lerpf(r_bot, r_top, pow(v1, 0.85))
+		for i in range(rsegs):
+			var u0 := float(i) / float(rsegs)
+			var u1 := float(i + 1) / float(rsegs)
+			var a0 := u0 * TAU; var a1 := u1 * TAU
+			var c0 := cos(a0); var s0 := sin(a0)
+			var c1 := cos(a1); var s1 := sin(a1)
+			var n0 := Vector3(c0, 0.15, s0).normalized()
+			var n1 := Vector3(c1, 0.15, s1).normalized()
+			var p00 := Vector3(c0 * r0, y0, s0 * r0)
+			var p10 := Vector3(c1 * r0, y0, s1 * r0)
+			var p11 := Vector3(c1 * r1, y1, s1 * r1)
+			var p01 := Vector3(c0 * r1, y1, s0 * r1)
+			st.set_normal(n0); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+			st.set_normal(n1); st.set_uv(Vector2(u1, v0)); st.add_vertex(p10)
+			st.set_normal(n1); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+			st.set_normal(n0); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+			st.set_normal(n1); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+			st.set_normal(n0); st.set_uv(Vector2(u0, v1)); st.add_vertex(p01)
+	var plume_mesh := st.commit()
+
+	var f_idx := 0
+	for mi_n in map_instance.find_children("MS_flare_emissive", "MeshInstance3D", true, false):
+		var mi := mi_n as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var wb: AABB = mi.global_transform * mi.mesh.get_aabb()
+		var ctr := wb.get_center()
+		# Anchor smoke root right inside the upper roaring flare flame so fire->smoke is seamless!
+		var anchor := Vector3(ctr.x, lerpf(wb.position.y, wb.end.y, 0.62), ctr.z)
+		var smat := ShaderMaterial.new()
+		smat.shader = FLARE_SMOKE_SHADER
+		smat.set_shader_parameter("smoke_color_base", Color(0.14, 0.12, 0.11))
+		smat.set_shader_parameter("smoke_color_tip", Color(0.32, 0.34, 0.36))
+		smat.set_shader_parameter("alpha_max", 0.56)
+		smat.set_shader_parameter("scroll_speed", 0.65)
+		smat.set_shader_parameter("wind_drift", Vector2(24.0, -15.0))
+		smat.set_shader_parameter("sway_amp", 2.8)
+		smat.set_shader_parameter("phase_seed", float(f_idx) * 3.1 + 0.7)
+		smat.set_shader_parameter("warm_base_glow", 1.15)
+		smat.set_shader_parameter("warm_color", Color(1.0, 0.42, 0.08))
+		var smi := MeshInstance3D.new()
+		smi.name = "OilRigFlareSmoke_%d" % f_idx
+		smi.mesh = plume_mesh
+		smi.material_override = smat
+		smi.position = anchor
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		smi.visibility_range_end = 1500.0
+		smi.custom_aabb = AABB(Vector3(-40.0, -4.0, -40.0), Vector3(80.0, height + 10.0, 80.0))
+		root.add_child(smi)
+		f_idx += 1
 
 
 static func sync_to_sun_and_quality(level_root: Node3D, map_instance: Node3D,

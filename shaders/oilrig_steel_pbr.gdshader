@@ -197,9 +197,9 @@ void fragment() {
 	float deck_zone = up_fac * smoothstep(10.0, 15.0, v_world.y) * detail_fade;
 	float puddle_amt = clamp(puddle_coverage + rain_wetness * 0.34, 0.0, 0.95);
 	float p_noise = n_macro * 0.44 + n_med * 0.36 + n_fine * 0.20;
-	float p_raw = smoothstep(mix(0.68, 0.36, puddle_amt), mix(0.84, 0.54, puddle_amt), p_noise);
-	float damp_rim = p_raw * deck_zone;
-	float puddle_core = smoothstep(0.32, 0.74, p_raw) * deck_zone;
+	float p_raw = smoothstep(mix(0.68, 0.36, puddle_amt), mix(0.90, 0.62, puddle_amt), p_noise);
+	float damp_rim = smoothstep(0.04, 0.58, p_raw) * deck_zone;
+	float puddle_core = smoothstep(0.36, 0.82, p_raw) * deck_zone;
 
 	// Dark petroleum oil slick sub-mask inside puddles with subtle thin-film sheen.
 	float oil_n = vnoise2(v_world.xz * 0.29 + vec2(4.2, -12.7));
@@ -238,7 +238,7 @@ void fragment() {
 	NORMAL_MAP = normalize(n_ts) * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = clamp(n_depth, 0.04, 1.5);
 
-	float ao_val = clamp(orm.r * (1.0 - puddle_core * 0.12 - splash_mask * 0.18 - is_concrete * 0.04), 0.22, 1.0);
+	float ao_val = clamp(orm.r * (1.0 - puddle_core * 0.14 - splash_mask * 0.20 - is_concrete * 0.06 - side_fac * 0.06), 0.20, 1.0);
 	ALBEDO = alb;
 	ROUGHNESS = clamp(rough, 0.03, 0.98);
 	METALLIC = clamp(metal, 0.0, 0.88);

@@ -156,6 +156,7 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	var t_b1 := Time.get_ticks_msec()
 	_fix_foliage_materials(self)
 	_tune_materials(self)
+	_ground_floating_freestyle_structures()
 	_upgrade_structure_materials(self)
 	_optimize_freestyle_lods()
 	var t_b2 := Time.get_ticks_msec()
@@ -229,6 +230,7 @@ func _build() -> void:
 	var t_b1 := Time.get_ticks_msec()
 	_fix_foliage_materials(self)
 	_tune_materials(self)
+	_ground_floating_freestyle_structures()
 	_upgrade_structure_materials(self)
 	_optimize_freestyle_lods()
 	var t_b2 := Time.get_ticks_msec()
@@ -441,6 +443,12 @@ func _fix_foliage_materials(node: Node, seen: Dictionary = {}) -> void:
 					m.metallic_specular = 0.12
 					m.roughness = 0.92
 					m.albedo_color = Color(0.82, 0.90, 0.74, 1.0)
+				elif nm.contains("bark") or nm.contains("trunk") or (nm.contains("wood") and node is MultiMeshInstance3D):
+					# Deepen bright tan conifer trunk/branch stubs into natural dark weathered Carpathian pine bark!
+					m.albedo_color = Color(0.36, 0.28, 0.21, 1.0)
+					m.roughness = 0.94
+					m.metallic = 0.0
+					m.metallic_specular = 0.08
 				elif nm.contains("fern") or nm.contains("shrub") \
 						or nm.contains("grass") or nm.contains("leaf") or nm.contains("foliage"):
 					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
@@ -492,80 +500,241 @@ func _tune_materials(node: Node) -> void:
 			print("[LIS] tinted material ", sm.resource_name, " -> ", sm.albedo_color)
 
 
+func _sample_ground_for_structure(scatter_node: Node, x: float, z: float) -> float:
+	if scatter_node == null:
+		return -999.0
+	if absf(x) <= 299.0 and absf(z) <= 299.0:
+		var hy: float = float(scatter_node.call("_sample_terrain_grid", x, z))
+		if hy > -900.0:
+			return hy
+	var oh: Variant = scatter_node.get("outer_height")
+	if oh is Callable and (oh as Callable).is_valid():
+		return float((oh as Callable).call(x, z))
+	return -999.0
+
+
+## Grounds floating FS_*_geo arches, tunnels, bridges, and wallrides BEFORE collider build
+## directly in their vertex buffers (zero detached external boxes!):
+##   - If the entire mesh floats above ground, drops the whole node firmly onto the slope.
+##   - If individual legs/abutments on a steep slope hang above downhill terrain, extends
+##     ONLY those actual bottom-foot vertices straight down into the hillside so every pier,
+##     arch leg, and tunnel stilt meets the ground seamlessly with its original silhouette!
+func _ground_floating_freestyle_structures() -> void:
+	var fg := get_node_or_null("FreestyleGeometry") as Node3D
+	var scatter_node := get_node_or_null("ScatterMultiMesh")
+	if fg == null or scatter_node == null:
+		return
+	var seated_count: int = 0
+	var extended_meshes: int = 0
+	var extended_verts: int = 0
+
+	for ch in fg.find_children("FS_*_geo", "MeshInstance3D", true, false):
+		var mi := ch as MeshInstance3D
+		if mi == null or mi.mesh == null or not mi.visible:
+			continue
+		var arr_mesh := mi.mesh as ArrayMesh
+		if arr_mesh == null:
+			continue
+		var xf: Transform3D = mi.global_transform
+		var wb: AABB = xf * arr_mesh.get_aabb()
+		var ctr: Vector3 = wb.get_center()
+		var sample_pts: Array[Vector2] = [
+			Vector2(ctr.x, ctr.z),
+			Vector2(wb.position.x + 0.35, wb.position.z + 0.35),
+			Vector2(wb.end.x - 0.35, wb.position.z + 0.35),
+			Vector2(wb.position.x + 0.35, wb.end.z - 0.35),
+			Vector2(wb.end.x - 0.35, wb.end.z - 0.35),
+		]
+		var min_g: float = 1e9
+		var max_g: float = -1e9
+		var valid_pts: int = 0
+		for p2: Vector2 in sample_pts:
+			var gy: float = _sample_ground_for_structure(scatter_node, p2.x, p2.y)
+			if gy > -900.0:
+				min_g = minf(min_g, gy)
+				max_g = maxf(max_g, gy)
+				valid_pts += 1
+		if valid_pts == 0:
+			continue
+		# Skip intentional high bridges crossing the river channel (< -10.5m).
+		if min_g < -10.5 and wb.position.y > -4.0:
+			continue
+
+		# Step 1: If the whole structure hovers in mid-air above the highest point under it, seat it down.
+		var gap_uphill: float = wb.position.y - max_g
+		if gap_uphill > 0.25 and gap_uphill < 18.0:
+			var drop_y: float = gap_uphill + 0.14
+			mi.global_position.y -= drop_y
+			xf = mi.global_transform
+			wb.position.y -= drop_y
+			wb.end.y -= drop_y
+			seated_count += 1
+
+		# Step 2: Check actual mesh bottom vertices against exact ground directly underneath each vertex.
+		# If any leg / abutment hangs >0.14m above the slope, pull that foot straight into the terrain!
+		var xf_inv: Transform3D = xf.affine_inverse()
+		var foot_band_y: float = wb.position.y + clampf(wb.size.y * 0.24, 0.65, 1.85)
+		var mesh_changed: bool = false
+		var new_mesh := ArrayMesh.new()
+		for s: int in range(arr_mesh.get_surface_count()):
+			var arrays: Array = arr_mesh.surface_get_arrays(s)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var surf_changed: bool = false
+			for vi: int in range(verts.size()):
+				var wp: Vector3 = xf * verts[vi]
+				if wp.y <= foot_band_y:
+					var vg: float = _sample_ground_for_structure(scatter_node, wp.x, wp.z)
+					if vg > -900.0 and vg > -10.8:
+						var v_gap: float = wp.y - vg
+						if v_gap > 0.12 and v_gap < 14.0:
+							var rel_above_min: float = maxf(wp.y - wb.position.y, 0.0)
+							if rel_above_min <= 1.25:
+								wp.y = vg - 0.65
+								verts[vi] = xf_inv * wp
+								surf_changed = true
+								extended_verts += 1
+			if surf_changed:
+				arrays[Mesh.ARRAY_VERTEX] = verts
+				mesh_changed = true
+			new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), arrays)
+			var smat: Material = arr_mesh.surface_get_material(s)
+			if smat != null:
+				new_mesh.surface_set_material(s, smat)
+		if mesh_changed:
+			mi.mesh = new_mesh
+			extended_meshes += 1
+
+	print("[LIS] grounded %d floating FS_*_geo + extended downhill legs on %d meshes (%d foot verts)" % [
+		seated_count, extended_meshes, extended_verts
+	])
+
+
 func _upgrade_structure_materials(node: Node) -> void:
+	# Upgrade BOTH Structures AND FreestyleGeometry (all 315 FS_*_geo arches/tunnels/wallrides)
+	# with world-triplanar rich wood, stone, brick, concrete & metal PBR textures + normal relief!
+	var roots: Array[Node] = []
 	var structures := node.get_node_or_null("Structures")
-	if structures == null:
-		structures = node
+	var fg := node.get_node_or_null("FreestyleGeometry")
+	if structures != null:
+		roots.append(structures)
+	if fg != null:
+		roots.append(fg)
+	if roots.is_empty():
+		roots.append(node)
 	var cache := {}
 	var upgraded_meshes := 0
-	for mi in structures.find_children("*", "MeshInstance3D", true, false):
-		var m := mi as MeshInstance3D
-		if m.mesh == null or "-colonly" in String(m.name):
-			continue
-		var m_lower := String(m.name).to_lower()
-		var is_foundation := m_lower.contains("foundation")
-		for i in range(m.mesh.get_surface_count()):
-			var mat := m.mesh.surface_get_material(i)
-			if not (mat is StandardMaterial3D):
+	for rroot: Node in roots:
+		for mi in rroot.find_children("*", "MeshInstance3D", true, false):
+			var m := mi as MeshInstance3D
+			if m.mesh == null or "-colonly" in String(m.name):
 				continue
-			var src := mat as StandardMaterial3D
-			var nm := src.resource_name.to_lower()
-			if nm != "mat_concrete" and nm != "mat_wood" and nm != "mat_metal" and nm != "mat_stone":
-				continue
-			var key := nm + ("_found" if is_foundation else "")
-			if not cache.has(key):
-				var sm := src.duplicate() as StandardMaterial3D
-				sm.uv1_triplanar = true
-				sm.metallic = 0.0
-				match key:
-					"mat_concrete_found":
-						sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/terrain_rock_09_diff_1k.jpg")
-						sm.normal_enabled = true
-						sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/terrain_rock_09_nor_gl_1k.jpg")
-						sm.roughness_texture = _stex("res://maps/lis_forest_freestyle/meshes/terrain_rock_09_arm_1k.jpg")
-						sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
-						sm.albedo_color = Color(0.48, 0.54, 0.40, 1.0)
-						sm.roughness = 0.96
-						sm.uv1_scale = Vector3(0.18, 0.18, 0.18)
-					"mat_concrete":
-						sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_diff.jpg")
-						sm.normal_enabled = true
-						sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_nor_gl.jpg")
-						sm.roughness_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_arm.jpg")
-						sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
-						sm.albedo_color = Color(0.72, 0.73, 0.68, 1.0)
-						sm.roughness = 0.92
-						sm.uv1_scale = Vector3(0.22, 0.22, 0.22)
-					"mat_stone", "mat_stone_found":
-						sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_diff.jpg")
-						sm.normal_enabled = true
-						sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_nor_gl.jpg")
-						sm.roughness_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_arm.jpg")
-						sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
-						sm.albedo_color = Color(0.66, 0.68, 0.62, 1.0)
-						sm.roughness = 0.90
-						sm.uv1_scale = Vector3(0.18, 0.18, 0.18)
-					"mat_wood", "mat_wood_found":
-						sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/proto_modular_wooden_pier_modular_wooden_pier_planks_diff_1k.jpg")
-						sm.normal_enabled = true
-						sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/proto_modular_wooden_pier_modular_wooden_pier_planks_nor_gl_1k.jpg")
-						sm.roughness_texture = _stex("res://maps/lis_forest_freestyle/meshes/proto_modular_wooden_pier_modular_wooden_pier_planks_arm_1k.jpg")
-						sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
-						sm.albedo_color = Color(0.84, 0.80, 0.74, 1.0)
-						sm.roughness = 0.82
-						sm.uv1_scale = Vector3(0.32, 0.32, 0.32)
-					"mat_metal", "mat_metal_found":
-						sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_diff.jpg")
-						sm.normal_enabled = true
-						sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_nor_gl.jpg")
-						sm.metallic = 0.38
-						sm.roughness = 0.56
-						sm.albedo_color = Color(0.62, 0.67, 0.72, 1.0)
-						sm.uv1_scale = Vector3(0.28, 0.28, 0.28)
-				cache[key] = sm
-			m.set_surface_override_material(i, cache[key])
-			upgraded_meshes += 1
-	print("[LIS] upgraded %d structure surfaces across %d material variants" % [upgraded_meshes, cache.size()])
+			var m_lower := String(m.name).to_lower()
+			var is_foundation := m_lower.contains("foundation")
+			for i in range(m.mesh.get_surface_count()):
+				var mat := m.mesh.surface_get_material(i)
+				if not (mat is StandardMaterial3D):
+					continue
+				var src := mat as StandardMaterial3D
+				var nm := src.resource_name.to_lower()
+				if nm != "mat_concrete" and nm != "mat_wood" and nm != "mat_metal" \
+						and nm != "mat_stone" and nm != "mat_brick":
+					continue
+				var key := nm + ("_found" if is_foundation else "")
+				if not cache.has(key):
+					var sm := src.duplicate() as StandardMaterial3D
+					sm.uv1_triplanar = true
+					sm.uv1_world_triplanar = true
+					sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+					sm.metallic = 0.0
+					match key:
+						"mat_concrete_found":
+							sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/terrain_rock_09_diff_1k.jpg")
+							sm.normal_enabled = true
+							sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/terrain_rock_09_nor_gl_1k.jpg")
+							sm.normal_scale = 1.25
+							var arm_f := _stex("res://maps/lis_forest_freestyle/meshes/terrain_rock_09_arm_1k.jpg")
+							sm.roughness_texture = arm_f
+							sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
+							sm.ao_enabled = true
+							sm.ao_texture = arm_f
+							sm.ao_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_RED
+							sm.ao_light_affect = 0.55
+							sm.albedo_color = Color(0.46, 0.52, 0.38, 1.0)
+							sm.roughness = 0.95
+							sm.uv1_scale = Vector3(0.20, 0.20, 0.20)
+						"mat_concrete":
+							sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_diff.jpg")
+							sm.normal_enabled = true
+							sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_nor_gl.jpg")
+							sm.normal_scale = 1.15
+							var arm_c := _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_arm.jpg")
+							sm.roughness_texture = arm_c
+							sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
+							sm.ao_enabled = true
+							sm.ao_texture = arm_c
+							sm.ao_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_RED
+							sm.ao_light_affect = 0.50
+							sm.albedo_color = Color(0.68, 0.69, 0.64, 1.0)
+							sm.roughness = 0.91
+							sm.uv1_scale = Vector3(0.24, 0.24, 0.24)
+						"mat_stone", "mat_stone_found":
+							sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_diff.jpg")
+							sm.normal_enabled = true
+							sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_nor_gl.jpg")
+							sm.normal_scale = 1.35
+							var arm_s := _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_arm.jpg")
+							sm.roughness_texture = arm_s
+							sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
+							sm.ao_enabled = true
+							sm.ao_texture = arm_s
+							sm.ao_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_RED
+							sm.ao_light_affect = 0.62
+							sm.albedo_color = Color(0.58, 0.60, 0.53, 1.0)
+							sm.roughness = 0.90
+							sm.uv1_scale = Vector3(0.22, 0.22, 0.22)
+						"mat_brick", "mat_brick_found":
+							sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_diff.jpg")
+							sm.normal_enabled = true
+							sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_nor_gl.jpg")
+							sm.normal_scale = 1.25
+							var arm_b := _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_arm.jpg")
+							sm.roughness_texture = arm_b
+							sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
+							sm.ao_enabled = true
+							sm.ao_texture = arm_b
+							sm.ao_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_RED
+							sm.ao_light_affect = 0.58
+							sm.albedo_color = Color(0.64, 0.42, 0.34, 1.0)
+							sm.roughness = 0.89
+							sm.uv1_scale = Vector3(0.28, 0.28, 0.28)
+						"mat_wood", "mat_wood_found":
+							sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/proto_modular_wooden_pier_modular_wooden_pier_planks_diff_1k.jpg")
+							sm.normal_enabled = true
+							sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/proto_modular_wooden_pier_modular_wooden_pier_planks_nor_gl_1k.jpg")
+							sm.normal_scale = 1.30
+							var arm_w := _stex("res://maps/lis_forest_freestyle/meshes/proto_modular_wooden_pier_modular_wooden_pier_planks_arm_1k.jpg")
+							sm.roughness_texture = arm_w
+							sm.roughness_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_GREEN
+							sm.ao_enabled = true
+							sm.ao_texture = arm_w
+							sm.ao_texture_channel = StandardMaterial3D.TEXTURE_CHANNEL_RED
+							sm.ao_light_affect = 0.56
+							sm.albedo_color = Color(0.72, 0.64, 0.54, 1.0)
+							sm.roughness = 0.84
+							sm.uv1_scale = Vector3(0.36, 0.36, 0.36)
+						"mat_metal", "mat_metal_found":
+							sm.albedo_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_diff.jpg")
+							sm.normal_enabled = true
+							sm.normal_texture = _stex("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_nor_gl.jpg")
+							sm.normal_scale = 0.95
+							sm.metallic = 0.42
+							sm.roughness = 0.54
+							sm.albedo_color = Color(0.56, 0.61, 0.66, 1.0)
+							sm.uv1_scale = Vector3(0.28, 0.28, 0.28)
+					cache[key] = sm
+				m.set_surface_override_material(i, cache[key])
+				upgraded_meshes += 1
+	print("[LIS] upgraded %d structure & freestyle surfaces across %d material variants" % [upgraded_meshes, cache.size()])
 
 
 func _is_under_structures(node: Node) -> bool:

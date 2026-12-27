@@ -69,6 +69,17 @@ float value_noise(vec2 p) {
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+vec2 rot_uv(vec2 p) {
+	return vec2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80);
+}
+
+float fbm3(vec2 p) {
+	float v = value_noise(p) * 0.56;
+	v += value_noise(p * 2.13 + vec2(17.4, -11.8)) * 0.29;
+	v += value_noise(p * 4.41 + vec2(-9.7, 23.1)) * 0.15;
+	return v;
+}
+
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -82,6 +93,7 @@ void fragment() {
 	float macro_a = value_noise(v_world.xz * 0.017);
 	float macro_b = value_noise(v_world.xz * 0.0046 + vec2(37.2, 11.9));
 	float macro_comb = macro_a * 0.58 + macro_b * 0.42;
+	float tile_far = smoothstep(24.0, 140.0, view_dist);
 
 	vec3 tex_alb = vec3(1.0);
 	vec3 tex_orm = vec3(1.0, 0.85, 0.0);
@@ -89,7 +101,9 @@ void fragment() {
 
 	if (use_planar_xz) {
 		vec2 uv_xz = v_world.xz * uv_scale;
-		tex_alb = texture(albedo_tex, uv_xz).rgb;
+		vec2 uv_xz_far = rot_uv(v_world.xz) * (uv_scale * 0.37) + vec2(11.3, -7.1);
+		float blend_far = 0.28 + 0.34 * tile_far;
+		tex_alb = mix(texture(albedo_tex, uv_xz).rgb, texture(albedo_tex, uv_xz_far).rgb, blend_far);
 		if (has_orm_tex) {
 			tex_orm = texture(orm_tex, uv_xz).rgb;
 		}
@@ -102,10 +116,13 @@ void fragment() {
 		bw /= max(bw.x + bw.y + bw.z, 0.0001);
 		vec2 uv_x = vec2(v_world.z, v_world.y) * uv_scale;
 		vec2 uv_y = vec2(v_world.x, v_world.z) * uv_scale;
+		vec2 uv_y_far = rot_uv(v_world.xz) * (uv_scale * 0.36) + vec2(8.7, -13.2);
 		vec2 uv_z = vec2(v_world.x, v_world.y) * uv_scale;
 
+		// Dual-scale rotated roof/slab top sampling eliminates checkerboard roof tiling.
+		vec3 alb_y = mix(texture(albedo_tex, uv_y).rgb, texture(albedo_tex, uv_y_far).rgb, 0.34 + 0.34 * tile_far);
 		tex_alb = texture(albedo_tex, uv_x).rgb * bw.x
-				+ texture(albedo_tex, uv_y).rgb * bw.y
+				+ alb_y * bw.y
 				+ texture(albedo_tex, uv_z).rgb * bw.z;
 		if (has_orm_tex) {
 			tex_orm = texture(orm_tex, uv_x).rgb * bw.x
@@ -223,7 +240,9 @@ void fragment() {
 		spec_out = mix(spec_out, 0.28, wear_m * 0.65);
 	}
 
-	// ---- Procedural reflective puddles on flat Apron/Taxiway/Concrete ------
+	// ---- Procedural organic rain puddles on flat Apron/Taxiway/Concrete ------
+	// Soft multi-octave FBM basins + wide damp concrete halo eliminate harsh
+	// sticker-like blue edges (screenshot 9370).
 	float puddle_mask = 0.0;
 	if ((puddle_strength > 0.01 || rain_wetness > 0.01) && wn.y > 0.90) {
 		float flat_p = smoothstep(0.90, 0.97, wn.y);
@@ -231,33 +250,35 @@ void fragment() {
 		float rwy_z = -675.0 - v_world.x * 0.01396;
 		float in_rwy = (1.0 - smoothstep(26.0, 38.0, abs(v_world.z - rwy_z)))
 				* (1.0 - smoothstep(1060.0, 1095.0, abs(v_world.x)));
-		float dry_gate = mix(1.0, 0.12, in_rwy * (1.0 - rain_wetness));
+		float dry_gate = mix(1.0, 0.10, in_rwy * (1.0 - rain_wetness));
 
-		float p_lo = mix(0.73, 0.50, clamp(puddle_strength + rain_wetness * 0.45, 0.0, 1.0));
-		float p_edge_n = value_noise(v_world.xz * 0.42 + vec2(-6.3, 19.2));
-		float p_n = value_noise(v_world.xz * 0.062 + vec2(3.1, 7.7)) * 0.50
-				+ value_noise(v_world.xz * 0.21 + vec2(11.4, -5.2)) * 0.28
-				+ p_edge_n * 0.12
-				+ macro_a * 0.10;
-		float p_raw = smoothstep(p_lo, p_lo + 0.085, p_n) * flat_p * dry_gate;
-		puddle_mask = smoothstep(0.28, 0.72, p_raw);
-		float damp_rim = smoothstep(0.05, 0.44, p_raw);
+		float p_lo = mix(0.76, 0.52, clamp(puddle_strength + rain_wetness * 0.45, 0.0, 1.0));
+		vec2 warp = vec2(
+				value_noise(v_world.xz * 0.13 + vec2(4.2, -8.1)),
+				value_noise(v_world.xz * 0.13 + vec2(-11.6, 5.7))) - 0.5;
+		float p_n = fbm3(v_world.xz * 0.055 + warp * 1.15 + vec2(3.1, 7.7)) * 0.72
+				+ fbm3(v_world.xz * 0.22 + vec2(11.4, -5.2)) * 0.20
+				+ macro_a * 0.08;
+		float p_raw = smoothstep(p_lo - 0.06, p_lo + 0.16, p_n) * flat_p * dry_gate;
+		// Wide capillary damp concrete rim + gradual feathered standing water core.
+		float damp_rim = smoothstep(0.02, 0.56, p_raw);
+		puddle_mask = smoothstep(0.40, 0.92, p_raw);
 
-		// Global rain sheen darkens damp concrete/asphalt evenly.
-		float damp_all = clamp(max(damp_rim * 0.85, rain_wetness * 0.70 * flat_p), 0.0, 1.0);
-		base *= mix(1.0, 0.70, damp_all);
-		base = mix(base, base * vec3(0.32, 0.36, 0.42), puddle_mask);
-		rough_out = mix(rough_out, 0.42, damp_all * 0.72);
-		rough_out = mix(rough_out, puddle_roughness, puddle_mask);
-		spec_out = mix(spec_out, 0.44, damp_all * 0.52);
-		spec_out = mix(spec_out, 0.78, puddle_mask);
-		nrm_depth *= (1.0 - puddle_mask * 0.94);
+		// Global rain sheen darkens damp concrete/asphalt naturally (no cartoon blue cutout).
+		float damp_all = clamp(max(damp_rim * 0.90, rain_wetness * 0.70 * flat_p), 0.0, 1.0);
+		base *= mix(1.0, 0.72, damp_all);
+		base = mix(base, base * vec3(0.48, 0.50, 0.53), puddle_mask);
+		rough_out = mix(rough_out, 0.46, damp_all * 0.68);
+		rough_out = mix(rough_out, max(puddle_roughness, 0.135), puddle_mask);
+		spec_out = mix(spec_out, 0.34, damp_all * 0.48);
+		spec_out = mix(spec_out, 0.54, puddle_mask);
+		nrm_depth *= (1.0 - puddle_mask * 0.86);
 
 		if (puddle_mask > 0.02) {
-			float ripple_fade = 1.0 - smoothstep(25.0, 120.0, view_dist);
+			float ripple_fade = 1.0 - smoothstep(25.0, 115.0, view_dist);
 			vec2 rip = vec2(
 					sin(v_world.x * 2.4 + TIME * 1.45),
-					cos(v_world.z * 2.1 - TIME * 1.15)) * (0.020 * ripple_fade * puddle_mask);
+					cos(v_world.z * 2.1 - TIME * 1.15)) * (0.015 * ripple_fade * puddle_mask);
 			n_off.x += rip.x;
 			n_off.z += rip.y;
 		}

@@ -20,11 +20,11 @@ const LIGHT_SHAFT_SHADER := preload("res://shaders/light_shaft_additive.gdshader
 ## Local open gates sit at X = +-21.0 * scale, lintel Y = 6.35 * scale, Z in [-11.5, 11.5] * scale.
 ## Side clerestory openings sit at X = +-10.5 * scale, Y = 4.2..6.2 * scale, Z = +-13.0 * scale.
 const HANGAR_SPECS: Array[Dictionary] = [
-	{"name": "Hangar_ApronWest",  "pos": Vector2(-155.0, -135.0), "yaw": 0.15,  "scale": 1.18, "hero": true},
-	{"name": "Hangar_ApronNorth", "pos": Vector2(155.0, -265.0),  "yaw": -0.25, "scale": 1.18, "hero": true},
-	{"name": "Hangar_A",          "pos": Vector2(340.0, -185.0),  "yaw": 0.35,  "scale": 1.20, "hero": true},
-	{"name": "Hangar_B",          "pos": Vector2(625.0, 40.0),    "yaw": -0.20, "scale": 1.20, "hero": false},
-	{"name": "Hangar_C",          "pos": Vector2(-500.0, -40.0),  "yaw": 0.90,  "scale": 1.20, "hero": false},
+	{"name": "Hangar_ApronWest",  "pos": Vector2(-155.0, -135.0), "yaw": 0.15,  "scale": 1.34, "hero": true},
+	{"name": "Hangar_ApronNorth", "pos": Vector2(155.0, -265.0),  "yaw": -0.25, "scale": 1.34, "hero": true},
+	{"name": "Hangar_A",          "pos": Vector2(340.0, -185.0),  "yaw": 0.35,  "scale": 1.34, "hero": true},
+	{"name": "Hangar_B",          "pos": Vector2(625.0, 40.0),    "yaw": -0.20, "scale": 1.34, "hero": false},
+	{"name": "Hangar_C",          "pos": Vector2(-500.0, -40.0),  "yaw": 0.90,  "scale": 1.34, "hero": false},
 ]
 
 const APRON_OIL_SPOTS: Array[Dictionary] = [
@@ -233,8 +233,8 @@ static func make_airport_surface_material(preset: String, albedo_tex: Texture2D,
 			mat.set_shader_parameter("expansion_joint_strength", 0.86)
 			mat.set_shader_parameter("slab_size", 6.0)
 			mat.set_shader_parameter("crack_strength", 0.48)
-			mat.set_shader_parameter("puddle_strength", 0.24 if is_low else 0.36)
-			mat.set_shader_parameter("puddle_roughness", 0.085)
+			mat.set_shader_parameter("puddle_strength", 0.18 if is_low else 0.26)
+			mat.set_shader_parameter("puddle_roughness", 0.14)
 		"Asphalt":
 			mat.set_shader_parameter("use_planar_xz", true)
 			mat.set_shader_parameter("uv_scale", 0.075)
@@ -247,8 +247,8 @@ static func make_airport_surface_material(preset: String, albedo_tex: Texture2D,
 			mat.set_shader_parameter("ao_strength", 0.52)
 			mat.set_shader_parameter("macro_var_strength", 0.16)
 			mat.set_shader_parameter("crack_strength", 0.50)
-			mat.set_shader_parameter("puddle_strength", 0.10 if is_low else 0.18)
-			mat.set_shader_parameter("puddle_roughness", 0.09)
+			mat.set_shader_parameter("puddle_strength", 0.08 if is_low else 0.14)
+			mat.set_shader_parameter("puddle_roughness", 0.15)
 		"Steppe":
 			mat.set_shader_parameter("use_planar_xz", true)
 			mat.set_shader_parameter("uv_scale", 0.036)

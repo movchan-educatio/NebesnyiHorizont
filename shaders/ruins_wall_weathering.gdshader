@@ -63,7 +63,8 @@ void fragment() {
 	}
 	vec3 base = tex_alb * albedo_color.rgb;
 	if (use_vertex_color) {
-		base *= mix(vec3(1.0), v_vert_col.rgb, 0.85);
+		vec3 vc = max(v_vert_col.rgb, vec3(0.46));
+		base *= mix(vec3(1.0), vc, 0.72);
 	}
 
 	// Tame oversaturated orange brick / rust before AgX tonemapping.

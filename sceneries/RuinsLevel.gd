@@ -7,6 +7,7 @@ const MAP_SCENE := "res://maps/ruins/FPV_Ruins_Map.glb"
 const RUINS_HDRI_PATH := "res://maps/ruins/industrial_sunset_puresky.hdr"
 const RuinsRingsScript = preload("res://maps/ruins/scripts/ruins_freestyle_rings.gd")
 const RuinsAaaVisualsScript := preload("res://maps/ruins/scripts/ruins_aaa_visuals.gd")
+const RuinsOverhaulScript := preload("res://maps/ruins/scripts/ruins_geometry_overhaul.gd")
 const DEFAULT_SPAWN := Vector3(25.0, 0.14, 72.0)
 
 const RUINS_TEX_SLUGS := {
@@ -30,10 +31,10 @@ const RUINS_TEX_SLUGS := {
 }
 
 const BARREL_FIRES_GODOT := [
-	Vector3(-63.5, 2.2, 35.5),
-	Vector3(8.0, 2.2, 6.5),
-	Vector3(118.0, 2.2, -30.0),
-	Vector3(-198.0, 2.2, 158.0),
+	Vector3(-63.0, 1.35, 35.0),
+	Vector3(8.0, 1.35, 6.0),
+	Vector3(118.0, 1.35, -30.0),
+	Vector3(-198.0, 1.35, 158.0),
 ]
 
 ## 2D AABBs (x0, z0, x1, z1) of buildings & dense obstacle blocks in Godot coords
@@ -88,6 +89,7 @@ static func clear_static_caches() -> void:
 	_ruins_extra_tris_cache = PackedVector3Array()
 	_ruins_outer_shape_cache.clear()
 	RuinsAaaVisualsScript.clear_static_caches()
+	RuinsOverhaulScript.clear_static_caches()
 
 var _map_instance: Node3D = null
 var _sky_fill_light: DirectionalLight3D = null
@@ -145,6 +147,7 @@ func _load_map_async() -> void:
 		await _yield_load_frame(70.0,
 				"INDUSTRIAL DISTRICTS…" if en else "ПРОМИСЛОВІ РАЙОНИ…")
 		var peri_root := _build_ruins_expanded_perimeter(false)
+		RuinsOverhaulScript.build_ruins_overhaul_visuals(_map_instance, peri_root, Callable(self, "_get_ruins_tex_inst"), QualityManager.get_active_level())
 		get_tree().paused = false
 		await get_tree().physics_frame
 		await _yield_load_frame(76.0,
@@ -154,7 +157,8 @@ func _load_map_async() -> void:
 				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
 		_setup_ruins_atmosphere_fx(_map_instance)
 		if Global.play_mode != Global.PlayMode.TUTORIAL:
-			await FreestylePropsScript.populate_async(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0, Callable(self, "_maybe_yield_load"))
+			var fs_root := await FreestylePropsScript.populate_async(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0, Callable(self, "_maybe_yield_load"))
+			RuinsOverhaulScript.upgrade_freestyle_props(fs_root, Callable(self, "_get_ruins_tex_inst"))
 		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
 
 
@@ -173,9 +177,11 @@ func _load_map() -> void:
 		_setup_ruins_collisions(_map_instance)
 		_setup_ruins_animations(_map_instance)
 		_apply_ruins_materials(_map_instance)
-		_build_ruins_expanded_perimeter()
+		var peri_root := _build_ruins_expanded_perimeter()
+		RuinsOverhaulScript.build_ruins_overhaul_visuals(_map_instance, peri_root, Callable(self, "_get_ruins_tex_inst"), QualityManager.get_active_level())
 		_setup_ruins_atmosphere_fx(_map_instance)
-		FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0)
+		var fs_root := FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0)
+		RuinsOverhaulScript.upgrade_freestyle_props(fs_root, Callable(self, "_get_ruins_tex_inst"))
 		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
 
 
@@ -210,17 +216,17 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		var x0 := float(q[0]); var z0 := float(q[1])
 		var x1 := float(q[2]); var z1 := float(q[3])
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x0, z0) * 0.16); st.add_vertex(Vector3(x0, -0.04, z0))
+		st.set_uv(Vector2(x0, z0) * 0.16); st.add_vertex(Vector3(x0, -0.01, z0))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x1, z0) * 0.16); st.add_vertex(Vector3(x1, -0.04, z0))
+		st.set_uv(Vector2(x1, z0) * 0.16); st.add_vertex(Vector3(x1, -0.01, z0))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x1, z1) * 0.16); st.add_vertex(Vector3(x1, -0.04, z1))
+		st.set_uv(Vector2(x1, z1) * 0.16); st.add_vertex(Vector3(x1, -0.01, z1))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x0, z0) * 0.16); st.add_vertex(Vector3(x0, -0.04, z0))
+		st.set_uv(Vector2(x0, z0) * 0.16); st.add_vertex(Vector3(x0, -0.01, z0))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x1, z1) * 0.16); st.add_vertex(Vector3(x1, -0.04, z1))
+		st.set_uv(Vector2(x1, z1) * 0.16); st.add_vertex(Vector3(x1, -0.01, z1))
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(x0, z1) * 0.16); st.add_vertex(Vector3(x0, -0.04, z1))
+		st.set_uv(Vector2(x0, z1) * 0.16); st.add_vertex(Vector3(x0, -0.01, z1))
 	var ground_mesh := st.commit()
 	ground_mesh.surface_set_material(0, dirt_mat)
 	var gmi := MeshInstance3D.new()
@@ -260,9 +266,10 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		var r: Rect2 = rb
 		_paved_road_exclusions.append(r.grow(5.0))
 		var c := r.get_center()
-		# Offset north-south strips slightly above east-west strips to prevent coplanar z-fighting.
-		var ry := 0.014 if r.size.y > r.size.x else 0.010
-		var xf := Transform3D(Basis().scaled(Vector3(r.size.x, 0.06, r.size.y)), Vector3(c.x, ry, c.y))
+		# Deep grounded roadbed thickness (0.28m) prevents hovering slits at ground level;
+		# offset north-south strips slightly above east-west strips to prevent coplanar z-fighting.
+		var ry := -0.100 if r.size.y > r.size.x else -0.106
+		var xf := Transform3D(Basis().scaled(Vector3(r.size.x, 0.28, r.size.y)), Vector3(c.x, ry, c.y))
 		rst.append_from(box_m, 0, xf)
 	var road_mesh := rst.commit()
 	road_mesh.surface_set_material(0, road_mat)
@@ -273,7 +280,7 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 	rmi.visibility_range_end = 780.0
 	peri_root.add_child(rmi)
 
-	# 3. 8 outer industrial ruin districts with concrete yards, trimesh collisions, & LODs.
+	# 3. 6 outer industrial ruin districts + 2 monumental architectural civic complexes.
 	var districts := [
 		["res://Assets/handcrafted/forge/industrial_07_unfinished_workshop_3f.glb", Vector2(-380.0, -340.0), 0.15, Vector2(28.0, 24.0)],
 		["res://Assets/handcrafted/forge/industrial_17_workshop_truss_roof.glb", Vector2(400.0, -340.0), -0.25, Vector2(30.0, 22.0)],
@@ -281,11 +288,9 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		["res://Assets/handcrafted/forge/industrial_04_gantry_crane_portal.glb", Vector2(410.0, 350.0), -0.30, Vector2(28.0, 22.0)],
 		["res://Assets/handcrafted/forge/industrial_13_cooling_tower_breached.glb", Vector2(-600.0, -140.0), 0.80, Vector2(24.0, 24.0)],
 		["res://Assets/frontline/factory_hall.glb", Vector2(610.0, 120.0), 0.0, Vector2(36.0, 26.0)],
-		["res://Assets/frontline/admin_building.glb", Vector2(-180.0, -610.0), 0.20, Vector2(26.0, 22.0)],
-		["res://Assets/frontline/hospital.glb", Vector2(220.0, 610.0), -0.15, Vector2(28.0, 24.0)],
 	]
 	var slab_mat := CC0PropLibrary.make_pbr_material(
-			"hangar_concrete_floor", Color(0.72, 0.71, 0.68), 0.16, 0.95, 0.0, 0.14)
+			"hangar_concrete_floor", Color(0.54, 0.53, 0.50), 0.16, 0.94, 0.0, 0.14)
 	for d in districts:
 		var gpath := String(d[0])
 		var pos2: Vector2 = d[1]
@@ -293,10 +298,10 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		var half2: Vector2 = d[3]
 		var slab := MeshInstance3D.new()
 		var sb_mesh := BoxMesh.new()
-		sb_mesh.size = Vector3(half2.x * 2.1, 0.16, half2.y * 2.1)
+		sb_mesh.size = Vector3(half2.x * 2.1, 0.28, half2.y * 2.1)
 		slab.mesh = sb_mesh
 		slab.material_override = slab_mat
-		slab.position = Vector3(pos2.x, 0.0, pos2.y)
+		slab.position = Vector3(pos2.x, -0.09, pos2.y)
 		slab.rotation.y = yaw
 		slab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		slab.visibility_range_end = 560.0
@@ -310,7 +315,7 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		var inst := packed.instantiate() as Node3D
 		if inst == null:
 			continue
-		inst.position = Vector3(pos2.x, 0.08, pos2.y)
+		inst.position = Vector3(pos2.x, 0.05, pos2.y)
 		inst.rotation.y = yaw
 		peri_root.add_child(inst)
 		for existing_cs in inst.find_children("*", "CollisionShape3D", true, false):
@@ -339,6 +344,12 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 				cs.shape = tri
 				cs.transform = mi.transform
 				col_body.add_child(cs)
+
+	# Monumental weathered civic complexes replacing flat low-poly admin_building & hospital GLBs.
+	RuinsOverhaulScript.build_monumental_civic_complex(peri_root, Vector2(-180.0, -610.0), 0.20, "admin", Callable(self, "_get_ruins_tex_inst"))
+	_outer_building_exclusions.append([-228.0, -638.0, -124.0, -582.0])
+	RuinsOverhaulScript.build_monumental_civic_complex(peri_root, Vector2(220.0, 610.0), -0.15, "hospital", Callable(self, "_get_ruins_tex_inst"))
+	_outer_building_exclusions.append([170.0, 580.0, 280.0, 640.0])
 
 	# 4. Terrain-only weeds/grass on unpaved outer dirt lots (NEVER on concrete/asphalt/buildings).
 	var Veg := load("res://scripts/util/vegetation_assets.gd")
@@ -534,7 +545,7 @@ func _flatten_ruins_dirt_spikes(map_root: Node3D) -> void:
 
 
 func _setup_ruins_collisions_async(map_root: Node3D) -> void:
-	_flatten_ruins_dirt_spikes(map_root)
+	RuinsOverhaulScript.fix_map_geometry(map_root)
 	await _maybe_yield_load(57.0, "")
 	if not is_instance_valid(self) or not is_instance_valid(map_root):
 		return
@@ -558,7 +569,7 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v2_%s.bin" % stamp
+		cache_path = "user://terrain_cache/ruins_extra_tris_v3_%s.bin" % stamp
 		if not _ruins_extra_tris_cache.is_empty():
 			extra_tris = _ruins_extra_tris_cache
 		elif FileAccess.file_exists(cache_path):
@@ -684,7 +695,7 @@ func _finalize_ruins_collision_nodes(map_root: Node3D, extra_tris: PackedVector3
 
 
 func _setup_ruins_collisions(map_root: Node3D) -> void:
-	_flatten_ruins_dirt_spikes(map_root)
+	RuinsOverhaulScript.fix_map_geometry(map_root)
 	# 1. Harden COLLISION-colonly (ensure layer/mask 1 and solid two-sided triangles)
 	for sb in map_root.find_children("*", "StaticBody3D", true, false):
 		var body := sb as StaticBody3D
@@ -711,7 +722,7 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v2_%s.bin" % stamp
+		cache_path = "user://terrain_cache/ruins_extra_tris_v3_%s.bin" % stamp
 		if not _ruins_extra_tris_cache.is_empty():
 			extra_tris = _ruins_extra_tris_cache
 		elif FileAccess.file_exists(cache_path):
@@ -1060,18 +1071,18 @@ func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int
 		return
 	if mname == "puddle" or mname == "water":
 		mat.vertex_color_use_as_albedo = false
-		mat.albedo_color = Color(0.018, 0.024, 0.032, 1.0)
+		mat.albedo_color = Color(0.036, 0.044, 0.052, 1.0)
 		if mat.albedo_texture == null:
 			mat.albedo_texture = RuinsAaaVisualsScript.get_white_1x1_tex()
-		mat.roughness = 0.065
+		mat.roughness = 0.14
 		mat.metallic = 0.0
-		mat.metallic_specular = 0.56
+		mat.metallic_specular = 0.42
 		mat.clearcoat_enabled = false
 		var pnor := _get_ruins_tex("asphalt_02", "nor")
 		if pnor != null:
 			mat.normal_texture = pnor
 			mat.normal_enabled = true
-			mat.normal_scale = 0.05
+			mat.normal_scale = 0.08
 		return
 	if mname == "lamp":
 		mat.emission_enabled = true
@@ -1463,8 +1474,11 @@ static func _in_train_corridor(x: float, z: float, margin: float = 8.0) -> bool:
 
 func _build_freestyle_exclusions() -> Array:
 	var excl: Array = []
-	# Full railway track corridor with generous clearance so no arch or wall ever intersects the train
+	# Full railway track corridor & inner paved avenues so freestyle props never block streets
 	excl.append([-254.0, 88.0, 56.0, 136.0])
+	excl.append([12.0, -255.0, 38.0, 255.0])
+	excl.append([-255.0, -40.0, 255.0, -20.0])
+	excl.append([-255.0, 62.0, 255.0, 82.0])
 	for box in BUILDING_EXCLUSIONS:
 		excl.append(box)
 	for box in _outer_building_exclusions:

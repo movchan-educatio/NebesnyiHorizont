@@ -265,14 +265,18 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 		["res://Assets/frontline/bunker.glb", Vector2(-520.0, 560.0), 1.2, Vector2(16.0, 14.0)],
 		["res://Assets/frontline/observation_post.glb", Vector2(540.0, 620.0), -0.8, Vector2(14.0, 14.0)],
 	]
-	var pad_mat: Material = CC0PropLibrary.make_pbr_material(
-			"hangar_concrete_floor", Color(0.58, 0.57, 0.54), 0.22, 0.94, 0.0, 0.14)
-	if pad_mat == null:
-		var fmat := StandardMaterial3D.new()
-		fmat.albedo_color = Color(0.45, 0.44, 0.41)
-		fmat.roughness = 0.94
-		fmat.metallic = 0.0
-		pad_mat = fmat
+	var pad_mat := StandardMaterial3D.new()
+	pad_mat.resource_name = "LisOutpostFoundationStone"
+	pad_mat.albedo_texture = load("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_diff.jpg") as Texture2D
+	pad_mat.normal_enabled = true
+	pad_mat.normal_texture = load("res://maps/lis_forest_freestyle/meshes/structures_concrete_floor_worn_001_nor_gl.jpg") as Texture2D
+	pad_mat.normal_scale = 1.15
+	pad_mat.albedo_color = Color(0.56, 0.57, 0.52, 1.0)
+	pad_mat.roughness = 0.92
+	pad_mat.metallic = 0.0
+	pad_mat.uv1_triplanar = true
+	pad_mat.uv1_world_triplanar = true
+	pad_mat.uv1_scale = Vector3(0.20, 0.20, 0.20)
 	for op in outposts:
 		var p2: Vector2 = op[1]
 		var half2: Vector2 = op[3]
@@ -282,10 +286,11 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 		var gy := _outer_ground.height(p2.x, p2.y)
 		var pad := MeshInstance3D.new()
 		var pb := BoxMesh.new()
-		pb.size = Vector3(half2.x * 2.0, 0.8, half2.y * 2.0)
+		# Deep 6.5m concrete foundation plinth skirt so outer outposts NEVER overhang hillside slopes!
+		pb.size = Vector3(half2.x * 2.0, 6.5, half2.y * 2.0)
 		pad.mesh = pb
 		pad.material_override = pad_mat
-		pad.position = Vector3(p2.x, gy - 0.15, p2.y)
+		pad.position = Vector3(p2.x, gy - 3.05, p2.y)
 		pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		pad.visibility_range_end = 420.0
 		ring_root.add_child(pad)
@@ -312,6 +317,15 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 					for mi_n in inst.find_children("*", "MeshInstance3D", true, false):
 						var mi := mi_n as MeshInstance3D
 						if mi != null and mi.mesh != null:
+							var is_glass := false
+							for si in range(mi.mesh.get_surface_count()):
+								var sm := mi.get_active_material(si)
+								if sm != null and String(sm.resource_name).to_lower().contains("glass"):
+									is_glass = true
+									break
+							if is_glass:
+								mi.visible = false
+								continue
 							mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 							mi.visibility_range_end = 480.0
 							var maabb := mi.mesh.get_aabb()
