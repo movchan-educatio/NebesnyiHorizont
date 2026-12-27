@@ -14,11 +14,16 @@ const BOX_GROUPS := ["primary_combat_target", "combat_target", "aa_gun",
 		"enemy_infantry", "enemy_kamikaze"]
 const BOX_CLEAR := Color(1.0, 0.22, 0.16, 0.95)
 const BOX_COVER := Color(1.0, 0.35, 0.25, 0.45)
+const VoltThemeScript := preload("res://GUI/mobile/VoltTheme.gd")
 
 var _level: Node = null
 var _labels: Array[Label] = []
 var _box_labels: Array[Label] = []
+var _objective_panel: PanelContainer = null
+var _objective_panel_sb: StyleBoxFlat = null
+var _objective_icon: Label = null
 var _objective_label: Label = null
+var _objective_meta: Label = null
 var _tick := 0.0
 var _box_enemies: Array[Dictionary] = []
 var _draw_targets: Array[Dictionary] = []
@@ -55,17 +60,64 @@ func setup(level: Node) -> void:
 		box_label.visible = false
 		add_child(box_label)
 		_box_labels.append(box_label)
+	_objective_panel = PanelContainer.new()
+	_objective_panel.name = "ObjectiveVoltPill"
+	_objective_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_objective_panel_sb = StyleBoxFlat.new()
+	_objective_panel_sb.bg_color = Color(0.055, 0.058, 0.064, 0.86)
+	_objective_panel_sb.border_color = VoltThemeScript.YELLOW_BORDER
+	_objective_panel_sb.set_border_width_all(1)
+	_objective_panel_sb.border_width_left = 3
+	_objective_panel_sb.set_corner_radius_all(8)
+	_objective_panel_sb.content_margin_left = 12
+	_objective_panel_sb.content_margin_right = 12
+	_objective_panel_sb.content_margin_top = 5
+	_objective_panel_sb.content_margin_bottom = 5
+	_objective_panel_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.48)
+	_objective_panel_sb.shadow_size = 8
+	_objective_panel_sb.shadow_offset = Vector2(0, 2)
+	_objective_panel.add_theme_stylebox_override("panel", _objective_panel_sb)
+	_objective_panel.visible = false
+	add_child(_objective_panel)
+
+	var obj_row := HBoxContainer.new()
+	obj_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	obj_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	obj_row.add_theme_constant_override("separation", 7)
+	_objective_panel.add_child(obj_row)
+
+	var display_font := VoltThemeScript.font_display()
+	var ui_bold_font := VoltThemeScript.font_ui_bold()
+	var mono_font := VoltThemeScript.font_mono()
+
+	_objective_icon = Label.new()
+	_objective_icon.text = "◆"
+	if ui_bold_font != null:
+		_objective_icon.add_theme_font_override("font", ui_bold_font)
+	_objective_icon.add_theme_font_size_override("font_size", 13)
+	_objective_icon.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+	_objective_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	obj_row.add_child(_objective_icon)
+
 	_objective_label = Label.new()
-	_objective_label.add_theme_font_size_override("font_size", 18)
-	_objective_label.add_theme_color_override("font_color", Color(0.35, 0.95, 0.75))
-	_objective_label.add_theme_color_override("font_outline_color", Color(0.01, 0.02, 0.02, 0.98))
-	_objective_label.add_theme_constant_override("outline_size", 6)
-	_objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if display_font != null:
+		_objective_label.add_theme_font_override("font", display_font)
+	_objective_label.add_theme_font_size_override("font_size", 12)
+	_objective_label.add_theme_color_override("font_color", VoltThemeScript.TEXT)
+	_objective_label.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.025, 0.90))
+	_objective_label.add_theme_constant_override("outline_size", 2)
 	_objective_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_objective_label.custom_minimum_size = Vector2(360, 28)
-	_objective_label.size = Vector2(360, 28)
-	_objective_label.visible = false
-	add_child(_objective_label)
+	obj_row.add_child(_objective_label)
+
+	_objective_meta = Label.new()
+	if mono_font != null:
+		_objective_meta.add_theme_font_override("font", mono_font)
+	_objective_meta.add_theme_font_size_override("font_size", 13)
+	_objective_meta.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+	_objective_meta.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.025, 0.90))
+	_objective_meta.add_theme_constant_override("outline_size", 2)
+	_objective_meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	obj_row.add_child(_objective_meta)
 
 
 func _process(delta: float) -> void:
@@ -118,7 +170,8 @@ func _update_markers(cam: Camera3D, drone: Node3D) -> void:
 			for label in _labels:
 				label.visible = false
 		return
-	_objective_label.visible = false
+	if _objective_panel != null:
+		_objective_panel.visible = false
 	if int(phase_info.get("phase", 1)) == 1:
 		_show_strike_markers(cam, drone)
 		return
@@ -402,22 +455,33 @@ func _show_primary(cam: Camera3D, drone: Node3D, info: Dictionary) -> void:
 			"УДАР":
 				label_text = "STRIKE"
 	var progress := int(clampf(float(info.get("progress", 0.0)), 0.0, 1.0) * 100.0)
-	_objective_label.text = ("◆ %s %s  %d m · %d%%" if MenuUI.is_english() else "◆ %s %s  %d м · %d%%") % [label_text, arrow, dist_m, progress]
-	var col: Color = info.get("color", Color(0.35, 0.95, 0.75))
+	var accent: Color = info.get("color", VoltThemeScript.YELLOW)
+	if progress > 0:
+		accent = VoltThemeScript.GOOD
+	_objective_label.text = label_text.to_upper()
+	_objective_meta.text = ("%s %d m · %d%%" if MenuUI.is_english() else "%s %d м · %d%%") % [arrow, dist_m, progress]
+	_objective_icon.add_theme_color_override("font_color", accent)
+	_objective_label.add_theme_color_override("font_color", VoltThemeScript.TEXT)
+	_objective_meta.add_theme_color_override("font_color", accent)
+	if _objective_panel_sb != null:
+		_objective_panel_sb.border_color = Color(accent.r, accent.g, accent.b, 0.72)
+	_objective_panel.reset_size()
+	var pill_sz := _objective_panel.get_combined_minimum_size()
+	_objective_panel.size = pill_sz
 	var exclusions := _hud_exclusion_rects(screen, safe)
 	var empty_placed: Array[Rect2] = []
-	var res := _resolve_non_overlapping_pos(Vector2(clamped.x - 180.0, clamped.y - 34.0),
-			_objective_label.size, screen, safe, exclusions, empty_placed, clamped)
-	_objective_label.add_theme_color_override("font_color", Color(col.r, col.g, col.b, float(res["alpha"])))
-	_objective_label.position = res["pos"] as Vector2
-	_objective_label.visible = true
+	var res := _resolve_non_overlapping_pos(Vector2(clamped.x - pill_sz.x * 0.5, clamped.y - pill_sz.y - 10.0),
+			pill_sz, screen, safe, exclusions, empty_placed, clamped)
+	_objective_panel.modulate = Color(1.0, 1.0, 1.0, float(res["alpha"]))
+	_objective_panel.position = res["pos"] as Vector2
+	_objective_panel.visible = true
 
 
 func _hide_markers() -> void:
 	for label in _labels:
 		label.visible = false
-	if _objective_label != null:
-		_objective_label.visible = false
+	if _objective_panel != null:
+		_objective_panel.visible = false
 
 
 func _hide_all() -> void:

@@ -5,8 +5,9 @@ extends Node
 ##  3. Dynamic AABB grip fitting across ALL combat drones in DroneCatalog.PRESETS.
 ##  4. Strict mode isolation: NOT created in TRAINING, TUTORIAL, RACE, or when setting disabled.
 ##  5. Combat flow verification: timer stays 0.0 & enemies blocked until FPV_FLIGHT;
-##     after transition to FPV_FLIGHT, operator nodes/processing are fully disabled (0% overhead)
-##     and OperatorRelayPack is spawned.
+##     after transition to FPV_FLIGHT, operator nodes/processing/relay pack are completely
+##     removed from the map (0% overhead), and every respawn (manual/hit/crash) re-enters
+##     operator placement mode in combat missions.
 
 const OperatorLaunchScript = preload("res://scripts/util/operator_launch_controller.gd")
 const LAUNCH_SCENE := "res://sceneries/RuinsLevel.tscn"
@@ -282,7 +283,7 @@ func _test_mode_restrictions_and_combat_flow() -> bool:
 		printerr("[COMBAT_PREP] FAIL invalid preparation state")
 		ok = false
 
-	# Transition via quick_start -> verify FPV_FLIGHT state, relay pack, and 0% processing overhead
+	# Transition via quick_start -> verify FPV_FLIGHT state, operator completely gone, and 0% overhead
 	ctrl_cb.call("quick_start")
 	for _i in range(4):
 		await get_tree().physics_frame
@@ -295,14 +296,95 @@ func _test_mode_restrictions_and_combat_flow() -> bool:
 	var fpv_cam := drone.get_node_or_null("FPVCamera") as Camera3D if drone != null else null
 	var fpv_current := fpv_cam != null and fpv_cam.current
 	var relay_pack := lvl_cb.get_node_or_null("OperatorRelayPack")
+	var op_body_after := ctrl_cb.get_node_or_null("OperatorBody")
+	var preview_after := ctrl_cb.get_node_or_null("PlacementPreviewRoot")
 
-	print("[COMBAT_FLIGHT] active=%s state=%d started=%s proc_off=%s fpv_current=%s relay_pack=%s frozen=%s" % [
+	print("[COMBAT_FLIGHT] active=%s state=%d started=%s proc_off=%s fpv_current=%s relay_pack=%s op_body=%s preview=%s frozen=%s" % [
 		active_flight, state_flight, started_flight, proc_off, fpv_current,
-		relay_pack != null, drone.freeze if drone != null else true,
+		relay_pack != null, op_body_after != null, preview_after != null,
+		drone.freeze if drone != null else true,
 	])
 	if active_flight or state_flight != OperatorLaunchScript.State.FPV_FLIGHT or not started_flight \
-			or not proc_off or not fpv_current or relay_pack == null:
-		printerr("[COMBAT_FLIGHT] FAIL invalid post-launch state")
+			or not proc_off or not fpv_current or relay_pack != null \
+			or op_body_after != null or preview_after != null:
+		printerr("[COMBAT_FLIGHT] FAIL invalid post-launch state (operator must disappear after start)")
+		ok = false
+
+	# 6. Manual respawn (keyboard / touch / controller -> request_respawn) re-enters operator launch
+	lvl_cb.call("request_respawn")
+	for _i in range(6):
+		await get_tree().physics_frame
+		await get_tree().process_frame
+	var ctrl_after_manual := lvl_cb.get_node_or_null("OperatorLaunchController")
+	var active_manual := bool(lvl_cb.call("is_operator_launch_active"))
+	var op_cam_manual: Camera3D = ctrl_after_manual.call("get_operator_camera") as Camera3D \
+			if ctrl_after_manual != null and ctrl_after_manual.has_method("get_operator_camera") else null
+	var drone_hidden_manual := drone != null and (not drone.visible) and drone.freeze
+	print("[RESPAWN_MANUAL] ctrl=%s active=%s op_cam=%s drone_hidden_frozen=%s" % [
+		ctrl_after_manual != null, active_manual,
+		op_cam_manual != null and op_cam_manual.current, drone_hidden_manual,
+	])
+	if ctrl_after_manual == null or not active_manual or op_cam_manual == null or not op_cam_manual.current \
+			or not drone_hidden_manual:
+		printerr("[RESPAWN_MANUAL] FAIL manual respawn did not re-enter operator launch")
+		ok = false
+
+	# Verify walking away & placing the drone resets speed tracking (no false velocity spike) and removes operator
+	if ctrl_after_manual != null and active_manual:
+		var body_m := ctrl_after_manual.get("_operator_body") as Node3D
+		var base_p := body_m.global_position if body_m != null else Vector3.ZERO
+		var placed_spot := base_p + Vector3(0.0, 0.0, -3.0)
+		ctrl_after_manual.call("force_set_preview_for_qa", placed_spot, Vector3.UP, true, "")
+		ctrl_after_manual.call("begin_placement")
+		for _step in range(80):
+			if int(ctrl_after_manual.call("get_state")) == OperatorLaunchScript.State.FPV_FLIGHT:
+				break
+			ctrl_after_manual.call("_tick_placing_and_goggles", 0.02)
+		for _i in range(4):
+			await get_tree().physics_frame
+			await get_tree().process_frame
+		var speed_after_place := float(lvl_cb.get("_drone_last_speed"))
+		var peak_after_place := float(lvl_cb.get("_drone_peak_speed"))
+		var pack_after_place := lvl_cb.get_node_or_null("OperatorRelayPack")
+		var body_after_place := ctrl_after_manual.get_node_or_null("OperatorBody")
+		print("[PLACE_RELAUNCH] active=%s speed=%.2f peak=%.2f pack=%s body=%s" % [
+			bool(lvl_cb.call("is_operator_launch_active")), speed_after_place, peak_after_place,
+			pack_after_place != null, body_after_place != null,
+		])
+		if bool(lvl_cb.call("is_operator_launch_active")) or pack_after_place != null \
+				or body_after_place != null or peak_after_place > 5.0:
+			printerr("[PLACE_RELAUNCH] FAIL post-placement cleanup or speed spike")
+			ok = false
+
+	# 7. Kamikaze / hit respawn re-enters operator launch
+	lvl_cb.call("_execute_kamikaze_respawn")
+	for _i in range(6):
+		await get_tree().physics_frame
+		await get_tree().process_frame
+	var active_kam := bool(lvl_cb.call("is_operator_launch_active"))
+	var ctrl_kam := lvl_cb.get_node_or_null("OperatorLaunchController")
+	print("[RESPAWN_HIT] ctrl=%s active=%s" % [ctrl_kam != null, active_kam])
+	if ctrl_kam == null or not active_kam:
+		printerr("[RESPAWN_HIT] FAIL hit/kamikaze respawn did not re-enter operator launch")
+		ok = false
+	else:
+		ctrl_kam.call("quick_start")
+		for _i in range(4):
+			await get_tree().physics_frame
+			await get_tree().process_frame
+
+	# 8. Crash respawn re-enters operator launch
+	lvl_cb.call("_on_drone_crashed", "HARD_IMPACT")
+	await get_tree().process_frame
+	lvl_cb.call("_respawn_and_rearm")
+	for _i in range(6):
+		await get_tree().physics_frame
+		await get_tree().process_frame
+	var active_crash := bool(lvl_cb.call("is_operator_launch_active"))
+	var ctrl_crash := lvl_cb.get_node_or_null("OperatorLaunchController")
+	print("[RESPAWN_CRASH] ctrl=%s active=%s" % [ctrl_crash != null, active_crash])
+	if ctrl_crash == null or not active_crash:
+		printerr("[RESPAWN_CRASH] FAIL crash respawn did not re-enter operator launch")
 		ok = false
 
 	await _free_level(lvl_cb)

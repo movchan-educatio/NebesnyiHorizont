@@ -301,6 +301,7 @@ var _flight_school: FlightSchool = null
 ## a preloaded script reference keeps the level runnable from a raw build.
 var _combat_training = null
 var _flash_token := 0
+var _flash_timer: float = 0.0
 ## QA: survives a scene reload so the retry test can detect its second run.
 static var _retry_test_round := 0
 var _rain: GPUParticles3D = null
@@ -971,28 +972,7 @@ func _ready() -> void:
 	_set_load_progress(99.0,
 			("ПІДГОТОВКА ОПЕРАТОРА ДО СТАРТУ…" if use_op_launch else "ПІДГОТОВКА КАМЕРИ ДРОНА…") if not MenuUI.is_english() \
 			else ("PREPARING OPERATOR LAUNCH…" if use_op_launch else "PREPARING FPV CAMERA…"))
-	if use_op_launch:
-		var op_node: Node = OperatorLaunchControllerScript.new()
-		if op_node != null:
-			op_node.name = "OperatorLaunchController"
-			add_child(op_node)
-			var op_ok := false
-			if op_node.has_method("begin"):
-				op_ok = bool(op_node.call("begin", self))
-			if op_ok:
-				_operator_launch = op_node
-			else:
-				push_warning("[BigLevel] OperatorLaunchController.begin failed — skipping cleanly to avoid 95% hang")
-				op_node.queue_free()
-				_operator_launch = null
-				var fallback_drone := get_node_or_null("Drone") as Node3D
-				if fallback_drone != null:
-					fallback_drone.visible = true
-				var fallback_cam := get_node_or_null("Drone/FPVCamera") as Camera3D
-				if fallback_cam != null:
-					fallback_cam.current = true
-				if _hud != null and is_instance_valid(_hud):
-					_hud.visible = true
+	_start_operator_launch()
 	var stray_pw := get_node_or_null("PrewarmCamera")
 	if stray_pw != null and is_instance_valid(stray_pw):
 		stray_pw.queue_free()
@@ -3486,19 +3466,27 @@ func _on_respawned() -> void:
 ## R / respawn in this arcade level also re-arms, matching the on-screen
 ## "respawn / rearm" hint: the pilot is back in the air with one key press.
 func request_respawn() -> void:
-	if _operator_launch != null and is_instance_valid(_operator_launch) \
-			and (is_operator_launch_active() or (_operator_launch.has_method("is_closed") \
-			and not bool(_operator_launch.call("is_closed")))):
-		force_close_operator_launch(true)
+	if is_operator_launch_active():
+		return
 	_respawn_and_rearm()
 
 
 func _respawn_and_rearm() -> void:
-	if _operator_launch != null and is_instance_valid(_operator_launch) \
-			and (is_operator_launch_active() or (_operator_launch.has_method("is_closed") \
-			and not bool(_operator_launch.call("is_closed")))):
+	var vtx := get_node_or_null("VtxLoss")
+	if vtx != null and is_instance_valid(vtx):
+		vtx.queue_free()
+	_flash_timer = 0.0
+	_flash_token += 1
+	if _hud_message != null and is_instance_valid(_hud_message):
+		_hud_message.visible = false
+		_hud_message.text = ""
+	if _should_use_operator_launch():
+		_clear_operator_launch()
+	elif _operator_launch != null:
 		force_close_operator_launch(true)
+		_clear_operator_launch()
 	_respawn_seq += 1
+	var seq := _respawn_seq
 	_crash_handled_sortie = false
 	_deactivate_crash_camera()
 	_water_crash_timer = 0.0
@@ -3510,7 +3498,7 @@ func _respawn_and_rearm() -> void:
 	if d == null:
 		return
 	await d._on_reset()
-	if not is_inside_tree() or not is_instance_valid(d):
+	if seq != _respawn_seq or not is_inside_tree() or not is_instance_valid(d):
 		return
 	_battery = 25.2
 	_low_battery_announced = false
@@ -3527,6 +3515,13 @@ func _respawn_and_rearm() -> void:
 			_weapon_controller.call("refill_ammo", true)
 		else:
 			_weapon_controller.call("setup", d, self)
+	if not _mission_finished and not _victory_scheduled and not _pending_combat_complete \
+			and _should_use_operator_launch():
+		_clear_catapult()
+		if _start_operator_launch():
+			return
+	else:
+		_clear_operator_launch()
 	if _should_use_catapult_launch():
 		if _setup_or_reset_catapult():
 			return
@@ -3539,7 +3534,7 @@ func _respawn_and_rearm() -> void:
 	# as the transform assignment can fling the body.
 	await get_tree().physics_frame
 	await get_tree().physics_frame
-	if not is_inside_tree() or not is_instance_valid(d):
+	if seq != _respawn_seq or not is_inside_tree() or not is_instance_valid(d):
 		return
 	if d.flight_controller != null and not d.flight_controller.state_armed:
 		d.flight_controller.request_arm(true)
@@ -3789,13 +3784,13 @@ func get_mission_phase_info() -> Dictionary:
 		0:
 			return {"phase": 0, "pos": _recon_point, "label": _txt("РОЗВІДКА", "RECON"),
 					"progress": clampf(_mission_phase_hold / 3.0, 0.0, 1.0),
-					"color": Color(0.35, 0.95, 0.75)}
+					"color": VoltThemeScript.YELLOW}
 		2:
 			return {"phase": 2, "pos": _extract_point, "label": _txt("ВИХІД", "EXFIL"),
 					"progress": clampf(_mission_phase_hold / 3.0, 0.0, 1.0),
-					"color": Color(0.35, 0.95, 0.75)}
+					"color": VoltThemeScript.GOOD}
 		_:
-			return {"phase": 1, "label": _txt("УДАР", "STRIKE"), "color": Color(1.0, 0.62, 0.20)}
+			return {"phase": 1, "label": _txt("УДАР", "STRIKE"), "color": VoltThemeScript.YELLOW}
 
 
 ## Radio callout hook: prefers synthesized VHF WAV lines on the dedicated Radio
@@ -6950,8 +6945,12 @@ func _spawn_special_beacon(pos: Vector3, text: String, color: Color) -> Node3D:
 	root.add_child(beam)
 	var label := Label3D.new()
 	label.text = text
-	label.font_size = 42
-	label.outline_size = 12
+	var beacon_font := VoltThemeScript.font_display()
+	if beacon_font != null:
+		label.font = beacon_font
+	label.font_size = 38
+	label.outline_size = 10
+	label.outline_modulate = Color(0.03, 0.03, 0.035, 0.96)
 	label.modulate = color
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
@@ -7005,7 +7004,7 @@ func _spawn_special_pickup_marker(pos: Vector3, pilot: bool) -> Node3D:
 
 func _add_special_zone(pos: Vector3, radius: float, hold: float, label: String) -> void:
 	var ground := _special_ground_point(pos.x, pos.z)
-	var beacon := _spawn_special_beacon(ground, label, Color(0.35, 0.95, 0.75))
+	var beacon := _spawn_special_beacon(ground, label, VoltThemeScript.YELLOW)
 	_special_zones.append({
 		"pos": ground, "radius": radius, "hold": hold,
 		"label": label, "beacon": beacon,
@@ -8179,7 +8178,7 @@ func get_special_objective_info() -> Dictionary:
 			"label": _txt("ВИХІД · БАЗА", "EXFIL · BASE"),
 			"progress": clampf(_special_extract_hold / 3.0, 0.0, 1.0),
 			"show_progress": true,
-			"color": Color(0.35, 0.95, 0.75),
+			"color": VoltThemeScript.GOOD,
 		}
 	if _special_convoy != null and is_instance_valid(_special_convoy):
 		var total := maxf(_special_convoy_start.distance_to(_special_convoy_dest), 1.0)
@@ -8190,7 +8189,7 @@ func get_special_objective_info() -> Dictionary:
 			"label": _txt("КОЛОНА", "CONVOY"),
 			"progress": travelled,
 			"show_progress": true,
-			"color": Color(1.0, 0.82, 0.42),
+			"color": VoltThemeScript.YELLOW,
 		}
 	if _special_index < _special_zones.size():
 		var zone: Dictionary = _special_zones[_special_index]
@@ -8199,7 +8198,7 @@ func get_special_objective_info() -> Dictionary:
 			"label": MenuUI.translate_text(str(zone["label"])),
 			"progress": clampf(_special_hold / maxf(float(zone["hold"]), 0.01), 0.0, 1.0),
 			"show_progress": true,
-			"color": Color(0.35, 0.95, 0.75),
+			"color": VoltThemeScript.YELLOW,
 		}
 	return {}
 
@@ -9255,17 +9254,20 @@ func _setup_hud() -> void:
 	hud_card.position = Vector2(22 + safe_l, 86 + safe_t)
 	hud_card.custom_minimum_size = Vector2(316, 76)
 	var badge_sb := StyleBoxFlat.new()
-	badge_sb.bg_color = Color(0.04, 0.055, 0.072, 0.72)
-	badge_sb.border_color = Color(0.95, 0.78, 0.28, 0.75)
+	badge_sb.bg_color = Color(0.055, 0.058, 0.064, 0.84)
+	badge_sb.border_color = VoltThemeScript.YELLOW_BORDER
 	badge_sb.border_width_left = 3
 	badge_sb.border_width_top = 1
 	badge_sb.border_width_right = 1
 	badge_sb.border_width_bottom = 1
-	badge_sb.set_corner_radius_all(6)
-	badge_sb.content_margin_left = 8
-	badge_sb.content_margin_right = 8
-	badge_sb.content_margin_top = 5
-	badge_sb.content_margin_bottom = 5
+	badge_sb.set_corner_radius_all(8)
+	badge_sb.content_margin_left = 10
+	badge_sb.content_margin_right = 10
+	badge_sb.content_margin_top = 6
+	badge_sb.content_margin_bottom = 6
+	badge_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	badge_sb.shadow_size = 6
+	badge_sb.shadow_offset = Vector2(0, 2)
 	hud_card.add_theme_stylebox_override("panel", badge_sb)
 	_hud.add_child(hud_card)
 
@@ -9274,15 +9276,18 @@ func _setup_hud() -> void:
 	hud_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_row.add_theme_constant_override("separation", 7)
 	hud_card.add_child(hud_row)
-	var wing_icon := _make_hud_icon("icon_wing_emblem", Vector2(18, 18), Color(0.22, 0.91, 1.0, 0.92))
+	var wing_icon := _make_hud_icon("icon_wing_emblem", Vector2(18, 18), VoltThemeScript.YELLOW)
 	wing_icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	hud_row.add_child(wing_icon)
 	_hud_label = Label.new()
 	_hud_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hud_label.add_theme_font_size_override("font_size", 14)
-	_hud_label.add_theme_color_override("font_color", Color(0.95, 0.99, 0.96, 0.98))
-	_hud_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
-	_hud_label.add_theme_constant_override("outline_size", 4)
+	var hud_mono := VoltThemeScript.font_mono()
+	if hud_mono != null:
+		_hud_label.add_theme_font_override("font", hud_mono)
+	_hud_label.add_theme_font_size_override("font_size", 13)
+	_hud_label.add_theme_color_override("font_color", VoltThemeScript.TEXT)
+	_hud_label.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.025, 0.92))
+	_hud_label.add_theme_constant_override("outline_size", 2)
 	_hud_label.clip_text = true
 	_hud_label.visible = true
 	hud_row.add_child(_hud_label)
@@ -9291,18 +9296,36 @@ func _setup_hud() -> void:
 	_top_banner_stack.name = "TopBannerStack"
 	_top_banner_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_top_banner_stack.alignment = BoxContainer.ALIGNMENT_BEGIN
-	_top_banner_stack.add_theme_constant_override("separation", 4)
+	_top_banner_stack.add_theme_constant_override("separation", 5)
 	_top_banner_stack.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_top_banner_stack.offset_left = 360.0 + safe_l
 	_top_banner_stack.offset_right = -(310.0 + safe_r)
 	_top_banner_stack.offset_top = 10.0 + safe_t
-	_top_banner_stack.offset_bottom = 104.0 + safe_t
+	_top_banner_stack.offset_bottom = 112.0 + safe_t
 	_hud.add_child(_top_banner_stack)
+	var banner_sb := StyleBoxFlat.new()
+	banner_sb.bg_color = Color(0.055, 0.058, 0.064, 0.86)
+	banner_sb.border_color = VoltThemeScript.YELLOW_BORDER
+	banner_sb.set_border_width_all(1)
+	banner_sb.border_width_left = 3
+	banner_sb.set_corner_radius_all(8)
+	banner_sb.content_margin_left = 14
+	banner_sb.content_margin_right = 14
+	banner_sb.content_margin_top = 6
+	banner_sb.content_margin_bottom = 6
+	banner_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.48)
+	banner_sb.shadow_size = 8
+	banner_sb.shadow_offset = Vector2(0, 2)
 	_hud_message = Label.new()
-	_hud_message.add_theme_font_size_override("font_size", 22)
-	_hud_message.add_theme_color_override("font_color", Color(1, 0.93, 0.52))
-	_hud_message.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
-	_hud_message.add_theme_constant_override("outline_size", 5)
+	var banner_font := VoltThemeScript.font_ui_bold()
+	if banner_font != null:
+		_hud_message.add_theme_font_override("font", banner_font)
+	_hud_message.add_theme_font_size_override("font_size", 16)
+	_hud_message.add_theme_color_override("font_color", VoltThemeScript.TEXT)
+	_hud_message.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.025, 0.90))
+	_hud_message.add_theme_constant_override("outline_size", 2)
+	_hud_message.add_theme_stylebox_override("normal", banner_sb)
+	_hud_message.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hud_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hud_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hud_message.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -9319,13 +9342,31 @@ func _setup_hud() -> void:
 	_intercept_warning_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_intercept_warning_label.visible = false
 	_top_banner_stack.add_child(_intercept_warning_label)
+	var nav_sb := StyleBoxFlat.new()
+	nav_sb.bg_color = Color(0.055, 0.058, 0.064, 0.82)
+	nav_sb.border_color = Color(1.0, 0.882, 0.0, 0.50)
+	nav_sb.set_border_width_all(1)
+	nav_sb.border_width_left = 3
+	nav_sb.set_corner_radius_all(8)
+	nav_sb.content_margin_left = 12
+	nav_sb.content_margin_right = 12
+	nav_sb.content_margin_top = 4
+	nav_sb.content_margin_bottom = 4
+	nav_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+	nav_sb.shadow_size = 6
+	nav_sb.shadow_offset = Vector2(0, 2)
 	_nav_marker = Label.new()
-	_nav_marker.add_theme_font_size_override("font_size", 19)
-	_nav_marker.add_theme_color_override("font_color", Color(1.0, 0.90, 0.36, 0.98))
-	_nav_marker.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
-	_nav_marker.add_theme_constant_override("outline_size", 5)
+	if hud_mono != null:
+		_nav_marker.add_theme_font_override("font", hud_mono)
+	_nav_marker.add_theme_font_size_override("font_size", 14)
+	_nav_marker.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+	_nav_marker.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.025, 0.90))
+	_nav_marker.add_theme_constant_override("outline_size", 2)
+	_nav_marker.add_theme_stylebox_override("normal", nav_sb)
+	_nav_marker.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_nav_marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_nav_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_nav_marker.visible = false
 	_top_banner_stack.add_child(_nav_marker)
 	_threat_indicator = Label.new()
 	_threat_indicator.add_theme_font_size_override("font_size", 17)
@@ -11074,6 +11115,7 @@ func _ensure_bomb_drop_camera() -> Camera3D:
 	_bomb_drop_cam.far = 4000.0
 	_bomb_drop_cam.fov = 62.0
 	_bomb_drop_cam.current = false
+	_bomb_drop_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_bomb_drop_cam)
 	return _bomb_drop_cam
 
@@ -11087,10 +11129,12 @@ func _update_bomb_drop_camera() -> void:
 		_deactivate_bomb_drop_camera()
 		return
 	var cam := _ensure_bomb_drop_camera()
-	var pos := drone.global_position + Vector3(0.0, -0.18, 0.0)
+	var d_xf: Transform3D = drone.get_global_transform_interpolated() \
+			if drone.has_method("get_global_transform_interpolated") else drone.global_transform
+	var pos := d_xf.origin + Vector3(0.0, -0.18, 0.0)
 	var terrain_y := _terrain_height_at(pos.x, pos.z)
 	pos.y = maxf(pos.y, terrain_y + 0.35)
-	var fwd := -drone.global_transform.basis.z
+	var fwd := -d_xf.basis.z
 	fwd.y = 0.0
 	if fwd.length_squared() < 0.0001:
 		fwd = Vector3.FORWARD
@@ -11713,6 +11757,45 @@ func is_operator_launch_active() -> bool:
 			and bool(_operator_launch.call("is_active"))
 
 
+func _clear_operator_launch() -> void:
+	if _operator_launch != null and is_instance_valid(_operator_launch):
+		if _operator_launch.has_method("cleanup"):
+			_operator_launch.call("cleanup")
+		if _operator_launch.get_parent() == self:
+			remove_child(_operator_launch)
+		_operator_launch.queue_free()
+		_operator_launch = null
+	var stray_pack := get_node_or_null("OperatorRelayPack")
+	if stray_pack != null and is_instance_valid(stray_pack):
+		stray_pack.queue_free()
+
+
+func _start_operator_launch() -> bool:
+	_clear_operator_launch()
+	if not _should_use_operator_launch():
+		return false
+	var op_node: Node = OperatorLaunchControllerScript.new()
+	op_node.name = "OperatorLaunchController"
+	add_child(op_node)
+	if op_node.has_method("begin") and bool(op_node.call("begin", self)):
+		_operator_launch = op_node
+		return true
+	push_warning("[BigLevel] OperatorLaunchController.begin failed — skipping cleanly to avoid 95% hang")
+	if op_node.get_parent() == self:
+		remove_child(op_node)
+	op_node.queue_free()
+	_operator_launch = null
+	var fallback_drone := get_node_or_null("Drone") as Node3D
+	if fallback_drone != null:
+		fallback_drone.visible = true
+	var fallback_cam := get_node_or_null("Drone/FPVCamera") as Camera3D
+	if fallback_cam != null:
+		fallback_cam.current = true
+	if _hud != null and is_instance_valid(_hud):
+		_hud.visible = true
+	return false
+
+
 func is_catapult_launch_active() -> bool:
 	return _catapult_launch != null and is_instance_valid(_catapult_launch) \
 			and _catapult_launch.has_method("is_active") \
@@ -11784,6 +11867,9 @@ func _restore_full_flight_hud_after_operator() -> void:
 	var d := get_node_or_null("Drone") as Drone
 	if d != null and is_instance_valid(d):
 		d.visible = true
+		_drone_prev_pos = d.global_position
+		_drone_last_speed = 0.0
+		_drone_peak_speed = 0.0
 		var fpv_cam := d.get_node_or_null("FPVCamera") as Camera3D
 		if fpv_cam != null and is_instance_valid(fpv_cam):
 			fpv_cam.current = true
@@ -12450,6 +12536,7 @@ func _update_nav_marker() -> void:
 	if drone == null:
 		if not _nav_marker.text.is_empty():
 			_nav_marker.text = ""
+		_nav_marker.visible = false
 		return
 	if not _mission_started:
 		var idle_text := _idle_start_hint()
@@ -12457,11 +12544,13 @@ func _update_nav_marker() -> void:
 			idle_text = ""
 		if _nav_marker.text != idle_text:
 			_nav_marker.text = idle_text
-			_nav_marker.add_theme_color_override("font_color", Color(0.92, 0.69, 0.21, 0.95))
+			_nav_marker.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+		_nav_marker.visible = not _nav_marker.text.is_empty()
 		return
 	if _mission_finished:
 		if not _nav_marker.text.is_empty():
 			_nav_marker.text = ""
+		_nav_marker.visible = false
 		return
 
 	var target_pos := Vector3.ZERO
@@ -12533,6 +12622,7 @@ func _update_nav_marker() -> void:
 
 	if not target_found:
 		_nav_marker.text = ""
+		_nav_marker.visible = false
 		return
 
 	var dist := drone.global_position.distance_to(target_pos)
@@ -12569,7 +12659,8 @@ func _update_nav_marker() -> void:
 	_nav_marker.text = "%s  %s: %s  %d%s%s" % [
 		dir_arrow, target_label, dir_text, int(dist), unit_m, alt_hint
 	]
-	_nav_marker.add_theme_color_override("font_color", Color(1.0, 0.90, 0.35, 0.95))
+	_nav_marker.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+	_nav_marker.visible = true
 
 
 func _process(delta: float) -> void:
@@ -12587,7 +12678,7 @@ func _process(delta: float) -> void:
 			_weapon_reticle.queue_redraw()
 	if _bomb_cooldown > 0.0:
 		_bomb_cooldown = maxf(_bomb_cooldown - delta, 0.0)
-	if _mission_started and not _mission_finished:
+	if _mission_started and not _mission_finished and not is_operator_launch_active():
 		_mission_time += delta
 		if Global.play_mode == Global.PlayMode.COMBAT and not _kamikaze_wave_triggered:
 			_maybe_trigger_kamikaze_wave()

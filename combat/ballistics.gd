@@ -40,23 +40,32 @@ const RELEASE_FORWARD_IMPULSE := 2.0
 const RELEASE_DOWN_IMPULSE := 1.0
 
 
-## Return the exact origin/velocity used when a store leaves `drone`.
-## `bay_override` lets an airframe with a modelled rack release from the bay;
-## pass `Vector3.INF` (the default) to use the shared hardpoint.
-static func release_state(drone: Node3D, bay_override = Vector3.INF) -> Dictionary:
-	if drone == null or not is_instance_valid(drone):
-		return {"origin": Vector3.ZERO, "velocity": Vector3.ZERO, "forward": Vector3.FORWARD}
-	var forward := -drone.global_transform.basis.z
-	var origin := drone.global_position + Vector3.DOWN * RELEASE_DOWN_OFFSET \
+## Return the exact origin/velocity used when a store leaves an airframe at
+## transform `xf` with `linear_velocity`.  `bay_override` lets an airframe with
+## a modelled rack release from the bay; pass `Vector3.INF` (the default) to
+## use the shared hardpoint.
+static func release_state_at(xf: Transform3D, linear_velocity: Vector3,
+		bay_override = Vector3.INF) -> Dictionary:
+	var forward := -xf.basis.z
+	var origin := xf.origin + Vector3.DOWN * RELEASE_DOWN_OFFSET \
 			+ forward * RELEASE_FORWARD_OFFSET
 	if bay_override is Vector3 and (bay_override as Vector3).is_finite():
 		origin = bay_override
 	return {
 		"origin": origin,
-		"velocity": drone.linear_velocity + forward * RELEASE_FORWARD_IMPULSE \
+		"velocity": linear_velocity + forward * RELEASE_FORWARD_IMPULSE \
 				+ Vector3.DOWN * RELEASE_DOWN_IMPULSE,
 		"forward": forward,
 	}
+
+
+## Return the exact origin/velocity used when a store leaves `drone`.
+## Delegates to release_state_at() so the sight can feed an interpolated
+## transform and velocity through the same equations.
+static func release_state(drone: Node3D, bay_override = Vector3.INF) -> Dictionary:
+	if drone == null or not is_instance_valid(drone):
+		return {"origin": Vector3.ZERO, "velocity": Vector3.ZERO, "forward": Vector3.FORWARD}
+	return release_state_at(drone.global_transform, drone.linear_velocity, bay_override)
 
 
 static func drag_k(kind: String) -> float:
@@ -234,7 +243,7 @@ static func simulate(level: Node, map_name: String, origin: Vector3,
 ## height sample exactly like simulate().
 static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 		vel: Vector3, wind: Vector3, kind: int, dt: float = 0.04,
-		exclude_rids: Array[RID] = []) -> Dictionary:
+		exclude_rids: Array[RID] = [], raycast_stride: int = 1) -> Dictionary:
 	var kind_name := kind_from_code(kind)
 	var pos := origin
 	var velocity := vel
@@ -254,12 +263,16 @@ static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 		if world != null:
 			space = world.direct_space_state
 	var query: PhysicsRayQueryParameters3D = null
+	var ray_result := PhysicsIntersectRayResult3D.new()
 	var base_exclude: Array[RID] = exclude_rids.duplicate()
 	if space != null:
 		query = PhysicsRayQueryParameters3D.create(origin, origin, COMBAT_COLLISION_MASK, base_exclude)
 		query.hit_from_inside = false
 		query.collide_with_bodies = true
 		query.collide_with_areas = true
+	var seg_start := origin
+	var seg_start_age := 0.0
+	var ray_steps := 0
 	for i in range(700):
 		var prev_pos := pos
 		var rel := velocity - wind
@@ -268,40 +281,43 @@ static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 		velocity += accel * dt
 		pos += velocity * dt
 		age += dt
-		if query != null:
-			query.from = prev_pos
+		# Stride > 1 cuts high-altitude raycasts; near ground/roofs/vehicles
+		# every segment is still cast for single-step precision.
+		ray_steps += 1
+		var do_cast := raycast_stride <= 1 or ray_steps >= raycast_stride \
+				or pos.y <= prev_ground + 14.0
+		if query != null and do_cast:
+			query.from = seg_start
 			query.to = pos
 			query.exclude = base_exclude
-			var hit: Dictionary = {}
 			for _attempt in range(4):
-				var cand: Dictionary = space.intersect_ray(query)
-				if cand.is_empty():
+				if not space.intersect_ray_into(query, ray_result):
 					break
-				var col = cand.get("collider")
+				var col: Object = ray_result.collider
 				if col is Area3D and not _is_combat_area(col as Area3D):
 					base_exclude.append((col as Area3D).get_rid())
 					query.exclude = base_exclude
 					continue
-				hit = cand
-				break
-			if not hit.is_empty():
-				var hit_pos: Vector3 = hit.get("position", pos)
-				var seg_len := prev_pos.distance_to(pos)
+				var hit_pos: Vector3 = ray_result.position
+				var seg_len := seg_start.distance_to(pos)
 				var hit_frac := 0.0
 				if seg_len > 0.0001:
-					hit_frac = clampf(prev_pos.distance_to(hit_pos) / seg_len, 0.0, 1.0)
-				var normal: Vector3 = hit.get("normal", Vector3.UP)
+					hit_frac = clampf(seg_start.distance_to(hit_pos) / seg_len, 0.0, 1.0)
+				var normal: Vector3 = ray_result.normal
 				if normal.length_squared() < 0.0001:
 					normal = Vector3.UP
 				return {
 					"impact": hit_pos,
-					"tof": age - dt * (1.0 - hit_frac),
+					"tof": lerpf(seg_start_age, age, hit_frac),
 					"hit_normal": normal.normalized(),
-					"hit_collider": hit.get("collider", null),
+					"hit_collider": col,
 					"drift": Vector2(hit_pos.x - origin.x, hit_pos.z - origin.z),
 					"wind": wind,
 					"kind": kind_name,
 				}
+			seg_start = pos
+			seg_start_age = age
+			ray_steps = 0
 		steps_since_sample += 1
 		if coarse_allowed and pos.y > prev_ground + 8.0 and steps_since_sample < 12:
 			if age > 40.0 or pos.y < -60.0:
@@ -314,6 +330,9 @@ static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 				velocity = safe_vel
 				age = safe_age
 				prev_ground = safe_ground
+				seg_start = safe_pos
+				seg_start_age = safe_age
+				ray_steps = 0
 				steps_since_sample = 0
 				coarse_allowed = false
 				continue

@@ -10,7 +10,7 @@ extends Control
 ## Keys: T — thermal camera (white-hot).
 
 const Ballistics = preload("res://combat/ballistics.gd")
-const SOLVE_INTERVAL := 1.0 / 30.0
+const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 const LOCK_GREEN := Color(0.22, 1.0, 0.36)
 const AMBER := Color(1.0, 0.85, 0.15)
 const ENEMY_GROUPS := ["vehicles", "vehicle", "combat_target", "primary_combat_target", "aa_gun", "enemy_infantry", "enemy_kamikaze", "targets", "mission_targets"]
@@ -23,14 +23,11 @@ var bomb_view := false
 var thermal := false
 
 var _solution: Dictionary = {}
-var _aim_point := Vector3.ZERO
-var _aim_valid := false
-var _tick := 0.0
-var _solve_elapsed := 0.0
 var _display_impact := Vector3.ZERO
 var _font: Font = null
-var _ray_query: PhysicsRayQueryParameters3D = null
-var _ray_result := PhysicsIntersectRayResult3D.new()
+var _prev_vel := Vector3.ZERO
+var _curr_vel := Vector3.ZERO
+var _vel_ready := false
 var _hit_normal := Vector3.UP
 var _locked := false
 var _blast_radius := 8.0
@@ -44,8 +41,13 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_to_group("bomb_sight")
-	_font = ThemeDB.fallback_font
+	# Always solve after Drone, FPVCamera and BigLevel camera FX have updated
+	# for the current frame so the pipper uses the same rendered-frame pose.
+	process_priority = 100
+	var mono_font: Font = VoltThemeScript.font_mono()
+	_font = mono_font if mono_font != null else ThemeDB.fallback_font
 	set_process(true)
+	set_physics_process(true)
 	queue_redraw()
 
 
@@ -63,31 +65,26 @@ func set_bomb_view(on: bool) -> void:
 	queue_redraw()
 
 
-func _process(delta: float) -> void:
-	if not visible:
+func _physics_process(_delta: float) -> void:
+	if drone == null or not is_instance_valid(drone):
+		_vel_ready = false
 		return
-	_solve_elapsed += delta
-	_tick += delta
-	if _solution.is_empty() or _tick >= SOLVE_INTERVAL:
-		_tick = fmod(_tick, SOLVE_INTERVAL) if _tick >= SOLVE_INTERVAL else 0.0
-		_recompute()
-		_update_aim_ray()
-	_extrapolate_pipper()
+	var v: Vector3 = drone.linear_velocity
+	if not _vel_ready or (drone is RigidBody3D and (drone as RigidBody3D).freeze) \
+			or (v - _curr_vel).length_squared() > 625.0:
+		_prev_vel = v
+		_curr_vel = v
+		_vel_ready = true
+		return
+	_prev_vel = _curr_vel
+	_curr_vel = v
+
+
+func _process(_delta: float) -> void:
+	if not visible or _is_sight_idle_hidden():
+		return
+	_recompute()
 	queue_redraw()
-
-
-## Cheap, every-frame follow-up: extrapolate the last solved impact with the
-## drone's horizontal velocity without paying for a ballistic solve or raycast
-## on intermediate frames above 30 Hz.
-func _extrapolate_pipper() -> void:
-	if _solution.is_empty():
-		return
-	var solved: Vector3 = _solution.get("impact", Vector3.ZERO)
-	var vel: Vector3 = Vector3.ZERO
-	if drone != null and is_instance_valid(drone):
-		vel = drone.linear_velocity
-	vel.y = 0.0
-	_display_impact = solved + vel * minf(_solve_elapsed, 0.15)
 
 
 func _is_sight_idle_hidden() -> bool:
@@ -110,32 +107,6 @@ func _is_sight_idle_hidden() -> bool:
 	return false
 
 
-func _update_aim_ray() -> void:
-	camera = get_viewport().get_camera_3d()
-	if camera == null:
-		return
-	var from := camera.global_position
-	var to := from - camera.global_transform.basis.z * 3000.0
-	var world := camera.get_world_3d()
-	if world == null:
-		return
-	var space := world.direct_space_state
-	if space == null:
-		return
-	if _ray_query == null:
-		_ray_query = PhysicsRayQueryParameters3D.create(from, to)
-		_ray_query.collision_mask = 1
-	else:
-		_ray_query.from = from
-		_ray_query.to = to
-	if drone is CollisionObject3D:
-		_ray_query.exclude = [(drone as CollisionObject3D).get_rid()]
-	else:
-		_ray_query.exclude = []
-	_aim_valid = space.intersect_ray_into(_ray_query, _ray_result)
-	_aim_point = _ray_result.position if _aim_valid else Vector3.ZERO
-
-
 func _recompute() -> void:
 	_locked = false
 	_solution = {}
@@ -149,42 +120,55 @@ func _recompute() -> void:
 	_wind = _current_wind()
 	_map_name = _resolve_map_name()
 
-	# Use the exact state the physical store will be spawned with.  A modelled
-	# bomb rack supplies its own bay origin; every other dropper uses the
-	# shared hardpoint.  Keeping the optional bay override here means the
-	# pipper and the rigid body always leave from the same point.
+	# Use the exact state the physical store will be spawned with, aligned to
+	# the rendered frame: interpolated airframe transform and velocity so the
+	# pipper tracks instantaneously even at high speed.
+	var d_xf: Transform3D = drone.get_global_transform_interpolated() \
+			if drone.has_method("get_global_transform_interpolated") else drone.global_transform
+	var d_vel: Vector3 = drone.linear_velocity
+	if _vel_ready and not (drone is RigidBody3D and (drone as RigidBody3D).freeze):
+		d_vel = _prev_vel.lerp(_curr_vel,
+				clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0))
+
+	# A modelled heavy-bomber bomb bay supplies its own interpolated origin;
+	# standard droppers (e.g. GRIM-7M, QUAD-5) use the shared hardpoint on the
+	# interpolated airframe transform so the yellow square never trails behind.
 	var bay_override: Variant = Vector3.INF
-	var rack: Dictionary = {}
-	if level.has_method("_bomb_release_state"):
+	if level.get("_heavy_bomber") == true:
+		var fpv_payload: Variant = level.get("_fpv_payload")
+		if fpv_payload is Node3D and is_instance_valid(fpv_payload):
+			var p_node := fpv_payload as Node3D
+			var payload_xf: Transform3D = p_node.get_global_transform_interpolated() \
+					if p_node.has_method("get_global_transform_interpolated") else p_node.global_transform
+			if payload_xf.origin.is_finite():
+				bay_override = payload_xf.origin
+	elif level.has_method("_bomb_release_state"):
 		var rack_value: Variant = level.call("_bomb_release_state", drone, kind)
 		if rack_value is Dictionary:
-			rack = rack_value
-			var rack_origin: Variant = rack.get("origin")
+			var rack_origin: Variant = (rack_value as Dictionary).get("origin")
 			if rack_origin is Vector3 and (rack_origin as Vector3).is_finite():
-				bay_override = rack_origin
-	var state: Dictionary = Ballistics.release_state(drone, bay_override)
-	if rack.get("velocity") is Vector3:
-		state["velocity"] = rack["velocity"]
+				var base_origin: Vector3 = Ballistics.release_state(drone).get("origin", drone.global_position)
+				if (rack_origin as Vector3).distance_squared_to(base_origin) > 0.0001:
+					bay_override = (rack_origin as Vector3) + (d_xf.origin - drone.global_position)
+	var state: Dictionary = Ballistics.release_state_at(d_xf, d_vel, bay_override)
 
-	var origin: Vector3 = state.get("origin", drone.global_position)
-	var vel: Vector3 = state.get("velocity", drone.linear_velocity)
+	var origin: Vector3 = state.get("origin", d_xf.origin)
+	var vel: Vector3 = state.get("velocity", d_vel)
 	if not origin.is_finite():
-		origin = drone.global_position
+		origin = d_xf.origin
 	if not vel.is_finite():
-		vel = drone.linear_velocity
+		vel = d_vel
 
 	var exclude: Array[RID] = []
 	if drone is CollisionObject3D:
 		exclude.append((drone as CollisionObject3D).get_rid())
 
 	_blast_radius = Ballistics.blast_for(kind)
-	# 40 ms segments keep the solve affordable while the raycast pass locks
-	# cleanly onto roofs, bridges and vehicle colliders before the terrain
-	# height field is used as a fallback.
+	# 40 ms segments with a 3-step high-altitude raycast stride keep the
+	# every-frame solve affordable while staying exact near ground/roofs/vehicles.
 	_solution = Ballistics.simulate_with_raycast(level, _map_name, origin, vel,
-			_wind, Ballistics.kind_code(kind), 0.04, exclude)
+			_wind, Ballistics.kind_code(kind), 0.04, exclude, 3)
 
-	_solve_elapsed = 0.0
 	_display_impact = _solution.get("impact", Vector3.ZERO)
 	_hit_normal = _solution.get("hit_normal", Vector3.UP)
 	_locked = _has_target_in_blast(_display_impact, _blast_radius)
@@ -300,6 +284,7 @@ func _is_live_enemy(target: Node3D) -> bool:
 
 
 func _draw() -> void:
+	camera = get_viewport().get_camera_3d()
 	if _is_sight_idle_hidden() or _solution.is_empty() or camera == null:
 		return
 	var view := get_viewport_rect().size

@@ -404,6 +404,7 @@ func begin(level: Node3D) -> bool:
 	if _active or level == null or not is_instance_valid(level):
 		return false
 	_level = level
+	_remove_operator_relay_pack()
 	_active = true
 	state = State.OPERATOR_HOLDING
 	_preset_idx = Global.drone_preset if Global != null else 0
@@ -534,6 +535,46 @@ func _hide_and_disable_operator_nodes() -> void:
 	set_process_unhandled_input(false)
 
 
+func _remove_operator_relay_pack() -> void:
+	if _relay_pack_node != null and is_instance_valid(_relay_pack_node):
+		_relay_pack_node.queue_free()
+		_relay_pack_node = null
+	if _level != null and is_instance_valid(_level):
+		var stray := _level.get_node_or_null("OperatorRelayPack")
+		if stray != null and is_instance_valid(stray) and not stray.is_queued_for_deletion():
+			stray.queue_free()
+
+
+func _free_operator_3d_nodes() -> void:
+	if _operator_cam != null and is_instance_valid(_operator_cam):
+		_operator_cam.current = false
+	if _operator_col != null and is_instance_valid(_operator_col):
+		_operator_col.disabled = true
+	if _operator_body != null and is_instance_valid(_operator_body):
+		_operator_body.visible = false
+		_operator_body.queue_free()
+	if _preview_root != null and is_instance_valid(_preview_root):
+		_preview_root.visible = false
+		_preview_root.queue_free()
+	_operator_body = null
+	_operator_col = null
+	_operator_head = null
+	_operator_cam = null
+	_viewmodel_rig = null
+	_held_drone_pivot = null
+	_held_drone_model = null
+	_arms_rig = null
+	_left_arm = null
+	_right_arm = null
+	_preview_root = null
+	_preview_drone_holder = null
+	_preview_drone_model = null
+	_ground_ring = null
+	_ground_ring_mat = null
+	_preview_materials.clear()
+	_remove_operator_relay_pack()
+
+
 func force_close_to_fpv(restore_hud: bool = true) -> void:
 	var was_open := _active or state != State.FPV_FLIGHT \
 			or (_ui_layer != null and is_instance_valid(_ui_layer) and _ui_layer.visible)
@@ -553,6 +594,7 @@ func force_close_to_fpv(restore_hud: bool = true) -> void:
 		_drone.visible = true
 	if _fpv_cam != null and is_instance_valid(_fpv_cam):
 		_fpv_cam.current = true
+	_free_operator_3d_nodes()
 	if restore_hud and was_open:
 		if _level != null and is_instance_valid(_level) \
 				and _level.has_method("_restore_full_flight_hud_after_operator"):
@@ -576,6 +618,7 @@ func cleanup() -> void:
 		_launch_barrel.collision_mask = _saved_barrel_mask
 		_launch_barrel.visible = _saved_barrel_visible
 	_hide_and_disable_operator_nodes()
+	_free_operator_3d_nodes()
 	if _goggles_rect != null and is_instance_valid(_goggles_rect):
 		_goggles_rect.visible = false
 	if _ui_layer != null and is_instance_valid(_ui_layer):
@@ -2339,8 +2382,6 @@ func _enter_fpv_flight(from_quick_start: bool) -> void:
 	state = State.FPV_FLIGHT
 	_active = false
 
-	_spawn_operator_relay_pack()
-
 	# Place the real drone cleanly at the chosen ground point (or original safe spawn).
 	if _drone != null and is_instance_valid(_drone):
 		if not from_quick_start:
@@ -2358,6 +2399,12 @@ func _enter_fpv_flight(from_quick_start: bool) -> void:
 			rb.freeze = keep_disarmed
 		if _drone.has_method("reset_motion_history"):
 			_drone.call("reset_motion_history")
+		# Sync speed tracking right after placement so walking from Respawn and
+		# teleporting the drone never produces a false velocity/impact spike.
+		if _level != null and is_instance_valid(_level):
+			_level.set("_drone_prev_pos", _drone.global_position)
+			_level.set("_drone_last_speed", 0.0)
+			_level.set("_drone_peak_speed", 0.0)
 
 	# Zero overhead in FPV_FLIGHT: hide & turn off all operator processing and collision.
 	_hide_and_disable_operator_nodes()
@@ -2365,6 +2412,7 @@ func _enter_fpv_flight(from_quick_start: bool) -> void:
 	# Switch active camera back to the drone's FPVCamera and restore full flight HUD.
 	if _fpv_cam != null and is_instance_valid(_fpv_cam):
 		_fpv_cam.current = true
+	_free_operator_3d_nodes()
 	if _level != null and is_instance_valid(_level) \
 			and _level.has_method("_restore_full_flight_hud_after_operator"):
 		_level.call("_restore_full_flight_hud_after_operator")
