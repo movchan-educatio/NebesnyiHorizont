@@ -73,6 +73,11 @@ var is_fixed_wing: bool = false
 var is_pusher: bool = false
 var is_jet: bool = false
 var is_vtol_frame: bool = false
+var catapult_locked: bool = false
+var catapult_visual_rpm: float = 0.0
+var _catapult_boost_timer: float = 0.0
+var _catapult_boost_duration: float = 1.8
+var _catapult_boost_thrust: float = 0.0
 var _base_motor_origins: Array[Vector3] = []
 var _yaw_torque_scale: float = 1.0
 var _battery_cutoff: float = 1.0
@@ -151,9 +156,50 @@ func is_operator_launch_locked() -> bool:
 	return false
 
 
+func is_catapult_locked() -> bool:
+	return catapult_locked
+
+
+func begin_catapult_lock() -> void:
+	catapult_locked = true
+	catapult_visual_rpm = 0.0
+	_catapult_boost_timer = 0.0
+	freeze = true
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	reset_motion_history()
+	_was_airborne = false
+	_landing_timer = 0.0
+	_inverted_ground_timer = 0.0
+	if flight_controller != null:
+		flight_controller.reset()
+
+
+func release_from_catapult(launch_vel: Vector3, boost_duration: float = 2.2) -> void:
+	catapult_locked = false
+	catapult_visual_rpm = 0.0
+	_catapult_boost_duration = maxf(boost_duration, 0.25)
+	_catapult_boost_timer = _catapult_boost_duration
+	# Gentle sustain thrust to hold slow, steady climb airspeed without supersonic surge
+	_catapult_boost_thrust = mass * 9.81 * (0.36 if is_jet else 0.30)
+	for m in motors:
+		if m != null:
+			m.powered = true
+			m.set_rpm(float(m.MAX_RPM) * 0.62)
+	if flight_controller != null and not flight_controller.state_armed:
+		flight_controller.request_arm(true)
+	freeze = false
+	linear_velocity = launch_vel
+	angular_velocity = Vector3.ZERO
+	reset_motion_history()
+	_was_airborne = true
+	_landing_timer = 0.0
+	_inverted_ground_timer = 0.0
+
+
 func apply_weapon_recoil(world_linear_impulse: Vector3, local_pitch_kick_rad: float,
 		local_roll_kick_rad: float = 0.0) -> void:
-	if is_operator_launch_locked():
+	if is_operator_launch_locked() or catapult_locked:
 		return
 	_pending_impulse += world_linear_impulse
 	_pending_ang_impulse += Vector3(local_pitch_kick_rad, 0.0, local_roll_kick_rad)
@@ -400,8 +446,12 @@ func _process(delta: float) -> void:
 			or _drone_model.get_parent() != self:
 		_drone_model = get_node_or_null("DroneModel") as Node3D
 	if _drone_model != null:
-		for i in range(motors.size()):
-			_rpms[i] = float(motors[i].rpm)
+		if catapult_locked:
+			for i in range(motors.size()):
+				_rpms[i] = catapult_visual_rpm
+		else:
+			for i in range(motors.size()):
+				_rpms[i] = float(motors[i].rpm)
 		DroneCatalog.animate_propellers(_drone_model, delta, _rpms)
 		if _fpv_camera_cached == null or not is_instance_valid(_fpv_camera_cached) or _fpv_camera_cached.get_parent() != self:
 			_fpv_camera_cached = get_node_or_null("FPVCamera") as Camera3D
@@ -471,6 +521,17 @@ func _physics_process(delta: float) -> void:
 				m.set_pwm(0.0)
 				m.set_rpm_target(0.0)
 				m.set_rpm(0.0)
+		return
+	if catapult_locked:
+		freeze = true
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		_prev_lin_vel = Vector3.ZERO
+		_was_airborne = false
+		_landing_timer = 0.0
+		_inverted_ground_timer = 0.0
+		_crash_emitted = false
+		current_total_thrust = 0.0
 		return
 	var throttle_input: float = 0.0
 	if flight_controller != null and not flight_controller.input.is_empty():
@@ -718,7 +779,7 @@ func _update_propwash_audio(delta: float, armed: bool) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
-	if is_operator_launch_locked():
+	if is_operator_launch_locked() or catapult_locked:
 		state.linear_velocity = Vector3.ZERO
 		state.angular_velocity = Vector3.ZERO
 		_pending_impulse = Vector3.ZERO
@@ -730,7 +791,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		_inverted_ground_timer = 0.0
 		_crash_emitted = false
 		current_total_thrust = 0.0
-		if flight_controller != null:
+		if is_operator_launch_locked() and flight_controller != null:
 			if flight_controller.state_armed:
 				flight_controller.set_armed(false)
 			flight_controller.input = [0.0, 0.0, 0.0, 0.0]
@@ -1079,6 +1140,15 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				if cruise_blend > 0.01:
 					var pusher_push := weight * 0.52 * clampf((throttle_cmd - 0.25) / 0.75, 0.0, 1.0) * cruise_blend * battery_sag_factor * _battery_cutoff
 					_step_force += (-basis.z) * pusher_push
+			if _catapult_boost_timer > 0.0 and flight_controller.state_armed:
+				_catapult_boost_timer = maxf(_catapult_boost_timer - dt, 0.0)
+				var boost_k := clampf(_catapult_boost_timer / maxf(_catapult_boost_duration, 0.25), 0.0, 1.0)
+				# Cap forward sustain so catapult keeps a calm, controllable climb (~45-65 km/h)
+				var speed_cap := 17.5 if is_jet else 14.5
+				var fwd_sustain_k := clampf((speed_cap - fwd_speed) / 4.5, 0.0, 1.0)
+				_step_force += (-basis.z) * (_catapult_boost_thrust * boost_k * fwd_sustain_k * _battery_cutoff)
+				# Keep gentle lift assist so slow catapult launch climbs steadily without stalling
+				_step_force += Vector3.UP * (weight * 0.44 * boost_k * _battery_cutoff)
 		
 		# 5. Propwash: descending into the drone's own wake or chopping the
 		# throttle at speed.  The pilot has to damp the resulting wobble.
@@ -2106,6 +2176,8 @@ func repair_propellers() -> void:
 func _evaluate_prop_strike(local_hit: Vector3, local_normal: Vector3,
 		hit_speed: float, body_pos: Vector3, body_basis: Basis) -> void:
 	if not is_prop_damage_enabled() or motors.is_empty():
+		return
+	if catapult_locked or _catapult_boost_timer > 0.0:
 		return
 	var upright := body_basis.y.dot(Vector3.UP)
 	# Protect soft upright landing touches on horizontal ground.

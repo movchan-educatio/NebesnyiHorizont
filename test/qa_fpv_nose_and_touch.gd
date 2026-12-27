@@ -111,7 +111,7 @@ func _run() -> void:
 	# 4. quad5 dual-mode functional tests (Drop OR Detonate while hanging)
 	await _test_quad5_dual_payload_actions()
 
-	# 5. quad5 in pure Freestyle mode: warhead hidden, front props visible, БЧ buttons hidden
+	# 5. quad5 in pure Freestyle mode: warhead & front props visible, БЧ buttons hidden
 	await _test_level_fpv(3, Global.PlayMode.TRAINING, false, true, true, "quad5_freestyle_fpv.png")
 
 	# 6. Desktop (non-_mobile.glb) sanity check for nose-visible presets
@@ -275,8 +275,8 @@ func _test_level_fpv(preset_idx: int, play_mode: int, combat_training: bool,
 			_check(warhead_tot >= 12 and warhead_vis == warhead_tot,
 					"quad5 Combat shows all warhead parts (%d/%d)" % [warhead_vis, warhead_tot])
 		else:
-			_check(warhead_tot >= 12 and warhead_vis == 0,
-					"quad5 Freestyle hides all warhead parts (vis=%d/%d)" % [warhead_vis, warhead_tot])
+			_check(warhead_tot >= 12 and warhead_vis == warhead_tot,
+					"quad5 Freestyle keeps warhead parts visible (vis=%d/%d)" % [warhead_vis, warhead_tot])
 
 	# Verify camera/gimbal obstructions hidden on recon wings
 	if model_root != null and pname in ["leleka100", "furia", "chaklun_jet"]:

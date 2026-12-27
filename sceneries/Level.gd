@@ -342,8 +342,12 @@ func _configure_drone_visuals_for_camera(is_fpv: bool) -> void:
 	if model_root != null:
 		model_root.visible = true
 		var cam_local: Vector3 = fpv.position if fpv != null else (p.get("fpv_cam_pos", Vector3.ZERO) as Vector3)
+		var has_wpn := DroneCatalog.weapon_allowed(Global.drone_preset) \
+				and Global != null and Global.get_drone_weapon() != "none" \
+				and Global.play_mode != Global.PlayMode.TUTORIAL
+		var show_wh := (not has_wpn) and DroneCatalog.supports_payload_actions(Global.drone_preset)
 		DroneCatalog.apply_ufds_fpv_visibility(model_root, Global.drone_preset, cam_local,
-				not is_fpv, false, false)
+				not is_fpv, show_wh, has_wpn)
 		var prop_sys = preload("res://scripts/util/DronePropellerSystem.gd")
 		var rpms: Array = []
 		if is_fpv and drone.get("_rpms") is Array:

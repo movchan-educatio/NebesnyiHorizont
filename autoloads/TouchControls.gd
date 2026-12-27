@@ -1915,6 +1915,13 @@ func _on_arm_pressed() -> void:
 	# frame and immediately disarm (or switch modes through an AUX switch),
 	# so the ARM button appeared dead on the phone.
 	var scene := get_tree().current_scene
+	if scene != null and scene.has_method("is_catapult_launch_active") \
+			and bool(scene.call("is_catapult_launch_active")):
+		var cat := scene.get_node_or_null("FixedWingCatapultController")
+		if cat != null and cat.has_method("trigger_launch"):
+			if bool(cat.call("trigger_launch")):
+				_show_toast(_tx("ЗАПУСК З КАТАПУЛЬТИ", "CATAPULT LAUNCH"))
+			return
 	var drone := scene.get_node_or_null("Drone") if scene != null else null
 	var fc = drone.get("flight_controller") if drone != null else null
 	if fc != null:
@@ -1956,6 +1963,13 @@ func _on_flight_pressed() -> void:
 		return
 	Haptics.trigger_ui_tap()
 	var scene := get_tree().current_scene
+	if scene != null and scene.has_method("is_catapult_launch_active") \
+			and bool(scene.call("is_catapult_launch_active")):
+		var cat := scene.get_node_or_null("FixedWingCatapultController")
+		if cat != null and cat.has_method("trigger_launch"):
+			if bool(cat.call("trigger_launch")):
+				_show_toast(_tx("ЗАПУСК З КАТАПУЛЬТИ", "CATAPULT LAUNCH"))
+			return
 	var drone := scene.get_node_or_null("Drone") if scene != null else null
 	var fc = drone.get("flight_controller") if drone != null else null
 	if fc != null and fc.has_method("select_flight_mode"):

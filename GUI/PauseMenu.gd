@@ -526,8 +526,10 @@ func _set_drone_frozen(frozen: bool) -> void:
 		else:
 			var op_active := false
 			var cur_scene := get_tree().current_scene if get_tree() != null else null
-			if cur_scene != null and cur_scene.has_method("is_operator_launch_active") \
-					and bool(cur_scene.call("is_operator_launch_active")):
+			if cur_scene != null and ((cur_scene.has_method("is_operator_launch_active") \
+					and bool(cur_scene.call("is_operator_launch_active"))) \
+					or (cur_scene.has_method("is_catapult_launch_active") \
+					and bool(cur_scene.call("is_catapult_launch_active")))):
 				op_active = true
 			if _pause_freeze_applied:
 				drone.freeze = true if op_active else _drone_was_frozen

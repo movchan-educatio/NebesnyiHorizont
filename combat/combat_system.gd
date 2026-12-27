@@ -560,8 +560,15 @@ func _check_tracer_near_miss() -> void:
 
 func _is_operator_launch_active() -> bool:
 	var lvl := get_parent()
-	return lvl != null and lvl.has_method("is_operator_launch_active") \
-			and bool(lvl.call("is_operator_launch_active"))
+	if lvl == null:
+		return false
+	if lvl.has_method("is_operator_launch_active") \
+			and bool(lvl.call("is_operator_launch_active")):
+		return true
+	if lvl.has_method("is_catapult_launch_active") \
+			and bool(lvl.call("is_catapult_launch_active")):
+		return true
+	return false
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -856,8 +863,10 @@ func can_take_damage() -> bool:
 ## whenever a QA or DEMO environment flag is active.
 func is_spawn_protected() -> bool:
 	var lvl := get_parent()
-	if lvl != null and lvl.has_method("is_operator_launch_active") \
-			and bool(lvl.call("is_operator_launch_active")):
+	if lvl != null and ((lvl.has_method("is_operator_launch_active") \
+			and bool(lvl.call("is_operator_launch_active"))) \
+			or (lvl.has_method("is_catapult_launch_active") \
+			and bool(lvl.call("is_catapult_launch_active")))):
 		return true
 	if _spawn_grace_qa_disabled():
 		return false

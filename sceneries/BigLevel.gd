@@ -47,6 +47,7 @@ const RainLensOverlayScript = preload("res://scripts/util/rain_lens_overlay.gd")
 const DroneWeaponControllerScript = preload("res://combat/drone_weapon_controller.gd")
 const LivingWorldScript = preload("res://scripts/util/living_world.gd")
 const OperatorLaunchControllerScript := preload("res://scripts/util/operator_launch_controller.gd")
+const FixedWingCatapultScript := preload("res://scripts/util/fixed_wing_catapult.gd")
 const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
@@ -315,6 +316,7 @@ var _pending_post_drop_rearm := false
 var _kill_cam_paused_drone := false
 var _drone_switcher: Node = null
 var _operator_launch: Node = null
+var _catapult_launch: Node = null
 var _freestyle_landmark_aabbs: Array[AABB] = []
 var _pending_airframe_fail := false
 var _victory_scheduled := false
@@ -992,7 +994,12 @@ func _ready() -> void:
 	var stray_pw := get_node_or_null("PrewarmCamera")
 	if stray_pw != null and is_instance_valid(stray_pw):
 		stray_pw.queue_free()
-	if not is_operator_launch_active():
+	if not is_operator_launch_active() and _should_use_catapult_launch():
+		_setup_or_reset_catapult()
+	var catapult_cam_active := _catapult_launch != null and is_instance_valid(_catapult_launch) \
+			and _catapult_launch.has_method("is_controlling_camera") \
+			and bool(_catapult_launch.call("is_controlling_camera"))
+	if not is_operator_launch_active() and not catapult_cam_active:
 		var ready_drone := get_node_or_null("Drone") as Node3D
 		if ready_drone != null:
 			ready_drone.visible = true
@@ -3357,13 +3364,26 @@ func _on_drone_armed(_mode: int) -> void:
 			if d_lock.flight_controller != null and d_lock.flight_controller.state_armed:
 				d_lock.flight_controller.set_armed(false)
 		return
+	if is_catapult_launch_active():
+		var d_cat := get_node_or_null("Drone") as Drone
+		if d_cat != null:
+			d_cat.freeze = true
+			d_cat.linear_velocity = Vector3.ZERO
+			d_cat.angular_velocity = Vector3.ZERO
+		if _catapult_launch != null and is_instance_valid(_catapult_launch) \
+				and _catapult_launch.has_method("trigger_launch"):
+			_catapult_launch.call("trigger_launch")
+		return
 	var d := get_node_or_null("Drone") as Drone
 	if d != null:
-		# Clear velocities from the frozen spawn/reset first, so the first
-		# physics step cannot interpret the teleport as a hard impact.
-		d.linear_velocity = Vector3.ZERO
-		d.angular_velocity = Vector3.ZERO
-		d.reset_motion_history()
+		var in_catapult_boost := d.get("_catapult_boost_timer") != null \
+				and float(d.get("_catapult_boost_timer")) > 0.0
+		if not in_catapult_boost:
+			# Clear velocities from the frozen spawn/reset first, so the first
+			# physics step cannot interpret the teleport as a hard impact.
+			d.linear_velocity = Vector3.ZERO
+			d.angular_velocity = Vector3.ZERO
+			d.reset_motion_history()
 		# Unfreeze smoothly so throttle lifts off from the barrel without dropping
 		d.freeze = false
 		if d.flight_controller != null and d.flight_controller.flight_mode == FlightController.FlightMode.AUTO:
@@ -3490,9 +3510,6 @@ func _respawn_and_rearm() -> void:
 	await d._on_reset()
 	if not is_inside_tree() or not is_instance_valid(d):
 		return
-	d.freeze = false
-	d.linear_velocity = Vector3.ZERO
-	d.angular_velocity = Vector3.ZERO
 	_battery = 25.2
 	_low_battery_announced = false
 	_payload_dropped = false
@@ -3508,6 +3525,14 @@ func _respawn_and_rearm() -> void:
 			_weapon_controller.call("refill_ammo", true)
 		else:
 			_weapon_controller.call("setup", d, self)
+	if _should_use_catapult_launch():
+		if _setup_or_reset_catapult():
+			return
+	else:
+		_clear_catapult()
+	d.freeze = false
+	d.linear_velocity = Vector3.ZERO
+	d.angular_velocity = Vector3.ZERO
 	# Let the teleport settle before arming; arming in the same physics frame
 	# as the transform assignment can fling the body.
 	await get_tree().physics_frame
@@ -5087,6 +5112,9 @@ func _spawn_training_rings() -> void:
 	_ensure_next_ring_preview()
 	_sync_active_training_ring(false)
 	call_deferred("_refresh_route_after_physics")
+	if _catapult_launch != null and is_instance_valid(_catapult_launch) \
+			and _catapult_launch.has_method("recheck_clearance_if_ready"):
+		_catapult_launch.call("recheck_clearance_if_ready")
 
 
 func _ensure_next_ring_preview() -> void:
@@ -9077,8 +9105,9 @@ func _try_auto_refill_ammo() -> void:
 			_payload_ammo_left = _bomb_nodes.size()
 		elif _fpv_payload != null and is_instance_valid(_fpv_payload) and not _has_mounted_weapon():
 			_fpv_payload.transform = _payload_rest
-			_fpv_payload.visible = _payload_enabled
-			_set_warhead_meshes_visible(_payload_enabled)
+			var show_refill_wh := _has_hanging_warhead()
+			_fpv_payload.visible = show_refill_wh
+			_set_warhead_meshes_visible(show_refill_wh)
 		var cs := get_node_or_null("CombatSystem")
 		if cs != null:
 			cs.set("ammo", _payload_ammo_left)
@@ -10678,10 +10707,13 @@ func _attach_fpv_rig(reset_ammo: bool = true) -> void:
 	var is_combat: bool = bool(p.get("combat", false))
 	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training
 	_payload_enabled = is_combat and not is_freestyle and DroneCatalog.supports_payload_actions(Global.drone_preset)
-	if not _payload_enabled:
+	var has_visual_wh := _has_hanging_warhead()
+	if not _payload_enabled and not has_visual_wh:
 		if _fpv_payload != null:
 			_fpv_payload.visible = false
 		_fpv_payload = null
+	elif _fpv_payload != null:
+		_fpv_payload.visible = has_visual_wh
 
 	var builtin_hud := get_node_or_null("Drone/HUD")
 	if builtin_hud != null:
@@ -11273,18 +11305,16 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 		if mi.get_meta("workshop_replaced_hidden", false) or mi.get_meta("workshop_led_disabled", false):
 			mi.visible = false
 			return
-		var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
-				and not Global.combat_training
 		var n2 := String(mi.name).to_lower()
 		if is_fpv and _is_mounted_weapon_node(mi):
 			mi.visible = true
 			return
 		var is_warhead_part := _is_warhead_mesh_name(n2)
-		var hide_warhead := is_freestyle or _has_mounted_weapon() or not _has_hanging_warhead()
+		var hide_warhead := _has_mounted_weapon() or not _has_hanging_warhead()
 		if is_warhead_part and hide_warhead:
 			mi.visible = false
 			return
-		if is_freestyle and _fpv_payload != null and _is_under(mi, _fpv_payload):
+		if hide_warhead and _fpv_payload != null and _is_under(mi, _fpv_payload):
 			mi.visible = false
 			return
 		if is_fpv and only_payload:
@@ -11341,7 +11371,7 @@ func _poll_payload_switch_edges() -> void:
 		return
 	var drop_now := Input.is_action_pressed("deploy_payload")
 	var trigger_now := Input.is_action_pressed("activate_payload")
-	if is_operator_launch_active():
+	if is_operator_launch_active() or is_catapult_launch_active():
 		_payload_axis_drop_prev = drop_now
 		_payload_axis_trigger_prev = trigger_now
 		_payload_axis_poll_ready = true
@@ -11361,7 +11391,7 @@ func _poll_payload_switch_edges() -> void:
 
 
 func _drop_fpv_payload() -> void:
-	if is_operator_launch_active():
+	if is_operator_launch_active() or is_catapult_launch_active():
 		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
 		return
@@ -11465,7 +11495,13 @@ func _is_warhead_mesh_name(lower_name: String) -> bool:
 func _has_hanging_warhead() -> bool:
 	if _has_mounted_weapon():
 		return false
-	if not _payload_enabled or _payload_dropped:
+	if _payload_dropped:
+		return false
+	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
+			and not Global.combat_training
+	if is_freestyle:
+		return DroneCatalog.supports_payload_actions(Global.drone_preset)
+	if not _payload_enabled:
 		return false
 	var p := DroneCatalog.preset(Global.drone_preset)
 	if bool(p.get("has_drop", false)):
@@ -11491,7 +11527,7 @@ func _hide_fpv_payload() -> void:
 ## combat target in the blast radius and respawns the operator after a short
 ## pause.  Bombers with a physical drop are told to use the drop button.
 func _activate_fpv_payload(direct_contact: bool = false) -> void:
-	if is_operator_launch_active():
+	if is_operator_launch_active() or is_catapult_launch_active():
 		return
 	if _has_mounted_weapon():
 		return
@@ -11665,6 +11701,63 @@ func is_operator_launch_active() -> bool:
 			and bool(_operator_launch.call("is_active"))
 
 
+func is_catapult_launch_active() -> bool:
+	return _catapult_launch != null and is_instance_valid(_catapult_launch) \
+			and _catapult_launch.has_method("is_active") \
+			and bool(_catapult_launch.call("is_active"))
+
+
+func _should_use_catapult_launch() -> bool:
+	if Global == null:
+		return false
+	if not FixedWingCatapultScript.is_fixed_wing_preset(Global.drone_preset):
+		return false
+	if Global.play_mode == Global.PlayMode.TUTORIAL or Global.game_mode == Global.GameMode.RACE:
+		return false
+	if OS.get_environment("DRONE_NO_CATAPULT").strip_edges() == "1":
+		return false
+	var env_cat := OS.get_environment("DRONE_CATAPULT_LAUNCH").strip_edges().to_lower()
+	if env_cat == "1" or env_cat == "true":
+		return true
+	for qa_env in ["DRONE_AUTOTEST", "DRONE_AUTOTEST_COMBAT", "DRONE_FULLTEST",
+			"DRONE_FLYTEST", "DRONE_STABILITY_TEST", "DRONE_PAYLOAD_TEST",
+			"DRONE_KAMIKAZE_TEST", "DRONE_DROP_TEST", "DRONE_RETRY_TEST",
+			"DRONE_SHOT_TEST", "DRONE_MISSION_DEMO", "DRONE_EXPLOSION_DEMO",
+			"DRONE_DROP_DEMO", "DRONE_WINDOW_DEMO", "DRONE_CRANE_DEMO",
+			"DRONE_STATION_DEMO", "DRONE_PAUSE_DEMO", "DRONE_PAUSE_TEST",
+			"DRONE_DIAG", "DRONE_SCREENSHOT", "DRONE_SHOWCASE", "DRONE_CLEAN_SHOT",
+			"DRONE_BOMBER_TEST", "DRONE_HYDRO_RAM_TEST"]:
+		if OS.has_environment(qa_env):
+			return false
+	return true
+
+
+func _setup_or_reset_catapult() -> bool:
+	if not _should_use_catapult_launch():
+		_clear_catapult()
+		return false
+	if _catapult_launch != null and is_instance_valid(_catapult_launch):
+		_catapult_launch.call("reset_to_rail")
+		return true
+	var cat_node := FixedWingCatapultScript.new()
+	cat_node.name = "FixedWingCatapultController"
+	add_child(cat_node)
+	if bool(cat_node.call("begin", self)):
+		_catapult_launch = cat_node
+		return true
+	cat_node.queue_free()
+	_catapult_launch = null
+	return false
+
+
+func _clear_catapult() -> void:
+	if _catapult_launch != null and is_instance_valid(_catapult_launch):
+		if _catapult_launch.has_method("cleanup"):
+			_catapult_launch.call("cleanup")
+		_catapult_launch.queue_free()
+		_catapult_launch = null
+
+
 func force_close_operator_launch(restore_hud: bool = true) -> void:
 	if _operator_launch != null and is_instance_valid(_operator_launch):
 		if _operator_launch.has_method("force_close_to_fpv"):
@@ -11711,6 +11804,9 @@ func _restore_full_flight_hud_after_operator() -> void:
 
 func _should_use_operator_launch() -> bool:
 	if Global == null:
+		return false
+	# Fixed-wing aircraft / gliders launch from the pneumatic rail catapult, not from operator hands.
+	if FixedWingCatapultScript.is_fixed_wing_preset(Global.drone_preset):
 		return false
 	if Global.play_mode != Global.PlayMode.COMBAT:
 		return false
@@ -11814,13 +11910,14 @@ func _reset_fpv_payload() -> void:
 		_set_warhead_meshes_visible(false)
 		return
 	if _fpv_payload == null or not is_instance_valid(_fpv_payload):
+		_set_warhead_meshes_visible(_has_hanging_warhead())
 		return
 	if _heavy_bomber:
 		var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training
 		_bomb_nodes.clear()
 		for child in _fpv_payload.get_children():
 			if child is Node3D and String(child.name).begins_with("Bomb_"):
-				(child as Node3D).visible = not is_freestyle
+				(child as Node3D).visible = true
 				_bomb_nodes.append(child as Node3D)
 		_payload_enabled = not is_freestyle
 		var cs := get_node_or_null("CombatSystem")
@@ -11828,16 +11925,7 @@ func _reset_fpv_payload() -> void:
 			cs.set("ammo", _bomb_nodes.size())
 		return
 	_fpv_payload.transform = _payload_rest
-	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
-			and not Global.combat_training
-	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get(
-			"has_drop", false))
-	var remaining := _payload_ammo_left
-	if has_drop and Global.play_mode == Global.PlayMode.COMBAT:
-		var cs_ammo := get_node_or_null("CombatSystem")
-		if cs_ammo != null and cs_ammo.get("ammo") != null:
-			remaining = (int(cs_ammo.get("ammo")) if cs_ammo.get("ammo") != null else 0)
-	var show_payload := _payload_enabled and not is_freestyle and (not has_drop or remaining > 0)
+	var show_payload := _has_hanging_warhead()
 	_fpv_payload.visible = show_payload
 	_set_warhead_meshes_visible(show_payload)
 
@@ -13320,6 +13408,10 @@ func _hide_drone_visuals(node: Node) -> void:
 
 
 func change_camera() -> void:
+	if is_catapult_launch_active() and _catapult_launch != null \
+			and _catapult_launch.has_method("toggle_camera_view"):
+		_catapult_launch.call("toggle_camera_view")
+		return
 	super.change_camera()
 	_refresh_model_visibility()
 	var d := get_node_or_null("Drone") as Drone
@@ -13347,7 +13439,7 @@ func _on_camera_tilt_changed(tilt_deg: float) -> void:
 ## (not a grass/tree-brush graze and never the frozen spawn state) detonates it
 ## through the same radial explosion path used by the manual F-key command.
 func _on_drone_hard_impact(impact_speed: float) -> void:
-	if is_operator_launch_active():
+	if is_operator_launch_active() or is_catapult_launch_active():
 		return
 	if OS.has_environment("DRONE_KAMIKAZE_TEST"):
 		print("[KAMTEST] hard_impact signal speed=", impact_speed,
@@ -13555,7 +13647,7 @@ func _check_freestyle_gate_sweep(prev_pos: Vector3, drone_body: Drone) -> void:
 
 
 func _try_kamikaze_impact(impact_speed: float, target_hit: bool = false) -> void:
-	if is_operator_launch_active():
+	if is_operator_launch_active() or is_catapult_launch_active():
 		return
 	if _has_mounted_weapon():
 		return
@@ -13687,7 +13779,7 @@ func _deactivate_crash_camera() -> void:
 
 
 func _on_drone_crashed(reason: String) -> void:
-	if is_operator_launch_active():
+	if is_operator_launch_active() or is_catapult_launch_active():
 		return
 	if _crash_handled_sortie:
 		return
@@ -13819,9 +13911,9 @@ func _refresh_model_visibility() -> void:
 	var p := DroneCatalog.preset(Global.drone_preset)
 	var fpv_cam := get_node_or_null("Drone/FPVCamera") as Camera3D
 	var third_person := (camera != null and camera.name != "FPVCamera") and not _bomb_cam_active
-	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
-			and not Global.combat_training
-	var show_wh := (not is_freestyle) and (not _has_mounted_weapon()) and _has_hanging_warhead()
+	if fpv_cam != null and fpv_cam.current and not _bomb_cam_active:
+		third_person = false
+	var show_wh := (not _has_mounted_weapon()) and _has_hanging_warhead()
 	if _bomb_cam_active:
 		# Downward belly bomb sight must never be blocked by the drone body or belly weapon barrels.
 		_model_root.visible = false
@@ -13966,10 +14058,8 @@ func _is_mobile_runtime() -> bool:
 func _configure_fixed_wing_fpv(node: Node) -> void:
 	if node == null:
 		return
-	var is_freestyle := Global != null and Global.play_mode == Global.PlayMode.TRAINING \
-			and not Global.combat_training
 	var hide_props := bool(DroneCatalog.preset(Global.drone_preset).get("fpv_hide_props", false))
-	var hide_warhead := is_freestyle or _has_mounted_weapon() or not _has_hanging_warhead()
+	var hide_warhead := _has_mounted_weapon() or not _has_hanging_warhead()
 	if node is MeshInstance3D:
 		if node.name == "VolumetricMuzzleFlash":
 			return

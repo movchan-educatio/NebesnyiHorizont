@@ -47,7 +47,7 @@ const MOTOR_TINTS := [
 const PARTS_PATH := "res://Assets/Drones/drone_parts.glb"
 const PROP_BLUR_SHADER: Shader = preload("res://shaders/prop_blur_disc.gdshader")
 ## Must stay in sync with PROFILES in tools/blender_drone_parts.py.
-const PROP_BLADES := [3, 3, 3, 2, 2, 3, 3, 3, 4, 4, 4, 3, 3, 2, 2, 3]
+const PROP_BLADES := [3, 3, 3, 2, 2, 3, 3, 3, 4, 4, 4, 3, 3, 2, 2, 4]
 const PROP_INTACT := 0
 const PROP_CHIPPED := 1
 const PROP_BROKEN := 2
@@ -90,9 +90,9 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 
 	var p := DroneCatalog.preset(preset_index)
 
-	# Fixed-wing pusher drones: keep the authored rear propeller/spinner geometry
-	# authored in Blender and spin around local +Z.
-	if bool(p.get("pusher", false)):
+	# Fixed-wing pusher & jet-prop airframes: keep the authored rear propeller/spinner
+	# geometry authored in Blender and spin around local +Z.
+	if bool(p.get("pusher", false)) or bool(p.get("is_jet", false)):
 		var pusher := model.find_child("propeller_rear", true, false) as Node3D
 		if pusher != null:
 			pusher.set_meta("spin_dir", 1.0)
@@ -105,21 +105,23 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 				print("[PROP-PUSHER] preset=", preset_index, " node=", pusher.name)
 			model.set_meta("prop_pivots", pivots)
 			model.set_meta("preset_index", preset_index)
+			_assign_motor_slots(model, pivots)
 			return pivots
 		if OS.has_environment("PROP_DEBUG"):
 			print("[PROP-PUSHER] MISSING preset=", preset_index,
 					" props=", model.find_children("*prop*", "", true, false))
-	# Jet interceptor: spin the authored rear turbine rotor if present in the GLB.
+	# Fallback for legacy jet GLBs without `propeller_rear`: spin rear turbine rotor around +Z.
 	if bool(p.get("is_jet", false)):
 		var turbine := model.find_child("Chaklun_Turbine", true, false) as Node3D
 		if turbine != null:
 			turbine.set_meta("spin_dir", 1.0)
-			turbine.set_meta("spin_axis", Vector3.UP)
+			turbine.set_meta("spin_axis", Vector3(0.0, 0.0, 1.0))
 			turbine.add_to_group("drone_prop_pivot")
 			_ensure_double_sided_prop(turbine)
 			pivots.append(turbine)
 		model.set_meta("prop_pivots", pivots)
 		model.set_meta("preset_index", preset_index)
+		_assign_motor_slots(model, pivots)
 		return pivots
 
 	# Baba Yaga: six native propellers authored as empties in the GLB. Keep
@@ -767,7 +769,26 @@ static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_o
 	var is_pusher_axis := absf(spin_axis.z) > 0.7
 	var radius := fallback_r
 	var disk_y := y_off
-	if not is_pusher_axis:
+	if is_pusher_axis:
+		var max_xy := 0.0
+		var p_stack: Array = [[pivot, Transform3D.IDENTITY]]
+		while not p_stack.is_empty():
+			var pair: Array = p_stack.pop_back()
+			var cur := pair[0] as Node
+			var xf := pair[1] as Transform3D
+			for ch in cur.get_children():
+				var ch_xf := xf * (ch as Node3D).transform if ch is Node3D else xf
+				p_stack.append([ch, ch_xf])
+			if cur is MeshInstance3D:
+				var mi := cur as MeshInstance3D
+				if mi.mesh != null and _is_blade_mesh(mi, pivot):
+					var aabb := mi.mesh.get_aabb()
+					for ci in range(8):
+						var pt := xf * aabb.get_endpoint(ci)
+						max_xy = maxf(max_xy, sqrt(pt.x * pt.x + pt.y * pt.y))
+		if max_xy > 0.03:
+			radius = max_xy
+	else:
 		var measured := _measure_pivot_blade_radius_and_y(pivot, fallback_r, y_off)
 		radius = maxf(measured.x, 0.03)
 		disk_y = measured.y
