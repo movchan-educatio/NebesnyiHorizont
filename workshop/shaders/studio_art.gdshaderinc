@@ -62,7 +62,7 @@ vec3 cloud(vec2 v){
 	float plume=exp(-abs(y+.4*(w-.52))*8.5-2.85*v.x*v.x);
 	float knots=pow(clamp(.25*swirl+.82*w+.66*wisps-.26,0.,1.),2.);
 	float warm=smoothstep(-.08,.155,y+.49*(w-.52)+.14*sin(7.*v.x+3.));
-	vec3 tint=mix(vec3(.194,.038,.278),vec3(.013,.268,.391),warm);
+	vec3 tint=mix(vec3(.138,.043,.295),vec3(.025,.174,.398),warm);
 	vec3 base=vec3(.002,.005,.018)+vec3(.009,.024,.063)*swirl*swirl;
 	// Fine extinction lanes break up the luminous core and leave deep blue edges.
 	float lane=1.-.74*smoothstep(.46,.75,wisps)*smoothstep(.34,.59,w);
@@ -79,6 +79,6 @@ vec3 storm(vec2 q) {
 	float bolt=abs(sin(x*7.2+.66));
 	float fork=abs(sin((x+.45*q.x+branch*.2)*11.5));
 	float arc=exp(-28.*bolt)+.6*exp(-37.*fork)*(1.-bolt);
-	return vec3(.012,.002,.029)+vec3(.29,.012,.57)*exp(-4.6*bolt)*branch
-		+vec3(.94,.24,1.54)*arc*(.43+.54*f)+vec3(.11,.006,.23)*f*f;
+	return vec3(.012,.003,.035)+vec3(.15,.023,.48)*exp(-5.9*bolt)*branch
+		+vec3(.68,.39,1.32)*arc*(.43+.54*f)+vec3(.079,.011,.21)*f*f;
 }

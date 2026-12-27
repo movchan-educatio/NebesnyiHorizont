@@ -33,6 +33,14 @@ const VIEW_LABELS := {
 const MIN_PITCH := -1.32   # ~ -75.6 deg (allows inspecting bottom plate & belly)
 const MAX_PITCH := 1.46    # ~ +83.6 deg (clean top-down inspection)
 const DEFAULT_FOV := 28.0
+# Vertical lens, distance multiplier, yaw from nose, elevation. Allow the
+# guarded 3" its full disc width and bring the long, open 7" frame closer.
+const PORTRAITS := {
+	10: Vector4(30.0, 0.962, 0.40, 0.43),
+	11: Vector4(32.0, 0.712, 0.55, 0.405),
+	12: Vector4(33.0, 0.679, 0.62, 0.44),
+}
+var portrait := Vector4(DEFAULT_FOV, 1.0, 0.58, 0.445)
 const ORBIT_SENSITIVITY := 0.0072
 const ZOOM_STEP_FACTOR := 0.88
 const INERTIA_DAMPING := 8.5
@@ -243,7 +251,7 @@ func clear_custom_fov() -> void:
 	_custom_fov_enabled = false
 	_custom_fov_deg = DEFAULT_FOV
 	if not _fpv_mode:
-		_target_fov = DEFAULT_FOV
+		_target_fov = portrait.x
 	camera_activity.emit()
 
 
@@ -279,6 +287,10 @@ func update_bounds(bounds: AABB) -> void:
 	_model_bounds = bounds
 	_default_focus = studio_focus(bounds)
 	_default_dist = studio_distance(bounds,DEFAULT_FOV,get_viewport().get_visible_rect().size,_stage.size)
+	if portrait.x != DEFAULT_FOV:
+		_default_focus.y += bounds.size.x * 0.02
+		# Leave margin for the orbit and side controls of the interactive preview.
+		_default_dist *= maxf(portrait.y, 0.84)
 	if _active_view == "ISOMETRIC" and not _custom_fov_enabled:
 		_target_dist = _default_dist
 		_target_focus = _default_focus
@@ -298,9 +310,9 @@ func fit_to_bounds(bounds: AABB, snap_immediately: bool = false) -> void:
 	_fpv_mode = false
 	_target_focus = _default_focus
 	_target_dist = _default_dist
-	_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
-	_target_yaw = _closest_yaw_target(_yaw, PI - 0.58)
-	_target_pitch = 0.445
+	_target_fov = _custom_fov_deg if _custom_fov_enabled else portrait.x
+	_target_yaw = _closest_yaw_target(_yaw, PI - portrait.z)
+	_target_pitch = portrait.w
 	_active_view = "ISOMETRIC"
 	camera_activity.emit()
 
@@ -359,7 +371,7 @@ func set_quick_view(view_id: String) -> void:
 	_fpv_mode = false
 	_target_focus = _default_focus
 	_target_dist = _default_dist
-	_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
+	_target_fov = _custom_fov_deg if _custom_fov_enabled else portrait.x
 
 	# Drone nose faces -Z in workshop space:
 	# yaw = PI places camera at -Z looking toward +Z (Front view of nose/camera).
@@ -390,8 +402,8 @@ func set_quick_view(view_id: String) -> void:
 			_target_dist = maxf(_default_dist, _top_distance())
 		_:
 			_active_view = "ISOMETRIC"
-			_target_yaw = _closest_yaw_target(_yaw, PI - 0.58)
-			_target_pitch = 0.445
+			_target_yaw = _closest_yaw_target(_yaw, PI - portrait.z)
+			_target_pitch = portrait.w
 			_target_dist = _default_dist
 
 	view_changed.emit(_active_view)
@@ -518,7 +530,7 @@ func handle_viewport_input(event: InputEvent) -> bool:
 func _exit_fpv_if_needed() -> void:
 	if _active_view != "CUSTOM":
 		_fpv_mode = false
-		_target_fov = _custom_fov_deg if _custom_fov_enabled else DEFAULT_FOV
+		_target_fov = _custom_fov_deg if _custom_fov_enabled else portrait.x
 		_active_view = "CUSTOM"
 		view_changed.emit(_active_view)
 

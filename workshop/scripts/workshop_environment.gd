@@ -386,6 +386,7 @@ var _under_light: DirectionalLight3D = null
 var _floor_mesh: MeshInstance3D = null
 var _podium: MeshInstance3D
 var _design := ""
+var _freestyle := false
 const STUDIO_PRINTS := ["galaxy","abyss","violet_storm","crystal"]
 var _ring_tint := Color("718397")
 var _floor_mat: ShaderMaterial = null
@@ -672,16 +673,22 @@ func _apply_combined_stage_visuals() -> void:
 
 func set_design(config: Resource, model: Node3D = null) -> void:
 	var previous := _design
+	var was_freestyle := _freestyle
+	_freestyle = model != null and model.get_meta("preset_index", -1) in [10, 11, 12]
+	if _freestyle:
+		for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+			if mesh.visible and not String(mesh.name).begins_with("propeller_"):
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_design = config.finish_id
 	_ring_tint = Color.from_string(config.scheme_colors.get("accent","#718397"),Color("718397"))
-	if previous != _design and (previous in STUDIO_PRINTS or _design in STUDIO_PRINTS):
+	if was_freestyle != _freestyle or (previous != _design and (previous in STUDIO_PRINTS or _design in STUDIO_PRINTS)):
 		_apply_combined_stage_visuals()
 	# The deck on a suspended-payload model is much higher than on a freestyle
 	# quad. Blur the projected arm shadows as the distance to the floor grows.
 	var feet := PackedVector4Array()
 	var hp: Dictionary = model.get_meta("workshop_hardpoints",{}) if model else {}
 	if hp.get("conventional",false) and hp.motors.size() == 4:
-		var r := _last_ring_r*0.94
+		var r := _podium_radius()
 		var undo_yaw := Basis(Vector3.UP,-float(hp.yaw_offset))
 		for m in hp.motors:
 			var p: Vector3 = model.global_transform*(undo_yaw*m.active_pos)
@@ -693,18 +700,23 @@ func set_design(config: Resource, model: Node3D = null) -> void:
 	_update_turntable()
 
 
+func _podium_radius() -> float:
+	return _last_ring_r * (0.79 if _freestyle else 0.94)
+
+
 func _update_turntable() -> void:
 	_podium.visible = _current_env_style == "studio" and _photo_backdrop == "env"
 	_floor_mesh.position.y = _last_floor_y
 	if not _podium.visible:
 		return
-	var r := _last_ring_r*0.94
+	var r := _podium_radius()
 	_podium.scale = Vector3.ONE*r
 	_podium.position.y = _last_floor_y
 	_floor_mesh.position.y -= r*0.092
 	_floor_mat.set_shader_parameter("ring_opacity",0.0)
 	_floor_mat.set_shader_parameter("floor_color",Color("101316"))
 	var mat := _podium.material_override as ShaderMaterial
+	mat.set_shader_parameter("freestyle", _freestyle)
 	mat.set_shader_parameter("studio_five",_design in STUDIO_PRINTS)
 	var cold := _design == "arctic"
 	var tint := Color("BAE4FF") if cold else _ring_tint
@@ -839,7 +851,6 @@ func _apply_quality_dependent_flags(cfg: Dictionary) -> void:
 	_under_light.visible = high
 	_env.ambient_light_energy = float(cfg["ambient_energy"]) + (0.16 if low else 0.0)
 	_key_light.shadow_enabled = not low
-	_key_light.shadow_blur = 2.2 if high else 1.4
 
 	# Subtle floor sheen only when GPU budget allows; baked contact shadow stays active on all tiers
 	var sheen := 0.0 if low else (0.06 if high else 0.04)
@@ -865,6 +876,33 @@ func _apply_quality_dependent_flags(cfg: Dictionary) -> void:
 	_env.ssil_enabled = false
 	_env.ssr_enabled = false
 	_env.sdfgi_enabled = false
+	_key_light.light_angular_distance = 2.8 if _freestyle else 0.0
+	_key_light.shadow_blur = (3.5 if high else 2.4) if _freestyle else (2.2 if high else 1.4)
+	_key_light.directional_shadow_max_distance = 3.2 if _freestyle else 5.5
+	_key_light.shadow_opacity = 0.48 if _freestyle else 0.55
+	if _freestyle and _current_mode == "STUDIO" and _current_env_style == "studio":
+		if high and RenderingServer.get_current_rendering_method() == "forward_plus":
+			_env.ssao_enabled = true
+			_env.ssao_radius = 0.057
+			_env.ssao_intensity = 1.8
+			_env.ssao_power = 1.35
+			_env.ssao_light_affect = 0.46
+		_env.tonemap_exposure = 0.97
+		_env.ambient_light_energy = 0.41 + (0.12 if low else 0.0)
+		_key_light.rotation_degrees = Vector3(-57, -28, 0)
+		_key_light.light_energy = 1.52
+		_fill_light.rotation_degrees = Vector3(-12, 105, 0)
+		_fill_light.light_energy = 0.41
+		_rim_light.rotation_degrees = Vector3(-27, 161, 0)
+		_rim_light.light_energy = 1.08
+		_under_light.light_energy = 0.19
+		_sky_mat.set_shader_parameter("rim_panel_intensity", 1.52)
+		_sky_mat.set_shader_parameter("key_panel_intensity", 2.0)
+		_sky_mat.set_shader_parameter("overhead_strip_intensity", 1.03)
+		if _photo_backdrop == "env":
+			_sky_mat.set_shader_parameter("horizon_color", Color("343c49"))
+			_sky_mat.set_shader_parameter("bottom_color", Color("232731"))
+		return
 	if _design in STUDIO_PRINTS and _current_mode=="STUDIO" and _current_env_style=="studio":
 		_env.tonemap_exposure = 0.88
 		_env.ambient_light_energy = 0.36 + (0.12 if low else 0.0)

@@ -7,6 +7,8 @@ render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specula
 // edge thickness, crisp studio clearcoat reflections, and clean LOWSPEC performance.
 
 uniform bool is_crystal = false;
+uniform bool freestyle = false;
+uniform bool clear_shell = false;
 uniform int finish_id = 0;
 uniform int finish_zone = 0;
 uniform sampler2D finish_mask : filter_linear_mipmap, repeat_enable;
@@ -28,9 +30,11 @@ uniform vec3 wear_zone_mult = vec3(1.0, 1.0, 1.0);
 uniform vec3 wear_dirt_color : source_color = vec3(0.455, 0.384, 0.306);
 
 varying vec3 v_local_p;
+varying vec3 v_local_n;
 
 void vertex() {
 	v_local_p = VERTEX;
+	v_local_n = NORMAL;
 }
 
 void fragment() {
@@ -83,11 +87,11 @@ void fragment() {
 				met_val = 0.12;
 				glow = vec3(0.02, 0.40, 0.50) * (0.24 * tip + 0.28 * fresnel);
 			} else if (finish_id == 15) {
-				// Violet Storm: deep glossy obsidian-violet composite with glowing rose-magenta tips
-				edge_col = mix(vec3(0.022, 0.010, 0.045), vec3(0.86, 0.064, 0.36), tip);
+				// Violet Storm: smoked amethyst with a narrow lavender edge.
+				edge_col = mix(vec3(0.022, 0.010, 0.045), vec3(0.135, 0.052, 0.32), tip);
 				alpha = clamp(0.84 + 0.12 * fresnel, 0.78, 0.96);
 				met_val = 0.24;
-				glow = vec3(0.74, 0.032, 0.26) * tip * (0.24 + 0.52 * fresnel);
+				glow = vec3(0.18, 0.085, 0.42) * tip * (0.09 + 0.26 * fresnel);
 			} else {
 				// Crystal: crisp frosted clear polycarbonate glass blades with ice-white specular rim
 				edge_col = mix(vec3(0.26, 0.32, 0.38), vec3(0.74, 0.82, 0.90), fresnel);
@@ -118,6 +122,36 @@ void fragment() {
 		alpha = clamp(alpha*0.92+0.16*frost+0.04*flurry,0.38,0.83);
 		rough = 0.16 + frost*0.31;
 	}
+	if (freestyle && finish_zone == 8 && finish_id > 0) {
+		// Both blade and tip slots use the same satin resin under their pigments.
+		edge_col = mix(vec3(.016,.022,.032), edge_col, finish_id == 16 ? .29 : .54);
+		met_val *= .34;
+		rough = max(rough, .405 + .065*fresnel);
+		cc *= .12;
+		glow *= .32;
+		if (finish_id != 16) { alpha = max(alpha, .77 + .14*fresnel); }
+	}
+	if (clear_shell) {
+		// Suspended copper traces under clear resin, with a grazing edge.
+		vec3 local_n = abs(normalize(v_local_n));
+		vec2 face = local_n.y > .65 ? p_norm.xz : (local_n.x > .65 ? p_norm.zy : p_norm.xy);
+		float border = max(abs(face.x),abs(face.y));
+		if (finish_zone == 9) {
+			face = vec2(p_norm.x + p_norm.z*.57,p_norm.y);
+			border = abs(p_norm.y);
+		}
+		float bevel = smoothstep(.81,.98,border);
+		vec2 inner = face + .07*VIEW.xy;
+		float trace = abs(sin(5.0*inner.y+1.8*inner.x+sin(3.0*inner.x)));
+		float foil = exp(-19.0*trace);
+		float etch = exp(-42.0*abs(trace-.32));
+		edge_col = mix(vec3(.042,.094,.13),vec3(.49,.21,.075),foil);
+		rough = .145 + .11*etch;
+		met_val = .08 + .42*foil;
+		cc = quality_tier > 0 ? .58 : .0;
+		alpha = clamp(.24+.43*fresnel+.29*bevel+.52*foil+.15*etch,.24,.94);
+		glow = vec3(.38,.59,.73)*(.16*bevel+.19*etch+.11*fresnel);
+	}
 	float wear_sum = wear_params.x + wear_params.y + wear_params.z + wear_params.w;
 	if (wear_sum > 0.004) {
 		vec4 wm = texture(wear_mask_tex, v_local_p.xz * 7.5 + vec2(0.5));
@@ -133,7 +167,7 @@ void fragment() {
 	ALBEDO = clamp(edge_col, vec3(0.0), vec3(1.0));
 	METALLIC = met_val;
 	ROUGHNESS = rough;
-	SPECULAR = specular_val;
+	SPECULAR = freestyle && finish_zone == 8 && finish_id > 0 ? .32 : specular_val;
 	// LOW tier omits dual-lobe clearcoat BRDF on translucent overdraw for mobile fill-rate
 	CLEARCOAT = cc;
 	CLEARCOAT_ROUGHNESS = clearcoat_rough_val;

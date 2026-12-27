@@ -376,12 +376,22 @@ func _run() -> void:
 	await _wait_frames(3)
 	var accent_a := model_a.find_child("Uman_Freestyle_5_accent", true, false) as MeshInstance3D
 	var accent_b := model_b.find_child("Uman_Freestyle_5_accent", true, false) as MeshInstance3D
-	var b_orig_mat := accent_b.material_override
+	var b_orig_mat := accent_b.material_override as ShaderMaterial
+	var b_ink: Variant = b_orig_mat.get_shader_parameter("ink") if b_orig_mat else null
+	var b_surface := accent_b.mesh.surface_get_material(0)
+	_check(b_orig_mat != null and b_orig_mat.shader == preload("res://workshop/shaders/freestyle_stock.gdshader")
+			and b_orig_mat != accent_a.material_override and b_ink is Color,
+			"Factory instances have independent satin finishes")
 	var cfg_iso := ConfigScript.create_default(11, "freestyle_5") as ConfigScript
 	cfg_iso.set_zone_style("body_primary", ConfigScript.make_zone_style("#FF2E91", "gloss_paint"))
 	CustomizationScript.apply_to_model(model_a, 11, cfg_iso, 1)
-	_check(accent_a.material_override is ShaderMaterial, "instance A received custom PBR ShaderMaterial")
-	_check(accent_b.material_override == b_orig_mat and not (accent_b.material_override is ShaderMaterial),
+	var painted := accent_a.material_override as ShaderMaterial
+	_check(painted != null and painted.shader in [MaterialManager.OPAQUE_SHADER, MaterialManager.OPAQUE_2SIDED_SHADER],
+			"instance A received custom PBR ShaderMaterial")
+	_check(b_orig_mat != null and accent_b.material_override == b_orig_mat
+			and b_orig_mat.get_shader_parameter("ink") == b_ink
+			and b_orig_mat.shader == preload("res://workshop/shaders/freestyle_stock.gdshader")
+			and accent_b.mesh.surface_get_material(0) == b_surface,
 			"Resource isolation: instance B completely unaffected by painting instance A")
 	iso_root.queue_free()
 	await _wait_frames(3)

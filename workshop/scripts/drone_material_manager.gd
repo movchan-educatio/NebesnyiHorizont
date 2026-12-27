@@ -145,6 +145,10 @@ static func ensure_model_snapshot(model: Node3D, classification: Dictionary, app
 			var has_uv := true
 			if mi.mesh is ArrayMesh:
 				has_uv = (mi.mesh.surface_get_format(s) & Mesh.ARRAY_FORMAT_TEX_UV) != 0
+			# Keep the GLB maps for sticker, wear and paint composition. The
+			# Factory override itself is restored from orig_override.
+			if eff is ShaderMaterial and eff.shader == preload("res://workshop/shaders/freestyle_stock.gdshader"):
+				eff = mi.mesh.surface_get_material(s)
 			surf_sources.append(_extract_source_info(eff, has_uv))
 
 		var lname := String(mi.name).to_lower()
@@ -635,7 +639,11 @@ static func _apply_surface(mi: MeshInstance3D, s: int, airframe: int, zone_id: S
 	var mat_id := MaterialDefScript.normalize_id(str(style.get("material", PartClassifier.get_zone_default_material(zone_id))))
 	var def := MaterialDefScript.get_definition(mat_id) as MaterialDefScript
 	var cap := finish == "ice" and zone_id == "antenna" and String(mi.name).to_lower().ends_with("cap")
-	var use_translucent := cap or (is_custom_paint and def.is_translucent)
+	# Keep the full sticker/livery compositor when editing a clear shell.
+	var decals: bool = mesh_stk_eligible and (atlas_data.get("has_any", false) or live_params.get("active", false))
+	var crystal_shell := finish == "crystal" and airframe in [10, 11, 12] and not mesh_livery \
+			and not decals and zone_id in ["battery", "body_primary", "prop_guards"]
+	var use_translucent := crystal_shell or cap or (is_custom_paint and def.is_translucent)
 	var base_col := PaletteScript.parse_hex(str(style.get("color", "#F5F7F8")))
 	if cap:
 		base_col = Color("68BCDF")
@@ -703,6 +711,10 @@ static func _apply_surface(mi: MeshInstance3D, s: int, airframe: int, zone_id: S
 		if finish_idx in [1,6,7,8,9,11,13,14,15,16]:
 			smat.set_shader_parameter("finish_mask", TexLibScript.get_finish_mask())
 	if use_translucent:
+		var freestyle := airframe in [10, 11, 12]
+		smat.set_shader_parameter("freestyle", freestyle)
+		smat.set_shader_parameter("clear_shell", crystal_shell)
+		smat.render_priority = (2 if role == 8 else 1) if freestyle else 0
 		var eff_rough_t := clampf(def.roughness + rough_off, 0.04, 0.98)
 		var eff_coat_t := clampf(def.clearcoat + coat_off, 0.0, 1.0)
 		# Translucent propellers use secondary_color as the inner-blade root tint for tip

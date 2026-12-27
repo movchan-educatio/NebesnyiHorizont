@@ -500,11 +500,16 @@ func _run() -> void:
 		DirAccess.copy_absolute(snap_path, shot_dir.path_join("03_photo_mode_captured_clean.png"))
 	_check(ws._audio.get_last_cue() == "photo_shutter", "Photo Mode snapshot plays shutter audio cue")
 
-	# Exit Photo Mode -> HUD, FOV (38 deg), and workshop backdrop cleanly restored
+	var studio_fov: float = CamScript.PORTRAITS[11].x
+	ws._photo_mode._fov_reset_btn.pressed.emit()
+	_check(ws._photo_mode._fov_reset_btn.text == "%d°" % studio_fov and is_equal_approx(cam.get_effective_fov(), studio_fov),
+			"Photo Mode reset restores the Freestyle 5 lens shown on the button")
+	ws._photo_mode.set_fov(54.0)
+	# Exercise exit independently of the reset button.
 	ws.set_photo_mode_active(false)
 	await _wait_frames(6)
 	_check(not ws.is_photo_mode_active() and ws._hud_margin.visible, "Photo Mode exit restores Workshop HUD")
-	_check(absf(cam.get_effective_fov() - CamScript.DEFAULT_FOV) < 0.5, "Photo Mode exit restores default 38 deg FOV")
+	_check(absf(cam.get_effective_fov() - studio_fov) < 0.5, "Photo Mode exit restores the model lens")
 	_check(env.get_photo_backdrop() == "env", "Photo Mode exit clears backdrop override back to Workshop scene")
 
 	ws.queue_free()

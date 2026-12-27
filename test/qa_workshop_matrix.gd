@@ -5,7 +5,7 @@ extends "res://test/qa_workshop_art.gd"
 ## failed entry is captured again. The ledger is flushed after each capture.
 const Builds = preload("res://workshop/scripts/drone_build_manager.gd")
 const Stats = preload("res://workshop/resources/drone_stats_calculator.gd")
-const REV := "fleet17.3"
+const REV := "fleet17.4"
 const SIZE := Vector2i(1280,800)
 var hashes := {}
 var entries := {}
@@ -27,14 +27,14 @@ func _dependencies() -> Array:
 		"res://project.godot","res://workshop/scenes/workshop_environment.tscn"]
 	for script in ["airframe_surface","collection_fittings","drone_build_manager","drone_customization",
 			"drone_led_controller","drone_livery_manager","drone_material_manager","drone_part_classifier",
-			"drone_parts_manager","drone_sticker_manager","workshop_environment","workshop_part_meshes",
+			"drone_parts_manager","drone_sticker_manager","workshop_environment","workshop_part_meshes","freestyle_display","workshop_camera",
 			"workshop_sticker_library","workshop_text_renderer","workshop_texture_library","workshop_thumbnail_renderer"]:
 		paths.append("res://workshop/scripts/"+script+".gd")
 	for dir in ["res://workshop/shaders","res://workshop/resources"]:
 		for file in DirAccess.get_files_at(dir):
 			if file.get_extension() in ["gd","gdshader","gdshaderinc","tres","tscn"]:
 				# Preset data is represented by the normalized build key per row.
-				if file in ["drone_preset_definition.gd","studio_art.gdshaderinc"] or file.begins_with("galaxy_") or file.begins_with("freestyle_"):
+				if file in ["drone_preset_definition.gd","studio_art.gdshaderinc"] or file.begins_with("galaxy_") or (file.begins_with("freestyle_") and file != "freestyle_stock.gdshader"):
 					continue
 				paths.append(dir.path_join(file))
 	paths.sort()

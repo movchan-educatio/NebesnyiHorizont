@@ -328,14 +328,14 @@ func _build_ui() -> void:
 	_fov_slider.value_changed.connect(_on_fov_changed)
 	_row3.add_child(_fov_slider)
 
-	_fov_val_lbl = ThemeTokens.make_label("38°", ThemeTokens.fs(15), ThemeTokens.accent(), "mono")
+	_fov_val_lbl = ThemeTokens.make_label("%d°" % CamScript.DEFAULT_FOV, ThemeTokens.fs(15), ThemeTokens.accent(), "mono")
 	_row3.add_child(_fov_val_lbl)
 
 	_fov_reset_btn = Button.new()
 	_fov_reset_btn.name = "PhotoFovResetBtn"
-	_fov_reset_btn.text = "38°"
+	_fov_reset_btn.text = "%d°" % _studio_fov()
 	_fov_reset_btn.pressed.connect(func():
-		set_fov(CamScript.DEFAULT_FOV)
+		set_fov(_studio_fov())
 	)
 	_row3.add_child(_fov_reset_btn)
 
@@ -449,6 +449,12 @@ func _apply_responsive_sizes() -> void:
 		ThemeTokens.set_button_icon(_capture_btn, "camera_photo", 20, false)
 
 
+func _studio_fov() -> float:
+	if _preview != null and _preview.get_workshop_camera() != null:
+		return _preview.get_workshop_camera().portrait.x
+	return CamScript.DEFAULT_FOV
+
+
 func set_fov(fov_deg: float) -> void:
 	var clamped := clampf(fov_deg, 20.0, 76.0)
 	if _fov_slider != null:
@@ -559,6 +565,8 @@ func refresh_ui() -> void:
 		_fov_slider.set_value_no_signal(clampf(cur_fov, 20.0, 76.0))
 	if _fov_val_lbl != null:
 		_fov_val_lbl.text = "%d°" % int(roundf(cur_fov))
+	if _fov_reset_btn != null:
+		_fov_reset_btn.text = "%d°" % _studio_fov()
 
 	for bid in _backdrop_btns.keys():
 		var bb := _backdrop_btns[bid] as Button

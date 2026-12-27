@@ -93,7 +93,7 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 	float angle = clamp(abs(dot(eye,axis*sign(p))),0.0,1.0);
 	bool studio = finish_id >= 13 && finish_id <= 16;
 	vec3 accent = finish_id==13 ? vec3(.25,.44,.92) : (finish_id==14 ?
-		vec3(.025,.76,.82) : (finish_id==15 ? vec3(.66,.12,.91) : vec3(.74,.83,.91)));
+		vec3(.025,.59,.67) : (finish_id==15 ? vec3(.34,.13,.76) : vec3(.74,.83,.91)));
 	if (fitting >= 2) {
 		vec2 f = abs(face);
 		float lip_mask = smoothstep(0.85,1.0,max(f.x,f.y));
@@ -310,11 +310,11 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 			float crown = cos(transverse * 3.14159);
 			float aa = 1.0 - smoothstep(.58, 1.55, length(fwidth(u)));
 			float weave = mix(.72, (.22 + .88 * crown) * mix(.48, 1.38, warp), aa);
-			vec3 carbon_tint = finish_id == 16 ? vec3(.022,.026,.034) : vec3(.011,.014,.021);
+			vec3 carbon_tint = finish_id == 16 ? vec3(.028,.033,.042) : vec3(.021,.025,.033);
 			col = carbon_tint * weave;
 			met = .20;
-			rough = .34 - .115 * weave * aa;
-			coat = .34;
+			rough = .46 - .09 * weave * aa;
+			coat = .14;
 			// Crisp anodized bevel rim kiss on dark sculpted 3K carbon edges
 			glow += accent * (rim * .048 + thread * .022 * float(broad));
 			return;
@@ -387,7 +387,7 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 				ink += medusa(w_emblem) * 0.74 * emblem_mask;
 			}
 			ink *= 1.0 - 0.48 * pack_frame;
-			glow_scale = duct ? 0.38 : 0.50;
+			glow_scale = duct ? 0.23 : 0.39;
 		} else if (finish_id == 15) {
 			// VIOLET STORM: deep obsidian-violet enamel + high-voltage forked plasma bolts
 			vec2 st_uv = xy * (pack ? 1.18 : 1.05);
@@ -462,9 +462,9 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 			glow += vec3(.62,.74,.86) * (rim * 0.13 + pack_frame * 0.04) * weight;
 		} else {
 			col = mix(col, ink * 0.56 + vec3(.006,.009,.015), weight);
-			rough = mix(rough, .165 + .075 * max(lip, pack_frame), weight);
+			rough = mix(rough, .26 + .075 * max(lip, pack_frame), weight);
 			met = mix(met, .22, weight);
-			coat = mix(coat, .74, weight);
+			coat = mix(coat, .45, weight);
 			glow += ink * glow_scale * weight + accent * (rim * .068 + thread * .032);
 		}
 		return;
@@ -701,5 +701,28 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 		float motif = max(stitch,stitch_edge);
 		if (airframe_id == 13 && broad) { motif *= smoothstep(-0.28,-0.22,dp.z); }
 		col = mix(col,vec3(0.96,0.61,0.018),motif);
+	}
+	if (airframe_id >= 10 && airframe_id <= 12) {
+		// Keep textile, machined parts and painted laminate distinct under the print.
+		if (finish_zone == 8) {
+			col = mix(vec3(.015,.019,.025), col, .61);
+			rough = max(.43, rough);
+			coat *= .18;
+			met *= .24;
+			glow *= .38;
+		} else if (frame || panel || pack) {
+			col = col * (panel ? .78 : .92) + vec3(.006,.008,.011);
+			rough = max(rough,frame ? .43 : .32);
+			coat *= .56;
+			if (pack) {
+				float seam = stripe(abs(p.z)-.84,.014);
+				col *= 1.-.42*seam;
+				rough += .09*seam;
+			}
+		} else if (bell || finish_zone == 5) {
+			rough = max(.32,rough);
+			coat *= .34;
+			col += vec3(.012,.014,.016);
+		}
 	}
 }

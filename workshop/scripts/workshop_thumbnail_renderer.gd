@@ -201,10 +201,18 @@ func _ensure_model_loaded(preset_idx: int) -> bool:
 func _frame_camera_isometric() -> void:
 	if _camera == null:
 		return
+	_camera.fov = CameraScript.DEFAULT_FOV
 	var center := CameraScript.studio_focus(_model_bounds)
 	var dist := CameraScript.studio_distance(_model_bounds,_camera.fov,Vector2(_viewport.size),Vector2.ONE)
 	var yaw := PI - 0.56
 	var pitch := 0.445
+	if CameraScript.PORTRAITS.has(_loaded_preset_idx):
+		var portrait: Vector4 = CameraScript.PORTRAITS[_loaded_preset_idx]
+		_camera.fov = portrait.x
+		dist *= portrait.y
+		pitch = portrait.w
+		yaw = PI - portrait.z
+		center.y += _model_bounds.size.x * 0.02
 	var offset := Vector3(
 		sin(yaw) * cos(pitch),
 		sin(pitch),

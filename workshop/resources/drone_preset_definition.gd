@@ -199,9 +199,9 @@ static func _ensure_registry() -> void:
 	})
 	_reg({
 		"id": "violet_storm", "cat": "neon", "ua": "VIOLET STORM", "en": "VIOLET STORM",
-		"desc_ua": "Розгалужені фіолетові блискавки на темній емалі та рожеві краї лопатей.",
-		"desc_en": "Forks of violet lightning across dark enamel with rose blade tips.",
-		"primary": "#251733", "secondary": "#642F88", "accent": "#CC79FF",
+		"desc_ua": "Тонкі фіолетові блискавки на темній емалі та аметистові краї лопатей.",
+		"desc_en": "Fine violet lightning on dark enamel with amethyst blade tips.",
+		"primary": "#251733", "secondary": "#553083", "accent": "#966CE8",
 	})
 	_reg({
 		"id": "crystal", "cat": "luxury", "ua": "CRYSTAL", "en": "CRYSTAL",
@@ -254,7 +254,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 		"galaxy", "abyss", "violet_storm", "crystal":
 			var silver := pid == "crystal"
 			var blade := "#DCE4EC" if silver else ("#0E5B68" if pid == "abyss" else ("#1C122E" if pid == "violet_storm" else "#162048"))
-			var tip_col := "#F0F6FF" if silver else ("#47ECED" if pid == "abyss" else ("#FF4D94" if pid == "violet_storm" else "#88A8FF"))
+			var tip_col := "#F0F6FF" if silver else ("#47ECED" if pid == "abyss" else ("#7954C2" if pid == "violet_storm" else "#88A8FF"))
 			var motor_bell := "#8B95A2" if silver else ("#163742" if pid == "abyss" else ("#2A1940" if pid == "violet_storm" else "#262D42"))
 			var motor_crown := "#B9C2CC" if silver else ("#1F4E5C" if pid == "abyss" else ("#3F235C" if pid == "violet_storm" else "#38415C"))
 			var motor_nut := "#DDE4EC" if silver else pdef.accent_hex

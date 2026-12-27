@@ -94,7 +94,7 @@ void fragment(){
 			ink=storm(q)+vec3(.35,.12,.55)*dust;
 			if(blade) {
 				float radius=length(abs(p.xy)-vec2(78.,67.));
-				ink=vec3(.016,.006,.03)+vec3(.95,.065,.31)*smoothstep(35.,52.,radius)*(.21+edge*2.4);
+				ink=vec3(.016,.006,.03)+vec3(.22,.085,.48)*smoothstep(35.,52.,radius)*(.21+edge*.7);
 			}
 		} else if(edition==3) {
 			vec2 v=vec2(.81*p.x+.64*p.y,p.z)*.155;
@@ -122,11 +122,12 @@ void fragment(){
 		EMISSION=ink*(edition==0 ? .0 : (blade?.21:.52))+rim*edge*(blade?.054:.085);
 		if(blade) {
 			float box=exp(-29.*abs(refl.y-.52))*smoothstep(.27,.76,abs(refl.x));
-			EMISSION+=vec3(.19,.21,.23)*box;
+			EMISSION+=vec3(.06,.07,.085)*box;
+			ALBEDO=mix(vec3(.015,.022,.028),ALBEDO,.61);
 		}
-		ROUGHNESS=(blade?.265:.215)+grain*.064;
-		METALLIC=edition==0?.61:(blade?.34:.25);
-		CLEARCOAT=blade?.29:.57;
+		ROUGHNESS=(blade?.435:.28)+grain*.064;
+		METALLIC=blade?.09:(edition==0?.48:.25);
+		CLEARCOAT=blade?.075:.45;
 		CLEARCOAT_ROUGHNESS=.205;
 	}
 }

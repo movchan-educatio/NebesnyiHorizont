@@ -28,7 +28,6 @@ var current := 0
 var size_id := 5
 var five: Node3D
 var _closing := false
-var _redraw_queued := false
 var _dragging := false
 var _touches := {}
 var _pinch_dist := 0.0
@@ -88,7 +87,6 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_closing = true
-	_redraw_queued = false
 	if is_instance_valid(_picture):
 		_picture.texture = null
 	if is_instance_valid(camera):
@@ -153,6 +151,9 @@ func load_exhibit(inches: int) -> void:
 		model.free()
 	model = scene.instantiate() as Node3D
 	view.add_child(model)
+	var idx := 10 if inches == 3 else 12
+	model.set_meta("preset_index", idx)
+	preload("res://workshop/scripts/freestyle_display.gd").prepare(model, idx)
 	var meshes := model.find_children("*","MeshInstance3D",true,false)
 	var bounds := AABB()
 	for mi: MeshInstance3D in meshes:
@@ -164,6 +165,7 @@ func load_exhibit(inches: int) -> void:
 	model.position -= bounds.get_center()*factor
 	bounds = AABB(-bounds.size*factor*.5,bounds.size*factor)
 	studio.fit_floor_to_bounds(bounds)
+	studio.set_design(preload("res://workshop/resources/drone_preset_definition.gd").build_configuration("factory",idx),model)
 	var contacts := PackedVector4Array()
 	var r: float = podium.scale.x
 	for mi: MeshInstance3D in meshes:
@@ -191,18 +193,22 @@ func load_exhibit(inches: int) -> void:
 			contacts.append(Vector4(p.x/r,p.z/r,.86,62.))
 	if contacts.size()==4:
 		podium.material_override.set_shader_parameter("supports",contacts)
+	finishes[0] = {}
+	for mi: MeshInstance3D in panels:
+		finishes[0][mi] = mi.material_override
 	_reset_std_camera()
 	select_finish(current)
 
 func _reset_std_camera() -> void:
-	_std_yaw = atan2(0.59, -0.85)
-	_std_pitch = asin(0.51 / Vector3(0.59, 0.51, -0.85).length())
-	_std_dist = 2.20
-	_std_target = Vector3(-0.049, -0.102 if size_id == 3 else -0.082, 0.0)
+	var shot: Vector4 = preload("res://workshop/scripts/workshop_camera.gd").PORTRAITS[model.get_meta("preset_index")]
+	camera.fov = shot.x
+	_std_yaw = PI - shot.z
+	_std_pitch = shot.w
+	_std_dist = 1.96 * shot.y
+	_std_target = Vector3(0, -0.06, 0)
 	_apply_std_camera()
 
 func _apply_std_camera() -> void:
-	camera.fov = 27.0
 	var dir := Vector3(sin(_std_yaw) * cos(_std_pitch), sin(_std_pitch), cos(_std_yaw) * cos(_std_pitch))
 	camera.position = _std_target + dir * _std_dist
 	camera.look_at(_std_target, Vector3.UP)
@@ -238,7 +244,7 @@ func _apply_standard_finish(index: int) -> void:
 		if is_instance_valid(mi):
 			mi.material_override = neutral_orig_mats.get(mi, null) if index == 0 else neutral_sleeve_mat
 	var deck := podium.material_override as ShaderMaterial
-	deck.set_shader_parameter("power",.69)
+	deck.set_shader_parameter("power",.0 if index == 0 else .55)
 	deck.set_shader_parameter("ticks",true)
 	deck.set_shader_parameter("accent",tint)
 	var rim: DirectionalLight3D = studio.get_node("RimLight")
@@ -250,6 +256,18 @@ func _make_finish(index: int, tint: Color) -> Dictionary:
 	var shared := {}
 	for mi: MeshInstance3D in panels:
 		var kind: int = panels[mi]
+		if String(mi.name).begins_with("propeller_"):
+			var blade := ShaderMaterial.new()
+			blade.shader = preload("res://workshop/shaders/translucent_surface.gdshader")
+			blade.render_priority = 2
+			blade.set_shader_parameter("freestyle", true)
+			blade.set_shader_parameter("finish_id", [0,13,16,14,15][index])
+			blade.set_shader_parameter("finish_zone", 8)
+			blade.set_shader_parameter("part_center", mi.get_aabb().get_center())
+			blade.set_shader_parameter("part_extent", mi.get_aabb().size * 0.5)
+			blade.set_shader_parameter("finish_mask", preload("res://workshop/scripts/workshop_texture_library.gd").get_finish_mask())
+			result[mi] = blade
+			continue
 		if kind in [4,5] and shared.has(kind):
 			result[mi] = shared[kind]
 			continue
@@ -272,20 +290,9 @@ func _make_finish(index: int, tint: Color) -> Dictionary:
 func _request_redraw() -> void:
 	if _closing or not is_instance_valid(view):
 		return
+	# UPDATE_ONCE disables itself after drawing. An explicit process-frame
+	# reset can cancel a selection made after the previous draw.
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
-	if _redraw_queued:
-		return
-	_redraw_queued = true
-	call_deferred("_finish_redraw")
-
-func _finish_redraw() -> void:
-	if _closing or not is_inside_tree():
-		_redraw_queued = false
-		return
-	await get_tree().process_frame
-	_redraw_queued = false
-	if not _closing and is_instance_valid(view):
-		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 func _redraw() -> void:
 	_request_redraw()

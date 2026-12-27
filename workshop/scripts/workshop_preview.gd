@@ -383,6 +383,7 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 		_studio_env.fit_floor_to_bounds(_model_bounds)
 	if _camera != null:
 		_update_fpv_camera_pose()
+		_camera.portrait = WorkshopCameraScript.PORTRAITS.get(idx, Vector4(WorkshopCameraScript.DEFAULT_FOV, 1.0, 0.58, 0.445))
 		_camera.fit_to_bounds(_model_bounds, snap_camera)
 
 	mark_dirty(12)

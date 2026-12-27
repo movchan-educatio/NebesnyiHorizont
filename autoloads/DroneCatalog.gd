@@ -1295,6 +1295,8 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	_strip_ukraine_markings(model)
 	_apply_composite_detail(model, index)
 	_enhance_drone_pbr_finish(model, index)
+	if not parent is Drone:
+		preload("res://workshop/scripts/freestyle_display.gd").prepare(model, index)
 	_mount_active_weapon(model, index)
 	_apply_model_finish(model, index)
 	model.set_meta("workshop_config_rev", DroneCustomizationScript.get_config_revision())

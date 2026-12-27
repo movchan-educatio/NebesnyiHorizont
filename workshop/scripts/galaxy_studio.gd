@@ -18,7 +18,7 @@ const METALS := {
 const PALETTES := [
 	["ffa453","a7c9dd","ffb177"],["98abff","4dcce2","ba86ff"],
 	["e8eeff","d3e4ff","f6ddc8"],["47eced","2ef4f6","76f7e9"],
-	["be65ff","8f67ff","ff64b7"]
+	["9058da","8f67ff","8966d4"]
 ]
 const UNIT := .004
 const FLOOR := -33.5 * UNIT

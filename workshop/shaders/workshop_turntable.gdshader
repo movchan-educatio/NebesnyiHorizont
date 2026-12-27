@@ -5,6 +5,7 @@ uniform vec3 accent : source_color;
 uniform float power;
 uniform bool ticks;
 uniform bool studio_five = false;
+uniform bool freestyle = false;
 uniform vec4 supports[4];
 varying vec3 local;
 
@@ -30,6 +31,11 @@ void fragment() {
 	for (int i=0; i<4; i++) {
 		vec2 foot = p-supports[i].xy;
 		shadow += supports[i].z*exp(-supports[i].w*dot(foot,foot));
+		if (freestyle) {
+			vec2 arm = supports[i].xy;
+			vec2 delta = p - arm*clamp(dot(p,arm)/max(dot(arm,arm),0.001),0.0,1.0);
+			shadow += supports[i].z*(0.89*exp(-162.0*dot(foot,foot)) + 0.52*exp(-94.0*dot(delta,delta)));
+		}
 	}
 	float angular = abs(fract(a*1.909859+0.5)-0.5)*0.524;
 	float fastener = length(vec2(r-0.939,angular));
@@ -51,6 +57,11 @@ void fragment() {
 	SPECULAR = 0.16*contact;
 	AO = contact;
 	EMISSION = accent*power*(ring+0.075*exp(-38.0*abs(r-0.886)));
+	if (freestyle) {
+		ALBEDO *= mix(vec3(0.48,0.56,0.71),vec3(1.28,1.41,1.58),smoothstep(-0.75,0.8,p.y-p.x*0.4));
+		ALBEDO *= 1.0-0.78*ring;
+		EMISSION *= 0.45;
+	}
 	if (studio_five) {
 		float channel = line(r-.471,.0023,aa)+line(r-.856,.0018,aa)+line(r-.72,.0011,aa);
 		float bolt = length(vec2(r-.81,angular*.81));
