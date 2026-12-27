@@ -2,6 +2,11 @@ name: Build iOS (Signed & Unsigned IPA)
 
 on:
   workflow_dispatch:
+    inputs:
+      phone_qa_cert:
+        description: "Phone QA only: Base64 of public PEM certificate. Leave empty for standard StoreKit."
+        required: false
+        type: string
   push:
     branches: [ main ]
     paths-ignore:
@@ -13,7 +18,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: ios-build-ipa
+  group: ios-build-ipa-${{ inputs.phone_qa_cert != '' && 'phone-qa' || 'store' }}
   cancel-in-progress: true
 
 env:
@@ -21,6 +26,7 @@ env:
   GODOT_TEMPLATE_DIR: 4.8.stable
   IOS_PRESET: iOS
   NAME: SkyHorizon
+  PHONE_QA: ${{ github.event_name == 'workflow_dispatch' && inputs.phone_qa_cert != '' && 'true' || 'false' }}
 
 jobs:
   build-ios:
@@ -140,6 +146,18 @@ jobs:
           rm -rf "$RUNNER_TEMP/templates.tpz" "$RUNNER_TEMP/tpl_extract"
           ls -lh "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
 
+      - name: Prepare isolated phone QA workspace
+        if: env.PHONE_QA == 'true'
+        env:
+          RECIPIENT: ${{ inputs.phone_qa_cert }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$RECIPIENT" | base64 -D > "$RUNNER_TEMP/phone.crt"
+          openssl x509 -in "$RUNNER_TEMP/phone.crt" -noout -subject
+          # Replace the adapter only in this disposable checkout before import.
+          cp test/LocalStore.gd scripts/store/AppleStore.gd
+          echo '{"phone_qa":true}' > scripts/store/phone_qa_only.json
+
       - name: Import project
         run: |
           set -e
@@ -147,6 +165,7 @@ jobs:
           "$GODOT" --headless --path . --import
 
       - name: Check signing secrets
+        if: env.PHONE_QA != 'true'
         id: sign_check
         env:
           IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
@@ -189,6 +208,13 @@ jobs:
       - name: Export Xcode project
         run: |
           set -e
+          if [ "$PHONE_QA" = true ]; then
+            cmp test/LocalStore.gd scripts/store/AppleStore.gd
+          else
+            test ! -e scripts/store/phone_qa_only.json
+            grep -q SKY_STORE_REQUEST scripts/store/AppleStore.gd
+            ! grep -q test_store_account scripts/store/AppleStore.gd || exit 1
+          fi
           GODOT="$RUNNER_TEMP/godot/Godot.app/Contents/MacOS/Godot"
           mkdir -p build/ios
           "$GODOT" --headless --path . --export-release "$IOS_PRESET" \
@@ -330,6 +356,7 @@ jobs:
           xcodebuild -version
 
       - name: Integrate StoreKit 2 in the app target
+        if: env.PHONE_QA != 'true'
         run: |
           set -eu
           ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' || gem install xcodeproj -v 1.27.0 --no-document
@@ -471,10 +498,17 @@ jobs:
           import mmap
           packs = glob.glob(app_dir + "/**/*.pck", recursive=True)
           assert packs, "No Godot pack for release checks"
+          phone_qa = os.environ["PHONE_QA"] == "true"
+          found_phone_marker = False
           for pack in packs:
               with open(pack, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
-                  for marker in (b"test_store_account.cfg", b"test/LocalStore.gdc", b"SkyHorizon.storekit"):
+                  found_phone_marker |= data.find(b"phone_qa_only.json") != -1
+                  markers = [b"test/LocalStore.gdc", b"SkyHorizon.storekit"]
+                  if not phone_qa:
+                      markers.append(b"test_store_account.cfg")
+                  for marker in markers:
                       assert data.find(marker) == -1, f"Test billing content in {pack}: {marker}"
+          assert found_phone_marker == phone_qa, "Wrong IPA variant"
 
           pm_path = os.path.join(app_dir, "PrivacyInfo.xcprivacy")
           assert os.path.isfile(pm_path), f"Missing PrivacyInfo.xcprivacy inside {app_dir}!"
@@ -508,6 +542,7 @@ jobs:
 
       - name: Upload Signed Build to TestFlight (Optional)
         if: >-
+          env.PHONE_QA != 'true' &&
           steps.sign_check.outputs.signed == 'true' &&
           steps.sign_check.outputs.testflight == 'true'
         env:
@@ -525,7 +560,27 @@ jobs:
             --apiIssuer "$ASC_ISSUER_ID"
           rm -rf "$HOME/.appstoreconnect/private_keys"
 
+      - name: Encrypt phone QA for the requesting device
+        if: env.PHONE_QA == 'true'
+        run: |
+          set -euo pipefail
+          ipa="build/ios/${NAME}-unsigned.ipa"
+          shasum -a 256 "$ipa"
+          "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -stream -aes-256-cbc \
+            -in "$ipa" -outform DER -out "$RUNNER_TEMP/SkyHorizon-QA.cms" "$RUNNER_TEMP/phone.crt"
+
+      - name: Upload encrypted phone QA only
+        if: env.PHONE_QA == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyHorizon-QA-${{ github.run_number }}
+          path: ${{ runner.temp }}/SkyHorizon-QA.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
       - name: Upload IPA Artifact
+        if: env.PHONE_QA != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: NebesnyiHorizont-ipa-${{ github.run_number }}
@@ -533,6 +588,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload IPA to GitHub Release
+        if: env.PHONE_QA != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ios-build-${{ github.run_number }}

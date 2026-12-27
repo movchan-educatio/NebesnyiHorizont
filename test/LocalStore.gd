@@ -1,7 +1,8 @@
 extends Node
-## Editor simulator. The account survives deleting the simulated installation.
+## Editor and isolated phone QA only. Never exported in the App Store build.
 signal snapshot(full: bool, price: String, result: String, working: bool)
 
+const Volt := preload("res://GUI/mobile/VoltTheme.gd")
 const ACCOUNT := "user://test_store_account.cfg"
 const INSTALL := "user://test_store_install.cfg"
 var online := true
@@ -23,7 +24,8 @@ func _read(path: String) -> bool:
 func _write(path: String, value: bool) -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("test", FullVersion.PRODUCT_ID, value)
-	assert(cfg.save(path) == OK)
+	if cfg.save(path) != OK:
+		push_error("Could not persist test store state")
 
 
 func request(action: String) -> void:
@@ -60,6 +62,9 @@ func reinstall() -> void:
 
 
 func add_controls(row: HBoxContainer, en: bool) -> void:
+	if OS.has_feature("ios") or "--phone-qa" in OS.get_cmdline_user_args():
+		_add_phone_switch(row)
+		return
 	if "--capture-offer" in OS.get_cmdline_user_args():
 		return
 	var options := OptionButton.new()
@@ -86,3 +91,30 @@ func add_controls(row: HBoxContainer, en: bool) -> void:
 			FullVersion.request("refresh")
 	)
 	row.add_child(options)
+
+
+func _add_phone_switch(row: HBoxContainer) -> void:
+	for target in [false, true]:
+		var button := Button.new()
+		button.name = "TestFull" if target else "TestFree"
+		button.text = "TEST · FULL" if target else "TEST · FREE"
+		button.custom_minimum_size = Vector2(202, 78)
+		button.add_theme_font_size_override("font_size", 24)
+		var update := func():
+			Volt.apply_button_variant(button, "primary" if FullVersion.owned == target else "secondary")
+			button.disabled = FullVersion.busy
+		button.pressed.connect(_set_phone_mode.bind(target))
+		FullVersion.store_changed.connect(update)
+		button.tree_exiting.connect(func(): FullVersion.store_changed.disconnect(update))
+		row.add_child(button)
+		update.call()
+	row.add_spacer(false).custom_minimum_size.x = 16
+
+
+func _set_phone_mode(target: bool) -> void:
+	if FullVersion.busy:
+		return
+	full = target
+	_write(ACCOUNT, full)
+	_write(INSTALL, full)
+	snapshot.emit(full, _price, "", false)

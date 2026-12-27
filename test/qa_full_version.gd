@@ -110,6 +110,16 @@ func _run() -> void:
 	var offer = FullVersion._offer
 	check(offer._buy.text.contains("$3.99") and offer._title.text == ("Full Version" if en else "Повна версія"), "localized price and title")
 	await shot("offer")
+	if "--phone-qa" in OS.get_cmdline_user_args():
+		offer.find_child("TestFull", true, false).pressed.emit()
+		check(FullVersion.owned and Global.is_mission_unlocked(20) and paid_row.icon == null, "phone Full")
+		await shot("switch_full")
+		offer.find_child("TestFree", true, false).pressed.emit()
+		check(not FullVersion.owned and not Global.is_mission_unlocked(3) and paid_row.icon != null, "phone Free")
+		offer.queue_free()
+		await settle()
+		menu._version_button.pressed.emit()
+		offer = FullVersion._offer
 	for result in ["cancelled", "error", "offline", "pending", "success"]:
 		store.online = result != "offline"
 		store.outcome = result
