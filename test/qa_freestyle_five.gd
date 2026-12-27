@@ -13,11 +13,10 @@ func _capture() -> void:
 	add_child(gallery)
 	# Resolve thin metal edges and translucent blades in one supersampled pass.
 	gallery.view.msaa_3d = Viewport.MSAA_DISABLED
-	gallery.camera.fov = rad_to_deg(2.*atan(.9*tan(deg_to_rad(gallery.camera.fov)*.5)))
 	gallery.view.size = Vector2i(3840,2160)
 	for frame in 6:
 		await RenderingServer.frame_post_draw
-	if gallery.size_id != 5 or not gallery.model.has_node("StudioTrim"):
+	if gallery.size_id != 5 or not gallery.five or gallery.five.shells.size()!=4 or gallery.view.get_camera_3d()!=gallery.five.camera:
 		push_error("Missing Freestyle 5 studio model")
 		get_tree().quit(1)
 		return
@@ -30,16 +29,18 @@ func _capture() -> void:
 	var failures := 0
 	for id in indices:
 		var i := id.to_int()
+		if not id.is_valid_int() or i<0 or i>=gallery.NAMES.size():
+			get_tree().quit(1)
+			return
 		gallery.tiles[i].pressed.emit()
-		if i==1:
-			if not gallery.galaxy or gallery.galaxy.get("assigned")!=6 or gallery.model.visible:
-				push_error("Galaxy model or finish missing")
-				get_tree().quit(1)
-				return
-			# Settle the new camera's reflection map before reading its viewport.
-			for frame in 4:
-				await RenderingServer.frame_post_draw
-			gallery._redraw()
+		if gallery.five.edition!=i or gallery.studio.visible:
+			push_error("Shared Blender studio inactive")
+			get_tree().quit(1)
+			return
+		for k in gallery.five.kits:
+			if gallery.five.kits[k].visible != (k==i):
+				failures += 1
+
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		var shot := _image(gallery)

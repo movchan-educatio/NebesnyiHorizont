@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode cull_back;
 varying vec2 xy;
+uniform vec3 ring_tint : source_color;
+uniform bool backdrop = false;
 
 void vertex(){
 	vec3 p=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
@@ -29,18 +31,28 @@ void fragment(){
 	shadow+=.81*exp(-dot(feet,feet)*.0036);
 	float arm=abs(dot(abs(p),vec2(.6516,-.7586)));
 	shadow+=.29*exp(-arm*arm*.006)*(1.-smoothstep(94.,105.,r));
-	float mask=1.-min(.92,shadow);
+	float mask=1.-min(.87,shadow*.89);
 	float ring=line(r-141.4,1.11,aa);
 	float groove=line(r-141.4,2.31,aa);
-	float machining=.82+.16*grain+.03*sin(r*13.);
+	float machining=.78+.22*grain+.033*sin(r*13.);
 	float face=machining*(.91+.11*cos(a*3.))*(1.-.72*clamp(joint+seam+groove,0.,1.));
 	face*=1.-.58*line(s,1.64,aa);
 	face+=.25*line(s-1.95,.12,aa)+.23*line(r-79.73,.13,aa);
 	face*=1.-smoothstep(162.,164.,r)*.52;
-	ALBEDO=vec3(.036,.042,.049)*mask*face;
-	ROUGHNESS=.63+.054*grain-.11*line(s,1.98,aa);
-	METALLIC=.41;
-	SPECULAR=.26*mask;
+	float pool=.79+.34*smoothstep(-134.,124.,dot(p,vec2(-.69,.72)));
+	ALBEDO=vec3(.034,.038,.043)*mask*face*pool;
+	ROUGHNESS=.68+.089*grain-.12*line(s,1.98,aa);
+	METALLIC=.28;
+	SPECULAR=.175*mask*pool;
+	NORMAL=normalize(NORMAL+vec3(.021*(grain-.5),.013*sin(r*17.),0.));
 	AO=mask;
-	EMISSION=vec3(.31,.405,.97)*(.89*ring+.26*exp(-.49*abs(r-141.4)));
+	EMISSION=ring_tint*(.87*ring+.27*exp(-.42*abs(r-141.4)));
+	EMISSION+=vec3(.009,.011,.013)*face*(.32+.68*mask)*(.75+.27*grain);
+	if(backdrop) {
+		float halo=exp(-dot(p+vec2(85.,-150.),p+vec2(85.,-150.))*.000037);
+		ALBEDO=vec3(.0);
+		SPECULAR=.0;
+		METALLIC=.0;
+		EMISSION=vec3(.013,.015,.019)+vec3(.011,.017,.019)*halo;
+	}
 }
