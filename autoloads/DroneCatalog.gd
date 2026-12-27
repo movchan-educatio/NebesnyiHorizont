@@ -651,10 +651,34 @@ func is_preset_available(index: int) -> bool:
 	return ResourceLoader.exists(path)
 
 
+## Display order across Main Menu, Mobile Menu, Hangar & Workshop carousel:
+## Stock remodeled Freestyle 3" / 5" / 7" (10, 11, 12) come FIRST.
+const MENU_DISPLAY_ORDER: Array[int] = [10, 11, 12, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 14, 15]
+const DEFAULT_STOCK_PRESET := 10
+
+
+func menu_display_order() -> Array[int]:
+	var out: Array[int] = []
+	var total := count()
+	for idx in MENU_DISPLAY_ORDER:
+		if idx >= 0 and idx < total and not out.has(idx):
+			out.append(idx)
+	for i in range(total):
+		if not out.has(i):
+			out.append(i)
+	return out
+
+
+func display_position(preset_idx: int) -> int:
+	var order := menu_display_order()
+	var pos := order.find(preset_idx)
+	return pos if pos >= 0 else clampi(preset_idx, 0, maxi(order.size() - 1, 0))
+
+
 ## Загальний список індексів для ангару та меню огляду на будь-якій карті.
 func allowed_for_map(_map_id: String = "") -> Array[int]:
 	var out: Array[int] = []
-	for i in range(count()):
+	for i in menu_display_order():
 		if is_preset_available(i) and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
 			out.append(i)
 	return out
@@ -665,17 +689,17 @@ func allowed_for_map(_map_id: String = "") -> Array[int]:
 func allowed_for_mode(mode: int) -> Array[int]:
 	var out: Array[int] = []
 	var freestyle := (mode == Global.PlayMode.TRAINING)
-	for i in range(count()):
+	for i in menu_display_order():
 		if is_preset_available(i) and (freestyle or not is_uman(i)) \
 				and (i < 13 or Progress.is_unlocked(Progress.drone_unlock_id(i))):
 			out.append(i)
 	return out
 
 
-## Базовий дрон за замовчуванням для карти (для Умані — перший фрістайл-дрон).
-func first_for_map(map_id: String) -> int:
-	if (map_id == "uman" or map_id == "oilrig") and count() > 10:
-		return 10
+## Базовий дрон за замовчуванням для карти (стокові оновлені 3"/5"/7" йдуть першими).
+func first_for_map(_map_id: String) -> int:
+	if count() > DEFAULT_STOCK_PRESET and is_preset_available(DEFAULT_STOCK_PRESET):
+		return DEFAULT_STOCK_PRESET
 	return 0
 
 

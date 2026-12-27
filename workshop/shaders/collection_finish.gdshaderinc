@@ -279,32 +279,44 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 			float brush = bell ? (hash(vec2(floor(metric.y*2000.), floor(metric.x*42.))) - 0.5)
 				* (1.0 - smoothstep(.35, 1.15, fwidth(metric.y) * 2000.)) : 0.0;
 			bool silver_hw = (finish_id == 16);
-			vec3 base_hw = silver_hw ? (bell ? vec3(.34,.38,.43) : vec3(.22,.25,.29))
-				: (bell ? vec3(.052,.058,.074) : vec3(.028,.033,.042));
-			met = silver_hw ? (bell ? .88 : .72) : (bell ? .84 : .52);
-			rough = (silver_hw ? (bell ? .24 : .32) : (bell ? .29 : .40)) + .048 * brush;
-			coat = silver_hw ? .24 : .16;
+			bool is_hw = (finish_zone == 10);
+			vec3 base_hw;
+			if (is_hw) {
+				// Gleaming CNC machined aluminum / stainless hardware (motor chamfer rings, locknuts, bolts, standoffs)
+				base_hw = silver_hw ? vec3(.62,.66,.72) : vec3(.44,.48,.56);
+				met = .92;
+				rough = .19;
+				coat = .28;
+				col = mix(base_hw, accent * .85, rim * .22);
+				glow += accent * (.032 * rim);
+				return;
+			}
+			base_hw = silver_hw ? (bell ? vec3(.34,.38,.43) : vec3(.22,.25,.29))
+				: (bell ? vec3(.045,.052,.070) : vec3(.024,.029,.038));
+			met = silver_hw ? (bell ? .88 : .72) : (bell ? .86 : .58);
+			rough = (silver_hw ? (bell ? .22 : .30) : (bell ? .26 : .36)) + .048 * brush;
+			coat = silver_hw ? .26 : .22;
 			float trim = bell ? stripe(abs(p.y) - .72, .038) : (lip * .24);
-			col = mix(base_hw * (.90 + .14 * brush), accent * (silver_hw ? .60 : .38), trim);
-			glow += accent * (.038 * rim + (silver_hw ? .018 : .070) * trim);
+			col = mix(base_hw * (.90 + .14 * brush), accent * (silver_hw ? .62 : .42), trim);
+			glow += accent * (.042 * rim + (silver_hw ? .020 : .072) * trim);
 			return;
 		}
 		if (frame) {
-			// Crisp 2x2 twill carbon chassis (never smeared with noisy prints!)
-			vec2 u = mat2(vec2(.849,.529), vec2(-.529,.849)) * metric * 520.0;
+			// Crisp deep-obsidian 3K 2x2 diagonal twill carbon chassis (sharp at both studio & close-up range)
+			vec2 u = mat2(vec2(.849,.529), vec2(-.529,.849)) * metric * 270.0;
 			vec2 loc_u = fract(u) - 0.5;
 			float warp = step(2.0, mod(floor(u.x) - floor(u.y), 4.0));
 			float transverse = mix(loc_u.x, loc_u.y, warp);
 			float crown = cos(transverse * 3.14159);
-			float aa = 1.0 - smoothstep(.52, 1.44, length(fwidth(u)));
-			float weave = mix(.78, (.34 + .76 * crown) * mix(.64, 1.24, warp), aa);
-			vec3 carbon_tint = finish_id == 16 ? vec3(.026,.031,.039) : vec3(.018,.022,.029);
+			float aa = 1.0 - smoothstep(.58, 1.55, length(fwidth(u)));
+			float weave = mix(.72, (.22 + .88 * crown) * mix(.48, 1.38, warp), aa);
+			vec3 carbon_tint = finish_id == 16 ? vec3(.022,.026,.034) : vec3(.011,.014,.021);
 			col = carbon_tint * weave;
-			met = .16;
-			rough = .44 - .095 * weave * aa;
-			coat = .14;
-			// Only subtle anodized bevel kiss on dark carbon frame
-			glow += accent * (rim * .038 + thread * .022 * float(broad));
+			met = .20;
+			rough = .34 - .115 * weave * aa;
+			coat = .34;
+			// Crisp anodized bevel rim kiss on dark sculpted 3K carbon edges
+			glow += accent * (rim * .048 + thread * .022 * float(broad));
 			return;
 		}
 
@@ -319,10 +331,14 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 		} else if (wing) {
 			xy = vec2(across, along) * vec2(1.65, 1.45);
 		} else if (duct) {
-			// Smooth cylindrical unwrap around duct circumference & height (zero snow stretching!)
-			float d_ang = atan(dp.z, dp.x + 0.00001);
-			float d_y = (dp.y - part_origin.y) / max(part_span.y, 0.015);
-			xy = vec2(d_ang * 0.34, d_y * 0.58);
+			// Clean metric-scale projection on multi-duct cinewhoop (zero radial smear across 4 ducts!)
+			if (airframe_id == 10) {
+				xy = metric * 6.4;
+			} else {
+				float d_ang = atan(dp.z, dp.x + 0.00001);
+				float d_y = (dp.y - part_origin.y) / max(part_span.y, 0.015);
+				xy = vec2(d_ang * 0.34, d_y * 0.58);
+			}
 		} else if (panel && airframe_id >= 10 && airframe_id <= 12) {
 			// Give every flush CNC arm inlay & deck tile its own rich centered artwork patch
 			vec2 tile_grid = metric * 7.2;
@@ -337,7 +353,7 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 		float border_d = max(abs(uv.x), abs(uv.y));
 		float pack_frame = pack ? smoothstep(0.76, 0.96, border_d) : (duct ? smoothstep(0.78, 0.97, abs((dp.y - part_origin.y) / max(part_span.y * 0.5, 0.008))) : 0.0);
 		// Metric star coordinates so star density is physically identical across 3" whoops & 2.8m hexes
-		vec2 star_coord = duct ? vec2(atan(dp.z, dp.x + 0.00001) * 3.8, (dp.y - part_origin.y) * 26.0) : (metric * 22.0);
+		vec2 star_coord = (duct && airframe_id != 10) ? vec2(atan(dp.z, dp.x + 0.00001) * 3.8, (dp.y - part_origin.y) * 26.0) : (metric * 22.0);
 
 		float coverage = (pack || cap || wing || duct) ? 1.0 : (panel ? 0.92 : (finish_zone == 8 ? 0.32 : 0.14));
 		vec3 ink = vec3(0.0);

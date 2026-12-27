@@ -5,7 +5,7 @@ extends "res://test/qa_workshop_art.gd"
 ## failed entry is captured again. The ledger is flushed after each capture.
 const Builds = preload("res://workshop/scripts/drone_build_manager.gd")
 const Stats = preload("res://workshop/resources/drone_stats_calculator.gd")
-const REV := "fleet17.2"
+const REV := "fleet17.3"
 const SIZE := Vector2i(1280,800)
 var hashes := {}
 var entries := {}

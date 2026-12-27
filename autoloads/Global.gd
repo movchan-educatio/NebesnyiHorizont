@@ -93,7 +93,8 @@ var chain_briefing_pending: bool = false
 ## 20-minute time limit (in seconds) for each combat mission.
 const COMBAT_TIME_LIMIT := 1200.0
 ## Small set of menu-only preferences (haptics, defaults, ...).
-var menu_settings := {"haptics_enabled": true, "drone_preset": 0,
+var menu_settings := {"haptics_enabled": true, "drone_preset": 10,
+		"stock_fleet_order_v4": false,
 		"freestyle_paint": {},
 		"selected_mode": PlayMode.TUTORIAL, "selected_mission": 1, "selected_special": 0,
 		"selected_map": "ruins", "difficulty": 1, "drone_weapon": "none",
@@ -111,7 +112,8 @@ var menu_settings := {"haptics_enabled": true, "drone_preset": 0,
 		"career_sorties": 0, "career_hits": 0, "career_drops": 0}
 
 ## Currently selected drone preset (index into DroneCatalog.PRESETS).
-var drone_preset: int = 0
+## Defaults to stock remodeled Freestyle 3" (10), followed by 5" (11) and 7" (12).
+var drone_preset: int = 10
 
 ## Target scene to return to from the calibration wizard (e.g. ControlsScreen).
 ## If empty, defaults to MainMenu.
@@ -326,7 +328,8 @@ func menu_settings_path() -> String:
 
 func load_menu_settings() -> void:
 	var config := ConfigFile.new()
-	if config.load(menu_settings_path()) == OK:
+	var had_saved_file := (config.load(menu_settings_path()) == OK)
+	if had_saved_file:
 		for key in menu_settings.keys():
 			if config.has_section_key("menu", key):
 				menu_settings[key] = config.get_value("menu", key)
@@ -341,6 +344,14 @@ func load_menu_settings() -> void:
 	if menu_settings.has("drone_preset"):
 		drone_preset = clampi(int(menu_settings["drone_preset"]), 0,
 				maxi(DroneCatalog.count() - 1, 0))
+	# One-time migration from legacy default preset 0 -> new stock Freestyle 3" (10).
+	if not bool(menu_settings.get("stock_fleet_order_v4", false)):
+		menu_settings["stock_fleet_order_v4"] = true
+		if drone_preset == 0 and DroneCatalog.count() > 10:
+			drone_preset = 10
+			menu_settings["drone_preset"] = 10
+		if had_saved_file:
+			save_menu_settings()
 	difficulty = clampi(int(menu_settings.get("difficulty", difficulty)), 0, 2)
 	var raw_w := str(menu_settings.get("drone_weapon", "none")).strip_edges().to_lower()
 	if not (raw_w in ["none", "shotgun", "mg", "launcher", "rocket"]):

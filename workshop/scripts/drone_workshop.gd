@@ -2881,7 +2881,7 @@ func _rebuild_drone_strip() -> void:
 		ch.queue_free()
 	_drone_cards.clear()
 
-	for i in range(DroneCatalog.count()):
+	for i in DroneCatalog.menu_display_order():
 		if not DroneCatalog.is_preset_available(i):
 			continue
 		var is_freestyle := DroneCatalog.is_uman(i)

@@ -259,7 +259,7 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 			var motor_crown := "#B9C2CC" if silver else ("#1F4E5C" if pid == "abyss" else ("#3F235C" if pid == "violet_storm" else "#38415C"))
 			var motor_nut := "#DDE4EC" if silver else pdef.accent_hex
 			_set_zones(cfg, {
-				"frame": ["#1E242E" if silver else "#151922", "carbon_matte"],
+				"frame": ["#151A24" if silver else "#0E121B", "carbon_matte"],
 				"body_primary": [pdef.primary_hex, "gloss_paint"],
 				"body_secondary": [pdef.secondary_hex, "satin_paint"],
 				"accent": [pdef.accent_hex, "gloss_paint"],
@@ -270,10 +270,10 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 				"prop_guards": [pdef.primary_hex, "gloss_paint"],
 				"battery": [pdef.primary_hex, "gloss_paint"],
 				"battery_strap": ["#20232C", "fabric"],
-				"camera_housing": ["#242A34" if silver else "#1A1F28", "anodized_aluminum"],
+				"camera_housing": ["#242A34" if silver else "#181D26", "anodized_aluminum"],
 				"antenna": ["#202630", "satin_paint"],
-				"landing_gear": ["#181C24", "tpu_rubber"],
-				"hardware": ["#8F99A6" if silver else "#485160", "brushed_metal" if silver else "anodized_aluminum"],
+				"landing_gear": ["#141820", "tpu_rubber"],
+				"hardware": ["#CBD4DF" if silver else "#B6C0CE", "brushed_metal"],
 			})
 			if swap_rotors:
 				parts["propellers"] = "prop_3blade_acro"

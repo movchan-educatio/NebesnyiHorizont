@@ -115,7 +115,7 @@ func _build() -> void:
 	for i in DroneCatalog.allowed_for_map(str(Global.menu_settings.get("selected_map", "oilrig"))):
 		list.add_child(_make_row(i))
 	# Locked airframes are offered for 2-tap unlock with locally earned coins.
-	for i in range(DroneCatalog.count()):
+	for i in DroneCatalog.menu_display_order():
 		var uid := Progress.drone_unlock_id(i)
 		var cost := Progress.price_of(uid)
 		if Progress.is_unlocked(uid) or cost <= 0:

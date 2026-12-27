@@ -509,8 +509,15 @@ func _ready() -> void:
 	if not Progress.is_unlocked(Progress.map_unlock_id(_selected_map)):
 		_selected_map = "oilrig"
 		Global.menu_settings["selected_map"] = "oilrig"
-	# Нафтова платформа або фрістайл-дрони — тільки фрістайл (без бою й туторіалу).
-	if not embedded and (_is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset)):
+	# Нафтова платформа — тільки фрістайл (без бою й туторіалу).
+	if not embedded and _is_freestyle_map(_selected_map):
+		_selected_mode = Global.PlayMode.TRAINING
+		Global.combat_training = false
+		_selected_special = 0
+		Global.special_mission = 0
+		Global.menu_settings["selected_mode"] = Global.PlayMode.TRAINING
+		Global.menu_settings["selected_special"] = 0
+	elif not embedded and _selected_mode == Global.PlayMode.COMBAT and not DroneCatalog.is_combat(Global.drone_preset):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.combat_training = false
 		_selected_special = 0
@@ -525,7 +532,7 @@ func _ready() -> void:
 		_selected_special = 0
 		Global.special_mission = 0
 		Global.menu_settings["selected_special"] = 0
-	if not embedded and (_is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset)):
+	if not embedded and _is_freestyle_map(_selected_map):
 		_selected_special = 0
 		Global.special_mission = 0
 		Global.menu_settings["selected_special"] = 0
@@ -2352,11 +2359,9 @@ func _update_hero_drone_info(preset_idx: int) -> void:
 		else:
 			_hero_drone_specs.text = "МАСА %dГ  //  ТЯГА %.1f:1  //  %d KV" % [mass, twr, kv]
 	if _hero_index_lbl != null and is_instance_valid(_hero_index_lbl):
-		# Same denominator everywhere (hangar list numbers presets 1..count):
-		# the old allowed_for_map total showed "/13" while the hangar listed
-		# all 16 airframes.
+		# Number airframes by canonical menu display order (3", 5", 7" -> 01..03 / 16).
 		var tot := maxi(DroneCatalog.count(), 1)
-		var pos := clampi(preset_idx, 0, tot - 1)
+		var pos := DroneCatalog.display_position(preset_idx)
 		_hero_index_lbl.text = "%02d / %02d" % [pos + 1, tot]
 	_update_perf_bars(_hero_perf_bars, p)
 	_refresh_tilt_row("hero")
@@ -2464,7 +2469,7 @@ func _uman_cycle_hero(dir: int) -> void:
 	Global.drone_preset = new_idx
 	Global.menu_settings["drone_preset"] = new_idx
 	DroneCatalog.apply(new_idx)
-	if DroneCatalog.is_uman(new_idx):
+	if _selected_mode == Global.PlayMode.COMBAT and not DroneCatalog.is_combat(new_idx):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.play_mode = Global.PlayMode.TRAINING
 		Global.combat_training = false
@@ -3404,6 +3409,9 @@ func _build_play() -> void:
 			elif m_id == Global.PlayMode.COMBAT and not DroneCatalog.is_combat(Global.drone_preset):
 				DroneCatalog.apply(DroneCatalog.first_combat_index())
 				Global.menu_settings["drone_preset"] = Global.drone_preset
+				_hero_loaded_preset = -1
+				_hero_loading_preset = -1
+				_update_hero_drone_info(Global.drone_preset)
 			_selected_mode = m_id
 			Global.play_mode = _selected_mode
 			Global.menu_settings["selected_mode"] = _selected_mode
@@ -3687,8 +3695,8 @@ func _select_map(card_id: String, row: HBoxContainer = null) -> void:
 		return
 	_selected_map = card_id
 	Global.menu_settings["selected_map"] = _selected_map
-	# Нафтова платформа або фрістайл-дрони — тільки режим Фрістайл, але на будь-якій обраній карті.
-	if _is_freestyle_map(card_id) or DroneCatalog.is_uman(Global.drone_preset):
+	# Нафтова платформа — тільки режим Фрістайл.
+	if _is_freestyle_map(card_id):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.play_mode = Global.PlayMode.TRAINING
 		Global.combat_training = false
@@ -4222,14 +4230,14 @@ func _update_play_caption() -> void:
 
 
 func _update_play_modes(row: HBoxContainer) -> void:
-	var only_freestyle := (_is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset))
+	var only_freestyle := _is_freestyle_map(_selected_map)
 	if only_freestyle and _selected_mode != Global.PlayMode.TRAINING:
 		_selected_mode = Global.PlayMode.TRAINING
 		_selected_special = 0
 	for c in row.get_children():
 		if c is Button and c.has_meta("mode_id"):
 			var mid := int(c.get_meta("mode_id", -1))
-			# На Умані або для фрістайл-дронів доступний тільки Фрістайл.
+			# На нафтовій платформі доступний тільки Фрістайл; на бойових картах усі режими видимі.
 			if only_freestyle:
 				c.visible = (mid == Global.PlayMode.TRAINING)
 			else:
@@ -4308,11 +4316,6 @@ func _launch(combat_training: bool = false) -> void:
 		DroneCatalog.apply(1)
 	# Нафтова платформа — тільки фрістайл; на бойових картах у режимі БОЙОВІ авто-підбираємо бойовий дрон.
 	elif _is_freestyle_map(_selected_map):
-		_selected_mode = Global.PlayMode.TRAINING
-		Global.combat_training = false
-		_selected_special = 0
-		Global.special_mission = 0
-	elif _selected_mode != Global.PlayMode.COMBAT and DroneCatalog.is_uman(Global.drone_preset):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.combat_training = false
 		_selected_special = 0
@@ -4509,7 +4512,7 @@ func _build_drone() -> void:
 	# Include locked purchasable airframes (presets 13-15) in the showroom list
 	# so mobile players can inspect and unlock them with local coins.
 	var hangar_list: Array[int] = allowed.duplicate()
-	for idx_all in range(DroneCatalog.count()):
+	for idx_all in DroneCatalog.menu_display_order():
 		var duid := Progress.drone_unlock_id(idx_all)
 		if Progress.price_of(duid) > 0 and hangar_list.find(idx_all) < 0:
 			hangar_list.append(idx_all)
@@ -4570,7 +4573,7 @@ func _build_drone() -> void:
 				Global.drone_preset = cur_i
 				Global.menu_settings["drone_preset"] = cur_i
 				DroneCatalog.apply(cur_i)
-				if DroneCatalog.is_uman(cur_i):
+				if _selected_mode == Global.PlayMode.COMBAT and not DroneCatalog.is_combat(cur_i):
 					_selected_mode = Global.PlayMode.TRAINING
 					Global.play_mode = Global.PlayMode.TRAINING
 					Global.combat_training = false

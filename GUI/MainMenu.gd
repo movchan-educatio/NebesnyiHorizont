@@ -557,10 +557,15 @@ func _ready() -> void:
 	if _selected_mode == Global.PlayMode.COMBAT and not OS.has_environment("DRONE_COMBAT_MISSION"):
 		_selected_mission = mini(_selected_mission, Global.campaign_unlocked_mission())
 	_selected_mission = clampi(_selected_mission, 1, 4)
-	# Умань або фрістайл-дрони — тільки режим фрістайлу (без бою та туторіалу).
-	# Runtime only: do not overwrite the persisted menu selection here, or a
-	# later save would clobber the player's chosen mode with TRAINING.
-	if _is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset):
+	# Нафтова платформа — тільки режим фрістайлу (без бою та туторіалу).
+	# Стокові 3"/5"/7" у головному меню дозволяють обрати навчання, фрістайл або
+	# перейти в бойовий режим (із автопідбором бойового дрона).
+	if _is_freestyle_map(_selected_map):
+		_selected_mode = Global.PlayMode.TRAINING
+		Global.play_mode = Global.PlayMode.TRAINING
+		_selected_special = 0
+		Global.special_mission = 0
+	elif _selected_mode == Global.PlayMode.COMBAT and not DroneCatalog.is_combat(Global.drone_preset):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.play_mode = Global.PlayMode.TRAINING
 		_selected_special = 0
@@ -1147,8 +1152,9 @@ func _special_mission_def(mission_id: int) -> Dictionary:
 
 func _select_mode(mode: int) -> void:
 	mode = Global.sanitize_play_mode(mode)
-	# Умань та фрістайл-дрони літають виключно у фрістайлі.
-	if (_is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset)) and mode != Global.PlayMode.TRAINING:
+	# Нафтова платформа — виключно фрістайл. На інших картах перехід у бій
+	# автоматично підбирає бойовий дрон, якщо обраний фрістайловий 3"/5"/7".
+	if _is_freestyle_map(_selected_map) and mode != Global.PlayMode.TRAINING:
 		mode = Global.PlayMode.TRAINING
 	_selected_mode = mode
 	Global.play_mode = mode
@@ -1157,6 +1163,10 @@ func _select_mode(mode: int) -> void:
 	Global.menu_settings["selected_special"] = 0
 	if mode == Global.PlayMode.COMBAT:
 		_selected_mission = mini(_selected_mission, Global.campaign_unlocked_mission())
+		if not DroneCatalog.is_combat(Global.drone_preset):
+			DroneCatalog.apply(DroneCatalog.first_combat_index())
+			_update_drone_intel()
+			_load_drone_model()
 	Global.menu_settings["selected_mode"] = mode
 	Global.save_menu_settings()
 	_update_selection_ui()
@@ -1266,8 +1276,8 @@ func _select_map(map_id: String) -> void:
 		return
 	_selected_map = map_id
 	Global.menu_settings["selected_map"] = map_id
-	# Нафтова платформа або фрістайл-дрони — тільки режим фрістайлу.
-	if _is_freestyle_map(map_id) or DroneCatalog.is_uman(Global.drone_preset):
+	# Нафтова платформа — тільки режим фрістайлу.
+	if _is_freestyle_map(map_id):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.play_mode = Global.PlayMode.TRAINING
 		Global.menu_settings["selected_mode"] = Global.PlayMode.TRAINING
@@ -1527,8 +1537,9 @@ func _update_selection_ui() -> void:
 	if _foot_status_lbl != null and is_instance_valid(_foot_status_lbl):
 		_foot_status_lbl.text = "SKY HORIZON · TACTICAL FPV SIMULATOR · v1.20.0" if is_en else "SKY HORIZON · ТАКТИЧНИЙ FPV-СИМУЛЯТОР · v1.20.0"
 
-	# На фрістайл-карті Умань або з фрістайл-дронами доступний виключно Фрістайл.
-	var hide_combat_ui := _is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset)
+	# На фрістайл-карті (нафтова платформа) доступний виключно Фрістайл.
+	# На інших картах кнопки Бою та Навчання залишаються видимими й для стокових 3"/5"/7".
+	var hide_combat_ui := _is_freestyle_map(_selected_map)
 	if _combat_section != null:
 		_combat_section.visible = not hide_combat_ui
 	if _special_section != null:
@@ -1843,8 +1854,8 @@ func _launch_current_selection(combat_training: bool = false) -> void:
 		_selected_map = "ruins"
 		Global.special_mission = 0
 		DroneCatalog.apply(1)
-	# Умань або фрістайл-дрони — тільки фрістайл на обраній карті.
-	elif _is_freestyle_map(_selected_map) or DroneCatalog.is_uman(Global.drone_preset):
+	# Нафтова платформа — тільки фрістайл; стокові 3"/5"/7" літають у навчанні та фрістайлі.
+	elif _is_freestyle_map(_selected_map):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.special_mission = 0
 		Global.combat_training = false
@@ -2255,8 +2266,7 @@ func _cycle_drone(dir: int) -> void:
 		pos = 0
 		DroneCatalog.apply(allowed[0])
 	var new_idx := allowed[(pos + dir + allowed.size()) % allowed.size()]
-	if DroneCatalog.is_uman(new_idx) or (_selected_mode == Global.PlayMode.COMBAT \
-			and not DroneCatalog.is_combat(new_idx)):
+	if _selected_mode == Global.PlayMode.COMBAT and not DroneCatalog.is_combat(new_idx):
 		_selected_mode = Global.PlayMode.TRAINING
 		_selected_special = 0
 		Global.play_mode = Global.PlayMode.TRAINING
@@ -2277,14 +2287,15 @@ func _update_drone_intel() -> void:
 		return
 	var is_en := (LocScript.get_language() == LocScript.Language.EN)
 	var idx := Global.drone_preset
+	var display_num := DroneCatalog.display_position(idx) + 1
 	var total := DroneCatalog.count()
 	var p := DroneCatalog.preset(idx)
 	var drone_preset_name := MenuUI.translate_text(DroneCatalog.get_drone_name(idx)).to_upper()
 	var drone_tag := MenuUI.translate_text(DroneCatalog.get_drone_tag(idx))
 	if is_en:
-		_drone_title_lbl.text = "ACTIVE CRAFT [%d/%d]:  %s  [%s]" % [idx + 1, total, drone_preset_name, drone_tag]
+		_drone_title_lbl.text = "ACTIVE CRAFT [%d/%d]:  %s  [%s]" % [display_num, total, drone_preset_name, drone_tag]
 	else:
-		_drone_title_lbl.text = "АКТИВНИЙ ДРОН [%d/%d]:  %s  [%s]" % [idx + 1, total, drone_preset_name, drone_tag]
+		_drone_title_lbl.text = "АКТИВНИЙ ДРОН [%d/%d]:  %s  [%s]" % [display_num, total, drone_preset_name, drone_tag]
 
 	var total_mass: float = float(p.get("dry", 0.4)) + float(p.get("batt", 0.2)) + float(p.get("payload_mass", 0.0))
 	var is_combat: bool = bool(p.get("combat", false))
