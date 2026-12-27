@@ -42,7 +42,8 @@ const MAX_STICKERS := 32
 @export var drone_id: String = "freestyle_5"
 # Optional v4 cosmetic layer. Stable keys are independent of display names and gallery order.
 const FINISHES := ["", "ice", "stealth", "cyberpunk", "racing_red", "arctic", "forest",
-		"desert", "toxic", "royal_gold", "electric_blue", "lava", "ukraine"]
+		"desert", "toxic", "royal_gold", "electric_blue", "lava", "ukraine",
+		"galaxy", "abyss", "violet_storm", "crystal"]
 @export var finish_id: String = "":
 	set(value):
 		finish_id = value if value in FINISHES else ""

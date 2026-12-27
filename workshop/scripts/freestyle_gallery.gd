@@ -7,8 +7,9 @@ const Crystal = preload("res://workshop/shaders/freestyle_crystal.gdshader")
 const Lens = preload("res://workshop/shaders/workshop_lens_optics.gdshader")
 const SIZES := [3, 5, 7]
 const NAMES := ["Factory", "Galaxy", "Crystal", "Abyss", "Violet Storm"]
+const FINISH_IDS := ["factory", "galaxy", "crystal", "abyss", "violet_storm"]
 const ACCENTS := ["ffa453", "839aff", "d2e2eb", "33f6e2", "bb63ff"]
-const PANELS := {"accent":0, "battery":1, "carbon":2, "dark":4, "duct":6}
+const PANELS := {"accent":0, "battery":1, "carbon":2, "dark":4, "camera_housing":4, "strap":3, "antenna_cap":5, "antenna_mast":4, "landing_pad":4, "duct":6}
 
 var view := SubViewport.new()
 var studio
@@ -19,12 +20,25 @@ var sizes: Array[Button] = []
 var model: Node3D
 var camera := Camera3D.new()
 var panels: Dictionary = {}
+var neutral_parts: Array[MeshInstance3D] = []
+var neutral_orig_mats: Dictionary = {}
+var neutral_sleeve_mat: StandardMaterial3D
 var finishes: Dictionary = {}
 var current := 0
 var size_id := 5
 var five: Node3D
+var _closing := false
+var _redraw_queued := false
+var _dragging := false
+var _touches := {}
+var _pinch_dist := 0.0
+var _std_yaw := 0.61
+var _std_pitch := 0.44
+var _std_dist := 2.20
+var _std_target := Vector3(-0.049, -0.082, 0.0)
+var _picture: TextureRect
 
-static func launcher(inches: int, en: bool) -> Button:
+static func launcher(inches: int, en: bool, finish_id := "") -> Button:
 	var button := Button.new()
 	button.name = "FreestyleGallery"
 	button.text = "Freestyle  /  Studio gallery" if en else "Freestyle  /  Студійна галерея"
@@ -35,6 +49,7 @@ static func launcher(inches: int, en: bool) -> Button:
 		var gallery = new()
 		gallery.name = "Exhibition"
 		gallery.size_id = inches
+		gallery.current = maxi(0, FINISH_IDS.find(finish_id))
 		gallery.english = en
 		button.add_child(gallery)
 		gallery.tree_exited.connect(button.grab_focus,CONNECT_DEFERRED)
@@ -45,7 +60,7 @@ func _ready() -> void:
 	layer = 96
 	view.size = Vector2i(1600,1000)
 	view.own_world_3d = true
-	view.msaa_3d = Viewport.MSAA_4X
+	view.msaa_3d = Viewport.MSAA_2X if QualityManager.is_mobile_renderer() else Viewport.MSAA_4X
 	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(view)
 	studio = Studio.instantiate()
@@ -58,17 +73,46 @@ func _ready() -> void:
 	studio.get_node("RimLight").light_energy = .94
 	var lighting: Environment = studio.get_node("WorldEnvironment").environment
 	lighting.tonemap_exposure = .84
-	lighting.sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	lighting.sky.process_mode = Sky.PROCESS_MODE_AUTOMATIC if QualityManager.is_mobile_renderer() else Sky.PROCESS_MODE_QUALITY
 	view.add_child(camera)
 	camera.fov = 27.
 	camera.near = .015
 	camera.far = 20.
+	neutral_sleeve_mat = StandardMaterial3D.new()
+	neutral_sleeve_mat.albedo_color = Color("222326")
+	neutral_sleeve_mat.roughness = 0.68
 	_build_controls()
 	load_exhibit(size_id)
-	# Resolve studio reflections and initial shader pipelines before sleeping.
-	for frame in 3:
-		await RenderingServer.frame_post_draw
-		_redraw()
+	# Warm up studio reflections cleanly without overlapping post-draw coroutines.
+	_warmup_frames()
+
+func _exit_tree() -> void:
+	_closing = true
+	_redraw_queued = false
+	if is_instance_valid(_picture):
+		_picture.texture = null
+	if is_instance_valid(camera):
+		camera.environment = null
+	if is_instance_valid(five):
+		if five.get("camera") is Camera3D and is_instance_valid(five.camera):
+			five.camera.environment = null
+		five.finishes.clear()
+		five.glass.clear()
+		five.shells.clear()
+		five.kits.clear()
+	panels.clear()
+	neutral_parts.clear()
+	neutral_orig_mats.clear()
+	finishes.clear()
+	if is_instance_valid(view):
+		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+func _warmup_frames() -> void:
+	for _i in 3:
+		if _closing or not is_inside_tree():
+			return
+		_request_redraw()
+		await get_tree().process_frame
 
 func load_exhibit(inches: int) -> void:
 	if inches not in SIZES:
@@ -76,6 +120,8 @@ func load_exhibit(inches: int) -> void:
 	if inches == 5:
 		size_id = inches
 		panels.clear()
+		neutral_parts.clear()
+		neutral_orig_mats.clear()
 		finishes.clear()
 		if model:
 			model.free()
@@ -85,6 +131,7 @@ func load_exhibit(inches: int) -> void:
 		if not five:
 			five = load("res://workshop/scripts/galaxy_studio.gd").new()
 			view.add_child(five)
+		five.reset_camera()
 		select_finish(current)
 		return
 	var prefix := "Uman_Freestyle_%d" % inches
@@ -99,6 +146,8 @@ func load_exhibit(inches: int) -> void:
 		view.size = Vector2i(1600,1000)
 	size_id = inches
 	panels.clear()
+	neutral_parts.clear()
+	neutral_orig_mats.clear()
 	finishes.clear()
 	if model:
 		model.free()
@@ -126,6 +175,9 @@ func load_exhibit(inches: int) -> void:
 			panels[mi] = 3
 		elif key in ["Upgrade_U%d_AntMount" % inches, "Upgrade_U%d_VTXCap" % inches]:
 			panels[mi] = 5
+		elif key in ["Upgrade_U%d_XT60" % inches, prefix + "_wire"]:
+			neutral_parts.append(mi)
+			neutral_orig_mats[mi] = mi.material_override
 		elif key.begins_with("propeller_"):
 			panels[mi] = 5 if key.ends_with("_tips") else 4
 		elif part == "lens":
@@ -139,10 +191,28 @@ func load_exhibit(inches: int) -> void:
 			contacts.append(Vector4(p.x/r,p.z/r,.86,62.))
 	if contacts.size()==4:
 		podium.material_override.set_shader_parameter("supports",contacts)
-	camera.fov = 27.
-	camera.position = Vector3(.59,.51,-.85).normalized()*2.20
-	camera.look_at(Vector3(-.049,-.102 if inches==3 else -.082,0.))
+	_reset_std_camera()
 	select_finish(current)
+
+func _reset_std_camera() -> void:
+	_std_yaw = atan2(0.59, -0.85)
+	_std_pitch = asin(0.51 / Vector3(0.59, 0.51, -0.85).length())
+	_std_dist = 2.20
+	_std_target = Vector3(-0.049, -0.102 if size_id == 3 else -0.082, 0.0)
+	_apply_std_camera()
+
+func _apply_std_camera() -> void:
+	camera.fov = 27.0
+	var dir := Vector3(sin(_std_yaw) * cos(_std_pitch), sin(_std_pitch), cos(_std_yaw) * cos(_std_pitch))
+	camera.position = _std_target + dir * _std_dist
+	camera.look_at(_std_target, Vector3.UP)
+
+func _reset_view() -> void:
+	if five:
+		five.reset_camera()
+	else:
+		_reset_std_camera()
+	_request_redraw()
 
 func select_finish(index: int) -> void:
 	if index < 0 or index >= NAMES.size():
@@ -156,7 +226,7 @@ func select_finish(index: int) -> void:
 		tiles[i].set_pressed_no_signal(i==index)
 	for i in SIZES.size():
 		sizes[i].set_pressed_no_signal(SIZES[i]==size_id)
-	_redraw()
+	_request_redraw()
 
 func _apply_standard_finish(index: int) -> void:
 	var tint := Color(ACCENTS[index])
@@ -164,6 +234,9 @@ func _apply_standard_finish(index: int) -> void:
 		finishes[index] = _make_finish(index,tint)
 	for mi: MeshInstance3D in panels:
 		mi.material_override = finishes[index][mi]
+	for mi: MeshInstance3D in neutral_parts:
+		if is_instance_valid(mi):
+			mi.material_override = neutral_orig_mats.get(mi, null) if index == 0 else neutral_sleeve_mat
 	var deck := podium.material_override as ShaderMaterial
 	deck.set_shader_parameter("power",.69)
 	deck.set_shader_parameter("ticks",true)
@@ -196,25 +269,40 @@ func _make_finish(index: int, tint: Color) -> Dictionary:
 		shared[kind] = mat
 	return result
 
-func _redraw() -> void:
-	# The rendering server consumes UPDATE_ONCE but the local property can
-	# retain that value. Keep it explicitly idle between gallery selections.
+func _request_redraw() -> void:
+	if _closing or not is_instance_valid(view):
+		return
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
-	await RenderingServer.frame_post_draw
-	if is_instance_valid(view):
+	if _redraw_queued:
+		return
+	_redraw_queued = true
+	call_deferred("_finish_redraw")
+
+func _finish_redraw() -> void:
+	if _closing or not is_inside_tree():
+		_redraw_queued = false
+		return
+	await get_tree().process_frame
+	_redraw_queued = false
+	if not _closing and is_instance_valid(view):
 		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+func _redraw() -> void:
+	_request_redraw()
 
 func _build_controls() -> void:
 	var backdrop := ColorRect.new()
 	backdrop.color = Color("101317")
 	add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var picture := TextureRect.new()
-	picture.texture = view.get_texture()
-	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	backdrop.add_child(picture)
-	picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_picture = TextureRect.new()
+	_picture.texture = view.get_texture()
+	_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_picture.mouse_filter = Control.MOUSE_FILTER_STOP
+	_picture.gui_input.connect(_on_picture_gui_input)
+	backdrop.add_child(_picture)
+	_picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var header := HBoxContainer.new()
 	backdrop.add_child(header)
@@ -227,6 +315,11 @@ func _build_controls() -> void:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.clip_text = true
 	header.add_child(label)
+	var reset_btn := _tile("Reset" if english else "Ракурс", Color("9cb0c4"))
+	reset_btn.name = "ResetView"
+	reset_btn.toggle_mode = false
+	reset_btn.pressed.connect(_reset_view)
+	header.add_child(reset_btn)
 	for inches in SIZES:
 		var b := _tile(str(inches)+"″",Color("c9d9ea"))
 		b.name = "Size%d" % inches
@@ -240,12 +333,26 @@ func _build_controls() -> void:
 	close.pressed.connect(queue_free)
 	header.add_child(close)
 
+	var bottom_box := VBoxContainer.new()
+	bottom_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bottom_box.add_theme_constant_override("separation", 6)
+	bottom_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	backdrop.add_child(bottom_box)
+	bottom_box.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE,Control.PRESET_MODE_MINSIZE,14)
+
+	var hint := Label.new()
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.text = "Drag to orbit 360°  •  Scroll / Pinch to zoom  •  Double-click to reset" if english \
+		else "Перетягуйте для огляду 360°  •  Колесо / Pinch — масштаб  •  Подвійний клік — скинути"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_color_override("font_color", Color("8090a3"))
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_box.add_child(hint)
+
 	var footer := HFlowContainer.new()
 	footer.alignment = FlowContainer.ALIGNMENT_CENTER
-	footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	footer.add_theme_constant_override("h_separation",8)
-	backdrop.add_child(footer)
-	footer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE,Control.PRESET_MODE_MINSIZE,16)
+	bottom_box.add_child(footer)
 	for i in NAMES.size():
 		var b := _tile(NAMES[i],Color(ACCENTS[i]))
 		b.name = "Finish%d" % i
@@ -253,6 +360,60 @@ func _build_controls() -> void:
 		footer.add_child(b)
 		tiles.append(b)
 	tiles[0].grab_focus()
+
+func _on_picture_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.double_click:
+				_reset_view()
+				return
+			_dragging = mb.pressed
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_apply_zoom(0.90)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_apply_zoom(1.11)
+	elif event is InputEventMouseMotion and _dragging:
+		var mm := event as InputEventMouseMotion
+		_apply_orbit(mm.relative.x * 0.0068, mm.relative.y * 0.0052)
+	elif event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			_touches[st.index] = st.position
+			if _touches.size() == 2:
+				var pts := _touches.values()
+				_pinch_dist = (pts[0] as Vector2).distance_to(pts[1] as Vector2)
+		else:
+			_touches.erase(st.index)
+			_pinch_dist = 0.0
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		_touches[sd.index] = sd.position
+		if _touches.size() == 1:
+			_apply_orbit(sd.relative.x * 0.0075, sd.relative.y * 0.0058)
+		elif _touches.size() == 2:
+			var pts := _touches.values()
+			var d := (pts[0] as Vector2).distance_to(pts[1] as Vector2)
+			if _pinch_dist > 10.0 and d > 10.0:
+				_apply_zoom(_pinch_dist / d)
+			_pinch_dist = d
+
+func _apply_orbit(dyaw: float, dpitch: float) -> void:
+	if five:
+		five.orbit_camera(dyaw, dpitch)
+	else:
+		_std_yaw -= dyaw
+		_std_pitch = clampf(_std_pitch + dpitch, deg_to_rad(6.0), deg_to_rad(78.0))
+		_apply_std_camera()
+	_request_redraw()
+
+func _apply_zoom(factor: float) -> void:
+	if five:
+		five.zoom_camera(factor)
+	else:
+		_std_dist = clampf(_std_dist * factor, 1.25, 3.40)
+		_apply_std_camera()
+	_request_redraw()
 
 func _tile(title: String, tint: Color) -> Button:
 	var b := Button.new()

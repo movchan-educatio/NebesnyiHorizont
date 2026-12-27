@@ -63,7 +63,34 @@ void fragment() {
 		rough = finish_id == 2 || finish_id == 7 ? 0.38 : 0.245;
 		cc *= 0.55;
 		alpha = max(alpha,0.63+fresnel*0.22);
-		if (finish_id == 8 || finish_id == 11 || finish_id == 7) {
+		if (finish_id>=13 && finish_id<=16) {
+			float tip = smoothstep(0.64, 1.0, radius);
+			float fleck = texture(finish_mask, p_norm.xz * 1.45 + p_norm.xy * 0.65).b;
+			rough = 0.14 + 0.08 * fresnel;
+			cc = quality_tier == 0 ? 0.0 : 0.88;
+			if (finish_id == 13) {
+				// Galaxy: deep midnight-indigo smoked polycarbonate with subtle starlight glint
+				edge_col = mix(vec3(0.010, 0.018, 0.044), vec3(0.048, 0.036, 0.115), tip * 0.65 + fleck * 0.25);
+				alpha = clamp(0.68 + 0.24 * fresnel, 0.58, 0.92);
+				glow = vec3(0.32, 0.54, 0.94) * (0.08 * tip + 0.28 * smoothstep(0.86, 0.97, fleck) + 0.12 * fresnel);
+			} else if (finish_id == 14) {
+				// Abyss: glowing aqua-teal sea-glass polycarbonate
+				edge_col = mix(vec3(0.018, 0.20, 0.24), vec3(0.09, 0.68, 0.74), tip);
+				alpha = clamp(0.56 + 0.28 * fresnel, 0.46, 0.88);
+				glow = vec3(0.02, 0.42, 0.50) * (0.28 * tip + 0.32 * fresnel);
+			} else if (finish_id == 15) {
+				// Violet Storm: dark obsidian-violet blades with glowing rose-magenta tips
+				edge_col = mix(vec3(0.032, 0.014, 0.058), vec3(0.88, 0.068, 0.36), tip);
+				alpha = clamp(0.66 + 0.24 * fresnel, 0.56, 0.92);
+				glow = vec3(0.76, 0.035, 0.26) * tip * (0.28 + 0.58 * fresnel);
+			} else {
+				// Crystal: crisp frosted clear polycarbonate glass blades with ice-white specular rim
+				edge_col = mix(vec3(0.28, 0.33, 0.39), vec3(0.72, 0.80, 0.88), fresnel);
+				alpha = clamp(0.26 + 0.48 * fresnel, 0.24, 0.82);
+				rough = 0.11 + 0.06 * fresnel;
+				glow = vec3(0.32, 0.40, 0.48) * fresnel * 0.22;
+			}
+		} else if (finish_id == 8 || finish_id == 11 || finish_id == 7) {
 			float edge = smoothstep(0.78,1.0,radius);
 			vec3 root = secondary_color;
 			if (radius > 0.78) {

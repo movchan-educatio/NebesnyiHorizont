@@ -386,6 +386,7 @@ var _under_light: DirectionalLight3D = null
 var _floor_mesh: MeshInstance3D = null
 var _podium: MeshInstance3D
 var _design := ""
+const STUDIO_PRINTS := ["galaxy","abyss","violet_storm","crystal"]
 var _ring_tint := Color("718397")
 var _floor_mat: ShaderMaterial = null
 var _stage_props: Node3D = null
@@ -670,8 +671,11 @@ func _apply_combined_stage_visuals() -> void:
 
 
 func set_design(config: Resource, model: Node3D = null) -> void:
+	var previous := _design
 	_design = config.finish_id
 	_ring_tint = Color.from_string(config.scheme_colors.get("accent","#718397"),Color("718397"))
+	if previous != _design and (previous in STUDIO_PRINTS or _design in STUDIO_PRINTS):
+		_apply_combined_stage_visuals()
 	# The deck on a suspended-payload model is much higher than on a freestyle
 	# quad. Blur the projected arm shadows as the distance to the floor grows.
 	var feet := PackedVector4Array()
@@ -701,9 +705,12 @@ func _update_turntable() -> void:
 	_floor_mat.set_shader_parameter("ring_opacity",0.0)
 	_floor_mat.set_shader_parameter("floor_color",Color("101316"))
 	var mat := _podium.material_override as ShaderMaterial
+	mat.set_shader_parameter("studio_five",_design in STUDIO_PRINTS)
 	var cold := _design == "arctic"
 	var tint := Color("BAE4FF") if cold else _ring_tint
 	var power := 1.07 if _design in ["toxic","lava","arctic"] else 0.41
+	if _design in STUDIO_PRINTS:
+		power = .76
 	if _design in ["stealth","forest","desert",""]:
 		power = 0.0
 	mat.set_shader_parameter("accent",tint)
@@ -858,6 +865,24 @@ func _apply_quality_dependent_flags(cfg: Dictionary) -> void:
 	_env.ssil_enabled = false
 	_env.ssr_enabled = false
 	_env.sdfgi_enabled = false
+	if _design in STUDIO_PRINTS and _current_mode=="STUDIO" and _current_env_style=="studio":
+		_env.tonemap_exposure = 0.88
+		_env.ambient_light_energy = 0.36 + (0.12 if low else 0.0)
+		_key_light.light_energy = 1.26
+		_fill_light.light_energy = 0.40
+		_rim_light.light_color = Color.WHITE.lerp(_ring_tint, 0.44)
+		_rim_light.light_energy = 1.24
+		_under_light.light_energy = 0.36
+		if _photo_backdrop == "env":
+			_sky_mat.set_shader_parameter("top_color", Color(0.052, 0.064, 0.088))
+			_sky_mat.set_shader_parameter("horizon_color", Color(0.092, 0.112, 0.145))
+			_sky_mat.set_shader_parameter("bottom_color", Color(0.036, 0.044, 0.058))
+		if high and not _is_mobile and RenderingServer.get_current_rendering_method()=="forward_plus":
+			_env.ssao_enabled = true
+			_env.ssao_radius = 0.107
+			_env.ssao_intensity = 3.95
+			_env.ssao_power = 1.9
+			_env.ssao_light_affect = 0.79
 
 
 func get_active_light_count() -> int:

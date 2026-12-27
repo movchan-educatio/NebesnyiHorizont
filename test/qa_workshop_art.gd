@@ -264,7 +264,7 @@ func _parity(restart: bool) -> void:
 	var checks := 0
 	for idx in 16:
 		var uid := "Individual %02d" % idx
-		var pid_saved := Designs.PRESET_ORDER[idx%12]
+		var pid_saved := Designs.PRESET_ORDER[idx % (Designs.PRESET_ORDER.size()-1)]
 		var own := Designs.build_configuration(pid_saved,idx)
 		own.build_name = uid
 		own.set_zone_style("frame",Rig.ConfigScript.make_zone_style("#3739%02x" % (48+idx),"carbon_matte",true))
@@ -297,7 +297,7 @@ func _parity(restart: bool) -> void:
 			checks += 3
 			await get_tree().process_frame
 		# Exercise the same preview with no intervening draw or deletion frame.
-		for pid in ["lava","ice","stealth","racing_red","toxic","ukraine","factory"]:
+		for pid in ["lava","ice","stealth","racing_red","toxic","ukraine","galaxy","abyss","violet_storm","crystal","factory"]:
 			ws.apply_configuration(Designs.build_configuration(pid,idx))
 		_compare(stock,_signature(ws.get_current_model()),"%d rapid reset"%idx)
 		if Custom.save_active_config(idx,own) != OK:

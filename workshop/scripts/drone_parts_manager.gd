@@ -345,6 +345,42 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 				if actual_h > 0.004:
 					bell_h = actual_h
 
+		# Some airframes (e.g. heavy hexacopter Atlant-6) place motor cans/bells/mounts
+		# as siblings of the rotor pivot rather than children. Measure them by XZ proximity
+		# so replacement motors keep authentic diameter and seat flush on the arms.
+		var motor_span_y := 0.0
+		if orig_bell_meshes.is_empty():
+			var prox_r := span * 0.14
+			var motor_box := AABB()
+			var has_motor_box := false
+			var sib_bell_r := 0.0
+			for raw_mmi in zmap.get("motors", []):
+				var mmi := raw_mmi as MeshInstance3D
+				if mmi == null or not is_instance_valid(mmi) or mmi.mesh == null or not mmi.visible:
+					continue
+				var mxf := yaw_xf * _rel_xf(mmi, model, model_inv)
+				var mbb := mxf * mmi.get_aabb()
+				var mc := mbb.get_center()
+				var d_xz := Vector2(mc.x - orig_pos.x, mc.z - orig_pos.z).length()
+				if d_xz > prox_r:
+					continue
+				motor_box = mbb if not has_motor_box else motor_box.merge(mbb)
+				has_motor_box = true
+				var mln := String(mmi.name).to_lower()
+				if mln.contains("bell") or mln.contains("can") or mln.contains("housing"):
+					var mr2 := maxf(mbb.size.x, mbb.size.z) * 0.5
+					if mr2 > sib_bell_r:
+						sib_bell_r = mr2
+			if has_motor_box:
+				if sib_bell_r > 0.004:
+					bell_r = sib_bell_r
+				else:
+					bell_r = maxf(motor_box.size.x, motor_box.size.z) * 0.42
+				var seat_gap := orig_pos.y - motor_box.position.y
+				if seat_gap > 0.004:
+					motor_span_y = seat_gap
+					bell_h = maxf(bell_h, seat_gap * 0.72)
+
 		var is_front := orig_pos.z <= z_mid + 0.005
 		var is_left := orig_pos.x <= 0.0
 		var corner := "FL" if (is_front and is_left) else ("FR" if is_front else ("BL" if is_left else "BR"))
@@ -362,6 +398,7 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 			"orig_local_pos": pv.position,
 			"active_pos": orig_pos,
 			"orig_prop_y": prop_y,
+			"motor_span_y": motor_span_y,
 			"axis": axis,
 			"prop_origin": prop_node.position,
 			"seat": orig_pos,
@@ -966,8 +1003,11 @@ static func _apply_motors_module(mod_root: Node3D, hp: Dictionary, motor_def: Pa
 		var crown_height := (m_meshes["crown"] as ArrayMesh).get_aabb().end.y
 		var prop_plane := crown_height + 0.07
 		var hub_y := float(m.orig_prop_y)
+		var sib_span := float(m.get("motor_span_y", 0.0))
 		if hub_y > 0.001:
 			bell_s.y = hub_y / prop_plane
+		elif sib_span > 0.004:
+			bell_s.y = clampf(sib_span / prop_plane, bell_d * 0.45, bell_d * 1.45)
 		var mount_offset := hub_y - bell_s.y * prop_plane
 		var mpos: Vector3 = m.active_pos + axis * mount_offset
 		if hp.frame_sig != "frame_stock":

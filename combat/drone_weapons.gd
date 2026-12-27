@@ -26,16 +26,16 @@ const SPECS := {
 			"mass": 0.95, "cog": Vector3(0.0, -0.075, -0.02),
 			"model": "res://Assets/Models/Weapons/weapon_launcher.glb", "ammo": 4,
 			"cooldown": 1.15, "damage": 360.0, "pellets": 1, "spread": 0.008,
-			"speed": 82.0, "recoil": 3.20, "muzzle": Vector3(0.0, -0.205, -0.179),
-			"blast_radius": 7.5, "scale": 0.38, "mount_pitch": 34.0, "mount_lift": 0.018,
+			"speed": 82.0, "recoil": 3.20, "muzzle": Vector3(0.0, -0.145, -0.195),
+			"blast_radius": 7.5, "scale": 0.36, "mount_pitch": 14.0, "mount_roll": 0.0, "mount_lift": 0.0,
 			"flash_scale": 1.35, "flash_wide": Vector3(1.45, 1.45, 1.25),
 			"drum_chambers": 4},
 	"rocket": {"id": "rocket", "pod_name": "weapon_rocket", "name": "РАКЕТА", "name_en": "ROCKET POD",
 			"mass": 1.15, "cog": Vector3(0.0, -0.07, -0.02),
 			"model": "res://Assets/Models/Weapons/weapon_rocket.glb", "ammo": 6,
 			"cooldown": 1.30, "damage": 430.0, "pellets": 1, "spread": 0.006,
-			"speed": 95.0, "recoil": 3.40, "muzzle": Vector3(0.0, -0.078, -0.286),
-			"blast_radius": 8.5, "scale": 0.38, "mount_pitch": 0.0, "mount_lift": 0.014,
+			"speed": 95.0, "recoil": 3.40, "muzzle": Vector3(0.0, -0.088, -0.286),
+			"blast_radius": 8.5, "scale": 0.36, "mount_pitch": 0.0, "mount_roll": 180.0, "mount_lift": 0.0,
 			"flash_scale": 1.40, "flash_wide": Vector3(1.50, 1.50, 1.30)},
 }
 
@@ -59,10 +59,11 @@ static func get_spec(id: String) -> Dictionary:
 static func pod_mount_correction(id: String) -> Transform3D:
 	var spec: Dictionary = SPECS[normalize_id(id)]
 	var pitch_deg := float(spec.get("mount_pitch", 0.0))
+	var roll_deg := float(spec.get("mount_roll", 0.0))
 	var lift := float(spec.get("mount_lift", 0.0))
-	if is_zero_approx(pitch_deg) and is_zero_approx(lift):
+	if is_zero_approx(pitch_deg) and is_zero_approx(roll_deg) and is_zero_approx(lift):
 		return Transform3D.IDENTITY
-	return Transform3D(Basis.from_euler(Vector3(deg_to_rad(pitch_deg), 0.0, 0.0)),
+	return Transform3D(Basis.from_euler(Vector3(deg_to_rad(pitch_deg), 0.0, deg_to_rad(roll_deg))),
 			Vector3(0.0, lift, 0.0))
 
 

@@ -88,11 +88,7 @@ func run_assembly(index: int, cfg: Resource, design: String, camera: Camera3D) -
 		if pod != null:
 			check(hp.has("mounts") and hp.mounts.has("belly"), "no surface for " + wid)
 			if hp.has("mounts") and hp.mounts.has("belly"):
-				var top := -INF
-				for mesh in pod.find_children("*", "MeshInstance3D", true, false):
-					if mesh.visible and mesh.mesh != null:
-						var bounds: AABB = (model.global_transform.affine_inverse() * mesh.global_transform) * mesh.get_aabb()
-						top = maxf(top, bounds.end.y)
+				var top := DroneCatalog.mesh_highest_y(model, pod)
 				check(absf(top - hp.mounts.belly.y) < 0.0015, "pod gap " + wid)
 			var rest := pod.transform
 			DroneCatalog.apply_fpv_weapon_framing(pod, model, wid, pos, 20.0, true)

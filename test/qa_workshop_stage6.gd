@@ -1,8 +1,9 @@
 extends Node
 
 ## Automated QA & Visual Verification Suite for Drone Workshop Stage 6:
-##   1. 13 Curated Design Presets (Ice, Stealth, Cyberpunk, Racing Red, Arctic, Forest, Desert,
-##      Toxic, Royal Gold, Electric Blue, Lava, Ukraine, Factory) across Quad/Whoop/Hex/Jet,
+##   1. 17 Curated Design Presets (Ice, Stealth, Cyberpunk, Racing Red, Arctic, Forest, Desert,
+##      Toxic, Royal Gold, Electric Blue, Lava, Ukraine, Galaxy, Abyss, Violet Storm, Crystal,
+##      Factory) across Quad/Whoop/Hex/Jet,
 ##      zero flag/military decals, protected optics/copper verified, real 3D studio thumbnails
 ##   2. Single-SubViewport 3D Thumbnail Renderer + Disk/RAM Caching + Rebuild after Cache Wipe
 ##   3. Smart Design Generator (RANDOM DESIGN): all 9 harmony modes, 60/30/10 palette balance,
@@ -152,6 +153,24 @@ func _run() -> void:
 	var render_shots := (not shot_dir.is_empty()) and DisplayServer.get_name() != "headless"
 	if render_shots:
 		DirAccess.make_dir_recursive_absolute(shot_dir)
+	if "exhibit" in OS.get_cmdline_user_args():
+		Global.drone_preset = 11
+		Global.workshop_initial_preset = 11
+		var workshop := (load(WORKSHOP_SCENE) as PackedScene).instantiate() as DroneWorkshopScript
+		add_child(workshop)
+		await _wait_frames(8)
+		workshop._on_category_selected("presets")
+		if workshop._thumb_renderer != null:
+			workshop._thumb_renderer.cancel_pending()
+		await _wait_frames(6)
+		await _check_exhibit(workshop,shot_dir)
+		workshop._thumb_renderer.release_resources()
+		workshop._preview.release_resources()
+		workshop.queue_free()
+		await _wait_frames(6)
+		print("[WORKSHOP-S6-QA] EXHIBIT failures=", _failures)
+		get_tree().quit(int(_failures>0))
+		return
 
 	# Clean test sandbox state
 	CustomizationScript.clear_active_config(11)
@@ -161,18 +180,18 @@ func _run() -> void:
 	ThumbRendererScript.clear_disk_cache()
 
 	# ==================================================================
-	# 1. 13 CURATED DESIGN PRESETS AUDIT
+	# 1. 17 CURATED DESIGN PRESETS AUDIT
 	# ==================================================================
 	var all_presets := PresetDefScript.get_all_presets()
-	_check(all_presets.size() == 13, "exact 13 curated design presets registered")
+	_check(all_presets.size() == 17, "exact 17 curated design presets registered")
 	var expected_ids := [
 		"ice", "stealth", "cyberpunk", "racing_red", "arctic", "forest", "desert",
-		"toxic", "royal_gold", "electric_blue", "lava", "ukraine", "factory"
+		"toxic", "royal_gold", "electric_blue", "lava", "ukraine", "galaxy", "abyss", "violet_storm", "crystal", "factory"
 	]
 	var registered := {}
 	for preset in all_presets:
 		registered[preset.id] = true
-	_check(registered.size() == 13 and registered.has_all(expected_ids), "13 distinct IDs, including last card")
+	_check(registered.size() == 17 and registered.has_all(expected_ids), "17 distinct IDs, including last card")
 	var all_ids_match := true
 	var presets_clean_freestyle := true
 	for eid in expected_ids:
@@ -190,8 +209,8 @@ func _run() -> void:
 			var sid := str((raw_s as Dictionary).get("sticker_id", "")).to_lower()
 			if sid.begins_with("flag_") or sid.contains("trident") or sid.begins_with("tac_"):
 				presets_clean_freestyle = false
-	_check(all_ids_match, "all 13 expected preset IDs present & construct valid configs")
-	_check(presets_clean_freestyle, "all 13 presets use clean freestyle decals (zero flags/military emblems)")
+	_check(all_ids_match, "all 17 expected preset IDs present & construct valid configs")
+	_check(presets_clean_freestyle, "all 17 presets use clean freestyle decals (zero flags/military emblems)")
 
 	# Validate each current catalog entry, including wings and VTOL.
 	var cross_preset_ok := true
@@ -208,7 +227,7 @@ func _run() -> void:
 				var pt := c.get_parts()
 				if str(pt["frame"]) != "frame_stock" or str(pt["propellers"]) != "prop_stock" or str(pt["motors"]) != "motor_stock":
 					cross_preset_ok = false
-	_check(cross_preset_ok, "all 13 presets respect airframe compatibility across quad/whoop/hex/jet")
+	_check(cross_preset_ok, "all 17 presets respect airframe compatibility across quad/whoop/hex/jet")
 
 	# ==================================================================
 	# 2. SMART DESIGN GENERATOR (9 MODES, 60/30/10, 6 LOCKS)
@@ -387,7 +406,7 @@ func _run() -> void:
 	await _wait_frames(6)
 	_check(ws._active_presets_editor != null, "WorkshopPresetsEditor mounts on PRESETS tab")
 
-	# Wait for single-SubViewport 3D thumbnail renderer to finish all 13 preset thumbnails!
+	# Wait for single-SubViewport 3D thumbnail renderer to finish all 17 preset thumbnails!
 	if render_shots and ws._thumb_renderer != null:
 		var guard := 0
 		while ws._thumb_renderer.is_busy() and guard < 180:
@@ -414,6 +433,7 @@ func _run() -> void:
 			"preset_stealth_%s.png" % BuildManagerScript.get_thumbnail_cache_key(11, PresetDefScript.build_configuration("stealth", 11, "freestyle_5"))
 		))
 		_check(rebuilt_any, "3D studio thumbnail cache rebuilds automatically after deletion")
+		await _check_exhibit(ws,shot_dir)
 
 	var model := preview.get_current_model()
 	var signature := {}
@@ -449,7 +469,7 @@ func _run() -> void:
 	await _capture(shot_dir,"00_ice_gallery.png")
 	if render_shots:
 		await _gallery_controls(ws,shot_dir)
-	# Shot 1: Presets Gallery UI with all 13 real 3D studio thumbnails + Royal Gold applied
+	# Shot 1: Presets Gallery UI with all 17 real 3D studio thumbnails + Royal Gold applied
 	ws._on_design_preset_selected("royal_gold")
 	if render_shots and ws._thumb_renderer != null:
 		var g1 := 0
@@ -685,3 +705,22 @@ func _run() -> void:
 
 	print("[WORKSHOP-S6-QA] COMPLETE failures=", _failures)
 	get_tree().quit(1 if _failures > 0 else 0)
+
+
+func _check_exhibit(ws: DroneWorkshopScript, dir: String) -> void:
+	ws._on_design_preset_selected("galaxy")
+	if ws._thumb_renderer != null:
+		ws._thumb_renderer.cancel_pending()
+	await _wait_frames(5)
+	var launcher := ws._active_presets_editor.find_child("FreestyleGallery",true,false) as Button
+	_check(launcher != null, "Freestyle gallery is accessible with Galaxy selected")
+	if launcher:
+		launcher.pressed.emit()
+		await _wait_frames(6)
+		var exhibit := launcher.get_node_or_null("Exhibition")
+		_check(exhibit != null and exhibit.size_id == 5 and exhibit.five != null
+				and exhibit.five.edition == 1, "Galaxy opens the matching Blender exhibit")
+		if exhibit:
+			await _capture(dir,"13_galaxy_exhibit.png")
+			exhibit.queue_free()
+		await _wait_frames(2)

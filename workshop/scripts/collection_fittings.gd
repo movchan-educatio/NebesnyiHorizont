@@ -50,8 +50,10 @@ static func sync(model: Node3D, cls: Dictionary, hp: Dictionary, design: String,
 		var name := String(mi.name)
 		var stock: bool = hp.preset_index in [0,10,11,12]
 		var pack := zone == "battery" and (name == "ModBattery_Pack" or stock and (name.ends_with("_battery") or name.ends_with("Material_001_0")))
-		var frame: bool = stock and zone == "frame" and name.to_lower().contains("carbon") and hp.frame_sig == "frame_stock" and design != "ice" and not "acc_arm_guards" in parts.accessories
-		var cage: bool = name == "Uman_Freestyle_5_accent" and not parts.cam_customized and parts.camera == "cam_stock"
+		# Uman v3 GLBs (10/11/12) have authentic CNC arm inlays and curved carbon camera cheeks;
+		# keep overlay frame boxes only on legacy Grim-7 (0).
+		var frame: bool = hp.preset_index == 0 and zone == "frame" and name.to_lower().contains("carbon") and hp.frame_sig == "frame_stock" and design != "ice" and not "acc_arm_guards" in parts.accessories
+		var cage := false
 		var cap := stock and name.ends_with("VTXCap") and design == "stealth"
 		if not (pack or frame or cage or cap):
 			continue
@@ -131,7 +133,10 @@ func _pack(box: AABB, design: String, modular: bool, idx: int) -> void:
 	# Keep the replacement pack's printed label and end caps exposed.
 	for side: float in [-1.0,1.0]:
 		var wall := c+x*side*0.98
-		if design in ["forest","desert","racing_red","royal_gold","cyberpunk","electric_blue","ukraine"]:
+		if design in ["galaxy","abyss","violet_storm","crystal"]:
+			for end: float in [-1,1]:
+				_plate(wall+z*end*.88,y*.96,z*side*.068,h*.76,GUARD)
+		elif design in ["forest","desert","racing_red","royal_gold","cyberpunk","electric_blue","ukraine"]:
 			var kind := GRIP if design == "forest" else GUARD
 			for end: float in [-1,1]:
 				_plate(wall+z*end*0.898,y*0.94,z*side*0.082,h,kind)
@@ -149,6 +154,9 @@ func _pack(box: AABB, design: String, modular: bool, idx: int) -> void:
 		elif design == "arctic":
 			if not modular:
 				_plate(c+z*side*0.992,x*side*0.90,y*0.88,h*0.7,PAINT)
+			else:
+				for end: float in [-1,1]:
+					_plate(wall+z*end*0.89,y*0.92,z*side*0.065,h*0.70,GUARD)
 		elif design in ["lava","toxic"]:
 			var bar := 0.44 if not modular else 0.51
 			# Return the two hoops over the pack, at the existing strap stations.
@@ -172,7 +180,7 @@ func _pack(box: AABB, design: String, modular: bool, idx: int) -> void:
 				else:
 					_plate(nose,x*side*0.75,y*0.75,h,RIB)
 					_plate(nose+z*side*0.03,x*side*0.52,y*0.17,h,CLAMP)
-		if not modular and design in ["stealth","arctic"] and idx == 10:
+		if false and not modular and design in ["stealth","arctic"] and idx == 10:
 			_plate(c+y*0.98+z*side*0.44,z*0.115,x,h,GRIP)
 	if design == "stealth" and not modular:
 		_plate(c+y*0.98,z*0.31,x*0.94,h,PAINT,h*1.1)

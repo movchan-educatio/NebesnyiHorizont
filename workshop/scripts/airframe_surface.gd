@@ -34,12 +34,23 @@ func mounts(span: float, center: Vector3, motors: Array) -> Dictionary:
 	var mounts_by_zone := {}
 	var up := Vector3.UP * span * 2.0
 	var back := Vector3.BACK * span * 2.0
+	var best_belly := Vector3.INF
 	for frac: float in [0.0, 0.025, -0.025, 0.06, -0.06, 0.12]:
 		var origin := center + Vector3.BACK * span * frac
 		var bottom := probe(origin - up * 0.5, up)
-		if bottom.is_finite():
-			mounts_by_zone["belly"] = bottom
-			break
+		if bottom.is_finite() and (not best_belly.is_finite() or bottom.y < best_belly.y):
+			best_belly = bottom
+	# If centerline cutouts let the upward ray pass through to the upper deck
+	# (e.g. Quad-5 bottom slot), sample the flanking belly rails at ±3.5% span.
+	if not best_belly.is_finite() or best_belly.y > center.y:
+		for side: float in [-1.0, 1.0]:
+			for frac: float in [0.0, 0.04, -0.04]:
+				var origin := center + Vector3.RIGHT * side * span * 0.035 + Vector3.BACK * span * frac
+				var bottom := probe(origin - up * 0.5, up)
+				if bottom.is_finite() and (not best_belly.is_finite() or bottom.y < best_belly.y):
+					best_belly = Vector3(center.x, bottom.y, bottom.z)
+	if best_belly.is_finite():
+		mounts_by_zone["belly"] = best_belly
 	for frac: float in [0.0, -0.03, 0.03, -0.06, 0.06, -0.12, 0.12]:
 		var at := center + Vector3.UP * span * frac
 		var front := probe(at - back * 0.5, back)

@@ -2084,7 +2084,7 @@ func _on_reset_design_pressed() -> void:
 
 
 # ==============================================================================
-# STAGE 6 INSPECTOR: 13 DESIGN PRESETS, SMART GENERATOR & MY BUILDS
+# STAGE 6 INSPECTOR: 17 DESIGN PRESETS, SMART GENERATOR & MY BUILDS
 # ==============================================================================
 func _populate_presets_inspector() -> void:
 	var hdr := ThemeTokens.make_label(

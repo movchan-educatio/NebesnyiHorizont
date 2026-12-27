@@ -13,6 +13,10 @@ uniform sampler2D source_ao_tex : filter_linear_mipmap, repeat_enable;
 uniform vec4 source_ao_channel = vec4(0.0);
 uniform vec4 source_rough_channel = vec4(0.0,1.0,0.0,0.0);
 
+#define WORKSHOP_FLEET
+#include "res://workshop/shaders/studio_art.gdshaderinc"
+#undef WORKSHOP_FLEET
+
 float stripe(float d, float width) {
 	float aa = max(fwidth(d), 0.002);
 	return (1.0 - smoothstep(width-aa, width+aa, abs(d))) * min(1.0,1.6*width/aa);
@@ -87,6 +91,9 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 	bool cap = finish_zone == 7;
 	int fitting = tag < -40.5 && tag > -46.5 ? int(round(-tag-40.0)) : 0;
 	float angle = clamp(abs(dot(eye,axis*sign(p))),0.0,1.0);
+	bool studio = finish_id >= 13 && finish_id <= 16;
+	vec3 accent = finish_id==13 ? vec3(.25,.44,.92) : (finish_id==14 ?
+		vec3(.025,.76,.82) : (finish_id==15 ? vec3(.66,.12,.91) : vec3(.74,.83,.91)));
 	if (fitting >= 2) {
 		vec2 f = abs(face);
 		float lip_mask = smoothstep(0.85,1.0,max(f.x,f.y));
@@ -96,7 +103,62 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 		rough = 0.33;
 		coat = 0.12;
 		col = vec3(0.054,0.061,0.068);
-		if (finish_id == 3) {
+		if (studio && fitting==2) {
+			vec2 xy = face*.50;
+			float inner = 1.0 - smoothstep(0.76, 0.94, max(f.x, f.y));
+			if (finish_id==13) {
+				vec3 neb = cloud(xy * 1.15);
+				float st = crisp_stars(xy * 18.0) + 0.35 * crisp_stars(xy * 34.0);
+				col = neb * 0.62;
+				glow += (neb * 0.56 + vec3(.78,.87,1.) * st * 0.75) * inner;
+				rough = .17;
+				coat = .78;
+				met = .22;
+			} else if (finish_id==14) {
+				float caust = abs(sin(xy.x*8.5+mist(xy*3.6)*5.5)+cos(xy.y*8.5+mist(xy*2.4)*6.2));
+				col = vec3(.003,.038,.052) + vec3(.004,.11,.15) * exp(-10.*caust);
+				vec3 jel = medusa(xy * 1.38 - vec2(0.0, 0.16));
+				col += jel * 0.25;
+				glow += (jel * 0.78 + vec3(.01,.26,.34) * exp(-12.*caust) * 0.45) * inner;
+				rough = .15;
+				coat = .82;
+				met = .18;
+			} else if (finish_id==15) {
+				vec3 strm = storm(xy * 1.15);
+				col = strm * 0.55;
+				glow += strm * 0.64 * inner;
+				rough = .17;
+				coat = .76;
+				met = .24;
+			} else {
+				// Precision dark-slate micro-PCB with silver SMD chips & gold traces under clear glass.
+				vec2 pcb = face * vec2(1.0, 1.0);
+				float smd_x = stripe(abs(pcb.x) - 0.36, 0.17);
+				float smd_y = stripe(fract(pcb.y * 2.0 + 0.5) - 0.5, 0.22);
+				float smd = smd_x * smd_y * inner;
+				float pad = stripe(abs(abs(pcb.x) - 0.36) - 0.19, 0.032) * smd_y * inner;
+				float bus = stripe(abs(pcb.x) - 0.66, 0.028) * inner;
+				float trace = stripe(fract((pcb.x + pcb.y * 0.45) * 6.0) - 0.5, 0.022) * inner;
+				col = vec3(.032,.048,.056);
+				col = mix(col, vec3(.22,.26,.31), smd * 0.85);
+				col = mix(col, vec3(.68,.46,.19), clamp(pad + bus + trace * 0.35, 0.0, 1.0));
+				rough = .12 + 0.08 * smd;
+				coat = .90;
+				met = mix(.28, .82, clamp(smd + pad + bus, 0.0, 1.0));
+				glow += vec3(.62,.76,.88) * (rim * 0.14 + lip_mask * 0.08);
+			}
+			col *= 1.0 - lip_mask * 0.58;
+			col = mix(col, vec3(.16,.18,.21), bolt);
+			col *= 1.0 - stripe(stud - 0.11, 0.025) * 0.78;
+			return;
+		} else if (studio && fitting >= 3) {
+			col = finish_id == 16 ? vec3(.44,.48,.53) : vec3(.042,.048,.056);
+			met = finish_id == 16 ? .86 : .74;
+			rough = finish_id == 16 ? .25 : .32;
+			coat = .18;
+			col *= 1.0 - lip_mask * 0.40;
+			return;
+		} else if (finish_id == 3) {
 			col = mix(vec3(0.017),vec3(0.58,0.014,0.19),stripe(face.x,0.28));
 		} else if (finish_id == 4) {
 			col = mix(vec3(0.49,0.012,0.024),vec3(0.57),lip_mask);
@@ -198,6 +260,199 @@ void apply_finish(vec3 p, vec3 axis, vec3 dp, vec3 dn, float rim, vec3 eye, int 
 	float thread = stripe(lane+width*1.68,width*0.16);
 	float rail = stripe(lane-width*1.28,width*0.14);
 	float bevel = smoothstep(0.72,1.0,edge);
+	if (studio) {
+		// Studio Showcase finishes (Galaxy, Abyss, Violet Storm, Crystal):
+		// Keep carbon arms & mechanical housings dark, architectural, and razor-sharp
+		// so luminous hero artwork on batteries, wings, canopies, ducts & inlays pops.
+		vec2 metric = abs(dn.y)>.57 ? dp.xz : (abs(dn.x)>abs(dn.z) ? dp.zy : dp.xy);
+		if (strap) {
+			float weave_s = .68 + .16 * cos(740.0 * metric.x) * cos(740.0 * metric.y);
+			float piping = smoothstep(0.76, 0.90, max(abs(uv.x), abs(uv.y)));
+			col = vec3(.026,.029,.036) * weave_s;
+			col = mix(col, accent * 0.28, piping * 0.45);
+			rough = 0.84;
+			met = 0.0;
+			coat = 0.0;
+			return;
+		}
+		if (bell || finish_zone==5 || finish_zone==10) {
+			float brush = bell ? (hash(vec2(floor(metric.y*2000.), floor(metric.x*42.))) - 0.5)
+				* (1.0 - smoothstep(.35, 1.15, fwidth(metric.y) * 2000.)) : 0.0;
+			bool silver_hw = (finish_id == 16);
+			vec3 base_hw = silver_hw ? (bell ? vec3(.34,.38,.43) : vec3(.22,.25,.29))
+				: (bell ? vec3(.052,.058,.074) : vec3(.028,.033,.042));
+			met = silver_hw ? (bell ? .88 : .72) : (bell ? .84 : .52);
+			rough = (silver_hw ? (bell ? .24 : .32) : (bell ? .29 : .40)) + .048 * brush;
+			coat = silver_hw ? .24 : .16;
+			float trim = bell ? stripe(abs(p.y) - .72, .038) : (lip * .24);
+			col = mix(base_hw * (.90 + .14 * brush), accent * (silver_hw ? .60 : .38), trim);
+			glow += accent * (.038 * rim + (silver_hw ? .018 : .070) * trim);
+			return;
+		}
+		if (frame) {
+			// Crisp 2x2 twill carbon chassis (never smeared with noisy prints!)
+			vec2 u = mat2(vec2(.849,.529), vec2(-.529,.849)) * metric * 520.0;
+			vec2 loc_u = fract(u) - 0.5;
+			float warp = step(2.0, mod(floor(u.x) - floor(u.y), 4.0));
+			float transverse = mix(loc_u.x, loc_u.y, warp);
+			float crown = cos(transverse * 3.14159);
+			float aa = 1.0 - smoothstep(.52, 1.44, length(fwidth(u)));
+			float weave = mix(.78, (.34 + .76 * crown) * mix(.64, 1.24, warp), aa);
+			vec3 carbon_tint = finish_id == 16 ? vec3(.026,.031,.039) : vec3(.018,.022,.029);
+			col = carbon_tint * weave;
+			met = .16;
+			rough = .44 - .095 * weave * aa;
+			coat = .14;
+			// Only subtle anodized bevel kiss on dark carbon frame
+			glow += accent * (rim * .038 + thread * .022 * float(broad));
+			return;
+		}
+
+		// Aspect-preserving local coordinates for hero surfaces (battery, wings, panels, ducts, domes)
+		vec2 face_dim = axis.y > 0.62 ? part_span.zx : (axis.x > 0.62 ? part_span.zy : part_span.xy);
+		float dim_ref = max(max(face_dim.x, face_dim.y), 0.025);
+		vec2 pack_aspect = clamp(face_dim / dim_ref, vec2(0.45), vec2(1.0));
+		float scale = max(.085, max(part_span.x, max(part_span.y, part_span.z)));
+		vec2 xy;
+		if (pack || cap) {
+			xy = uv * 0.52 * pack_aspect;
+		} else if (wing) {
+			xy = vec2(across, along) * vec2(1.65, 1.45);
+		} else if (duct) {
+			// Smooth cylindrical unwrap around duct circumference & height (zero snow stretching!)
+			float d_ang = atan(dp.z, dp.x + 0.00001);
+			float d_y = (dp.y - part_origin.y) / max(part_span.y, 0.015);
+			xy = vec2(d_ang * 0.34, d_y * 0.58);
+		} else if (panel && airframe_id >= 10 && airframe_id <= 12) {
+			// Give every flush CNC arm inlay & deck tile its own rich centered artwork patch
+			vec2 tile_grid = metric * 7.2;
+			vec2 tile_id = floor(tile_grid);
+			vec2 tile_uv = (fract(tile_grid) - 0.5) * 0.88;
+			xy = tile_uv + vec2(hash(tile_id) - 0.5, hash(tile_id + 13.7) - 0.5) * 0.18;
+		} else {
+			xy = metric / scale;
+		}
+
+		// Clean edge frame / dark clearcoat bevel vignette on enclosed packs & panels
+		float border_d = max(abs(uv.x), abs(uv.y));
+		float pack_frame = pack ? smoothstep(0.76, 0.96, border_d) : (duct ? smoothstep(0.78, 0.97, abs((dp.y - part_origin.y) / max(part_span.y * 0.5, 0.008))) : 0.0);
+		// Metric star coordinates so star density is physically identical across 3" whoops & 2.8m hexes
+		vec2 star_coord = duct ? vec2(atan(dp.z, dp.x + 0.00001) * 3.8, (dp.y - part_origin.y) * 26.0) : (metric * 22.0);
+
+		float coverage = (pack || cap || wing || duct) ? 1.0 : (panel ? 0.92 : (finish_zone == 8 ? 0.32 : 0.14));
+		vec3 ink = vec3(0.0);
+		float glow_scale = 0.46;
+		if (finish_id == 13) {
+			// GALAXY: deep indigo cosmos + rich diagonal violet/cyan nebula + crisp pinpoint stars
+			vec2 neb_uv = xy + vec2(0.04 * sin(float(airframe_id)), 0.03);
+			ink = cloud(neb_uv * (pack ? 1.15 : 1.0));
+			float st = crisp_stars(star_coord) + 0.32 * crisp_stars(star_coord * 1.95 + vec2(7.3, 2.1));
+			ink += vec3(.78,.86,1.0) * st * (duct ? 0.42 : 0.68);
+			ink *= 1.0 - 0.52 * pack_frame;
+			glow_scale = duct ? 0.34 : 0.48;
+		} else if (finish_id == 14) {
+			// ABYSS: pelagic deep-sea bioluminescence + silky water caustics + undistorted jellyfish
+			vec2 w_uv = xy * 3.6;
+			float water = mist(w_uv);
+			float lace = abs(sin(w_uv.x * 2.4 + water * 6.2) + cos(w_uv.y * 2.5 + water * 5.6));
+			float bubbles = crisp_stars(star_coord * 0.85);
+			ink = vec3(.002,.024,.042) + vec3(.003,.15,.20) * water * water;
+			ink += vec3(.02,.52,.62) * exp(-10.5 * lace) * 0.42 + accent * bubbles * 0.36;
+			// Only place jellyfish on faces with clean proportion (never stretched across entire wings/tiny hoods!)
+			if (pack && axis.y < 0.55) {
+				vec2 m_uv = vec2(uv.x * pack_aspect.x, uv.y * pack_aspect.y) * 1.18 - vec2(0.0, 0.16);
+				ink += medusa(m_uv) * 0.88 * (1.0 - pack_frame * 0.7);
+			} else if (cap) {
+				ink += medusa(uv * 1.05 - vec2(0.0, 0.14)) * 0.72;
+			} else if (wing && abs(dn.y) > 0.65) {
+				// Clean dorsal aspect-locked jellyfish emblem on aircraft wing center-spine
+				vec2 w_emblem = vec2(dp.x, dp.z + 0.05) * 6.4 - vec2(0.0, 0.15);
+				float emblem_mask = 1.0 - smoothstep(0.65, 1.05, length(w_emblem));
+				ink += medusa(w_emblem) * 0.74 * emblem_mask;
+			}
+			ink *= 1.0 - 0.48 * pack_frame;
+			glow_scale = duct ? 0.38 : 0.50;
+		} else if (finish_id == 15) {
+			// VIOLET STORM: deep obsidian-violet enamel + high-voltage forked plasma bolts
+			vec2 st_uv = xy * (pack ? 1.18 : 1.05);
+			ink = storm(st_uv);
+			float sparks = crisp_stars(star_coord * 1.05);
+			ink += vec3(.78,.28,1.0) * sparks * 0.38;
+			ink *= 1.0 - 0.52 * pack_frame;
+			glow_scale = duct ? 0.36 : 0.50;
+		} else {
+			// CRYSTAL: smoked polycarbonate glass enclosure with recessed brushed-nickel cells,
+			// precision copper side busbars on batteries, and cool glass Fresnel rim (no tin stripes!).
+			vec2 inner_uv = xy;
+			if (tier >= 1 && pack) {
+				inner_uv += eye.xy * 0.026 * (1.0 - lip);
+			}
+			if (pack) {
+				float cell_pos = inner_uv.y * 6.2;
+				float cell_gap = stripe(fract(cell_pos + 0.5) - 0.5, 0.055);
+				float cell_shade = 0.55 + 0.45 * cos(fract(cell_pos) * 6.28318);
+				vec3 cell_metal = mix(vec3(.12,.145,.18), vec3(.42,.47,.53), cell_shade);
+				// Clean vertical copper busbar rails along the pack outer framing edges only
+				float bus_rail = stripe(abs(uv.x) - 0.78, 0.048) * (1.0 - smoothstep(0.84, 0.94, abs(uv.y)));
+				float pcb_top = axis.y > 0.62 ? 1.0 : 0.0;
+				vec3 top_board = mix(vec3(.042,.058,.068), vec3(.28,.33,.39),
+					stripe(fract(uv.x * 3.0) - 0.5, 0.22) * stripe(fract(uv.y * 4.0) - 0.5, 0.20));
+				vec3 inside = mix(cell_metal * (1.0 - 0.72 * cell_gap), top_board, pcb_top);
+				inside = mix(inside, vec3(.68,.35,.13), bus_rail * (1.0 - pcb_top));
+				// Smoked glass shell tint + frosted chamfer border
+				ink = mix(inside, vec3(.06,.08,.105), 0.28 + 0.42 * pack_frame);
+				ink += vec3(.42,.52,.62) * (rim * 0.38 + lip * 0.14);
+			} else if (cap) {
+				// Smoked glass dome with recessed copper helical coil inside
+				float coil = stripe(fract(uv.y * 5.0) - 0.5, 0.18) * (1.0 - smoothstep(0.45, 0.75, abs(uv.x)));
+				ink = mix(vec3(.07,.09,.12), vec3(.72,.38,.15), coil);
+				ink += vec3(.46,.58,.68) * rim * 0.42;
+			} else if (panel && !duct && airframe_id >= 10 && airframe_id <= 12) {
+				// Recessed dark-slate micro-PCB arm & deck inlays with silver SMD chips & gold traces
+				vec2 pcb = metric * 14.0;
+				vec2 cell = fract(pcb) - 0.5;
+				float smd = (1.0 - smoothstep(0.18, 0.24, abs(cell.x))) * (1.0 - smoothstep(0.14, 0.20, abs(cell.y)));
+				float pad = (1.0 - smoothstep(0.24, 0.30, abs(cell.x))) * (1.0 - smoothstep(0.12, 0.17, abs(cell.y))) * (1.0 - smd);
+				float trace = stripe(fract((pcb.x + pcb.y * 0.5) * 2.0) - 0.5, 0.045);
+				ink = vec3(.032,.048,.058);
+				ink = mix(ink, vec3(.28,.33,.39), smd * 0.88);
+				ink = mix(ink, vec3(.72,.48,.20), clamp(pad * 0.92 + trace * 0.28, 0.0, 1.0));
+				ink += vec3(.52,.64,.76) * (rim * 0.32 + lip * 0.12);
+			} else if (duct) {
+				// Seamless periodic frosted crystal duct (zero atan wrap seam!)
+				float d_ang = atan(dp.z, dp.x + 0.00001);
+				float d_y = (dp.y - part_origin.y) / max(part_span.y, 0.015);
+				float rib = 0.24 * pow(0.5 + 0.5 * cos(d_ang * 12.0), 6.0) + 0.18 * stripe(fract(d_y * 3.0) - 0.5, 0.04);
+				ink = mix(vec3(.075,.095,.122), vec3(.24,.29,.35), clamp(0.34 + rib, 0.0, 1.0));
+				ink = mix(ink, vec3(.035,.045,.058), pack_frame * 0.65);
+				ink += vec3(.48,.58,.68) * (rim * 0.34 + lip * 0.12);
+			} else {
+				// Frosted smoked crystal panels, ducts & wings: dark architectural glass with subtle inner ribs
+				float rib = stripe(fract(xy.x * 4.5) - 0.5, 0.032) * 0.35 + stripe(fract(xy.y * 4.5) - 0.5, 0.025) * 0.20;
+				float micro_seam = max(sash * 0.28, thread * 0.55);
+				ink = mix(vec3(.075,.095,.122), vec3(.24,.29,.35), clamp(0.32 + rib + micro_seam * 0.5, 0.0, 1.0));
+				ink = mix(ink, vec3(.035,.045,.058), pack_frame * 0.65);
+				ink += vec3(.48,.58,.68) * (rim * 0.34 + lip * 0.12);
+			}
+			glow_scale = 0.0;
+		}
+
+		float weight = clamp(coverage * (1.0 - 0.16 * bevel), 0.0, 1.0);
+		if (finish_id == 16) {
+			col = mix(col, ink, weight);
+			rough = mix(rough, pack ? .11 + .06 * pack_frame : .14 + .08 * lip, weight);
+			met = mix(met, pack ? .48 : .36, weight);
+			coat = mix(coat, .90, weight);
+			glow += vec3(.62,.74,.86) * (rim * 0.13 + pack_frame * 0.04) * weight;
+		} else {
+			col = mix(col, ink * 0.56 + vec3(.006,.009,.015), weight);
+			rough = mix(rough, .165 + .075 * max(lip, pack_frame), weight);
+			met = mix(met, .22, weight);
+			coat = mix(coat, .74, weight);
+			glow += ink * glow_scale * weight + accent * (rim * .068 + thread * .032);
+		}
+		return;
+	}
 	if (broad) {
 		col *= 0.84+0.16*smoothstep(-0.25,0.24,dp.y-dp.z+dp.x*0.13);
 	}

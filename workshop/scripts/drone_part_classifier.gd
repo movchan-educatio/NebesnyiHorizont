@@ -629,6 +629,8 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 		return "battery_strap"
 	if _preset_index in [14,15] and mname.begins_with("vtx_antenna_"):
 		return "antenna"
+	if is_uman and mname.begins_with("motor_") and mname.ends_with("_nut"):
+		return "hardware"
 	# The mounting plate and lower trim are part of the arm, not a rotating shell.
 	if _preset_index == 15 and mname.begins_with("motor_") and (mname.ends_with("_mountplate") or mname.ends_with("_base")):
 		return "hardware"
@@ -733,6 +735,8 @@ static func _classify_mesh(mi: MeshInstance3D, _preset_index: int, is_uman: bool
 
 
 static func _is_payload_warhead_mesh(lower_name: String) -> bool:
+	if lower_name == "bomb_rack_beam" or lower_name == "bomb_rack_plate":
+		return false
 	if lower_name.contains("morkva") or lower_name.contains("provoloka") \
 			or lower_name.contains("detonator") or lower_name.contains("warhead") \
 			or lower_name.contains("pg7") or lower_name.contains("payloadmesh") \

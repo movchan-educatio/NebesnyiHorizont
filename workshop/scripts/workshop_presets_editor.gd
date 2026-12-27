@@ -2,7 +2,7 @@ class_name WorkshopPresetsEditor
 extends VBoxContainer
 
 ## Unified Right-Panel Inspector for DRONE WORKSHOP Stage 6 (Sections 19, 20 & 21):
-##   - Sub-tab 1: DESIGN PRESETS (13 curated styles with real 3D studio model thumbnails)
+##   - Sub-tab 1: DESIGN PRESETS (curated styles with real 3D studio model thumbnails)
 ##   - Sub-tab 2: RANDOM DESIGN GENERATOR (9 harmony modes, 60/30/10 palette bar, 6 parameter locks)
 ##   - Sub-tab 3: MY BUILDS (Save, custom name, duplicate, rename, confirmed delete,
 ##     favorites, real 3D studio thumbnails, load/set active, restore factory)
@@ -32,7 +32,7 @@ const FavoritesScript = preload("res://workshop/scripts/workshop_favorites.gd")
 const DesignCodeScript = preload("res://workshop/scripts/workshop_design_code.gd")
 
 const SUBTABS := [
-	{"id": "presets", "icon_id": "cat_presets", "ua": "СТИЛІ (13)", "en": "PRESETS"},
+	{"id": "presets", "icon_id": "cat_presets", "ua": "СТИЛІ", "en": "PRESETS"},
 	{"id": "generator", "icon_id": "dice", "ua": "ГЕНЕРАТОР", "en": "RANDOM"},
 	{"id": "builds", "icon_id": "star_filled", "ua": "ЗБІРКИ", "en": "BUILDS"},
 ]
@@ -135,7 +135,9 @@ func _rebuild_ui() -> void:
 		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(42))
 		b.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
 		var txt := str(st["en" if en else "ua"])
-		if sid == "builds" and build_cnt > 0:
+		if sid == "presets":
+			txt += " (%d)" % PresetDefScript.PRESET_ORDER.size()
+		elif sid == "builds" and build_cnt > 0:
 			txt += " (%d)" % build_cnt
 		b.text = txt
 		ThemeTokens.apply_button(b, "selected" if sid == _active_subtab else "ghost", 8, ThemeTokens.gap(7), ThemeTokens.gap(5))
@@ -165,23 +167,24 @@ func _rebuild_ui() -> void:
 
 
 # ==============================================================================
-# SUB-TAB 1: 12 CURATED DESIGN PRESETS WITH REAL 3D STUDIO THUMBNAILS
+# SUB-TAB 1: CURATED DESIGN PRESETS WITH REAL 3D STUDIO THUMBNAILS
 # ==============================================================================
 func _build_presets_tab() -> void:
 	var en := ThemeTokens.is_en()
 	# This viewer works on its own stock GLBs. Never pass the active build.
 	if _drone_preset_idx in [10, 11, 12]:
 		const Gallery = preload("res://workshop/scripts/freestyle_gallery.gd")
-		var launch := Gallery.launcher(Gallery.SIZES[_drone_preset_idx - 10], en)
+		var finish := _working_config.finish_id if _working_config != null else ""
+		var launch := Gallery.launcher(Gallery.SIZES[_drone_preset_idx - 10], en, finish)
 		launch.custom_minimum_size.y = ThemeTokens.btn_h(44)
 		launch.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 		ThemeTokens.apply_button(launch, "default", 8)
 		_body_box.add_child(launch)
 	var info := ThemeTokens.make_label(
 		ThemeTokens.tx(
-			"13 цілісних студійних стилів із підібраними PBR-матеріалами, лівреями, наклейками, деталями та LED.",
-			"13 curated studio styles combining PBR finishes, liveries, decals, compatible parts & LEDs."
-		),
+			"%d студійних стилів із підібраними PBR-матеріалами, лівреями, наклейками, деталями та LED.",
+			"%d curated studio styles combining PBR finishes, liveries, decals, compatible parts & LEDs."
+		) % PresetDefScript.PRESET_ORDER.size(),
 		ThemeTokens.fs(14), ThemeTokens.text_secondary(), "ui"
 	)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -193,7 +196,7 @@ func _build_presets_tab() -> void:
 
 	var all_p_btn := Button.new()
 	all_p_btn.name = "PresetsFilterAllBtn"
-	all_p_btn.text = ThemeTokens.tx("Усі стилі (13)", "All Presets (13)")
+	all_p_btn.text = ThemeTokens.tx("Усі стилі (%d)", "All Presets (%d)") % PresetDefScript.PRESET_ORDER.size()
 	all_p_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	all_p_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(40))
 	all_p_btn.add_theme_font_size_override("font_size", ThemeTokens.fs(14))

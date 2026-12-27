@@ -270,9 +270,9 @@ func _clear_built_children() -> void:
 
 func _build() -> void:
 	_built_kind = kind
-	var dark := Color(0.18, 0.19, 0.15)
-	var metal := Color(0.30, 0.31, 0.26)
-	var olive := Color(0.12, 0.14, 0.055)
+	var dark := Color(0.16, 0.17, 0.16)
+	var metal := Color(0.46, 0.49, 0.52)
+	var olive := Color(0.17, 0.21, 0.11)
 	match kind:
 		"120mm":
 			_build_82mm(0.060, 0.40, 0.18, olive, metal)
@@ -372,13 +372,15 @@ func _add_cone(radius: float, height: float, pos: Vector3, color: Color) -> Mesh
 	return mi
 
 
-func _mat(color: Color) -> StandardMaterial3D:
-	var key := "%.3f|%.3f|%.3f" % [color.r, color.g, color.b]
+func _mat(color: Color, metallic: float = 0.28, roughness: float = 0.44) -> StandardMaterial3D:
+	var key := "%.3f|%.3f|%.3f|%.2f|%.2f" % [color.r, color.g, color.b, metallic, roughness]
 	if _shared_mats.has(key):
 		return _shared_mats[key] as StandardMaterial3D
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
-	m.roughness = 0.72
+	m.metallic = metallic
+	m.roughness = roughness
+	m.metallic_specular = 0.54
 	_shared_mats[key] = m
 	return m
 

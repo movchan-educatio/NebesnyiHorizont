@@ -378,7 +378,8 @@ const PRESETS := [
 		"fpv_cam_near": 0.012,
 		"fpv_cam_pos": Vector3(0.0, 0.042, -0.026), "fpv_cam_pitch": 14.5,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
-		"keep_native_props": true, "uman_only": true,
+		"keep_native_props": true, "keep_authored_colors": true,
+		"preserve_native_rotor_materials": true, "uman_only": true,
 	},
 	{
 		"id": "freestyle_5", "parts_profile": 9, "audio_kind": 12,
@@ -392,7 +393,7 @@ const PRESETS := [
 		"info": "Універсальний фрістайл-квадрокоптер із відкритими гвинтами. Оптимальний для трюків на набережній і в парку: чутливі стіки, виразний шум моторів і видимі обертові пропелери.",
 		"info_en": "Versatile freestyle quad with exposed props. Ideal for tricks along the waterfront and in the park: crisp sticks, strong motor sound and clearly visible spinning propellers.",
 		"dry": 0.38, "batt": 0.24, "kv": 2450, "torque": 1450.0, "rpm": 34000.0,
-		"prop_d": 5.0, "prop_p": 4.5, "blades": 4, "rate": 850, "motor_size": 2207,
+		"prop_d": 5.0, "prop_p": 4.5, "blades": 3, "rate": 850, "motor_size": 2207,
 		"payload": 0, "payload_mass": 0.0, "combat": false, "has_drop": false,
 		"kamikaze": false, "twr": 6.5,
 		"battery_chemistry": 1, "battery_mah": 1500.0,
@@ -405,7 +406,8 @@ const PRESETS := [
 		"fpv_cam_near": 0.015,
 		"fpv_cam_pos": Vector3(0.0, 0.054, -0.052), "fpv_cam_pitch": 16.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
-		"keep_native_props": true, "uman_only": true,
+		"keep_native_props": true, "keep_authored_colors": true,
+		"preserve_native_rotor_materials": true, "uman_only": true,
 	},
 	{
 		"id": "freestyle_7", "parts_profile": 6, "audio_kind": 13,
@@ -434,7 +436,8 @@ const PRESETS := [
 		# z=-0.052 frames both spinning 7" front props cleanly in the lower corners.
 		"fpv_cam_pos": Vector3(0.0, 0.048, -0.052), "fpv_cam_pitch": 14.0,
 		"fpv_quad_ufds": true, "fpv_show_airframe": true,
-		"keep_native_props": true, "uman_only": true,
+		"keep_native_props": true, "keep_authored_colors": true,
+		"preserve_native_rotor_materials": true, "uman_only": true,
 	},
 	# --- Три нові керовані дрони з пакета FPV kamikaze (KT-0 / KT-3 / KT-5) ---
 	# Моделі метричні, ніс -Z, upper +Y. Їхні GLB мають окремі лопаті без
@@ -1238,7 +1241,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	# replaces their dark carbon palette with light industrial textures.
 	if not bool(p.get("keep_authored_colors", false)):
 		GlbMaterialUtilsScript.ensure_pbr(model)
-	if index >= 10 and index <= 12:
+	if index >= 10 and index <= 12 and not bool(p.get("keep_authored_colors", false)):
 		apply_uman_drone_materials(model, index)
 	if bool(p.get("keep_authored_colors", false)):
 		apply_pack_colors(model)
@@ -1263,6 +1266,7 @@ func attach_model(parent: Node3D, index: int, prefer_hq: bool = false) -> Node3D
 	model.set_meta("preset_index", index)
 	DronePropellerSystem.setup_propellers(model, index,
 			float(p.get("prop_d", 5.0)), int(p.get("blades", 3)))
+	_ensure_grim7_warhead_split(model)
 	_ensure_grim7m_warhead_split(model)
 	_strip_ukraine_markings(model)
 	_apply_composite_detail(model, index)
@@ -1340,7 +1344,7 @@ func sync_body_collider_to_model(drone: Node, model: Node3D, _index: int = -1) -
 		body_col.position.y = center_y
 
 
-func _mesh_xf_in(node: Node3D, ancestor: Node) -> Transform3D:
+static func _mesh_xf_in(node: Node3D, ancestor: Node) -> Transform3D:
 	var xf := Transform3D.IDENTITY
 	var cur: Node = node
 	while cur != null and cur != ancestor:
@@ -1376,6 +1380,9 @@ func _mount_active_weapon(model: Node3D, index: int) -> void:
 
 
 static func is_warhead_mesh_name(lower_name: String, source_glb: String = "") -> bool:
+	# Keep heavy hexacopter structural drop-rack pylon beams/plates intact as the belly mount!
+	if lower_name == "bomb_rack_beam" or lower_name == "bomb_rack_plate":
+		return false
 	if lower_name.contains("morkva") or lower_name.contains("provoloka") \
 			or lower_name.contains("styazka") or lower_name.contains("detonator") \
 			or lower_name.contains("warhead") or lower_name.contains("pg7") \
@@ -1477,6 +1484,108 @@ static func _build_filtered_mesh(arrays: Array, indices: PackedInt32Array,
 	if mat != null:
 		out.surface_set_material(0, mat)
 	return out
+
+
+## grim7.glb bakes its floating silver nose fuze cap and two underbelly warhead
+## zip-tie straps into Object_Material_003_0 alongside upper frame hardware.
+## Split those disconnected underbelly components into a toggleable Grim7_WarheadParts mesh once.
+static func _ensure_grim7_warhead_split(model: Node3D) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	if model.has_meta("grim7_wh_split"):
+		return
+	var src_glb := str(model.get_meta("source_glb")) if model.has_meta("source_glb") else ""
+	if not src_glb.ends_with("grim7.glb"):
+		return
+	model.set_meta("grim7_wh_split", true)
+	var obj3: MeshInstance3D = null
+	for child in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi != null and not _is_under_mounted_weapon(mi, model) and mi.name == "Object_Material_003_0":
+			obj3 = mi
+			break
+	if obj3 == null or obj3.mesh == null or obj3.mesh.get_surface_count() == 0:
+		return
+	var src_mesh := obj3.mesh
+	var arrays := src_mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_VERTEX or not (arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+		return
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	if verts.is_empty():
+		return
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if (arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] is PackedInt32Array) else PackedInt32Array()
+	var tri_count := indices.size() / 3 if not indices.is_empty() else verts.size() / 3
+	if tri_count <= 0:
+		return
+	var rel_xf := _mesh_xf_in(obj3, model)
+	var pos_to_tris: Dictionary = {}
+	for t in range(tri_count):
+		var base := t * 3
+		for k in range(3):
+			var vi := indices[base + k] if not indices.is_empty() else (base + k)
+			var p := verts[vi]
+			var key := Vector3i(roundi(p.x * 10000.0), roundi(p.y * 10000.0), roundi(p.z * 10000.0))
+			if pos_to_tris.has(key):
+				(pos_to_tris[key] as Array).append(t)
+			else:
+				pos_to_tris[key] = [t]
+	var visited := PackedByteArray()
+	visited.resize(tri_count)
+	visited.fill(0)
+	var is_wh_tri := PackedByteArray()
+	is_wh_tri.resize(tri_count)
+	is_wh_tri.fill(0)
+	var wh_tri_count := 0
+	var queue: Array[int] = []
+	for start_t in range(tri_count):
+		if visited[start_t] != 0:
+			continue
+		visited[start_t] = 1
+		queue.clear()
+		queue.append(start_t)
+		var comp: Array[int] = []
+		var min_y := 1e9
+		var max_y := -1e9
+		var head := 0
+		while head < queue.size():
+			var cur := queue[head]
+			head += 1
+			comp.append(cur)
+			var base := cur * 3
+			for k in range(3):
+				var vi := indices[base + k] if not indices.is_empty() else (base + k)
+				var p := verts[vi]
+				var mp := rel_xf * p
+				if mp.y < min_y:
+					min_y = mp.y
+				if mp.y > max_y:
+					max_y = mp.y
+				var key := Vector3i(roundi(p.x * 10000.0), roundi(p.y * 10000.0), roundi(p.z * 10000.0))
+				for nb_v in pos_to_tris.get(key, []):
+					var nb := int(nb_v)
+					if visited[nb] == 0:
+						visited[nb] = 1
+						queue.append(nb)
+		if min_y < -0.025 and max_y < -0.002:
+			for t in comp:
+				is_wh_tri[t] = 1
+				wh_tri_count += 1
+	if wh_tri_count == 0 or wh_tri_count >= tri_count:
+		return
+	var mat := src_mesh.surface_get_material(0)
+	var keep_mesh := _build_filtered_mesh(arrays, indices, is_wh_tri, 0, mat)
+	var wh_mesh := _build_filtered_mesh(arrays, indices, is_wh_tri, 1, mat)
+	if keep_mesh == null or wh_mesh == null:
+		return
+	obj3.mesh = keep_mesh
+	var wh_mi := MeshInstance3D.new()
+	wh_mi.name = "Grim7_WarheadParts"
+	wh_mi.mesh = wh_mesh
+	wh_mi.transform = obj3.transform
+	wh_mi.material_override = obj3.material_override
+	wh_mi.cast_shadow = obj3.cast_shadow
+	wh_mi.visible = obj3.visible
+	obj3.get_parent().add_child(wh_mi)
 
 
 ## grim7m.glb bakes its underbelly warhead into Object_4 alongside the frame/battery.
@@ -1582,6 +1691,7 @@ static func _ensure_grim7m_warhead_split(model: Node3D) -> void:
 static func set_warhead_meshes_visible(model: Node3D, show_wh: bool) -> void:
 	if model == null or not is_instance_valid(model):
 		return
+	_ensure_grim7_warhead_split(model)
 	_ensure_grim7m_warhead_split(model)
 	var src_glb := str(model.get_meta("source_glb")) if model.has_meta("source_glb") else ""
 	for child in model.find_children("*", "Node3D", true, false):
@@ -1604,9 +1714,11 @@ static func refresh_workshop_mount(model: Node3D) -> void:
 	var custom: bool = hp.get("frame_sig", "frame_stock") != "frame_stock"
 	var payload: Array[MeshInstance3D] = []
 	var top := -INF
+	var solid_top := -INF
 	for child in model.find_children("*", "MeshInstance3D", true, false):
 		var part := child as MeshInstance3D
-		if part.mesh == null or _is_under_mounted_weapon(part, model) or not is_warhead_mesh_name(String(part.name).to_lower()):
+		var lname := String(part.name).to_lower()
+		if part.mesh == null or _is_under_mounted_weapon(part, model) or not is_warhead_mesh_name(lname):
 			continue
 		if not part.has_meta("factory_payload_pos"):
 			part.set_meta("factory_payload_pos", part.position)
@@ -1616,16 +1728,46 @@ static func refresh_workshop_mount(model: Node3D) -> void:
 			payload.append(part)
 			var box := (model.global_transform.affine_inverse() * part.global_transform) * part.get_aabb()
 			top = maxf(top, box.end.y)
+			if not lname.contains("wire") and not lname.contains("provoloka"):
+				solid_top = maxf(solid_top, box.end.y)
+	var seat_top := solid_top if is_finite(solid_top) else top
 	for part in payload:
-		var dy: float = mounts.belly.y - top + 0.001
+		var dy: float = mounts.belly.y - seat_top + 0.001
 		part.position += part.get_parent_node_3d().global_basis.inverse() * model.global_basis.y * dy
 		part.set_meta("base_wh_pos", part.position)
+
+
+## Exact highest vertex Y of all visible meshes under `node`, measured in `root` local space.
+## Avoids AABB corner inflation when a weapon pod is pitched (e.g. 40mm launcher at 34 deg).
+static func mesh_highest_y(root: Node3D, node: Node3D) -> float:
+	if root == null or node == null or not root.is_inside_tree():
+		return -INF
+	var top := -INF
+	var inv := root.global_transform.affine_inverse()
+	for child in node.find_children("*", "MeshInstance3D", true, false):
+		var part := child as MeshInstance3D
+		if part == null or part.mesh == null or not part.visible:
+			continue
+		var xf := inv * part.global_transform
+		var found_vert := false
+		for s in range(part.mesh.get_surface_count()):
+			var arr := part.mesh.surface_get_arrays(s)
+			if arr.size() > Mesh.ARRAY_VERTEX and arr[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+				var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+				for v in verts:
+					top = maxf(top, (xf * v).y)
+					found_vert = true
+		if not found_vert:
+			var box := xf * part.get_aabb()
+			top = maxf(top, box.end.y)
+	return top
 
 
 ## Mount transform (in target_node-local space) for the weapon pod.  Measured in
 ## the parent (airframe) space by walking local transforms, so it works the same
 ## inside or outside the SceneTree and cancels the model's own yaw/fit scale.
 static func _compute_weapon_mount(target_node: Node3D, scale_mult: float) -> Transform3D:
+	_ensure_grim7_warhead_split(target_node)
 	_ensure_grim7m_warhead_split(target_node)
 	var src_glb := str(target_node.get_meta("source_glb")) if target_node.has_meta("source_glb") else ""
 	var authored: Transform3D = target_node.get_meta("catalog_local_xf", target_node.transform)
@@ -1658,7 +1800,7 @@ static func _compute_weapon_mount(target_node: Node3D, scale_mult: float) -> Tra
 	var span := 0.36
 	if has_frame and frame_box.size.length() > 0.01:
 		span = maxf(frame_box.size.x, frame_box.size.z)
-	var airframe_scale := clampf(span / 0.36, 0.72, 2.2) * scale_mult
+	var airframe_scale := clampf(span / 0.36, 0.56, 2.2) * scale_mult
 	var mount_pos := Vector3(0.0, -0.048 * airframe_scale, 0.0)
 	if has_wh:
 		mount_pos = Vector3(wh_box.get_center().x, minf(wh_box.end.y, -0.008),
@@ -1692,6 +1834,7 @@ static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
 		target_node.remove_child(old)
 		old.queue_free()
 	if weapon_id != "none" and target_node.has_meta("preset_index"):
+		_ensure_grim7_warhead_split(target_node)
 		_ensure_grim7m_warhead_split(target_node)
 		preload("res://workshop/scripts/drone_parts_manager.gd").ensure_stock_mounts(
 				target_node, int(target_node.get_meta("preset_index")))
@@ -1739,20 +1882,82 @@ static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
 			player.seek(0.0, true)
 	for node in weapon.find_children("*", "GeometryInstance3D", true, false):
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Seat the highest visible point of the corrected pod against the belly.
+	# Seat the highest visible vertex of the corrected pod flush against the belly,
+	# and add a CNC anodized Picatinny belly clamp (MountBracket_BellyClamp, hidden in FPV)
+	# so every weapon visually bolts solidly into the drone's carbon belly plate.
 	var hp: Dictionary = target_node.get_meta("workshop_hardpoints", {})
 	if (hp.get("mounts", {}) as Dictionary).has("belly") and target_node.is_inside_tree():
-		var top := -INF
-		var inv := target_node.global_transform.affine_inverse()
-		for node in weapon.find_children("*", "MeshInstance3D", true, false):
-			var part := node as MeshInstance3D
-			if part.mesh != null and part.visible:
-				var box := (inv * part.global_transform) * part.get_aabb()
-				top = maxf(top, box.end.y)
+		var top := mesh_highest_y(target_node, weapon)
 		if is_finite(top):
 			weapon.position.y += local_xf.origin.y - top + 0.001
+			_attach_weapon_belly_clamp(target_node, weapon, local_xf.origin.y + 0.001)
 	weapon.set_meta("third_person_xf", weapon.transform)
 	return weapon
+
+
+static var _shared_clamp_mat: StandardMaterial3D = null
+
+
+static func _attach_weapon_belly_clamp(target_node: Node3D, weapon: Node3D, belly_top_y: float) -> void:
+	var old_b := weapon.get_node_or_null("MountBracket_BellyClamp")
+	if old_b != null:
+		weapon.remove_child(old_b)
+		old_b.queue_free()
+	var hp_c: Dictionary = target_node.get_meta("workshop_hardpoints", {})
+	var yaw_off := float(hp_c.get("yaw_offset", 0.0))
+	var yaw_basis := Basis(Vector3.UP, yaw_off)
+	var yaw_inv := Basis(Vector3.UP, -yaw_off)
+	var inv := Transform3D(yaw_basis, Vector3.ZERO) * target_node.global_transform.affine_inverse()
+	var wbox := AABB()
+	var first := true
+	for child in weapon.find_children("*", "MeshInstance3D", true, false):
+		var part := child as MeshInstance3D
+		if part == null or part.mesh == null or not part.visible:
+			continue
+		var xf := inv * part.global_transform
+		var b := xf * part.get_aabb()
+		wbox = b if first else wbox.merge(b)
+		first = false
+	if first or wbox.size.length() < 0.01:
+		return
+	if _shared_clamp_mat == null:
+		_shared_clamp_mat = StandardMaterial3D.new()
+		_shared_clamp_mat.albedo_color = Color(0.11, 0.125, 0.15)
+		_shared_clamp_mat.metallic = 0.84
+		_shared_clamp_mat.roughness = 0.30
+	var root_b := Node3D.new()
+	root_b.name = "MountBracket_BellyClamp"
+	weapon.add_child(root_b)
+	# Convert aligned airframe coordinates cleanly into weapon local space (works for any model_yaw!).
+	var aligned_to_weapon := weapon.transform.affine_inverse() * Transform3D(yaw_inv, Vector3.ZERO)
+	var pad_w := clampf(wbox.size.x * 0.38, 0.012, 0.088)
+	var pad_l := clampf(wbox.size.z * 0.36, 0.030, 0.22)
+	var pad_h := clampf(wbox.size.y * 0.085, 0.0030, 0.014)
+	var strut_h := clampf(wbox.size.y * 0.26, 0.007, 0.044)
+	var ctr_x := wbox.get_center().x
+	var ctr_z := wbox.get_center().z
+	# Top CNC adapter rail sitting flush at belly_top_y (zero overshoot above belly!)
+	var rail := MeshInstance3D.new()
+	rail.name = "MountBracket_Rail"
+	var rm := BoxMesh.new()
+	rm.size = Vector3(pad_w, pad_h, pad_l)
+	rail.mesh = rm
+	rail.material_override = _shared_clamp_mat
+	rail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rail.transform = aligned_to_weapon * Transform3D(Basis.IDENTITY, Vector3(ctr_x, belly_top_y - pad_h * 0.5, ctr_z))
+	root_b.add_child(rail)
+	# Twin machined clamping stanchions bridging rail down cleanly into weapon receiver
+	for s_z in [-0.30, 0.30]:
+		var st := MeshInstance3D.new()
+		st.name = "MountBracket_Stanchion"
+		var sm := BoxMesh.new()
+		sm.size = Vector3(pad_w * 0.58, strut_h, pad_l * 0.18)
+		st.mesh = sm
+		st.material_override = _shared_clamp_mat
+		st.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		st.transform = aligned_to_weapon * Transform3D(Basis.IDENTITY,
+				Vector3(ctr_x, belly_top_y - pad_h - strut_h * 0.42, ctr_z + pad_l * s_z))
+		root_b.add_child(st)
 
 
 ## Positions a mounted weapon relative to the active camera mode in Drone space.
@@ -2387,6 +2592,26 @@ static func _enhance_drone_pbr_finish(model: Node3D, _index: int) -> void:
 				dup.clearcoat_enabled = true
 				dup.clearcoat = 0.90
 				dup.clearcoat_roughness = 0.04
+			elif is_warhead_mesh_name(mname):
+				# Authentic painted cast-steel ordnance finish (prevent flat matte/metallic cardboard look!)
+				if key.contains("detonator") or key.contains("pjeza") or key.contains("fuze") or key.contains("copper") or key.contains("collar") or key.contains("steel") or key.contains("provoloka"):
+					dup.metallic = clampf(maxf(dup.metallic, 0.82), 0.78, 0.94)
+					dup.roughness = clampf(dup.roughness, 0.24, 0.36)
+					dup.metallic_specular = 0.68
+				elif key.contains("styazka") or key.contains("izolenta") or key.contains("strap"):
+					dup.metallic = 0.04
+					dup.roughness = clampf(dup.roughness, 0.62, 0.82)
+				else:
+					# Painted ordnance steel casing (olive / dark grey enamel over cast steel)
+					dup.metallic = clampf(minf(dup.metallic, 0.34), 0.20, 0.34)
+					dup.roughness = clampf(dup.roughness, 0.36, 0.50)
+					dup.metallic_specular = 0.52
+					dup.clearcoat_enabled = true
+					dup.clearcoat = 0.16
+					dup.clearcoat_roughness = 0.34
+					if _index == 13 and dup.albedo_texture == null and dup.albedo_color.g > dup.albedo_color.r * 1.4:
+						# Replace flat bright mint-green paper tint on Wraith warhead with authentic olive-drab steel
+						dup.albedo_color = Color(0.18, 0.22, 0.13)
 			elif key.contains("motor") or is_motor_bell or key.contains("alu") or key.contains("metal") or key.contains("steel") or key.contains("nozzle") or key.contains("turbine") or key.contains("brass") or key.contains("titanium") or key.contains("bolt") or key.contains("screw") or key.contains("shaft"):
 				dup.metallic = maxf(dup.metallic, 0.80)
 				dup.roughness = clampf(dup.roughness, 0.22, 0.38)

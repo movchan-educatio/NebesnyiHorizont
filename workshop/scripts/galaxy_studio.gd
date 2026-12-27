@@ -32,6 +32,13 @@ var edition := 0
 var surface := ShaderMaterial.new()
 var left_strip: DirectionalLight3D
 var right_strip: DirectionalLight3D
+var _base_az := deg_to_rad(43.76)
+var _base_el := deg_to_rad(26.45)
+var _base_dist := 456.0
+var _cur_az := deg_to_rad(43.76)
+var _cur_el := deg_to_rad(26.45)
+var _cur_dist := 456.0
+var _focal_ratio := 4.12
 
 func _ready() -> void:
 	drone = Model.instantiate()
@@ -68,17 +75,31 @@ func _ready() -> void:
 	camera.environment = _environment()
 	camera.near = .08
 	camera.far = 14.
-	# Match the four projected rotor centres in the 1344 x 756 reference.
-	var az := deg_to_rad(43.76)
-	var elevation := deg_to_rad(26.45)
-	var focus := Vector3(sin(az),0,cos(az))
-	var distance := 456.
-	var focal_px := distance*4.12
-	camera.position = distance*UNIT*(cos(elevation)*focus+sin(elevation)*Vector3.UP)
-	camera.fov = rad_to_deg(2.*atan(378./focal_px))
-	camera.look_at(Vector3.ZERO)
-	camera.rotate_object_local(Vector3.RIGHT,-atan(57./focal_px))
+	reset_camera()
 	camera.make_current()
+
+func reset_camera() -> void:
+	_cur_az = _base_az
+	_cur_el = _base_el
+	_cur_dist = _base_dist
+	_apply_camera()
+
+func orbit_camera(delta_yaw: float, delta_pitch: float) -> void:
+	_cur_az -= delta_yaw
+	_cur_el = clampf(_cur_el + delta_pitch, deg_to_rad(6.0), deg_to_rad(78.0))
+	_apply_camera()
+
+func zoom_camera(factor: float) -> void:
+	_cur_dist = clampf(_cur_dist * factor, 240.0, 680.0)
+	_apply_camera()
+
+func _apply_camera() -> void:
+	var focus := Vector3(sin(_cur_az), 0.0, cos(_cur_az))
+	var focal_px := _base_dist * _focal_ratio
+	camera.position = _cur_dist * UNIT * (cos(_cur_el) * focus + sin(_cur_el) * Vector3.UP)
+	camera.fov = rad_to_deg(2.0 * atan(378.0 / focal_px))
+	camera.look_at(Vector3.ZERO)
+	camera.rotate_object_local(Vector3.RIGHT, -atan(57.0 / focal_px))
 
 func _print(kind: int) -> ShaderMaterial:
 	var finish := ShaderMaterial.new()
@@ -116,7 +137,7 @@ func _environment() -> Environment:
 	var shader := ShaderMaterial.new()
 	shader.shader = SkyBoxes
 	sky.sky_material = shader
-	sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	sky.process_mode = Sky.PROCESS_MODE_AUTOMATIC if QualityManager.is_mobile_renderer() else Sky.PROCESS_MODE_QUALITY
 	e.sky = sky
 	e.background_mode = Environment.BG_COLOR
 	e.background_color = Color("121620")

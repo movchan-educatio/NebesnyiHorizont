@@ -383,9 +383,13 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 
 		# Protected zones NEVER accept paint, liveries, or stickers!
 		if PartClassifier.is_protected_zone(zone_id):
-			# These separate GLB meshes contain insulation only. Never recolour
-			# combined harnesses, connectors, boards or motor windings.
-			if zone_id == "protected_tech" and String(mi.name) in ["Uman_Freestyle_3_wire","Uman_Freestyle_5_wire","Uman_Freestyle_7_wire","Upgrade_Grim7_LeadR"]:
+			# These separate GLB meshes contain insulation or accent-borrowed XT60 plugs only.
+			# Never recolour combined harnesses, boards or motor windings.
+			if zone_id == "protected_tech" and String(mi.name) in [
+				"Uman_Freestyle_3_wire", "Uman_Freestyle_5_wire", "Uman_Freestyle_7_wire",
+				"Upgrade_U3_XT60", "Upgrade_U5_XT60", "Upgrade_U7_XT60",
+				"Upgrade_Grim7_LeadR",
+			]:
 				if config.finish_id.is_empty():
 					_restore_mesh_factory(mi,snapshot.get(mi.get_instance_id(),{}))
 				else:
@@ -502,7 +506,7 @@ static func _bind_modular_finish(mi: MeshInstance3D, finish: String, tier: int, 
 	if idx <= 0:
 		return
 	mat.set_shader_parameter("finish_zone", 8 if blade else (7 if cap else 4))
-	if idx in [1,6,7,8,9,11]:
+	if idx in [1,6,7,8,9,11,13,14,15,16]:
 		mat.set_shader_parameter("finish_mask", TexLibScript.get_finish_mask())
 
 
@@ -696,7 +700,7 @@ static func _apply_surface(mi: MeshInstance3D, s: int, airframe: int, zone_id: S
 		var bounds := mi.get_aabb()
 		smat.set_shader_parameter("part_center", bounds.get_center())
 		smat.set_shader_parameter("part_extent", (bounds.size*0.5).max(Vector3.ONE*0.000001))
-		if finish_idx in [1,6,7,8,9,11]:
+		if finish_idx in [1,6,7,8,9,11,13,14,15,16]:
 			smat.set_shader_parameter("finish_mask", TexLibScript.get_finish_mask())
 	if use_translucent:
 		var eff_rough_t := clampf(def.roughness + rough_off, 0.04, 0.98)

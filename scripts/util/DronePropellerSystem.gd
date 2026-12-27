@@ -86,6 +86,7 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 	# Уманські фрістайл-дрони мають власні деталізовані гвинти з хрестиком —
 	# не підміняємо їх загальними prop_pN з drone_parts.glb.
 	var keep_native := bool(DroneCatalog.preset(preset_index).get("keep_native_props", false))
+	var preserve_native_rotors := bool(DroneCatalog.preset(preset_index).get("preserve_native_rotor_materials", false))
 
 	var p := DroneCatalog.preset(preset_index)
 
@@ -177,9 +178,12 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 		if prop_node != null:
 			spin_rot = _flat_rotation(prop_node)
 			if keep_native:
-				# Рідні гвинти вже в метрах/Y-up — лише легка нормалізація розміру.
-				_normalise_prop_size(prop_node, eff_prop_d)
-				_apply_prop_tint(prop_node, preset_index)
+				if preserve_native_rotors:
+					_ensure_double_sided_prop(prop_node)
+				else:
+					# Рідні гвинти вже в метрах/Y-up — лише легка нормалізація розміру.
+					_normalise_prop_size(prop_node, eff_prop_d)
+					_apply_prop_tint(prop_node, preset_index)
 			elif _parts_available():
 				_replace_prop(prop_node, preset_index, eff_prop_d, blades, spin_rot)
 			else:
@@ -187,7 +191,8 @@ static func setup_propellers(model: Node3D, preset_index: int, prop_d: float = 5
 				_apply_prop_tint(prop_node, preset_index)
 		if motor_node != null:
 			if keep_native:
-				_apply_motor_tint(motor_node, prop_node, preset_index)
+				if not preserve_native_rotors:
+					_apply_motor_tint(motor_node, prop_node, preset_index)
 			elif _parts_available():
 				_replace_motor(motor_node, prop_node, preset_index, spin_rot)
 			else:
