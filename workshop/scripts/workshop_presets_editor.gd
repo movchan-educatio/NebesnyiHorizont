@@ -169,6 +169,14 @@ func _rebuild_ui() -> void:
 # ==============================================================================
 func _build_presets_tab() -> void:
 	var en := ThemeTokens.is_en()
+	# This viewer works on its own stock GLBs. Never pass the active build.
+	if _drone_preset_idx in [10, 11, 12]:
+		const Gallery = preload("res://workshop/scripts/freestyle_gallery.gd")
+		var launch := Gallery.launcher(Gallery.SIZES[_drone_preset_idx - 10], en)
+		launch.custom_minimum_size.y = ThemeTokens.btn_h(44)
+		launch.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
+		ThemeTokens.apply_button(launch, "default", 8)
+		_body_box.add_child(launch)
 	var info := ThemeTokens.make_label(
 		ThemeTokens.tx(
 			"13 цілісних студійних стилів із підібраними PBR-матеріалами, лівреями, наклейками, деталями та LED.",
