@@ -24,6 +24,7 @@ var finishes: Dictionary = {}
 var current := 0
 var size_id := 5
 var five: StudioFive
+var galaxy: Node3D
 
 static func launcher(inches: int, en: bool) -> Button:
 	var button := Button.new()
@@ -150,6 +151,26 @@ func select_finish(index: int) -> void:
 	if index < 0 or index >= NAMES.size():
 		return
 	current = index
+	# Load the high-detail GLB only when this particular exhibit is selected.
+	var show_galaxy := size_id == 5 and index == 1
+	if show_galaxy and not galaxy:
+		galaxy = load("res://workshop/scripts/galaxy_studio.gd").new()
+		view.add_child(galaxy)
+	elif not show_galaxy and galaxy:
+		galaxy.free()
+		galaxy = null
+		camera.make_current()
+	model.visible = not show_galaxy
+	studio.visible = not show_galaxy
+	if not show_galaxy:
+		_apply_standard_finish(index)
+	for i in NAMES.size():
+		tiles[i].set_pressed_no_signal(i==index)
+	for i in SIZES.size():
+		sizes[i].set_pressed_no_signal(SIZES[i]==size_id)
+	_redraw()
+
+func _apply_standard_finish(index: int) -> void:
 	var tint := Color(ACCENTS[index])
 	if five:
 		five.apply(index,tint)
@@ -166,11 +187,6 @@ func select_finish(index: int) -> void:
 	rim.light_color = Color.WHITE.lerp(tint,.57 if five else .45)
 	rim.rotation_degrees = Vector3(-17,67,0) if five else Vector3(-16,-148,0)
 	rim.light_energy = 1.43 if five else .94
-	for i in NAMES.size():
-		tiles[i].set_pressed_no_signal(i==index)
-	for i in SIZES.size():
-		sizes[i].set_pressed_no_signal(SIZES[i]==size_id)
-	_redraw()
 
 func _make_finish(index: int, tint: Color) -> Dictionary:
 	# Reuse the same material RIDs on return so coincident edges retain draw order.

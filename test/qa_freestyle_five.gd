@@ -31,6 +31,15 @@ func _capture() -> void:
 	for id in indices:
 		var i := id.to_int()
 		gallery.tiles[i].pressed.emit()
+		if i==1:
+			if not gallery.galaxy or gallery.galaxy.get("assigned")!=6 or gallery.model.visible:
+				push_error("Galaxy model or finish missing")
+				get_tree().quit(1)
+				return
+			# Settle the new camera's reflection map before reading its viewport.
+			for frame in 4:
+				await RenderingServer.frame_post_draw
+			gallery._redraw()
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		var shot := _image(gallery)
