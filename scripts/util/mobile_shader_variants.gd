@@ -9,6 +9,11 @@ const RIG_PROGRAMS := [
 	"res://maps/oil_rig/shaders/ocean_water.gdshader",
 	"res://maps/oil_rig/shaders/flame.gdshader",
 ]
+const NON_SHADER_SWITCHES := {
+	&"render_priority": true,
+	&"stencil_reference": true,
+}
+
 var _programs := {}
 var _variants := {}
 var _switches: Array[StringName] = []
@@ -37,21 +42,36 @@ func capture(scene: Node) -> void:
 	if _switches.is_empty():
 		for prop in ClassDB.class_get_property_list("BaseMaterial3D", true):
 			if prop.type in [TYPE_INT, TYPE_BOOL] and prop.usage & PROPERTY_USAGE_STORAGE:
-				_switches.append(prop.name)
+				var pname := StringName(prop.name)
+				if not NON_SHADER_SWITCHES.has(pname):
+					_switches.append(pname)
 	var seen := {}
+	var in_tree := scene.is_inside_tree()
 	for node in scene.find_children("*", "GeometryInstance3D", true, false):
 		if _variants.size() >= LIMIT:
 			break
-		_collect(node.material_override, seen)
-		_collect(node.material_overlay, seen)
-		if node is MeshInstance3D and node.mesh:
-			for i in node.mesh.get_surface_count():
-				_collect(node.mesh.surface_get_material(i), seen)
-				_collect(node.get_surface_override_material(i), seen)
-		elif node is MultiMeshInstance3D and node.multimesh and node.multimesh.mesh:
-			var mesh: Mesh = node.multimesh.mesh
-			for i in mesh.get_surface_count():
-				_collect(mesh.surface_get_material(i), seen)
+		var gi := node as GeometryInstance3D
+		if gi == null or not gi.visible or (in_tree and not gi.is_visible_in_tree()):
+			continue
+		if gi.material_overlay != null:
+			_collect(gi.material_overlay, seen)
+		if gi.material_override != null:
+			_collect(gi.material_override, seen)
+			continue
+		if gi is MeshInstance3D:
+			var mi := gi as MeshInstance3D
+			if mi.mesh != null:
+				for i in mi.mesh.get_surface_count():
+					var active: Material = mi.get_surface_override_material(i)
+					if active == null:
+						active = mi.mesh.surface_get_material(i)
+					_collect(active, seen)
+		elif gi is MultiMeshInstance3D:
+			var mmi := gi as MultiMeshInstance3D
+			if mmi.multimesh != null and mmi.multimesh.mesh != null:
+				var mesh: Mesh = mmi.multimesh.mesh
+				for i in mesh.get_surface_count():
+					_collect(mesh.surface_get_material(i), seen)
 
 
 func _collect(mat: Material, seen: Dictionary) -> void:

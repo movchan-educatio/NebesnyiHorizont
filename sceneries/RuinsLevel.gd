@@ -81,6 +81,8 @@ static var _ruins_sky_mat: PanoramaSkyMaterial = null
 static var _ruins_tex_cache: Dictionary = {}
 static var _ruins_extra_tris_cache: PackedVector3Array = PackedVector3Array()
 static var _ruins_outer_shape_cache: Dictionary = {}
+static var _ember_pm_cache: ParticleProcessMaterial = null
+static var _ember_quad_cache: QuadMesh = null
 
 
 static func clear_static_caches() -> void:
@@ -88,6 +90,8 @@ static func clear_static_caches() -> void:
 	_ruins_tex_cache.clear()
 	_ruins_extra_tris_cache = PackedVector3Array()
 	_ruins_outer_shape_cache.clear()
+	_ember_pm_cache = null
+	_ember_quad_cache = null
 	RuinsAaaVisualsScript.clear_static_caches()
 	RuinsOverhaulScript.clear_static_caches()
 
@@ -126,7 +130,10 @@ func _ready() -> void:
 
 func _load_map_async() -> void:
 	var en := MenuUI.is_english()
+	var t_r0 := Time.get_ticks_msec()
 	await super._load_map_async()
+	var t_super := Time.get_ticks_msec() - t_r0
+	var t_step := Time.get_ticks_msec()
 	var fallback_ground := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
 	if fallback_ground != null:
 		fallback_ground.visible = false
@@ -140,26 +147,40 @@ func _load_map_async() -> void:
 		await _yield_load_frame(56.0,
 				"RUINS COLLIDERS…" if en else "КОЛІЗІЇ РУЇН…")
 		await _setup_ruins_collisions_async(_map_instance)
+		var t_cols := Time.get_ticks_msec() - t_step
+		t_step = Time.get_ticks_msec()
 		await _yield_load_frame(63.0,
 				"RUINS PBR MATERIALS…" if en else "МАТЕРІАЛИ РУЇН…")
 		_setup_ruins_animations(_map_instance)
 		_apply_ruins_materials(_map_instance)
+		var t_mats := Time.get_ticks_msec() - t_step
+		t_step = Time.get_ticks_msec()
 		await _yield_load_frame(70.0,
 				"INDUSTRIAL DISTRICTS…" if en else "ПРОМИСЛОВІ РАЙОНИ…")
 		var peri_root := _build_ruins_expanded_perimeter(false)
 		RuinsOverhaulScript.build_ruins_overhaul_visuals(_map_instance, peri_root, Callable(self, "_get_ruins_tex_inst"), QualityManager.get_active_level())
+		var t_peri := Time.get_ticks_msec() - t_step
+		t_step = Time.get_ticks_msec()
 		get_tree().paused = false
 		await get_tree().physics_frame
 		await _yield_load_frame(76.0,
 				"RUINS PROPS…" if en else "ДЕТАЛІ РУЇН…")
 		_build_ruins_cc0_props(peri_root)
+		var t_cc0 := Time.get_ticks_msec() - t_step
+		t_step = Time.get_ticks_msec()
 		await _yield_load_frame(82.0,
 				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
 		_setup_ruins_atmosphere_fx(_map_instance)
+		var t_atm := Time.get_ticks_msec() - t_step
+		t_step = Time.get_ticks_msec()
 		if Global.play_mode != Global.PlayMode.TUTORIAL:
 			var fs_root := await FreestylePropsScript.populate_async(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0, Callable(self, "_maybe_yield_load"))
 			RuinsOverhaulScript.upgrade_freestyle_props(fs_root, Callable(self, "_get_ruins_tex_inst"))
+		var t_fs := Time.get_ticks_msec() - t_step
 		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
+		print("[LOAD_TIMING] Ruins total=%dms super=%dms cols=%dms mats=%dms peri=%dms cc0=%dms atm=%dms fs=%dms" % [
+			Time.get_ticks_msec() - t_r0, t_super, t_cols, t_mats, t_peri, t_cc0, t_atm, t_fs
+		])
 
 
 func _load_map() -> void:
@@ -291,6 +312,21 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 	]
 	var slab_mat := CC0PropLibrary.make_pbr_material(
 			"hangar_concrete_floor", Color(0.54, 0.53, 0.50), 0.16, 0.94, 0.0, 0.14)
+	var use_outer_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var outer_faces_disk: Dictionary = {}
+	var outer_faces_dirty := false
+	var outer_cache_path := "user://terrain_cache/ruins_outer_tri_v1_%d.bin" % FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd")
+	if use_outer_cache and FileAccess.file_exists(outer_cache_path):
+		var orf := FileAccess.open(outer_cache_path, FileAccess.READ)
+		if orf != null:
+			if orf.get_buffer(4).get_string_from_ascii() == "ROT1":
+				var cnt := orf.get_32()
+				for _oi in range(cnt):
+					var ok_key := orf.get_pascal_string()
+					var blen := orf.get_32()
+					if blen > 0:
+						outer_faces_disk[ok_key] = orf.get_buffer(blen).to_vector3_array()
+			orf.close()
 	for d in districts:
 		var gpath := String(d[0])
 		var pos2: Vector2 = d[1]
@@ -336,14 +372,39 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 				var skey := "%s|%s" % [gpath, String(mi.name)]
 				var tri: Shape3D = _ruins_outer_shape_cache.get(skey, null) as Shape3D
 				if tri == null:
-					tri = mi.mesh.create_trimesh_shape()
-					if tri is ConcavePolygonShape3D:
-						(tri as ConcavePolygonShape3D).backface_collision = true
+					var dfaces: Variant = outer_faces_disk.get(skey, null)
+					if dfaces is PackedVector3Array and not (dfaces as PackedVector3Array).is_empty():
+						var ctri := ConcavePolygonShape3D.new()
+						ctri.backface_collision = true
+						ctri.set_faces(dfaces as PackedVector3Array)
+						tri = ctri
+					else:
+						var mfaces := mi.mesh.get_faces()
+						if not mfaces.is_empty():
+							var ctri := ConcavePolygonShape3D.new()
+							ctri.backface_collision = true
+							ctri.set_faces(mfaces)
+							tri = ctri
+							if use_outer_cache:
+								outer_faces_disk[skey] = mfaces
+								outer_faces_dirty = true
 					if tri != null:
 						_ruins_outer_shape_cache[skey] = tri
 				cs.shape = tri
 				cs.transform = mi.transform
 				col_body.add_child(cs)
+	if use_outer_cache and outer_faces_dirty and not outer_faces_disk.is_empty():
+		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+		var owf := FileAccess.open(outer_cache_path, FileAccess.WRITE)
+		if owf != null:
+			owf.store_buffer("ROT1".to_ascii_buffer())
+			owf.store_32(outer_faces_disk.size())
+			for ok_v in outer_faces_disk.keys():
+				var raw: PackedByteArray = (outer_faces_disk[ok_v] as PackedVector3Array).to_byte_array()
+				owf.store_pascal_string(String(ok_v))
+				owf.store_32(raw.size())
+				owf.store_buffer(raw)
+			owf.close()
 
 	# Monumental weathered civic complexes replacing flat low-poly admin_building & hospital GLBs.
 	RuinsOverhaulScript.build_monumental_civic_complex(peri_root, Vector2(-180.0, -610.0), 0.20, "admin", Callable(self, "_get_ruins_tex_inst"))
@@ -514,10 +575,12 @@ func _flatten_ruins_dirt_spikes(map_root: Node3D) -> void:
 		if arr_mesh == null:
 			continue
 		var changed := false
-		var new_mesh := ArrayMesh.new()
+		var scount := arr_mesh.get_surface_count()
+		var surf_arrays: Array = []
+		surf_arrays.resize(scount)
 		var xf := mi.global_transform
 		var xf_inv := xf.affine_inverse()
-		for s in range(arr_mesh.get_surface_count()):
+		for s in range(scount):
 			var arrays := arr_mesh.surface_get_arrays(s)
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			var surf_changed := false
@@ -530,12 +593,15 @@ func _flatten_ruins_dirt_spikes(map_root: Node3D) -> void:
 			if surf_changed:
 				arrays[Mesh.ARRAY_VERTEX] = verts
 				changed = true
-			var prim := arr_mesh.surface_get_primitive_type(s)
-			new_mesh.add_surface_from_arrays(prim, arrays)
-			var mat := arr_mesh.surface_get_material(s)
-			if mat != null:
-				new_mesh.surface_set_material(s, mat)
+			surf_arrays[s] = arrays
 		if changed:
+			var new_mesh := ArrayMesh.new()
+			for s in range(scount):
+				var prim := arr_mesh.surface_get_primitive_type(s)
+				new_mesh.add_surface_from_arrays(prim, surf_arrays[s])
+				var mat := arr_mesh.surface_get_material(s)
+				if mat != null:
+					new_mesh.surface_set_material(s, mat)
 			mi.mesh = new_mesh
 			for ch in mi.get_children():
 				if ch is StaticBody3D:
@@ -569,18 +635,19 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v3_%s.bin" % stamp
+		cache_path = "user://terrain_cache/ruins_extra_tris_v4_%s.bin" % stamp
 		if not _ruins_extra_tris_cache.is_empty():
 			extra_tris = _ruins_extra_tris_cache
 		elif FileAccess.file_exists(cache_path):
 			var cf := FileAccess.open(cache_path, FileAccess.READ)
 			if cf != null:
-				var loaded: Variant = cf.get_var(false)
+				if cf.get_buffer(4).get_string_from_ascii() == "RET4":
+					var blen := cf.get_32()
+					if blen > 0:
+						extra_tris = cf.get_buffer(blen).to_vector3_array()
+						if not _is_mobile_runtime():
+							_ruins_extra_tris_cache = extra_tris
 				cf.close()
-				if loaded is PackedVector3Array:
-					extra_tris = loaded
-					if not _is_mobile_runtime():
-						_ruins_extra_tris_cache = extra_tris
 	if extra_tris.is_empty():
 		# Keep raised dirt/grass/gravel hills & rubble mounds (c.y >= 0.25) solid
 		# so the drone can never fly inside terrain mounds on Ruins.
@@ -626,8 +693,8 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 						extra_tris.append(v1)
 						extra_tris.append(v2)
 					i += 3
-			if Time.get_ticks_usec() - slice_us > 16000:
-				await _maybe_yield_load(58.0, "")
+			if Time.get_ticks_usec() - slice_us > 36000:
+				await _maybe_yield_load(58.0, "", 36.0)
 				if not is_instance_valid(self) or not is_instance_valid(map_root):
 					return
 				slice_us = Time.get_ticks_usec()
@@ -637,7 +704,10 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
 			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 			if wf != null:
-				wf.store_var(extra_tris)
+				var raw := extra_tris.to_byte_array()
+				wf.store_buffer("RET4".to_ascii_buffer())
+				wf.store_32(raw.size())
+				wf.store_buffer(raw)
 				wf.close()
 			else:
 				push_warning("[RuinsLevel] failed to write cache: " + cache_path)
@@ -722,18 +792,19 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v3_%s.bin" % stamp
+		cache_path = "user://terrain_cache/ruins_extra_tris_v4_%s.bin" % stamp
 		if not _ruins_extra_tris_cache.is_empty():
 			extra_tris = _ruins_extra_tris_cache
 		elif FileAccess.file_exists(cache_path):
 			var cf := FileAccess.open(cache_path, FileAccess.READ)
 			if cf != null:
-				var loaded: Variant = cf.get_var(false)
+				if cf.get_buffer(4).get_string_from_ascii() == "RET4":
+					var blen := cf.get_32()
+					if blen > 0:
+						extra_tris = cf.get_buffer(blen).to_vector3_array()
+						if not _is_mobile_runtime():
+							_ruins_extra_tris_cache = extra_tris
 				cf.close()
-				if loaded is PackedVector3Array:
-					extra_tris = loaded
-					if not _is_mobile_runtime():
-						_ruins_extra_tris_cache = extra_tris
 	if extra_tris.is_empty():
 		# Keep raised dirt/grass/gravel hills & rubble mounds (c.y >= 0.25) solid
 		# so the drone can never fly inside terrain mounds on Ruins.
@@ -782,7 +853,10 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
 			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 			if wf != null:
-				wf.store_var(extra_tris)
+				var raw := extra_tris.to_byte_array()
+				wf.store_buffer("RET4".to_ascii_buffer())
+				wf.store_32(raw.size())
+				wf.store_buffer(raw)
 				wf.close()
 			else:
 				push_warning("[RuinsLevel] failed to write cache: " + cache_path)
@@ -1227,41 +1301,45 @@ func _spawn_barrel_embers(parent: Node3D, pos: Vector3, idx: int) -> void:
 	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gp.visibility_aabb = AABB(Vector3(-4.0, -0.5, -4.0), Vector3(8.0, 10.0, 8.0))
 	gp.visibility_range_end = 135.0
-	var pm := ParticleProcessMaterial.new()
-	pm.direction = Vector3(0.18, 1.0, -0.10).normalized()
-	pm.spread = 22.0
-	pm.initial_velocity_min = 1.4
-	pm.initial_velocity_max = 3.2
-	pm.gravity = Vector3(0.0, 0.35, 0.0)
-	pm.scale_min = 0.05
-	pm.scale_max = 0.11
-	var em_mat := StandardMaterial3D.new()
-	em_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	em_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	em_mat.billboard_keep_scale = true
-	em_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	var eg := Gradient.new()
-	eg.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
-	eg.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
-	var etex := GradientTexture2D.new()
-	etex.width = 24
-	etex.height = 24
-	etex.fill = GradientTexture2D.FILL_RADIAL
-	etex.fill_from = Vector2(0.5, 0.5)
-	etex.fill_to = Vector2(0.95, 0.5)
-	etex.gradient = eg
-	em_mat.albedo_texture = etex
-	em_mat.albedo_color = Color(1.0, 0.62, 0.18, 0.92)
-	em_mat.emission_enabled = true
-	em_mat.emission = Color(1.0, 0.56, 0.14)
-	em_mat.emission_energy_multiplier = 4.2
-	em_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	em_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.08, 0.08)
-	qm.material = em_mat
-	gp.process_material = pm
-	gp.draw_pass_1 = qm
+	if _ember_pm_cache == null:
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3(0.18, 1.0, -0.10).normalized()
+		pm.spread = 22.0
+		pm.initial_velocity_min = 1.4
+		pm.initial_velocity_max = 3.2
+		pm.gravity = Vector3(0.0, 0.35, 0.0)
+		pm.scale_min = 0.05
+		pm.scale_max = 0.11
+		_ember_pm_cache = pm
+	if _ember_quad_cache == null:
+		var em_mat := StandardMaterial3D.new()
+		em_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		em_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		em_mat.billboard_keep_scale = true
+		em_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		var eg := Gradient.new()
+		eg.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
+		eg.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
+		var etex := GradientTexture2D.new()
+		etex.width = 24
+		etex.height = 24
+		etex.fill = GradientTexture2D.FILL_RADIAL
+		etex.fill_from = Vector2(0.5, 0.5)
+		etex.fill_to = Vector2(0.95, 0.5)
+		etex.gradient = eg
+		em_mat.albedo_texture = etex
+		em_mat.albedo_color = Color(1.0, 0.62, 0.18, 0.92)
+		em_mat.emission_enabled = true
+		em_mat.emission = Color(1.0, 0.56, 0.14)
+		em_mat.emission_energy_multiplier = 4.2
+		em_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		em_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.08, 0.08)
+		qm.material = em_mat
+		_ember_quad_cache = qm
+	gp.process_material = _ember_pm_cache
+	gp.draw_pass_1 = _ember_quad_cache
 	parent.add_child(gp)
 
 
@@ -1445,14 +1523,15 @@ func _find_ground_y(x: float, z: float) -> float:
 	var drone := get_node_or_null("Drone")
 	if drone is CollisionObject3D:
 		exclude.append((drone as CollisionObject3D).get_rid())
-	var tree := get_tree()
-	if tree != null:
-		for grp in ["drone", "combat_target", "enemy_infantry", "enemy_vehicle", "kamikaze_drone"]:
-			for n in tree.get_nodes_in_group(grp):
-				if n is CollisionObject3D:
-					var rid := (n as CollisionObject3D).get_rid()
-					if not exclude.has(rid):
-						exclude.append(rid)
+	if is_level_ready:
+		var tree := get_tree()
+		if tree != null:
+			for grp in ["drone", "combat_target", "enemy_infantry", "enemy_vehicle", "kamikaze_drone"]:
+				for n in tree.get_nodes_in_group(grp):
+					if n is CollisionObject3D:
+						var rid := (n as CollisionObject3D).get_rid()
+						if not exclude.has(rid):
+							exclude.append(rid)
 	# Cast from low street height (2.2 m) downward so ground rays hit roads/pavement/dirt
 	# and NEVER mistakenly land on 12-45 m rooftops or overpass decks.
 	var q := PhysicsRayQueryParameters3D.create(Vector3(x, 2.2, z), Vector3(x, -4.0, z))

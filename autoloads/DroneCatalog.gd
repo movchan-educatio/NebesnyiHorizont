@@ -25,9 +25,22 @@ var custom_presets: Dictionary = {}
 ## PackedScenes alive and prefetch them on a worker thread so a switch is an
 ## instantiate() (about 2 ms) instead of a synchronous GLB/scene parse.
 var _model_scene_cache: Dictionary = {}
+var _model_scene_lru: Array[String] = []
 var _model_prefetch_queue: Array[int] = []
 var _model_prefetch_active := ""
 var _model_prefetch_failed: Dictionary = {}
+
+static var _grim7_split_cache: Dictionary = {}
+static var _grim7m_split_cache: Dictionary = {}
+static var _carbon_checker_tex: Texture2D = null
+static var _model_mat_caches: Dictionary = {} # source_glb -> {pbr: {}, carbon: {}, uman: {}, comp: {}}
+
+
+static func _get_model_mat_bucket(source_glb: String, subkey: String) -> Dictionary:
+	var k := source_glb if not source_glb.is_empty() else "_default"
+	if not _model_mat_caches.has(k):
+		_model_mat_caches[k] = {"pbr": {}, "carbon": {}, "uman": {}, "comp": {}}
+	return (_model_mat_caches[k] as Dictionary)[subkey] as Dictionary
 
 
 const PRESETS := [
@@ -840,7 +853,7 @@ func get_workshop_config_revision() -> int:
 
 
 ## Writes the preset into the quad settings (mass, rates) and saves them.
-func apply(index: int) -> void:
+func apply(index: int, save_to_disk: bool = true) -> void:
 	var p := preset(index)
 	QuadSettings.dry_weight = float(p["dry"])
 	QuadSettings.battery_weight = float(p["batt"])
@@ -852,10 +865,11 @@ func apply(index: int) -> void:
 		QuadSettings.rate_pitch = int(p["rate"])
 		QuadSettings.rate_roll = int(p["rate"])
 		QuadSettings.rate_yaw = int(p["rate"])
-	QuadSettings.save_quad_settings()
 	Global.drone_preset = clampi(index, 0, PRESETS.size() - 1)
 	Global.menu_settings["drone_preset"] = Global.drone_preset
-	Global.save_menu_settings()
+	if save_to_disk:
+		QuadSettings.save_quad_settings()
+		Global.save_menu_settings()
 	preset_changed.emit(Global.drone_preset)
 
 
@@ -1017,29 +1031,52 @@ func _model_path(index: int) -> String:
 
 
 func _disable_threaded_prefetch() -> bool:
-	return (OS.get_name() in ["iOS", "Android"]) or OS.has_feature("mobile") \
-			or OS.has_environment("QA_SIMULATE_IOS")
+	# Disabled globally on Godot 4.8: ResourceLoader.load_threaded_request() on
+	# heavy .glb assets can deadlock against main-thread load() calls (observed
+	# on desktop Forward+ tactical_uav.glb and iOS Metal). Bounded LRU caching
+	# keeps repeated model switches instantaneous without background GLB locks.
+	return true
+
+
+func _is_strict_mobile_ram() -> bool:
+	return (OS.get_name() in ["iOS", "Android"]) or OS.has_environment("QA_SIMULATE_IOS")
+
+
+func _max_scene_cache_entries() -> int:
+	return 4 if _is_strict_mobile_ram() else PRESETS.size()
+
+
+func _touch_scene_lru(path: String) -> void:
+	var idx := _model_scene_lru.find(path)
+	if idx >= 0:
+		_model_scene_lru.remove_at(idx)
+	_model_scene_lru.append(path)
 
 
 func _scene_cached(path: String):
 	if path.is_empty():
 		return null
 	if _model_scene_cache.has(path):
+		_touch_scene_lru(path)
 		return _model_scene_cache[path]
 	if not ResourceLoader.exists(path):
 		return null
 	var packed = load(path)
 	if packed is PackedScene:
 		_model_scene_cache[path] = packed
-		if _disable_threaded_prefetch() and _model_scene_cache.size() > 2:
-			var keep_path := str(preset(Global.drone_preset).get("model", "")) if Global != null else ""
-			for k in _model_scene_cache.keys():
-				if _model_scene_cache.size() <= 2:
-					break
-				var ks := str(k)
-				if ks == path or ks == keep_path:
+		_touch_scene_lru(path)
+		var cap := _max_scene_cache_entries()
+		if _model_scene_cache.size() > cap:
+			var keep_path := _model_path(Global.drone_preset) if Global != null else ""
+			var i := 0
+			while _model_scene_cache.size() > cap and i < _model_scene_lru.size():
+				var cand := _model_scene_lru[i]
+				if cand == path or cand == keep_path:
+					i += 1
 					continue
-				_model_scene_cache.erase(k)
+				_model_scene_lru.remove_at(i)
+				_model_scene_cache.erase(cand)
+				_model_mat_caches.erase(cand)
 		return packed
 	return null
 
@@ -1135,22 +1172,41 @@ func prefetch_all_models() -> void:
 
 func clear_model_cache() -> void:
 	_model_scene_cache.clear()
+	_model_scene_lru.clear()
 	_model_prefetch_queue.clear()
 	_model_prefetch_active = ""
 	_model_prefetch_failed.clear()
+	_grim7_split_cache.clear()
+	_grim7m_split_cache.clear()
+	_carbon_checker_tex = null
+	_model_mat_caches.clear()
+	DronePropellerSystem.clear_caches()
+	preload("res://workshop/scripts/freestyle_display.gd").clear_caches()
 
 
 func trim_model_cache(max_keep: int = 4) -> void:
 	if _model_scene_cache.size() <= max_keep:
 		return
-	var keep_path := str(preset(Global.drone_preset).get("model", "")) if Global != null else ""
-	var keys := _model_scene_cache.keys()
-	for k in keys:
-		if _model_scene_cache.size() <= max_keep:
-			break
-		if str(k) == keep_path:
+	var keep_path := _model_path(Global.drone_preset) if Global != null else ""
+	var i := 0
+	while _model_scene_cache.size() > max_keep and i < _model_scene_lru.size():
+		var cand := _model_scene_lru[i]
+		if cand == keep_path:
+			i += 1
 			continue
-		_model_scene_cache.erase(k)
+		_model_scene_lru.remove_at(i)
+		_model_scene_cache.erase(cand)
+		_model_mat_caches.erase(cand)
+	# Safety fallback if any key was inserted outside LRU tracking.
+	if _model_scene_cache.size() > max_keep:
+		for k in _model_scene_cache.keys():
+			if _model_scene_cache.size() <= max_keep:
+				break
+			if str(k) == keep_path:
+				continue
+			_model_scene_cache.erase(k)
+			_model_mat_caches.erase(str(k))
+			_model_scene_lru.erase(str(k))
 
 
 func flush_prefetch() -> void:
@@ -1533,6 +1589,22 @@ static func _ensure_grim7_warhead_split(model: Node3D) -> void:
 	if obj3 == null or obj3.mesh == null or obj3.mesh.get_surface_count() == 0:
 		return
 	var src_mesh := obj3.mesh
+	var cache_id := "grim7"
+	if _grim7_split_cache.has(cache_id):
+		var cached_split: Dictionary = _grim7_split_cache[cache_id]
+		var ck := cached_split.get("keep", null) as ArrayMesh
+		var cw := cached_split.get("wh", null) as ArrayMesh
+		if ck != null and cw != null:
+			obj3.mesh = ck
+			var wh_mi_c := MeshInstance3D.new()
+			wh_mi_c.name = "Grim7_WarheadParts"
+			wh_mi_c.mesh = cw
+			wh_mi_c.transform = obj3.transform
+			wh_mi_c.material_override = obj3.material_override
+			wh_mi_c.cast_shadow = obj3.cast_shadow
+			wh_mi_c.visible = obj3.visible
+			obj3.get_parent().add_child(wh_mi_c)
+			return
 	var arrays := src_mesh.surface_get_arrays(0)
 	if arrays.size() <= Mesh.ARRAY_VERTEX or not (arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array):
 		return
@@ -1603,6 +1675,7 @@ static func _ensure_grim7_warhead_split(model: Node3D) -> void:
 	var wh_mesh := _build_filtered_mesh(arrays, indices, is_wh_tri, 1, mat)
 	if keep_mesh == null or wh_mesh == null:
 		return
+	_grim7_split_cache[cache_id] = {"keep": keep_mesh, "wh": wh_mesh}
 	obj3.mesh = keep_mesh
 	var wh_mi := MeshInstance3D.new()
 	wh_mi.name = "Grim7_WarheadParts"
@@ -1634,6 +1707,22 @@ static func _ensure_grim7m_warhead_split(model: Node3D) -> void:
 	if obj4 == null or obj4.mesh == null or obj4.mesh.get_surface_count() == 0:
 		return
 	var src_mesh := obj4.mesh
+	var cache_id := "grim7m"
+	if _grim7m_split_cache.has(cache_id):
+		var cached_split: Dictionary = _grim7m_split_cache[cache_id]
+		var ck := cached_split.get("keep", null) as ArrayMesh
+		var cw := cached_split.get("wh", null) as ArrayMesh
+		if ck != null and cw != null:
+			obj4.mesh = ck
+			var wh_mi_c := MeshInstance3D.new()
+			wh_mi_c.name = "Grim7M_Warhead"
+			wh_mi_c.mesh = cw
+			wh_mi_c.transform = obj4.transform
+			wh_mi_c.material_override = obj4.material_override
+			wh_mi_c.cast_shadow = obj4.cast_shadow
+			wh_mi_c.visible = obj4.visible
+			obj4.get_parent().add_child(wh_mi_c)
+			return
 	var arrays := src_mesh.surface_get_arrays(0)
 	if arrays.size() <= Mesh.ARRAY_VERTEX or not (arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array):
 		return
@@ -1703,6 +1792,7 @@ static func _ensure_grim7m_warhead_split(model: Node3D) -> void:
 	var wh_mesh := _build_filtered_mesh(arrays, indices, is_wh_tri, 1, mat)
 	if keep_mesh == null or wh_mesh == null:
 		return
+	_grim7m_split_cache[cache_id] = {"keep": keep_mesh, "wh": wh_mesh}
 	obj4.mesh = keep_mesh
 	var wh_mi := MeshInstance3D.new()
 	wh_mi.name = "Grim7M_Warhead"
@@ -1859,6 +1949,10 @@ static func attach_mounted_weapon(target_node: Node3D, weapon_id: String,
 	if old != null:
 		target_node.remove_child(old)
 		old.queue_free()
+	# Fast path: when no weapon is requested and none was mounted, warheads are
+	# already visible and weapon_mount does not need eager AABB traversal.
+	if weapon_id == "none" and old == null:
+		return null
 	if weapon_id != "none" and target_node.has_meta("preset_index"):
 		_ensure_grim7_warhead_split(target_node)
 		_ensure_grim7m_warhead_split(target_node)
@@ -2281,6 +2375,8 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 static func apply_pack_colors(model: Node3D) -> void:
 	if model == null:
 		return
+	var src_glb := str(model.get_meta("source_glb", ""))
+	var carbon_cache := _get_model_mat_bucket(src_glb, "carbon")
 	for child in model.find_children("*", "MeshInstance3D", true, false):
 		var mi := child as MeshInstance3D
 		if mi == null or mi.mesh == null:
@@ -2294,21 +2390,28 @@ static func apply_pack_colors(model: Node3D) -> void:
 				# the procedural checker carbon pattern from carbon_checker.png.
 				if (mat as StandardMaterial3D).albedo_texture != null:
 					continue
-				var carbon := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-				# Bake of the source Blender ShaderNodeTexChecker (colours taken
-				# verbatim from build_kamikaze_drones.py:53-68).  glTF cannot
-				# export procedural nodes, so the stock GLB lost this pattern.
-				var checker := load("res://Assets/Drones/enemy_pack/carbon_checker.png")
-				if checker is Texture2D:
-					carbon.albedo_texture = checker as Texture2D
-					carbon.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
-					carbon.uv1_scale = Vector3(48.0, 48.0, 48.0)
-					carbon.uv1_triplanar = true
-					carbon.uv1_triplanar_sharpness = 6.0
-				else:
-					carbon.albedo_color = Color(0.055, 0.065, 0.078, 1.0)
-				carbon.roughness = 0.52
-				carbon.metallic = 0.25
+				var ckey := "Carbon_Weave"
+				var carbon := carbon_cache.get(ckey, null) as StandardMaterial3D
+				if carbon == null:
+					carbon = (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					# Bake of the source Blender ShaderNodeTexChecker (colours taken
+					# verbatim from build_kamikaze_drones.py:53-68).  glTF cannot
+					# export procedural nodes, so the stock GLB lost this pattern.
+					if _carbon_checker_tex == null:
+						var loaded_chk = load("res://Assets/Drones/enemy_pack/carbon_checker.png")
+						if loaded_chk is Texture2D:
+							_carbon_checker_tex = loaded_chk as Texture2D
+					if _carbon_checker_tex != null:
+						carbon.albedo_texture = _carbon_checker_tex
+						carbon.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+						carbon.uv1_scale = Vector3(48.0, 48.0, 48.0)
+						carbon.uv1_triplanar = true
+						carbon.uv1_triplanar_sharpness = 6.0
+					else:
+						carbon.albedo_color = Color(0.055, 0.065, 0.078, 1.0)
+					carbon.roughness = 0.52
+					carbon.metallic = 0.25
+					carbon_cache[ckey] = carbon
 				mi.set_surface_override_material(surface, carbon)
 
 
@@ -2318,6 +2421,8 @@ static func apply_pack_colors(model: Node3D) -> void:
 static func apply_uman_drone_materials(model: Node3D, index: int) -> void:
 	if model == null or index < 10 or index > 12:
 		return
+	var src_glb := str(model.get_meta("source_glb", ""))
+	var uman_cache := _get_model_mat_bucket(src_glb, "uman")
 	var accents := [
 		Color(0.10, 0.26, 0.12),
 		Color(0.46, 0.27, 0.08),
@@ -2341,35 +2446,49 @@ static func apply_uman_drone_materials(model: Node3D, index: int) -> void:
 			if sm.get_meta("uman_styled", false):
 				mi.set_surface_override_material(s, sm)
 				continue
-			var dup := sm.duplicate() as StandardMaterial3D
-			if dup == null:
-				continue
 			var mat_name := String(sm.resource_name).to_lower()
 			var is_led := sm.emission_enabled and (sm.emission_energy_multiplier > 0.6 or mat_name.contains("led"))
-			if is_led:
-				dup.emission_energy_multiplier = minf(sm.emission_energy_multiplier, 0.6)
-				dup.set_meta("uman_led_dimmed", true)
-				dup.set_meta("uman_styled", true)
-			else:
+			var u_bucket := "led"
+			if not is_led:
 				if index == 10:
 					if mat_name.contains("duct") or mat_name.contains("accent") or lower_mi.contains("duct"):
+						u_bucket = "u10_duct"
+					elif mat_name.contains("battery") or lower_mi.contains("battery"):
+						u_bucket = "u10_batt"
+					else:
+						u_bucket = "u10_base"
+				else:
+					u_bucket = "u_other"
+			var ukey := "%d:%s:%d:%s" % [index, mat_name, s, u_bucket]
+			var dup := uman_cache.get(ukey, null) as StandardMaterial3D
+			if dup == null:
+				dup = sm.duplicate() as StandardMaterial3D
+				if dup == null:
+					continue
+				if is_led:
+					dup.emission_energy_multiplier = minf(sm.emission_energy_multiplier, 0.6)
+					dup.set_meta("uman_led_dimmed", true)
+					dup.set_meta("uman_styled", true)
+				else:
+					if u_bucket == "u10_duct":
 						dup.albedo_color = sm.albedo_color * Color(0.28, 0.34, 0.28, 1.0)
 						dup.roughness = maxf(sm.roughness, 0.64)
 						dup.metallic_specular = minf(sm.metallic_specular, 0.22)
-					elif mat_name.contains("battery") or lower_mi.contains("battery"):
+					elif u_bucket == "u10_batt":
 						dup.albedo_color = sm.albedo_color * Color(0.55, 0.55, 0.55, 1.0)
 						dup.roughness = maxf(sm.roughness, 0.60)
-					else:
+					elif u_bucket == "u10_base":
 						dup.albedo_color = sm.albedo_color * Color(0.72, 0.72, 0.72, 1.0)
 						dup.roughness = maxf(sm.roughness, 0.52)
-				else:
-					dup.albedo_color = sm.albedo_color * Color(0.78, 0.78, 0.78, 1.0)
-					dup.roughness = maxf(sm.roughness, 0.52)
-				dup.emission_enabled = true
-				dup.emission = accent
-				dup.emission_energy_multiplier = 0.05
-				dup.set_meta("uman_accent", true)
-				dup.set_meta("uman_styled", true)
+					else:
+						dup.albedo_color = sm.albedo_color * Color(0.78, 0.78, 0.78, 1.0)
+						dup.roughness = maxf(sm.roughness, 0.52)
+					dup.emission_enabled = true
+					dup.emission = accent
+					dup.emission_energy_multiplier = 0.05
+					dup.set_meta("uman_accent", true)
+					dup.set_meta("uman_styled", true)
+				uman_cache[ukey] = dup
 			# Instance-only material override preserves shared ArrayMesh isolation across drones.
 			mi.set_surface_override_material(s, dup)
 
@@ -2427,6 +2546,8 @@ func _apply_composite_detail(model: Node3D, index: int) -> void:
 		tex.bump_strength = 2.2
 		tex.noise = noise
 		_composite_normal = tex
+	var src_glb := str(model.get_meta("source_glb", ""))
+	var comp_cache := _get_model_mat_bucket(src_glb, "comp")
 	for n in model.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
 		if mi == null or mi.mesh == null:
@@ -2453,24 +2574,28 @@ func _apply_composite_detail(model: Node3D, index: int) -> void:
 			if not mat_name.contains("composite"):
 				continue
 			if index == 7 and src is StandardMaterial3D:
-				var leleka_mat := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
-				if mat_name.contains("belly"):
-					leleka_mat.albedo_color = Color(0.32, 0.38, 0.41)
-				elif mat_name.contains("grey"):
-					leleka_mat.albedo_color = Color(0.28, 0.33, 0.36)
-				elif mat_name.contains("dark"):
-					leleka_mat.albedo_color = Color(0.18, 0.21, 0.23)
-				else:
-					leleka_mat.albedo_color = Color(0.42, 0.49, 0.52)
-				leleka_mat.roughness = maxf(leleka_mat.roughness, 0.64)
-				leleka_mat.metallic = minf(leleka_mat.metallic, 0.10)
-				leleka_mat.metallic_specular = 0.22
-				if not leleka_mat.normal_enabled and _composite_normal != null:
-					leleka_mat.normal_enabled = true
-					leleka_mat.normal_texture = _composite_normal
-					leleka_mat.uv1_triplanar = true
-					leleka_mat.uv1_scale = Vector3(7.0, 7.0, 7.0)
-					leleka_mat.uv1_world_triplanar = false
+				var lkey := "l7:%s" % mat_name
+				var leleka_mat := comp_cache.get(lkey, null) as StandardMaterial3D
+				if leleka_mat == null:
+					leleka_mat = (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+					if mat_name.contains("belly"):
+						leleka_mat.albedo_color = Color(0.32, 0.38, 0.41)
+					elif mat_name.contains("grey"):
+						leleka_mat.albedo_color = Color(0.28, 0.33, 0.36)
+					elif mat_name.contains("dark"):
+						leleka_mat.albedo_color = Color(0.18, 0.21, 0.23)
+					else:
+						leleka_mat.albedo_color = Color(0.42, 0.49, 0.52)
+					leleka_mat.roughness = maxf(leleka_mat.roughness, 0.64)
+					leleka_mat.metallic = minf(leleka_mat.metallic, 0.10)
+					leleka_mat.metallic_specular = 0.22
+					if not leleka_mat.normal_enabled and _composite_normal != null:
+						leleka_mat.normal_enabled = true
+						leleka_mat.normal_texture = _composite_normal
+						leleka_mat.uv1_triplanar = true
+						leleka_mat.uv1_scale = Vector3(7.0, 7.0, 7.0)
+						leleka_mat.uv1_world_triplanar = false
+					comp_cache[lkey] = leleka_mat
 				mi.set_surface_override_material(s, leleka_mat)
 				continue
 			# Preserve authored textured PBR composite skins (panel lines, normals, roughness).
@@ -2478,24 +2603,29 @@ func _apply_composite_detail(model: Node3D, index: int) -> void:
 				var bm := src as BaseMaterial3D
 				if bm.albedo_texture != null or bm.normal_texture != null:
 					continue
-			var mat := StandardMaterial3D.new()
-			var base := Color(0.66, 0.69, 0.68)
-			if index == 8:
-				base = Color(0.35, 0.39, 0.36)
-			elif index == 9:
-				base = Color(0.16, 0.17, 0.19)
-			if mat_name.contains("grey"):
-				base = base.darkened(0.18)
-			elif mat_name.contains("dark"):
-				base = base.darkened(0.35)
-			mat.albedo_color = base
-			mat.roughness = 0.56
-			mat.metallic = 0.08
-			mat.normal_enabled = true
-			mat.normal_texture = _composite_normal
-			mat.uv1_triplanar = true
-			mat.uv1_scale = Vector3(7.0, 7.0, 7.0)
-			mat.uv1_world_triplanar = false
+			var ctone := "dark" if mat_name.contains("dark") else ("grey" if mat_name.contains("grey") else "base")
+			var ckey := "c:%d:%s" % [index, ctone]
+			var mat := comp_cache.get(ckey, null) as StandardMaterial3D
+			if mat == null:
+				mat = StandardMaterial3D.new()
+				var base := Color(0.66, 0.69, 0.68)
+				if index == 8:
+					base = Color(0.35, 0.39, 0.36)
+				elif index == 9:
+					base = Color(0.16, 0.17, 0.19)
+				if mat_name.contains("grey"):
+					base = base.darkened(0.18)
+				elif mat_name.contains("dark"):
+					base = base.darkened(0.35)
+				mat.albedo_color = base
+				mat.roughness = 0.56
+				mat.metallic = 0.08
+				mat.normal_enabled = true
+				mat.normal_texture = _composite_normal
+				mat.uv1_triplanar = true
+				mat.uv1_scale = Vector3(7.0, 7.0, 7.0)
+				mat.uv1_world_triplanar = false
+				comp_cache[ckey] = mat
 			mi.set_surface_override_material(s, mat)
 
 
@@ -2571,6 +2701,8 @@ func _visuals(node: Node) -> Array:
 static func _enhance_drone_pbr_finish(model: Node3D, _index: int) -> void:
 	if model == null:
 		return
+	var src_glb := str(model.get_meta("source_glb", ""))
+	var pbr_cache := _get_model_mat_bucket(src_glb, "pbr")
 	for ch in model.find_children("*", "MeshInstance3D", true, false):
 		var mi := ch as MeshInstance3D
 		if mi == null or mi.mesh == null:
@@ -2593,13 +2725,11 @@ static func _enhance_drone_pbr_finish(model: Node3D, _index: int) -> void:
 				continue
 			var sm := src as StandardMaterial3D
 			if sm.get_meta("pbr_finish_v3", false):
+				if mi.mesh.get_surface_count() == 1:
+					mi.material_override = sm
+					mi.set_surface_override_material(0, null)
 				continue
-			var dup := sm.duplicate() as StandardMaterial3D
-			if dup == null:
-				continue
-			dup.set_meta("pbr_finish_v3", true)
-			dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-			var rname := String(dup.resource_name).to_lower()
+			var rname := String(sm.resource_name).to_lower()
 			var key := mname + " " + rname
 			var is_lens_rim := key.contains("lens_ring") or key.contains("lensring") \
 					or key.contains("lensrim") or key.contains("lens_rim") \
@@ -2610,49 +2740,73 @@ static func _enhance_drone_pbr_finish(model: Node3D, _index: int) -> void:
 			var is_irst_glass := key.contains("irst") and (key.contains("lens") or key.contains("glass") or key.contains("optic"))
 			var is_motor_bell := key.contains("motorbell") or key.contains("motor_bell") \
 					or key.contains("_bell") or key.contains("bell_")
+			var bucket := "default"
 			if (not is_lens_rim and (key.contains("lens") or key.contains("glass") or key.contains("optic") or key.contains("canopy"))) \
 					or is_irst_glass:
-				dup.roughness = minf(dup.roughness, 0.06)
-				dup.metallic = maxf(dup.metallic, 0.14)
-				dup.metallic_specular = 0.85
-				dup.clearcoat_enabled = true
-				dup.clearcoat = 0.90
-				dup.clearcoat_roughness = 0.04
+				bucket = "glass"
 			elif is_warhead_mesh_name(mname):
-				# Authentic painted cast-steel ordnance finish (prevent flat matte/metallic cardboard look!)
 				if key.contains("detonator") or key.contains("pjeza") or key.contains("fuze") or key.contains("copper") or key.contains("collar") or key.contains("steel") or key.contains("provoloka"):
-					dup.metallic = clampf(maxf(dup.metallic, 0.82), 0.78, 0.94)
-					dup.roughness = clampf(dup.roughness, 0.24, 0.36)
-					dup.metallic_specular = 0.68
+					bucket = "wh_metal"
 				elif key.contains("styazka") or key.contains("izolenta") or key.contains("strap"):
-					dup.metallic = 0.04
-					dup.roughness = clampf(dup.roughness, 0.62, 0.82)
+					bucket = "wh_strap"
+				elif _index == 13 and sm.albedo_texture == null and sm.albedo_color.g > sm.albedo_color.r * 1.4:
+					bucket = "wh_wraith"
 				else:
-					# Painted ordnance steel casing (olive / dark grey enamel over cast steel)
-					dup.metallic = clampf(minf(dup.metallic, 0.34), 0.20, 0.34)
-					dup.roughness = clampf(dup.roughness, 0.36, 0.50)
-					dup.metallic_specular = 0.52
-					dup.clearcoat_enabled = true
-					dup.clearcoat = 0.16
-					dup.clearcoat_roughness = 0.34
-					if _index == 13 and dup.albedo_texture == null and dup.albedo_color.g > dup.albedo_color.r * 1.4:
-						# Replace flat bright mint-green paper tint on Wraith warhead with authentic olive-drab steel
-						dup.albedo_color = Color(0.18, 0.22, 0.13)
+					bucket = "wh_body"
 			elif key.contains("motor") or is_motor_bell or key.contains("alu") or key.contains("metal") or key.contains("steel") or key.contains("nozzle") or key.contains("turbine") or key.contains("brass") or key.contains("titanium") or key.contains("bolt") or key.contains("screw") or key.contains("shaft"):
-				dup.metallic = maxf(dup.metallic, 0.80)
-				dup.roughness = clampf(dup.roughness, 0.22, 0.38)
-				dup.metallic_specular = maxf(dup.metallic_specular, 0.62)
+				bucket = "metal"
 			elif key.contains("carbon") or key.contains("frame") or key.contains("arm") or key.contains("plate"):
-				dup.roughness = clampf(dup.roughness, 0.30, 0.46)
-				dup.metallic = clampf(maxf(dup.metallic, 0.22), 0.18, 0.42)
-				dup.clearcoat_enabled = true
-				dup.clearcoat = 0.34
-				dup.clearcoat_roughness = 0.20
+				bucket = "carbon"
 			elif key.contains("prop") or key.contains("blade") or key.contains("rotor"):
-				dup.roughness = clampf(dup.roughness, 0.32, 0.48)
-				dup.metallic_specular = maxf(dup.metallic_specular, 0.45)
-			else:
-				dup.metallic_specular = maxf(dup.metallic_specular, 0.34)
+				bucket = "prop"
+			var cache_key := "%d:%s" % [sm.get_instance_id(), bucket]
+			var dup := pbr_cache.get(cache_key, null) as StandardMaterial3D
+			if dup == null:
+				dup = sm.duplicate() as StandardMaterial3D
+				if dup == null:
+					continue
+				dup.set_meta("pbr_finish_v3", true)
+				dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				match bucket:
+					"glass":
+						dup.roughness = minf(dup.roughness, 0.06)
+						dup.metallic = maxf(dup.metallic, 0.14)
+						dup.metallic_specular = 0.85
+						dup.clearcoat_enabled = true
+						dup.clearcoat = 0.90
+						dup.clearcoat_roughness = 0.04
+					"wh_metal":
+						dup.metallic = clampf(maxf(dup.metallic, 0.82), 0.78, 0.94)
+						dup.roughness = clampf(dup.roughness, 0.24, 0.36)
+						dup.metallic_specular = 0.68
+					"wh_strap":
+						dup.metallic = 0.04
+						dup.roughness = clampf(dup.roughness, 0.62, 0.82)
+					"wh_body", "wh_wraith":
+						dup.metallic = clampf(minf(dup.metallic, 0.34), 0.20, 0.34)
+						dup.roughness = clampf(dup.roughness, 0.36, 0.50)
+						dup.metallic_specular = 0.52
+						dup.clearcoat_enabled = true
+						dup.clearcoat = 0.16
+						dup.clearcoat_roughness = 0.34
+						if bucket == "wh_wraith":
+							dup.albedo_color = Color(0.18, 0.22, 0.13)
+					"metal":
+						dup.metallic = maxf(dup.metallic, 0.80)
+						dup.roughness = clampf(dup.roughness, 0.22, 0.38)
+						dup.metallic_specular = maxf(dup.metallic_specular, 0.62)
+					"carbon":
+						dup.roughness = clampf(dup.roughness, 0.30, 0.46)
+						dup.metallic = clampf(maxf(dup.metallic, 0.22), 0.18, 0.42)
+						dup.clearcoat_enabled = true
+						dup.clearcoat = 0.34
+						dup.clearcoat_roughness = 0.20
+					"prop":
+						dup.roughness = clampf(dup.roughness, 0.32, 0.48)
+						dup.metallic_specular = maxf(dup.metallic_specular, 0.45)
+					_:
+						dup.metallic_specular = maxf(dup.metallic_specular, 0.34)
+				pbr_cache[cache_key] = dup
 			if mi.mesh.get_surface_count() == 1:
 				mi.material_override = dup
 				mi.set_surface_override_material(0, null)

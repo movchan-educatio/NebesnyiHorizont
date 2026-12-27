@@ -58,6 +58,25 @@ static var _parts_ready := false
 static var _props := {}          # preset index -> ArrayMesh
 static var _fallback := {}       # blade count -> ArrayMesh
 static var _motor_bell: ArrayMesh = null
+static var _paint_cache: Dictionary = {}         # key -> immutable StandardMaterial3D
+static var _prop_mat_cache: Dictionary = {}      # key -> immutable StandardMaterial3D
+static var _double_sided_cache: Dictionary = {}  # key -> immutable StandardMaterial3D (bounded)
+static var _double_sided_order: Array = []
+static var _default_double_sided_mat: StandardMaterial3D = null
+static var _blur_dim_cache: Dictionary = {}      # "preset_idx:pivot_name" -> Vector2(radius, disk_y)
+static var _blur_template_cache: Dictionary = {} # "tint_hex:blades" -> shared resting ShaderMaterial
+
+
+static func clear_caches() -> void:
+	_paint_cache.clear()
+	_prop_mat_cache.clear()
+	_double_sided_cache.clear()
+	_double_sided_order.clear()
+	_default_double_sided_mat = null
+	_blur_dim_cache.clear()
+	_blur_template_cache.clear()
+	_fpv_blur_tex_cache.clear()
+	_prop_blur_plane_cache.clear()
 
 
 ## Sets up propeller pivots on the given drone model.
@@ -502,10 +521,14 @@ static func _strip_meshes_except(node: Node, skip: Node) -> void:
 
 
 static func _paint(color: Color, roughness: float, metallic: float) -> StandardMaterial3D:
+	var key := "%s:%.3f:%.3f" % [color.to_html(true), roughness, metallic]
+	if _paint_cache.has(key):
+		return _paint_cache[key] as StandardMaterial3D
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.roughness = roughness
 	mat.metallic = metallic
+	_paint_cache[key] = mat
 	return mat
 
 
@@ -515,6 +538,9 @@ static func _paint(color: Color, roughness: float, metallic: float) -> StandardM
 ## propellers.  Double-sided shading plus a rim term keeps every blade readable
 ## from any angle while preserving the per-airframe tint.
 static func _prop_material(tint: Color) -> StandardMaterial3D:
+	var key := tint.to_html(true)
+	if _prop_mat_cache.has(key):
+		return _prop_mat_cache[key] as StandardMaterial3D
 	var mat := StandardMaterial3D.new()
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	# Very dark carbon/gunmetal tints disappear against the hangar backdrop.
@@ -528,6 +554,7 @@ static func _prop_material(tint: Color) -> StandardMaterial3D:
 	mat.rim_enabled = true
 	mat.rim = 0.45
 	mat.rim_tint = 0.7
+	_prop_mat_cache[key] = mat
 	return mat
 
 
@@ -544,13 +571,21 @@ static func _ensure_double_sided_prop(node: Node) -> void:
 			if src is StandardMaterial3D:
 				var sm := src as StandardMaterial3D
 				if sm.cull_mode != BaseMaterial3D.CULL_DISABLED:
-					var dup := sm.duplicate() as StandardMaterial3D
-					dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+					var sid := sm.get_instance_id()
+					var dup := _double_sided_cache.get(sid, null) as StandardMaterial3D
+					if dup == null:
+						dup = sm.duplicate() as StandardMaterial3D
+						dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+						_double_sided_cache[sid] = dup
+						_double_sided_order.append(sid)
+						while _double_sided_order.size() > 32:
+							_double_sided_cache.erase(_double_sided_order.pop_front())
 					mi.set_surface_override_material(s, dup)
 			elif src == null:
-				var mat := StandardMaterial3D.new()
-				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-				mi.set_surface_override_material(s, mat)
+				if _default_double_sided_mat == null:
+					_default_double_sided_mat = StandardMaterial3D.new()
+					_default_double_sided_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+				mi.set_surface_override_material(s, _default_double_sided_mat)
 
 
 static func _normalise_prop_size(prop_node: Node3D, prop_d: float) -> void:
@@ -603,14 +638,10 @@ static func _apply_prop_tint(node: Node, preset_index: int) -> void:
 
 
 static func _apply_motor_tint(motor: Node, prop: Node, preset_index: int) -> void:
-	var mat := StandardMaterial3D.new()
 	var p := DroneCatalog.preset(preset_index)
 	var idx := _profile_index_for(p, preset_index)
 	var tint: Color = p.get("motor_tint", MOTOR_TINTS[idx % MOTOR_TINTS.size()])
-	mat.albedo_color = tint
-	mat.roughness = 0.42
-	mat.metallic = 0.62
-	_apply_material_skip(motor, prop, mat)
+	_apply_material_skip(motor, prop, _paint(tint, 0.42, 0.62))
 
 
 static func _apply_material_skip(node: Node, skip: Node, mat: Material) -> void:
@@ -767,31 +798,51 @@ static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_o
 	var fallback_r := maxf(prop_d * 0.0254 * 0.36, 0.03)
 	var spin_axis: Vector3 = pivot.get_meta("spin_axis", Vector3.UP)
 	var is_pusher_axis := absf(spin_axis.z) > 0.7
+	var preset_idx := -1
+	var blade_cnt := 3.0
+	var model_cur: Node = pivot.get_parent()
+	while model_cur != null:
+		if model_cur.has_meta("preset_index"):
+			preset_idx = int(model_cur.get_meta("preset_index", -1))
+			var p_dict := DroneCatalog.preset(preset_idx)
+			var prof_i := _profile_index_for(p_dict, preset_idx)
+			blade_cnt = float(clampi(int(p_dict.get("blades", PROP_BLADES[prof_i])), 2, 4))
+			break
+		model_cur = model_cur.get_parent()
+
+	var dim_key := "%d:%s:%.3f:%.3f:%d" % [preset_idx, String(pivot.name), prop_d, y_off, 1 if is_pusher_axis else 0]
 	var radius := fallback_r
 	var disk_y := y_off
-	if is_pusher_axis:
-		var max_xy := 0.0
-		var p_stack: Array = [[pivot, Transform3D.IDENTITY]]
-		while not p_stack.is_empty():
-			var pair: Array = p_stack.pop_back()
-			var cur := pair[0] as Node
-			var xf := pair[1] as Transform3D
-			for ch in cur.get_children():
-				var ch_xf := xf * (ch as Node3D).transform if ch is Node3D else xf
-				p_stack.append([ch, ch_xf])
-			if cur is MeshInstance3D:
-				var mi := cur as MeshInstance3D
-				if mi.mesh != null and _is_blade_mesh(mi, pivot):
-					var aabb := mi.mesh.get_aabb()
-					for ci in range(8):
-						var pt := xf * aabb.get_endpoint(ci)
-						max_xy = maxf(max_xy, sqrt(pt.x * pt.x + pt.y * pt.y))
-		if max_xy > 0.03:
-			radius = max_xy
+	if preset_idx >= 0 and _blur_dim_cache.has(dim_key):
+		var cached_dim: Vector2 = _blur_dim_cache[dim_key]
+		radius = cached_dim.x
+		disk_y = cached_dim.y
 	else:
-		var measured := _measure_pivot_blade_radius_and_y(pivot, fallback_r, y_off)
-		radius = maxf(measured.x, 0.03)
-		disk_y = measured.y
+		if is_pusher_axis:
+			var max_xy := 0.0
+			var p_stack: Array = [[pivot, Transform3D.IDENTITY]]
+			while not p_stack.is_empty():
+				var pair: Array = p_stack.pop_back()
+				var cur := pair[0] as Node
+				var xf := pair[1] as Transform3D
+				for ch in cur.get_children():
+					var ch_xf := xf * (ch as Node3D).transform if ch is Node3D else xf
+					p_stack.append([ch, ch_xf])
+				if cur is MeshInstance3D:
+					var mi := cur as MeshInstance3D
+					if mi.mesh != null and _is_blade_mesh(mi, pivot):
+						var aabb := mi.mesh.get_aabb()
+						for ci in range(8):
+							var pt := xf * aabb.get_endpoint(ci)
+							max_xy = maxf(max_xy, sqrt(pt.x * pt.x + pt.y * pt.y))
+			if max_xy > 0.03:
+				radius = max_xy
+		else:
+			var measured := _measure_pivot_blade_radius_and_y(pivot, fallback_r, y_off)
+			radius = maxf(measured.x, 0.03)
+			disk_y = measured.y
+		if preset_idx >= 0:
+			_blur_dim_cache[dim_key] = Vector2(radius, disk_y)
 
 	var disk := MeshInstance3D.new()
 	disk.name = "FpvPropBlurDisk"
@@ -810,27 +861,21 @@ static func _attach_fpv_blur_disk(pivot: Node3D, prop_d: float, tint: Color, y_o
 		body_tint = body_tint.lightened((0.22 - lum) * 1.25)
 	var tip_tint := body_tint.lightened(0.45)
 
-	var blade_cnt := 3.0
-	var model_cur: Node = pivot.get_parent()
-	while model_cur != null:
-		if model_cur.has_meta("preset_index"):
-			var p_idx := int(model_cur.get_meta("preset_index", 0))
-			var p_dict := DroneCatalog.preset(p_idx)
-			var prof_i := _profile_index_for(p_dict, p_idx)
-			blade_cnt = float(clampi(int(p_dict.get("blades", PROP_BLADES[prof_i])), 2, 4))
-			break
-		model_cur = model_cur.get_parent()
-
-	var smat := ShaderMaterial.new()
-	smat.shader = PROP_BLUR_SHADER
-	smat.set_shader_parameter("prop_color", body_tint)
-	smat.set_shader_parameter("tip_color", tip_tint)
-	smat.set_shader_parameter("blade_count", blade_cnt)
-	smat.set_shader_parameter("rpm_norm", 0.0)
-	smat.set_shader_parameter("spin_phase", 0.0)
-	smat.set_shader_parameter("base_alpha", 0.38)
-	smat.set_shader_parameter("chipped", 0.0)
+	var tmpl_key := "%s:%d" % [body_tint.to_html(true), int(blade_cnt)]
+	var smat := _blur_template_cache.get(tmpl_key, null) as ShaderMaterial
+	if smat == null:
+		smat = ShaderMaterial.new()
+		smat.shader = PROP_BLUR_SHADER
+		smat.set_shader_parameter("prop_color", body_tint)
+		smat.set_shader_parameter("tip_color", tip_tint)
+		smat.set_shader_parameter("blade_count", blade_cnt)
+		smat.set_shader_parameter("rpm_norm", 0.0)
+		smat.set_shader_parameter("spin_phase", 0.0)
+		smat.set_shader_parameter("base_alpha", 0.38)
+		smat.set_shader_parameter("chipped", 0.0)
+		_blur_template_cache[tmpl_key] = smat
 	disk.material_override = smat
+	disk.set_meta("shared_blur_mat", true)
 	pivot.add_child(disk)
 
 
@@ -905,6 +950,10 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool,
 			disk.visible = show_disk
 		if not show_disk:
 			continue
+		if disk.get_meta("shared_blur_mat", false):
+			smat = smat.duplicate() as ShaderMaterial
+			disk.material_override = smat
+			disk.set_meta("shared_blur_mat", false)
 		var rpm_t := clampf((rpm - 1200.0) / 10000.0, 0.0, 1.0)
 		var spin_dir := float(pv.get_meta("spin_dir", 1.0))
 		smat.set_shader_parameter("rpm_norm", rpm_t)

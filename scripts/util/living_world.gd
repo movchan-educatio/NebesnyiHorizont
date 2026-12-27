@@ -9,8 +9,28 @@ extends Node3D
 const TerrainScript = preload("res://scripts/util/frontline_terrain.gd")
 const FLAG_WIND_SHADER := preload("res://shaders/flag_wind.gdshader")
 
+static var _bird_mesh_cache: ArrayMesh = null
+static var _flyover_mesh_cache: ArrayMesh = null
+static var _flyover_mat_cache: StandardMaterial3D = null
+static var _shared_puff_mat_cache: StandardMaterial3D = null
+static var _downwash_quad_cache: QuadMesh = null
+static var _motes_quad_cache: QuadMesh = null
+static var _smoke_quad_cache: QuadMesh = null
+
+
+static func clear_static_caches() -> void:
+	_bird_mesh_cache = null
+	_flyover_mesh_cache = null
+	_flyover_mat_cache = null
+	_shared_puff_mat_cache = null
+	_downwash_quad_cache = null
+	_motes_quad_cache = null
+	_smoke_quad_cache = null
+	_soft_puff_tex_cache = null
+
 var map_name := ""
 var _drone: WeakRef = null
+var _drone_fc: WeakRef = null
 var _ground_y := 0.0
 var _quality := 0
 
@@ -39,6 +59,8 @@ func _is_desktop_fx() -> bool:
 func setup(p_map: String, p_drone: Node3D, p_quality: int = 0, p_ground_y: float = 0.0) -> void:
 	map_name = p_map
 	_drone = weakref(p_drone) if p_drone != null else null
+	var fc_obj: Variant = p_drone.get("flight_controller") if p_drone != null else null
+	_drone_fc = weakref(fc_obj) if fc_obj is Object else null
 	_quality = p_quality
 	_ground_y = p_ground_y
 	_rng.randomize()
@@ -96,12 +118,15 @@ func _build_bird_flock() -> void:
 	_birds_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = _build_bird_mesh()
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.32, 0.30, 0.28)
-	mat.roughness = 0.85
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mm.mesh.surface_set_material(0, mat)
+	if _bird_mesh_cache == null:
+		var bm := _build_bird_mesh()
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.32, 0.30, 0.28)
+		mat.roughness = 0.85
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		bm.surface_set_material(0, mat)
+		_bird_mesh_cache = bm
+	mm.mesh = _bird_mesh_cache
 	mm.instance_count = _bird_count
 	_birds_mmi.multimesh = mm
 	add_child(_birds_mmi)
@@ -152,6 +177,23 @@ static func _soft_puff_tex() -> GradientTexture2D:
 	return tex
 
 
+static func _shared_puff_material() -> StandardMaterial3D:
+	if _shared_puff_mat_cache != null:
+		return _shared_puff_mat_cache
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.billboard_keep_scale = true
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_texture = _soft_puff_tex()
+	mat.albedo_color = Color.WHITE
+	mat.disable_receive_shadows = true
+	_shared_puff_mat_cache = mat
+	return _shared_puff_mat_cache
+
+
 func _build_downwash() -> void:
 	if _downwash != null and is_instance_valid(_downwash):
 		_downwash.queue_free()
@@ -188,20 +230,12 @@ func _build_downwash() -> void:
 	pm.color_ramp = rtex
 	_downwash.process_material = pm
 
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.65, 0.65)
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mat.billboard_keep_scale = true
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.vertex_color_use_as_albedo = true
-	mat.albedo_texture = _soft_puff_tex()
-	mat.albedo_color = Color.WHITE
-	mat.disable_receive_shadows = true
-	qm.material = mat
-	_downwash.draw_pass_1 = qm
+	if _downwash_quad_cache == null:
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.65, 0.65)
+		qm.material = _shared_puff_material()
+		_downwash_quad_cache = qm
+	_downwash.draw_pass_1 = _downwash_quad_cache
 	add_child(_downwash)
 
 
@@ -238,24 +272,20 @@ func _build_dust_motes() -> void:
 	rtex.gradient = ramp
 	pm.color_ramp = rtex
 	_dust_motes.process_material = pm
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.28, 0.28)
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mat.billboard_keep_scale = true
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.vertex_color_use_as_albedo = true
-	mat.albedo_texture = _soft_puff_tex()
-	mat.albedo_color = Color.WHITE
-	mat.disable_receive_shadows = true
-	qm.material = mat
-	_dust_motes.draw_pass_1 = qm
+	if _motes_quad_cache == null:
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.28, 0.28)
+		qm.material = _shared_puff_material()
+		_motes_quad_cache = qm
+	_dust_motes.draw_pass_1 = _motes_quad_cache
 	add_child(_dust_motes)
 
 
 func _build_flyover_mesh() -> void:
+	if _flyover_mesh_cache != null and _flyover_mat_cache != null:
+		_flyover_mesh = _flyover_mesh_cache
+		_flyover_mat = _flyover_mat_cache
+		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# High-altitude twin-wing UAV / transport silhouette pointing along -Z
@@ -278,10 +308,12 @@ func _build_flyover_mesh() -> void:
 	st.add_vertex(nose)
 	st.add_vertex(tail)
 	st.add_vertex(mid_r)
-	_flyover_mesh = st.commit()
-	_flyover_mat = StandardMaterial3D.new()
-	_flyover_mat.albedo_color = Color(0.20, 0.22, 0.25)
-	_flyover_mat.roughness = 0.65
+	_flyover_mesh_cache = st.commit()
+	_flyover_mat_cache = StandardMaterial3D.new()
+	_flyover_mat_cache.albedo_color = Color(0.20, 0.22, 0.25)
+	_flyover_mat_cache.roughness = 0.65
+	_flyover_mesh = _flyover_mesh_cache
+	_flyover_mat = _flyover_mat_cache
 
 
 func notify_blast(pos: Vector3) -> void:
@@ -364,7 +396,11 @@ func _process(delta: float) -> void:
 	if _downwash != null and is_instance_valid(_downwash):
 		var armed := false
 		if has_drone:
-			var fc = drone.get("flight_controller")
+			var fc = _drone_fc.get_ref() if _drone_fc != null else null
+			if fc == null:
+				fc = drone.get("flight_controller")
+				if fc is Object:
+					_drone_fc = weakref(fc)
 			armed = fc != null and (fc.get("state_armed") == true)
 		if armed and has_drone and drone.visible:
 			var gy := _terrain_y(drone_pos.x, drone_pos.z)
@@ -438,18 +474,20 @@ func _build_ambient_props() -> void:
 	spm.scale_max = 6.8
 	spm.color = Color(0.55, 0.56, 0.58, 0.30)
 	smoke.process_material = spm
-	var squad := QuadMesh.new()
-	squad.size = Vector2(1.0, 1.0)
-	var smat := StandardMaterial3D.new()
-	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	smat.billboard_keep_scale = true
-	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	smat.vertex_color_use_as_albedo = true
-	smat.albedo_color = Color(0.65, 0.66, 0.68, 0.28)
-	squad.material = smat
-	smoke.draw_pass_1 = squad
+	if _smoke_quad_cache == null:
+		var squad := QuadMesh.new()
+		squad.size = Vector2(1.0, 1.0)
+		var smat := StandardMaterial3D.new()
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		smat.billboard_keep_scale = true
+		smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		smat.vertex_color_use_as_albedo = true
+		smat.albedo_color = Color(0.65, 0.66, 0.68, 0.28)
+		squad.material = smat
+		_smoke_quad_cache = squad
+	smoke.draw_pass_1 = _smoke_quad_cache
 	var sy := _terrain_y(-68.0, -92.0)
 	smoke.position = Vector3(-68.0, sy + 6.0, -92.0)
 	add_child(smoke)

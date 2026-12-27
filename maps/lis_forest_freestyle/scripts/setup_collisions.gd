@@ -62,17 +62,22 @@ static func _load_trimesh_disk_cache() -> void:
 	_trimesh_cache_dirty = false
 	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
 		return
-	_trimesh_cache_path = "user://terrain_cache/lis_trimesh_v1_%d_%d.bin" % [
+	_trimesh_cache_path = "user://terrain_cache/lis_trimesh_v2_%d_%d.bin" % [
 		FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/structures.glb"),
 		FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/freestyle_protos.glb"),
 	]
 	if FileAccess.file_exists(_trimesh_cache_path):
 		var f := FileAccess.open(_trimesh_cache_path, FileAccess.READ)
 		if f != null:
-			var loaded: Variant = f.get_var(false)
+			var magic := f.get_buffer(4).get_string_from_ascii()
+			if magic == "LTR2":
+				var count := f.get_32()
+				for _i in range(count):
+					var k := f.get_pascal_string()
+					var blen := f.get_32()
+					if blen > 0:
+						_trimesh_disk_cache[k] = f.get_buffer(blen).to_vector3_array()
 			f.close()
-			if loaded is Dictionary:
-				_trimesh_disk_cache = loaded
 
 
 static func _flush_trimesh_disk_cache() -> void:
@@ -84,7 +89,14 @@ static func _flush_trimesh_disk_cache() -> void:
 	DirAccess.make_dir_recursive_absolute("user://terrain_cache")
 	var f := FileAccess.open(_trimesh_cache_path, FileAccess.WRITE)
 	if f != null:
-		f.store_var(_trimesh_disk_cache)
+		f.store_buffer("LTR2".to_ascii_buffer())
+		f.store_32(_trimesh_disk_cache.size())
+		for k_v in _trimesh_disk_cache.keys():
+			var faces: PackedVector3Array = _trimesh_disk_cache[k_v] as PackedVector3Array
+			var raw: PackedByteArray = faces.to_byte_array()
+			f.store_pascal_string(String(k_v))
+			f.store_32(raw.size())
+			f.store_buffer(raw)
 		f.close()
 	_trimesh_cache_dirty = false
 
@@ -170,7 +182,7 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 		if child == null or child.is_queued_for_deletion():
 			continue
 		_process_mesh_collider_node(child)
-		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_us > 16000:
+		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_us > 36000:
 			await yield_cb.call(-1.0, "")
 			if not is_instance_valid(self):
 				return
@@ -524,11 +536,81 @@ func _ground_floating_freestyle_structures() -> void:
 	var scatter_node := get_node_or_null("ScatterMultiMesh")
 	if fg == null or scatter_node == null:
 		return
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var gcache_path := ""
+	if use_cache:
+		gcache_path = "user://terrain_cache/lis_grounded_v2_%d_%d_%d.bin" % [
+			FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/freestyle_protos.glb"),
+			FileAccess.get_modified_time("res://maps/lis_forest_freestyle/lis_freestyle_map.tscn"),
+			FileAccess.get_modified_time("res://maps/lis_forest_freestyle/scripts/setup_collisions.gd"),
+		]
+	var fs_nodes := fg.find_children("FS_*_geo", "MeshInstance3D", true, false)
+	if use_cache and FileAccess.file_exists(gcache_path):
+		var rf := FileAccess.open(gcache_path, FileAccess.READ)
+		if rf != null:
+			var magic := rf.get_buffer(4).get_string_from_ascii()
+			if magic == "LGR2":
+				var by_name: Dictionary = {}
+				for ch in fs_nodes:
+					var mi := ch as MeshInstance3D
+					if mi != null and mi.mesh is ArrayMesh and mi.visible:
+						by_name[String(mi.name)] = mi
+				var c_seated := rf.get_32()
+				var c_ext_meshes := rf.get_32()
+				var c_ext_verts := rf.get_32()
+				var entry_count := rf.get_32()
+				var applied_ok := true
+				for _ei in range(entry_count):
+					var mname := rf.get_pascal_string()
+					var drop_y := rf.get_float()
+					var mod_surf_count := rf.get_32()
+					var mod_surfs: Dictionary = {}
+					for _si in range(mod_surf_count):
+						var s_idx := rf.get_32()
+						var ilen := rf.get_32()
+						var v_idxs := rf.get_buffer(ilen).to_int32_array()
+						var plen := rf.get_32()
+						var v_pos := rf.get_buffer(plen).to_vector3_array()
+						mod_surfs[s_idx] = [v_idxs, v_pos]
+					var mi: MeshInstance3D = by_name.get(mname, null) as MeshInstance3D
+					if mi == null:
+						applied_ok = false
+						break
+					if drop_y > 0.0:
+						mi.global_position.y -= drop_y
+					if not mod_surfs.is_empty():
+						var arr_mesh := mi.mesh as ArrayMesh
+						var new_mesh := ArrayMesh.new()
+						for s: int in range(arr_mesh.get_surface_count()):
+							var arrays: Array = arr_mesh.surface_get_arrays(s)
+							if mod_surfs.has(s):
+								var pair: Array = mod_surfs[s]
+								var v_idxs: PackedInt32Array = pair[0]
+								var v_pos: PackedVector3Array = pair[1]
+								var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+								for di: int in range(v_idxs.size()):
+									verts[v_idxs[di]] = v_pos[di]
+								arrays[Mesh.ARRAY_VERTEX] = verts
+							new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), arrays)
+							var smat: Material = arr_mesh.surface_get_material(s)
+							if smat != null:
+								new_mesh.surface_set_material(s, smat)
+						mi.mesh = new_mesh
+				rf.close()
+				if applied_ok:
+					print("[LIS] grounded %d floating FS_*_geo + extended downhill legs on %d meshes (%d foot verts) [cached]" % [
+						c_seated, c_ext_meshes, c_ext_verts
+					])
+					return
+			else:
+				rf.close()
+
 	var seated_count: int = 0
 	var extended_meshes: int = 0
 	var extended_verts: int = 0
+	var cache_entries: Array = []
 
-	for ch in fg.find_children("FS_*_geo", "MeshInstance3D", true, false):
+	for ch in fs_nodes:
 		var mi := ch as MeshInstance3D
 		if mi == null or mi.mesh == null or not mi.visible:
 			continue
@@ -561,9 +643,10 @@ func _ground_floating_freestyle_structures() -> void:
 			continue
 
 		# Step 1: If the whole structure hovers in mid-air above the highest point under it, seat it down.
+		var drop_y: float = 0.0
 		var gap_uphill: float = wb.position.y - max_g
 		if gap_uphill > 0.25 and gap_uphill < 18.0:
-			var drop_y: float = gap_uphill + 0.14
+			drop_y = gap_uphill + 0.14
 			mi.global_position.y -= drop_y
 			xf = mi.global_transform
 			wb.position.y -= drop_y
@@ -575,11 +658,16 @@ func _ground_floating_freestyle_structures() -> void:
 		var xf_inv: Transform3D = xf.affine_inverse()
 		var foot_band_y: float = wb.position.y + clampf(wb.size.y * 0.24, 0.65, 1.85)
 		var mesh_changed: bool = false
-		var new_mesh := ArrayMesh.new()
-		for s: int in range(arr_mesh.get_surface_count()):
+		var surf_count := arr_mesh.get_surface_count()
+		var surf_arrays: Array = []
+		surf_arrays.resize(surf_count)
+		var mod_surfs: Dictionary = {}
+		for s: int in range(surf_count):
 			var arrays: Array = arr_mesh.surface_get_arrays(s)
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			var surf_changed: bool = false
+			var mod_idxs := PackedInt32Array()
+			var mod_pos := PackedVector3Array()
 			for vi: int in range(verts.size()):
 				var wp: Vector3 = xf * verts[vi]
 				if wp.y <= foot_band_y:
@@ -590,19 +678,55 @@ func _ground_floating_freestyle_structures() -> void:
 							var rel_above_min: float = maxf(wp.y - wb.position.y, 0.0)
 							if rel_above_min <= 1.25:
 								wp.y = vg - 0.65
-								verts[vi] = xf_inv * wp
+								var local_p := xf_inv * wp
+								verts[vi] = local_p
+								if use_cache:
+									mod_idxs.append(vi)
+									mod_pos.append(local_p)
 								surf_changed = true
 								extended_verts += 1
 			if surf_changed:
 				arrays[Mesh.ARRAY_VERTEX] = verts
+				if use_cache:
+					mod_surfs[s] = [mod_idxs, mod_pos]
 				mesh_changed = true
-			new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), arrays)
-			var smat: Material = arr_mesh.surface_get_material(s)
-			if smat != null:
-				new_mesh.surface_set_material(s, smat)
+			surf_arrays[s] = arrays
 		if mesh_changed:
+			var new_mesh := ArrayMesh.new()
+			for s: int in range(surf_count):
+				new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), surf_arrays[s])
+				var smat: Material = arr_mesh.surface_get_material(s)
+				if smat != null:
+					new_mesh.surface_set_material(s, smat)
 			mi.mesh = new_mesh
 			extended_meshes += 1
+		if use_cache and (drop_y > 0.0 or mesh_changed):
+			cache_entries.append([String(mi.name), drop_y, mod_surfs])
+
+	if use_cache and not gcache_path.is_empty():
+		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+		var wf := FileAccess.open(gcache_path, FileAccess.WRITE)
+		if wf != null:
+			wf.store_buffer("LGR2".to_ascii_buffer())
+			wf.store_32(seated_count)
+			wf.store_32(extended_meshes)
+			wf.store_32(extended_verts)
+			wf.store_32(cache_entries.size())
+			for entry in cache_entries:
+				wf.store_pascal_string(String(entry[0]))
+				wf.store_float(float(entry[1]))
+				var ms: Dictionary = entry[2] as Dictionary
+				wf.store_32(ms.size())
+				for s_idx_v in ms.keys():
+					var pair: Array = ms[s_idx_v]
+					var raw_i: PackedByteArray = (pair[0] as PackedInt32Array).to_byte_array()
+					var raw_p: PackedByteArray = (pair[1] as PackedVector3Array).to_byte_array()
+					wf.store_32(int(s_idx_v))
+					wf.store_32(raw_i.size())
+					wf.store_buffer(raw_i)
+					wf.store_32(raw_p.size())
+					wf.store_buffer(raw_p)
+			wf.close()
 
 	print("[LIS] grounded %d floating FS_*_geo + extended downhill legs on %d meshes (%d foot verts)" % [
 		seated_count, extended_meshes, extended_verts
@@ -803,7 +927,7 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 		if use_trimesh:
 			_load_trimesh_disk_cache()
 			var dkey := src.mesh.resource_path if not src.mesh.resource_path.is_empty() \
-					else "%s|%d|%s" % [src.name, src.mesh.get_surface_count(), str(src.mesh.get_aabb())]
+					else "%s|%d" % [src.name, src.mesh.get_surface_count()]
 			var cached_faces: Variant = _trimesh_disk_cache.get(dkey, null)
 			var faces: PackedVector3Array = cached_faces as PackedVector3Array \
 					if cached_faces is PackedVector3Array else PackedVector3Array()
@@ -817,6 +941,8 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 			var tri := ConcavePolygonShape3D.new()
 			tri.backface_collision = true
 			tri.set_faces(faces)
+			if not _trimesh_cache_dirty and _trimesh_disk_cache.has(dkey):
+				_trimesh_disk_cache.erase(dkey)
 			shape = tri
 		else:
 			_load_convex_disk_cache()

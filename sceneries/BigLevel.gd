@@ -74,6 +74,8 @@ static func clear_shared_sky_cache() -> void:
 	_forest_sky_materials.clear()
 	_weather_dust_tex_cache = null
 	_weather_rain_tex_cache = null
+	_weather_dust_quad_cache = null
+	_weather_rain_quad_cache = null
 
 ## Air-target engagement envelope for campaign missions 3 and 4.
 ## Both sorties are kinetic-intercept missions flown with a stock strike quad,
@@ -6027,6 +6029,8 @@ func _on_victory_timer_timeout() -> void:
 
 static var _weather_dust_tex_cache: GradientTexture2D = null
 static var _weather_rain_tex_cache: GradientTexture2D = null
+static var _weather_dust_quad_cache: QuadMesh = null
+static var _weather_rain_quad_cache: QuadMesh = null
 
 
 static func _get_weather_particle_tex(is_rain: bool) -> GradientTexture2D:
@@ -6100,19 +6104,25 @@ func _make_weather_particles(color: Color, direction: Vector3, speed: float,
 	rtex.gradient = ramp
 	process.color_ramp = rtex
 	particles.process_material = process
-	var mesh := QuadMesh.new()
-	mesh.size = Vector2(0.025, 0.72) if is_rain else Vector2(1.05, 1.05)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_texture = _get_weather_particle_tex(is_rain)
-	material.albedo_color = Color.WHITE
-	material.vertex_color_use_as_albedo = true
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y if is_rain else BaseMaterial3D.BILLBOARD_PARTICLES
-	material.billboard_keep_scale = true
-	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	material.disable_receive_shadows = true
-	mesh.material = material
+	var mesh: QuadMesh = _weather_rain_quad_cache if is_rain else _weather_dust_quad_cache
+	if mesh == null:
+		mesh = QuadMesh.new()
+		mesh.size = Vector2(0.025, 0.72) if is_rain else Vector2(1.05, 1.05)
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.albedo_texture = _get_weather_particle_tex(is_rain)
+		material.albedo_color = Color.WHITE
+		material.vertex_color_use_as_albedo = true
+		material.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y if is_rain else BaseMaterial3D.BILLBOARD_PARTICLES
+		material.billboard_keep_scale = true
+		material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		material.disable_receive_shadows = true
+		mesh.material = material
+		if is_rain:
+			_weather_rain_quad_cache = mesh
+		else:
+			_weather_dust_quad_cache = mesh
 	particles.draw_pass_1 = mesh
 	return particles
 
@@ -10545,9 +10555,11 @@ func _reset_fiber_cable() -> void:
 
 
 func _update_fpv_camera_fx(delta: float) -> void:
-	var drone := get_node_or_null("Drone") as Drone
-	var cam := get_node_or_null("Drone/FPVCamera") as Camera3D
-	if drone == null or cam == null:
+	var drone := _get_perf_drone() as Drone
+	if drone == null:
+		return
+	var cam := drone.get_node_or_null("FPVCamera") as Camera3D
+	if cam == null:
 		return
 	var speed := drone.linear_velocity.length()
 	var armed: bool = drone.flight_controller != null and drone.flight_controller.state_armed
@@ -12434,9 +12446,10 @@ func _reset_custom_training_course() -> void:
 func _update_nav_marker() -> void:
 	if _nav_marker == null:
 		return
-	var drone := get_node_or_null("Drone") as Drone
+	var drone := _get_perf_drone() as Drone
 	if drone == null:
-		_nav_marker.text = ""
+		if not _nav_marker.text.is_empty():
+			_nav_marker.text = ""
 		return
 	if not _mission_started:
 		var idle_text := _idle_start_hint()
@@ -12993,6 +13006,11 @@ func _stick_channel(channel: String, positive_action: String, negative_action: S
 	return clampf(value, -1.0, 1.0)
 
 
+func _set_hud_label_text(next_text: String) -> void:
+	if _hud_label != null and _hud_label.text != next_text:
+		_hud_label.text = next_text
+
+
 func _update_hud() -> void:
 	if _hud_label == null:
 		return
@@ -13012,27 +13030,27 @@ func _update_hud() -> void:
 						_txt("МОДУЛЬ", "MODULE"),
 						mini(_flight_school.current_step + 1, FlightSchool.TOTAL_MODULES),
 						FlightSchool.TOTAL_MODULES]
-			_hud_label.text = "%s · %s\n%s\n%s" % [
-					short_name, time_str, module_txt, cur_step_name]
+			_set_hud_label_text("%s · %s\n%s\n%s" % [
+					short_name, time_str, module_txt, cur_step_name])
 		Global.PlayMode.TRAINING:
 			var time_str: String = _format_time(_mission_time) if _mission_started else ready_word
 			if _combat_training != null and is_instance_valid(_combat_training):
-				_hud_label.text = "%s\n%s · %s\n%s" % [
+				_set_hud_label_text("%s\n%s · %s\n%s" % [
 						short_name, time_str, _txt("ТРЕНУВАННЯ", "TRAINING"),
-						_combat_training.get_status_line()]
+						_combat_training.get_status_line()])
 			else:
 				var counts := _hud_training_counts()
 				var dist_text := ""
-				var flyer := get_node_or_null("Drone") as Node3D
+				var flyer := _get_perf_drone()
 				var next_pos := _hud_training_next_pos()
 				if flyer != null and next_pos != Vector3.ZERO:
 					dist_text = " · %dm" % int(flyer.global_position.distance_to(next_pos))
 				if counts.y <= 0:
-					_hud_label.text = "%s\n%s · %d" % [short_name, time_str, _score]
+					_set_hud_label_text("%s\n%s · %d" % [short_name, time_str, _score])
 				else:
-					_hud_label.text = "%s\n%s · %s %d/%d · %d%s" % [
+					_set_hud_label_text("%s\n%s · %s %d/%d · %d%s" % [
 							short_name, time_str, _txt("ВОРОТА", "GATES"),
-							counts.x, counts.y, _score, dist_text]
+							counts.x, counts.y, _score, dist_text])
 		_:
 			var combat_time_limit: float = Global.get_difficulty_time_limit()
 			var time_left := maxf(0.0, combat_time_limit - _mission_time)
@@ -13070,9 +13088,9 @@ func _update_hud() -> void:
 							_txt("ЦІЛІ", "TARGETS"), _mission_targets_destroyed, _mission_targets_total]
 						st_step = "2/2" if _special_extract_active else "1/2"
 				var craft_tag := (" · %s %d/%d" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]) if _airframes_limited() else ""
-				_hud_label.text = "%s · %s %s\n%s\n%s%s · +%d CR" % [
+				_set_hud_label_text("%s · %s %s\n%s\n%s%s · +%d CR" % [
 					str(spec.get("code", "OP")), _txt("ЕТАП", "STG"), st_step,
-					sdetail, time_str, craft_tag, reward_cr]
+					sdetail, time_str, craft_tag, reward_cr])
 				return
 			var detail := ""
 			match Global.combat_mission:
@@ -13094,9 +13112,9 @@ func _update_hud() -> void:
 				_:
 					detail = "%s %d/1" % [_txt("ГЕС", "HYDRO"), int(_kills.get("HYDRO_PLANT", 0))]
 			var craft_info := (" · %s %d/%d" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]) if _airframes_limited() else ""
-			_hud_label.text = "%s · %s · %s\n%s (%d/%d)\n%s%s · +%d CR" % [
+			_set_hud_label_text("%s · %s · %s\n%s (%d/%d)\n%s%s · +%d CR" % [
 				str(spec.get("code", "TAC-0%d" % Global.combat_mission)), _mission_phase_name(), Global.get_difficulty_name(),
-				detail, _mission_targets_destroyed, _mission_targets_total, time_str, craft_info, reward_cr]
+				detail, _mission_targets_destroyed, _mission_targets_total, time_str, craft_info, reward_cr])
 
 
 func _input(event: InputEvent) -> void:

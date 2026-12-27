@@ -14,6 +14,8 @@ extends RefCounted
 ## Zero Git LFS bloat, 100% original procedural PBR maps, automatic LOW/MEDIUM/HIGH sizing.
 
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
+const DISK_CACHE_DIR := "user://cache/workshop_tex_v1"
+const DISK_CACHE_MAGIC := 0x31585457 # "WTX1"
 
 static var _cache: Dictionary = {} # "kind:size" -> {"mask": ImageTexture, "normal": ImageTexture}
 static var _neutral_white: ImageTexture = null
@@ -21,6 +23,50 @@ static var _neutral_mask: ImageTexture = null
 static var _neutral_normal: ImageTexture = null
 static var _swatch_cache: Dictionary = {} # "mat_id:hex" -> ImageTexture
 static var _wear_mask_cache: Dictionary = {} # size_px -> ImageTexture
+
+
+static func _try_load_raw_texture(filename: String, expected_sz: int) -> ImageTexture:
+	var path := DISK_CACHE_DIR.path_join(filename)
+	if not FileAccess.file_exists(path):
+		return null
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	var expected_bytes := expected_sz * expected_sz * 4
+	if f.get_length() != 12 + expected_bytes:
+		f.close()
+		return null
+	var magic := f.get_32()
+	var w := f.get_32()
+	var h := f.get_32()
+	if magic != DISK_CACHE_MAGIC or w != expected_sz or h != expected_sz:
+		f.close()
+		return null
+	var data := f.get_buffer(expected_bytes)
+	f.close()
+	if data.size() != expected_bytes:
+		return null
+	var img := Image.create_from_data(expected_sz, expected_sz, false, Image.FORMAT_RGBA8, data)
+	if img == null or img.is_empty():
+		return null
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+static func _save_raw_bytes(filename: String, sz: int, data: PackedByteArray) -> void:
+	if data.size() != sz * sz * 4:
+		return
+	if not DirAccess.dir_exists_absolute(DISK_CACHE_DIR):
+		DirAccess.make_dir_recursive_absolute(DISK_CACHE_DIR)
+	var path := DISK_CACHE_DIR.path_join(filename)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_32(DISK_CACHE_MAGIC)
+	f.store_32(sz)
+	f.store_32(sz)
+	f.store_buffer(data)
+	f.close()
 
 
 static func get_neutral_white() -> ImageTexture:
@@ -92,8 +138,14 @@ static func get_wear_mask_texture(quality_level: int = 1) -> ImageTexture:
 	var sz := 128 if quality_level <= 0 else 256
 	if _wear_mask_cache.has(sz):
 		return _wear_mask_cache[sz] as ImageTexture
+	var disk_name := "wear_%d.raw" % sz
+	var disk_tex := _try_load_raw_texture(disk_name, sz)
+	if disk_tex != null:
+		_wear_mask_cache[sz] = disk_tex
+		return disk_tex
 
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var bytes := PackedByteArray()
+	bytes.resize(sz * sz * 4)
 	var inv := 1.0 / float(sz)
 
 	# Precompute deterministic scratch line segments in [0..1] wrapped UV space
@@ -108,6 +160,7 @@ static func get_wear_mask_texture(quality_level: int = 1) -> ImageTexture:
 		var strength := lerpf(0.55, 1.0, _hash2(s, 97, 941))
 		scratches.append([sx, sy, cos(ang), sin(ang), length, width, strength])
 
+	var bi := 0
 	for y in range(sz):
 		var v := float(y) * inv
 		for x in range(sz):
@@ -138,8 +191,14 @@ static func get_wear_mask_texture(quality_level: int = 1) -> ImageTexture:
 			var fine_streak := smoothstep_f(0.68, 0.92, _fbm_tileable(u * 2.0, v * 0.5, 8, 2, 811)) * 0.35
 			scr = clampf(maxf(scr, fine_streak), 0.0, 1.0)
 
-			img.set_pixel(x, y, Color(dirt_blotch, edge_mask, scr, grit))
+			bytes[bi] = int(dirt_blotch * 255.0 + 0.5)
+			bytes[bi + 1] = int(edge_mask * 255.0 + 0.5)
+			bytes[bi + 2] = int(scr * 255.0 + 0.5)
+			bytes[bi + 3] = int(grit * 255.0 + 0.5)
+			bi += 4
 
+	_save_raw_bytes(disk_name, sz, bytes)
+	var img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, bytes)
 	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)
 	_wear_mask_cache[sz] = tex
@@ -186,38 +245,50 @@ static func _fbm_tileable(u: float, v: float, base_period: int, octaves: int, se
 
 
 static func _generate_detail_pair(kind: String, sz: int) -> Dictionary:
+	var disk_mask := "detail_%s_%d_m.raw" % [kind, sz]
+	var disk_norm := "detail_%s_%d_n.raw" % [kind, sz]
+	var cached_m := _try_load_raw_texture(disk_mask, sz)
+	var cached_n := _try_load_raw_texture(disk_norm, sz)
+	if cached_m != null and cached_n != null:
+		return {"mask": cached_m, "normal": cached_n}
+
 	var heights := PackedFloat32Array()
 	heights.resize(sz * sz)
-	var mask_img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var mask_bytes := PackedByteArray()
+	mask_bytes.resize(sz * sz * 4)
 	var normal_strength := 2.4
 
 	match kind:
 		"carbon_twill":
 			normal_strength = 3.2
-			_fill_carbon_twill(mask_img, heights, sz)
+			_fill_carbon_twill(mask_bytes, heights, sz)
 		"forged_carbon":
 			normal_strength = 2.8
-			_fill_forged_carbon(mask_img, heights, sz)
+			_fill_forged_carbon(mask_bytes, heights, sz)
 		"brushed_metal":
 			normal_strength = 2.2
-			_fill_brushed_metal(mask_img, heights, sz)
+			_fill_brushed_metal(mask_bytes, heights, sz)
 		"abs_grain":
 			normal_strength = 1.6
-			_fill_abs_grain(mask_img, heights, sz)
+			_fill_abs_grain(mask_bytes, heights, sz)
 		"tpu_rubber":
 			normal_strength = 2.6
-			_fill_tpu_rubber(mask_img, heights, sz)
+			_fill_tpu_rubber(mask_bytes, heights, sz)
 		"fabric_weave":
 			normal_strength = 3.8
-			_fill_fabric_weave(mask_img, heights, sz)
+			_fill_fabric_weave(mask_bytes, heights, sz)
 		"metallic_flake":
 			normal_strength = 1.5
-			_fill_metallic_flake(mask_img, heights, sz)
+			_fill_metallic_flake(mask_bytes, heights, sz)
 		_:
 			normal_strength = 1.0
-			_fill_micro_grain(mask_img, heights, sz)
+			_fill_micro_grain(mask_bytes, heights, sz)
 
-	var normal_img := _build_normal_from_heights(heights, sz, normal_strength)
+	var normal_bytes := _build_normal_bytes_from_heights(heights, sz, normal_strength)
+	_save_raw_bytes(disk_mask, sz, mask_bytes)
+	_save_raw_bytes(disk_norm, sz, normal_bytes)
+	var mask_img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, mask_bytes)
+	var normal_img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, normal_bytes)
 	mask_img.generate_mipmaps()
 	normal_img.generate_mipmaps()
 
@@ -229,14 +300,16 @@ static func _generate_detail_pair(kind: String, sz: int) -> Dictionary:
 
 ## Authentic 2x2 diagonal twill 3K carbon fiber weave.
 ## Tiles seamlessly at 4x4 twill repeats per texture tile.
-static func _fill_carbon_twill(img: Image, heights: PackedFloat32Array, sz: int) -> void:
+static func _fill_carbon_twill(bytes: PackedByteArray, heights: PackedFloat32Array, sz: int) -> void:
 	var cells := 16.0 # 4 full 2x2 twill repeats across the tile
 	var inv_sz := 1.0 / float(sz)
+	var bi := 0
 	for y in range(sz):
 		var v := float(y) * inv_sz
 		var cy_f := v * cells
 		var cy := int(floor(cy_f))
 		var ly := cy_f - float(cy)
+		var row_off := y * sz
 		for x in range(sz):
 			var u := float(x) * inv_sz
 			var cx_f := u * cells
@@ -268,21 +341,29 @@ static func _fill_carbon_twill(img: Image, heights: PackedFloat32Array, sz: int)
 			# Alpha stores crisp fiber orientation: ~0.90 for warp, ~0.10 for weft
 			var dir_a := 0.88 if is_warp else 0.12
 
-			heights[y * sz + x] = h
-			img.set_pixel(x, y, Color(tow_luma, rough_v, ao_v, dir_a))
+			heights[row_off + x] = h
+			bytes[bi] = int(tow_luma * 255.0 + 0.5)
+			bytes[bi + 1] = int(rough_v * 255.0 + 0.5)
+			bytes[bi + 2] = int(ao_v * 255.0 + 0.5)
+			bytes[bi + 3] = int(dir_a * 255.0 + 0.5)
+			bi += 4
 
 
 ## Irregular chopped-tow Forged Carbon composite (tileable Voronoi-like shards).
-static func _fill_forged_carbon(img: Image, heights: PackedFloat32Array, sz: int) -> void:
+static func _fill_forged_carbon(bytes: PackedByteArray, heights: PackedFloat32Array, sz: int) -> void:
 	var grid := 10
 	# Precompute deterministic wrapped cell centers & fiber angles
 	var pts_x := PackedFloat32Array()
 	var pts_y := PackedFloat32Array()
 	var cell_ang := PackedFloat32Array()
+	var cell_cos := PackedFloat32Array()
+	var cell_sin := PackedFloat32Array()
 	var cell_tone := PackedFloat32Array()
 	pts_x.resize(grid * grid)
 	pts_y.resize(grid * grid)
 	cell_ang.resize(grid * grid)
+	cell_cos.resize(grid * grid)
+	cell_sin.resize(grid * grid)
 	cell_tone.resize(grid * grid)
 
 	for gy in range(grid):
@@ -290,14 +371,19 @@ static func _fill_forged_carbon(img: Image, heights: PackedFloat32Array, sz: int
 			var idx := gy * grid + gx
 			pts_x[idx] = float(gx) + 0.12 + _hash2(gx, gy, 17) * 0.76
 			pts_y[idx] = float(gy) + 0.12 + _hash2(gx, gy, 53) * 0.76
-			cell_ang[idx] = _hash2(gx, gy, 97) * PI
+			var a := _hash2(gx, gy, 97) * PI
+			cell_ang[idx] = a
+			cell_cos[idx] = cos(a)
+			cell_sin[idx] = sin(a)
 			cell_tone[idx] = _hash2(gx, gy, 131)
 
 	var inv_sz := 1.0 / float(sz)
+	var bi := 0
 	for y in range(sz):
 		var v := float(y) * inv_sz
 		var py := v * float(grid)
 		var igy := int(floor(py))
+		var row_off := y * sz
 		for x in range(sz):
 			var u := float(x) * inv_sz
 			var px := u * float(grid)
@@ -307,18 +393,19 @@ static func _fill_forged_carbon(img: Image, heights: PackedFloat32Array, sz: int
 			var d2 := 99.0
 			var best_idx := 0
 			for oy in range(-1, 2):
+				var ny := posmod(igy + oy, grid)
+				var shift_y := float(igy + oy - ny)
+				var ny_row := ny * grid
 				for ox in range(-1, 2):
 					var nx := posmod(igx + ox, grid)
-					var ny := posmod(igy + oy, grid)
-					var idx := ny * grid + nx
+					var idx := ny_row + nx
 					var cx := pts_x[idx] + float(igx + ox - nx)
-					var cy := pts_y[idx] + float(igy + oy - ny)
+					var cy := pts_y[idx] + shift_y
 					var dx := px - cx
 					var dy := py - cy
 					# Anisotropic stretched distance creates authentic flat rectangular carbon chips
-					var ang := cell_ang[idx]
-					var ca := cos(ang)
-					var sa := sin(ang)
+					var ca := cell_cos[idx]
+					var sa := cell_sin[idx]
 					var rx := dx * ca + dy * sa
 					var ry := -dx * sa + dy * ca
 					var dist := rx * rx * 0.58 + ry * ry * 1.65
@@ -333,24 +420,31 @@ static func _fill_forged_carbon(img: Image, heights: PackedFloat32Array, sz: int
 			var ang := cell_ang[best_idx]
 			var tone := cell_tone[best_idx]
 			# Micro fiber striations running along this shard's angle
-			var stripe := 0.5 + 0.5 * sin((u * cos(ang) + v * sin(ang)) * TAU * 28.0)
+			var stripe := 0.5 + 0.5 * sin((u * cell_cos[best_idx] + v * cell_sin[best_idx]) * TAU * 28.0)
 			var h := clampf((0.25 + tone * 0.55 + (stripe - 0.5) * 0.16) * (0.45 + 0.55 * edge), 0.0, 1.0)
 			var luma := clampf(0.18 + tone * 0.64 + (stripe - 0.5) * 0.14, 0.08, 0.98)
 			var rough_v := clampf(0.32 + (1.0 - tone) * 0.34 + (1.0 - edge) * 0.24, 0.0, 1.0)
 			var ao_v := clampf(0.48 + 0.52 * smoothstep_f(0.0, 0.45, edge), 0.0, 1.0)
 			var dir_a := clampf(ang / PI, 0.0, 1.0)
 
-			heights[y * sz + x] = h
-			img.set_pixel(x, y, Color(luma, rough_v, ao_v, dir_a))
+			heights[row_off + x] = h
+			bytes[bi] = int(luma * 255.0 + 0.5)
+			bytes[bi + 1] = int(rough_v * 255.0 + 0.5)
+			bytes[bi + 2] = int(ao_v * 255.0 + 0.5)
+			bytes[bi + 3] = int(dir_a * 255.0 + 0.5)
+			bi += 4
 
 
 ## Directional linear brushed aluminum / titanium metal grain.
-static func _fill_brushed_metal(img: Image, heights: PackedFloat32Array, sz: int) -> void:
+static func _fill_brushed_metal(bytes: PackedByteArray, heights: PackedFloat32Array, sz: int) -> void:
 	var inv_sz := 1.0 / float(sz)
+	var bi := 0
+	var a_byte := int(0.72 * 255.0 + 0.5)
 	for y in range(sz):
 		var v := float(y) * inv_sz
 		var row_band := _smooth_value_noise(0.13, v, 64, 41)
 		var row_fine := _hash2(7, y, 89)
+		var row_off := y * sz
 		for x in range(sz):
 			var u := float(x) * inv_sz
 			var streak_long := _smooth_value_noise(u, v, 6, 19)
@@ -360,15 +454,21 @@ static func _fill_brushed_metal(img: Image, heights: PackedFloat32Array, sz: int
 			var luma := clampf(0.38 + (h - 0.5) * 0.45, 0.15, 0.85)
 			var rough_v := clampf(0.40 + (1.0 - h) * 0.32, 0.15, 0.88)
 			var ao_v := clampf(0.76 + h * 0.24, 0.55, 1.0)
-			heights[y * sz + x] = h
-			img.set_pixel(x, y, Color(luma, rough_v, ao_v, 0.72))
+			heights[row_off + x] = h
+			bytes[bi] = int(luma * 255.0 + 0.5)
+			bytes[bi + 1] = int(rough_v * 255.0 + 0.5)
+			bytes[bi + 2] = int(ao_v * 255.0 + 0.5)
+			bytes[bi + 3] = a_byte
+			bi += 4
 
 
 ## Fine injection-molded engineering ABS plastic grain.
-static func _fill_abs_grain(img: Image, heights: PackedFloat32Array, sz: int) -> void:
+static func _fill_abs_grain(bytes: PackedByteArray, heights: PackedFloat32Array, sz: int) -> void:
 	var inv_sz := 1.0 / float(sz)
+	var bi := 0
 	for y in range(sz):
 		var v := float(y) * inv_sz
+		var row_off := y * sz
 		for x in range(sz):
 			var u := float(x) * inv_sz
 			var fbm := _fbm_tileable(u, v, 16, 3, 211)
@@ -377,15 +477,21 @@ static func _fill_abs_grain(img: Image, heights: PackedFloat32Array, sz: int) ->
 			var luma := clampf(0.45 + (h - 0.5) * 0.18, 0.32, 0.68)
 			var rough_v := clampf(0.44 + (h - 0.5) * 0.28, 0.20, 0.80)
 			var ao_v := clampf(0.84 + h * 0.16, 0.70, 1.0)
-			heights[y * sz + x] = h
-			img.set_pixel(x, y, Color(luma, rough_v, ao_v, 0.5))
+			heights[row_off + x] = h
+			bytes[bi] = int(luma * 255.0 + 0.5)
+			bytes[bi + 1] = int(rough_v * 255.0 + 0.5)
+			bytes[bi + 2] = int(ao_v * 255.0 + 0.5)
+			bytes[bi + 3] = 128
+			bi += 4
 
 
 ## Matte elastomer TPU rubber pebble micro-texture.
-static func _fill_tpu_rubber(img: Image, heights: PackedFloat32Array, sz: int) -> void:
+static func _fill_tpu_rubber(bytes: PackedByteArray, heights: PackedFloat32Array, sz: int) -> void:
 	var inv_sz := 1.0 / float(sz)
+	var bi := 0
 	for y in range(sz):
 		var v := float(y) * inv_sz
+		var row_off := y * sz
 		for x in range(sz):
 			var u := float(x) * inv_sz
 			var coarse := _fbm_tileable(u, v, 12, 3, 307)
@@ -395,20 +501,29 @@ static func _fill_tpu_rubber(img: Image, heights: PackedFloat32Array, sz: int) -
 			var luma := clampf(0.44 + (h - 0.5) * 0.22, 0.28, 0.72)
 			var rough_v := clampf(0.55 + (1.0 - h) * 0.30, 0.30, 0.95)
 			var ao_v := clampf(0.72 + h * 0.28, 0.58, 1.0)
-			heights[y * sz + x] = h
-			img.set_pixel(x, y, Color(luma, rough_v, ao_v, 0.5))
+			heights[row_off + x] = h
+			bytes[bi] = int(luma * 255.0 + 0.5)
+			bytes[bi + 1] = int(rough_v * 255.0 + 0.5)
+			bytes[bi + 2] = int(ao_v * 255.0 + 0.5)
+			bytes[bi + 3] = 128
+			bi += 4
 
 
 ## Woven matte ballistic nylon / velcro textile for battery straps.
-static func _fill_fabric_weave(img: Image, heights: PackedFloat32Array, sz: int) -> void:
+static func _fill_fabric_weave(bytes: PackedByteArray, heights: PackedFloat32Array, sz: int) -> void:
 	var inv_sz := 1.0 / float(sz)
 	var threads_x := 24.0
 	var threads_y := 24.0
+	var bi := 0
+	var a_over := int(0.85 * 255.0 + 0.5)
+	var a_under := int(0.15 * 255.0 + 0.5)
 	for y in range(sz):
 		var v := float(y) * inv_sz
 		var ty_f := v * threads_y
 		var ty := int(floor(ty_f))
 		var ly := ty_f - float(ty)
+		var wy := sin(ly * PI)
+		var row_off := y * sz
 		for x in range(sz):
 			var u := float(x) * inv_sz
 			var tx_f := u * threads_x
@@ -417,22 +532,28 @@ static func _fill_fabric_weave(img: Image, heights: PackedFloat32Array, sz: int)
 
 			var over_x := ((tx + ty) % 2) == 0
 			var wx := sin(lx * PI)
-			var wy := sin(ly * PI)
 			var thread_h := (wx * (0.45 + 0.55 * wy)) if over_x else (wy * (0.45 + 0.55 * wx))
 			var fuzz := (_hash2(x, y, 409) - 0.5) * 0.10
 			var h := clampf(0.15 + thread_h * 0.78 + fuzz, 0.0, 1.0)
 			var luma := clampf(0.32 + thread_h * 0.56 + fuzz * 0.5, 0.18, 0.92)
 			var rough_v := clampf(0.65 + (1.0 - thread_h) * 0.30, 0.50, 0.98)
 			var ao_v := clampf(0.45 + thread_h * 0.55, 0.35, 1.0)
-			heights[y * sz + x] = h
-			img.set_pixel(x, y, Color(luma, rough_v, ao_v, 0.85 if over_x else 0.15))
+			heights[row_off + x] = h
+			bytes[bi] = int(luma * 255.0 + 0.5)
+			bytes[bi + 1] = int(rough_v * 255.0 + 0.5)
+			bytes[bi + 2] = int(ao_v * 255.0 + 0.5)
+			bytes[bi + 3] = a_over if over_x else a_under
+			bi += 4
 
 
 ## Automotive metallic micro-flake sparkle map.
-static func _fill_metallic_flake(img: Image, heights: PackedFloat32Array, sz: int) -> void:
+static func _fill_metallic_flake(bytes: PackedByteArray, heights: PackedFloat32Array, sz: int) -> void:
 	var inv_sz := 1.0 / float(sz)
+	var bi := 0
+	var ao_byte := int(0.94 * 255.0 + 0.5)
 	for y in range(sz):
 		var v := float(y) * inv_sz
+		var row_off := y * sz
 		for x in range(sz):
 			var u := float(x) * inv_sz
 			var r1 := _hash2(x, y, 503)
@@ -443,15 +564,22 @@ static func _fill_metallic_flake(img: Image, heights: PackedFloat32Array, sz: in
 			var h := clampf(0.44 + (base - 0.5) * 0.14 + (r2 - 0.5) * 0.24 * flake, 0.0, 1.0)
 			var luma := clampf(0.48 + flake * 0.34, 0.40, 0.92)
 			var rough_v := clampf(0.46 - flake * 0.26 + (r2 - 0.5) * 0.10, 0.12, 0.72)
-			heights[y * sz + x] = h
-			img.set_pixel(x, y, Color(luma, rough_v, 0.94, flake))
+			heights[row_off + x] = h
+			bytes[bi] = int(luma * 255.0 + 0.5)
+			bytes[bi + 1] = int(rough_v * 255.0 + 0.5)
+			bytes[bi + 2] = ao_byte
+			bytes[bi + 3] = int(flake * 255.0 + 0.5)
+			bi += 4
 
 
 ## Subtle physical micro-grain for Matte / Satin / Gloss paints.
-static func _fill_micro_grain(img: Image, heights: PackedFloat32Array, sz: int) -> void:
+static func _fill_micro_grain(bytes: PackedByteArray, heights: PackedFloat32Array, sz: int) -> void:
 	var inv_sz := 1.0 / float(sz)
+	var bi := 0
+	var ao_byte := int(0.96 * 255.0 + 0.5)
 	for y in range(sz):
 		var v := float(y) * inv_sz
+		var row_off := y * sz
 		for x in range(sz):
 			var u := float(x) * inv_sz
 			var n := _fbm_tileable(u, v, 10, 3, 613)
@@ -459,19 +587,25 @@ static func _fill_micro_grain(img: Image, heights: PackedFloat32Array, sz: int) 
 			var h := clampf(n * 0.75 + fine * 0.25, 0.0, 1.0)
 			var luma := clampf(0.48 + (h - 0.5) * 0.10, 0.42, 0.58)
 			var rough_v := clampf(0.48 + (h - 0.5) * 0.16, 0.35, 0.65)
-			heights[y * sz + x] = h
-			img.set_pixel(x, y, Color(luma, rough_v, 0.96, 0.5))
+			heights[row_off + x] = h
+			bytes[bi] = int(luma * 255.0 + 0.5)
+			bytes[bi + 1] = int(rough_v * 255.0 + 0.5)
+			bytes[bi + 2] = ao_byte
+			bytes[bi + 3] = 128
+			bi += 4
 
 
-static func _build_normal_from_heights(heights: PackedFloat32Array, sz: int, strength: float) -> Image:
-	var nimg := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+static func _build_normal_bytes_from_heights(heights: PackedFloat32Array, sz: int, strength: float) -> PackedByteArray:
+	var nbytes := PackedByteArray()
+	nbytes.resize(sz * sz * 4)
+	var bi := 0
 	for y in range(sz):
-		var ym := posmod(y - 1, sz) * sz
+		var ym := ((y - 1 + sz) % sz) * sz
 		var y0 := y * sz
-		var yp := posmod(y + 1, sz) * sz
+		var yp := ((y + 1) % sz) * sz
 		for x in range(sz):
-			var xm := posmod(x - 1, sz)
-			var xp := posmod(x + 1, sz)
+			var xm := (x - 1 + sz) % sz
+			var xp := (x + 1) % sz
 			var tl := heights[ym + xm]
 			var tc := heights[ym + x]
 			var tr := heights[ym + xp]
@@ -483,9 +617,16 @@ static func _build_normal_from_heights(heights: PackedFloat32Array, sz: int, str
 
 			var dx := ((tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl)) * strength
 			var dy := ((bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr)) * strength
-			var n := Vector3(-dx, -dy, 1.0).normalized()
-			nimg.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, 1.0))
-	return nimg
+			var inv_len := 1.0 / sqrt(dx * dx + dy * dy + 1.0)
+			var nx := -dx * inv_len
+			var ny := -dy * inv_len
+			var nz := inv_len
+			nbytes[bi] = int((nx * 0.5 + 0.5) * 255.0 + 0.5)
+			nbytes[bi + 1] = int((ny * 0.5 + 0.5) * 255.0 + 0.5)
+			nbytes[bi + 2] = int((nz * 0.5 + 0.5) * 255.0 + 0.5)
+			nbytes[bi + 3] = 255
+			bi += 4
+	return nbytes
 
 
 static func smoothstep_f(edge0: float, edge1: float, x: float) -> float:
@@ -583,6 +724,10 @@ static var _finish_mask: ImageTexture
 static func get_finish_mask() -> Texture2D:
 	if _finish_mask != null:
 		return _finish_mask
+	var disk_tex := _try_load_raw_texture("finish_256.raw", 256)
+	if disk_tex != null:
+		_finish_mask = disk_tex
+		return _finish_mask
 	var noise := FastNoiseLite.new()
 	noise.seed = 341
 	noise.frequency = 0.042
@@ -597,10 +742,10 @@ static func get_finish_mask() -> Texture2D:
 	noise.domain_warp_amplitude = 7
 	noise.domain_warp_frequency = 0.06
 	var basalt := noise.get_seamless_image(256, 256)
-	var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
-	for y in 256:
-		for x in 256:
-			img.set_pixel(x, y, Color(0, 0, rime.get_pixel(x,y).r, basalt.get_pixel(x,y).r))
+	var fr_r := PackedFloat32Array()
+	var fr_g := PackedFloat32Array()
+	fr_r.resize(256 * 256)
+	fr_g.resize(256 * 256)
 	var paths := [
 		[Vector2(9, 61), Vector2(60, 89), Vector2(82, 121), Vector2(132, 141), Vector2(163, 191), Vector2(210, 228)],
 		[Vector2(74, 239), Vector2(99, 195), Vector2(132, 141), Vector2(168, 121), Vector2(189, 86), Vector2(239, 47)],
@@ -615,25 +760,54 @@ static func get_finish_mask() -> Texture2D:
 	for i in paths.size():
 		var path: Array = paths[i]
 		for j in range(1, path.size()):
-			_fracture(img, path[j-1], path[j], 1.0 if i < 2 else 0.58, rng)
+			_fracture_buf(fr_r, fr_g, path[j-1], path[j], 1.0 if i < 2 else 0.58, rng)
+	var bytes := PackedByteArray()
+	bytes.resize(256 * 256 * 4)
+	var rime_l8 := rime.get_format() == Image.FORMAT_L8
+	var basalt_l8 := basalt.get_format() == Image.FORMAT_L8
+	var rime_raw := rime.get_data() if rime_l8 else PackedByteArray()
+	var basalt_raw := basalt.get_data() if basalt_l8 else PackedByteArray()
+	var bi := 0
+	var pi := 0
+	for y in 256:
+		for x in 256:
+			bytes[bi] = int(clampf(fr_r[pi], 0.0, 1.0) * 255.0 + 0.5)
+			bytes[bi + 1] = int(clampf(fr_g[pi], 0.0, 1.0) * 255.0 + 0.5)
+			bytes[bi + 2] = rime_raw[pi] if rime_l8 else int(rime.get_pixel(x, y).r * 255.0 + 0.5)
+			bytes[bi + 3] = basalt_raw[pi] if basalt_l8 else int(basalt.get_pixel(x, y).r * 255.0 + 0.5)
+			bi += 4
+			pi += 1
+	_save_raw_bytes("finish_256.raw", 256, bytes)
+	var img := Image.create_from_data(256, 256, false, Image.FORMAT_RGBA8, bytes)
 	img.generate_mipmaps()
 	_finish_mask = ImageTexture.create_from_image(img)
 	return _finish_mask
 
 
-static func _fracture(img: Image, a: Vector2, b: Vector2, weight: float, rng: RandomNumberGenerator) -> void:
+static func _fracture_buf(fr_r: PackedFloat32Array, fr_g: PackedFloat32Array, a: Vector2, b: Vector2, weight: float, rng: RandomNumberGenerator) -> void:
 	var v := b - a
-	if v.length_squared() > 65:
-		var mid := (a+b)*0.5 + v.orthogonal()*rng.randf_range(-0.14,0.14)
-		_fracture(img, a, mid, weight, rng)
-		_fracture(img, mid, b, weight, rng)
+	var v_len_sq := v.length_squared()
+	if v_len_sq > 65.0:
+		var mid := (a + b) * 0.5 + v.orthogonal() * rng.randf_range(-0.14, 0.14)
+		_fracture_buf(fr_r, fr_g, a, mid, weight, rng)
+		_fracture_buf(fr_r, fr_g, mid, b, weight, rng)
 		return
-	var strength := weight * clampf(1.2 - a.distance_to(Vector2(132,141))/130.0, 0.12, 1.0)
-	for y in range(maxi(0, int(minf(a.y,b.y))-9), mini(256, int(maxf(a.y,b.y))+10)):
-		for x in range(maxi(0, int(minf(a.x,b.x))-9), mini(256, int(maxf(a.x,b.x))+10)):
-			var p := Vector2(x,y)
-			var d := p.distance_to(a + v * clampf((p-a).dot(v)/v.length_squared(),0,1))
-			var c := img.get_pixel(x,y)
-			c.r = maxf(c.r, (1.0-smoothstep(0, 0.9+strength*1.6, d))*strength)
-			c.g = maxf(c.g, (1.0-smoothstep(0, 9, d))*strength)
-			img.set_pixel(x,y,c)
+	var strength := weight * clampf(1.2 - a.distance_to(Vector2(132, 141)) / 130.0, 0.12, 1.0)
+	var inv_v2 := 1.0 / maxf(v_len_sq, 0.000001)
+	var wall_e := 0.9 + strength * 1.6
+	var y0 := maxi(0, int(minf(a.y, b.y)) - 9)
+	var y1 := mini(256, int(maxf(a.y, b.y)) + 10)
+	var x0 := maxi(0, int(minf(a.x, b.x)) - 9)
+	var x1 := mini(256, int(maxf(a.x, b.x)) + 10)
+	for y in range(y0, y1):
+		var row_off := y * 256
+		for x in range(x0, x1):
+			var p := Vector2(x, y)
+			var d := p.distance_to(a + v * clampf((p - a).dot(v) * inv_v2, 0.0, 1.0))
+			var idx := row_off + x
+			var rv := (1.0 - smoothstep(0.0, wall_e, d)) * strength
+			if rv > fr_r[idx]:
+				fr_r[idx] = rv
+			var gv := (1.0 - smoothstep(0.0, 9.0, d)) * strength
+			if gv > fr_g[idx]:
+				fr_g[idx] = gv

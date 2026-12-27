@@ -59,8 +59,43 @@ var _last_exported_code: String = ""
 var _code_status_msg: String = ""
 var _code_status_color: Color = Color("79a58a")
 
+# Bounded static cache of precomputed preset configs & thumbnail cache keys
+# keyed by "(preset_idx, quality, renderer, eco, model_ver)" (max 4 airframes).
+static var _preset_meta_cache: Dictionary = {}
+static var _preset_meta_order: Array[String] = []
+const MAX_PRESET_META_CACHED := 4
+
+
+static func clear_caches() -> void:
+	_preset_meta_cache.clear()
+	_preset_meta_order.clear()
+
+
+static func _get_preset_meta_map(drone_preset_idx: int, did: String) -> Dictionary:
+	var renderer := str(RenderingServer.get_current_rendering_method())
+	var eco := 1 if (Graphics != null and Graphics.is_eco_mode()) else 0
+	var mver := BuildManagerScript.get_model_version_tag(drone_preset_idx)
+	var mkey := "%d|%d|%s|%d|%s" % [drone_preset_idx, QualityManager.level(), renderer, eco, mver]
+	if _preset_meta_cache.has(mkey):
+		return _preset_meta_cache[mkey] as Dictionary
+	var entries: Dictionary = {}
+	for raw_p in PresetDefScript.get_all_presets():
+		var pdef := raw_p as PresetDefScript
+		var p_cfg := PresetDefScript.build_configuration(pdef.id, drone_preset_idx, did)
+		var ck := "preset_%s_%s" % [pdef.id, BuildManagerScript.get_thumbnail_cache_key(drone_preset_idx, p_cfg)]
+		entries[pdef.id] = {"cfg": p_cfg, "key": ck}
+	_preset_meta_cache[mkey] = entries
+	_preset_meta_order.append(mkey)
+	while _preset_meta_order.size() > MAX_PRESET_META_CACHED:
+		var old_k: String = _preset_meta_order.pop_front()
+		_preset_meta_cache.erase(old_k)
+	return entries
+
+
 # Live thumbnail TextureRect registry: cache_key -> Array[TextureRect]
 var _thumb_targets: Dictionary = {}
+var _preset_cards: Dictionary = {} # preset_id -> {"card": PanelContainer, "btn": Button}
+var _gallery_launch_btn: Button = null
 var _body_box: VBoxContainer = null
 var _subtab_buttons: Dictionary = {}
 var _save_name_edit: LineEdit = null
@@ -107,12 +142,45 @@ func _exit_tree() -> void:
 			and _thumb_renderer.thumbnail_ready.is_connected(_on_thumbnail_ready):
 		_thumb_renderer.thumbnail_ready.disconnect(_on_thumbnail_ready)
 	_thumb_targets.clear()
+	_preset_cards.clear()
+	_gallery_launch_btn = null
+
+
+## Fast in-place selection update on the Presets subtab without destroying 17 cards
+## or canceling pending 3D studio thumbnail renders.
+func update_selection(active_preset_id: String, working_config: ConfigScript) -> bool:
+	if _active_subtab != "presets" or _preset_cards.is_empty():
+		return false
+	_active_preset_id = active_preset_id
+	_working_config = working_config
+	if _working_config != null:
+		_last_gen_palette = _working_config.scheme_colors.duplicate()
+	var is_factory := _working_config != null and _working_config.is_factory()
+	if _gallery_launch_btn != null and is_instance_valid(_gallery_launch_btn):
+		var finish := _working_config.finish_id if _working_config != null else ""
+		_gallery_launch_btn.set_meta("finish_id", finish)
+	for pid in _preset_cards.keys():
+		var rec: Dictionary = _preset_cards[pid]
+		var card := rec.get("card", null) as PanelContainer
+		var btn := rec.get("btn", null) as Button
+		if card == null or not is_instance_valid(card) or btn == null or not is_instance_valid(btn):
+			return false
+		var selected := (str(pid) == _active_preset_id) or (str(pid) == "factory" and is_factory)
+		card.add_theme_stylebox_override("panel", ThemeTokens.style_card(selected, ThemeTokens.gap(6), ThemeTokens.gap(6)))
+		ThemeTokens.apply_button(btn, "selected" if selected else "default", 8, ThemeTokens.gap(7), ThemeTokens.gap(4))
+		if selected:
+			ThemeTokens.set_button_icon(btn, "check", 16, false)
+		else:
+			btn.icon = null
+	return true
 
 
 func _rebuild_ui() -> void:
 	if is_instance_valid(_thumb_renderer):
 		_thumb_renderer.cancel_pending()
 	_thumb_targets.clear()
+	_preset_cards.clear()
+	_gallery_launch_btn = null
 	_subtab_buttons.clear()
 	_save_name_edit = null
 	for ch in get_children():
@@ -179,6 +247,7 @@ func _build_presets_tab() -> void:
 		launch.custom_minimum_size.y = ThemeTokens.btn_h(44)
 		launch.add_theme_font_size_override("font_size", ThemeTokens.fs(14))
 		ThemeTokens.apply_button(launch, "default", 8)
+		_gallery_launch_btn = launch
 		_body_box.add_child(launch)
 	var info := ThemeTokens.make_label(
 		ThemeTokens.tx(
@@ -233,6 +302,7 @@ func _build_presets_tab() -> void:
 	_body_box.add_child(grid)
 
 	var did := str(DroneCatalog.preset(_drone_preset_idx).get("id", "freestyle_5"))
+	var preset_meta := _get_preset_meta_map(_drone_preset_idx, did)
 	var shown_presets := 0
 	var thumb_h := ThemeTokens.sz(88, 76)
 	var pbtn_h := ThemeTokens.btn_h(40)
@@ -273,9 +343,13 @@ func _build_presets_tab() -> void:
 		tex_rect.texture = PresetDefScript.get_fallback_thumbnail(pdef.id)
 		thumb_frame.add_child(tex_rect)
 
-		# Queue / bind real 3D studio thumbnail
-		var p_cfg := PresetDefScript.build_configuration(pdef.id, _drone_preset_idx, did)
-		var cache_key := "preset_%s_%s" % [pdef.id, BuildManagerScript.get_thumbnail_cache_key(_drone_preset_idx, p_cfg)]
+		# Queue / bind real 3D studio thumbnail (using cached config & cache key)
+		var p_entry: Dictionary = preset_meta.get(pdef.id, {})
+		var p_cfg: ConfigScript = p_entry.get("cfg", null) as ConfigScript
+		var cache_key: String = str(p_entry.get("key", ""))
+		if p_cfg == null or cache_key.is_empty():
+			p_cfg = PresetDefScript.build_configuration(pdef.id, _drone_preset_idx, did)
+			cache_key = "preset_%s_%s" % [pdef.id, BuildManagerScript.get_thumbnail_cache_key(_drone_preset_idx, p_cfg)]
 		_bind_thumbnail(tex_rect, cache_key, _drone_preset_idx, p_cfg)
 
 		# 3-swatch color strip (60/30/10 visual signature)
@@ -311,6 +385,7 @@ func _build_presets_tab() -> void:
 			ThemeTokens.set_button_icon(apply_b, "check", 16, false)
 		apply_b.pressed.connect(func(): preset_selected.emit(pdef.id))
 		btn_row.add_child(apply_b)
+		_preset_cards[pdef.id] = {"card": card, "btn": apply_b}
 		# The image shares the same action. ScrollContainer cancels button
 		# activation on drag, so a swipe over a thumbnail stays a scroll.
 		var hit := Button.new()

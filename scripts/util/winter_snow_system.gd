@@ -9,17 +9,36 @@ extends Node3D
 const MAX_TRACK_STAMPS := 480
 const TRACK_STEP_DIST := 1.15
 
+static var _snowflake_tex_cache: ImageTexture = null
+static var _snow_quad_cache: QuadMesh = null
+static var _track_quad_cache: PlaneMesh = null
+static var _wind_stream_cache: AudioStream = null
+static var _crunch_stream_cache: AudioStream = null
+static var _audio_streams_checked := false
+
+
+static func clear_static_caches() -> void:
+	_snowflake_tex_cache = null
+	_snow_quad_cache = null
+	_track_quad_cache = null
+	_wind_stream_cache = null
+	_crunch_stream_cache = null
+	_audio_streams_checked = false
+
 var _surface_h_fn: Callable = Callable()
 var _snow_particles: GPUParticles3D = null
 var _snow_far_particles: GPUParticles3D = null
 var _wind_player: AudioStreamPlayer = null
 var _crunch_player: AudioStreamPlayer = null
 var _track_mm: MultiMesh = null
+var _track_mmi: MultiMeshInstance3D = null
+var _track_has_stamps := false
 var _track_cursor := 0
 var _veh_last_pos: Dictionary = {}
 var _tick_accum := 0.0
 var _crunch_cd := 0.0
 var _was_airborne := true
+var _drone_ref: WeakRef = null
 
 
 static func attach(level: Node3D, surface_h_fn: Callable, intensity: float = 1.0) -> Node3D:
@@ -71,16 +90,7 @@ func _setup_snow_particles(intensity: float) -> void:
 	pm.turbulence_noise_scale = 2.5
 	p.process_material = pm
 
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.18, 0.18)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mat.albedo_color = Color(0.95, 0.97, 1.0, 0.88)
-	mat.albedo_texture = _make_snowflake_texture()
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	quad.material = mat
+	var quad := _get_snow_quad()
 	p.draw_pass_1 = quad
 
 	add_child(p)
@@ -105,16 +115,45 @@ func _setup_snow_particles(intensity: float) -> void:
 		_snow_far_particles = pf
 
 
-func _make_snowflake_texture() -> ImageTexture:
+static func _get_snow_quad() -> QuadMesh:
+	if _snow_quad_cache != null:
+		return _snow_quad_cache
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.18, 0.18)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.albedo_color = Color(0.95, 0.97, 1.0, 0.88)
+	mat.albedo_texture = _make_snowflake_texture()
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	quad.material = mat
+	_snow_quad_cache = quad
+	return _snow_quad_cache
+
+
+static func _make_snowflake_texture() -> ImageTexture:
+	if _snowflake_tex_cache != null:
+		return _snowflake_tex_cache
 	var sz := 32
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var bytes := PackedByteArray()
+	bytes.resize(sz * sz * 4)
 	var c := float(sz - 1) * 0.5
+	var idx := 0
 	for y in range(sz):
+		var dy := float(y) - c
 		for x in range(sz):
-			var d := Vector2(float(x) - c, float(y) - c).length() / c
+			var dx := float(x) - c
+			var d := sqrt(dx * dx + dy * dy) / c
 			var a := clampf(1.0 - smoothstep(0.25, 1.0, d), 0.0, 1.0)
-			img.set_pixel(x, y, Color(0.96, 0.98, 1.0, a * a))
-	return ImageTexture.create_from_image(img)
+			bytes[idx] = 245
+			bytes[idx + 1] = 250
+			bytes[idx + 2] = 255
+			bytes[idx + 3] = clampi(int(roundf(a * a * 255.0)), 0, 255)
+			idx += 4
+	var img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, bytes)
+	_snowflake_tex_cache = ImageTexture.create_from_image(img)
+	return _snowflake_tex_cache
 
 
 func _apply_ground_and_roof_snow(level: Node3D) -> void:
@@ -194,16 +233,18 @@ func _setup_vehicle_tracks() -> void:
 	_track_mm = MultiMesh.new()
 	_track_mm.transform_format = MultiMesh.TRANSFORM_3D
 	_track_mm.instance_count = MAX_TRACK_STAMPS
-	var quad := PlaneMesh.new()
-	quad.size = Vector2(0.58, 1.35)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.30, 0.34, 0.40, 0.72)
-	mat.roughness = 0.95
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_BACK
-	mat.render_priority = 1
-	quad.material = mat
-	_track_mm.mesh = quad
+	if _track_quad_cache == null:
+		var quad := PlaneMesh.new()
+		quad.size = Vector2(0.58, 1.35)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.30, 0.34, 0.40, 0.72)
+		mat.roughness = 0.95
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_BACK
+		mat.render_priority = 1
+		quad.material = mat
+		_track_quad_cache = quad
+	_track_mm.mesh = _track_quad_cache
 	var hidden := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0, -500, 0))
 	for i in range(MAX_TRACK_STAMPS):
 		_track_mm.set_instance_transform(i, hidden)
@@ -213,7 +254,10 @@ func _setup_vehicle_tracks() -> void:
 	mmi.multimesh = _track_mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visibility_range_end = 420.0
+	# Keep hidden until at least one vehicle stamps a track (saves 1 empty transparent draw call).
+	mmi.visible = false
 	add_child(mmi)
+	_track_mmi = mmi
 
 
 func _load_wav(res_path: String) -> AudioStream:
@@ -229,8 +273,9 @@ func _load_wav(res_path: String) -> AudioStream:
 func _setup_audio() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var st := _load_wav("res://Assets/Audio/SFX/Ambience/winter_wind_loop.wav")
-	if st != null:
+	if not _audio_streams_checked:
+		_audio_streams_checked = true
+		var st := _load_wav("res://Assets/Audio/SFX/Ambience/winter_wind_loop.wav")
 		if st is AudioStreamWAV:
 			var wav := (st as AudioStreamWAV).duplicate() as AudioStreamWAV
 			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
@@ -240,18 +285,20 @@ func _setup_audio() -> void:
 			var fb := maxi(bps * ch, 1)
 			wav.loop_end = maxi(1, int(wav.data.size() / fb))
 			st = wav
+		_wind_stream_cache = st
+		_crunch_stream_cache = _load_wav("res://Assets/Audio/SFX/Ambience/snow_crunch.wav")
+	if _wind_stream_cache != null:
 		_wind_player = AudioStreamPlayer.new()
 		_wind_player.name = "WinterWindAudio"
-		_wind_player.stream = st
+		_wind_player.stream = _wind_stream_cache
 		_wind_player.bus = &"Wind" if AudioServer.get_bus_index(&"Wind") >= 0 else &"Master"
 		_wind_player.volume_db = -21.5
 		_wind_player.autoplay = true
 		add_child(_wind_player)
-	var st2 := _load_wav("res://Assets/Audio/SFX/Ambience/snow_crunch.wav")
-	if st2 != null:
+	if _crunch_stream_cache != null:
 		_crunch_player = AudioStreamPlayer.new()
 		_crunch_player.name = "SnowCrunchAudio"
-		_crunch_player.stream = st2
+		_crunch_player.stream = _crunch_stream_cache
 		_crunch_player.bus = &"Ambience" if AudioServer.get_bus_index(&"Ambience") >= 0 else (&"Wind" if AudioServer.get_bus_index(&"Wind") >= 0 else &"Master")
 		_crunch_player.volume_db = -8.0
 		add_child(_crunch_player)
@@ -270,8 +317,11 @@ func _process(delta: float) -> void:
 		_crunch_cd -= delta
 	var parent_lvl := get_parent()
 	if parent_lvl != null and _surface_h_fn.is_valid():
-		var dr := parent_lvl.get_node_or_null("Drone") as Node3D
-		if dr != null and is_instance_valid(dr):
+		var dr: Node3D = _drone_ref.get_ref() as Node3D if _drone_ref != null else null
+		if dr == null or not is_instance_valid(dr):
+			dr = parent_lvl.get_node_or_null("Drone") as Node3D
+			_drone_ref = weakref(dr) if dr != null else null
+		if dr != null:
 			var dp := dr.global_position
 			var gy := float(_surface_h_fn.call(dp.x, dp.z))
 			var agl := dp.y - gy
@@ -289,7 +339,13 @@ func _process(delta: float) -> void:
 	if _tick_accum < 0.14 or _track_mm == null or parent_lvl == null:
 		return
 	_tick_accum = 0.0
-	for v in parent_lvl.get_tree().get_nodes_in_group("vehicle"):
+	var tree := parent_lvl.get_tree()
+	if tree == null:
+		return
+	var vehicles := tree.get_nodes_in_group("vehicle")
+	if vehicles.is_empty():
+		return
+	for v in vehicles:
 		if not (v is Node3D) or not is_instance_valid(v):
 			continue
 		if v.get("is_destroyed") == true:
@@ -301,6 +357,10 @@ func _process(delta: float) -> void:
 		var flat_delta := Vector3(pos.x - prev.x, 0.0, pos.z - prev.z)
 		if flat_delta.length() >= TRACK_STEP_DIST:
 			_veh_last_pos[vid] = pos
+			if not _track_has_stamps:
+				_track_has_stamps = true
+				if _track_mmi != null and is_instance_valid(_track_mmi):
+					_track_mmi.visible = true
 			var dir := flat_delta.normalized()
 			var yaw := atan2(dir.x, dir.z)
 			var right := Vector3(dir.z, 0.0, -dir.x)

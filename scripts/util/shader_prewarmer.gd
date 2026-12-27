@@ -206,6 +206,28 @@ static func _populate_batch_particles_and_decals(rig: Node3D) -> void:
 			gp.process_material = pm
 			gp.draw_pass_1 = _ExplosionScript._particle_quad(0.3, Color(1.0, 0.6, 0.2), additive)
 			rig.add_child(gp)
+		for bmode in [BaseMaterial3D.BILLBOARD_PARTICLES, BaseMaterial3D.BILLBOARD_FIXED_Y]:
+			var gp_w := GPUParticles3D.new()
+			gp_w.amount = 1
+			gp_w.lifetime = 0.2
+			gp_w.one_shot = true
+			gp_w.emitting = true
+			var pm_w := ParticleProcessMaterial.new()
+			pm_w.gravity = Vector3.ZERO
+			gp_w.process_material = pm_w
+			var q_w := QuadMesh.new()
+			q_w.size = Vector2(0.2, 0.2)
+			var m_w := StandardMaterial3D.new()
+			m_w.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m_w.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m_w.vertex_color_use_as_albedo = true
+			m_w.billboard_mode = bmode
+			m_w.billboard_keep_scale = true
+			m_w.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			m_w.disable_receive_shadows = true
+			q_w.material = m_w
+			gp_w.draw_pass_1 = q_w
+			rig.add_child(gp_w)
 
 
 ## Frame-budgeted, map-scoped shader prewarm. Renders 1 tiny batch per frame so

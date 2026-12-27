@@ -261,7 +261,7 @@ static func populate_async(level: Node3D, theme: String, surface_h_fn: Callable,
 			placed_xz.append(p2)
 			placed += 1
 			bridges_placed += 1
-			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 14000:
+			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 36000:
 				await yield_cb.call(-1.0, "")
 				if not is_instance_valid(root):
 					return null
@@ -295,7 +295,7 @@ static func populate_async(level: Node3D, theme: String, surface_h_fn: Callable,
 			placed_xz.append(p2)
 			placed += 1
 			bridges_placed += 1
-			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 14000:
+			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 36000:
 				await yield_cb.call(-1.0, "")
 				if not is_instance_valid(root):
 					return null
@@ -324,7 +324,7 @@ static func populate_async(level: Node3D, theme: String, surface_h_fn: Callable,
 			placed_xz.append(p2)
 			placed += 1
 			bridges_placed += 1
-			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 14000:
+			if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 36000:
 				await yield_cb.call(-1.0, "")
 				if not is_instance_valid(root):
 					return null
@@ -381,7 +381,7 @@ static func populate_async(level: Node3D, theme: String, surface_h_fn: Callable,
 		colliders_added += _count_colliders(prop)
 		placed_xz.append(p2)
 		placed += 1
-		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 14000:
+		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_start_us > 36000:
 			await yield_cb.call(-1.0, "")
 			if not is_instance_valid(root):
 				return null
@@ -701,15 +701,51 @@ static func _get_or_load_parts(model_file: String) -> Array:
 		push_warning("[FreestyleCourseProps] Failed to load model: %s" % res_path)
 		return []
 
+	var use_disk_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var disk_path := ""
+	var disk_faces: Dictionary = {}
+	var disk_dirty := false
+	if use_disk_cache:
+		disk_path = "user://terrain_cache/fs_faces_v1_%s_%d.bin" % [
+			model_file.get_basename(),
+			FileAccess.get_modified_time(res_path),
+		]
+		if FileAccess.file_exists(disk_path):
+			var rf := FileAccess.open(disk_path, FileAccess.READ)
+			if rf != null:
+				if rf.get_buffer(4).get_string_from_ascii() == "FSF1":
+					var cnt := rf.get_32()
+					for _i in range(cnt):
+						var idx_k := rf.get_32()
+						var blen := rf.get_32()
+						if blen > 0:
+							disk_faces[idx_k] = rf.get_buffer(blen).to_vector3_array()
+				rf.close()
+
 	var parts: Array = []
-	_extract_parts(scene_root, Transform3D.IDENTITY, parts)
+	var dirty_box := [disk_dirty]
+	_extract_parts(scene_root, Transform3D.IDENTITY, parts, disk_faces, use_disk_cache, dirty_box)
 	scene_root.free()
+
+	if use_disk_cache and bool(dirty_box[0]) and not disk_path.is_empty() and not disk_faces.is_empty():
+		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+		var wf := FileAccess.open(disk_path, FileAccess.WRITE)
+		if wf != null:
+			wf.store_buffer("FSF1".to_ascii_buffer())
+			wf.store_32(disk_faces.size())
+			for k_v in disk_faces.keys():
+				var raw: PackedByteArray = (disk_faces[k_v] as PackedVector3Array).to_byte_array()
+				wf.store_32(int(k_v))
+				wf.store_32(raw.size())
+				wf.store_buffer(raw)
+			wf.close()
 
 	_part_cache[model_file] = parts
 	return parts
 
 
-static func _extract_parts(node: Node, parent_xform: Transform3D, parts: Array) -> void:
+static func _extract_parts(node: Node, parent_xform: Transform3D, parts: Array,
+		disk_faces: Dictionary = {}, use_disk_cache: bool = false, dirty_box: Array = [false]) -> void:
 	var cur_xform := parent_xform
 	if node is Node3D:
 		cur_xform = parent_xform * (node as Node3D).transform
@@ -723,8 +759,14 @@ static func _extract_parts(node: Node, parent_xform: Transform3D, parts: Array) 
 			var nlow := mi.name.to_lower()
 			var is_decor := ("emit_" in nlow) or ("glass_" in nlow) or (mi.mesh.get_aabb().size.length() < 0.12)
 			var shape: Shape3D = null
+			var part_idx := parts.size()
 			if not is_decor:
-				var faces := mi.mesh.get_faces()
+				var faces: PackedVector3Array = disk_faces.get(part_idx, PackedVector3Array()) as PackedVector3Array
+				if faces.is_empty():
+					faces = mi.mesh.get_faces()
+					if use_disk_cache and not faces.is_empty():
+						disk_faces[part_idx] = faces
+						dirty_box[0] = true
 				if not faces.is_empty():
 					var tri := ConcavePolygonShape3D.new()
 					tri.backface_collision = true
@@ -737,7 +779,7 @@ static func _extract_parts(node: Node, parent_xform: Transform3D, parts: Array) 
 			})
 
 	for child in node.get_children():
-		_extract_parts(child, cur_xform, parts)
+		_extract_parts(child, cur_xform, parts, disk_faces, use_disk_cache, dirty_box)
 
 
 static func _is_excluded(x: float, z: float, exclusions: Array) -> bool:

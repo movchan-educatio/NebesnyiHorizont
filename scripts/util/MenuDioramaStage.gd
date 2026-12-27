@@ -33,10 +33,12 @@ enum ShellState {
 }
 
 static var _scene_cache: Dictionary = {}
+static var _shell_parts_cache: Array[Dictionary] = [] # [{mesh, mat_override, rel_xf, cast_shadow}]
 
 
 static func clear_caches() -> void:
 	_scene_cache.clear()
+	_shell_parts_cache.clear()
 
 var _top_y: float = -0.2045
 var _pedestal_radius: float = 0.50
@@ -50,7 +52,9 @@ var _orbit_360: bool = false
 
 var _props_root: Node3D = null
 var _shells_root: Node3D = null
+var _shell_batches: Array[Dictionary] = [] # [{mm: MultiMesh, mmi: MultiMeshInstance3D, rel_xf: Transform3D}]
 var _shells: Array[Dictionary] = []
+var _shells_sleeping: bool = false
 
 var _pending_swipe_rad: float = 0.0
 var _spin_omega: float = 0.0
@@ -335,9 +339,57 @@ func _build_props(fwd_cam: Vector3, back: Vector3, right: Vector3) -> void:
 		)
 
 
-func _spawn_brass_casings(fwd_cam: Vector3, back: Vector3, right: Vector3) -> void:
+static func _rel_xf_to(node: Node3D, root: Node) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != root:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
+
+
+static func _get_shell_parts() -> Array[Dictionary]:
+	if not _shell_parts_cache.is_empty():
+		return _shell_parts_cache
 	var shell_packed := _load_scene(GLB_SHELL)
 	if shell_packed == null:
+		return []
+	var temp := shell_packed.instantiate() as Node3D
+	if temp == null:
+		return []
+	GlbMaterialUtilsScript.ensure_pbr(temp)
+	for child in temp.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var mesh_res: Mesh = mi.mesh
+		var has_surf_ov := false
+		for s in range(mi.mesh.get_surface_count()):
+			if mi.get_surface_override_material(s) != null:
+				has_surf_ov = true
+				break
+		if has_surf_ov and mi.material_override == null:
+			var baked := mi.mesh.duplicate() as Mesh
+			if baked != null:
+				for s in range(baked.get_surface_count()):
+					var ov := mi.get_surface_override_material(s)
+					if ov != null:
+						baked.surface_set_material(s, ov)
+				mesh_res = baked
+		_shell_parts_cache.append({
+			"mesh": mesh_res,
+			"mat_override": mi.material_override,
+			"rel_xf": _rel_xf_to(mi, temp),
+			"cast_shadow": mi.cast_shadow,
+		})
+	temp.free()
+	return _shell_parts_cache
+
+
+func _spawn_brass_casings(fwd_cam: Vector3, back: Vector3, right: Vector3) -> void:
+	var parts := _get_shell_parts()
+	if parts.is_empty():
 		return
 
 	# Bias angular placement so many gleaming shells sit in front/side outer track
@@ -351,18 +403,38 @@ func _spawn_brass_casings(fwd_cam: Vector3, back: Vector3, right: Vector3) -> vo
 		0.78, 0.88, 0.66, 0.91, 0.74, 0.86, 0.69, 0.92,
 		0.80, 0.72, 0.85, 0.76, 0.89, 0.71, 0.84, 0.79,
 	]
+	var bench_offsets: Array[Vector2] = [
+		Vector2(-0.58, 0.34),
+		Vector2(-0.50, 0.42),
+		Vector2(0.56, 0.32),
+		Vector2(0.64, 0.24),
+	]
+	var total_shells := deck_angles_deg.size() + bench_offsets.size()
+
+	# Batch all 20 identical brass casings into MultiMeshInstance3D (20 draws -> 1 draw).
+	_shell_batches.clear()
+	for pi in range(parts.size()):
+		var pinfo: Dictionary = parts[pi]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = pinfo["mesh"] as Mesh
+		mm.instance_count = total_shells
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "BrassShellsBatch_%02d" % pi
+		mmi.multimesh = mm
+		mmi.material_override = pinfo["mat_override"] as Material
+		mmi.cast_shadow = int(pinfo["cast_shadow"])
+		mmi.custom_aabb = AABB(Vector3(-2.5, -2.0, -2.5) * _scale_k, Vector3(5.0, 4.0, 5.0) * _scale_k)
+		_shells_root.add_child(mmi)
+		_shell_batches.append({
+			"mm": mm,
+			"mmi": mmi,
+			"rel_xf": pinfo["rel_xf"] as Transform3D,
+		})
 
 	for i in range(deck_angles_deg.size()):
-		var inst := shell_packed.instantiate() as Node3D
-		if inst == null:
-			continue
-		inst.name = "BrassShell_%02d" % i
-		_shells_root.add_child(inst)
-		GlbMaterialUtilsScript.ensure_pbr(inst)
-
 		# Sleek 7.62mm (hero scale ~0.84) and .50-cal hero scale (~1.00)
 		var size_mult := (1.00 if (i % 4 == 0) else 0.84) * _scale_k
-		inst.scale = Vector3.ONE * size_mult
 		var rad := BASE_SHELL_RAD * size_mult
 		var length := BASE_SHELL_LEN * size_mult
 
@@ -374,7 +446,8 @@ func _spawn_brass_casings(fwd_cam: Vector3, back: Vector3, right: Vector3) -> vo
 		var yaw := theta + deg_to_rad(_rng.randf_range(-38.0, 38.0)) + (PI * 0.5 if (i % 2 == 0) else -PI * 0.5)
 
 		var entry := {
-			"node": inst,
+			"idx": _shells.size(),
+			"visible": true,
 			"state": ShellState.ON_DECK,
 			"pos": Vector3(px, _top_y + rad, pz),
 			"vel": Vector3.ZERO,
@@ -397,27 +470,15 @@ func _spawn_brass_casings(fwd_cam: Vector3, back: Vector3, right: Vector3) -> vo
 		_sync_shell_transform(entry)
 
 	# 4 additional casings resting visibly on the bunker workbench surface near side cans/tube
-	var bench_offsets: Array[Vector2] = [
-		Vector2(-0.58, 0.34),
-		Vector2(-0.50, 0.42),
-		Vector2(0.56, 0.32),
-		Vector2(0.64, 0.24),
-	]
 	for j in range(bench_offsets.size()):
-		var inst := shell_packed.instantiate() as Node3D
-		if inst == null:
-			continue
-		inst.name = "BrassShellBench_%02d" % j
-		_shells_root.add_child(inst)
-		GlbMaterialUtilsScript.ensure_pbr(inst)
 		var size_mult := (0.98 if j == 1 else 0.82) * _scale_k
-		inst.scale = Vector3.ONE * size_mult
 		var rad := BASE_SHELL_RAD * size_mult
 		var off := bench_offsets[j]
 		var wpos := right * (off.x * _scale_k) + back * (off.y * _scale_k)
 		var yaw := cam_angle + _rng.randf_range(-1.8, 1.8)
 		var entry := {
-			"node": inst,
+			"idx": _shells.size(),
+			"visible": true,
 			"state": ShellState.ON_WORKBENCH,
 			"pos": Vector3(wpos.x, _workbench_top_y + rad, wpos.z),
 			"vel": Vector3.ZERO,
@@ -438,10 +499,13 @@ func _spawn_brass_casings(fwd_cam: Vector3, back: Vector3, right: Vector3) -> vo
 		}
 		_shells.append(entry)
 		_sync_shell_transform(entry)
+	_shells_sleeping = true
 
 
 func apply_swipe_spin(delta_yaw: float) -> void:
 	_pending_swipe_rad = clampf(_pending_swipe_rad + delta_yaw, -0.75, 0.75)
+	if absf(delta_yaw) > 0.0002:
+		_shells_sleeping = false
 
 
 func sync_idle_spin(delta_yaw: float) -> void:
@@ -482,8 +546,9 @@ func reset_shells() -> void:
 		else:
 			entry["state"] = ShellState.ON_WORKBENCH
 			entry["pos"] = entry["bench_pos"]
-		(entry["node"] as Node3D).visible = true
+		entry["visible"] = true
 		_sync_shell_transform(entry)
+	_shells_sleeping = true
 
 
 func _is_over_workbench(xz: Vector2) -> bool:
@@ -497,6 +562,9 @@ func step(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	if dt <= 0.0001:
 		return
+	if _shells_sleeping and absf(_pending_swipe_rad) <= 0.0004 and absf(_spin_omega) <= 0.001:
+		return
+	_shells_sleeping = false
 
 	var swipe_rad := _pending_swipe_rad
 	_pending_swipe_rad = 0.0
@@ -621,7 +689,8 @@ func step(delta: float) -> void:
 					if float(e["timer"]) > 3.2 and v.length_squared() < 0.004:
 						e["state"] = ShellState.RESPAWN_WAIT
 						e["timer"] = _rng.randf_range(0.8, 1.8)
-						(e["node"] as Node3D).visible = false
+						e["visible"] = false
+						_sync_shell_transform(e)
 
 			e["pos"] = p
 			e["vel"] = v
@@ -662,11 +731,13 @@ func step(delta: float) -> void:
 				if bool(e["home_deck"]):
 					e["state"] = ShellState.RESPAWN_WAIT
 					e["timer"] = _rng.randf_range(0.9, 1.9)
-					(e["node"] as Node3D).visible = false
+					e["visible"] = false
+					_sync_shell_transform(e)
 				else:
 					e["state"] = ShellState.RESPAWN_WAIT
 					e["timer"] = _rng.randf_range(1.2, 2.2)
-					(e["node"] as Node3D).visible = false
+					e["visible"] = false
+					_sync_shell_transform(e)
 
 			e["pos"] = p
 			e["vel"] = v
@@ -688,7 +759,7 @@ func step(delta: float) -> void:
 					var bp: Vector3 = e["bench_pos"]
 					e["pos"] = Vector3(bp.x, _workbench_top_y + 0.14 * _scale_k, bp.z)
 				e["vel"] = Vector3(_rng.randf_range(-0.04, 0.04), -0.35, _rng.randf_range(-0.04, 0.04))
-				(e["node"] as Node3D).visible = true
+				e["visible"] = true
 
 		elif st == ShellState.DROPPING_IN:
 			var p: Vector3 = e["pos"]
@@ -744,27 +815,45 @@ func step(delta: float) -> void:
 					a["vel"] = va
 					b["vel"] = vb
 
-	# 4. Sync final 3D transforms cleanly
+	# 4. Sync final 3D transforms cleanly & sleep when all shells have settled
+	var all_settled := absf(_spin_omega) <= 0.001
 	for entry in _shells:
-		if int(entry["state"]) != ShellState.RESPAWN_WAIT:
+		var st_e := int(entry["state"])
+		if st_e != ShellState.RESPAWN_WAIT:
 			_sync_shell_transform(entry)
+		if all_settled:
+			var is_resting_home := (st_e == ShellState.ON_DECK) or (st_e == ShellState.ON_WORKBENCH and not bool(entry["home_deck"]))
+			if not is_resting_home or (entry["vel"] as Vector3).length_squared() > 1e-6:
+				all_settled = false
+	if all_settled:
+		_spin_omega = 0.0
+		for entry in _shells:
+			entry["vel"] = Vector3.ZERO
+		_shells_sleeping = true
 
 
 func _sync_shell_transform(entry: Dictionary) -> void:
-	var n := entry["node"] as Node3D
-	if n == null:
+	if _shell_batches.is_empty():
 		return
-	n.position = entry["pos"]
-	var yaw := float(entry["axis_yaw"])
-	var roll := float(entry["roll_angle"])
-	var pitch := float(entry["tip_pitch"])
-	var bank := float(entry["tip_roll"])
-	# Yaw on plane -> optional 3D tumble pitch/bank -> axial roll around local cartridge Z!
-	var b := Basis(Vector3.UP, yaw)
-	if absf(pitch) > 0.001 or absf(bank) > 0.001:
-		b = b * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.UP, bank)
-	b = b * Basis(Vector3.BACK, roll)
-	n.transform.basis = b.scaled(Vector3.ONE * float(entry["scale_mult"]))
+	var idx := int(entry["idx"])
+	var xf: Transform3D
+	if not bool(entry.get("visible", true)):
+		xf = Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, -99.0, 0.0))
+	else:
+		var yaw := float(entry["axis_yaw"])
+		var roll := float(entry["roll_angle"])
+		var pitch := float(entry["tip_pitch"])
+		var bank := float(entry["tip_roll"])
+		# Yaw on plane -> optional 3D tumble pitch/bank -> axial roll around local cartridge Z!
+		var b := Basis(Vector3.UP, yaw)
+		if absf(pitch) > 0.001 or absf(bank) > 0.001:
+			b = b * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.UP, bank)
+		b = b * Basis(Vector3.BACK, roll)
+		xf = Transform3D(b.scaled(Vector3.ONE * float(entry["scale_mult"])), entry["pos"] as Vector3)
+	for batch in _shell_batches:
+		var mm := batch["mm"] as MultiMesh
+		if mm != null and idx >= 0 and idx < mm.instance_count:
+			mm.set_instance_transform(idx, xf * (batch["rel_xf"] as Transform3D))
 
 
 func get_debug_stats() -> Dictionary:

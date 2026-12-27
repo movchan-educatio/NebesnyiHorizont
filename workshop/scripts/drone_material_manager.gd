@@ -277,6 +277,10 @@ static func _should_preserve_native_glass(mi: MeshInstance3D) -> bool:
 	return false
 
 
+static var _lens_optics_cache: Dictionary = {}       # quantized box -> immutable ShaderMaterial
+static var _factory_lens_names_cache: Dictionary = {} # preset_index -> Array[String]
+
+
 static func _ensure_mesh_lens_optics(mi: MeshInstance3D) -> void:
 	if mi == null or not is_instance_valid(mi) or mi.mesh == null:
 		return
@@ -284,10 +288,16 @@ static func _ensure_mesh_lens_optics(mi: MeshInstance3D) -> void:
 		return
 	if mi.material_override is ShaderMaterial and bool(mi.get_meta("workshop_lens_bound", false)):
 		return
-	var optics := _get_lens_optics_material().duplicate() as ShaderMaterial
 	var box := mi.get_aabb()
-	optics.set_shader_parameter("lens_center", box.get_center())
-	optics.set_shader_parameter("lens_half", (box.size * 0.5).max(Vector3.ONE * 0.000001))
+	var c := box.get_center()
+	var h := (box.size * 0.5).max(Vector3.ONE * 0.000001)
+	var lkey := "%.4f,%.4f,%.4f|%.4f,%.4f,%.4f" % [c.x, c.y, c.z, h.x, h.y, h.z]
+	var optics := _lens_optics_cache.get(lkey, null) as ShaderMaterial
+	if optics == null:
+		optics = _get_lens_optics_material().duplicate() as ShaderMaterial
+		optics.set_shader_parameter("lens_center", c)
+		optics.set_shader_parameter("lens_half", h)
+		_lens_optics_cache[lkey] = optics
 	mi.material_override = optics
 	mi.set_meta("workshop_lens_bound", true)
 
@@ -305,8 +315,27 @@ static func _apply_protected_optics(model: Node3D, classification: Dictionary) -
 static func apply_factory_optics(model: Node3D, preset_index: int) -> void:
 	if model == null or not is_instance_valid(model):
 		return
+	if preset_index >= 0 and _factory_lens_names_cache.has(preset_index):
+		var names: Array = _factory_lens_names_cache[preset_index]
+		for raw_nm in names:
+			var mi := model.find_child(String(raw_nm), true, false) as MeshInstance3D
+			if mi != null:
+				_ensure_mesh_lens_optics(mi)
+		return
 	var cls := PartClassifier.classify_model(model, preset_index)
-	_apply_protected_optics(model, cls)
+	var zmap: Dictionary = cls.get("zone_to_meshes", {})
+	var found_names: Array[String] = []
+	if zmap.has("protected_lens"):
+		for raw_mi in zmap["protected_lens"]:
+			var mi := raw_mi as MeshInstance3D
+			if mi != null:
+				_ensure_mesh_lens_optics(mi)
+				if not _should_preserve_native_glass(mi):
+					var nm := String(mi.name)
+					if not found_names.has(nm):
+						found_names.append(nm)
+	if preset_index >= 0:
+		_factory_lens_names_cache[preset_index] = found_names
 
 
 ## Applies the full DroneConfiguration (paint, PBR materials, 18-style liveries,
@@ -1076,5 +1105,7 @@ static func sample_effective_color(model: Node3D, classification: Dictionary,
 static func clear_caches() -> void:
 	_texture_luma_cache.clear()
 	_shared_lens_mat = null
+	_lens_optics_cache.clear()
+	_factory_lens_names_cache.clear()
 	LiveryManager.clear_cache()
 	StickerManager.clear_memory_cache()

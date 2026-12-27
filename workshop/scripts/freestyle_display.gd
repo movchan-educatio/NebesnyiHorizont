@@ -15,13 +15,22 @@ const HARDWARE := {
 	"pcb_silver": ["aca99f", 0.58, 0.43],
 }
 
+static var _layer_cache: Dictionary = {}
+static var _std_cache: Dictionary = {}
+static var _grim_cam_mats: Dictionary = {}
+
+static func clear_caches() -> void:
+	_layer_cache.clear()
+	_std_cache.clear()
+	_grim_cam_mats.clear()
+
 static func prepare(model: Node3D, idx: int) -> void:
 	if idx == 0:
 		_grim_camera(model)
 	if not ACCENTS.has(idx):
 		return
 	var prefix := "Uman_Freestyle_%d_" % (3 + 2 * (idx - 10))
-	var shared := {}
+	var q_lvl := QualityManager.level()
 	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		if not mi.mesh or not mi.mesh.get_surface_count():
 			continue
@@ -30,20 +39,31 @@ static func prepare(model: Node3D, idx: int) -> void:
 			continue
 		var part := src.resource_name.trim_prefix(prefix)
 		if part in LAYERS:
-			var mat := ShaderMaterial.new()
-			mat.shader = Shell
-			mat.resource_name = src.resource_name
-			var detail := Library.get_detail_maps(LAYERS[part])
-			mat.set_shader_parameter("grain", detail.mask)
-			mat.set_shader_parameter("relief", detail.normal)
-			mat.set_shader_parameter("layer", LAYERS.keys().find(part))
-			mat.set_shader_parameter("ink", ACCENTS[idx])
-			mat.set_shader_parameter("center", mi.get_aabb().get_center())
-			mat.set_shader_parameter("span", mi.get_aabb().size)
+			var aabb := mi.get_aabb()
+			var c := aabb.get_center()
+			var s := aabb.size
+			var lkey := "%d:%s:%d:%.4f,%.4f,%.4f:%.4f,%.4f,%.4f" % [
+				idx, part, q_lvl, c.x, c.y, c.z, s.x, s.y, s.z
+			]
+			var mat := _layer_cache.get(lkey, null) as ShaderMaterial
+			if mat == null:
+				mat = ShaderMaterial.new()
+				mat.shader = Shell
+				mat.resource_name = src.resource_name
+				var detail := Library.get_detail_maps(LAYERS[part])
+				mat.set_shader_parameter("grain", detail.mask)
+				mat.set_shader_parameter("relief", detail.normal)
+				mat.set_shader_parameter("layer", LAYERS.keys().find(part))
+				mat.set_shader_parameter("ink", ACCENTS[idx])
+				mat.set_shader_parameter("center", c)
+				mat.set_shader_parameter("span", s)
+				_layer_cache[lkey] = mat
 			mi.material_override = mat
 		elif part in HARDWARE or part in ["prop_tip", "prop_blade"]:
-			if not shared.has(part):
-				var mat := src.duplicate() as StandardMaterial3D
+			var skey := "%d:%s:%d" % [idx, part, src.get_instance_id()]
+			var mat := _std_cache.get(skey, null) as StandardMaterial3D
+			if mat == null:
+				mat = src.duplicate() as StandardMaterial3D
 				mat.clearcoat_enabled = false
 				mat.metallic_specular = 0.36
 				if part in HARDWARE:
@@ -60,8 +80,8 @@ static func prepare(model: Node3D, idx: int) -> void:
 					mat.roughness = 0.49
 					mat.metallic = 0.04
 					mat.metallic_specular = 0.27
-				shared[part] = mat
-			mi.material_override = shared[part]
+				_std_cache[skey] = mat
+			mi.material_override = mat
 
 
 # The original exhibit has two cheeks and an empty bay. Use the same protected
@@ -85,9 +105,12 @@ static func _grim_camera(model: Node3D) -> void:
 		mi.name = "FPV_Camera_" + part
 		mi.mesh = meshes[part]
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("737e89") if part == "bezel" else Color("272d36")
-		mat.metallic = 0.74 if part == "bezel" else 0.18
-		mat.roughness = 0.33 if part == "bezel" else 0.46
+		var mat := _grim_cam_mats.get(part, null) as StandardMaterial3D
+		if mat == null:
+			mat = StandardMaterial3D.new()
+			mat.albedo_color = Color("737e89") if part == "bezel" else Color("272d36")
+			mat.metallic = 0.74 if part == "bezel" else 0.18
+			mat.roughness = 0.33 if part == "bezel" else 0.46
+			_grim_cam_mats[part] = mat
 		mi.material_override = mat
 		pivot.add_child(mi)

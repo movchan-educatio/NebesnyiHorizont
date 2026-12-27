@@ -308,12 +308,35 @@ static func _ensure_soot_texture() -> ImageTexture:
 	if _soot_tex != null:
 		return _soot_tex
 	var sz := 256
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var expected_len := sz * sz * 4
+	var cache_path := "user://cache/ruins_soot_256_v1.raw"
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	if use_cache and FileAccess.file_exists(cache_path):
+		var rf := FileAccess.open(cache_path, FileAccess.READ)
+		if rf != null:
+			var magic := rf.get_buffer(4).get_string_from_ascii()
+			if magic == "RSOT":
+				var raw := rf.get_buffer(expected_len)
+				rf.close()
+				if raw.size() == expected_len:
+					var cimg := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, raw)
+					_soot_tex = ImageTexture.create_from_image(cimg)
+					return _soot_tex
+			else:
+				rf.close()
+
+	var bytes := PackedByteArray()
+	bytes.resize(expected_len)
+	var inv_sz := 1.0 / float(sz - 1)
+	var idx := 0
 	for py in range(sz):
-		var v := float(py) / float(sz - 1) # 0 = top, 1 = window lintel bottom
+		var v := float(py) * inv_sz # 0 = top, 1 = window lintel bottom
 		var h_from_lintel := 1.0 - v
+		var lintel_edge := smoothstep(0.0, 0.07, h_from_lintel)
+		var top_clamp := 1.0 - smoothstep(0.82, 1.0, h_from_lintel)
+		var base_half_w := lerpf(0.92, 0.26, clampf(h_from_lintel * 1.05, 0.0, 1.0))
 		for px in range(sz):
-			var u := float(px) / float(sz - 1)
+			var u := float(px) * inv_sz
 			var cx := absf(u - 0.5) * 2.0 # 0 center, 1 side edge
 			var n1 := _vnoise2(u * 6.5 + 1.7, v * 5.0 + 3.1)
 			var n2 := _vnoise2(u * 14.0 + 9.2, v * 11.0 + 5.7)
@@ -324,22 +347,29 @@ static func _ensure_soot_texture() -> ImageTexture:
 			var tongue := 0.5 + 0.5 * sin((u - 0.5) * 21.0 + (n1 - 0.5) * 2.8)
 			var tongue2 := 0.5 + 0.5 * sin((u - 0.34) * 14.0 - (n2 - 0.5) * 1.9)
 			var reach := 0.44 + 0.42 * tongue * 0.7 + 0.30 * tongue2 * 0.3 + (fbm - 0.5) * 0.24
-			var half_w := lerpf(0.92, 0.26, clampf(h_from_lintel * 1.05, 0.0, 1.0)) + (n1 - 0.5) * 0.18
+			var half_w := base_half_w + (n1 - 0.5) * 0.18
 
 			var side_mask := 1.0 - smoothstep(maxf(0.18, half_w - 0.28), maxf(0.28, half_w + 0.06), cx)
 			var vert_mask := 1.0 - smoothstep(maxf(0.15, reach - 0.36), minf(0.98, reach), h_from_lintel)
-			var lintel_edge := smoothstep(0.0, 0.07, h_from_lintel)
 			var side_clamp := 1.0 - smoothstep(0.84, 1.0, cx)
-			var top_clamp := 1.0 - smoothstep(0.82, 1.0, h_from_lintel)
 
 			var a := side_mask * vert_mask * lintel_edge * side_clamp * top_clamp
 			a = clampf(a * (0.76 + 0.40 * fbm) * 0.88, 0.0, 0.86)
 			# Dark charcoal core right above lintel fading to warm ash-grey higher up
 			var ash := clampf(h_from_lintel * 0.9 + (1.0 - a) * 0.25, 0.0, 1.0)
-			var r := lerpf(0.038, 0.125, ash)
-			var g := lerpf(0.036, 0.115, ash)
-			var b := lerpf(0.033, 0.105, ash)
-			img.set_pixel(px, py, Color(r, g, b, a))
+			bytes[idx] = clampi(int(roundf(lerpf(0.038, 0.125, ash) * 255.0)), 0, 255)
+			bytes[idx + 1] = clampi(int(roundf(lerpf(0.036, 0.115, ash) * 255.0)), 0, 255)
+			bytes[idx + 2] = clampi(int(roundf(lerpf(0.033, 0.105, ash) * 255.0)), 0, 255)
+			bytes[idx + 3] = clampi(int(roundf(a * 255.0)), 0, 255)
+			idx += 4
+	if use_cache:
+		DirAccess.make_dir_recursive_absolute("user://cache")
+		var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+		if wf != null:
+			wf.store_buffer("RSOT".to_ascii_buffer())
+			wf.store_buffer(bytes)
+			wf.close()
+	var img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, bytes)
 	_soot_tex = ImageTexture.create_from_image(img)
 	return _soot_tex
 

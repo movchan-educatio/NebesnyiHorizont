@@ -271,6 +271,9 @@ var _settings_tilt_slider: HSlider = null
 var _settings_tilt_lbl: Label = null
 var _stick_readout_accum: float = 0.0
 var _last_stick_readout_text: String = ""
+var _status_accum: float = 0.0
+var _save_settings_timer: Timer = null
+var _save_settings_pending: bool = false
 
 
 # ---------------------------------------------------------------- UI Controls
@@ -554,13 +557,6 @@ func _ready() -> void:
 	_build_root()
 	if not embedded:
 		_build_main()
-		_build_play()
-	_build_controls()
-	_build_rates()
-	if not embedded:
-		_build_drone()
-	_build_settings()
-	if not embedded:
 		_show("main")
 	if not visibility_changed.is_connected(_sync_3d_viewports):
 		visibility_changed.connect(_sync_3d_viewports)
@@ -620,7 +616,10 @@ func _on_prefetch_timer_timeout() -> void:
 func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
-	_update_status()
+	_status_accum += delta
+	if _status_accum >= 0.15:
+		_status_accum = 0.0
+		_update_status()
 	if not _is_mobile_prefetch_disabled():
 		# One background model load per frame on desktop only.
 		DroneCatalog.poll_model_prefetch()
@@ -1486,7 +1485,38 @@ func _sync_3d_viewports() -> void:
 		_load_hangar_model(_hangar_preview_idx)
 
 
+func _ensure_screen(name: String) -> void:
+	if _screens.has(name) or _content == null or not is_instance_valid(_content):
+		return
+	var embedded := has_meta("embedded_pause")
+	match name:
+		"main":
+			if not embedded:
+				_build_main()
+		"play":
+			if not embedded:
+				_build_play()
+		"controls":
+			_build_controls()
+		"rates":
+			_build_rates()
+		"drone", "styles":
+			if not embedded:
+				_build_drone()
+		"settings":
+			_build_settings()
+	if _screens.has(name):
+		var built := _screens[name] as Node
+		if built != null and is_instance_valid(built):
+			MenuUI.localize_tree(built)
+	if name in ["drone", "styles"] and _screens.has("styles"):
+		var st_scr := _screens["styles"] as Node
+		if st_scr != null and is_instance_valid(st_scr):
+			MenuUI.localize_tree(st_scr)
+
+
 func _show(name: String) -> void:
+	_ensure_screen(name)
 	if not _screens.has(name):
 		return
 	if is_instance_valid(_showroom) and (name == "styles" or _current == "styles"):
@@ -2197,9 +2227,22 @@ func _load_hero_model(preset_idx: int) -> void:
 		return
 	_hero_load_token += 1
 	var token := _hero_load_token
+	var had_loaded := _hero_loaded_preset >= 0
 	_hero_loading_preset = preset_idx
 	if not DroneCatalog.is_model_ready(preset_idx):
 		_set_hero_loading(true)
+	# Coalesce rapid Next/Prev presses (2-frame window) before loading or instantiating
+	# intermediate GLBs while keeping the previous model visible on the podium.
+	if had_loaded:
+		var pre_tree := get_tree()
+		if pre_tree == null or not is_inside_tree():
+			return
+		await pre_tree.process_frame
+		if token != _hero_load_token or not is_instance_valid(_hero_holder):
+			return
+		await pre_tree.process_frame
+		if token != _hero_load_token or not is_instance_valid(_hero_holder):
+			return
 	await DroneCatalog.wait_for_model(preset_idx)
 	if token != _hero_load_token or not is_instance_valid(_hero_holder):
 		return
@@ -2456,6 +2499,27 @@ func _select_prev_drone() -> void:
 	_uman_cycle_hero(-1)
 
 
+func _schedule_menu_settings_save() -> void:
+	_save_settings_pending = true
+	if _save_settings_timer == null or not is_instance_valid(_save_settings_timer):
+		_save_settings_timer = Timer.new()
+		_save_settings_timer.one_shot = true
+		_save_settings_timer.wait_time = 0.30
+		_save_settings_timer.timeout.connect(_flush_pending_menu_saves)
+		add_child(_save_settings_timer)
+	_save_settings_timer.start(0.30)
+
+
+func _flush_pending_menu_saves() -> void:
+	if _save_settings_timer != null and is_instance_valid(_save_settings_timer):
+		_save_settings_timer.stop()
+	if not _save_settings_pending:
+		return
+	_save_settings_pending = false
+	QuadSettings.save_quad_settings()
+	Global.save_menu_settings()
+
+
 ## Карусель на головному екрані циклить лише доступні на карті дрони (лічильник
 ## при цьому синхронізований з повним каталогом); для фрістайлових перемикає режим.
 func _uman_cycle_hero(dir: int) -> void:
@@ -2468,7 +2532,7 @@ func _uman_cycle_hero(dir: int) -> void:
 	var new_idx := list[new_pos]
 	Global.drone_preset = new_idx
 	Global.menu_settings["drone_preset"] = new_idx
-	DroneCatalog.apply(new_idx)
+	DroneCatalog.apply(new_idx, false)
 	if _selected_mode == Global.PlayMode.COMBAT and not DroneCatalog.is_combat(new_idx):
 		_selected_mode = Global.PlayMode.TRAINING
 		Global.play_mode = Global.PlayMode.TRAINING
@@ -2477,7 +2541,7 @@ func _uman_cycle_hero(dir: int) -> void:
 		Global.special_mission = 0
 		Global.menu_settings["selected_mode"] = Global.PlayMode.TRAINING
 		Global.menu_settings["selected_special"] = 0
-	Global.save_menu_settings()
+	_schedule_menu_settings_save()
 	if _play_modes_row != null:
 		_update_play_modes(_play_modes_row)
 	DroneCatalog.prefetch_model(list[(new_pos + 1) % total])
@@ -4287,6 +4351,7 @@ func _update_map_cards(row: HBoxContainer) -> void:
 func _open_drone_workshop(preset_idx: int) -> void:
 	if _async_load_active or _handing_off_loading:
 		return
+	_flush_pending_menu_saves()
 	Global.workshop_return_scene = "res://GUI/mobile/MobileMenu.tscn"
 	Global.workshop_initial_preset = clampi(preset_idx, 0, maxi(DroneCatalog.count() - 1, 0))
 	DroneCatalog.flush_prefetch()
@@ -4305,6 +4370,7 @@ func _open_drone_workshop(preset_idx: int) -> void:
 func _launch(combat_training: bool = false) -> void:
 	if _async_load_active or _handing_off_loading:
 		return
+	_flush_pending_menu_saves()
 	Global.combat_training = combat_training
 	if combat_training:
 		# Unified proving ground + GRIM-7M (a combat airframe with a real
@@ -5108,32 +5174,51 @@ func _add_tactical_podium_details(vp: Node, top_y: float, radius: float) -> Node
 	inner_ring.material_override = ir_mat
 	pad_rotator.add_child(inner_ring)
 
-	# 8 radial compass ticks + 4 outer corner lugs
+	# 8 radial compass ticks + 4 outer corner lugs batched into 3 MultiMeshInstance3Ds (12 draws -> 3)
 	var lug_mat := StandardMaterial3D.new()
 	lug_mat.albedo_color = Color(0.11, 0.115, 0.125)
 	lug_mat.roughness = 0.65
 	lug_mat.metallic = 0.45
+	var t_box := BoxMesh.new()
+	t_box.size = Vector3(0.016, 0.003, radius * 0.18)
+	var l_box := BoxMesh.new()
+	l_box.size = Vector3(0.065, 0.022, 0.045)
+
+	var mm_yellow := MultiMesh.new()
+	mm_yellow.transform_format = MultiMesh.TRANSFORM_3D
+	mm_yellow.mesh = t_box
+	mm_yellow.instance_count = 4
+	var mm_dark := MultiMesh.new()
+	mm_dark.transform_format = MultiMesh.TRANSFORM_3D
+	mm_dark.mesh = t_box
+	mm_dark.instance_count = 4
+	var mm_lug := MultiMesh.new()
+	mm_lug.transform_format = MultiMesh.TRANSFORM_3D
+	mm_lug.mesh = l_box
+	mm_lug.instance_count = 4
+
+	var r_mid := radius * 0.74
+	var r_lug := radius * 0.99
+	var y_idx := 0
+	var d_idx := 0
 	for i in range(8):
 		var a := float(i) * PI * 0.25
-		var tick := MeshInstance3D.new()
-		var t_box := BoxMesh.new()
-		t_box.size = Vector3(0.016, 0.003, radius * 0.18)
-		tick.mesh = t_box
-		var r_mid := radius * 0.74
-		tick.position = Vector3(sin(a) * r_mid, top_y + 0.0015, cos(a) * r_mid)
-		tick.rotation.y = a
-		tick.material_override = ir_mat if (i % 2 == 0) else lug_mat
-		pad_rotator.add_child(tick)
-		if i % 2 == 1:
-			var lug := MeshInstance3D.new()
-			var l_box := BoxMesh.new()
-			l_box.size = Vector3(0.065, 0.022, 0.045)
-			lug.mesh = l_box
-			var r_lug := radius * 0.99
-			lug.position = Vector3(sin(a) * r_lug, top_y - 0.004, cos(a) * r_lug)
-			lug.rotation.y = a
-			lug.material_override = lug_mat
-			pad_rotator.add_child(lug)
+		var rot := Basis(Vector3.UP, a)
+		var tick_xf := Transform3D(rot, Vector3(sin(a) * r_mid, top_y + 0.0015, cos(a) * r_mid))
+		if i % 2 == 0:
+			mm_yellow.set_instance_transform(y_idx, tick_xf)
+			y_idx += 1
+		else:
+			mm_dark.set_instance_transform(d_idx, tick_xf)
+			mm_lug.set_instance_transform(d_idx, Transform3D(rot, Vector3(sin(a) * r_lug, top_y - 0.004, cos(a) * r_lug)))
+			d_idx += 1
+
+	for batch_pair in [[mm_yellow, ir_mat, "TicksYellow"], [mm_dark, lug_mat, "TicksDark"], [mm_lug, lug_mat, "OuterLugs"]]:
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = str(batch_pair[2])
+		mmi.multimesh = batch_pair[0] as MultiMesh
+		mmi.material_override = batch_pair[1] as Material
+		pad_rotator.add_child(mmi)
 	return pad_rotator
 
 
@@ -5145,7 +5230,15 @@ func _load_hangar_model(preset_idx: int) -> void:
 	var token := _hangar_load_token
 	var is_vtol: bool = DroneCatalog.is_vtol(preset_idx)
 	var target_sz: float = 0.38 if is_vtol else 0.52
+	var had_loaded := _hangar_holder.get_child_count() > 0
 	_update_hangar_info(preset_idx)
+	if had_loaded:
+		var pre_tree := get_tree()
+		if pre_tree == null or not is_inside_tree():
+			return
+		await pre_tree.process_frame
+		if token != _hangar_load_token or not is_instance_valid(_hangar_holder):
+			return
 	await DroneCatalog.wait_for_model(preset_idx)
 	if token != _hangar_load_token or not is_instance_valid(_hangar_holder):
 		return
@@ -5498,7 +5591,9 @@ func _on_hangar_choose_pressed() -> void:
 	_hero_loading_preset = -1
 	if _play_modes_row != null:
 		_update_play_modes(_play_modes_row)
-	_load_hero_model(_hangar_preview_idx)
+	# Hero viewport is hidden while in Hangar; _show("main") / _sync_3d_viewports()
+	# reloads the Hero model lazily on return, avoiding redundant background 3D work.
+	_update_hero_drone_info(_hangar_preview_idx)
 	_update_hangar_info(_hangar_preview_idx)
 	_update_hangar_list_styles()
 	_sync_weapon_selector_ui()
@@ -6969,10 +7064,12 @@ func _apply_language_in_place() -> void:
 	var keep_settings_tab := _settings_tab
 	var is_en := MenuUI.is_english()
 
-	# 1. Rebuild ONLY pure-2D screens (zero SubViewport destruction / reallocation).
+	# 1. Rebuild ONLY already-built pure-2D screens (zero SubViewport destruction / reallocation).
 	var pure_2d_screens: Array = ["rates", "settings"] if embedded else ["play", "rates", "settings"]
+	var built_2d: Array[String] = []
 	for sname in pure_2d_screens:
 		if _screens.has(sname):
+			built_2d.append(str(sname))
 			var old_scr: Node = _screens[sname] as Node
 			_screens.erase(sname)
 			if old_scr != null and is_instance_valid(old_scr):
@@ -7030,10 +7127,12 @@ func _apply_language_in_place() -> void:
 	_quality_buttons.clear()
 
 	_settings_tab = keep_settings_tab
-	if not embedded:
+	if built_2d.has("play") and not embedded:
 		_build_play()
-	_build_rates()
-	_build_settings()
+	if built_2d.has("rates"):
+		_build_rates()
+	if built_2d.has("settings"):
+		_build_settings()
 
 	# 2. Refresh live 3D screens ("main", "controls", "drone") strictly in-place.
 	if not embedded:
@@ -7256,18 +7355,14 @@ func _rebuild_screens() -> void:
 			_lang_toggle_busy = false
 			return
 	var embedded := has_meta("embedded_pause")
+	var target_scr := keep if not keep.is_empty() else ("settings" if embedded else "main")
 	if not embedded:
-		_build_main()
-		_build_play()
-	_build_controls()
-	_build_rates()
-	if not embedded:
-		_build_drone()
-	_build_settings()
+		_ensure_screen("main")
+	_ensure_screen(target_scr)
 	_last_elrs_status_key = ""
 	_refresh_masthead_and_nav_language()
 	_apply_masthead_layout()
-	_show(keep if _screens.has(keep) else ("settings" if embedded else "main"))
+	_show(target_scr if _screens.has(target_scr) else ("settings" if embedded else "main"))
 	_update_status()
 	_update_nav_capsule()
 	MenuUI.localize_tree(self)
@@ -7297,6 +7392,11 @@ func _release_preview(holder: Node3D) -> void:
 
 
 func _exit_tree() -> void:
+	_flush_pending_menu_saves()
+	if _save_settings_timer != null and is_instance_valid(_save_settings_timer):
+		_save_settings_timer.stop()
+		_save_settings_timer.queue_free()
+		_save_settings_timer = null
 	if _async_load_active and _async_load_path != "":
 		# Drain the pending request so the worker thread never outlives the menu.
 		ResourceLoader.load_threaded_get(_async_load_path)

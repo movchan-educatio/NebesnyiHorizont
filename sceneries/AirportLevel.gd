@@ -998,7 +998,7 @@ func _build_airport_world_core_async() -> void:
 	add_child(disc)
 
 	_load_airport_model("ApronAndRunway.glb", Vector3.ZERO, 0.0, true, "ApronAndRunway", 1.0, false, true)
-	await _maybe_yield_load(-1.0, "", 16.0)
+	await _maybe_yield_load(-1.0, "", 36.0)
 	if not is_instance_valid(self):
 		return
 
@@ -1019,7 +1019,7 @@ func _build_airport_world_core_async() -> void:
 			continue
 		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
 				str(item[3]), float(item[4]), false, false, bool(item[5]))
-		await _maybe_yield_load(-1.0, "", 16.0)
+		await _maybe_yield_load(-1.0, "", 36.0)
 		if not is_instance_valid(self):
 			return
 
@@ -1049,7 +1049,7 @@ func _build_airport_world_structures_async() -> void:
 	for item in struct_items:
 		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
 				str(item[3]), float(item[4]), bool(item[5]), false, bool(item[6]))
-		await _maybe_yield_load(-1.0, "", 16.0)
+		await _maybe_yield_load(-1.0, "", 36.0)
 		if not is_instance_valid(self):
 			return
 
@@ -1061,7 +1061,7 @@ func _build_airport_world_structures_async() -> void:
 	]
 	for ws in watch_spots:
 		_load_airport_model("WatchTower.glb", Vector3(ws[0], _surface_h(ws[0], ws[1]), ws[1]), ws[2], true, ws[3], 1.0, true)
-		await _maybe_yield_load(-1.0, "", 16.0)
+		await _maybe_yield_load(-1.0, "", 36.0)
 		if not is_instance_valid(self):
 			return
 
@@ -1075,7 +1075,7 @@ func _build_airport_world_structures_async() -> void:
 		var cyaw := 0.0 if (ci == 1 or ci == 2) else _airport_rng.randf_range(-0.3, 0.3)
 		_load_airport_model("Canopy.glb", Vector3(cp.x, _surface_h(cp.x, cp.z), cp.z),
 				cyaw, true, "Canopy_%d" % ci, 1.15, true)
-		await _maybe_yield_load(-1.0, "", 16.0)
+		await _maybe_yield_load(-1.0, "", 36.0)
 		if not is_instance_valid(self):
 			return
 
@@ -1104,7 +1104,7 @@ func _build_airport_world_structures_async() -> void:
 	_build_airport_occluders()
 
 
-func _get_cached_airport_model(file: String, ground_floor_only: bool) -> Array:
+func _get_cached_airport_model(file: String, ground_floor_only: bool, need_faces: bool = false) -> Array:
 	var cache_key := "%s|%d" % [file, 1 if ground_floor_only else 0]
 	if _airport_model_cache.has(cache_key):
 		return _airport_model_cache[cache_key] as Array
@@ -1113,6 +1113,51 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool) -> Array:
 		push_warning("[Airport] missing model: " + path)
 		_airport_model_cache[cache_key] = []
 		return []
+	var use_disk_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var disk_path := ""
+	if use_disk_cache:
+		var mtime := FileAccess.get_modified_time(path)
+		disk_path = "user://terrain_cache/airport_glb_v1_%s_%d_%d.bin" % [
+			file.get_basename(), 1 if ground_floor_only else 0, mtime
+		]
+		if FileAccess.file_exists(disk_path):
+			var rf := FileAccess.open(disk_path, FileAccess.READ)
+			if rf != null:
+				var magic := rf.get_buffer(4).get_string_from_ascii()
+				if magic == "AGB1":
+					var ecount := rf.get_32()
+					var loaded_entries: Array = []
+					var ok := true
+					for _ei in range(ecount):
+						var ekey := rf.get_pascal_string()
+						var pos_v := Vector3(rf.get_float(), rf.get_float(), rf.get_float())
+						var sz_v := Vector3(rf.get_float(), rf.get_float(), rf.get_float())
+						var prim := rf.get_32()
+						var arrays_v: Variant = rf.get_var(false)
+						var flen := rf.get_32()
+						var faces_arr := PackedVector3Array()
+						if flen > 0:
+							faces_arr = rf.get_buffer(flen).to_vector3_array()
+						if not (arrays_v is Array):
+							ok = false
+							break
+						var merged := ArrayMesh.new()
+						merged.add_surface_from_arrays(prim, arrays_v as Array)
+						loaded_entries.append({
+							"key": ekey,
+							"mesh": merged,
+							"aabb": AABB(pos_v, sz_v),
+							"faces": faces_arr,
+							"shape_2s": null,
+							"shape_1s": null,
+						})
+					rf.close()
+					if ok and not loaded_entries.is_empty():
+						_airport_model_cache[cache_key] = loaded_entries
+						return loaded_entries
+				else:
+					rf.close()
+
 	var packed := load(path) as PackedScene
 	if packed == null:
 		_airport_model_cache[cache_key] = []
@@ -1156,6 +1201,7 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool) -> Array:
 			g["count"] = int(g["count"]) + 1
 
 	var entries: Array = []
+	var no_col_mats := ["MarkingWhite", "MarkingYellow", "BrokenGlass"]
 	for key in groups.keys():
 		var g2: Dictionary = groups[key]
 		if int(g2["count"]) == 0:
@@ -1165,14 +1211,38 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool) -> Array:
 			continue
 		if g2["mat"] != null:
 			merged.surface_set_material(0, g2["mat"])
+		var kstr := String(key)
+		var faces_arr := merged.get_faces() if (need_faces and not no_col_mats.has(kstr)) else PackedVector3Array()
 		entries.append({
-			"key": String(key),
+			"key": kstr,
 			"mesh": merged,
 			"aabb": merged.get_aabb(),
+			"faces": faces_arr,
 			"shape_2s": null,
 			"shape_1s": null,
 		})
 	inst.free()
+	if use_disk_cache and not disk_path.is_empty() and not entries.is_empty():
+		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+		var wf := FileAccess.open(disk_path, FileAccess.WRITE)
+		if wf != null:
+			wf.store_buffer("AGB1".to_ascii_buffer())
+			wf.store_32(entries.size())
+			for entry_v in entries:
+				var e: Dictionary = entry_v
+				var m: ArrayMesh = e["mesh"]
+				var ab: AABB = e["aabb"]
+				var farr: PackedVector3Array = e["faces"]
+				var fraw: PackedByteArray = farr.to_byte_array()
+				wf.store_pascal_string(String(e["key"]))
+				wf.store_float(ab.position.x); wf.store_float(ab.position.y); wf.store_float(ab.position.z)
+				wf.store_float(ab.size.x); wf.store_float(ab.size.y); wf.store_float(ab.size.z)
+				wf.store_32(m.surface_get_primitive_type(0))
+				wf.store_var(m.surface_get_arrays(0))
+				wf.store_32(fraw.size())
+				if not fraw.is_empty():
+					wf.store_buffer(fraw)
+			wf.close()
 	_airport_model_cache[cache_key] = entries
 	return entries
 
@@ -1180,7 +1250,7 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool) -> Array:
 func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_colliders: bool,
 		node_name: String, scl := 1.0, minor_prop: bool = false, ground_floor_only: bool = false,
 		primitive_collider: bool = false) -> void:
-	var entries := _get_cached_airport_model(file, ground_floor_only)
+	var entries := _get_cached_airport_model(file, ground_floor_only, with_colliders and not primitive_collider)
 	if entries.is_empty():
 		return
 	var no_col_mats := ["MarkingWhite", "MarkingYellow", "BrokenGlass"]
@@ -1245,12 +1315,15 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 				var skey := "shape_2s"
 				var shape := entry[skey] as ConcavePolygonShape3D
 				if shape == null:
-					var faces := merged.get_faces()
+					var faces: PackedVector3Array = entry.get("faces", PackedVector3Array()) as PackedVector3Array
+					if faces.is_empty():
+						faces = merged.get_faces()
 					if not faces.is_empty():
 						shape = ConcavePolygonShape3D.new()
 						shape.backface_collision = true
 						shape.set_faces(faces)
 						entry[skey] = shape
+						entry["faces"] = PackedVector3Array()
 				if shape != null:
 					var sb := StaticBody3D.new()
 					sb.name = mi2.name + "_Col"
@@ -1266,59 +1339,21 @@ func _spawn_airport_glb_multimesh(file: String, xfs: Array[Transform3D], node_na
 		vis_range: float, cast_shadow: bool, primitive_col: bool) -> void:
 	if xfs.is_empty():
 		return
-	var path := MAP_MODELS + file
-	if not ResourceLoader.exists(path):
-		push_warning("[Airport] missing model: " + path)
+	var entries := _get_cached_airport_model(file, false, false)
+	if entries.is_empty():
 		return
-	var packed := load(path) as PackedScene
-	if packed == null:
-		return
-	var inst := packed.instantiate() as Node3D
-	if inst == null:
-		return
-
-	var parts: Array[MeshInstance3D] = []
-	var stack: Array[Node] = [inst]
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		for ch in n.get_children():
-			stack.append(ch)
-		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
-			parts.append(n as MeshInstance3D)
-
-	var groups := {}
-	for mi in parts:
-		var gt: Transform3D = mi.transform
-		var pnode: Node = mi.get_parent()
-		while pnode != null and pnode != inst:
-			if pnode is Node3D:
-				gt = (pnode as Node3D).transform * gt
-			pnode = pnode.get_parent()
-		for s in range(mi.mesh.get_surface_count()):
-			var sm := mi.mesh.surface_get_material(s)
-			var key := String(sm.resource_name) if sm != null else ""
-			if not groups.has(key):
-				var st := SurfaceTool.new()
-				st.begin(Mesh.PRIMITIVE_TRIANGLES)
-				groups[key] = {"st": st, "mat": sm, "count": 0}
-			var g: Dictionary = groups[key]
-			(g["st"] as SurfaceTool).append_from(mi.mesh, s, gt)
-			g["count"] = int(g["count"]) + 1
 
 	var combined_aabb := AABB()
 	var has_aabb := false
-	for key in groups.keys():
-		var g2: Dictionary = groups[key]
-		if int(g2["count"]) == 0:
-			continue
-		var merged := (g2["st"] as SurfaceTool).commit()
-		if merged == null or merged.get_surface_count() == 0:
-			continue
-		var maabb := merged.get_aabb()
+	for entry_v in entries:
+		var e: Dictionary = entry_v
+		var merged: ArrayMesh = e["mesh"]
+		var maabb: AABB = e["aabb"]
+		var key: String = String(e["key"])
 		combined_aabb = maabb if not has_aabb else combined_aabb.merge(maabb)
 		has_aabb = true
 		var mat: Material = _mats.get(key, _mats["Concrete"])
-		_spawn_mm_batch("%s_%s_MM" % [node_name, String(key) if key != "" else "Mat"],
+		_spawn_mm_batch("%s_%s_MM" % [node_name, key if key != "" else "Mat"],
 				merged, xfs, mat, vis_range, cast_shadow)
 
 	if primitive_col and has_aabb:
@@ -1343,7 +1378,6 @@ func _spawn_airport_glb_multimesh(file: String, xfs: Array[Transform3D], node_na
 			cs.transform = Transform3D(xf.basis, xf * local_ctr)
 			sb.add_child(cs)
 		add_child(sb)
-	inst.free()
 
 
 func _build_airport_occluders() -> void:

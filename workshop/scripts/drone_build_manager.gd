@@ -22,6 +22,26 @@ const StickerLib = preload("res://workshop/scripts/workshop_sticker_library.gd")
 static var _loaded: bool = false
 static var _builds: Array[Dictionary] = [] # ordered list of build records
 static var _last_recovery_notice: String = ""
+static var _model_ver_cache: Dictionary = {} # preset_idx -> resource version tag
+
+
+static func clear_version_cache() -> void:
+	_model_ver_cache.clear()
+
+
+static func get_model_version_tag(preset_idx: int) -> String:
+	if _model_ver_cache.has(preset_idx):
+		return str(_model_ver_cache[preset_idx])
+	var p := DroneCatalog.preset(preset_idx)
+	var mpath := str(p.get("model", ""))
+	var tag := "proc"
+	if not mpath.is_empty():
+		var mtime := FileAccess.get_modified_time(mpath)
+		if mtime == 0:
+			mtime = FileAccess.get_modified_time(ProjectSettings.globalize_path(mpath))
+		tag = "%s_%d" % [mpath.get_file().md5_text().substr(0, 6), mtime]
+	_model_ver_cache[preset_idx] = tag
+	return tag
 
 
 static func _ensure_loaded() -> void:
@@ -350,8 +370,8 @@ static func get_build_count(filter_preset_idx: int = -1) -> int:
 
 
 ## Deterministic content-hash key for offscreen 3D thumbnail caching (separate from build JSON).
-## Strips ephemeral sticker UIDs and build display names so identical visual designs always
-## hit the same cached 3D studio PNG across sessions and restarts.
+## Includes real preset, model resource version, active renderer, eco mode, and quality tier,
+## while stripping ephemeral sticker UIDs and display names so identical visual designs reuse PNGs.
 static func get_thumbnail_cache_key(preset_idx: int, config: ConfigScript) -> String:
 	if config == null:
 		return "p%d_empty" % preset_idx
@@ -366,5 +386,10 @@ static func get_thumbnail_cache_key(preset_idx: int, config: ConfigScript) -> St
 				sc.erase("uid")
 				clean_stks.append(sc)
 		d["stickers"] = clean_stks
-	var raw := "studio13_q%d_p%d_%s" % [QualityManager.level(), preset_idx, JSON.stringify(d)]
+	var renderer := str(RenderingServer.get_current_rendering_method())
+	var eco := 1 if (Graphics != null and Graphics.is_eco_mode()) else 0
+	var model_ver := get_model_version_tag(preset_idx)
+	var raw := "studio14_%s_q%d_e%d_v%s_p%d_%s" % [
+		renderer, QualityManager.level(), eco, model_ver, preset_idx, JSON.stringify(d)
+	]
 	return "th_%d_%s" % [preset_idx, raw.md5_text().substr(0, 16)]

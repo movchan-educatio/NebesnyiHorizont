@@ -80,6 +80,7 @@ func _ready() -> void:
 func _on_map_instance_before_add(instance: Node) -> void:
 	if instance == null:
 		return
+	instance.set_meta("hosted_by_oilrig_level", true)
 	for cam in instance.find_children("FPVCamera", "Camera3D", true, false):
 		var c := cam as Camera3D
 		c.current = false
@@ -546,7 +547,7 @@ func _build_oilrig_cc0_deck_props_async() -> void:
 	var step_x := 24.0 if is_mob else 16.0
 	while x <= 176.0:
 		_scan_oilrig_deck_row(space, x, gates, spawn_pt, hits)
-		await _maybe_yield_load(-1.0, "", 10.0)
+		await _maybe_yield_load(-1.0, "", 36.0)
 		if not is_instance_valid(self) or not is_instance_valid(_map_instance):
 			return
 		x += step_x
@@ -974,8 +975,8 @@ func _build_steel_colliders_async() -> void:
 			sb.add_child(cs)
 			container.add_child(sb)
 			added += 1
-			if Time.get_ticks_usec() - slice_us > 16000:
-				await _maybe_yield_load(72.0, "")
+			if Time.get_ticks_usec() - slice_us > 36000:
+				await _maybe_yield_load(72.0, "", 36.0)
 				if not is_instance_valid(self) or not is_instance_valid(container):
 					return
 				slice_us = Time.get_ticks_usec()
@@ -1014,8 +1015,8 @@ func _build_steel_colliders_async() -> void:
 			sb.add_child(cs)
 			container.add_child(sb)
 			added += 1
-			if Time.get_ticks_usec() - slice_us > 16000:
-				await _maybe_yield_load(72.0, "")
+			if Time.get_ticks_usec() - slice_us > 36000:
+				await _maybe_yield_load(72.0, "", 36.0)
 				if not is_instance_valid(self) or not is_instance_valid(container):
 					return
 				slice_us = Time.get_ticks_usec()

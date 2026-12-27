@@ -42,13 +42,15 @@ static func launcher(inches: int, en: bool, finish_id := "") -> Button:
 	button.name = "FreestyleGallery"
 	button.text = "Freestyle  /  Studio gallery" if en else "Freestyle  /  Студійна галерея"
 	button.tooltip_text = "Preview only. Your build stays unchanged." if en else "Лише перегляд. Поточна збірка не зміниться."
+	button.set_meta("finish_id", finish_id)
 	button.pressed.connect(func():
 		if button.has_node("Exhibition"):
 			return
+		var active_finish := str(button.get_meta("finish_id", finish_id))
 		var gallery = new()
 		gallery.name = "Exhibition"
 		gallery.size_id = inches
-		gallery.current = maxi(0, FINISH_IDS.find(finish_id))
+		gallery.current = maxi(0, FINISH_IDS.find(active_finish))
 		gallery.english = en
 		button.add_child(gallery)
 		gallery.tree_exited.connect(button.grab_focus,CONNECT_DEFERRED)

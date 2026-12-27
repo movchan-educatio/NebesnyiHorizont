@@ -41,6 +41,12 @@ func _mobile_load() -> bool:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_OS_MEMORY_WARNING:
 		_mobile_variants.clear()
+		LoadingScreenScript.clear_caches()
+		for p in ["res://scripts/util/winter_snow_system.gd", "res://scripts/util/living_world.gd"]:
+			if ResourceLoader.has_cached(p):
+				var scr := ResourceLoader.load(p)
+				if scr != null and scr.has_method("clear_static_caches"):
+					scr.call("clear_static_caches")
 		if _mobile_load():
 			MemoryManagerScript.release_flight_visuals()
 	if not OS.has_feature("mobile"):

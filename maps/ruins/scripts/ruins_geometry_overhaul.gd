@@ -53,14 +53,107 @@ static func clear_static_caches() -> void:
 # =========================================================================
 # 1. PRE-COLLISION GEOMETRY FIXES (FPV_Ruins_Map.glb)
 # =========================================================================
+static func _geo_cache_path() -> String:
+	return "user://terrain_cache/ruins_geo_overhaul_v1_%d_%d.bin" % [
+		FileAccess.get_modified_time("res://maps/ruins/FPV_Ruins_Map.glb"),
+		FileAccess.get_modified_time("res://maps/ruins/scripts/ruins_geometry_overhaul.gd"),
+	]
+
+
+static func _node_has_trimesh_collider(mi: MeshInstance3D) -> bool:
+	for ch: Node in mi.get_children():
+		if ch is StaticBody3D:
+			for col: Node in ch.get_children():
+				if col is CollisionShape3D and (col as CollisionShape3D).shape is ConcavePolygonShape3D:
+					return true
+	return false
+
+
+static func _apply_child_trimesh_faces(mi: MeshInstance3D, faces: PackedVector3Array) -> void:
+	if faces.is_empty():
+		return
+	for ch: Node in mi.get_children():
+		if ch is StaticBody3D:
+			for col: Node in ch.get_children():
+				if col is CollisionShape3D and (col as CollisionShape3D).shape is ConcavePolygonShape3D:
+					((col as CollisionShape3D).shape as ConcavePolygonShape3D).set_faces(faces)
+
+
 static func fix_map_geometry(map_root: Node3D) -> void:
 	if map_root == null or not is_instance_valid(map_root):
 		return
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var cache_path := _geo_cache_path() if use_cache else ""
+	if use_cache and FileAccess.file_exists(cache_path):
+		var rf := FileAccess.open(cache_path, FileAccess.READ)
+		if rf != null:
+			var magic := rf.get_buffer(4).get_string_from_ascii()
+			if magic == "RGO1":
+				var c_pent := rf.get_32()
+				var c_deb := rf.get_32()
+				var c_mnd := rf.get_32()
+				var c_rd := rf.get_32()
+				var c_bar := rf.get_32()
+				var hide_count := rf.get_32()
+				var ok := true
+				for _hi in range(hide_count):
+					var rpath := rf.get_pascal_string()
+					var disable_col := rf.get_8() != 0
+					var target := map_root.get_node_or_null(rpath) as MeshInstance3D
+					if target == null:
+						ok = false
+						break
+					target.visible = false
+					if disable_col:
+						for ch: Node in target.get_children():
+							if ch is StaticBody3D:
+								(ch as StaticBody3D).collision_layer = 0
+								(ch as StaticBody3D).collision_mask = 0
+				if ok:
+					var mod_count := rf.get_32()
+					for _mi in range(mod_count):
+						var rpath := rf.get_pascal_string()
+						var scount := rf.get_32()
+						var target := map_root.get_node_or_null(rpath) as MeshInstance3D
+						if target == null or not (target.mesh is ArrayMesh):
+							ok = false
+							break
+						var orig_mesh := target.mesh as ArrayMesh
+						var new_mesh := ArrayMesh.new()
+						for s: int in range(scount):
+							var prim := rf.get_32()
+							var arrays_v: Variant = rf.get_var(false)
+							if not (arrays_v is Array):
+								ok = false
+								break
+							new_mesh.add_surface_from_arrays(prim, arrays_v as Array)
+							if s < orig_mesh.get_surface_count():
+								var smat: Material = orig_mesh.surface_get_material(s)
+								if smat != null:
+									new_mesh.surface_set_material(s, smat)
+						if not ok:
+							break
+						var flen := rf.get_32()
+						var faces := rf.get_buffer(flen).to_vector3_array() if flen > 0 else PackedVector3Array()
+						target.mesh = new_mesh
+						if not faces.is_empty():
+							_apply_child_trimesh_faces(target, faces)
+				rf.close()
+				if ok:
+					print("[RuinsOverhaul] geometry fixed: penthouses=%d debris=%d mounds=%d roads=%d barrel_tris_cut=%d [cached]" % [
+						c_pent, c_deb, c_mnd, c_rd, c_bar
+					])
+					return
+			else:
+				rf.close()
+
 	var penthouses_fixed: int = 0
 	var debris_fixed: int = 0
 	var mounds_fixed: int = 0
 	var roads_fixed: int = 0
 	var barrel_tris_removed: int = 0
+	var hidden_entries: Array = []
+	var modified_nodes: Array[MeshInstance3D] = []
 
 	for node: Node in map_root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
@@ -71,6 +164,8 @@ static func fix_map_geometry(map_root: Node3D) -> void:
 
 		if nm == "EFFECTS_SmokeFire" or nm == "Train_Smoke":
 			mi.visible = false
+			if use_cache:
+				hidden_entries.append([String(map_root.get_path_to(mi)), false])
 			continue
 
 		var arr_mesh := mi.mesh as ArrayMesh
@@ -78,29 +173,74 @@ static func fix_map_geometry(map_root: Node3D) -> void:
 			continue
 
 		if nl.begins_with("grass") or nl.begins_with("dirt"):
+			var was_vis := mi.visible
 			if _fix_terrain_mound_mesh(mi, arr_mesh, nl.begins_with("grass")):
 				mounds_fixed += 1
+				if use_cache:
+					if was_vis and not mi.visible:
+						hidden_entries.append([String(map_root.get_path_to(mi)), nl.begins_with("grass")])
+					elif mi.mesh != arr_mesh:
+						modified_nodes.append(mi)
 			continue
 
 		if nl.begins_with("road_") or nl.begins_with("pavement_"):
 			if _fix_hovering_road_mesh(mi, arr_mesh):
 				roads_fixed += 1
+				if use_cache and mi.mesh != arr_mesh:
+					modified_nodes.append(mi)
 			continue
 
 		if nm == "PROPS_Barrel_01":
 			var stripped: int = _strip_burn_barrel_tris(mi, arr_mesh)
 			barrel_tris_removed += stripped
+			if use_cache and stripped > 0 and mi.mesh != arr_mesh:
+				modified_nodes.append(mi)
 			continue
 
 		if nl.begins_with("concrete2_") or nl.begins_with("concrete_") or nl.begins_with("brick_"):
 			var fixed_p: int = _ground_floating_penthouses(mi, arr_mesh)
 			penthouses_fixed += fixed_p
+			if use_cache and fixed_p > 0 and mi.mesh != arr_mesh:
+				modified_nodes.append(mi)
 			continue
 
 		if nl.begins_with("debris_") or nm == "PROPS_wood" or nm == "PROPS_quiver_tree_01_trunk" \
 				or nm == "PROPS_concrete" or nm == "PROPS_rubber":
 			var fixed_d: int = _ground_floating_prop_islands(mi, arr_mesh)
 			debris_fixed += fixed_d
+			if use_cache and fixed_d > 0 and mi.mesh != arr_mesh:
+				modified_nodes.append(mi)
+
+	if use_cache and not cache_path.is_empty():
+		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+		var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+		if wf != null:
+			wf.store_buffer("RGO1".to_ascii_buffer())
+			wf.store_32(penthouses_fixed)
+			wf.store_32(debris_fixed)
+			wf.store_32(mounds_fixed)
+			wf.store_32(roads_fixed)
+			wf.store_32(barrel_tris_removed)
+			wf.store_32(hidden_entries.size())
+			for he in hidden_entries:
+				wf.store_pascal_string(String(he[0]))
+				wf.store_8(1 if bool(he[1]) else 0)
+			wf.store_32(modified_nodes.size())
+			for mi in modified_nodes:
+				var am := mi.mesh as ArrayMesh
+				wf.store_pascal_string(String(map_root.get_path_to(mi)))
+				var scount := am.get_surface_count()
+				wf.store_32(scount)
+				for s: int in range(scount):
+					wf.store_32(am.surface_get_primitive_type(s))
+					wf.store_var(am.surface_get_arrays(s))
+				var faces_raw := PackedByteArray()
+				if _node_has_trimesh_collider(mi):
+					faces_raw = am.get_faces().to_byte_array()
+				wf.store_32(faces_raw.size())
+				if not faces_raw.is_empty():
+					wf.store_buffer(faces_raw)
+			wf.close()
 
 	print("[RuinsOverhaul] geometry fixed: penthouses=%d debris=%d mounds=%d roads=%d barrel_tris_cut=%d" % [
 		penthouses_fixed, debris_fixed, mounds_fixed, roads_fixed, barrel_tris_removed
@@ -154,8 +294,10 @@ static func _fix_terrain_mound_mesh(mi: MeshInstance3D, arr_mesh: ArrayMesh, is_
 		return true
 	var xf_inv: Transform3D = xf.affine_inverse()
 	var changed: bool = false
-	var new_mesh := ArrayMesh.new()
-	for s: int in range(arr_mesh.get_surface_count()):
+	var scount := arr_mesh.get_surface_count()
+	var surf_arrays: Array = []
+	surf_arrays.resize(scount)
+	for s: int in range(scount):
 		var arrays: Array = arr_mesh.surface_get_arrays(s)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var surf_changed: bool = false
@@ -177,11 +319,14 @@ static func _fix_terrain_mound_mesh(mi: MeshInstance3D, arr_mesh: ArrayMesh, is_
 			var idxs: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 			arrays[Mesh.ARRAY_NORMAL] = _recompute_surface_normals(verts, idxs)
 			changed = true
-		new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), arrays)
-		var mat: Material = arr_mesh.surface_get_material(s)
-		if mat != null:
-			new_mesh.surface_set_material(s, mat)
+		surf_arrays[s] = arrays
 	if changed:
+		var new_mesh := ArrayMesh.new()
+		for s: int in range(scount):
+			new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), surf_arrays[s])
+			var mat: Material = arr_mesh.surface_get_material(s)
+			if mat != null:
+				new_mesh.surface_set_material(s, mat)
 		mi.mesh = new_mesh
 		_rebuild_child_trimesh_colliders(mi, new_mesh)
 	return changed
@@ -337,8 +482,10 @@ static func _ground_floating_penthouses(mi: MeshInstance3D, arr_mesh: ArrayMesh)
 	var xf_inv: Transform3D = xf.affine_inverse()
 	var fixed_count: int = 0
 	var changed: bool = false
-	var new_mesh := ArrayMesh.new()
-	for s: int in range(arr_mesh.get_surface_count()):
+	var scount := arr_mesh.get_surface_count()
+	var surf_arrays: Array = []
+	surf_arrays.resize(scount)
+	for s: int in range(scount):
 		var arrays: Array = arr_mesh.surface_get_arrays(s)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var idxs: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
@@ -362,11 +509,14 @@ static func _ground_floating_penthouses(mi: MeshInstance3D, arr_mesh: ArrayMesh)
 		if surf_changed:
 			arrays[Mesh.ARRAY_VERTEX] = verts
 			changed = true
-		new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), arrays)
-		var mat: Material = arr_mesh.surface_get_material(s)
-		if mat != null:
-			new_mesh.surface_set_material(s, mat)
+		surf_arrays[s] = arrays
 	if changed:
+		var new_mesh := ArrayMesh.new()
+		for s: int in range(scount):
+			new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), surf_arrays[s])
+			var mat: Material = arr_mesh.surface_get_material(s)
+			if mat != null:
+				new_mesh.surface_set_material(s, mat)
 		mi.mesh = new_mesh
 		_rebuild_child_trimesh_colliders(mi, new_mesh)
 	return fixed_count
@@ -377,8 +527,10 @@ static func _ground_floating_prop_islands(mi: MeshInstance3D, arr_mesh: ArrayMes
 	var xf_inv: Transform3D = xf.affine_inverse()
 	var fixed_count: int = 0
 	var changed: bool = false
-	var new_mesh := ArrayMesh.new()
-	for s: int in range(arr_mesh.get_surface_count()):
+	var scount := arr_mesh.get_surface_count()
+	var surf_arrays: Array = []
+	surf_arrays.resize(scount)
+	for s: int in range(scount):
 		var arrays: Array = arr_mesh.surface_get_arrays(s)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var idxs: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
@@ -400,11 +552,14 @@ static func _ground_floating_prop_islands(mi: MeshInstance3D, arr_mesh: ArrayMes
 		if surf_changed:
 			arrays[Mesh.ARRAY_VERTEX] = verts
 			changed = true
-		new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), arrays)
-		var mat: Material = arr_mesh.surface_get_material(s)
-		if mat != null:
-			new_mesh.surface_set_material(s, mat)
+		surf_arrays[s] = arrays
 	if changed:
+		var new_mesh := ArrayMesh.new()
+		for s: int in range(scount):
+			new_mesh.add_surface_from_arrays(arr_mesh.surface_get_primitive_type(s), surf_arrays[s])
+			var mat: Material = arr_mesh.surface_get_material(s)
+			if mat != null:
+				new_mesh.surface_set_material(s, mat)
 		mi.mesh = new_mesh
 		_rebuild_child_trimesh_colliders(mi, new_mesh)
 	return fixed_count

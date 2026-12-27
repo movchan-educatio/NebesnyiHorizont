@@ -317,12 +317,16 @@ static func release_workshop_ui_caches(full_purge: bool = false) -> void:
 	StickerLib.clear_ui_caches()
 	TextRenderer.clear_cache()
 	WorkshopIconsScript.clear_cache()
+	preload("res://workshop/scripts/workshop_presets_editor.gd").clear_caches()
 	if full_purge:
 		MaterialManager.clear_caches()
 		PartsManager.clear_shared_materials()
 		TexLib.clear_cache()
 		PartMeshes.clear_caches()
 		WorkshopAudioScript.clear_cache()
+		preload("res://workshop/scripts/freestyle_display.gd").clear_caches()
+		preload("res://workshop/scripts/drone_build_manager.gd").clear_version_cache()
+		preload("res://scripts/util/DronePropellerSystem.gd").clear_caches()
 	else:
 		StickerManager.trim_memory_cache(3)
 	var ml := Engine.get_main_loop()

@@ -2140,7 +2140,10 @@ func _on_design_preset_selected(preset_id: String) -> void:
 	_live_dragging_sticker = false
 	_apply_working_config()
 	_commit_history()
-	_rebuild_inspector()
+	if not (_active_category == "presets" and _active_presets_editor != null \
+			and is_instance_valid(_active_presets_editor) \
+			and _active_presets_editor.update_selection(_active_preset_id, _working_config)):
+		_rebuild_inspector()
 	if _audio != null:
 		_audio.play_confirm()
 	var pdef := PresetDefScript.get_preset(preset_id) as PresetDefScript

@@ -149,7 +149,7 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 			push_warning("[LIS] no prototype mesh for " + str(mid))
 			continue
 		_build_chunks(str(mid), meshes, entries)
-		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_us > 16000:
+		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_us > 36000:
 			await yield_cb.call(-1.0, "")
 			if not is_instance_valid(self):
 				return

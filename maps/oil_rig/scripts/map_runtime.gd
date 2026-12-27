@@ -20,13 +20,18 @@ const SELECTED_GATE_INDICES: Array[int] = [
 	48,                            # 1 tanker_deck
 ]
 
+static var _cached_post_pts: PackedVector3Array = PackedVector3Array()
+
 @onready var posts_mm: MultiMeshInstance3D = $InstancedDetails/RailPosts
 
 
 func _ready() -> void:
-	_restore_atlas_materials()
+	var hosted: bool = has_meta("hosted_by_oilrig_level")
+	if not hosted:
+		_restore_atlas_materials()
 	_optimize_distant_shadows()
-	_harden_solid_colliders()
+	if not hosted:
+		_harden_solid_colliders()
 	call_deferred("_populate")
 
 
@@ -75,22 +80,28 @@ func _optimize_distant_shadows() -> void:
 func _populate() -> void:
 	_populate_posts()
 	_populate_visible_rings()
-	_harden_solid_colliders()
+	if not has_meta("hosted_by_oilrig_level"):
+		_harden_solid_colliders()
 
 
 func _populate_posts() -> void:
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(
-		"res://maps/oil_rig/scripts/instancing_data.json"))
-	if data == null or not data.has("posts"):
-		push_warning("OilRigMap: instancing_data.json missing")
-		return
+	if _cached_post_pts.is_empty():
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(
+			"res://maps/oil_rig/scripts/instancing_data.json"))
+		if data == null or not data.has("posts"):
+			push_warning("OilRigMap: instancing_data.json missing")
+			return
+		var pts: Array = data["posts"]
+		var packed := PackedVector3Array()
+		packed.resize(pts.size())
+		for i in range(pts.size()):
+			var p: Array = pts[i]
+			packed[i] = Vector3(float(p[0]), float(p[1]), float(p[2]))
+		_cached_post_pts = packed
 	var mm := posts_mm.multimesh
-	var pts: Array = data["posts"]
-	mm.instance_count = pts.size()
-	for i in range(pts.size()):
-		var p: Array = pts[i]
-		mm.set_instance_transform(i,
-			Transform3D(Basis.IDENTITY, Vector3(p[0], p[1], p[2])))
+	mm.instance_count = _cached_post_pts.size()
+	for i in range(_cached_post_pts.size()):
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, _cached_post_pts[i]))
 
 
 ## Authored GLB colliders may be single-sided trimeshes on layer 0.  Harden

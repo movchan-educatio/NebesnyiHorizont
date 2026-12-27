@@ -9,6 +9,16 @@ const BG_PATH := "res://Assets/ui/mission_loading.jpg"
 const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 const HudLayoutManagerScript = preload("res://scripts/util/hud_layout_manager.gd")
 
+static var _cached_bg_tex: Texture2D = null
+static var _cached_bar_bg: StyleBox = null
+static var _cached_bar_fill: StyleBox = null
+
+
+static func clear_caches() -> void:
+	_cached_bg_tex = null
+	_cached_bar_bg = null
+	_cached_bar_fill = null
+
 
 class _LoadingAnimator:
 	extends Control
@@ -81,8 +91,10 @@ static func build(mode: int, mission_id: int, map_name: String,
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	bg.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	if ResourceLoader.exists(BG_PATH):
-		bg.texture = load(BG_PATH)
+	if _cached_bg_tex == null and ResourceLoader.exists(BG_PATH):
+		_cached_bg_tex = load(BG_PATH) as Texture2D
+	if _cached_bg_tex != null:
+		bg.texture = _cached_bg_tex
 	root.add_child(bg)
 
 	# Soft vignette / contrast pass so the HUD copy stays readable on every map.
@@ -166,10 +178,12 @@ static func build(mode: int, mission_id: int, map_name: String,
 		bar.show_percentage = false
 		bar.custom_minimum_size = Vector2(0, 10 if is_mobile else 12)
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bar.add_theme_stylebox_override("background",
-				VoltThemeScript.panel_box(Color(0.08, 0.085, 0.10, 0.96), VoltThemeScript.BORDER, 1, 4, 0, 0, 0))
-		bar.add_theme_stylebox_override("fill",
-				VoltThemeScript.panel_box(VoltThemeScript.YELLOW, VoltThemeScript.YELLOW, 0, 4, 0, 0, 0))
+		if _cached_bar_bg == null:
+			_cached_bar_bg = VoltThemeScript.panel_box(Color(0.08, 0.085, 0.10, 0.96), VoltThemeScript.BORDER, 1, 4, 0, 0, 0)
+		if _cached_bar_fill == null:
+			_cached_bar_fill = VoltThemeScript.panel_box(VoltThemeScript.YELLOW, VoltThemeScript.YELLOW, 0, 4, 0, 0, 0)
+		bar.add_theme_stylebox_override("background", _cached_bar_bg)
+		bar.add_theme_stylebox_override("fill", _cached_bar_fill)
 		box.add_child(bar)
 	anim.bar = bar
 
