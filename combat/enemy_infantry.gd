@@ -83,6 +83,7 @@ var _ground_query: PhysicsRayQueryParameters3D = null
 var _step_query: PhysicsRayQueryParameters3D = null
 var _step_side_query: PhysicsRayQueryParameters3D = null
 var _body_overlap_query := PhysicsShapeQueryParameters3D.new()
+static var _nav_clearance_shape: CylinderShape3D = null
 var _los_query: PhysicsRayQueryParameters3D = null
 var _ray_exclude: Array[RID] = []
 ## Distant (>120 m) LOS results are held for ~1/6 s instead of raycasting at 60 Hz.
@@ -117,9 +118,16 @@ var _patrol_axis := Vector3.FORWARD
 var _patrol_range := 0.0
 var _patrol_speed := 0.0
 var _patrol_dir := 1.0
+var _patrol_flip_cd := 0.0
+var _patrol_pause_timer := 0.0
+var _advance_block_cd := 0.0
 var _panic_state := 0          # 0 calm, 1 scattering/seeking cover, 2 in cover
 var _panic_timer := 0.0
 var _panic_dir := Vector3.ZERO
+var _panic_steer_lock := 0.0
+var _panic_blocked_timer := 0.0
+var _panic_steer_count := 0
+var _panic_moved_dist := 0.0
 var _panic_checked := false
 var _threat_eval_timer := 0.0
 var _cover_target := Vector3.ZERO
@@ -259,6 +267,11 @@ func _ensure_ray_queries() -> void:
 	_los_query = PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.FORWARD)
 	_los_query.collision_mask = 1
 	_los_query.collide_with_areas = false
+	if _nav_clearance_shape == null:
+		var cyl := CylinderShape3D.new()
+		cyl.radius = 0.42
+		cyl.height = 1.45
+		_nav_clearance_shape = cyl
 
 
 static func _ensure_muzzle_resources() -> void:
@@ -705,9 +718,12 @@ func _physics_process(delta: float) -> void:
 		_snap_to_ground()
 		if _dive_prone_timer <= 0.0 and _drone != null and is_instance_valid(_drone):
 			# Scramble up and sprint to cover/sideways after hitting the dirt!
-			_panic_dir = _find_cover_direction()
-			_panic_state = 1
-			_panic_timer = randf_range(1.4, 2.3)
+			var escape := _find_cover_direction()
+			if escape != Vector3.ZERO:
+				_begin_panic_sprint(escape, randf_range(1.4, 2.3))
+			else:
+				_panic_state = 2
+				_panic_timer = randf_range(1.5, 2.4)
 		return
 	_crouching = (_panic_state == 2) or (_panic_state == 0 and ((_reload_timer > 0.0) or (_suppress_timer > 0.0) or _tactical_knee))
 	_update_pose(delta)
@@ -744,11 +760,13 @@ func _physics_process(delta: float) -> void:
 				_flank_dir = _strafe_dir if randf() < 0.6 else -_strafe_dir
 			var side := global_transform.basis.x * _flank_dir
 			side.y = 0.0
-			var step := 1.4 * delta
-			if _can_step(side, step):
-				global_position += side * step
-				_snap_to_ground()
-				_set_locomotion(delta, 0.9)
+			if side.length_squared() > 0.0001:
+				side = side.normalized()
+				var step := 1.4 * delta
+				if _can_step(side, step):
+					global_position += side * step
+					_snap_to_ground()
+					_set_locomotion(delta, 0.9)
 		_shot_cd -= delta
 		if _shot_cd <= 0.0:
 			_fire()
@@ -822,6 +840,10 @@ func set_patrol(origin: Vector3, axis: Vector3, distance: float, speed: float) -
 
 
 func _can_step(move_dir: Vector3, step_len: float) -> bool:
+	var flat_dir := Vector3(move_dir.x, 0.0, move_dir.z)
+	if flat_dir.length_squared() < 0.0001:
+		return false
+	move_dir = flat_dir.normalized()
 	var world := get_world_3d()
 	if world == null:
 		return false
@@ -843,7 +865,7 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 			if FrontlineTerrainScript.forest_is_water(to.x, to.z, river_ground):
 				return false
 		if map == "ruins":
-			if to.x >= -240.0 and to.x <= 42.0 and absf(to.z - 112.0) < 6.5:
+			if to.x >= -480.0 and to.x <= 84.0 and absf(to.z - 224.0) < 13.0:
 				return false
 		if not map.is_empty() and map != "airport" and map != "lis_forest_freestyle" and map != "oilrig" and map != "ruins":
 			var cur_h := FrontlineTerrainScript.height_at(map, global_position.x, global_position.z)
@@ -900,12 +922,14 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 				var hn: Vector3 = h.get("normal", Vector3.UP)
 				if hn.y < 0.70:
 					return false
-	# A ray may miss a corner between samples. Confirm that the visible
-	# character's existing collision volume does not overlap solid geometry.
-	if is_instance_valid(_collision_node) and _collision_box != null:
-		var candidate := _collision_node.global_transform.translated(move_dir * step_len)
-		if CharacterClearanceScript.overlaps_world(space, _body_overlap_query,
-				_collision_box, candidate, _ray_exclude):
+	# A ray may miss a corner between samples. Confirm a rotation-invariant
+	# torso cylinder does not hit a vertical obstacle (ignoring walkable slopes
+	# and allowing clean escape if already overlapping an obstacle).
+	if _nav_clearance_shape != null:
+		var cur_xf := Transform3D(Basis.IDENTITY, global_position + Vector3.UP * 1.45)
+		var cand_xf := Transform3D(Basis.IDENTITY, global_position + move_dir * step_len + Vector3.UP * 1.45)
+		if CharacterClearanceScript.step_blocked_by_obstacle(space, _body_overlap_query,
+				_nav_clearance_shape, cur_xf, cand_xf, move_dir, _ray_exclude):
 			return false
 	return true
 
@@ -915,11 +939,44 @@ func _try_step_with_steer(dir: Vector3, step_dist: float) -> Vector3:
 	if flat.length_squared() < 0.0001:
 		return Vector3.ZERO
 	flat = flat.normalized()
-	for ang: float in [0.0, 0.785398, -0.785398]:
+	for ang: float in [0.0, 0.785398 * _strafe_dir, -0.785398 * _strafe_dir]:
 		var cand := flat.rotated(Vector3.UP, ang)
 		if _can_step(cand, step_dist):
 			return cand
 	return Vector3.ZERO
+
+
+func _find_escape_direction(preferred_dir: Vector3, step_dist: float) -> Vector3:
+	var flat := Vector3(preferred_dir.x, 0.0, preferred_dir.z)
+	if flat.length_squared() < 0.0001:
+		flat = -global_transform.basis.z
+		flat.y = 0.0
+	if flat.length_squared() < 0.0001:
+		flat = Vector3.FORWARD
+	flat = flat.normalized()
+	var s := _strafe_dir
+	var probe := maxf(step_dist, 0.30)
+	for ang: float in [0.0, 0.785398 * s, -0.785398 * s, 1.570796 * s, -1.570796 * s,
+			2.356194 * s, -2.356194 * s, PI]:
+		var cand := flat.rotated(Vector3.UP, ang)
+		if _can_step(cand, probe):
+			return cand
+	return Vector3.ZERO
+
+
+func _begin_panic_sprint(dir: Vector3, duration: float) -> void:
+	var flat := Vector3(dir.x, 0.0, dir.z)
+	if flat.length_squared() < 0.0001:
+		_panic_state = 2 if _role_evader else 0
+		_panic_timer = randf_range(1.6, 2.6) if _role_evader else 0.0
+		return
+	_panic_dir = flat.normalized()
+	_panic_state = 1
+	_panic_timer = duration
+	_panic_steer_lock = 0.0
+	_panic_blocked_timer = 0.0
+	_panic_steer_count = 0
+	_panic_moved_dist = 0.0
 
 
 func _find_cover_direction() -> Vector3:
@@ -931,7 +988,7 @@ func _find_cover_direction() -> Vector3:
 	away = away.normalized()
 	var world := get_world_3d()
 	var space := world.direct_space_state if world != null else null
-	var best_dir := away.rotated(Vector3.UP, randf_range(-0.65, 0.65))
+	var best_dir := Vector3.ZERO
 	var best_score := -1.0e9
 	var best_cover_pt := Vector3.ZERO
 	var found_cover_pt := false
@@ -941,7 +998,7 @@ func _find_cover_direction() -> Vector3:
 	_ray_exclude.append(get_rid())
 	for i in range(10):
 		var cand := away.rotated(Vector3.UP, TAU * float(i) / 10.0)
-		if not _can_step(cand, 2.2):
+		if not _can_step(cand, 0.85):
 			continue
 		var score := cand.dot(away) * 1.4
 		var cand_cover := false
@@ -968,6 +1025,8 @@ func _find_cover_direction() -> Vector3:
 	if found_cover_pt:
 		_cover_target = best_cover_pt
 		_has_cover_target = true
+	if best_dir == Vector3.ZERO:
+		best_dir = _find_escape_direction(away, 0.35)
 	return best_dir
 
 
@@ -975,6 +1034,9 @@ func _find_cover_direction() -> Vector3:
 ## around obstacles, and stop at ~32 m to take a firing position.  Legs animate
 ## through _set_locomotion like every other move.
 func _advance_on_drone(delta: float) -> bool:
+	if _advance_block_cd > 0.0:
+		_advance_block_cd = maxf(0.0, _advance_block_cd - delta)
+		return false
 	if _drone == null or not is_instance_valid(_drone):
 		return false
 	var controller := _drone.get_node_or_null("FlightController") as FlightController
@@ -1014,6 +1076,10 @@ func _advance_on_drone(delta: float) -> bool:
 		else:
 			_strafe_dir = -_strafe_dir
 			_flank_angle = -_flank_angle
+			_advance_block_cd = 1.25
+			_set_locomotion(delta, 0.0)
+			_snap_to_ground()
+			return false
 	if moved:
 		_apply_squad_separation(delta)
 	_snap_to_ground()
@@ -1054,6 +1120,8 @@ func _apply_squad_separation(delta: float) -> void:
 
 
 func _patrol_step(delta: float) -> void:
+	if _patrol_flip_cd > 0.0:
+		_patrol_flip_cd = maxf(0.0, _patrol_flip_cd - delta)
 	if _is_crouched_or_settling():
 		_set_locomotion(delta, 0.0)
 		_snap_to_ground()
@@ -1068,6 +1136,14 @@ func _patrol_step(delta: float) -> void:
 		_snap_to_ground()
 		return
 	if _advance_on_drone(delta):
+		return
+	if _patrol_pause_timer > 0.0:
+		_patrol_pause_timer = maxf(0.0, _patrol_pause_timer - delta)
+		_scan_phase += delta * 0.85
+		if _detailed_rig != null:
+			_detailed_rig.set_look_yaw(sin(_scan_phase) * 0.35)
+		_set_locomotion(delta, 0.0)
+		_snap_to_ground()
 		return
 	var along := (global_position - _patrol_origin).dot(_patrol_axis)
 	if along >= _patrol_range:
@@ -1100,7 +1176,12 @@ func _patrol_step(delta: float) -> void:
 		global_position += forward * step_dist
 		moved = true
 	else:
-		_patrol_dir = -_patrol_dir
+		var reverse_dir := -step_dir
+		if _patrol_flip_cd <= 0.0 and _can_step(reverse_dir, maxf(step_dist, 0.25)):
+			_patrol_dir = -_patrol_dir
+			_patrol_flip_cd = 0.9
+		else:
+			_patrol_pause_timer = 1.6
 	_snap_to_ground()
 	_set_locomotion(delta, _patrol_speed if moved else 0.0)
 
@@ -1132,9 +1213,9 @@ func _update_panic(delta: float = 0.016) -> void:
 	if _panic_state == 2:
 		# If the player flanks into close range with LOS, break cover and relocate!
 		if _los_clear and dist <= 26.0 and _role_evader:
-			_panic_dir = _find_cover_direction()
-			_panic_state = 1
-			_panic_timer = randf_range(1.4, 2.5)
+			var relocate := _find_cover_direction()
+			if relocate != Vector3.ZERO:
+				_begin_panic_sprint(relocate, randf_range(1.4, 2.5))
 		return
 	if _panic_state != 0:
 		return
@@ -1147,9 +1228,12 @@ func _update_panic(delta: float = 0.016) -> void:
 		_alert_group(global_position)
 		return
 	if _tactic_role == 1 or (_tactic_role == 2 and dist <= 62.0):
-		_panic_dir = _find_cover_direction()
-		_panic_state = 1
-		_panic_timer = randf_range(1.8, 3.2)
+		var cover_dir := _find_cover_direction()
+		if cover_dir != Vector3.ZERO:
+			_begin_panic_sprint(cover_dir, randf_range(1.8, 3.2))
+		else:
+			_panic_state = 2
+			_panic_timer = randf_range(1.6, 2.6)
 		_try_callout()
 		_alert_group(global_position)
 	elif dist <= 26.0:
@@ -1160,22 +1244,35 @@ func _update_panic(delta: float = 0.016) -> void:
 		if side.length_squared() < 0.01:
 			side = Vector3.RIGHT
 		_has_cover_target = false
-		_panic_dir = side.normalized() * _strafe_dir
+		var dash_dir := side.normalized() * _strafe_dir
 		_strafe_dir = -_strafe_dir
-		_panic_state = 1
-		_panic_timer = randf_range(1.0, 1.65)
-		_tactical_knee = (_tactic_role == 3)
+		var clear_dash := _find_escape_direction(dash_dir, 0.35)
+		if clear_dash != Vector3.ZERO:
+			_begin_panic_sprint(clear_dash, randf_range(1.0, 1.65))
+		_tactical_knee = (_tactic_role == 3) or clear_dash == Vector3.ZERO
 
 
 func _panic_step(delta: float) -> void:
 	if _panic_state == 1:
 		_panic_timer -= delta
-		if _drone != null and is_instance_valid(_drone) and _los_clear \
-				and global_position.distance_to(_drone.global_position) < 12.0:
+		if _panic_steer_lock > 0.0:
+			_panic_steer_lock = maxf(0.0, _panic_steer_lock - delta)
+		if _panic_dir.length_squared() < 0.0001:
+			_panic_state = 2 if _role_evader else 0
+			_panic_timer = randf_range(1.6, 2.6) if _role_evader else 0.0
+			_set_locomotion(delta, 0.0)
+			return
+		if _panic_steer_lock <= 0.0 and _drone != null and is_instance_valid(_drone) \
+				and _los_clear and global_position.distance_to(_drone.global_position) < 12.0:
 			var away := global_position - _drone.global_position
 			away.y = 0.0
-			if away.length_squared() > 0.01:
-				_panic_dir = _panic_dir.lerp(away.normalized(), clampf(delta * 4.0, 0.0, 1.0)).normalized()
+			# Ignore overhead hover (<2 m horizontal) and never pull _panic_dir into a wall.
+			if away.length_squared() > 4.0:
+				var away_n := away.normalized()
+				if _can_step(away_n, maxf(scatter_speed * delta * 2.5, 0.30)):
+					var blended := _panic_dir.lerp(away_n, clampf(delta * 4.0, 0.0, 1.0))
+					if blended.length_squared() > 0.0001:
+						_panic_dir = blended.normalized()
 		var desired_yaw := atan2(-_panic_dir.x, -_panic_dir.z)
 		var yaw_diff := absf(angle_difference(rotation.y, desired_yaw))
 		rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(delta * 10.0, 0.0, 1.0))
@@ -1185,6 +1282,7 @@ func _panic_step(delta: float) -> void:
 			_pitch.rotation.x = lerp_angle(_pitch.rotation.x, 0.0,
 					clampf(delta * 4.0, 0.0, 1.0))
 		var moved := false
+		var abort_sprint := false
 		if yaw_diff < 0.65:
 			var forward := -global_transform.basis.z
 			forward.y = 0.0
@@ -1195,14 +1293,28 @@ func _panic_step(delta: float) -> void:
 			if chosen != Vector3.ZERO:
 				global_position += chosen * step_dist
 				_panic_dir = chosen
+				_panic_blocked_timer = 0.0
+				_panic_moved_dist += step_dist
+				if _panic_moved_dist >= 0.6:
+					_panic_steer_count = 0
 				moved = true
 			else:
-				_panic_dir = _panic_dir.rotated(Vector3.UP, PI * 0.55)
+				_panic_steer_count += 1
+				_panic_blocked_timer += delta
+				var escape := Vector3.ZERO
+				if _panic_steer_count <= 2 and _panic_blocked_timer < 0.45:
+					escape = _find_escape_direction(_panic_dir, step_dist)
+				if escape != Vector3.ZERO:
+					_panic_dir = escape
+					_panic_steer_lock = 0.85
+					_panic_moved_dist = 0.0
+				else:
+					abort_sprint = true
 		if moved:
 			_apply_squad_separation(delta)
 		_snap_to_ground()
 		_set_locomotion(delta, scatter_speed if moved else 0.0)
-		if _panic_timer <= 0.0 or (_has_cover_target and global_position.distance_to(_cover_target) < 2.2):
+		if abort_sprint or _panic_timer <= 0.0 or (_has_cover_target and global_position.distance_to(_cover_target) < 2.2):
 			_has_cover_target = false
 			if _role_evader:
 				_panic_state = 2
@@ -1275,9 +1387,12 @@ static func open_spawn(level: Node, space: PhysicsDirectSpaceState3D, hint: Vect
 	var ground: Vector3 = hit.position
 	var body := hit.collider as Node
 	var surface := String(body.name).to_lower() if body != null else ""
-	for token in ["roof", "foundation", "concrete", "building", "block", "bunker", "wall", "structuralcollision", "hangar", "warehouse"]:
-		if surface.contains(token):
-			return Vector3.INF
+	var is_ruins_ground: bool = surface == "ruinsstructuralcollision" \
+			and str(level.get("frontline_map")) == "ruins" and ground.y <= 0.65
+	if not is_ruins_ground:
+		for token in ["roof", "foundation", "concrete", "building", "block", "bunker", "wall", "structuralcollision", "hangar", "warehouse"]:
+			if surface.contains(token):
+				return Vector3.INF
 	if absf(ground.y - expected) > 0.32:
 		return Vector3.INF
 	var volume := CylinderShape3D.new()
@@ -1551,8 +1666,15 @@ func _aim_at_drone(delta: float) -> bool:
 	var target_pos := tgt.global_position + (Vector3.UP * 1.1 if tgt == _convoy_target else Vector3.ZERO)
 	var to := target_pos - global_position
 	var flat := Vector3(to.x, 0.0, to.z)
-	if flat.length_squared() < 0.01:
-		return false
+	if flat.length_squared() < 0.36:
+		# Target is almost directly overhead: keep current yaw instead of whipping 180 deg.
+		var overhead_pitch := 1.42
+		if _detailed_rig != null and not _using_proxy:
+			_detailed_rig.set_aim_pitch(overhead_pitch)
+		elif _pitch != null:
+			_pitch.rotation.x = lerp_angle(_pitch.rotation.x, overhead_pitch,
+					clampf(delta * 6.5, 0.0, 1.0))
+		return true
 	var desired_yaw := atan2(-flat.x, -flat.z)
 	rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(delta * 7.5, 0.0, 1.0))
 	var desired_pitch := clampf(atan2(to.y - 2.22, flat.length()), -0.22, 1.42)
@@ -1726,9 +1848,12 @@ func _react_to_alert(source_pos: Vector3) -> void:
 		away.y = 0.0
 		if away.length_squared() < 0.01:
 			away = Vector3.FORWARD
-		_panic_dir = away.normalized().rotated(Vector3.UP, randf_range(-0.65, 0.65))
-		_panic_state = 1
-		_panic_timer = randf_range(1.3, 2.4)
+		var raw_dir := away.normalized().rotated(Vector3.UP, randf_range(-0.65, 0.65))
+		var escape := _find_escape_direction(raw_dir, 0.35)
+		if escape != Vector3.ZERO:
+			_begin_panic_sprint(escape, randf_range(1.3, 2.4))
+		else:
+			_tactical_knee = true
 	else:
 		_tactical_knee = true
 	# One-hop squad suppression: a soldier who ducks can pass the alarm to a
