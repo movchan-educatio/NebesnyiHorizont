@@ -236,14 +236,25 @@ static func simulate(level: Node, map_name: String, origin: Vector3,
 	}
 
 
-## Raycast-aware variant of simulate().  The integration is identical, but each
-## segment is tested against the physics world so the CCIP can lock onto roofs,
-## bridges, buildings and vehicle hitboxes before reaching the height field.
-## When nothing solid is hit, the result falls back to the FrontlineTerrain
-## height sample exactly like simulate().
+## Each sight owns its ray buffers. Never share mutable exclusions across views.
+class RayBuffers:
+	var query := PhysicsRayQueryParameters3D.new()
+	var result := PhysicsIntersectRayResult3D.new()
+	var excluded: Array[RID] = []
+	var damping := float(ProjectSettings.get_setting("physics/3d/default_linear_damp", 0.1)) + 0.01
+
+	func _init() -> void:
+		query.collision_mask = COMBAT_COLLISION_MASK
+		query.collide_with_areas = true
+
+
+## Use longer steps in open air and short segments for final contact.
 static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 		vel: Vector3, wind: Vector3, kind: int, dt: float = 0.04,
-		exclude_rids: Array[RID] = [], raycast_stride: int = 1) -> Dictionary:
+		exclude_rids: Array[RID] = [], raycast_stride: int = 1,
+		buffers: RayBuffers = null) -> Dictionary:
+	if buffers == null:
+		buffers = RayBuffers.new()
 	var kind_name := kind_from_code(kind)
 	var pos := origin
 	var velocity := vel
@@ -263,24 +274,32 @@ static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 		if world != null:
 			space = world.direct_space_state
 	var query: PhysicsRayQueryParameters3D = null
-	var ray_result := PhysicsIntersectRayResult3D.new()
-	var base_exclude: Array[RID] = exclude_rids.duplicate()
+	var ray_result := buffers.result
+	var base_exclude := buffers.excluded
 	if space != null:
-		query = PhysicsRayQueryParameters3D.create(origin, origin, COMBAT_COLLISION_MASK, base_exclude)
-		query.hit_from_inside = false
-		query.collide_with_bodies = true
-		query.collide_with_areas = true
+		query = buffers.query
+		base_exclude.assign(exclude_rids)
+		query.exclude = base_exclude
 	var seg_start := origin
 	var seg_start_age := 0.0
 	var ray_steps := 0
+	var base_step := clampf(dt, 0.01, 0.05)
 	for i in range(700):
 		var prev_pos := pos
+		var clearance := pos.y - prev_ground
+		var step := base_step
+		if coarse_allowed and clearance > 40.0:
+			step *= 2.0
+		elif clearance < 5.0:
+			step = minf(step, 0.02)
+		# Match the live payload's combined linear damping and quadratic drag.
 		var rel := velocity - wind
-		var speed := rel.length()
-		var accel := Vector3.DOWN * G - rel * (speed * k)
-		velocity += accel * dt
-		pos += velocity * dt
-		age += dt
+		var accel := Vector3.DOWN * G - rel * (rel.length() * k) - velocity * buffers.damping
+		var mid := velocity + accel * (0.5 * step)
+		rel = mid - wind
+		velocity += (Vector3.DOWN * G - rel * (rel.length() * k) - mid * buffers.damping) * step
+		pos += mid * step
+		age += step
 		# Stride > 1 cuts high-altitude raycasts; near ground/roofs/vehicles
 		# every segment is still cast for single-step precision.
 		ray_steps += 1
@@ -289,7 +308,6 @@ static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 		if query != null and do_cast:
 			query.from = seg_start
 			query.to = pos
-			query.exclude = base_exclude
 			for _attempt in range(4):
 				if not space.intersect_ray_into(query, ray_result):
 					break
@@ -344,7 +362,7 @@ static func simulate_with_raycast(level, map_name: String, origin: Vector3,
 			var hit_y := ground_at(level, map_name, hit_x, hit_z)
 			return {
 				"impact": Vector3(hit_x, hit_y, hit_z),
-				"tof": age - dt * (1.0 - frac),
+				"tof": age - step * (1.0 - frac),
 				"hit_normal": Vector3.UP,
 				"hit_collider": null,
 				"drift": Vector2(hit_x - origin.x, hit_z - origin.z),

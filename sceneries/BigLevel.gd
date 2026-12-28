@@ -11094,19 +11094,15 @@ func _setup_bomber_systems() -> void:
 	var drone := get_node_or_null("Drone") as Drone
 	if drone == null or _hud == null:
 		return
-	var p := DroneCatalog.preset(Global.drone_preset)
-	if not _heavy_bomber:
-		# Any future dropper reuses the same CCIP with its own munition
-		# profile instead of the bomber's 82 mm default.
-		_bomb_kind = BombBallisticsScript.kind_for_mass(_preset_payload_unit_mass())
-	var sight_script = load("res://combat/bomb_sight.gd")
-	if sight_script != null and _bomb_sight == null:
-		_bomb_sight = sight_script.new()
+	_bomb_kind = "82mm" if _heavy_bomber else BombBallisticsScript.kind_for_mass(_preset_payload_unit_mass())
+	if not is_instance_valid(_bomb_sight):
+		_bomb_sight = BombSight.new()
 		_bomb_sight.level = self
-		_bomb_sight.drone = drone
-		_bomb_sight.kind = _bomb_kind
 		_hud.add_child(_bomb_sight)
-		_bomb_sight.set_bomb_view(false)
+	_bomb_sight.drone = drone
+	_bomb_sight.kind = _bomb_kind
+	_bomb_sight.visible = true
+	_bomb_sight.force_recompute()
 	if _model_root != null:
 		_bomb_release_arm = _model_root.find_child("Bomb_Release_Arm", true, false) as Node3D
 
@@ -11279,10 +11275,12 @@ func _drop_heavy_bomb() -> void:
 	_active_dropped_payloads += 1
 	var bomb: Node3D = _bomb_nodes[_bomb_nodes.size() - 1]
 	var state := _bomb_release_state(drone, _bomb_kind)
-	_bomb_nodes.pop_back()
-	bomb.visible = false
 	var spawn: Vector3 = state.get("origin", bomb.global_position)
 	var init_v: Vector3 = state.get("velocity", drone.linear_velocity + Vector3.DOWN * 0.8)
+	if is_instance_valid(_bomb_sight):
+		init_v = _bomb_sight.assisted_velocity(spawn, init_v)
+	_bomb_nodes.pop_back()
+	bomb.visible = false
 	var payload: Payload = PayloadScript.acquire(self, spawn, init_v, {
 		"kind": _bomb_kind,
 		"mass_override": _preset_payload_unit_mass(),
@@ -11496,7 +11494,6 @@ func _drop_fpv_payload() -> void:
 	_payload_dropped = true
 	_payload_drops += 1
 	_active_dropped_payloads += 1
-	_payload_ammo_left = maxi(_payload_ammo_left - 1, 0)
 	_bomb_cooldown = 0.35
 	_hide_fpv_payload()
 
@@ -11507,6 +11504,9 @@ func _drop_fpv_payload() -> void:
 		var state := BombBallisticsScript.release_state(drone)
 		drop_pos = state.get("origin", drop_pos)
 		drop_vel = state.get("velocity", drop_vel)
+		if is_instance_valid(_bomb_sight):
+			drop_vel = _bomb_sight.assisted_velocity(drop_pos, drop_vel)
+	_payload_ammo_left = maxi(_payload_ammo_left - 1, 0)
 	var unit_mass := _preset_payload_unit_mass()
 	var payload: Payload = PayloadScript.acquire(self, drop_pos, drop_vel, {
 		"kind": BombBallisticsScript.kind_for_mass(unit_mass),
@@ -11986,12 +11986,9 @@ func switch_drone_in_mission(new_preset: int) -> bool:
 			cs.call("_update_hud")
 	if _has_bomb_sight():
 		_setup_bomber_systems()
-		if _bomb_sight != null and is_instance_valid(_bomb_sight):
-			_bomb_kind = "82mm" if _heavy_bomber else BombBallisticsScript.kind_for_mass(_preset_payload_unit_mass())
-			_bomb_sight.kind = _bomb_kind
-			_bomb_sight.visible = true
 	elif _bomb_sight != null and is_instance_valid(_bomb_sight):
 		_bomb_sight.visible = false
+		_bomb_sight.force_recompute()
 	if _bomb_cam_active and not has_drop:
 		_deactivate_bomb_drop_camera()
 	_respawn_and_rearm()

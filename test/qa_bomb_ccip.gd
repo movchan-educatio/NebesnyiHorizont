@@ -139,6 +139,25 @@ func _run() -> void:
 	sight_node.queue_free()
 	cam.queue_free()
 
+	# Compare the ray solver with a real falling store, without a collision
+	# surface. Interpolate the ground crossing between physics ticks.
+	var start := Vector3(100, 55, 100)
+	var initial := Vector3(12, -1, -8)
+	var predicted := Ballistics.simulate_with_raycast(level, "", start, initial,
+			wind, Ballistics.kind_code("vog"), 0.04, [], 3)
+	var store := Payload.acquire(self, start, initial, {"kind": "vog", "wind": wind})
+	var last := start
+	for tick in range(Engine.physics_ticks_per_second * 6):
+		await get_tree().physics_frame
+		var pos := store.global_position
+		if pos.y <= 0.0:
+			last = last.lerp(pos, last.y / (last.y - pos.y))
+			break
+		last = pos
+	var miss := last.distance_to(predicted.impact)
+	_check(miss < 0.35, "live store vs predicted ground crossing (%.3f m)" % miss)
+	store.release_to_pool()
+
 	print("[BOMB_CCIP] failures=%d" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 

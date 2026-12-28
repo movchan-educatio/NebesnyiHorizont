@@ -41,12 +41,7 @@ var _drop_button_right: Button = null
 ## Mounted drone weapon trigger (shotgun / MG / launcher); hold to fire.
 var _fire_button: Button = null
 var _fire_pressed := false
-## Tactical bomber aids shown beside the DROP button while a drop-capable
-## airframe is selected: bomb-camera toggle and 1x/2x camera zoom.
-var _drop_cam_button: Button = null
-var _drop_zoom_button: Button = null
-var _drop_cam_active_state := false
-var _drop_zoom_2x_state := false
+var _drop_locked := false
 var _toast: Label = null
 var _toast_time := 0.0
 var _mode_refresh := 0.0
@@ -239,32 +234,6 @@ func _ready() -> void:
 	_fire_button.visible = false
 	_root.add_child(_fire_button)
 
-	_drop_cam_button = Button.new()
-	_drop_cam_button.name = "TouchDropCamButton"
-	_drop_cam_button.text = _tx("ПРИЦІЛ", "CAM")
-	_drop_cam_button.focus_mode = Control.FOCUS_NONE
-	_drop_cam_button.mouse_filter = Control.MOUSE_FILTER_STOP
-	_drop_cam_button.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
-	_drop_cam_button.add_theme_font_size_override("font_size", 15)
-	_drop_cam_button.add_theme_color_override("font_color", VoltThemeScript.STONE)
-	_drop_cam_button.add_theme_constant_override("outline_size", 0)
-	_drop_cam_button.pressed.connect(_on_drop_cam_pressed)
-	_drop_cam_button.visible = false
-	_root.add_child(_drop_cam_button)
-
-	_drop_zoom_button = Button.new()
-	_drop_zoom_button.name = "TouchDropZoomButton"
-	_drop_zoom_button.text = "2×"
-	_drop_zoom_button.focus_mode = Control.FOCUS_NONE
-	_drop_zoom_button.mouse_filter = Control.MOUSE_FILTER_STOP
-	_drop_zoom_button.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
-	_drop_zoom_button.add_theme_font_size_override("font_size", 16)
-	_drop_zoom_button.add_theme_color_override("font_color", VoltThemeScript.STONE)
-	_drop_zoom_button.add_theme_constant_override("outline_size", 0)
-	_drop_zoom_button.pressed.connect(_on_drop_zoom_pressed)
-	_drop_zoom_button.visible = false
-	_root.add_child(_drop_zoom_button)
-
 	_toast = Label.new()
 	_toast.name = "TouchToast"
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -403,7 +372,6 @@ func set_menu_preview(on: bool) -> void:
 		_layout()
 		_reset_sticks()
 		for b in [_pause_button, _drone_button, _flight_button, _setup_button, _drop_button, _drop_button_right, _fire_button,
-				_drop_cam_button, _drop_zoom_button,
 				_reset_button, _video_button, _mode_button, _arm_button, _more_button]:
 			if b != null:
 				b.visible = false
@@ -428,10 +396,6 @@ func set_menu_preview(on: bool) -> void:
 		_drop_button_right.visible = false
 	if _fire_button != null:
 		_fire_button.visible = false
-	if _drop_cam_button != null:
-		_drop_cam_button.visible = false
-	if _drop_zoom_button != null:
-		_drop_zoom_button.visible = false
 
 
 ## Open the full layout editor from the Controls/HUD settings screen or
@@ -462,7 +426,6 @@ func open_layout_editor(close_preview_after: bool = false, on_closed: Callable =
 		_layout()
 		_reset_sticks()
 		for button in [_pause_button, _drone_button, _flight_button, _setup_button, _drop_button, _drop_button_right, _fire_button,
-				_drop_cam_button, _drop_zoom_button,
 				_reset_button, _video_button, _mode_button, _more_button]:
 			if button != null:
 				button.visible = false
@@ -655,10 +618,6 @@ func set_enabled(value: bool) -> void:
 			_drop_button_right.visible = false
 		if _fire_button != null:
 			_fire_button.visible = false
-		if _drop_cam_button != null:
-			_drop_cam_button.visible = false
-		if _drop_zoom_button != null:
-			_drop_zoom_button.visible = false
 	_sync_arm_button_state(true)
 	mode_changed.emit(touch_mode)
 
@@ -1004,7 +963,7 @@ func _layout_preview_osd() -> void:
 
 func _set_touch_buttons_mouse_filter(mode: Control.MouseFilter) -> void:
 	for btn in [_pause_button, _more_button, _drone_button, _reset_button, _arm_button,
-			_drop_button, _drop_button_right, _fire_button, _drop_cam_button, _drop_zoom_button]:
+			_drop_button, _drop_button_right, _fire_button]:
 		if btn != null and is_instance_valid(btn):
 			(btn as Control).mouse_filter = mode
 
@@ -1034,7 +993,7 @@ func _on_layout_edit_pressed() -> void:
 	else:
 		_layout_paused_tree = false
 	_layout_preview_forced_buttons.clear()
-	for btn in [_pause_button, _more_button, _drone_button, _reset_button, _arm_button, _drop_button, _drop_button_right, _fire_button, _drop_cam_button, _drop_zoom_button]:
+	for btn in [_pause_button, _more_button, _drone_button, _reset_button, _arm_button, _drop_button, _drop_button_right, _fire_button]:
 		if btn != null and not btn.visible:
 			_layout_preview_forced_buttons.append(btn)
 			btn.visible = true
@@ -1531,22 +1490,9 @@ func _layout() -> void:
 	drop_style.set_corner_radius_all(int(drop_size * 0.5))
 	var drop_pressed := drop_style.duplicate() as StyleBoxFlat
 	drop_pressed.bg_color = Color(0.18, 0.16, 0.04, 0.96)
-	var drop_left_style := drop_style
-	var drop_left_pressed := drop_pressed
-	var drop_right_style := drop_style
-	var drop_right_pressed := drop_pressed
-	if _is_dual_payload():
-		drop_left_style = drop_style.duplicate() as StyleBoxFlat
-		drop_left_style.border_color = VoltThemeScript.YELLOW
-		drop_left_pressed = drop_left_style.duplicate() as StyleBoxFlat
-		drop_left_pressed.bg_color = Color(0.18, 0.16, 0.04, 0.96)
-		drop_right_style = drop_style.duplicate() as StyleBoxFlat
-		drop_right_style.border_color = VoltThemeScript.DANGER
-		drop_right_pressed = drop_right_style.duplicate() as StyleBoxFlat
-		drop_right_pressed.bg_color = Color(0.32, 0.09, 0.08, 0.96)
-	_drop_button.add_theme_stylebox_override("normal", drop_left_style)
-	_drop_button.add_theme_stylebox_override("hover", drop_left_style)
-	_drop_button.add_theme_stylebox_override("pressed", drop_left_pressed)
+	_drop_button.add_theme_stylebox_override("normal", drop_style)
+	_drop_button.add_theme_stylebox_override("hover", drop_style)
+	_drop_button.add_theme_stylebox_override("pressed", drop_pressed)
 	_drop_button.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 
 	if _drop_button_right != null:
@@ -1559,15 +1505,15 @@ func _layout() -> void:
 		_drop_button_right.position = drop_r_center - dr_ctrl_size * 0.5
 		_drop_button_right.size = dr_ctrl_size
 		_drop_button_right.add_theme_font_size_override("font_size", int(clampf(dr_size * 0.24, 12.0, 28.0)))
-		var dr_style := drop_right_style.duplicate() as StyleBoxFlat
+		var dr_style := drop_style.duplicate() as StyleBoxFlat
 		dr_style.set_corner_radius_all(int(dr_size * 0.5))
-		var dr_pressed := drop_right_pressed.duplicate() as StyleBoxFlat
+		var dr_pressed := drop_pressed.duplicate() as StyleBoxFlat
 		dr_pressed.set_corner_radius_all(int(dr_size * 0.5))
 		_drop_button_right.add_theme_stylebox_override("normal", dr_style)
 		_drop_button_right.add_theme_stylebox_override("hover", dr_style)
 		_drop_button_right.add_theme_stylebox_override("pressed", dr_pressed)
 		_drop_button_right.add_theme_color_override("font_color",
-				VoltThemeScript.DANGER if (_is_dual_payload() or _layout_editing) else VoltThemeScript.STONE)
+				VoltThemeScript.YELLOW if (_is_dual_payload() or _layout_editing) else VoltThemeScript.STONE)
 		_drop_button_right.modulate.a = HudLayoutManagerScript.get_effective_opacity("drop_right")
 
 	if _fire_button != null:
@@ -1618,8 +1564,8 @@ func _layout() -> void:
 		_fire_button.add_theme_stylebox_override("pressed", fire_pressed_style)
 		_fire_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("fire")
 
-	_layout_drop_camera_buttons(base_drop_sz, scale, vs, notch)
 	_sync_payload_buttons()
+	_apply_drop_border()
 	if _toast != null:
 		_toast.position = Vector2(vs.x * 0.5 - 330.0, 238.0 + notch.y)
 		_toast.size = Vector2(660.0, 52.0)
@@ -1638,93 +1584,6 @@ func _layout() -> void:
 		_layout_toolbar.call("fit_to_viewport", vs, notch)
 	_apply_button_style()
 	_drawer.queue_redraw()
-
-
-func _layout_drop_camera_buttons(drop_size: float, scale: float, vs: Vector2,
-		notch: Vector4) -> void:
-	if _drop_button == null or _drop_cam_button == null or _drop_zoom_button == null:
-		return
-	var cam_scale := HudLayoutManagerScript.get_effective_scale("drop_cam")
-	var zoom_scale := HudLayoutManagerScript.get_effective_scale("drop_zoom")
-	var base_w := clampf(drop_size * 1.05, 58.0, 124.0)
-	var base_h := clampf(drop_size * 0.44, 26.0, 52.0)
-	var cam_size := Vector2(base_w, base_h) * cam_scale
-	var zoom_size := Vector2(base_w, base_h) * zoom_scale
-	var gap := 6.0 * scale
-	var drop_pos := _drop_button.position
-	var drop_extent := _drop_button.size
-	var stack_x := drop_pos.x + drop_extent.x * 0.5
-	var zoom_default := Vector2(stack_x, drop_pos.y - gap - zoom_size.y * 0.5)
-	var cam_default := Vector2(stack_x, zoom_default.y - gap - zoom_size.y * 0.5 - cam_size.y * 0.5)
-	if cam_default.y - cam_size.y * 0.5 < notch.y + 8.0:
-		cam_default = Vector2(stack_x, drop_pos.y + drop_extent.y + gap + cam_size.y * 0.5)
-		zoom_default = Vector2(stack_x, cam_default.y + gap + cam_size.y * 0.5 + zoom_size.y * 0.5)
-	var cam_center := _clamp_layout_button_center(
-			_saved_layout_center("drop_cam", cam_default, vs), cam_size, vs, notch)
-	var zoom_center := _clamp_layout_button_center(
-			_saved_layout_center("drop_zoom", zoom_default, vs), zoom_size, vs, notch)
-	_drop_cam_button.size = cam_size
-	_drop_cam_button.position = cam_center - cam_size * 0.5
-	_drop_zoom_button.size = zoom_size
-	_drop_zoom_button.position = zoom_center - zoom_size * 0.5
-	_drop_cam_button.add_theme_font_size_override("font_size",
-			int(clampf(cam_size.y * 0.42, 10.0, 26.0)))
-	_drop_zoom_button.add_theme_font_size_override("font_size",
-			int(clampf(zoom_size.y * 0.48, 11.0, 28.0)))
-	_drop_cam_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("drop_cam")
-	_drop_zoom_button.modulate.a = HudLayoutManagerScript.get_effective_opacity("drop_zoom")
-	_style_drop_camera_button(_drop_cam_button, _drop_cam_active_state)
-	_style_drop_camera_button(_drop_zoom_button, _drop_zoom_2x_state)
-
-
-func _style_drop_camera_button(button: Button, active: bool) -> void:
-	if button == null:
-		return
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(0.14, 0.13, 0.04, 0.94) if active \
-			else Color(0.055, 0.055, 0.065, 0.90)
-	normal.border_color = VoltThemeScript.YELLOW if active else VoltThemeScript.YELLOW_BORDER
-	normal.set_border_width_all(2)
-	normal.set_corner_radius_all(int(clampf(button.size.y * 0.5, 8.0, 26.0)))
-	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color(0.20, 0.17, 0.04, 0.96)
-	pressed.border_color = VoltThemeScript.YELLOW
-	button.add_theme_stylebox_override("normal", normal)
-	button.add_theme_stylebox_override("hover", normal)
-	button.add_theme_stylebox_override("pressed", pressed)
-
-
-func _sync_drop_camera_button_state() -> void:
-	if _drop_cam_button == null or _drop_zoom_button == null:
-		return
-	_drop_cam_button.text = _tx("ПРИЦІЛ", "CAM")
-	var cam_active := _bomb_drop_camera_active()
-	if cam_active != _drop_cam_active_state:
-		_drop_cam_active_state = cam_active
-		_style_drop_camera_button(_drop_cam_button, cam_active)
-	_drop_cam_button.add_theme_color_override("font_color",
-			VoltThemeScript.YELLOW if cam_active else VoltThemeScript.STONE)
-	var zoomed := _bomb_cam_zoom_level() >= 2
-	if zoomed != _drop_zoom_2x_state:
-		_drop_zoom_2x_state = zoomed
-		_style_drop_camera_button(_drop_zoom_button, zoomed)
-	_drop_zoom_button.text = "2×"
-	_drop_zoom_button.add_theme_color_override("font_color",
-			VoltThemeScript.YELLOW if zoomed else VoltThemeScript.STONE)
-
-
-func _bomb_drop_camera_active() -> bool:
-	var scene := get_tree().current_scene if get_tree() != null else null
-	if scene != null and scene.has_method("is_bomb_drop_camera_active"):
-		return bool(scene.call("is_bomb_drop_camera_active"))
-	return false
-
-
-func _bomb_cam_zoom_level() -> int:
-	var scene := get_tree().current_scene if get_tree() != null else null
-	if scene != null and scene.has_method("get_bomb_cam_zoom_level"):
-		return int(scene.call("get_bomb_cam_zoom_level"))
-	return 1
 
 
 func _saved_layout_center(element: String, default_center: Vector2, viewport_size: Vector2) -> Vector2:
@@ -2031,26 +1890,6 @@ func _on_fire_button_up() -> void:
 	_fire_pressed = false
 
 
-func _on_drop_cam_pressed() -> void:
-	if _layout_editing:
-		return
-	Haptics.trigger_ui_tap()
-	var scene := get_tree().current_scene if get_tree() != null else null
-	if scene != null and scene.has_method("toggle_bomb_drop_camera"):
-		scene.call("toggle_bomb_drop_camera")
-	_sync_payload_buttons()
-
-
-func _on_drop_zoom_pressed() -> void:
-	if _layout_editing:
-		return
-	Haptics.trigger_ui_tap()
-	var scene := get_tree().current_scene if get_tree() != null else null
-	if scene != null and scene.has_method("toggle_bomb_cam_zoom"):
-		scene.call("toggle_bomb_cam_zoom")
-	_sync_payload_buttons()
-
-
 func _on_action_pressed(action: String) -> void:
 	if _layout_editing:
 		return
@@ -2079,13 +1918,30 @@ func _touch_payload_action() -> String:
 	return "deploy_payload"
 
 
+func set_drop_locked(locked: bool) -> void:
+	if _drop_locked == locked:
+		return
+	_drop_locked = locked
+	_apply_drop_border()
+
+
+func _apply_drop_border() -> void:
+	if not is_instance_valid(_drop_button):
+		return
+	var green := _drop_locked and not _layout_editing and _touch_payload_action() == "deploy_payload"
+	# Hover shares the normal style. The warhead button has its own copies.
+	for state in [&"normal", &"pressed"]:
+		if _drop_button.has_theme_stylebox_override(state):
+			var style := _drop_button.get_theme_stylebox(state) as StyleBoxFlat
+			style.border_color = BombSight.LOCK_GREEN if green else VoltThemeScript.YELLOW
+
+
 func _sync_payload_buttons() -> void:
 	if _drop_button == null:
 		return
 	_sync_fire_button()
 	if _layout_editing:
-		# Show EVERY single combat/payload/camera button in the HUD editor
-		# so each button can be positioned, scaled, and styled independently.
+		# Show all payload and weapon buttons in the HUD editor.
 		_drop_button.visible = true
 		_drop_button.text = _tx("СКИД", "DROP") if _is_dual_payload() else _tx("БЧ", "WH")
 		if _drop_button_right != null:
@@ -2093,24 +1949,8 @@ func _sync_payload_buttons() -> void:
 			_drop_button_right.text = _tx("БЧ 2", "WH 2")
 		if _fire_button != null:
 			_fire_button.visible = true
-		if _drop_cam_button != null:
-			_drop_cam_button.visible = true
-		if _drop_zoom_button != null:
-			_drop_zoom_button.visible = true
-		_sync_drop_camera_button_state()
 		return
 	var base_show := enabled and touch_mode and not _preview
-	var has_drop := bool(DroneCatalog.preset(Global.drone_preset).get("has_drop", false))
-	var is_peaceful_freestyle := Global != null \
-			and Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training
-	var bomb_show := enabled and touch_mode and has_drop \
-			and not _preview and not _weapon_equipped() and not _has_mounted_weapon() \
-			and not is_peaceful_freestyle and Global != null and Global.play_mode != Global.PlayMode.TUTORIAL
-	if _drop_cam_button != null:
-		_drop_cam_button.visible = bomb_show
-	if _drop_zoom_button != null:
-		_drop_zoom_button.visible = bomb_show
-	_sync_drop_camera_button_state()
 	if _is_dual_payload():
 		_drop_button.visible = base_show and _payload_available("deploy_payload")
 		_drop_button.text = _tx("СКИД", "DROP")
@@ -2664,7 +2504,7 @@ func _handle_layout_input(event: InputEvent) -> bool:
 
 func _get_all_editable_ids() -> Array[String]:
 	var ids: Array[String] = [
-		"left", "right", "fire", "drop", "drop_right", "drop_cam", "drop_zoom",
+		"left", "right", "fire", "drop", "drop_right",
 		"arm", "menu", "drone", "options", "reset"
 	]
 	for osd_entry in _collect_osd_edit_items():
@@ -2741,7 +2581,6 @@ func _layout_hit_test(pos: Vector2) -> String:
 		["menu", _pause_button], ["drone", _drone_button], ["options", _more_button], ["reset", _reset_button],
 		["arm", _arm_button], ["drop", _drop_button],
 		["drop_right", _drop_button_right], ["fire", _fire_button],
-		["drop_cam", _drop_cam_button], ["drop_zoom", _drop_zoom_button],
 	]:
 		var control := entry[1] as Control
 		if control != null and control.visible and control.get_global_rect().grow(6.0).has_point(pos):
@@ -2774,8 +2613,6 @@ func _layout_item_center(item: String) -> Vector2:
 		"drop": return _drop_button.position + _drop_button.size * 0.5
 		"drop_right": return _drop_button_right.position + _drop_button_right.size * 0.5
 		"fire": return _fire_button.position + _fire_button.size * 0.5
-		"drop_cam": return _drop_cam_button.position + _drop_cam_button.size * 0.5 if _drop_cam_button != null else Vector2.ZERO
-		"drop_zoom": return _drop_zoom_button.position + _drop_zoom_button.size * 0.5 if _drop_zoom_button != null else Vector2.ZERO
 	var osd := _find_osd_edit_entry(item)
 	if not osd.is_empty():
 		var r := osd.get("rect", Rect2()) as Rect2
@@ -2793,8 +2630,6 @@ func _layout_item_control(item: String) -> Control:
 		"drop": return _drop_button
 		"drop_right": return _drop_button_right
 		"fire": return _fire_button
-		"drop_cam": return _drop_cam_button
-		"drop_zoom": return _drop_zoom_button
 	return null
 
 
@@ -2868,7 +2703,7 @@ func _point_hits_ui(pos: Vector2) -> bool:
 	if _setup_root != null and _setup_root.visible:
 		return true
 	for c in [_pause_button, _drone_button, _more_button, _reset_button, _arm_button, _drop_button, _drop_button_right,
-			_fire_button, _drop_cam_button, _drop_zoom_button, _more_panel]:
+			_fire_button, _more_panel]:
 		if c != null and c.visible and c.get_global_rect().has_point(pos):
 			return true
 	var scene := get_tree().current_scene if get_tree() != null else null
@@ -3127,7 +2962,7 @@ func _on_drawer_draw() -> void:
 		for entry in [
 			["menu", _pause_button], ["drone", _drone_button], ["options", _more_button], ["reset", _reset_button],
 			["arm", _arm_button], ["drop", _drop_button], ["drop_right", _drop_button_right],
-			["fire", _fire_button], ["drop_cam", _drop_cam_button], ["drop_zoom", _drop_zoom_button],
+			["fire", _fire_button],
 		]:
 			var cid: String = entry[0]
 			var control := entry[1] as Control

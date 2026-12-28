@@ -16,12 +16,12 @@ const PROFILE_IDS: Array[String] = ["profile_1", "profile_2", "profile_3"]
 
 const TOUCH_LEGACY_KEYS := [
 	"left", "right", "menu", "drone", "options", "reset",
-	"arm", "drop", "drop_right", "fire", "drop_cam", "drop_zoom"
+	"arm", "drop", "drop_right", "fire"
 ]
 
 const FPV_ELEMENT_IDS: Array[String] = [
 	"left", "right", "menu", "drone", "options", "reset",
-	"arm", "drop", "drop_right", "fire", "drop_cam", "drop_zoom",
+	"arm", "drop", "drop_right", "fire",
 	"fpv_telem_left", "fpv_mission", "fpv_telem_right",
 	"fpv_top_banner", "fpv_wind", "fpv_combat_stats",
 	"fpv_flight_mode", "fpv_rpm", "fpv_stick_viz", "fpv_desktop_reset"
@@ -563,8 +563,6 @@ static func get_element_display_name(id: String) -> String:
 		"drop": return "DROP / WH" if en else "СКИД / БЧ"
 		"drop_right": return "WARHEAD BTN" if en else "КНОПКА БЧ"
 		"fire": return "FIRE BUTTON" if en else "КНОПКА ВОГОНЬ"
-		"drop_cam": return "BOMB CAM" if en else "ПРИЦІЛ СКИДУ"
-		"drop_zoom": return "CAM ZOOM 2x" if en else "ЗУМ КАМЕРИ 2x"
 		"fpv_telem_left": return "LEFT TELEMETRY" if en else "ЛІВА ТЕЛЕМЕТРІЯ"
 		"fpv_mission": return "MISSION BADGE" if en else "СТАТУС МІСІЇ"
 		"fpv_telem_right": return "BATTERY / LINK" if en else "БАТАРЕЯ / ЗВ'ЯЗОК"

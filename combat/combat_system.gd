@@ -636,6 +636,9 @@ func drop_payload() -> bool:
 		return false
 	var drop_origin: Vector3 = state.get("origin", _drone.global_position + Vector3.DOWN * 0.35 + forward * 0.2)
 	var drop_vel: Vector3 = state.get("velocity", _drone.linear_velocity + forward * 2.0 + Vector3.DOWN * 1.0)
+	var sight := parent.get("_bomb_sight") as BombSight
+	if is_instance_valid(sight) and sight.drone == _drone:
+		drop_vel = sight.assisted_velocity(drop_origin, drop_vel)
 	var payload = PayloadScript.acquire(parent, drop_origin, drop_vel, {
 		"kind": Ballistics.kind_for_mass(unit_mass),
 		"mass_override": unit_mass,

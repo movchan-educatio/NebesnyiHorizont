@@ -72,12 +72,14 @@ func _enter_tree() -> void:
 	
 	_cleanup_stale_csharp_uid()
 	_check_for_updates_and_news()
-	_initialize_remote_call_validator()
+	if not _is_headless():
+		_initialize_remote_call_validator()
 	add_debugger_plugin(debugger)
 	add_export_plugin(export_plugin)
 
 func _exit_tree() -> void:
-	_disable_remote_call_validator()
+	if not _is_headless():
+		_disable_remote_call_validator()
 	remove_tool_menu_item("GD-Sync")
 	
 	if config_menu != null:
@@ -227,17 +229,29 @@ func _disable_plugin() -> void:
 var _script_editor: ScriptEditor
 var _file_system: EditorFileSystem
 
+func _is_headless() -> bool:
+	return DisplayServer.get_name() == "headless" or OS.has_feature("headless")
+
+func _set_validator_signal(source: Object, event: StringName, handler: Callable, enabled: bool) -> void:
+	if not is_instance_valid(source) or not source.has_signal(event):
+		return
+	if source.is_connected(event, handler):
+		if not enabled:
+			source.disconnect(event, handler)
+	elif enabled:
+		source.connect(event, handler)
+
+func _set_validator_connections(enabled: bool) -> void:
+	_set_validator_signal(_script_editor, &"editor_script_changed", _on_editor_script_changed, enabled)
+	_set_validator_signal(_script_editor, &"editor_script_saved", _on_script_saved, enabled)
+	_set_validator_signal(_file_system, &"filesystem_changed", _on_filesystem_changed, enabled)
+
 func _initialize_remote_call_validator() -> void:
 	_script_editor = get_editor_interface().get_script_editor()
+	if not is_instance_valid(_script_editor):
+		return
 	_file_system = get_editor_interface().get_resource_filesystem()
-	
-	if _script_editor.has_signal("editor_script_changed"):
-		_script_editor.connect("editor_script_changed", _on_editor_script_changed)
-	
-	if _script_editor.has_signal("editor_script_saved"):
-		_script_editor.connect("editor_script_saved", _on_script_saved)
-	
-	_file_system.connect("filesystem_changed", _on_filesystem_changed)
+	_set_validator_connections(true)
 
 func _on_editor_script_changed(script: Script) -> void:
 	if script:
@@ -248,6 +262,8 @@ func _on_script_saved(script: Script) -> void:
 	_analyze_script_for_remote_calls(script, true)
 
 func _on_filesystem_changed() -> void:
+	if not is_instance_valid(_script_editor):
+		return
 	var current_script = _script_editor.get_current_script()
 	if current_script:
 		_analyze_script_for_remote_calls(current_script, true)
@@ -577,19 +593,10 @@ class RemoteCallParser:
 		return calls
 
 func _disable_remote_call_validator() -> void:
+	_set_validator_connections(false)
 	_remove_editor_issue_labels()
-	
-	if _script_editor:
-		if _script_editor.is_connected("editor_script_changed", _on_editor_script_changed):
-			_script_editor.disconnect("editor_script_changed", _on_editor_script_changed)
-		
-		if _script_editor.is_connected("editor_script_saved", _on_script_saved):
-			_script_editor.disconnect("editor_script_saved", _on_script_saved)
-	
-	if _file_system and _file_system.is_connected("filesystem_changed", _on_filesystem_changed):
-		_file_system.disconnect("filesystem_changed", _on_filesystem_changed)
-	
-	if _validation_timer != null:
+
+	if is_instance_valid(_validation_timer):
 		_validation_timer.queue_free()
 		_validation_timer = null
 	
@@ -599,7 +606,7 @@ func _disable_remote_call_validator() -> void:
 	_file_system = null
 
 func _remove_editor_issue_labels() -> void:
-	if _script_editor == null: return
+	if not is_instance_valid(_script_editor): return
 	
 	for script_editor in _script_editor.get_open_script_editors():
 		var container : Node = _get_issue_label_container(script_editor)
