@@ -1153,9 +1153,7 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				Vector3(210.0, 0.0, 220.0) + _mission_offset,
 			]
 			_add_vehicle(Vehicle.Kind.TANK, tank_box, randf_range(5.4, 6.4), true, true)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.APC, apc_box, randf_range(9.8, 11.2), true, true)
-			_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var bmp_box := [
 					Vector3(145.0, 0.0, -175.0) + _mission_offset,
@@ -1164,7 +1162,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					Vector3(145.0, 0.0, -70.0) + _mission_offset,
 				]
 				_add_vehicle(Vehicle.Kind.BMP, bmp_box, 8.8, true, true)
-				_mission_targets_total += 1
 			_add_mission_infantry(Vector3(-168.0, 0.0, 20.0), Vector3(1.0, 0.0, 0.0), 12.0, 1.7, false)
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				_add_mission_infantry(Vector3(168.0, 0.0, 25.0), Vector3(-1.0, 0.0, 0.0), 12.0, 1.7, false)
@@ -1173,7 +1170,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 		3:
 			var heli_pts := _loop_waypoints(0.0, -10.0, 130.0, 8, 0.25)
 			_add_vehicle(Vehicle.Kind.HELI, heli_pts, randf_range(11.5, 13.5), true, true, randf_range(56.0, 68.0))
-			_mission_targets_total += 1
 			var sam_box := [
 				Vector3(140.0, 0.0, -55.0) + _mission_offset,
 				Vector3(215.0, 0.0, -55.0) + _mission_offset,
@@ -1181,14 +1177,12 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				Vector3(140.0, 0.0, 75.0) + _mission_offset,
 			]
 			_add_vehicle(Vehicle.Kind.SAM, sam_box, 4.4, true, true)
-			_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var m3_bmp := [
 					Vector3(-215.0, 0.0, -65.0) + _mission_offset,
 					Vector3(-135.0, 0.0, 55.0) + _mission_offset,
 				]
 				_add_vehicle(Vehicle.Kind.BMP, m3_bmp, 8.6, true, true)
-				_mission_targets_total += 1
 			_add_aa_gun(Vector3(-175.0, 0.0, 45.0), false)
 			_add_aa_gun(Vector3(172.0, 0.0, -75.0), false)
 
@@ -1202,33 +1196,28 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				Vector3(-220.0, 0.0, 180.0), Vector3(210.0, 0.0, 125.0),
 			]
 			_add_vehicle(Vehicle.Kind.SHAHED, p_pts1, randf_range(17.5, 21.5), true, false, randf_range(62.0, 76.0))
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SHAHED, p_pts2, randf_range(17.5, 21.5), true, false, randf_range(68.0, 82.0))
-			_mission_targets_total += 1
 			var m4_sam := [
 				Vector3(-215.0, 0.0, -80.0), Vector3(-135.0, 0.0, 65.0),
 			]
 			_add_vehicle(Vehicle.Kind.SAM, m4_sam, 4.6, true, true)
-			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				var m4_bmp := [
 					Vector3(145.0, 0.0, -90.0), Vector3(220.0, 0.0, 70.0),
 				]
 				_add_vehicle(Vehicle.Kind.BMP, m4_bmp, 9.2, true, true)
-				_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var m4_apc := [
 					Vector3(-215.0, 0.0, 95.0), Vector3(-135.0, 0.0, 165.0),
 				]
 				_add_vehicle(Vehicle.Kind.APC, m4_apc, 9.6, true, true, 0.0, true, "btr8")
-				_mission_targets_total += 1
 			_add_aa_gun(Vector3(-180.0, 0.0, 25.0), false)
 			_add_aa_gun(Vector3(185.0, 0.0, 50.0), false)
 
 	_offset_targets = false
 	if mission_id != 1:
 		_spawn_frontline_bonus_targets()
-	print("[LisLevel] spawned Combat Mission %d/4 with %d required targets" % [mission_id, _mission_targets_total])
+	print("[LisLevel] spawned Combat Mission %d/20 with %d required targets" % [mission_id, _mission_targets_total])
 
 
 	_spawn_extended_mission_reinforcements(mission_id)
@@ -1436,7 +1425,7 @@ func _setup_special_dual_escort() -> void:
 	_setup_special_escort()
 	var route_b := _build_lis_escort_route([
 		Vector2(185.0, -210.0), Vector2(175.0, -90.0),
-		Vector2(168.0, 25.0), Vector2(180.0, 145.0), Vector2(190.0, 215.0),
+		Vector2(168.0, 25.0), Vector2(177.0, 76.0),
 	])
 	var vehicle_b := VEHICLE.new()
 	vehicle_b.kind = Vehicle.Kind.TRUCK
@@ -1509,13 +1498,11 @@ func _spawn_special_strike(ew_breach: bool) -> void:
 		Vector3(215.0, 0.0, 65.0), Vector3(145.0, 0.0, 65.0),
 	]
 	_add_vehicle(Vehicle.Kind.SAM, sam_route, 4.8, true, true)
-	_mission_targets_total += 1
 	var bmp_route := [
 		Vector3(-220.0, 0.0, -45.0), Vector3(-135.0, 0.0, -45.0),
 		Vector3(-135.0, 0.0, 75.0), Vector3(-220.0, 0.0, 75.0),
 	]
 	_add_vehicle(Vehicle.Kind.BMP, bmp_route, 9.2, true, true)
-	_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-160.0, 0.0, 120.0), Vector3(165.0, 0.0, 45.0),
 	], false, "spetsnaz" if ew_breach else "")
@@ -1531,19 +1518,16 @@ func _spawn_special_rear_convoy() -> void:
 		Vector3(-145.0, 0.0, -135.0), Vector3(-220.0, 0.0, -60.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, btr_route, 9.0, true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	var mtsm_route := [
 		Vector3(145.0, 0.0, -45.0), Vector3(220.0, 0.0, -45.0),
 		Vector3(220.0, 0.0, 75.0), Vector3(145.0, 0.0, 75.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, mtsm_route, 7.2, true, true, 0.0, true, "mtsm")
-	_mission_targets_total += 1
 	var ural_route := [
 		Vector3(-220.0, 0.0, -140.0), Vector3(-150.0, 0.0, -70.0),
 		Vector3(-160.0, 0.0, 35.0),
 	]
 	_add_vehicle(Vehicle.Kind.TRUCK, ural_route, 8.0, true, false, 0.0, true, "ural")
-	_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-165.0, 0.0, 25.0), Vector3(175.0, 0.0, -25.0),
 	], true, "spetsnaz")
@@ -1556,13 +1540,11 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 		Vector3(220.0, 0.0, -180.0), Vector3(145.0, 0.0, -180.0),
 	]
 	_add_vehicle(Vehicle.Kind.SAM, oreshnik_route, 3.6 if deep_strike else 3.4, true, true, 0.0, true, "oreshnik")
-	_mission_targets_total += 1
 	var btr_route := [
 		Vector3(-220.0, 0.0, -20.0), Vector3(-140.0, 0.0, -20.0),
 		Vector3(-140.0, 0.0, -100.0), Vector3(-220.0, 0.0, -100.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, btr_route, 9.2 if deep_strike else 8.6, true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	_add_aa_gun(Vector3(-165.0, 0.0, -45.0), false)
 	if deep_strike:
 		var sam_route := [
@@ -1570,13 +1552,11 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 			Vector3(215.0, 0.0, 55.0), Vector3(145.0, 0.0, 55.0),
 		]
 		_add_vehicle(Vehicle.Kind.SAM, sam_route, 4.6, true, true)
-		_mission_targets_total += 1
 		var mtsm_route := [
 			Vector3(-215.0, 0.0, 20.0), Vector3(-140.0, 0.0, 20.0),
 			Vector3(-140.0, 0.0, 95.0), Vector3(-215.0, 0.0, 95.0),
 		]
 		_add_vehicle(Vehicle.Kind.APC, mtsm_route, 7.2, true, true, 0.0, true, "mtsm")
-		_mission_targets_total += 1
 		_spawn_special_guards([
 			Vector3(-175.0, 0.0, 60.0), Vector3(175.0, 0.0, -65.0),
 		], true, "spetsnaz")
@@ -1586,7 +1566,6 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 			Vector3(150.0, 0.0, -45.0), Vector3(215.0, 0.0, 45.0),
 		]
 		_add_vehicle(Vehicle.Kind.TRUCK, ural_route, 7.2, true, false, 0.0, true, "ural")
-		_mission_targets_total += 1
 		_spawn_special_guards([
 			Vector3(-170.0, 0.0, -55.0), Vector3(175.0, 0.0, -75.0),
 		], false, "spetsnaz")
@@ -1604,19 +1583,7 @@ func _spawn_missile_wave() -> void:
 		var goal_lane := clampf(lane + randf_range(-16.0, 16.0), -lane_half, lane_half)
 		var altitude := randf_range(76.0, 96.0)
 		var speed := randf_range(26.0, 36.0) * Global.get_difficulty_missile_speed_scale()
-		var start := Vector3(-edge_x, 0.0, lane)
-		var goal := Vector3(edge_x, 0.0, goal_lane)
-		var missile := _add_vehicle(Vehicle.Kind.SHAHED, [start, goal], speed, false, false, altitude, true, "cruise_missile")
-		if missile == null:
-			continue
-		var beacon := missile.get_node_or_null("FriendlyConvoyBeacon")
-		if beacon != null:
-			beacon.queue_free()
-		missile.set_meta("intercept_target", true)
-		_intercept_missiles.append({
-			"vehicle": missile, "goal": goal, "start": start,
-			"speed": speed, "spawned": _mission_time,
-		})
+		_spawn_intercept_target(edge_x, lane, goal_lane, lane_half, altitude, speed)
 	_intercept_wave += 1
 	_set_flash(_txt("ХВИЛЯ %d — РАКЕТИ В ПОВІТРІ!" % wave_no, "WAVE %d — MISSILES AIRBORNE!" % wave_no))
 	_play_alert("incoming")
@@ -1630,20 +1597,17 @@ func _setup_special_dawn_defense() -> void:
 		_special_ground_point(-180.0, 90.0),
 	]
 	_add_vehicle(Vehicle.Kind.BMP, bmp_route, 7.6, true, true)
-	_mission_targets_total += 1
 	var apc_route := [
 		_special_ground_point(-125.0, -95.0),
 		_special_ground_point(-160.0, 95.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, apc_route, 8.0, true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	if Global.difficulty == Global.Difficulty.ACE:
 		var tank_route := [
 			_special_ground_point(-185.0, -160.0),
 			_special_ground_point(-170.0, 75.0),
 		]
 		_add_vehicle(Vehicle.Kind.TANK, tank_route, 5.8, true, true)
-		_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-200.0, 0.0, 35.0), Vector3(-148.0, 0.0, 45.0),
 	], true, "spetsnaz")

@@ -31,7 +31,7 @@ const FREESTYLE_TERMINAL_FOOTPRINT := Rect2(-240.0, 0.0, 360.0, 110.0)
 ## Building and hangar clear boxes [x0, z0, x1, z1] in Godot world coords.
 const BUILDING_EXCLUSIONS := [
 	[-32.0, 44.0, 120.0, 110.0],     # NewTerminal + HeroFacade
-	[196.0, -24.0, 240.0, 18.0],     # ControlTower shaft & base
+	[196.0, -24.0, 282.0, 48.0],     # ControlTower including the scaled slab
 	[244.0, -108.0, 276.0, -52.0],   # FuelTanks
 	[282.0, -98.0, 318.0, -62.0],    # RadarStation
 	[310.0, -218.0, 370.0, -152.0],  # Hangar_A
@@ -2503,35 +2503,28 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				Vector3(240.0, 0.0, 212.0), Vector3(-240.0, 0.0, 212.0),
 			]
 			_add_vehicle(Vehicle.Kind.TANK, tank_box, randf_range(5.4, 6.4), true, true)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.APC, apc_box, randf_range(9.8, 11.2), true, true)
-			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				_add_vehicle(Vehicle.Kind.TRUCK, [
 					Vector3(-320.0, 0.0, -675.0), Vector3(320.0, 0.0, -675.0),
 				], 6.8, true, false, 0.0, true, "mlrs")
-				_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				_add_vehicle(Vehicle.Kind.BMP, [
-					Vector3(265.0, 0.0, -240.0), Vector3(265.0, 0.0, 35.0),
+					Vector3(455.0, 0.0, -240.0), Vector3(455.0, 0.0, 35.0),
 				], 8.6, true, true)
-				_mission_targets_total += 1
 			_add_mission_infantry(_special_ground_point(-390.0, -290.0), Vector3(1.0, 0.0, 0.0), 22.0, 1.65, false)
 			_add_aa_gun(_special_ground_point(410.0, -340.0), false)
 		3:
 			var heli_pts := _loop_waypoints(40.0, -260.0, 220.0, 8, 0.25)
 			_add_vehicle(Vehicle.Kind.HELI, heli_pts, randf_range(12.0, 14.5), true, true, randf_range(54.0, 72.0))
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SAM, [
 				Vector3(265.0, 0.0, -240.0), Vector3(390.0, 0.0, -240.0),
 				Vector3(390.0, 0.0, -120.0), Vector3(265.0, 0.0, -120.0),
 			], 4.4, true, true)
-			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				_add_vehicle(Vehicle.Kind.SAM, [
 					Vector3(-280.0, 0.0, -340.0), Vector3(-160.0, 0.0, -340.0),
 				], 4.6, true, true, 0.0, true, "spaag")
-				_mission_targets_total += 1
 			_add_aa_gun(_special_ground_point(-220.0, -90.0), false)
 			_add_aa_gun(_special_ground_point(255.0, -50.0), false)
 		4:
@@ -2544,25 +2537,21 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				Vector3(-380.0, 0.0, 180.0), Vector3(380.0, 0.0, 180.0),
 			]
 			_add_vehicle(Vehicle.Kind.SHAHED, p1, randf_range(19.0, 23.0), true, false, randf_range(58.0, 76.0))
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SHAHED, p2, randf_range(19.0, 23.0), true, false, randf_range(66.0, 84.0))
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SAM, [
 				Vector3(-220.0, 0.0, -360.0), Vector3(-60.0, 0.0, -360.0),
 			], 4.6, true, true)
-			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				_add_vehicle(Vehicle.Kind.SHAHED, [
 					Vector3(-360.0, 0.0, -400.0), Vector3(360.0, 0.0, -400.0),
 				], Vehicle.RECON_ORBIT_SPEED, true, false, 88.0, true, "recon_uav")
-				_mission_targets_total += 1
 			_add_aa_gun(_special_ground_point(180.0, -280.0), false)
 			_add_aa_gun(_special_ground_point(-240.0, 175.0), false)
 
 	if mission_id != 1:
 		_add_mission_infantry(_special_ground_point(-430.0, 260.0), Vector3(1.0, 0.0, 0.0), 20.0, 1.65, false)
 		_add_mission_infantry(_special_ground_point(460.0, -180.0), Vector3(0.0, 0.0, 1.0), 20.0, 1.65, false)
-	print("[Airport] spawned Combat Mission %d/4 with %d required targets" % [mission_id, _mission_targets_total])
+	print("[Airport] spawned Combat Mission %d/20 with %d required targets" % [mission_id, _mission_targets_total])
 
 
 	_spawn_extended_mission_reinforcements(mission_id)
@@ -2631,11 +2620,9 @@ func _spawn_special_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.SAM, [
 				Vector3(265.0, 0.0, -245.0), Vector3(365.0, 0.0, -245.0),
 			], 4.5, true, true)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.BMP, [
 				Vector3(-220.0, 0.0, -260.0), Vector3(60.0, 0.0, -260.0),
 			], 8.8, true, true)
-			_mission_targets_total += 1
 			_spawn_special_guards([
 				Vector3(-140.0, 0.0, -180.0), Vector3(265.0, 0.0, -120.0),
 			], false, "spetsnaz" if ew else "")
@@ -2644,15 +2631,12 @@ func _spawn_special_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.APC, [
 				Vector3(-420.0, 0.0, -675.0), Vector3(420.0, 0.0, -675.0),
 			], 9.2, true, true, 0.0, true, "btr8")
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.APC, [
 				Vector3(-280.0, 0.0, 192.0), Vector3(280.0, 0.0, 192.0),
 			], 7.0, true, true, 0.0, true, "mtsm")
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.TRUCK, [
-				Vector3(265.0, 0.0, -220.0), Vector3(265.0, 0.0, 150.0),
+				Vector3(455.0, 0.0, -220.0), Vector3(455.0, 0.0, 150.0),
 			], 7.6, true, false, 0.0, true, "ural")
-			_mission_targets_total += 1
 			_spawn_special_guards([
 				Vector3(-120.0, 0.0, -640.0), Vector3(140.0, 0.0, 185.0),
 			], true, "spetsnaz")
@@ -2661,16 +2645,13 @@ func _spawn_special_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.SAM, [
 				Vector3(380.0, 0.0, -675.0), Vector3(640.0, 0.0, -675.0),
 			], 3.5, true, true, 0.0, true, "oreshnik")
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.APC, [
 				Vector3(265.0, 0.0, -340.0), Vector3(480.0, 0.0, -340.0),
 			], 8.8, true, true, 0.0, true, "btr8")
-			_mission_targets_total += 1
 			if deep:
 				_add_vehicle(Vehicle.Kind.SAM, [
 					Vector3(-340.0, 0.0, -675.0), Vector3(-120.0, 0.0, -675.0),
 				], 4.5, true, true)
-				_mission_targets_total += 1
 			_add_aa_gun(_special_ground_point(440.0, -560.0), false)
 		10:
 			_spawn_special_missile_intercept()
@@ -2683,11 +2664,9 @@ func _spawn_special_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.BMP, [
 				_special_ground_point(-220.0, -340.0), _special_ground_point(-40.0, -170.0),
 			], 7.6, true, true)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.APC, [
 				_special_ground_point(220.0, -340.0), _special_ground_point(40.0, -170.0),
 			], 8.2, true, true, 0.0, true, "btr8")
-			_mission_targets_total += 1
 			_spawn_special_guards([
 				Vector3(-120.0, 0.0, -240.0), Vector3(120.0, 0.0, -240.0),
 			], true, "spetsnaz")

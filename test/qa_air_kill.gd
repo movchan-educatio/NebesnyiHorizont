@@ -194,6 +194,15 @@ func _check_spawned_missions() -> void:
 	var m4 := await _spawn_level()
 	if m4 != null:
 		var shaheds := _vehicles_of(m4, VehicleScript.Kind.SHAHED)
+		# Recon shares the base vehicle kind, but uses a separate orbit.
+		var recon := shaheds.filter(func(v): return v.variant == "recon_uav")
+		_check(recon.size() == (0 if Global.difficulty == Global.Difficulty.RECRUIT else 1),
+				"mission 4 spawns the difficulty-specific reconnaissance patrol")
+		for scout in recon:
+			_check(scout.cruise_height >= 65.0 and scout.cruise_height <= 95.0
+					and scout.move_speed == VehicleScript.RECON_ORBIT_SPEED
+					and scout.is_in_group("air_target"), "recon patrol uses its own flight envelope")
+			shaheds.erase(scout)
 		_check(shaheds.size() == 2, "mission 4 spawns two Shaheds")
 		var bad_alt := 0
 		var bad_speed := 0

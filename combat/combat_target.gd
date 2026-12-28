@@ -50,9 +50,11 @@ func _ready() -> void:
 
 
 func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
+	if amount <= 0.0 or not is_finite(amount):
+		return
 	if is_destroyed:
 		return
-	health -= amount
+	health = maxf(0.0, health - amount)
 	if hit_position != Vector3.ZERO and health > 0.0:
 		ExplosionScript.spark_burst(get_parent(), hit_position)
 	_flash()

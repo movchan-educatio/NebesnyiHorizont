@@ -1515,8 +1515,7 @@ func _update_selection_ui() -> void:
 			"FAIL" if is_en else "ПОРАЗКА", str(mc_spec.get("fail_condition", "")),
 		]
 	if _map_stats_lbl != null and is_instance_valid(_map_stats_lbl) and not mc_spec.is_empty():
-		_map_stats_lbl.text += ("  •  +%d CR · +%d XP" if is_en else "  •  +%d МОН. · +%d XP") % [
-			int(mc_spec.get("reward_coins", 0)), int(mc_spec.get("reward_xp", 0))]
+		_map_stats_lbl.text += "  •  CR · XP"
 	if _daily_lbl != null and is_instance_valid(_daily_lbl):
 		var dc := Global.get_daily_challenge()
 		var dc_title := str(dc.get("title_en" if is_en else "title_ua", dc.get("title_uk", "")))
@@ -1567,7 +1566,7 @@ func _update_selection_ui() -> void:
 		var rec: Dictionary = Global.get_mission_record(mid)
 		var active_mission: bool = (_selected_mode == Global.PlayMode.COMBAT \
 				and _selected_special == 0 and _selected_mission == int(mid))
-		var base_code := "TAC-0%d" % mid
+		var base_code := "TAC-%02d" % mid
 		var mission_unlocked := Global.is_mission_unlocked(int(mid))
 		if not mission_unlocked:
 			clbl.text = ("[ %s · LOCK ]" if LocScript.get_language() == LocScript.Language.EN
@@ -1590,18 +1589,19 @@ func _update_selection_ui() -> void:
 	var completed := Global.campaign_completed_count()
 	var stars_total := Global.campaign_stars_total()
 	var unlocked_mission := Global.campaign_unlocked_mission()
+	var total := Global.CAMPAIGN_MISSION_COUNT
 	if _campaign_progress_lbl != null:
 		if _selected_special > 0:
 			_campaign_progress_lbl.text = ("SPECIAL OP · %s · CAMPAIGN UNAFFECTED" if is_en_campaign
 					else "СПЕЦОПЕРАЦІЯ · %s · КАМПАНІЯ НЕ ЗМІНЮЄТЬСЯ") % Global.get_special_mission_name(_selected_special)
 			_campaign_progress_lbl.add_theme_color_override("font_color", MenuUI.FPV_AMBER)
 		elif Global.campaign_is_complete():
-			_campaign_progress_lbl.text = ("CAMPAIGN COMPLETE · %d/4 · ★ %d/12" if is_en_campaign
-					else "КАМПАНІЮ ЗАВЕРШЕНО · %d/4 · ★ %d/12") % [completed, stars_total]
+			_campaign_progress_lbl.text = ("CAMPAIGN COMPLETE · %d/%d · ★ %d/%d" if is_en_campaign
+					else "КАМПАНІЮ ЗАВЕРШЕНО · %d/%d · ★ %d/%d") % [completed, total, stars_total, total * 3]
 			_campaign_progress_lbl.add_theme_color_override("font_color", MenuUI.ACCENT)
 		else:
-			_campaign_progress_lbl.text = ("CAMPAIGN %d/4 · NEXT: TAC-0%d · ★ %d/12" if is_en_campaign
-					else "КАМПАНІЯ %d/4 · ДАЛІ: TAC-0%d · ★ %d/12") % [completed, unlocked_mission, stars_total]
+			_campaign_progress_lbl.text = ("CAMPAIGN %d/%d · NEXT: TAC-%02d · ★ %d/%d" if is_en_campaign
+					else "КАМПАНІЯ %d/%d · ДАЛІ: TAC-%02d · ★ %d/%d") % [completed, total, unlocked_mission, stars_total, total * 3]
 			_campaign_progress_lbl.add_theme_color_override("font_color", MenuUI.FPV_CYAN)
 	if _continue_campaign_btn != null:
 		_continue_campaign_btn.visible = (_selected_mode == Global.PlayMode.COMBAT \
@@ -1609,8 +1609,8 @@ func _update_selection_ui() -> void:
 		if Global.campaign_is_complete():
 			_continue_campaign_btn.text = "↺  ПЕРЕПРОЙТИ КАМПАНІЮ: TAC-01" if not is_en_campaign else "↺  REPLAY CAMPAIGN: TAC-01"
 		else:
-			_continue_campaign_btn.text = ("▶  CONTINUE CAMPAIGN: TAC-0%d" if is_en_campaign
-					else "▶  ПРОДОВЖИТИ КАМПАНІЮ: TAC-0%d") % unlocked_mission
+			_continue_campaign_btn.text = ("▶  CONTINUE CAMPAIGN: TAC-%02d" if is_en_campaign
+					else "▶  ПРОДОВЖИТИ КАМПАНІЮ: TAC-%02d") % unlocked_mission
 
 	_update_diff_buttons()
 	_refresh_realism_controls()

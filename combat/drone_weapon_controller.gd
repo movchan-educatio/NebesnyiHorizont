@@ -449,37 +449,6 @@ func _is_combat_area(area: Area3D) -> bool:
 	return false
 
 
-func _resolve_damageable_target(obj: Object) -> Object:
-	if obj == null or not is_instance_valid(obj):
-		return null
-	if obj.has_method("take_damage"):
-		return obj
-	if obj is Area3D:
-		var p := (obj as Area3D).get_parent()
-		if p != null and is_instance_valid(p) and p.has_method("take_damage"):
-			return p
-	return null
-
-
-func _is_target_dead(target: Object) -> bool:
-	if target == null or not is_instance_valid(target):
-		return true
-	if target is Node and (target as Node).is_queued_for_deletion():
-		return true
-	# Godot 4.7 removed the bool() constructor for null Variants; a duck-typed
-	# target without the property returns null, so test for presence first.
-	var destroyed: Variant = target.get("is_destroyed")
-	if destroyed != null and destroyed:
-		return true
-	var ph: Variant = target.get("phase")
-	if ph != null and (int(ph) == 5 or int(ph) == 6):
-		return true
-	var hp: Variant = target.get("health")
-	if hp != null and float(hp) <= 0.0:
-		return true
-	return false
-
-
 func _raycast_combat(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3,
 		base_exclude: Array[RID]) -> Dictionary:
 	if space == null:
@@ -488,6 +457,7 @@ func _raycast_combat(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector
 	q.collision_mask = COMBAT_COLLISION_MASK
 	q.collide_with_bodies = true
 	q.collide_with_areas = true
+	q.hit_from_inside = true
 	var excl: Array[RID] = base_exclude.duplicate()
 	q.exclude = excl
 	for _attempt in range(4):
@@ -501,20 +471,6 @@ func _raycast_combat(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector
 			continue
 		return hit
 	return {}
-
-
-func _notify_instant_hit(killed: bool) -> void:
-	if level != null and is_instance_valid(level) and level.is_inside_tree():
-		CombatSfxScript.play_hitmarker(level, killed, 0.5 if killed else -0.5)
-		if level.has_method("notify_weapon_hit"):
-			level.call("notify_weapon_hit", killed)
-		return
-	var tree := get_tree()
-	var scene := tree.current_scene if tree != null else null
-	if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
-		CombatSfxScript.play_hitmarker(scene, killed, 0.5 if killed else -0.5)
-		if scene.has_method("notify_weapon_hit"):
-			scene.call("notify_weapon_hit", killed)
 
 
 func _resolve_aim_point(cam: Camera3D, fallback_origin: Vector3, fallback_fwd: Vector3) -> Vector3:
@@ -534,7 +490,7 @@ func _resolve_aim_point(cam: Camera3D, fallback_origin: Vector3, fallback_fwd: V
 		for n in _cached_air_targets:
 			if n == null or not is_instance_valid(n) or not n.is_inside_tree():
 				continue
-			if _is_target_dead(n):
+			if ExplosionScript._is_target_dead(n):
 				continue
 			var to_n := n.global_position - cam_origin
 			var d := to_n.length()
@@ -558,7 +514,7 @@ func _resolve_aim_point(cam: Camera3D, fallback_origin: Vector3, fallback_fwd: V
 		for grp in ["enemy_infantry", "primary_combat_target", "combat_target", "aa_gun"]:
 			for raw in tree.get_nodes_in_group(grp):
 				var n := raw as Node3D
-				if n == null or not is_instance_valid(n) or not n.is_inside_tree() or _is_target_dead(n):
+				if n == null or not is_instance_valid(n) or not n.is_inside_tree() or ExplosionScript._is_target_dead(n):
 					continue
 				var aim_y := 1.05 if grp == "enemy_infantry" else 1.45
 				var tgt_pt := n.global_position + Vector3.UP * aim_y
@@ -844,11 +800,10 @@ func _step_rockets(delta: float) -> void:
 		var life := float(rocket["life"]) - delta
 		if not hit.is_empty():
 			var hit_pos: Vector3 = hit.get("position", next_pos)
-			var hit_target := _resolve_damageable_target(hit.get("collider"))
-			if hit_target != null and not _is_target_dead(hit_target):
-				_notify_instant_hit(false)
-			ExplosionScript.spawn(level, hit_pos, float(spec.get("blast_radius", 7.5)),
+			var blast := ExplosionScript.spawn(level, hit_pos, float(spec.get("blast_radius", 7.5)),
 					float(spec.get("damage", 360.0)))
+			if blast != null:
+				blast.direct_target = ExplosionScript.damage_owner(hit.get("collider"))
 			node.queue_free()
 			_rockets.remove_at(i)
 			continue
@@ -866,11 +821,12 @@ func _check_rocket_air_proximity(from: Vector3, to: Vector3) -> Dictionary:
 	for n in _cached_air_targets:
 		if n == null or not is_instance_valid(n) or not n.is_inside_tree():
 			continue
-		if _is_target_dead(n):
+		if ExplosionScript._is_target_dead(n):
 			continue
 		var closest := Geometry3D.get_closest_point_to_segment(n.global_position, from, to)
 		if closest.distance_squared_to(n.global_position) <= 2.6 * 2.6:
-			return {"position": closest, "collider": n}
+			# A proximity fuse triggers splash, not a direct impact.
+			return {"position": closest}
 	return {}
 
 

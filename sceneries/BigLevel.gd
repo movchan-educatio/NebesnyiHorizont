@@ -344,7 +344,8 @@ var _victory_timer: Timer = null
 var _weapon_reticle: Control = null
 var _weapon_hit_timer: float = 0.0
 var _weapon_hit_killed: bool = false
-var _victory_pending_msg := ""
+var _hit_status: Label
+var _hit_status_timer: Timer
 var _base_fpv_fov := 110.0
 var _top_banner_stack: VBoxContainer = null
 var _wind_row: HBoxContainer = null
@@ -366,6 +367,8 @@ var _results_lb_btn: Button = null
 var _elrs_status_timer := 2.5
 var _elrs_status_last_text := ""
 var _payload_drops := 0
+const WARHEAD_DAMAGE := 1350.0
+const WARHEAD_RADIUS := 10.5
 var _payload_hits := 0
 var _results_career_label: Label = null
 var _results_career_bar: ProgressBar = null
@@ -3395,6 +3398,8 @@ func _on_arm_failed(reason) -> void:
 
 
 func _on_respawned() -> void:
+	if _airframes_limited() and _sortie_airframes_left <= 0:
+		return
 	if _operator_launch != null and is_instance_valid(_operator_launch) \
 			and (is_operator_launch_active() or (_operator_launch.has_method("is_closed") \
 			and not bool(_operator_launch.call("is_closed")))):
@@ -3472,6 +3477,8 @@ func request_respawn() -> void:
 
 
 func _respawn_and_rearm() -> void:
+	if _mission_finished or _victory_scheduled or (_airframes_limited() and _sortie_airframes_left <= 0):
+		return
 	var vtx := get_node_or_null("VtxLoss")
 	if vtx != null and is_instance_valid(vtx):
 		vtx.queue_free()
@@ -3582,15 +3589,14 @@ func _init_airframe_reserve() -> void:
 
 
 func consume_sortie_airframe(reason: String = "") -> bool:
-	if _mission_finished or not _airframes_limited():
+	if _mission_finished or _victory_scheduled or not _airframes_limited():
 		return true
 	if _airframe_consumed_this_life:
 		return _sortie_airframes_left > 0
 	_airframe_consumed_this_life = true
 	_sortie_airframes_left = maxi(_sortie_airframes_left - 1, 0)
 	if _sortie_airframes_left <= 0:
-		var objectives_done := (_mission_targets_total > 0 and _mission_targets_destroyed >= _mission_targets_total and Global.special_mission == 0) \
-				or (Global.special_mission >= 5 and _mission_targets_total > 0 and _mission_targets_destroyed >= _mission_targets_total)
+		var objectives_done := _strike_objectives_done()
 		if not objectives_done:
 			var delay := 1.2 if reason == "STRIKE" else 1.0
 			if _airframe_fail_timer == null or not is_instance_valid(_airframe_fail_timer):
@@ -3612,24 +3618,8 @@ func _resolve_airframe_exhausted() -> void:
 		_pending_airframe_fail = true
 		return
 	_pending_airframe_fail = false
-	var complete_now := _mission_targets_total > 0 \
-			and _mission_targets_destroyed >= _mission_targets_total
-	if complete_now:
+	if _strike_objectives_done():
 		_check_combat_mission_complete()
-		return
-	if Global.special_mission == 2:
-		if _special_convoy != null and is_instance_valid(_special_convoy) \
-				and _special_convoy.global_position.distance_to(
-						_special_convoy_dest) < 85.0:
-			return
-	elif Global.special_mission == 11:
-		if _special_convoy != null and is_instance_valid(_special_convoy) \
-				and _special_convoy_b != null and is_instance_valid(_special_convoy_b) \
-				and _special_convoy.global_position.distance_to(_special_convoy_dest) < 85.0 \
-				and _special_convoy_b.global_position.distance_to(_special_convoy_b_dest) < 85.0:
-			return
-	elif Global.special_mission > 0 and not _special_zones.is_empty() \
-			and _special_index >= _special_zones.size():
 		return
 	_finish_mission(_txt(
 		"ВСІ БОРТИ ВТРАЧЕНО — МІСІЮ ПРОВАЛЕНО",
@@ -3712,8 +3702,8 @@ func _setup_mission_phases() -> void:
 	_extract_point = spawn
 	_extract_point.y = _find_ground_y(spawn.x, spawn.z) + 1.6
 	_mission_phase = 0
-	_set_flash(_txt("ФАЗА 1/3 · РОЗВІДКА: ПІДЛЕТІТЬ ДО ЗОНИ Й УТРИМАЙТЕ 3 с",
-			"PHASE 1/3 · RECON: APPROACH ZONE & HOLD FOR 3s"))
+	_set_flash(_txt("ФАЗА 1/2 · РОЗВІДКА: ПІДЛЕТІТЬ ДО ЗОНИ Й УТРИМАЙТЕ 3 с",
+			"PHASE 1/2 · RECON: APPROACH ZONE & HOLD FOR 3s"))
 
 
 func _update_mission_phases(delta: float) -> void:
@@ -3743,7 +3733,7 @@ func _update_mission_phases(delta: float) -> void:
 func _enter_strike_phase() -> void:
 	_mission_phase = 1
 	_mission_phase_hold = 0.0
-	_set_flash(_txt("ФАЗА 2/3 · УДАР: ЗНИЩІТЬ УСІ ЦІЛІ", "PHASE 2/3 · STRIKE: DESTROY ALL TARGETS"))
+	_set_flash(_txt("ФАЗА 2/2 · УДАР: ЗНИЩІТЬ УСІ ЦІЛІ", "PHASE 2/2 · STRIKE: DESTROY ALL TARGETS"))
 	_radio_beat_02_sent = true
 	_radio_beat_02_fallback_timer = -1.0
 	_play_radio_callout(
@@ -3959,6 +3949,8 @@ func _compute_mission_rating(final_score: int, duration_sec: float) -> Dictionar
 func _show_results(reason: String) -> void:
 	if _results == null:
 		return
+	if _hit_status != null:
+		_hit_status.hide()
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
 		_kill_cam.cancel()
 	if _touch_controls != null:
@@ -3976,21 +3968,15 @@ func _show_results(reason: String) -> void:
 		_results_title.add_theme_color_override("font_color",
 				VoltThemeScript.DANGER if _mission_failed else VoltThemeScript.YELLOW)
 	if _results_kicker != null:
-		var r_spec := MissionCatalog.get_spec(Global.play_mode, Global.combat_mission, Global.special_mission,
-				frontline_map, MenuUI.is_english(), Global.difficulty)
-		var r_reward := (" · +%d CR / +%d XP" % [int(r_spec.get("reward_coins", 0)), int(r_spec.get("reward_xp", 0))]) if not _mission_failed and not r_spec.is_empty() else ""
 		if Global.play_mode == Global.PlayMode.COMBAT and Global.special_mission == 0:
-			_results_kicker.text = _txt("МІСІЯ %d/20  //  ЗВІТ ВИЛЬОТУ%s" % [Global.combat_mission, r_reward],
-					"MISSION %d/20  //  SORTIE DEBRIEF%s" % [Global.combat_mission, r_reward])
+			_results_kicker.text = _txt("МІСІЯ %d/20  //  ЗВІТ ВИЛЬОТУ",
+					"MISSION %d/20  //  SORTIE DEBRIEF") % Global.combat_mission
 		elif Global.play_mode == Global.PlayMode.COMBAT:
-			_results_kicker.text = _txt("СПЕЦОПЕРАЦІЯ  //  ЗВІТ ВИЛЬОТУ%s" % r_reward,
-					"SPECIAL OP  //  SORTIE DEBRIEF%s" % r_reward)
+			_results_kicker.text = _txt("СПЕЦОПЕРАЦІЯ  //  ЗВІТ ВИЛЬОТУ", "SPECIAL OP  //  SORTIE DEBRIEF")
 		elif Global.play_mode == Global.PlayMode.TRAINING:
-			_results_kicker.text = _txt("ФРІСТАЙЛ  //  РЕЗУЛЬТАТ%s" % r_reward,
-					"FREESTYLE  //  RESULTS%s" % r_reward)
+			_results_kicker.text = _txt("ФРІСТАЙЛ  //  РЕЗУЛЬТАТ", "FREESTYLE  //  RESULTS")
 		else:
-			_results_kicker.text = _txt("ШКОЛА ПІЛОТА  //  РЕЗУЛЬТАТ%s" % r_reward,
-					"FLIGHT SCHOOL  //  RESULTS%s" % r_reward)
+			_results_kicker.text = _txt("ШКОЛА ПІЛОТА  //  РЕЗУЛЬТАТ", "FLIGHT SCHOOL  //  RESULTS")
 		_results_kicker.add_theme_color_override("font_color",
 				VoltThemeScript.DANGER if _mission_failed else VoltThemeScript.YELLOW)
 	var coins_before := Progress.coins if Progress != null else 0
@@ -4068,6 +4054,8 @@ func _show_results(reason: String) -> void:
 						best_line = "%s\n%s %d/%d · %s" % [
 							special_title, _txt("ЦІЛІ           ", "TARGETS        "),
 							_mission_targets_destroyed, _mission_targets_total, outcome]
+						if Global.special_mission == 10:
+							best_line += _txt(" · ПРОРИВИ %d", " · BREACHES %d") % _intercept_leaks
 			else:
 				best_line = "%s\n%s %d / %d" % [
 					_combat_mission_banner(Global.combat_mission),
@@ -4097,7 +4085,7 @@ func _show_results(reason: String) -> void:
 			and Global.is_mission_unlocked(Global.combat_mission + 1))
 	if _next_mission_btn != null:
 		_next_mission_btn.visible = can_next
-		_next_mission_btn.text = "%s TAC-0%d  →" % [
+		_next_mission_btn.text = "%s TAC-%02d  →" % [
 			_txt("БРИФІНГ", "BRIEFING"), mini(Global.combat_mission + 1, 20)]
 	if _results_lb_btn != null:
 		_results_lb_btn.visible = (gc != null)
@@ -4157,15 +4145,14 @@ func _show_results(reason: String) -> void:
 			_txt("РЕЙТИНГ         ", "RATING          "), stars_str, grade_str]
 	var cs_res := get_node_or_null("CombatSystem")
 	var cs_drops: int = int(cs_res.get("drops_count")) if (cs_res != null and cs_res.get("drops_count") != null) else 0
-	var cs_aa_kills: int = int(cs_res.get("aa_destroyed")) if (cs_res != null and cs_res.get("aa_destroyed") != null) else 0
 	var drops_total := _payload_drops + cs_drops
-	var hits_total := _payload_hits + cs_aa_kills
+	var hits_total := _payload_hits
 	var armor_kills := int(_kills.get(Vehicle.Kind.TANK, 0)) \
 			+ int(_kills.get(Vehicle.Kind.BMP, 0)) \
 			+ int(_kills.get(Vehicle.Kind.APC, 0))
-	var aa_kills := int(_kills.get(Vehicle.Kind.SAM, 0)) + cs_aa_kills
+	var aa_kills := int(_kills.get(Vehicle.Kind.SAM, 0)) + int(_kills.get("AA", 0))
 	var inf_kills := int(_kills.get("INF", 0))
-	var air_kills := int(_kills.get(Vehicle.Kind.HELI, 0)) \
+	var air_kills := int(_kills.get("INTERCEPTOR", 0)) + int(_kills.get(Vehicle.Kind.HELI, 0)) \
 			+ int(_kills.get(Vehicle.Kind.SHAHED, 0)) \
 			+ int(_kills.get(Vehicle.Kind.TRUCK, 0))
 	var acc_text := "—"
@@ -4176,7 +4163,7 @@ func _show_results(reason: String) -> void:
 	var breakdown_line := ""
 	if Global.play_mode == Global.PlayMode.COMBAT:
 		breakdown_line = "%s %s %d · %s %d · %s %d · %s %d\n%s %s\n" % [
-			_txt("УРАЖЕННЯ        ", "KILLS           "),
+			_txt("ЗНИЩЕНО         ", "KILLS           "),
 			_txt("БРОНЯ", "ARMOR"), armor_kills,
 			_txt("ППО", "AA"), aa_kills,
 			_txt("ПІХОТА", "INF"), inf_kills,
@@ -4215,6 +4202,8 @@ func _show_results(reason: String) -> void:
 	elif Global.play_mode != Global.PlayMode.COMBAT:
 		score_label = _txt("ОЧКИ ПІЛОТА     ", "PILOT SCORE     ")
 	var coins_gained := maxi(0, (Progress.coins if Progress != null else 0) - coins_before)
+	if not _mission_failed and _results_kicker != null and Global.play_mode == Global.PlayMode.COMBAT:
+		_results_kicker.text += " · +%d CR / +%d XP" % [coins_gained, xp_gain]
 	var coins_total_now := Progress.coins if Progress != null else 0
 	var coins_line := ""
 	if not _mission_failed and Progress != null:
@@ -5585,6 +5574,34 @@ func _spread_away_from_existing(pos: Vector2, min_inf_dist: float,
 	return pos
 
 
+## Only at spawn. The authored footprint tables miss some scaled roofs,
+## and separation offsets can push a previously valid waypoint into a wall.
+func _open_vehicle_start(hint: Vector3) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	var hull := CylinderShape3D.new()
+	hull.radius = 3.6
+	hull.height = 2.6
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = hull
+	clearance.collision_mask = 1
+	var ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
+	for i in 64:
+		var angle := i * 2.399963
+		var p := hint + Vector3(cos(angle), 0, sin(angle)) * (i * 1.6)
+		if not _is_ground_spot_clear(p.x, p.z):
+			continue
+		var ground := Vector3(p.x, _find_ground_y(p.x, p.z), p.z)
+		clearance.transform.origin = ground + Vector3.UP * 1.95
+		if not space.intersect_shape(clearance, 1).is_empty():
+			continue
+		ray.from = ground + Vector3.UP * 140.0
+		ray.to = ground + Vector3.UP * 0.65
+		if space.intersect_ray(ray).is_empty():
+			return p
+	push_warning("No clear vehicle approach near %s" % hint)
+	return hint
+
+
 func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 		track: bool, height: float = 0.0, is_mission_target: bool = true,
 		variant: String = "") -> Vehicle:
@@ -5637,6 +5654,8 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 						shifted[wi] = _clamp_ground_vec3((shifted[wi] as Vector3) + delta_xz)
 			if not is_air and not frontline_map.is_empty():
 				shifted = _sanitize_ground_waypoints(shifted, true)
+		if is_mission_target and not is_air and frontline_map in ["airport", "ruins", "lis_forest_freestyle"]:
+			shifted[0] = _open_vehicle_start(shifted[0])
 		waypoints = shifted
 	var vehicle := VEHICLE.new()
 	vehicle.kind = kind
@@ -5660,11 +5679,7 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 	var y := gy + (height if height > 0.0 else 0.1)
 	vehicle.global_position = Vector3(first.x, y, first.z)
 	vehicle.set_waypoints(waypoints)
-	vehicle.set_meta("is_primary_target", is_mission_target)
-	if is_mission_target:
-		vehicle.add_to_group("primary_combat_target")
-	else:
-		vehicle.add_to_group("bonus_combat_target")
+	_register_objective(vehicle, is_mission_target, variant == "cruise_missile")
 	vehicle.destroyed.connect(_on_vehicle_destroyed.bind(kind, vehicle))
 	_vehicles.append(vehicle)
 	return vehicle
@@ -5777,12 +5792,31 @@ func _on_kill_cam_finished() -> void:
 			drone.freeze = false
 
 
+func _register_objective(unit: Node, primary: bool, reserved: bool = false) -> void:
+	# Entities leave their physics groups before emitting destroyed.
+	unit.set_meta("is_primary_target", primary)
+	unit.add_to_group("primary_combat_target" if primary else "bonus_combat_target")
+	if primary and not reserved:
+		_mission_targets_total += 1
+
+
+func _credit_destruction(unit: Node) -> bool:
+	if _mission_finished or not is_instance_valid(unit) or unit.has_meta("kill_credited"):
+		return false
+	if unit.get("is_destroyed") != true or unit.get("health") != 0.0:
+		return false
+	unit.set_meta("kill_credited", true)
+	if unit.get_meta("is_primary_target", false):
+		_mission_targets_destroyed += 1
+	return true
+
+
 func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> void:
+	if not _credit_destruction(vehicle):
+		return
 	_kills[kind] = int(_kills.get(kind, 0)) + 1
 	_score += points
-	_payload_hits += 1
-	var is_primary_target := true if (vehicle == null or not is_instance_valid(vehicle)) \
-			else bool(vehicle.get_meta("is_primary_target", true))
+	var is_primary_target := bool(vehicle.get_meta("is_primary_target", false))
 	# The interception missiles reuse the SHAHED vehicle kind, but the kill feed
 	# must name them correctly.
 	var target_label := _kind_name(kind)
@@ -5795,8 +5829,6 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 			"spaag": target_label = _txt("ЗЕНІТНА ППО", "MOBILE AA")
 			"recon_uav": target_label = _txt("БПЛА-РОЗВІДНИК", "RECON UAV")
 	if Global.play_mode == Global.PlayMode.COMBAT:
-		if is_primary_target:
-			_mission_targets_destroyed += 1
 		var combat := get_node_or_null("CombatSystem")
 		if combat != null and combat.has_method("add_bonus_score"):
 			if is_primary_target:
@@ -5840,8 +5872,8 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 		elif is_primary_target:
 			var is_crit := bool(vehicle.get_meta("critical_weak_spot_kill", false)) if vehicle != null else false
 			if is_crit:
-				_set_flash(_txt("★ ДЕТОНАЦІЯ БК! УРАЗЛИВА ЗОНА +200 XP", "★ AMMO COOK-OFF! WEAK SPOT +200 XP"))
-			_play_radio_callout("%s — %s" % [_txt("ЦІЛЬ УРАЖЕНО", "TARGET HIT"), _kind_name(kind)])
+				_set_flash(_txt("★ ДЕТОНАЦІЯ БК! УРАЗЛИВА ЗОНА +200 ОЧОК", "★ AMMO COOK-OFF! WEAK SPOT +200 PTS"))
+			_play_radio_callout("%s — %s" % [_txt("ЦІЛЬ ЗНИЩЕНО", "TARGET DESTROYED"), _kind_name(kind)])
 		CombatSfxScript.play_hitmarker(self, true)
 		_advance_phase_after_kill(is_primary_target, kc_active and _mission_targets_destroyed >= _mission_targets_total)
 	else:
@@ -5857,6 +5889,8 @@ func _open_infantry_position(hint: Vector3) -> Vector3:
 		var angle := float(i) * 2.399963
 		var radius := 0.0 if i == 0 else 2.0 + i * 0.65
 		var point := hint + Vector3(cos(angle), 0.0, sin(angle)) * radius
+		if absf(point.x) > MAP_GROUND_SAFE or absf(point.z) > MAP_GROUND_SAFE:
+			continue
 		var occupied := false
 		for unit in _infantry_units:
 			if is_instance_valid(unit) and Vector2(unit.global_position.x - point.x, unit.global_position.z - point.z).length_squared() < 4.0:
@@ -5916,24 +5950,17 @@ func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: floa
 	var dir := patrol_axis.normalized() if patrol_axis.length_squared() > 0.001 else Vector3.FORWARD
 	unit.rotation = Vector3(0.0, atan2(-dir.x, -dir.z), 0.0)
 	unit.set_patrol(ground_pos, dir, patrol_dist, patrol_spd)
-	unit.set_meta("is_primary_target", count_as_primary)
-	if count_as_primary:
-		unit.add_to_group("primary_combat_target")
-	else:
-		unit.add_to_group("bonus_combat_target")
+	_register_objective(unit, count_as_primary)
 	_infantry_units.append(unit)
-	if count_as_primary:
-		_mission_targets_total += 1
 	unit.destroyed.connect(_on_infantry_unit_destroyed.bind(count_as_primary, unit))
 	return unit
 
 
 func _on_infantry_unit_destroyed(points: int, is_primary: bool, unit: Node3D = null) -> void:
+	if not _credit_destruction(unit):
+		return
 	_kills["INF"] = int(_kills.get("INF", 0)) + 1
 	_score += points
-	_payload_hits += 1
-	if is_primary:
-		_mission_targets_destroyed += 1
 	var flash_msg := ""
 	if is_primary:
 		flash_msg = "%s %d/%d)" % [
@@ -5970,7 +5997,7 @@ func _on_infantry_unit_destroyed(points: int, is_primary: bool, unit: Node3D = n
 					"HQ! Direct hit on target sector! Enemy neutralized!"),
 				true, "03")
 		else:
-			_play_radio_callout(_txt("ЦІЛЬ УРАЖЕНО — ПІХОТА", "TARGET HIT — INFANTRY"))
+			_play_radio_callout(_txt("ЦІЛЬ ЗНИЩЕНО — ПІХОТА", "TARGET DESTROYED — INFANTRY"))
 	CombatSfxScript.play_hitmarker(self, true)
 	_advance_phase_after_kill(is_primary, kc_active and _mission_targets_destroyed >= _mission_targets_total)
 	_try_auto_refill_ammo()
@@ -5987,47 +6014,43 @@ func _advance_phase_after_kill(is_primary: bool, defer_for_kill_cam: bool) -> vo
 		_check_combat_mission_complete()
 
 
+func _strike_objectives_done() -> bool:
+	if _mission_targets_total <= 0 or Global.special_mission in [1, 2, 3, 4, 11, 13]:
+		return false
+	# A breach resolves a wave slot but never credits a kill.
+	var leaks := _intercept_leaks if Global.special_mission == 10 else 0
+	return leaks < MISSILE_MAX_LEAKS and _mission_targets_destroyed + leaks >= _mission_targets_total
+
+
 func _check_combat_mission_complete() -> void:
-	if _mission_finished or _victory_scheduled or _mission_targets_total <= 0:
-		return
-	if Global.special_mission in [1, 2, 3, 4, 11, 13]:
+	if _mission_finished or _victory_scheduled or not _strike_objectives_done():
 		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
 		_pending_combat_complete = true
 		return
-	if _mission_targets_destroyed >= _mission_targets_total:
-		# All primary targets (infantry + armor/air) are destroyed: complete
-		# directly without leaving a lingering blue extraction marker.
-		_mission_phase_active = false
-		_mission_phase = 1
-		_special_extract_active = false
-		if _special_extract_beacon != null and is_instance_valid(_special_extract_beacon):
-			_special_extract_beacon.visible = false
-		if Global.special_mission > 0:
-			_finish_special_success()
-			return
-		var msg := _txt("МІСІЮ %d/20 ВИКОНАНО!" % Global.combat_mission,
-				"MISSION %d/20 COMPLETE!" % Global.combat_mission)
-		if Global.combat_mission >= 20:
-			msg = _txt("БОЙОВУ КАМПАНІЮ 4/4 ПОВНІСТЮ ВИКОНАНО!",
-					"COMBAT CAMPAIGN 4/4 FULLY COMPLETED!")
-		_victory_scheduled = true
-		_pending_airframe_fail = false
-		_pending_kamikaze_respawn = false
-		_victory_pending_msg = msg
-		if _victory_timer == null or not is_instance_valid(_victory_timer):
-			_victory_timer = Timer.new()
-			_victory_timer.name = "VictoryDeferTimer"
-			_victory_timer.one_shot = true
-			_victory_timer.timeout.connect(_on_victory_timer_timeout)
-			add_child(_victory_timer)
-		_victory_timer.start(0.8)
+	# Wait for the whole blast, including secondary targets and the accuracy
+	# event. The countdown must not override an already earned victory.
+	_mission_phase_active = false
+	_special_extract_active = false
+	_victory_scheduled = true
+	_pending_airframe_fail = false
+	_pending_kamikaze_respawn = false
+	if _victory_timer == null or not is_instance_valid(_victory_timer):
+		_victory_timer = Timer.new()
+		_victory_timer.name = "VictoryDeferTimer"
+		_victory_timer.one_shot = true
+		_victory_timer.timeout.connect(_on_victory_timer_timeout)
+		add_child(_victory_timer)
+	_victory_timer.start(0.8)
 
 
 func _on_victory_timer_timeout() -> void:
 	if not is_instance_valid(self) or _mission_finished:
 		return
-	_finish_mission(_victory_pending_msg, false)
+	if Global.special_mission > 0:
+		_finish_special_success()
+	else:
+		_finish_mission(_txt("МІСІЮ %d/20 ВИКОНАНО!", "MISSION %d/20 COMPLETE!") % Global.combat_mission)
 
 
 static var _weather_dust_tex_cache: GradientTexture2D = null
@@ -6862,7 +6885,7 @@ func _spawn_kamikaze_wave() -> void:
 
 
 func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or not _credit_destruction(unit):
 		return
 	var valid_unit := unit != null and is_instance_valid(unit)
 	var is_primary: bool = (unit.get("is_primary_target") == true) if valid_unit else false
@@ -6870,12 +6893,11 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 	if hit_player:
 		_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ АТАКУВАВ!", "ENEMY INTERCEPTOR IMPACT!"))
 		if is_primary:
-			_mission_targets_destroyed += 1
 			var kc_hit := _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active()
 			_advance_phase_after_kill(true, kc_hit and _mission_targets_destroyed >= _mission_targets_total)
 		return
 	_score += points
-	_payload_hits += 1
+	_kills["INTERCEPTOR"] = int(_kills.get("INTERCEPTOR", 0)) + 1
 	CombatSfxScript.play_hitmarker(self, true)
 	var strike_pos := Vector3.ZERO
 	if valid_unit and unit is Node3D and (unit as Node3D).is_inside_tree():
@@ -6889,7 +6911,6 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 		_try_auto_refill_ammo()
 		_register_kill_streak()
 		return
-	_mission_targets_destroyed += 1
 	_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ ЗБИТО", "ENEMY INTERCEPTOR DOWN") + " %d/%d" % [
 			_mission_targets_destroyed, _mission_targets_total])
 	_try_auto_refill_ammo()
@@ -7053,18 +7074,17 @@ func _add_aa_gun(pos: Vector3, count_as_primary: bool = false) -> Node3D:
 	var gun: Node3D = AAGunScript.new()
 	add_child(gun)
 	gun.global_position = pos
-	if count_as_primary:
-		gun.add_to_group("primary_combat_target")
-	else:
-		gun.add_to_group("bonus_combat_target")
+	_register_objective(gun, count_as_primary)
 	gun.destroyed.connect(_on_aa_gun_destroyed.bind(gun))
 	_aa_guns.append(gun)
 	return gun
 
 
 func _on_aa_gun_destroyed(points: int, gun: Node3D = null) -> void:
+	if not _credit_destruction(gun):
+		return
+	_kills["AA"] = int(_kills.get("AA", 0)) + 1
 	_score += points
-	_payload_hits += 1
 	var combat := get_node_or_null("CombatSystem")
 	if combat != null and combat.has_method("add_bonus_score"):
 		combat.call("add_bonus_score", points,
@@ -7080,6 +7100,8 @@ func _on_aa_gun_destroyed(points: int, gun: Node3D = null) -> void:
 	_set_flash("%s +%d" % [_txt("Зенітка", "AA Gun"), points])
 	_try_auto_refill_ammo()
 	_register_kill_streak()
+	if gun.get_meta("is_primary_target", false):
+		_advance_phase_after_kill(true, false)
 
 
 func _on_vehicle_mobility_kill(_vehicle: Node3D) -> void:
@@ -7095,13 +7117,11 @@ func _spawn_special_strike(ew_breach: bool) -> void:
 		Vector3(60.0, 0.0, -70.0), Vector3(-60.0, 0.0, -70.0),
 	]
 	_add_vehicle(Vehicle.Kind.SAM, sam_route, 4.5, true, true)
-	_mission_targets_total += 1
 	var bmp_route := [
 		Vector3(85.0, 0.0, 30.0), Vector3(-85.0, 0.0, 30.0),
 		Vector3(-85.0, 0.0, -35.0), Vector3(85.0, 0.0, -35.0),
 	]
 	_add_vehicle(Vehicle.Kind.BMP, bmp_route, 8.8, true, true)
-	_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-25.0, 0.0, 65.0), Vector3(28.0, 0.0, 45.0),
 	], false, "spetsnaz" if ew_breach else "")
@@ -7117,19 +7137,16 @@ func _spawn_special_rear_convoy() -> void:
 		Vector3(72.0, 0.0, -82.0), Vector3(-92.0, 0.0, -24.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, btr_route, 8.6, true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	var mtsm_route := [
 		Vector3(78.0, 0.0, -18.0), Vector3(-78.0, 0.0, 22.0),
 		Vector3(-78.0, 0.0, -64.0), Vector3(78.0, 0.0, -64.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, mtsm_route, 6.6, true, true, 0.0, true, "mtsm")
-	_mission_targets_total += 1
 	var ural_route := [
 		Vector3(-72.0, 0.0, -52.0), Vector3(72.0, 0.0, 14.0),
 		Vector3(86.0, 0.0, -44.0),
 	]
 	_add_vehicle(Vehicle.Kind.TRUCK, ural_route, 7.4, true, false, 0.0, true, "ural")
-	_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-38.0, 0.0, 28.0), Vector3(40.0, 0.0, -48.0),
 	], true, "spetsnaz")
@@ -7143,14 +7160,12 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 	]
 	_add_vehicle(Vehicle.Kind.SAM, oreshnik_route, 3.4 if deep_strike else 3.2,
 			true, true, 0.0, true, "oreshnik")
-	_mission_targets_total += 1
 	var btr_route := [
 		Vector3(-78.0, 0.0, 18.0), Vector3(78.0, 0.0, 18.0),
 		Vector3(78.0, 0.0, -28.0), Vector3(-78.0, 0.0, -28.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, btr_route, 9.0 if deep_strike else 8.4,
 			true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	_add_aa_gun(Vector3(-48.0, 0.0, -28.0), false)
 	if deep_strike:
 		var sam_route := [
@@ -7158,13 +7173,11 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 			Vector3(68.0, 0.0, -78.0), Vector3(-68.0, 0.0, -78.0),
 		]
 		_add_vehicle(Vehicle.Kind.SAM, sam_route, 4.5, true, true)
-		_mission_targets_total += 1
 		var mtsm_route := [
 			Vector3(82.0, 0.0, 28.0), Vector3(-82.0, 0.0, 28.0),
 			Vector3(-82.0, 0.0, -56.0), Vector3(82.0, 0.0, -56.0),
 		]
 		_add_vehicle(Vehicle.Kind.APC, mtsm_route, 6.8, true, true, 0.0, true, "mtsm")
-		_mission_targets_total += 1
 		_spawn_special_guards([
 			Vector3(-28.0, 0.0, 35.0), Vector3(32.0, 0.0, -45.0),
 		], true, "spetsnaz")
@@ -7174,7 +7187,6 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 			Vector3(-45.0, 0.0, -15.0), Vector3(45.0, 0.0, -65.0),
 		]
 		_add_vehicle(Vehicle.Kind.TRUCK, ural_route, 6.8, true, false, 0.0, true, "ural")
-		_mission_targets_total += 1
 		_spawn_special_guards([
 			Vector3(-32.0, 0.0, -25.0), Vector3(36.0, 0.0, -58.0),
 		], false, "spetsnaz")
@@ -7185,7 +7197,7 @@ func _setup_special_escort() -> void:
 	if frontline_map == "airport":
 		# Pick wide unobstructed DAP apron / runway corridors using live colliders.
 		var candidates := [
-			[Vector2(-340.0, -265.0), Vector2(210.0, -250.0)],
+			[Vector2(-400.0, -663.0), Vector2(400.0, -663.0)],
 			[Vector2(-520.0, -675.0), Vector2(520.0, -675.0)],
 			[Vector2(-350.0, -560.0), Vector2(-340.0, -140.0)],
 		]
@@ -7281,6 +7293,8 @@ func _setup_special_escort() -> void:
 			guard_spots.append(p + side * 26.0)
 		_spawn_special_guards(guard_spots)
 		var ambush := _point_on_route(route, 0.72)
+		if frontline_map == "airport":
+			ambush.z += 42.0
 		_add_vehicle(Vehicle.Kind.APC, [ambush, ambush + Vector3(42.0, 0.0, 18.0)],
 				5.5, true, false, 0.0, false, "btr8")
 	else:
@@ -7381,11 +7395,9 @@ func _spawn_promzona_strike(ew_breach: bool) -> void:
 	_add_vehicle(Vehicle.Kind.SAM, [
 		Vector3(-110.0, 0.0, -40.0), Vector3(-110.0, 0.0, -120.0),
 	], 4.5, true, true)
-	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.BMP, [
 		Vector3(110.0, 0.0, 60.0), Vector3(110.0, 0.0, 160.0),
 	], 8.8, true, true)
-	_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-110.0, 0.0, 165.0), Vector3(110.0, 0.0, -130.0),
 	], false, "spetsnaz" if ew_breach else "")
@@ -7399,15 +7411,12 @@ func _spawn_promzona_rear_convoy() -> void:
 	_add_vehicle(Vehicle.Kind.APC, [
 		Vector3(-110.0, 0.0, 180.0), Vector3(-110.0, 0.0, -120.0),
 	], 8.6, true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.APC, [
 		Vector3(110.0, 0.0, -140.0), Vector3(110.0, 0.0, 190.0),
 	], 6.6, true, true, 0.0, true, "mtsm")
-	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.TRUCK, [
 		Vector3(-225.0, 0.0, -150.0), Vector3(-225.0, 0.0, 200.0),
 	], 7.4, true, false, 0.0, true, "ural")
-	_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-110.0, 0.0, 165.0), Vector3(110.0, 0.0, -130.0),
 		Vector3(42.0, 0.0, 115.0),
@@ -7420,11 +7429,9 @@ func _spawn_promzona_oreshnik(deep_strike: bool) -> void:
 		Vector3(-150.0, 0.0, -180.0), Vector3(-60.0, 0.0, -180.0),
 		Vector3(-60.0, 0.0, -100.0), Vector3(-150.0, 0.0, -100.0),
 	], 3.4 if deep_strike else 3.2, true, true, 0.0, true, "oreshnik")
-	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.APC, [
 		Vector3(110.0, 0.0, -140.0), Vector3(110.0, 0.0, 160.0),
 	], 9.0 if deep_strike else 8.4, true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-110.0, 0.0, 165.0), Vector3(42.0, 0.0, 115.0),
 	], false, "spetsnaz" if deep_strike else "")
@@ -7433,11 +7440,9 @@ func _spawn_promzona_oreshnik(deep_strike: bool) -> void:
 		_add_vehicle(Vehicle.Kind.SAM, [
 			Vector3(150.0, 0.0, -230.0), Vector3(150.0, 0.0, -140.0),
 		], 4.5, true, true)
-		_mission_targets_total += 1
 		_add_vehicle(Vehicle.Kind.APC, [
 			Vector3(-110.0, 0.0, -180.0), Vector3(-110.0, 0.0, -80.0),
 		], 6.8, true, true, 0.0, true, "mtsm")
-		_mission_targets_total += 1
 		_spawn_special_guards([Vector3(110.0, 0.0, -130.0)], true, "spetsnaz")
 		_add_aa_gun(Vector3(42.0, 0.0, 115.0), false)
 
@@ -7451,20 +7456,17 @@ func _setup_promzona_dawn_defense() -> void:
 		_special_ground_point(-110.0, 80.0),
 	]
 	_add_vehicle(Vehicle.Kind.BMP, bmp_route, 7.2, true, true)
-	_mission_targets_total += 1
 	var apc_route := [
 		_special_ground_point(110.0, 160.0),
 		_special_ground_point(110.0, 80.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, apc_route, 7.8, true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	if Global.difficulty == Global.Difficulty.ACE:
 		var tank_route := [
 			_special_ground_point(-225.0, 150.0),
 			_special_ground_point(-225.0, 80.0),
 		]
 		_add_vehicle(Vehicle.Kind.TANK, tank_route, 5.4, true, true)
-		_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-110.0, 0.0, 165.0), Vector3(110.0, 0.0, 130.0),
 	], true, "spetsnaz")
@@ -7605,6 +7607,38 @@ func _spawn_special_missile_intercept() -> void:
 	# and would double up with the start-up and wave-warning callouts.
 
 
+func _spawn_intercept_target(edge: float, lane: float, goal_lane: float, half_width: float,
+		altitude: float, speed: float) -> void:
+	# Keep breach detection on the same route that Vehicle.set_waypoints flies.
+	edge = minf(edge, MAP_AIR_SAFE - 20.0)
+	var pad := get_node_or_null("Respawn") as Node3D
+	if pad != null and frontline_map in ["airport", "ruins", "lis_forest_freestyle"]:
+		# A fresh sortie must be able to reach the crossing before the missile.
+		# Preserve random lanes, allowing 5 s for launch and a 15 m/s approach.
+		var center := pad.global_position.z
+		var span := minf(200.0, half_width)
+		lane = clampf(center + lane * span / half_width, -half_width, half_width)
+		goal_lane = clampf(center + goal_lane * span / half_width, -half_width, half_width)
+		var lateral := maxf(absf(lane - center), absf(goal_lane - center))
+		var approach := Vector2(lateral, altitude + 20.0).length() / 15.0 + 5.0
+		speed = minf(speed, (pad.global_position.x + edge) / approach)
+	var start := Vector3(-edge, 0.0, lane)
+	var goal := Vector3(edge, 0.0, goal_lane)
+	var missile := _add_vehicle(Vehicle.Kind.SHAHED, [start, goal], speed,
+			false, false, altitude, true, "cruise_missile")
+	if missile == null:
+		_special_fail(_txt("ПОМИЛКА ЗАПУСКУ ХВИЛІ", "WAVE SPAWN FAILED"))
+		return
+	var beacon := missile.get_node_or_null("FriendlyConvoyBeacon")
+	if beacon != null:
+		beacon.queue_free()
+	missile.set_meta("intercept_target", true)
+	_intercept_missiles.append({
+		"vehicle": missile, "goal": goal, "start": start,
+		"speed": speed, "spawned": _mission_time,
+	})
+
+
 func _spawn_missile_wave() -> void:
 	var count: int = MISSILE_WAVE_COUNTS[_intercept_wave]
 	var wave_no := _intercept_wave + 1
@@ -7629,21 +7663,7 @@ func _spawn_missile_wave() -> void:
 		var speed := randf_range(MISSILE_SPEED.x, MISSILE_SPEED.y) * arena_scale \
 				* Global.get_difficulty_missile_speed_scale()
 		speed = maxf(speed, 26.0 if arena_scale > 1.5 else 10.5)
-		var start := Vector3(-edge_x, 0.0, lane)
-		var goal := Vector3(edge_x, 0.0, goal_lane)
-		var missile := _add_vehicle(Vehicle.Kind.SHAHED, [start, goal], speed,
-				false, false, altitude, true, "cruise_missile")
-		if missile == null:
-			continue
-		# A non-hostile vehicle gets a convoy beacon; missiles must not show it.
-		var beacon := missile.get_node_or_null("FriendlyConvoyBeacon")
-		if beacon != null:
-			beacon.queue_free()
-		missile.set_meta("intercept_target", true)
-		_intercept_missiles.append({
-			"vehicle": missile, "goal": goal, "start": start,
-			"speed": speed, "spawned": _mission_time,
-		})
+		_spawn_intercept_target(edge_x, lane, goal_lane, lane_half, altitude, speed)
 	_intercept_wave += 1
 	_set_flash(_txt("ХВИЛЯ %d — РАКЕТИ В ПОВІТРІ!" % wave_no,
 			"WAVE %d — MISSILES AIRBORNE!" % wave_no))
@@ -7736,7 +7756,6 @@ func _missile_leak(missile: Vehicle, goal: Vector3) -> void:
 	CombatSfxScript.play_boom(self, impact, -2.0)
 	missile.queue_free()
 	_intercept_leaks += 1
-	_mission_targets_destroyed += 1
 	_set_flash(_txt("ПРОРИВ! РАКЕТА УРАЗИЛА ОБ'ЄКТ · %d/%d" % [
 			_intercept_leaks, MISSILE_MAX_LEAKS],
 			"BREACH! MISSILE HIT THE ASSET · %d/%d" % [
@@ -7769,7 +7788,7 @@ func _enter_special_extraction() -> void:
 	_special_extract_hold = 0.0
 	if _special_extract_beacon != null and is_instance_valid(_special_extract_beacon):
 		_special_extract_beacon.visible = true
-	_set_flash(_txt("ЦІЛІ УРАЖЕНО — ПОВЕРТАЙСЯ НА БАЗУ", "TARGETS DESTROYED — RTB"))
+	_set_flash(_txt("ЦІЛІ ЗНИЩЕНО — ПОВЕРТАЙСЯ НА БАЗУ", "TARGETS DESTROYED — RTB"))
 	_radio_beat_04_sent = true
 	_play_radio_callout(
 		_txt("Борт-01, ураження цілі зафіксовано камерою розвідника. Відмінна робота, повертайтесь на базу.",
@@ -7929,8 +7948,8 @@ func _setup_special_dual_escort() -> void:
 	var route_b: Array[Vector3] = []
 	if frontline_map == "airport":
 		var candidates_b := [
-			[Vector2(-520.0, -675.0), Vector2(520.0, -675.0)],
-			[Vector2(210.0, -245.0), Vector2(-340.0, -255.0)],
+			[Vector2(-490.0, -687.0), Vector2(310.0, -687.0)],
+			[Vector2(-350.0, -560.0), Vector2(-340.0, -140.0)],
 		]
 		for pair in candidates_b:
 			var a: Vector2 = pair[0]
@@ -8116,20 +8135,17 @@ func _setup_special_dawn_defense() -> void:
 		_special_ground_point(-18.0, 36.0),
 	]
 	_add_vehicle(Vehicle.Kind.BMP, bmp_route, 7.2, true, true)
-	_mission_targets_total += 1
 	var apc_route := [
 		_special_ground_point(82.0, -32.0),
 		_special_ground_point(20.0, 38.0),
 	]
 	_add_vehicle(Vehicle.Kind.APC, apc_route, 7.8, true, true, 0.0, true, "btr8")
-	_mission_targets_total += 1
 	if Global.difficulty == Global.Difficulty.ACE:
 		var tank_route := [
 			_special_ground_point(0.0, -72.0),
 			_special_ground_point(0.0, 22.0),
 		]
 		_add_vehicle(Vehicle.Kind.TANK, tank_route, 5.4, true, true)
-		_mission_targets_total += 1
 	_spawn_special_guards([
 		Vector3(-34.0, 0.0, -14.0), Vector3(36.0, 0.0, -12.0),
 	], true, "spetsnaz")
@@ -8251,19 +8267,15 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 				Vector3(480.0, 0.0, -440.0),
 			]
 			_add_vehicle(Vehicle.Kind.TANK, west_col, randf_range(5.2, 6.2), true, true)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.APC, east_col, randf_range(9.8, 11.2), true, true)
-			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				_add_vehicle(Vehicle.Kind.BMP, [
 					Vector3(-220.0, 0.0, 560.0), Vector3(260.0, 0.0, 540.0),
 					Vector3(340.0, 0.0, 240.0),
 				], 8.6, true, true)
-				_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.TRUCK, [
 				Vector3(-460.0, 0.0, -600.0), Vector3(380.0, 0.0, -580.0),
 			], 6.4, true, false, 0.0, true, "mlrs")
-			_mission_targets_total += 1
 			_add_mission_infantry(Vector3(-490.0, 0.0, 390.0), Vector3(0.0, 0.0, 1.0), 22.0, 1.7, false)
 			_add_mission_infantry(Vector3(460.0, 0.0, -390.0), Vector3(0.0, 0.0, -1.0), 22.0, 1.7, false)
 			_add_aa_gun(Vector3(-580.0, 0.0, -360.0), false)
@@ -8276,21 +8288,17 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 			var heli_alt := randf_range(32.0, 48.0)
 			_add_vehicle(Vehicle.Kind.HELI, heli_pts, randf_range(10.5, 12.5),
 					true, true, heli_alt)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SAM, [
 				Vector3(-480.0, 0.0, -560.0), Vector3(440.0, 0.0, -560.0),
 				Vector3(440.0, 0.0, -280.0), Vector3(-480.0, 0.0, -280.0),
 			], 4.2, true, true)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SAM, [
 				Vector3(460.0, 0.0, -220.0), Vector3(460.0, 0.0, 420.0),
 			], 4.4, true, true, 0.0, true, "spaag")
-			_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				_add_vehicle(Vehicle.Kind.BMP, [
 					Vector3(-510.0, 0.0, 410.0), Vector3(-510.0, 0.0, -240.0),
 				], 8.4, true, true)
-				_mission_targets_total += 1
 			_add_mission_infantry(Vector3(420.0, 0.0, 460.0), Vector3(1.0, 0.0, 0.0), 22.0, 1.7, false)
 			_add_aa_gun(Vector3(-460.0, 0.0, 420.0), false)
 			_add_aa_gun(Vector3(480.0, 0.0, -420.0), false)
@@ -8302,7 +8310,6 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.SHAHED, p_pts1,
 					randf_range(AIR_MISSION_SHAHED_SPEED.x, AIR_MISSION_SHAHED_SPEED.y),
 					true, false, randf_range(34.0, 42.0))
-			_mission_targets_total += 1
 			var p_pts2 := [
 				Vector3(180.0, 0.0, 40.0), Vector3(-180.0, 0.0, 40.0),
 				Vector3(-180.0, 0.0, -200.0), Vector3(180.0, 0.0, -200.0),
@@ -8310,26 +8317,21 @@ func _spawn_promzona_combat_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.SHAHED, p_pts2,
 					randf_range(AIR_MISSION_SHAHED_SPEED.x, AIR_MISSION_SHAHED_SPEED.y),
 					true, false, randf_range(42.0, 52.0))
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SAM, [
 				Vector3(-140.0, 0.0, -230.0), Vector3(-60.0, 0.0, -230.0),
 				Vector3(-60.0, 0.0, -120.0), Vector3(-140.0, 0.0, -120.0),
 			], 4.5, true, true)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.SHAHED, [
 				Vector3(-160.0, 0.0, -160.0), Vector3(160.0, 0.0, -160.0),
 			], Vehicle.RECON_ORBIT_SPEED, true, false, randf_range(65.0, 95.0), true, "recon_uav")
-			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				_add_vehicle(Vehicle.Kind.BMP, [
 					Vector3(-110.0, 0.0, 180.0), Vector3(-110.0, 0.0, -120.0),
 				], 9.2, true, true)
-				_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				_add_vehicle(Vehicle.Kind.APC, [
 					Vector3(110.0, 0.0, -140.0), Vector3(110.0, 0.0, 190.0),
 				], 9.6, true, true, 0.0, true, "btr8")
-				_mission_targets_total += 1
 			_add_aa_gun(Vector3(42.0, 0.0, 165.0), false)
 			_add_aa_gun(Vector3(110.0, 0.0, 155.0), false)
 
@@ -8471,9 +8473,7 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					Vector3(120.0, 0.0, 105.0) + _mission_offset,
 				]
 			_add_vehicle(Vehicle.Kind.TANK, tank_box, randf_range(5.2, 6.2), true, true)
-			_mission_targets_total += 1
 			_add_vehicle(Vehicle.Kind.APC, apc_box, randf_range(9.8, 11.2), true, true)
-			_mission_targets_total += 1
 
 			if Global.difficulty == Global.Difficulty.ACE:
 				var bmp_box := [
@@ -8486,7 +8486,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 						Vector3(220.0, 0.0, -45.0) + _mission_offset,
 					]
 				_add_vehicle(Vehicle.Kind.BMP, bmp_box, 8.6, true, true)
-				_mission_targets_total += 1
 
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				var mlrs_box := [
@@ -8499,7 +8498,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 						Vector3(-130.0, 0.0, 190.0) + _mission_offset,
 					]
 				_add_vehicle(Vehicle.Kind.TRUCK, mlrs_box, 6.4, true, false, 0.0, true, "mlrs")
-				_mission_targets_total += 1
 
 			var p1_pos := Vector3(randf_range(-115.0, -82.0), 0.0, randf_range(88.0, 118.0)) + _mission_offset
 			var p2_pos := Vector3(randf_range(82.0, 118.0), 0.0, randf_range(-42.0, -16.0)) + _mission_offset
@@ -8528,7 +8526,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				h_speed *= 1.06
 			var heli_pts := _loop_waypoints(h_center_x, h_center_z, h_radius, 8, 0.2)
 			_add_vehicle(Vehicle.Kind.HELI, heli_pts, h_speed, true, true, h_height)
-			_mission_targets_total += 1
 
 			var sam_rot := randf_range(-0.4, 0.4)
 			var sam_box := [
@@ -8545,7 +8542,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					Vector3(135.0, 0.0, 75.0) + _mission_offset,
 				]
 			_add_vehicle(Vehicle.Kind.SAM, sam_box, 4.2, true, true)
-			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				var spaag_box := [
 					Vector3(-85.0, 0.0, 105.0) + _mission_offset,
@@ -8557,7 +8553,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 						Vector3(-150.0, 0.0, 150.0) + _mission_offset,
 					]
 				_add_vehicle(Vehicle.Kind.SAM, spaag_box, 4.4, true, true, 0.0, true, "spaag")
-				_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var m3_bmp := [
 					Vector3(-200.0, 0.0, -40.0) + _mission_offset,
@@ -8567,7 +8562,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					Vector3(62.0, 0.0, 14.0) + _mission_offset,
 				]
 				_add_vehicle(Vehicle.Kind.BMP, m3_bmp, 8.4, true, true)
-				_mission_targets_total += 1
 			_add_aa_gun(Vector3(-175.0, 0.0, 45.0) if frontline_map == "lis_forest_freestyle" \
 					else Vector3(-56.0, 0.0, 42.0), false)
 			_add_aa_gun(Vector3(165.0, 0.0, -75.0) if frontline_map == "lis_forest_freestyle" \
@@ -8617,7 +8611,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					randf_range(AIR_MISSION_SHAHED_SPEED.x,
 							AIR_MISSION_SHAHED_SPEED.y) * sh_speed_mul,
 					true, false, sh1_alt)
-			_mission_targets_total += 1
 
 			var p_pts2 := [
 				Vector3(120.0, 0.0, 24.0).rotated(Vector3.UP, -ang) + _mission_offset,
@@ -8640,7 +8633,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					randf_range(AIR_MISSION_SHAHED_SPEED.x,
 							AIR_MISSION_SHAHED_SPEED.y) * sh_speed_mul,
 					true, false, sh2_alt)
-			_mission_targets_total += 1
 
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				var recon_pts := [
@@ -8656,7 +8648,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					]
 				_add_vehicle(Vehicle.Kind.SHAHED, recon_pts, Vehicle.RECON_ORBIT_SPEED,
 						true, false, randf_range(65.0, 95.0), true, "recon_uav")
-				_mission_targets_total += 1
 
 			var m4_sam := [
 				Vector3(-210.0, 0.0, -80.0) + _mission_offset,
@@ -8666,7 +8657,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				Vector3(randf_range(50.0, 72.0), 0.0, randf_range(40.0, 65.0)) + _mission_offset,
 			]
 			_add_vehicle(Vehicle.Kind.SAM, m4_sam, 4.5, true, true)
-			_mission_targets_total += 1
 
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				var m4_bmp := [
@@ -8677,7 +8667,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					Vector3(randf_range(-82.0, -58.0), 0.0, randf_range(12.0, 32.0)) + _mission_offset,
 				]
 				_add_vehicle(Vehicle.Kind.BMP, m4_bmp, 9.2, true, true)
-				_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var m4_apc := [
 					Vector3(-185.0, 0.0, 120.0) + _mission_offset,
@@ -8687,7 +8676,6 @@ func _spawn_combat_mission(mission_id: int) -> void:
 					Vector3(68.0, 0.0, -18.0) + _mission_offset,
 				]
 				_add_vehicle(Vehicle.Kind.APC, m4_apc, 9.6, true, true, 0.0, true, "btr8")
-				_mission_targets_total += 1
 			_add_aa_gun(Vector3(-180.0, 0.0, 25.0) if frontline_map == "lis_forest_freestyle" \
 					else Vector3(-68.0, 0.0, 26.0), false)
 			_add_aa_gun(Vector3(185.0, 0.0, 50.0) if frontline_map == "lis_forest_freestyle" \
@@ -8697,7 +8685,7 @@ func _spawn_combat_mission(mission_id: int) -> void:
 	if frontline_map != "" and mission_id != 1:
 		_spawn_frontline_bonus_targets()
 
-	print("[BigLevel] spawned Combat Mission %d/4 with %d required targets" % [
+	print("[BigLevel] spawned Combat Mission %d/20 with %d required targets" % [
 		mission_id, _mission_targets_total
 	])
 
@@ -9088,7 +9076,6 @@ func _spawn_destructible_buildings(count: int, radius_min: float,
 
 func _on_building_destroyed(points: int) -> void:
 	_score += points
-	_payload_hits += 1
 	if Global.play_mode == Global.PlayMode.COMBAT:
 		var combat := get_node_or_null("CombatSystem")
 		if combat != null and combat.has_method("add_bonus_score"):
@@ -9100,6 +9087,10 @@ func _on_building_destroyed(points: int) -> void:
 
 
 func _try_auto_refill_ammo() -> void:
+	# A strike consumes the aircraft. A kill may replenish stores only
+	# on a surviving craft, never during the detonation/respawn interval.
+	if _airframe_consumed_this_life or _mission_finished:
+		return
 	if GameSettings == null or not GameSettings.is_auto_refill_ammo_enabled():
 		return
 	var d := get_node_or_null("Drone")
@@ -9558,14 +9549,20 @@ func _on_reb_failsafe(active: bool) -> void:
 		_set_flash("ЗВ'ЯЗОК ВІДНОВЛЕНО")
 
 
-func notify_weapon_hit(killed: bool = false) -> void:
-	if killed:
-		_weapon_hit_killed = true
-		_weapon_hit_timer = 0.28
-	else:
-		if _weapon_hit_timer <= 0.0:
-			_weapon_hit_killed = false
-		_weapon_hit_timer = maxf(_weapon_hit_timer, 0.18)
+func notify_weapon_hit(killed: bool = false, wounded: bool = false, payload: bool = false) -> void:
+	if _mission_finished:
+		return
+	if payload:
+		_payload_hits += 1
+	_weapon_hit_killed = killed
+	_weapon_hit_timer = 0.28 if killed else 0.18
+	if _hit_status != null:
+		var text := _txt("ЗНИЩЕНО", "DESTROYED") if killed else _txt("ВРАЖЕНО", "HIT")
+		if killed and wounded:
+			text += _txt(" · ІНШІ ВРАЖЕНО", " · OTHERS HIT")
+		_hit_status.text = text
+		_hit_status.show()
+		_hit_status_timer.start()
 	if _weapon_reticle != null and is_instance_valid(_weapon_reticle):
 		_weapon_reticle.queue_redraw()
 
@@ -9581,6 +9578,26 @@ func _setup_weapon_reticle() -> void:
 	_weapon_reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_weapon_reticle.draw.connect(_draw_weapon_reticle)
 	_hud.add_child(_weapon_reticle)
+	_hit_status = Label.new()
+	_hit_status.name = "HitStatus"
+	_hit_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hit_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hit_status.add_theme_font_override("font", VoltThemeScript.font_mono())
+	_hit_status.add_theme_font_size_override("font_size", 24)
+	_hit_status.add_theme_constant_override("outline_size", 6)
+	_hit_status.add_theme_color_override("font_outline_color", Color.BLACK)
+	_weapon_reticle.add_child(_hit_status)
+	_hit_status.set_anchors_preset(Control.PRESET_CENTER)
+	_hit_status.offset_left = -240.0
+	_hit_status.offset_right = 240.0
+	_hit_status.offset_top = 42.0
+	_hit_status.offset_bottom = 84.0
+	_hit_status.hide()
+	_hit_status_timer = Timer.new()
+	_hit_status_timer.one_shot = true
+	_hit_status_timer.wait_time = 1.2
+	_hit_status_timer.timeout.connect(_hit_status.hide)
+	_hit_status.add_child(_hit_status_timer)
 
 
 func _draw_weapon_reticle() -> void:
@@ -11453,6 +11470,8 @@ func _poll_payload_switch_edges() -> void:
 
 
 func _drop_fpv_payload() -> void:
+	if _mission_finished or _victory_scheduled or _airframe_consumed_this_life:
+		return
 	if is_operator_launch_active() or is_catapult_launch_active():
 		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
@@ -11590,7 +11609,9 @@ func _hide_fpv_payload() -> void:
 ## the bomber's drop).  Detonates the drone's warhead where it is, damages every
 ## combat target in the blast radius and respawns the operator after a short
 ## pause.  Bombers with a physical drop are told to use the drop button.
-func _activate_fpv_payload(direct_contact: bool = false) -> void:
+func _activate_fpv_payload(contact: Node = null) -> void:
+	if _mission_finished or _victory_scheduled or _airframe_consumed_this_life:
+		return
 	if is_operator_launch_active() or is_catapult_launch_active():
 		return
 	if _has_mounted_weapon():
@@ -11621,27 +11642,18 @@ func _activate_fpv_payload(direct_contact: bool = false) -> void:
 			cs.set("ammo", 0)
 			if cs.has_method("_update_hud"):
 				cs.call("_update_hud")
-	var hits_before := _payload_hits
 	var at := drone.global_position
-	var blast := 10.5
-	var dmg := 1350.0
-	var explosion := ExplosionScript.spawn(self, at + Vector3.UP * 0.4, blast, dmg)
-	if direct_contact:
-		_show_strike_feedback(true, false)
+	var explosion := ExplosionScript.spawn(self, at + Vector3.UP * 0.4, WARHEAD_RADIUS, WARHEAD_DAMAGE)
 	if explosion != null:
+		explosion.direct_target = ExplosionScript.damage_owner(contact)
+		explosion.payload_strike = true
 		explosion.damage_resolved.connect(_show_strike_feedback, CONNECT_ONE_SHOT)
 	CombatSfxScript.play_boom(self, at, 6.0, true, true)
 	Haptics.trigger_explosion(1.15)
 	var has_next_airframe := consume_sortie_airframe("STRIKE")
+	_airframe_consumed_this_life = true
 	_set_flash(_txt("БЧ АКТИВОВАНО", "WARHEAD DETONATED") if has_next_airframe else _txt("БЧ АКТИВОВАНО · ОСТАННІЙ БОРТ", "WARHEAD DETONATED · FINAL AIRFRAME"))
-	var targets_done := _mission_targets_total > 0 and _mission_targets_destroyed >= _mission_targets_total
 	var kc_active_now := _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active()
-	if (_payload_hits > hits_before or targets_done) \
-			and not kc_active_now:
-		_maybe_trigger_kill_cam(at, true)
-		kc_active_now = _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active()
-	if kc_active_now and targets_done:
-		_pending_combat_complete = true
 	# Take the drone out of the simulation without triggering a crash message.
 	drone.visible = false
 	drone.set_deferred("freeze", true)
@@ -11955,6 +11967,8 @@ func open_drone_switcher() -> void:
 
 
 func switch_drone_in_mission(new_preset: int) -> bool:
+	if _mission_finished or _victory_scheduled or (_airframes_limited() and _sortie_airframes_left <= 0):
+		return false
 	if new_preset < 0 or new_preset >= DroneCatalog.count():
 		return false
 	var is_combat_or_ct := Global.play_mode == Global.PlayMode.COMBAT \
@@ -12321,8 +12335,8 @@ func _build_chain_briefing() -> void:
 	panel.add_child(box)
 
 	var code := Label.new()
-	code.text = _txt("БРИФІНГ КАМПАНІЇ  ·  TAC-0%d / 4",
-			"CAMPAIGN BRIEFING  ·  TAC-0%d / 4") % Global.combat_mission
+	code.text = _txt("БРИФІНГ КАМПАНІЇ  ·  TAC-%02d / 20",
+			"CAMPAIGN BRIEFING  ·  TAC-%02d / 20") % Global.combat_mission
 	code.add_theme_font_override("font", VoltThemeScript.font_mono())
 	code.add_theme_font_size_override("font_size", 13)
 	code.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
@@ -12396,29 +12410,15 @@ func _build_chain_briefing() -> void:
 
 
 func _mission_chain_tasks(mission_id: int) -> String:
-	match mission_id:
-		1:
-			return _txt(
-				"ЗАВДАННЯ: виявити та знищити 6 піхотинців у лісосмузі.\nЦІЛІ: піхота, окопи, кулеметні точки.",
-				"MISSION: Locate and neutralize six infantry in the tree line.\nTARGETS: infantry, trenches, and machine-gun positions.")
-		2:
-			return _txt(
-				"ЗАВДАННЯ: знищити ОБТ та БТР, що маневрують біля заводу.\nЦІЛІ: 2 одиниці бронетехніки + піхота прикриття.",
-				"MISSION: Destroy the MBT and APC maneuvering near the plant.\nTARGETS: two armored vehicles with infantry escort.")
-		3:
-			return _txt(
-				"ЗАВДАННЯ: перехопити ударний гелікоптер і знищити мобільну ППО.\nЦІЛІ: гелікоптер, ЗРК, прикриття.",
-				"MISSION: Intercept the attack helicopter and destroy the mobile air-defense unit.\nTARGETS: helicopter, SAM system, and escort.")
-		_:
-			return _txt(
-				"ЗАВДАННЯ: перехопити два ударних БПЛА «Дельта-Х» на маршруті.\nЦІЛІ: 2 БПЛА, ЗРК і БМП прикриття.",
-				"MISSION: Intercept two Delta-X strike UAVs along their route.\nTARGETS: two UAVs, a SAM system, and an IFV escort.")
+	var row := MissionCatalog.get_campaign_entry(mission_id)
+	return _txt("ЗАВДАННЯ: %s\nОбов’язкових цілей: %d", "MISSION: %s\nRequired targets: %d") % [
+		row["win_en" if _is_en() else "win_ua"], _mission_targets_total]
 
 
 func _mission_phase_plan_text(_mission_id: int) -> String:
 	return _txt(
-		"ФАЗИ: РОЗВІДКА (підлетіти до зони та утримати 3 с) → УДАР (знищити цілі) → ВИХІД (повернутися в зону евакуації).",
-		"PHASES: RECON (reach and hold the zone for 3 s) → STRIKE (destroy the targets) → EXFIL (return to the extraction zone).")
+		"ФАЗИ: РОЗВІДКА (утримуйте зону 3 с) → УДАР (знищте всі обов’язкові цілі).",
+		"PHASES: RECON (hold the zone for 3 s) → STRIKE (destroy all required targets).")
 
 
 func _show_chain_briefing() -> void:
@@ -12683,7 +12683,7 @@ func _process(delta: float) -> void:
 			_weapon_reticle.queue_redraw()
 	if _bomb_cooldown > 0.0:
 		_bomb_cooldown = maxf(_bomb_cooldown - delta, 0.0)
-	if _mission_started and not _mission_finished and not is_operator_launch_active():
+	if _mission_started and not _mission_finished and not _victory_scheduled and not is_operator_launch_active():
 		_mission_time += delta
 		if Global.play_mode == Global.PlayMode.COMBAT and not _kamikaze_wave_triggered:
 			_maybe_trigger_kamikaze_wave()
@@ -13153,10 +13153,9 @@ func _update_hud() -> void:
 			var time_str: String = _format_countdown(time_left) if _mission_started else ready_word
 			var spec := MissionCatalog.get_spec(Global.play_mode, Global.combat_mission, Global.special_mission,
 					frontline_map, MenuUI.is_english(), Global.difficulty)
-			var reward_cr := int(spec.get("reward_coins", 180))
 			if Global.special_mission > 0:
 				var sdetail := ""
-				var st_step := "1/2"
+				var st_step := "1/1"
 				match Global.special_mission:
 					1:
 						sdetail = "%s %d/%d" % [
@@ -13182,35 +13181,18 @@ func _update_hud() -> void:
 					_:
 						sdetail = "%s %d/%d" % [
 							_txt("ЦІЛІ", "TARGETS"), _mission_targets_destroyed, _mission_targets_total]
-						st_step = "2/2" if _special_extract_active else "1/2"
+						if Global.special_mission == 10:
+							sdetail += _txt(" · ПРОРИВИ %d/%d", " · BREACHES %d/%d") % [_intercept_leaks, MISSILE_MAX_LEAKS]
 				var craft_tag := (" · %s %d/%d" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]) if _airframes_limited() else ""
-				_set_hud_label_text("%s · %s %s\n%s\n%s%s · +%d CR" % [
+				_set_hud_label_text("%s · %s %s\n%s\n%s%s" % [
 					str(spec.get("code", "OP")), _txt("ЕТАП", "STG"), st_step,
-					sdetail, time_str, craft_tag, reward_cr])
+					sdetail, time_str, craft_tag])
 				return
-			var detail := ""
-			match Global.combat_mission:
-				1:
-					detail = "%s %d/%d" % [
-						_txt("ПІХОТА", "INFANTRY"), _mission_targets_destroyed, _mission_targets_total]
-				2:
-					detail = "%s %d/1 · %s %d/1" % [
-						_txt("ТАНК", "TANK"), int(_kills.get(Vehicle.Kind.TANK, 0)),
-						_txt("БТР", "APC"), int(_kills.get(Vehicle.Kind.APC, 0))]
-				3:
-					detail = "%s %d/1 · %s %d/1" % [
-						_txt("ГЕЛІ", "HELI"), int(_kills.get(Vehicle.Kind.HELI, 0)),
-						_txt("ЗРК", "SAM"), int(_kills.get(Vehicle.Kind.SAM, 0))]
-				4:
-					detail = "%s %d/2 · %s %d/2" % [
-						_txt("БПЛА", "UAV"), int(_kills.get(Vehicle.Kind.SHAHED, 0)),
-						_txt("ППО", "ADA"), int(_kills.get(Vehicle.Kind.SAM, 0)) + int(_kills.get(Vehicle.Kind.BMP, 0))]
-				_:
-					detail = "%s %d/1" % [_txt("ГЕС", "HYDRO"), int(_kills.get("HYDRO_PLANT", 0))]
+			var detail := _txt("ЗНИЩЕНО ЦІЛЕЙ", "TARGETS DESTROYED")
 			var craft_info := (" · %s %d/%d" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]) if _airframes_limited() else ""
-			_set_hud_label_text("%s · %s · %s\n%s (%d/%d)\n%s%s · +%d CR" % [
-				str(spec.get("code", "TAC-0%d" % Global.combat_mission)), _mission_phase_name(), Global.get_difficulty_name(),
-				detail, _mission_targets_destroyed, _mission_targets_total, time_str, craft_info, reward_cr])
+			_set_hud_label_text("%s · %s · %s\n%s (%d/%d)\n%s%s" % [
+				str(spec.get("code", "TAC-%02d" % Global.combat_mission)), _mission_phase_name(), Global.get_difficulty_name(),
+				detail, _mission_targets_destroyed, _mission_targets_total, time_str, craft_info])
 
 
 func _input(event: InputEvent) -> void:
@@ -13645,8 +13627,7 @@ func _setup_warhead_sensor() -> void:
 		drone.remove_child(old)
 		old.queue_free()
 	var p := DroneCatalog.preset(Global.drone_preset)
-	var strike := bool(p.get("kamikaze", false)) and bool(p.get("combat", false)) \
-			and not bool(p.get("has_drop", false))
+	var strike := bool(p.get("kamikaze", false)) and bool(p.get("combat", false))
 	if not strike:
 		return
 	var area := Area3D.new()
@@ -13701,7 +13682,7 @@ func try_strike_warhead_contact(body: Node, speed: float) -> bool:
 	var min_spd := 2.5 if hit_target else 7.0
 	if not strike or speed < min_spd:
 		return false
-	_try_kamikaze_impact(speed, hit_target)
+	_try_kamikaze_impact(speed, body)
 	return _payload_dropped
 
 
@@ -13718,7 +13699,7 @@ func _on_warhead_sensor_body_entered(body: Node) -> void:
 	var speed := _contact_speed(drone)
 	if OS.has_environment("DRONE_KAMIKAZE_TEST"):
 		print("[KAMTEST] sensor entered by ", body.name, " speed=", speed)
-	_try_kamikaze_impact(speed, _is_combat_target_body(body))
+	_try_kamikaze_impact(speed, body)
 
 
 func _contact_speed(drone: Drone) -> float:
@@ -13743,7 +13724,7 @@ func _on_drone_body_entered(body: Node) -> void:
 	var speed := _contact_speed(drone)
 	if OS.has_environment("DRONE_KAMIKAZE_TEST"):
 		print("[KAMTEST] rigid body contact with ", body.name, " speed=", speed)
-	_try_kamikaze_impact(speed, _is_combat_target_body(body))
+	_try_kamikaze_impact(speed, body)
 
 
 func _check_freestyle_gate_sweep(prev_pos: Vector3, drone_body: Drone) -> void:
@@ -13760,7 +13741,8 @@ func _check_freestyle_gate_sweep(prev_pos: Vector3, drone_body: Drone) -> void:
 		_on_ring_entered(drone_body, active_ring)
 
 
-func _try_kamikaze_impact(impact_speed: float, target_hit: bool = false) -> void:
+func _try_kamikaze_impact(impact_speed: float, body: Node = null) -> void:
+	var target_hit := _is_combat_target_body(body)
 	if is_operator_launch_active() or is_catapult_launch_active():
 		return
 	if _has_mounted_weapon():
@@ -13794,7 +13776,9 @@ func _try_kamikaze_impact(impact_speed: float, target_hit: bool = false) -> void
 		return
 	if not (drone.get("_was_airborne") == true):
 		return
-	_activate_fpv_payload(target_hit)
+	_activate_fpv_payload(body if target_hit else null)
+	if not _payload_dropped:
+		return
 	# One authoritative blast: silence CombatSystem's separate crash/target
 	# handler for the remainder of this sortie.  It resets on respawn.
 	if combat != null and combat.get("_lost") != null:

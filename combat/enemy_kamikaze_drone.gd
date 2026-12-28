@@ -52,6 +52,9 @@ var is_primary_target: bool = true
 var impacted_player: bool = false
 var phase: int = Phase.SPAWN
 var health: float = 1.0
+var is_destroyed: bool:
+	get:
+		return phase == Phase.FALLING or phase == Phase.DEAD
 var _target: Node3D = null
 var _model: Node3D = null
 var _props: Array[Node3D] = []
@@ -211,6 +214,7 @@ func deploy_from_pool(spawn_pos: Vector3, primary: bool = false, face_pos: Vecto
 	if not is_inside_tree() or not spawn_pos.is_finite():
 		return
 	dormant_pooled = false
+	remove_meta("kill_credited")
 	health = max_health
 	phase = Phase.SPAWN
 	_exploded = false
@@ -901,9 +905,11 @@ func _ready_damage_trail() -> void:
 
 
 func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO) -> void:
+	if amount <= 0.0 or not is_finite(amount):
+		return
 	if phase == Phase.FALLING or phase == Phase.DEAD:
 		return
-	health -= amount
+	health = maxf(0.0, health - amount)
 	if OS.has_environment("DRONE_KAMIKAZE_DEBUG"):
 		print("[KAMIKAZE] hit remaining=", health)
 	if health <= 0.0:
@@ -916,6 +922,7 @@ func _impact() -> void:
 	if not is_inside_tree() or not is_instance_valid(self):
 		return
 	phase = Phase.DEAD
+	health = 0.0
 	set_deferred("collision_layer", 0)
 	set_deferred("collision_mask", 0)
 	if _target != null and is_instance_valid(_target) and _target.is_inside_tree():

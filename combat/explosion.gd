@@ -15,7 +15,10 @@ const BINBUN_AIR := "res://Assets/BinbunVFX_Vol2/ExplosionFX/effects/air/vfx_air
 ## could only be hit by a perfect physical contact.
 const AIR_TARGET_BLAST_SCALE := 1.45
 const AIR_TARGET_BLAST_BONUS := 2.0
-const COMBAT_COLLISION_MASK := 0xFFFFFFFF
+enum DamageResult { MISS, HIT, DESTROYED }
+
+var direct_target: Node3D
+var payload_strike := false
 
 var radius := 8.0
 var damage := 450.0
@@ -139,6 +142,8 @@ static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8
 		explosion.silent = is_silent
 		explosion._age = 0.0
 		explosion._damage_pending = true
+		explosion.direct_target = null
+		explosion.payload_strike = false
 		explosion.visible = true
 		explosion.set_meta("_pending_world_pos", world_position)
 		if in_phys:
@@ -241,118 +246,64 @@ func _release_to_pool() -> void:
 	_explosion_pool.append(self)
 
 
-static func _resolve_damageable_target(obj: Object) -> Object:
-	if obj == null or not is_instance_valid(obj):
+static func damage_owner(obj: Object) -> Node3D:
+	if not is_instance_valid(obj) or not obj is Node3D:
 		return null
-	if obj.has_method("take_damage"):
-		return obj
-	if obj is Area3D:
-		var p := (obj as Area3D).get_parent()
-		if p != null and is_instance_valid(p) and p.has_method("take_damage"):
-			return p
-	return null
-
-
-static func _is_combat_node(obj: Object) -> bool:
-	if obj == null or not is_instance_valid(obj) or not (obj is Node):
-		return false
-	var n := obj as Node
-	for grp in ["combat_target", "enemy_infantry", "enemy_kamikaze", "air_target"]:
-		if n.is_in_group(grp):
-			return true
-	return false
+	if obj is Area3D and not obj.has_method("take_damage"):
+		obj = obj.get_parent()
+	if not is_instance_valid(obj) or not obj.has_method("take_damage"):
+		return null
+	var landmark: Variant = obj.get("landmark")
+	return landmark if is_instance_valid(landmark) else obj
 
 
 static func _is_target_dead(obj: Object) -> bool:
-	if obj == null or not is_instance_valid(obj):
-		return true
-	if obj is Node and (obj as Node).is_queued_for_deletion():
-		return true
-	if obj.get("is_destroyed") == true:
-		return true
-	var ph: Variant = obj.get("phase")
-	if ph != null and (int(ph) == 5 or int(ph) == 6):
-		return true
-	var hp: Variant = obj.get("health")
-	if hp != null and float(hp) <= 0.0:
-		return true
-	return false
+	return not is_instance_valid(obj) or obj.is_queued_for_deletion() \
+			or obj.get("is_destroyed") == true or obj.get("health") == null or obj.health <= 0.0
+
+
+## Only an actual HP transition produces a hit. Armor, immunity and proxies
+## are resolved by the same entity that emits the destruction signal.
+static func apply_hit(target: Node3D, amount: float, point: Vector3) -> DamageResult:
+	if amount <= 0.0 or not is_finite(amount) or _is_target_dead(target):
+		return DamageResult.MISS
+	var before: float = target.health
+	target.take_damage(amount, point)
+	if target.health >= before:
+		return DamageResult.MISS
+	return DamageResult.DESTROYED if target.health <= 0.0 else DamageResult.HIT
 
 
 func _apply_damage() -> void:
-	if damage <= 0.0 or not is_inside_tree():
+	if not is_inside_tree():
 		return
-	var w3d := get_world_3d()
-	if w3d == null or w3d.direct_space_state == null:
+	if damage <= 0.0 or not is_finite(damage):
+		damage_resolved.emit(false, false)
 		return
-	var space := w3d.direct_space_state
-	var shape := SphereShape3D.new()
-	shape.radius = radius
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = shape
-	query.transform = Transform3D(Basis.IDENTITY, global_position)
-	query.collision_mask = COMBAT_COLLISION_MASK
-	query.collide_with_bodies = true
-	query.collide_with_areas = true
-	var seen: Dictionary = {}
+	var tree := get_tree()
 	var any_hit := false
 	var any_killed := false
-	for hit in space.intersect_shape(query, 256):
-		var body := _resolve_damageable_target(hit.get("collider"))
-		if body == null or not _is_combat_node(body):
+	var any_wounded := false
+	# The combat group contains HP owners and collider proxies. Iterate owners
+	# once, independent of the number of overlapping physics shapes.
+	for target in tree.get_nodes_in_group("combat_target"):
+		if not target is Node3D or not target.is_inside_tree() or target.get_world_3d() != get_world_3d() \
+				or target.get("landmark") != null or _is_target_dead(target):
 			continue
-		var id: int = body.get_instance_id()
-		if seen.has(id):
-			continue
-		var owner_ref: Variant = body.get("landmark")
-		if owner_ref is Object and is_instance_valid(owner_ref) and seen.has(owner_ref.get_instance_id()):
-			continue
-		seen[id] = true
-		if owner_ref is Object and is_instance_valid(owner_ref):
-			seen[owner_ref.get_instance_id()] = true
-		var center: Vector3 = (body as Node3D).global_position + Vector3.UP * 0.8
-		var distance := global_position.distance_to(center)
-		var falloff := clampf(1.0 - distance / maxf(radius, 0.01), 0.15, 1.0)
-		var was_dead := _is_target_dead(body)
-		body.take_damage(damage * falloff, global_position)
-		if not was_dead:
-			any_hit = true
-			if _is_target_dead(body):
-				any_killed = true
-	# Direct distance sweep guarantees infantry/targets near dense geometry
-	# still receive splash damage even if physics shape overlap hits saturate.
-	var tree := get_tree()
-	if tree != null:
-		for target in tree.get_nodes_in_group("combat_target"):
-			if target == null or not is_instance_valid(target) or not (target is Node3D):
-				continue
-			if not target.has_method("take_damage"):
-				continue
-			var id: int = target.get_instance_id()
-			if seen.has(id):
-				continue
-			var owner_ref: Variant = target.get("landmark")
-			if owner_ref is Object and is_instance_valid(owner_ref) and seen.has(owner_ref.get_instance_id()):
-				continue
-			var effective_radius := radius
+		var amount := damage
+		if target != direct_target:
+			var reach := radius
 			if target.is_in_group("air_target"):
-				effective_radius = radius * AIR_TARGET_BLAST_SCALE + AIR_TARGET_BLAST_BONUS
-			var max_dist := effective_radius + 1.0
-			var center: Vector3 = (target as Node3D).global_position + Vector3.UP * 0.8
-			var distance := global_position.distance_to(center)
-			if distance > max_dist:
+				reach = radius * AIR_TARGET_BLAST_SCALE + AIR_TARGET_BLAST_BONUS
+			var distance := global_position.distance_to(target.global_position + Vector3.UP * 0.8)
+			if radius <= 0.0 or distance >= reach:
 				continue
-			seen[id] = true
-			if owner_ref is Object and is_instance_valid(owner_ref):
-				seen[owner_ref.get_instance_id()] = true
-			var falloff := clampf(1.0 - distance / maxf(effective_radius, 0.01),
-					0.25 if target.is_in_group("air_target") else 0.15, 1.0)
-			var t_was_dead := _is_target_dead(target)
-			target.take_damage(damage * falloff, global_position)
-			if not t_was_dead:
-				any_hit = true
-				if _is_target_dead(target):
-					any_killed = true
+			amount *= 1.0 - distance / reach
+		var result := apply_hit(target, amount, global_position)
+		any_hit = any_hit or result != DamageResult.MISS
+		any_killed = any_killed or result == DamageResult.DESTROYED
+		any_wounded = any_wounded or result == DamageResult.HIT
+	if tree != null:
 		var alert_dist := maxf(radius * 2.4, 24.0)
 		for soldier in tree.get_nodes_in_group("enemy_infantry"):
 			if soldier == null or not is_instance_valid(soldier) or not (soldier is Node3D):
@@ -360,14 +311,14 @@ func _apply_damage() -> void:
 			if (soldier as Node3D).global_position.distance_to(global_position) <= alert_dist:
 				if soldier.has_method("notify_blast"):
 					soldier.call("notify_blast", global_position, alert_dist)
-	damage_resolved.emit(any_hit, any_killed)
-	if damage > 0.0 and any_hit:
+	var receiver := get_parent()
+	if not receiver.has_method("notify_weapon_hit"):
+		receiver = tree.current_scene
+	if any_hit:
 		CombatSfxScript.play_target_hit(get_parent(), global_position, any_killed, true)
-		var scene := tree.current_scene if tree != null else null
-		if scene != null and is_instance_valid(scene) and scene.has_method("notify_weapon_hit"):
-			scene.call("notify_weapon_hit", any_killed)
-		elif get_parent() != null and is_instance_valid(get_parent()) and get_parent().has_method("notify_weapon_hit"):
-			get_parent().call("notify_weapon_hit", any_killed)
+		if is_instance_valid(receiver) and receiver.has_method("notify_weapon_hit"):
+			receiver.call("notify_weapon_hit", any_killed, any_wounded, payload_strike)
+	damage_resolved.emit(any_hit, any_killed)
 	_push_drone()
 
 
@@ -384,7 +335,7 @@ func _push_drone() -> void:
 	var body := drone as RigidBody3D
 	var distance := body.global_position.distance_to(global_position)
 	var reach := radius * 1.6
-	if distance > reach:
+	if reach <= 0.0 or distance >= reach:
 		return
 	var strength := 5.0 * clampf(1.0 - distance / reach, 0.0, 1.0) * body.mass
 	var dir := (body.global_position - global_position).normalized()

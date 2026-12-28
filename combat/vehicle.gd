@@ -3249,6 +3249,8 @@ func _armor_mitigation(hit_position: Vector3, weak_mult: float) -> float:
 
 
 func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
+	if amount <= 0.0 or not is_finite(amount):
+		return
 	if is_destroyed or not is_inside_tree() or not is_instance_valid(self):
 		return
 	var parent := get_parent()
@@ -3256,7 +3258,7 @@ func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 	var multiplier := _weak_spot_multiplier(hit_position)
 	var armor_scale := _armor_mitigation(hit_position, multiplier)
 	var applied := amount * multiplier * armor_scale
-	health -= applied
+	health = maxf(0.0, health - applied)
 	var hp_ratio := health / maxf(max_health, 1.0)
 	if hp_ratio < 0.68 and hp_ratio > 0.0 and not _smoke_started:
 		_smoke_started = true

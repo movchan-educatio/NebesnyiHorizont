@@ -1785,11 +1785,13 @@ func _muzzle_flash(position: Vector3) -> void:
 
 
 func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
+	if amount <= 0.0 or not is_finite(amount):
+		return
 	if is_destroyed or not is_inside_tree() or not is_instance_valid(self):
 		return
 	var parent := get_parent()
 	var valid_parent := parent != null and is_instance_valid(parent) and parent.is_inside_tree()
-	health -= amount
+	health = maxf(0.0, health - amount)
 	if hit_position != Vector3.ZERO and health > 0.0 and valid_parent:
 		ExplosionScript.spark_burst(parent, hit_position)
 	var now := Time.get_ticks_msec()

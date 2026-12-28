@@ -25,8 +25,6 @@ static var _pool: Array = []
 static var _active_tracers: Array = []
 static var _air_targets_cache: Array = []
 static var _air_targets_cache_ms: int = -1000
-static var _ground_targets_cache: Array = []
-static var _ground_targets_cache_ms: int = -1000
 const POOL_CAP := 64
 ## When true the tracer belongs to the player: it ignores the Drone and
 ## damages anything with take_damage() instead.
@@ -35,7 +33,6 @@ var visible_tracer := true
 var is_pellet := false
 var _pooled := false
 var _extra_groups: Array = []
-var _first_step := true
 
 
 static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: float,
@@ -279,38 +276,9 @@ static func _is_combat_area(area: Area3D) -> bool:
 	return false
 
 
-static func _resolve_damageable_target(obj: Object) -> Object:
-	if obj == null or not is_instance_valid(obj):
-		return null
-	if obj.has_method("take_damage"):
-		return obj
-	if obj is Area3D:
-		var p := (obj as Area3D).get_parent()
-		if p != null and is_instance_valid(p) and p.has_method("take_damage"):
-			return p
-	return null
-
-
-static func _is_target_dead(obj: Object) -> bool:
-	if obj == null or not is_instance_valid(obj):
-		return true
-	if obj is Node and (obj as Node).is_queued_for_deletion():
-		return true
-	if obj.get("is_destroyed") == true:
-		return true
-	var ph: Variant = obj.get("phase")
-	if ph != null and (int(ph) == 5 or int(ph) == 6):
-		return true
-	var hp: Variant = obj.get("health")
-	if hp != null and float(hp) <= 0.0:
-		return true
-	return false
-
-
 func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 		from_shooter: CollisionObject3D, inherit_vel: Vector3 = Vector3.ZERO) -> void:
 	global_position = origin
-	_first_step = true
 	if direction.length_squared() < 0.0001 or speed < 0.5:
 		release_to_pool()
 		return
@@ -320,6 +288,7 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 	_ray_query.collision_mask = COMBAT_COLLISION_MASK
 	_ray_query.collide_with_bodies = true
 	_ray_query.collide_with_areas = true
+	_ray_query.hit_from_inside = player_friendly
 	if shooter != null and is_instance_valid(shooter):
 		_ray_query.exclude = _collect_shooter_exclude_rids(shooter)
 	else:
@@ -362,86 +331,6 @@ func _ready() -> void:
 	_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_glow.visible = visible_tracer
 	add_child(_glow)
-
-
-func _find_air_target_segment_hit(from: Vector3, to: Vector3) -> Dictionary:
-	var tree := get_tree()
-	if tree == null:
-		return {}
-	var best_node: Node3D = null
-	var best_dist_sq := INF
-	var best_point := to
-	for raw in get_cached_air_targets(tree):
-		var n := raw as Node3D
-		if n == null or not is_instance_valid(n) or not n.is_inside_tree():
-			continue
-		if n == shooter or not n.has_method("take_damage"):
-			continue
-		if n.get("is_destroyed") == true or n.get("phase") == 5 or n.get("phase") == 6:
-			continue
-		var center := n.global_position
-		var hit_r := 1.95 if n.is_in_group("enemy_kamikaze") else 2.35
-		var closest := Geometry3D.get_closest_point_to_segment(center, from, to)
-		if closest.distance_squared_to(center) <= hit_r * hit_r:
-			var d2 := from.distance_squared_to(closest)
-			if d2 < best_dist_sq:
-				best_dist_sq = d2
-				best_node = n
-				best_point = closest
-	if best_node != null:
-		return {"collider": best_node, "position": best_point}
-	return {}
-
-
-static func get_cached_ground_targets(tree: SceneTree) -> Array:
-	if tree == null:
-		return []
-	var now := Time.get_ticks_msec()
-	if now - _ground_targets_cache_ms >= 140 or _ground_targets_cache.is_empty():
-		_ground_targets_cache_ms = now
-		_ground_targets_cache.clear()
-		var seen: Dictionary = {}
-		for group_name in ["enemy_infantry", "primary_combat_target", "combat_target", "aa_gun"]:
-			for raw in tree.get_nodes_in_group(group_name):
-				var n := raw as Node3D
-				if n == null or not is_instance_valid(n) or not n.is_inside_tree():
-					continue
-				var nid := n.get_instance_id()
-				if seen.has(nid):
-					continue
-				seen[nid] = true
-				_ground_targets_cache.append(n)
-	return _ground_targets_cache
-
-
-func _find_ground_target_segment_hit(from: Vector3, to: Vector3) -> Dictionary:
-	var tree := get_tree()
-	if tree == null:
-		return {}
-	var shooter_pos := (shooter as Node3D).global_position if (shooter != null and is_instance_valid(shooter) and shooter is Node3D) else from
-	var best_node: Node3D = null
-	var best_dist_sq := INF
-	var best_point := to
-	for raw in get_cached_ground_targets(tree):
-		var n := raw as Node3D
-		if n == null or not is_instance_valid(n) or not n.is_inside_tree():
-			continue
-		if n == shooter or not n.has_method("take_damage") or _is_target_dead(n):
-			continue
-		var is_inf := n.is_in_group("enemy_infantry")
-		var center := n.global_position + Vector3.UP * (1.05 if is_inf else 1.45)
-		var dist_from_shooter := shooter_pos.distance_to(center)
-		var hit_r := lerpf(0.50, 1.05, clampf((dist_from_shooter - 25.0) / 140.0, 0.0, 1.0)) if is_inf else lerpf(1.45, 2.35, clampf((dist_from_shooter - 30.0) / 160.0, 0.0, 1.0))
-		var closest := Geometry3D.get_closest_point_to_segment(center, from, to)
-		if closest.distance_squared_to(center) <= hit_r * hit_r:
-			var d2 := from.distance_squared_to(closest)
-			if d2 < best_dist_sq:
-				best_dist_sq = d2
-				best_node = n
-				best_point = closest
-	if best_node != null:
-		return {"collider": best_node, "position": best_point, "normal": Vector3.UP}
-	return {}
 
 
 func _physics_process(delta: float) -> void:
@@ -488,31 +377,21 @@ func _physics_process(delta: float) -> void:
 			continue
 		hit = cand
 		break
-	if player_friendly:
-		var air_hit := _find_air_target_segment_hit(from, to)
-		if not air_hit.is_empty():
-			var air_pos: Vector3 = air_hit["position"]
-			if hit.is_empty() or from.distance_squared_to(air_pos) <= from.distance_squared_to(hit.get("position", to)):
-				hit = air_hit
-		if hit.is_empty() or _resolve_damageable_target(hit.get("collider")) == null:
-			var g_hit := _find_ground_target_segment_hit(from, to)
-			if not g_hit.is_empty():
-				var g_pos: Vector3 = g_hit["position"]
-				if hit.is_empty() or from.distance_squared_to(g_pos) <= from.distance_squared_to(hit.get("position", to)) + 1.5:
-					hit = g_hit
 	if not hit.is_empty():
 		var collider = hit.get("collider")
 		var point: Vector3 = hit.get("position", to)
 		var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
+		if hit_normal.is_zero_approx():
+			hit_normal = -velocity.normalized()
 		var tree := get_tree()
 		var scene := tree.current_scene if tree != null else null
 		if player_friendly:
-			var target := _resolve_damageable_target(collider)
+			var target := ExplosionScript.damage_owner(collider)
+			var result := ExplosionScript.DamageResult.MISS
 			if target != null and target != shooter:
-				var was_dead := _is_target_dead(target)
-				target.call("take_damage", damage, point)
-				if not was_dead:
-					var killed := _is_target_dead(target)
+				result = ExplosionScript.apply_hit(target, damage, point)
+				if result != ExplosionScript.DamageResult.MISS:
+					var killed := result == ExplosionScript.DamageResult.DESTROYED
 					var sfx_parent: Node = scene if (scene != null and is_instance_valid(scene) and scene.is_inside_tree()) else get_parent()
 					if sfx_parent != null and is_instance_valid(sfx_parent) and sfx_parent.is_inside_tree():
 						CombatSfxScript.play_hitmarker(sfx_parent, killed, 0.5 if killed else -0.5)
@@ -522,7 +401,7 @@ func _physics_process(delta: float) -> void:
 						scene.call("notify_weapon_hit", killed)
 			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 				ExplosionScript.spark_burst(scene, point, hit_normal)
-				WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, target != null)
+				WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, result != ExplosionScript.DamageResult.MISS)
 		elif collider is Drone:
 			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 				var combat := scene.get_node_or_null("CombatSystem")
@@ -536,12 +415,7 @@ func _physics_process(delta: float) -> void:
 			WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, false)
 		release_to_pool()
 		return
-	if _first_step:
-		_first_step = false
-		var dir_n := velocity.normalized() if velocity.length_squared() > 0.001 else Vector3.FORWARD
-		global_position = from + dir_n * 0.36
-	else:
-		global_position = to
+	global_position = to
 
 
 static func clear_level_pools() -> void:
@@ -552,8 +426,6 @@ static func clear_level_pools() -> void:
 	_active_tracers.clear()
 	_air_targets_cache.clear()
 	_air_targets_cache_ms = -1000
-	_ground_targets_cache.clear()
-	_ground_targets_cache_ms = -1000
 
 
 static func clear_caches() -> void:

@@ -581,7 +581,7 @@ func _build_completion(hud_root: Node) -> void:
 	panel.add_child(vb)
 
 	var title := Label.new()
-	title.text = _tx("✓ ЦІЛЬ УРАЖЕНО", "✓ TARGET DESTROYED")
+	title.text = _tx("✓ ЦІЛЬ ЗНИЩЕНО", "✓ TARGET DESTROYED")
 	title.add_theme_font_override("font", VoltThemeScript.font_display())
 	title.add_theme_font_size_override("font_size", 26)
 	title.add_theme_color_override("font_color", VoltThemeScript.YELLOW)

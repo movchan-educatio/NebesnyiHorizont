@@ -188,8 +188,9 @@ func _physics_process(delta: float) -> void:
 		if _air_proximity_fuse():
 			explode()
 			return
-		if not get_colliding_bodies().is_empty():
-			explode()
+		var bodies := get_colliding_bodies()
+		if not bodies.is_empty():
+			explode(bodies[0])
 
 
 ## Radio proximity fuse for airborne targets.  A bomb passing within 7.5 m of
@@ -204,7 +205,7 @@ func _air_proximity_fuse() -> bool:
 			continue
 		if target.get("is_destroyed") == true:
 			continue
-		if not (target.get("hostile") == true):
+		if not (target.get("hostile") == true or target.is_in_group("primary_combat_target")):
 			continue
 		var center: Vector3 = (target as Node3D).global_position + Vector3.UP * 1.0
 		if global_position.distance_to(center) <= AIR_FUSE_RADIUS:
@@ -215,10 +216,10 @@ func _air_proximity_fuse() -> bool:
 func _on_body_entered(_body: Node) -> void:
 	if _exploded or _age < arm_time:
 		return
-	call_deferred("explode")
+	call_deferred("explode", _body)
 
 
-func explode() -> void:
+func explode(body: Node = null) -> void:
 	if _exploded:
 		return
 	if not is_inside_tree() or not is_instance_valid(self):
@@ -227,7 +228,10 @@ func explode() -> void:
 	var parent := get_parent()
 	var at := global_position + Vector3.UP * 0.6
 	if parent != null and is_instance_valid(parent):
-		ExplosionScript.spawn(parent, at, blast_radius, damage)
+		var blast := ExplosionScript.spawn(parent, at, blast_radius, damage)
+		if blast != null:
+			blast.direct_target = ExplosionScript.damage_owner(body)
+			blast.payload_strike = true
 	exploded.emit()
 	release_to_pool()
 

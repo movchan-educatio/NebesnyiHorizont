@@ -333,7 +333,7 @@ static func _context_line(mode: int, mission_id: int, map_name: String,
 			return "%s  ·  %s-%02d: %s  ·  %s" % [
 				map_upper, op_prefix, int(gl.special_mission),
 				str(gl.get_special_mission_name(int(gl.special_mission))), difficulty.to_upper()]
-		return "%s  ·  TAC-0%d  ·  %s" % [map_upper, mission_id, difficulty.to_upper()]
+		return "%s  ·  TAC-%02d  ·  %s" % [map_upper, mission_id, difficulty.to_upper()]
 	if mode == Global.PlayMode.TUTORIAL:
 		return "%s  ·  %s" % [map_upper, "FLIGHT SCHOOL" if is_en else "ШКОЛА ПІЛОТА"]
 	return "%s  ·  %s" % [map_upper, "TRAINING" if is_en else "ТРЕНУВАННЯ"]

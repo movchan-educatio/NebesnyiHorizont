@@ -4217,7 +4217,7 @@ func _open_mobile_briefing() -> void:
 		lines.append("")
 		lines.append("%s: %s · %s: %d" % [
 			"DIFFICULTY" if is_en else "СКЛАДНІСТЬ", Global.get_difficulty_name(),
-			"AIRFRAMES" if is_en else "БОРТІВ НА ВИЛІТ", craft_cap])
+			"MIN. AIRFRAMES" if is_en else "МІН. БОРТІВ", craft_cap])
 		lines.append("%s: %s" % ["PROFILE" if is_en else "ПРОФІЛЬ", sdiff])
 		var srec := Global.get_special_mission_record(_selected_special) if Global.has_method("get_special_mission_record") else {}
 		if bool(srec.get("completed", false)):
@@ -4228,7 +4228,7 @@ func _open_mobile_briefing() -> void:
 		var mid := clampi(_selected_mission, 1, 20)
 		var b: Dictionary = mm.BRIEFINGS.get(mid, {}) if mm != null else {}
 		var content: Dictionary = mm.BRIEFINGS_EN.get(mid, b) if (mm != null and is_en) else b
-		_briefing_title.text = "%s · %s" % [str(b.get("code", "TAC-0%d" % mid)), str(content.get("name", b.get("name", "")))]
+		_briefing_title.text = "%s · %s" % [str(b.get("code", "TAC-%02d" % mid)), str(content.get("name", b.get("name", "")))]
 		lines.append(str(content.get("op_name", b.get("op_name", ""))))
 		lines.append(str(content.get("intel", b.get("intel", ""))))
 		lines.append("")
@@ -4242,7 +4242,7 @@ func _open_mobile_briefing() -> void:
 		lines.append("")
 		lines.append("%s: %s · %s: %d" % [
 			"DIFFICULTY" if is_en else "СКЛАДНІСТЬ", Global.get_difficulty_name(),
-			"AIRFRAMES" if is_en else "БОРТІВ НА ВИЛІТ", craft_cap])
+			"MIN. AIRFRAMES" if is_en else "МІН. БОРТІВ", craft_cap])
 		lines.append("%s: %s" % ["RECOMMENDED" if is_en else "РЕКОМЕНДОВАНО", str(content.get("drone", b.get("drone", "")))])
 	_briefing_body.text = "\n".join(lines)
 	var m_spec := MissionCatalog.get_spec(_selected_mode, _selected_mission, _selected_special, _selected_map, is_en, Global.difficulty)
@@ -4258,11 +4258,8 @@ func _open_mobile_briefing() -> void:
 		extra.append("")
 		extra.append("%s: %s" % ["WIN" if is_en else "ПЕРЕМОГА", str(m_spec.get("win_condition", ""))])
 		extra.append("%s: %s" % ["FAIL" if is_en else "ПОРАЗКА", str(m_spec.get("fail_condition", ""))])
-		extra.append("%s: +%d CR · +%d XP" % [
-			"REWARD" if is_en else "НАГОРОДА",
-			int(m_spec.get("reward_coins", 0)),
-			int(m_spec.get("reward_xp", 0)),
-		])
+		extra.append("XP by score. CR for the first 6 victories each day." if is_en
+				else "XP за очки. Монети за перші 6 перемог на день.")
 		_briefing_body.text = _briefing_body.text + "\n\n" + "\n".join(extra)
 	if _kropyva_panel != null:
 		_kropyva_panel.visible = true
@@ -4289,7 +4286,7 @@ func _update_play_caption() -> void:
 	var mode_name := _mode_title(_selected_mode)
 	var mission_tag := ""
 	if _selected_mode == Global.PlayMode.COMBAT:
-		var d_tag := "%s/%d" % [Global.get_difficulty_name(), _mobile_airframe_budget()]
+		var d_tag := "%s/%d+" % [Global.get_difficulty_name(), _mobile_airframe_budget()]
 		if _selected_special > 0:
 			mission_tag = " · %s-%02d (%s) · %s" % [
 				"OP" if MenuUI.is_english() else "СО",
@@ -4298,7 +4295,7 @@ func _update_play_caption() -> void:
 				d_tag,
 			]
 		else:
-			mission_tag = " · TAC-0%d · %s" % [_selected_mission, d_tag]
+			mission_tag = " · TAC-%02d · %s" % [_selected_mission, d_tag]
 	var dname := MenuUI.translate_text(DroneCatalog.get_drone_name(Global.drone_preset))
 	var selector := _play_caption.get_parent().get_node_or_null("WeaponSelectorRow") as Control
 	if selector != null:
@@ -4315,10 +4312,7 @@ func _update_play_caption() -> void:
 		if _selected_mode != Global.PlayMode.COMBAT:
 			_mission_intel_title.text = "%s  ·  %s" % [map_name, mode_name]
 	if _mission_intel_reward != null and is_instance_valid(_mission_intel_reward):
-		_mission_intel_reward.text = ("+%d CR · +%d XP" if is_en else "+%d МОН. · +%d XP") % [
-			int(spec.get("reward_coins", 0)),
-			int(spec.get("reward_xp", 0)),
-		]
+		_mission_intel_reward.text = "CR · XP" if is_en else "МОН. · XP"
 	const Summary := preload("res://GUI/mobile/ArcadeSummary.gd")
 	var course := Global.get_training_record(_selected_map) if _selected_mode == Global.PlayMode.TRAINING else {}
 	if _mission_intel_stages != null and is_instance_valid(_mission_intel_stages):

@@ -261,6 +261,8 @@ func _fire_at_target(t: Node3D) -> void:
 ## Parent already plays the infantry hit thud; a heavy hit also triggers a
 ## terse squad alert, rate-limited by the shared callout cooldown.
 func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
+	if amount <= 0.0 or not is_finite(amount):
+		return
 	if is_destroyed:
 		return
 	if amount >= 15.0:

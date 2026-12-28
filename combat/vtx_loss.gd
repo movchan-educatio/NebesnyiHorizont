@@ -65,7 +65,7 @@ func _resize() -> void:
 
 
 func set_result(destroyed: bool) -> void:
-	_label.text = ("DESTROYED" if destroyed else "HIT") if MenuUI.is_english() else ("ЗНИЩЕНО" if destroyed else "УРАЖЕНО")
+	_label.text = ("DESTROYED" if destroyed else "HIT") if MenuUI.is_english() else ("ЗНИЩЕНО" if destroyed else "ВРАЖЕНО")
 
 
 func _process(delta: float) -> void:

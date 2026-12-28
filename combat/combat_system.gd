@@ -790,7 +790,7 @@ func _check_aerial_and_moving_kamikaze() -> void:
 	if lvl_w != null and lvl_w.has_method("_has_mounted_weapon") and bool(lvl_w.call("_has_mounted_weapon")):
 		return
 	var preset := DroneCatalog.preset(Global.drone_preset)
-	if bool(preset.get("has_drop", false)) and ammo <= 0:
+	if not bool(preset.get("kamikaze", false)) or (bool(preset.get("has_drop", false)) and ammo <= 0):
 		return
 	var controller := _get_flight_controller()
 	if controller == null or not controller.state_armed:
@@ -803,34 +803,37 @@ func _check_aerial_and_moving_kamikaze() -> void:
 	if tree == null:
 		return
 	var now_ms := Time.get_ticks_msec()
-	if now_ms - _kamikaze_target_cache_ms >= 100 or _kamikaze_target_cache.is_empty():
+	if now_ms - _kamikaze_target_cache_ms >= 100:
 		_kamikaze_target_cache_ms = now_ms
 		_kamikaze_target_cache.clear()
-		for g_node in tree.get_nodes_in_group("combat_target"):
+		for g_node in tree.get_nodes_in_group("air_target"):
 			if g_node is Node3D and is_instance_valid(g_node) and g_node.has_method("take_damage"):
 				_kamikaze_target_cache.append(g_node as Node3D)
 	for node in _kamikaze_target_cache:
 		if node == null or not is_instance_valid(node) or not node.is_inside_tree() or not node.has_method("take_damage"):
 			continue
 		var n3 := node as Node3D
-		if n3.is_in_group("enemy_kamikaze") and not bool(preset.get("kamikaze", false)):
+		if not n3.is_in_group("air_target") or ExplosionScript._is_target_dead(node):
 			continue
 		var hit_radius := kamikaze_hit_radius(node)
 		if hit_radius <= 0.0:
 			# Static buildings and landmarks use physical contact (_on_drone_body_entered)
 			continue
 		if d_pos.distance_to(n3.global_position + Vector3.UP * 1.0) <= hit_radius:
-			# Let the level replace the legacy small crash blast with the
-			# physical warhead (area damage + impulse + crater).
-			if get_parent() != null \
-					and get_parent().has_method("try_strike_warhead_contact"):
-				if bool(get_parent().call("try_strike_warhead_contact", n3, speed)):
-					return
-			_message("КОНТАКТНИЙ УДАР!", Color(1.0, 0.6, 0.2), 1.6)
-			node.call("take_damage", kamikaze_damage, d_pos)
-			preload("res://combat/vtx_loss.gd").show_hit(get_parent(), ExplosionScript._is_target_dead(node))
-			_destroy_drone("ДРОН ВТРАЧЕНО — РЕСПАВН")
+			# A proximity fuse is not a direct hit. Resolve actual splash only.
+			if lvl_w != null and lvl_w.has_method("try_strike_warhead_contact"):
+				lvl_w.call("try_strike_warhead_contact", null, speed)
+				return
+			_legacy_strike(node)
 			return
+
+
+func _legacy_strike(body: Node3D) -> void:
+	var result := ExplosionScript.apply_hit(body, kamikaze_damage, _drone.global_position)
+	if result == ExplosionScript.DamageResult.MISS:
+		return
+	preload("res://combat/vtx_loss.gd").show_hit(get_parent(), result == ExplosionScript.DamageResult.DESTROYED)
+	_destroy_drone("DRONE LOST — RESPAWNING")
 
 
 func _on_target_destroyed(points: int) -> void:
@@ -994,14 +997,11 @@ func _on_drone_body_entered(body: Node) -> void:
 			return
 	var preset := DroneCatalog.preset(Global.drone_preset)
 	var parent_has_gun := parent_node != null and parent_node.has_method("_has_mounted_weapon") and bool(parent_node.call("_has_mounted_weapon"))
-	var has_warhead := (not parent_has_gun) and (not bool(preset.get("has_drop", false)) or ammo > 0)
-	if has_warhead and body.is_in_group("combat_target") and body.has_method("take_damage"):
-		if speed < kamikaze_min_speed:
-			return
-		_message("IMPACT STRIKE", Color(1.0, 0.6, 0.2), 1.6)
-		body.call("take_damage", kamikaze_damage, _drone.global_position)
-		preload("res://combat/vtx_loss.gd").show_hit(get_parent(), ExplosionScript._is_target_dead(body))
-		call_deferred("_destroy_drone", "DRONE LOST — RESPAWNING", false)
+	var has_warhead := not parent_has_gun and bool(preset.get("kamikaze", false)) \
+			and (not bool(preset.get("has_drop", false)) or ammo > 0)
+	if has_warhead and not parent_node.has_method("try_strike_warhead_contact") \
+			and body.is_in_group("combat_target") and speed >= kamikaze_min_speed:
+		_legacy_strike(body)
 		return
 	if speed >= crash_speed:
 		call_deferred("_destroy_drone", "CRASH — DRONE LOST", false)
@@ -1090,8 +1090,12 @@ func _update_hud() -> void:
 					weapon_label = "GL-40" if is_en else "ГРАНАТ."
 				"rocket":
 					weapon_label = "ROCKET" if is_en else "РАКЕТА"
-	_hud.call("set_stats", targets_total - targets_destroyed, targets_total, hud_ammo,
-			hud_ammo_max, score, drone_health, drone_max_health, _format_time(_elapsed), weapon_label)
+	var level := get_parent()
+	var mission := level != null and level.has_method("_spawn_combat_mission") and Global.play_mode == Global.PlayMode.COMBAT
+	var total: int = level._mission_targets_total if mission else targets_total
+	var destroyed: int = level._mission_targets_destroyed if mission else targets_destroyed
+	_hud.call("set_stats", total - destroyed, total, hud_ammo,
+			hud_ammo_max, level._score if mission else score, drone_health, drone_max_health, _format_time(_elapsed), weapon_label)
 
 
 func _message(text: String, color: Color = Color(0.85, 1.0, 0.65), duration: float = 2.0) -> void:
