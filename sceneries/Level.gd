@@ -180,6 +180,9 @@ func _exit_tree() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and BluetoothControllerInput != null \
+			and BluetoothControllerInput.consumes_raw_event(event):
+		return
 	if has_method("is_operator_launch_active") and bool(call("is_operator_launch_active")):
 		if event.is_action("pause_menu") and event.is_pressed() and not event.is_echo():
 			var op_tree := get_tree()

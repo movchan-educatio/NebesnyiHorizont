@@ -59,12 +59,14 @@ var _throttle_filter_ready := false
 var _stick_filtered := Vector3.ZERO
 var _stick_filter_ready := false
 var _wifi: Node = null
+var _bt: Node = null
 var _touch: Node = null
 var _mobile: Node = null
 
 
 func _ready() -> void:
 	_wifi = get_node_or_null("/root/ElrsWifiInput")
+	_bt = get_node_or_null("/root/BluetoothControllerInput")
 	_touch = get_node_or_null("/root/TouchControls")
 	_mobile = get_node_or_null("/root/MobileInput")
 	# Run before Drone._physics_process so the sticks sampled here are the ones
@@ -175,6 +177,9 @@ func _is_operator_launch_locked() -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	if _bt != null and is_instance_valid(_bt) and _bt.has_method("consumes_raw_event") \
+			and bool(_bt.call("consumes_raw_event", event)):
+		return
 	if event is InputEventJoypadMotion:
 		var motion := event as InputEventJoypadMotion
 		if _device >= 0 and motion.device != _device:
@@ -222,6 +227,12 @@ func _is_flight_mode_switch_event(event: InputEvent) -> bool:
 	return false
 
 
+func _is_mode_action_pressed(action: String) -> bool:
+	if _bt != null and is_instance_valid(_bt) and _bt.has_method("is_gameplay_action_pressed"):
+		return bool(_bt.call("is_gameplay_action_pressed", action))
+	return Input.is_action_pressed(action)
+
+
 func _sync_flight_mode_switches() -> void:
 	if target == null or not is_instance_valid(target):
 		return
@@ -230,17 +241,17 @@ func _sync_flight_mode_switches() -> void:
 		return
 
 	var desired_mode := FlightController.FlightMode.RATE
-	if Input.is_action_pressed("mode_turtle"):
+	if _is_mode_action_pressed("mode_turtle"):
 		desired_mode = FlightController.FlightMode.TURTLE
-	elif Input.is_action_pressed("mode_launch"):
+	elif _is_mode_action_pressed("mode_launch"):
 		desired_mode = FlightController.FlightMode.LAUNCH
-	elif Input.is_action_pressed("mode_position"):
+	elif _is_mode_action_pressed("mode_position"):
 		desired_mode = FlightController.FlightMode.TRACK
-	elif Input.is_action_pressed("mode_speed"):
+	elif _is_mode_action_pressed("mode_speed"):
 		desired_mode = FlightController.FlightMode.SPEED
-	elif Input.is_action_pressed("mode_angle"):
+	elif _is_mode_action_pressed("mode_angle"):
 		desired_mode = FlightController.FlightMode.LEVEL
-	elif Input.is_action_pressed("mode_horizon"):
+	elif _is_mode_action_pressed("mode_horizon"):
 		desired_mode = FlightController.FlightMode.HORIZON
 
 	if fc.flight_mode != desired_mode:
@@ -299,6 +310,7 @@ func read_input() -> void:
 	# on-screen twin sticks are a deliberate mode switch and take precedence;
 	# otherwise a live WiFi ELRS stream overrides the physical gamepad.
 	var wifi := _wifi if (_wifi != null and is_instance_valid(_wifi)) else get_node_or_null("/root/ElrsWifiInput")
+	var bt := _bt if (_bt != null and is_instance_valid(_bt)) else get_node_or_null("/root/BluetoothControllerInput")
 	var touch := _touch if (_touch != null and is_instance_valid(_touch)) else get_node_or_null("/root/TouchControls")
 	var mobile := _mobile if (_mobile != null and is_instance_valid(_mobile)) else get_node_or_null("/root/MobileInput")
 	# Drain queued ELRS packets before sampling the channels so this physics
@@ -311,6 +323,7 @@ func read_input() -> void:
 	var wifi_active: bool = wifi != null and (
 			bool(wifi.call("is_stream_active")) if wifi.has_method("is_stream_active")
 			else (wifi.get("valid") == true))
+	var bt_active: bool = bt != null and bt.is_active()
 	var pad_yaw := 0.0
 	var pad_roll := 0.0
 	var pad_pitch := 0.0
@@ -324,6 +337,10 @@ func read_input() -> void:
 		pad_yaw = Controls.apply_stick_filter("yaw", _calibrated_stick(mobile, "elrs", "yaw", float(wifi.yaw())))
 		pad_roll = Controls.apply_stick_filter("roll", _calibrated_stick(mobile, "elrs", "roll", float(wifi.roll())))
 		pad_pitch = Controls.apply_stick_filter("pitch", _calibrated_stick(mobile, "elrs", "pitch", float(wifi.pitch())))
+	elif bt_active:
+		pad_yaw = Controls.apply_stick_filter("yaw", float(bt.yaw()))
+		pad_roll = Controls.apply_stick_filter("roll", float(bt.roll()))
+		pad_pitch = Controls.apply_stick_filter("pitch", float(bt.pitch()))
 	else:
 		pad_yaw = Controls.channel_value("yaw")
 		pad_roll = Controls.channel_value("roll")
@@ -361,12 +378,21 @@ func read_input() -> void:
 		pad_power = _calibrated_power(mobile, "touch", (float(touch.get("throttle")) if touch.get("throttle") != null else 0.0))
 	elif wifi_active:
 		pad_power = _calibrated_power(mobile, "elrs", float(wifi.throttle()))
+	elif bt_active:
+		var bt_drone := target as Drone
+		var bt_armed: bool = bt_drone != null and bt_drone.flight_controller != null \
+				and bt_drone.flight_controller.state_armed
+		pad_power = float(bt.throttle(bt_armed))
+		if bt_armed and bt.is_throttle_centered() \
+				and absf(float(bt.throttle_signed())) < maxf(0.05, float(bt.deadzone)) \
+				and bt_drone != null:
+			pad_power = clampf(pad_power - bt_drone.linear_velocity.y * 0.008, 0.40, 0.50)
 	else:
 		pad_power = _radio_throttle()
 	# Gamepad/radio throttle came through Controls.channel_value(), which has
-	# already applied the deadband and smoothing slider.  Keyboard, touch, ELRS
-	# and hover assist supply raw power and still need the low-pass below.
-	var throttle_from_controls := not touch_active and not wifi_active \
+	# already applied the deadband and smoothing slider.  Keyboard, touch, ELRS,
+	# Bluetooth and hover assist supply raw power and still need the low-pass below.
+	var throttle_from_controls := not touch_active and not wifi_active and not bt_active \
 			and pad_power >= 0.0 and not key_up and not key_down
 
 	var power := 0.0

@@ -195,6 +195,10 @@ func _is_physical_arm_switch_held() -> bool:
 	if elrs != null and elrs.has_method("is_arm_switch_active") \
 			and bool(elrs.call("is_arm_switch_active")):
 		return true
+	var bt := root_node.get_node_or_null("BluetoothControllerInput") if root_node != null else null
+	if bt != null and bt.has_method("is_active") and bool(bt.call("is_active")) \
+			and (not bt.has_method("is_elrs_overriding") or not bool(bt.call("is_elrs_overriding"))):
+		return bt.has_method("is_arm_switch_active") and bool(bt.call("is_arm_switch_active"))
 	if InputMap.has_action("arm") and Input.is_action_pressed("arm"):
 		return true
 	if InputMap.has_action("toggle_arm") and Input.is_action_pressed("toggle_arm"):

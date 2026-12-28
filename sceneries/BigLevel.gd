@@ -9378,7 +9378,7 @@ func _setup_hud() -> void:
 	_top_banner_stack.add_child(_threat_indicator)
 	# iOS / WiFi ELRS touch helpers.  The Pocket's CH5 switch also maps to
 	# toggle_arm; the button is a fallback for a phone without a radio.
-	if ElrsWifiInput.enabled or touch_enabled:
+	if ElrsWifiInput.enabled or touch_enabled or (BluetoothControllerInput != null and BluetoothControllerInput.is_active()):
 		_elrs_status_label = Label.new()
 		_elrs_status_label.add_theme_font_size_override("font_size", 15)
 		_elrs_status_label.add_theme_color_override("font_color", Color(0.55, 1.0, 0.72, 0.95))
@@ -9388,6 +9388,8 @@ func _setup_hud() -> void:
 		_elrs_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var init_elrs: String = str(ElrsWifiInput.get_display_status(_is_en()).get("text", ElrsWifiInput.status_text)) \
 				if ElrsWifiInput.has_method("get_display_status") else ElrsWifiInput.status_text
+		if not ElrsWifiInput.is_stream_active() and BluetoothControllerInput != null and BluetoothControllerInput.is_active():
+			init_elrs = str(BluetoothControllerInput.get_display_status(_is_en()).get("text", BluetoothControllerInput.status_text))
 		_elrs_status_label.text = init_elrs
 		_elrs_status_last_text = init_elrs
 		_elrs_status_timer = 2.5
@@ -11448,6 +11450,12 @@ func _configure_model_for_camera(node: Node, is_fpv: bool,
 func _poll_payload_switch_edges() -> void:
 	if _chain_brief != null and _chain_brief.visible:
 		return
+	if BluetoothControllerInput != null and BluetoothControllerInput.is_active() \
+			and not BluetoothControllerInput.is_elrs_overriding():
+		_payload_axis_drop_prev = BluetoothControllerInput.is_action_active("deploy_payload")
+		_payload_axis_trigger_prev = BluetoothControllerInput.is_action_active("activate_payload")
+		_payload_axis_poll_ready = true
+		return
 	var drop_now := Input.is_action_pressed("deploy_payload")
 	var trigger_now := Input.is_action_pressed("activate_payload")
 	if is_operator_launch_active() or is_catapult_launch_active():
@@ -12734,6 +12742,8 @@ func _process(delta: float) -> void:
 		if _elrs_status_label != null:
 			var next_elrs: String = str(ElrsWifiInput.get_display_status(_is_en()).get("text", ElrsWifiInput.status_text)) \
 					if ElrsWifiInput.has_method("get_display_status") else ElrsWifiInput.status_text
+			if not ElrsWifiInput.is_stream_active() and BluetoothControllerInput != null and BluetoothControllerInput.is_active():
+				next_elrs = str(BluetoothControllerInput.get_display_status(_is_en()).get("text", BluetoothControllerInput.status_text))
 			if _touch_controls != null \
 					and (_touch_controls.get("enabled") == true) \
 					and (_touch_controls.get("touch_mode") == true):
@@ -13196,6 +13206,9 @@ func _update_hud() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and BluetoothControllerInput != null \
+			and BluetoothControllerInput.consumes_raw_event(event):
+		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
 		return
 	if _chain_brief != null and _chain_brief.visible:

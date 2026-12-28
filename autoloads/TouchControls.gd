@@ -149,6 +149,12 @@ func _ready() -> void:
 	ElrsWifiInput.status_changed.connect(_on_elrs_status)
 	if ElrsWifiInput.has_signal("connection_changed"):
 		ElrsWifiInput.connect("connection_changed", _on_elrs_connection_changed)
+	var bt := get_node_or_null("/root/BluetoothControllerInput")
+	if bt != null:
+		if bt.has_signal("connection_changed"):
+			bt.connect("connection_changed", _on_bt_connection_changed)
+		if bt.has_signal("status_changed"):
+			bt.connect("status_changed", _on_bt_status)
 	# Sample and publish touch state before gameplay nodes run, so the physics
 	# step that follows an InputEventScreenDrag already has the new sticks.
 	process_priority = -100
@@ -471,7 +477,9 @@ func _set_configured_input_mode(mode: String) -> void:
 func _has_active_controller() -> bool:
 	var elrs_live: bool = ElrsWifiInput.is_stream_active() if ElrsWifiInput.has_method("is_stream_active") \
 			else ElrsWifiInput.valid
-	return elrs_live or Controls.has_radio_sticks()
+	var bt := get_node_or_null("/root/BluetoothControllerInput")
+	var bt_live: bool = bt != null and bt.has_method("is_active") and bool(bt.call("is_active"))
+	return elrs_live or bt_live or Controls.has_radio_sticks()
 
 
 func _on_controller_connection(_device: int, _connected: bool) -> void:
@@ -483,6 +491,14 @@ func _on_elrs_status(_status: String) -> void:
 
 
 func _on_elrs_connection_changed(_active: bool) -> void:
+	_sync_auto_input()
+
+
+func _on_bt_status(_status: String) -> void:
+	_sync_auto_input()
+
+
+func _on_bt_connection_changed(_active: bool) -> void:
 	_sync_auto_input()
 
 

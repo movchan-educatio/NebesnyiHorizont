@@ -124,6 +124,7 @@ var _respawn: Node3D = null
 var _fpv_cam: Camera3D = null
 var _touch_controls: Node = null
 var _elrs_input: Node = null
+var _bt_input: Node = null
 var _saved_touch_enabled := false
 var _saved_barrel_layer := 0
 var _saved_barrel_mask := 0
@@ -660,6 +661,18 @@ func _connect_controller_signals() -> void:
 		if elrs.has_signal("arm_state_changed") \
 				and not elrs.is_connected("arm_state_changed", _on_elrs_arm_state_changed):
 			elrs.connect("arm_state_changed", _on_elrs_arm_state_changed)
+	var bt := _resolve_autoload("BluetoothControllerInput")
+	if bt != null and is_instance_valid(bt):
+		_bt_input = bt
+		if bt.has_signal("status_changed") \
+				and not bt.is_connected("status_changed", _on_bt_status_changed):
+			bt.connect("status_changed", _on_bt_status_changed)
+		if bt.has_signal("connection_changed") \
+				and not bt.is_connected("connection_changed", _on_bt_connection_changed):
+			bt.connect("connection_changed", _on_bt_connection_changed)
+		if bt.has_signal("arm_state_changed") \
+				and not bt.is_connected("arm_state_changed", _on_bt_arm_state_changed):
+			bt.connect("arm_state_changed", _on_bt_arm_state_changed)
 	var tc := _touch_controls if (_touch_controls != null and is_instance_valid(_touch_controls)) \
 			else _resolve_autoload("TouchControls")
 	if tc != null and is_instance_valid(tc):
@@ -685,6 +698,19 @@ func _disconnect_controller_signals() -> void:
 				and elrs.is_connected("arm_state_changed", _on_elrs_arm_state_changed):
 			elrs.disconnect("arm_state_changed", _on_elrs_arm_state_changed)
 	_elrs_input = null
+	var bt := _bt_input if (_bt_input != null and is_instance_valid(_bt_input)) \
+			else _resolve_autoload("BluetoothControllerInput")
+	if bt != null and is_instance_valid(bt):
+		if bt.has_signal("status_changed") \
+				and bt.is_connected("status_changed", _on_bt_status_changed):
+			bt.disconnect("status_changed", _on_bt_status_changed)
+		if bt.has_signal("connection_changed") \
+				and bt.is_connected("connection_changed", _on_bt_connection_changed):
+			bt.disconnect("connection_changed", _on_bt_connection_changed)
+		if bt.has_signal("arm_state_changed") \
+				and bt.is_connected("arm_state_changed", _on_bt_arm_state_changed):
+			bt.disconnect("arm_state_changed", _on_bt_arm_state_changed)
+	_bt_input = null
 	var tc := _touch_controls if (_touch_controls != null and is_instance_valid(_touch_controls)) \
 			else _resolve_autoload("TouchControls")
 	if tc != null and is_instance_valid(tc) and tc.has_signal("mode_changed") \
@@ -725,6 +751,47 @@ func _on_elrs_arm_state_changed(is_on: bool) -> void:
 	_arm_switch_ready = true
 	if is_on and not prev:
 		_handle_controller_arm_rising_edge()
+
+
+func _on_bt_status_changed(_status: String) -> void:
+	if is_active():
+		refresh_input_mode_ui()
+
+
+func _on_bt_connection_changed(_connected: bool) -> void:
+	if is_active():
+		_refresh_navigation_devices()
+		refresh_input_mode_ui()
+
+
+func _on_bt_arm_state_changed(is_on: bool) -> void:
+	if not is_active():
+		return
+	if _configured_input_mode() == "touch":
+		return
+	if _is_elrs_stream_active(_resolve_elrs(), 3500):
+		return
+	if not _is_bt_active():
+		return
+	var prev := _arm_switch_prev
+	_arm_switch_prev = is_on
+	_arm_switch_ready = true
+	if is_on and not prev:
+		_handle_controller_arm_rising_edge()
+
+
+func _resolve_bt() -> Node:
+	if _bt_input != null and is_instance_valid(_bt_input):
+		return _bt_input
+	var bt := _resolve_autoload("BluetoothControllerInput")
+	if bt != null and is_instance_valid(bt):
+		_bt_input = bt
+	return _bt_input
+
+
+func _is_bt_active() -> bool:
+	var bt := _resolve_bt()
+	return bt != null and bt.has_method("is_active") and bool(bt.call("is_active"))
 
 
 func _resolve_elrs() -> Node:
@@ -768,6 +835,8 @@ func _ensure_elrs_ready_for_operator() -> void:
 func has_live_controller_signal() -> bool:
 	var elrs := _resolve_elrs()
 	if _is_elrs_stream_active(elrs, 3500):
+		return true
+	if _is_bt_active():
 		return true
 	var pads := Input.get_connected_joypads()
 	if pads.is_empty():
@@ -1606,6 +1675,10 @@ func _input(event: InputEvent) -> void:
 			_apply_look_delta(look_delta.x * 0.0046, look_delta.y * 0.0042)
 		return
 
+	var bt_ev := _resolve_bt()
+	if bt_ev != null and bt_ev.has_method("consumes_raw_event") \
+			and bool(bt_ev.call("consumes_raw_event", event)):
+		return
 	if not (event is InputEventJoypadMotion) and not event.is_echo():
 		if InputMap.has_action("arm") and event.is_action_pressed("arm"):
 			var was_on := _arm_switch_prev
@@ -1689,6 +1762,9 @@ func _is_controller_arm_active() -> bool:
 			and elrs.has_method("is_arm_switch_active") \
 			and bool(elrs.call("is_arm_switch_active")):
 		return true
+	var bt := _resolve_bt()
+	if _is_bt_active():
+		return bt.has_method("is_arm_switch_active") and bool(bt.call("is_arm_switch_active"))
 	if InputMap.has_action("arm") and Input.is_action_pressed("arm"):
 		return true
 	if Controls != null and Controls.active_device >= 0 \
@@ -1742,7 +1818,24 @@ func _read_controller_sticks() -> Dictionary:
 		var look_v := GamepadNavigationScript.calibrated_look(roll_v, pitch_v)
 		return {"active": true, "move": move_v, "look": look_v}
 
-	# Priority 2: Calibrated HID radio transmitter (USB/BT).
+	# Priority 2: Isolated Bluetooth / HID controller layer (same logic as ELRS).
+	var bt := _resolve_bt()
+	if _is_bt_active():
+		var bt_thr_signed := float(bt.throttle_signed())
+		var bt_yaw := float(bt.yaw())
+		var bt_roll := float(bt.roll())
+		var bt_pitch := float(bt.pitch())
+		var bt_vertical_ready := true
+		if not bt.is_throttle_centered():
+			if GamepadNavigationScript.radio_vertical_centered(bt_thr_signed):
+				_navigation_vertical_ready = true
+			bt_vertical_ready = _navigation_vertical_ready
+		var bt_move := GamepadNavigationScript.calibrated_walk(
+				bt_yaw, bt_thr_signed, bt_vertical_ready)
+		var bt_look := GamepadNavigationScript.calibrated_look(bt_roll, bt_pitch)
+		return {"active": true, "move": bt_move, "look": bt_look}
+
+	# Priority 3: Calibrated HID radio transmitter (USB/BT).
 	var pads := Input.get_connected_joypads()
 	if _navigation_calibrated_joystick and Controls != null \
 			and Controls.active_device >= 0 and pads.has(Controls.active_device):

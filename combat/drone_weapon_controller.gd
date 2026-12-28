@@ -262,6 +262,12 @@ func get_ammo_text(is_en: bool) -> String:
 	return "%s %d/%d" % [DroneWeaponsScript.display_name(weapon_id, is_en), _ammo, _max_ammo]
 
 
+func _fire_action_pressed() -> bool:
+	if BluetoothControllerInput != null:
+		return BluetoothControllerInput.is_gameplay_action_pressed("fire_weapon")
+	return Input.is_action_pressed("fire_weapon")
+
+
 func _physics_process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_bloom = maxf(_bloom - delta * 2.8, 0.0)
@@ -274,7 +280,7 @@ func _physics_process(delta: float) -> void:
 			and drone != null and is_instance_valid(drone):
 		var fc: Variant = drone.get("flight_controller")
 		if fc != null and (fc.get("state_armed") == true):
-			if Input.is_action_pressed("fire_weapon") or _touch_fire_pressed():
+			if _fire_action_pressed() or _touch_fire_pressed():
 				fired_ok = fire_once()
 	_step_weapon_fx(delta)
 
@@ -576,7 +582,7 @@ func fire_once() -> bool:
 	_cooldown = float(spec.get("cooldown", 0.2))
 
 	if _weapon_anim != null and is_instance_valid(_weapon_anim):
-		var holding := Input.is_action_pressed("fire_weapon") or _touch_fire_pressed()
+		var holding := _fire_action_pressed() or _touch_fire_pressed()
 		var anim_name := "Fire"
 		if weapon_id == "mg" and _weapon_anim.has_animation("Burst") and holding:
 			anim_name = "Burst"

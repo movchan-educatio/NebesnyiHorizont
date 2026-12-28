@@ -39,6 +39,7 @@ const ACTION_ROWS := [
 	["arm", "Запуск моторів"],
 	["deploy_payload", "Скид боєприпасу"],
 	["activate_payload", "Активація БЧ / миттєва детонація"],
+	["fire_weapon", "Стрільба / вогонь"],
 	["mode_angle", "Режим ANGLE"],
 	["mode_horizon", "Режим HORIZON"],
 	["mode_speed", "Режим SPEED"],
@@ -48,6 +49,9 @@ const ACTION_ROWS := [
 	["altitude_hold", "Допомога газу"],
 	["respawn", "Відновлення дрона"],
 	["cycle_flight_modes", "Цикл режимів"],
+	["cycle_video_mode", "Відео / ПНБ / Тепловізор"],
+	["toggle_weather", "Зміна погоди / вітер"],
+	["toggle_osd", "Перемикання OSD"],
 	["toggle_fpv_effects", "Відеофільтр FPV"],
 	["tutorial_help", "Довідка"],
 	["tutorial_retry", "Повторити модуль"],
@@ -56,10 +60,7 @@ const ACTION_ROWS := [
 
 
 func _action_rows() -> Array:
-	var rows := ACTION_ROWS.duplicate()
-	if MenuUI.is_mobile_ui():
-		rows.append(["cycle_video_mode", "Цикл відеофільтра"])
-	return rows
+	return ACTION_ROWS.duplicate()
 
 signal back
 
@@ -77,6 +78,7 @@ var _sm_slider: HSlider
 var _sm_val: Label
 var _guid_label: Label
 var _status_label: Label
+var _bt_throttle_option: OptionButton = null
 var _message: Label
 var _live_label: Label
 var _axis_bars: Array[HSlider] = []
@@ -140,6 +142,9 @@ func _ready() -> void:
 		Controls.load_input_map()
 	_build()
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	if BluetoothControllerInput != null:
+		if not BluetoothControllerInput.connection_changed.is_connected(_on_bt_connection_changed):
+			BluetoothControllerInput.connection_changed.connect(_on_bt_connection_changed)
 	_refresh_devices()
 	_refresh_binding_labels()
 	_sync_virtual_options()
@@ -147,9 +152,22 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if BluetoothControllerInput != null:
+		BluetoothControllerInput.set_capture_mode(false)
+		if BluetoothControllerInput.connection_changed.is_connected(_on_bt_connection_changed):
+			BluetoothControllerInput.connection_changed.disconnect(_on_bt_connection_changed)
 	_set_touch_preview(false)
 	if not _keep_source_override:
 		MobileInput.clear_source_override()
+
+
+func _on_bt_connection_changed(_active: bool) -> void:
+	_refresh_devices()
+	_refresh_binding_labels()
+
+
+func _bt_active_for_physical() -> bool:
+	return not _is_virtual() and BluetoothControllerInput != null and BluetoothControllerInput.is_active()
 
 
 func _is_virtual() -> bool:
@@ -264,7 +282,9 @@ func _build_mobile() -> void:
 	_dz_slider.value_changed.connect(func(v):
 		Controls.stick_deadzone = float(v)
 		_dz_val.text = "%.2f" % v
-		Controls.save_bindings())
+		Controls.save_bindings()
+		if BluetoothControllerInput != null:
+			BluetoothControllerInput.set_deadzone(float(v)))
 	_dz_slider.drag_ended.connect(func(_changed): Controls.save_bindings())
 
 	var sm_row := HBoxContainer.new()
@@ -650,6 +670,20 @@ func _build_device_bindings_column() -> Control:
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	device_box.add_child(_status_label)
 
+	var bt_thr_row := HBoxContainer.new()
+	bt_thr_row.add_theme_constant_override("separation", 8)
+	device_box.add_child(bt_thr_row)
+	bt_thr_row.add_child(MenuUI.body(_ui_text("Режим газу (BT):", "Throttle mode (BT):"), 12, MenuUI.TEXT))
+	_bt_throttle_option = OptionButton.new()
+	_bt_throttle_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bt_throttle_option.custom_minimum_size = Vector2(0, 30)
+	_bt_throttle_option.add_item(_ui_text("Авто (визначення)", "Auto-detect"), 0)
+	_bt_throttle_option.add_item(_ui_text("FPV повний (-1..+1)", "FPV full (-1..+1)"), 1)
+	_bt_throttle_option.add_item(_ui_text("FPV уніполярний (0..+1)", "FPV unipolar (0..+1)"), 2)
+	_bt_throttle_option.add_item(_ui_text("Геймпад (центр)", "Gamepad (centered)"), 3)
+	_bt_throttle_option.item_selected.connect(_on_bt_throttle_mode_selected)
+	bt_thr_row.add_child(_bt_throttle_option)
+
 	# Quick profiles row for instant 1-click binding
 	device_box.add_child(MenuUI.spacer(2))
 	var prof_title := MenuUI.body(_ui_text("ШВИДКІ ПРИЗНАЧЕННЯ:", "QUICK BINDINGS:"), 11, MenuUI.ACCENT)
@@ -705,7 +739,9 @@ func _build_device_bindings_column() -> Control:
 	_dz_slider.value_changed.connect(func(v):
 		Controls.stick_deadzone = float(v)
 		_dz_val.text = "%.2f" % v
-		Controls.save_bindings())
+		Controls.save_bindings()
+		if BluetoothControllerInput != null:
+			BluetoothControllerInput.set_deadzone(float(v)))
 	_dz_slider.drag_ended.connect(func(_changed): Controls.save_bindings())
 
 	var smooth_row := HBoxContainer.new()
@@ -920,6 +956,9 @@ func _apply_active_device(device: int) -> void:
 	Controls.update_active_device(device)
 	Controls.load_input_map()
 	Controls.refresh_stick_bindings()
+	if BluetoothControllerInput != null:
+		BluetoothControllerInput.select_device(device)
+	_sync_bt_throttle_option()
 	# Tuning is global, but switching devices can run config migrations, so
 	# bring both sliders back in sync with the authoritative values.
 	if _dz_slider != null:
@@ -1017,8 +1056,40 @@ func _on_virtual_invert_touch(on: bool) -> void:
 
 # ------------------------------------------------------------------ bindings
 
+func _on_bt_throttle_mode_selected(index: int) -> void:
+	if BluetoothControllerInput == null or not BluetoothControllerInput.is_active():
+		return
+	match index:
+		0: BluetoothControllerInput.set_throttle_mode("auto", true)
+		1: BluetoothControllerInput.set_throttle_range_preset("fpv_bipolar", true)
+		2: BluetoothControllerInput.set_throttle_range_preset("fpv_unipolar", true)
+		3: BluetoothControllerInput.set_throttle_range_preset("gamepad_centered", true)
+	_message.text = _ui_text("Режим газу Bluetooth оновлено і збережено", "Bluetooth throttle mode updated and saved")
+
+
+func _sync_bt_throttle_option() -> void:
+	if _bt_throttle_option == null:
+		return
+	if not _bt_active_for_physical():
+		_bt_throttle_option.disabled = true
+		return
+	_bt_throttle_option.disabled = false
+	var tm := BluetoothControllerInput.throttle_mode
+	var t_cfg: Dictionary = BluetoothControllerInput.stick_config.get("throttle", {})
+	if tm == "fpv_full" and float(t_cfg.get("min", -1.0)) >= -0.05:
+		_bt_throttle_option.select(2)
+	elif tm == "fpv_full":
+		_bt_throttle_option.select(1)
+	elif tm == "gamepad_centered":
+		_bt_throttle_option.select(3)
+	else:
+		_bt_throttle_option.select(0)
+
+
 func _refresh_binding_labels() -> void:
 	var virtual := _is_virtual()
+	var use_bt := _bt_active_for_physical()
+	_sync_bt_throttle_option()
 	for entry in STICK_ROWS:
 		var channel: String = entry[0]
 		var value: Label = _stick_values.get(channel)
@@ -1027,6 +1098,9 @@ func _refresh_binding_labels() -> void:
 		if virtual:
 			value.text = _ui_text("Вісь %d (фіксовано)", "Axis %d (fixed)") \
 					% _virtual_axis_for(channel)
+			continue
+		if use_bt:
+			value.text = BluetoothControllerInput.describe_stick_axis(channel, MenuUI.is_english())
 			continue
 		var binding: Dictionary = Controls.stick_bindings.get(channel, {})
 		if binding.is_empty():
@@ -1047,6 +1121,8 @@ func _refresh_binding_labels() -> void:
 						if channel >= 0 else _ui_text("не призначено", "Unassigned")
 			else:
 				value.text = _touch_action_label(action)
+		elif use_bt:
+			value.text = BluetoothControllerInput.describe_action_binding(action, MenuUI.is_english())
 		else:
 			value.text = Controls.describe_binding(action)
 	_refresh_axis_tags()
@@ -1099,9 +1175,13 @@ func _refresh_axis_tags() -> void:
 	for i in range(_axis_tags.size()):
 		var names := PackedStringArray()
 		for channel in CHANNELS:
-			var binding: Dictionary = Controls.stick_bindings.get(channel, {})
-			if not binding.is_empty() and int(binding["axis"]) == i:
-				names.append(MenuUI.translate_text(str(CHANNEL_LABELS[channel])))
+			if _bt_active_for_physical():
+				if BluetoothControllerInput.get_stick_axis(channel) == i:
+					names.append(MenuUI.translate_text(str(CHANNEL_LABELS[channel])))
+			else:
+				var binding: Dictionary = Controls.stick_bindings.get(channel, {})
+				if not binding.is_empty() and int(binding["axis"]) == i:
+					names.append(MenuUI.translate_text(str(CHANNEL_LABELS[channel])))
 		_axis_tags[i].text = " · ".join(names)
 
 
@@ -1129,6 +1209,8 @@ func _start_detect(kind: String, key: String) -> void:
 	_detect_channel = key if kind == "stick" else ""
 	_detect_action = key if kind == "action" else ""
 	_detect_initial_axes.clear()
+	if BluetoothControllerInput != null and BluetoothControllerInput.is_active():
+		BluetoothControllerInput.set_capture_mode(true)
 	var dev := Controls.active_device
 	if dev >= 0:
 		for a in range(16):
@@ -1203,6 +1285,8 @@ func _cancel_detect() -> void:
 	_detect_virtual = false
 	_detect_virtual_time = 0.0
 	_detect_virtual_baseline = PackedFloat32Array()
+	if BluetoothControllerInput != null:
+		BluetoothControllerInput.set_capture_mode(false)
 	_message.text = _ui_text("Скасовано", "Cancelled")
 
 
@@ -1214,6 +1298,8 @@ func _finish_detect(text: String) -> void:
 	_detect_virtual = false
 	_detect_virtual_time = 0.0
 	_detect_virtual_baseline = PackedFloat32Array()
+	if BluetoothControllerInput != null:
+		BluetoothControllerInput.set_capture_mode(false)
 	_message.text = MenuUI.translate_text(text)
 	_refresh_binding_labels()
 
@@ -1239,6 +1325,8 @@ func _clear_binding(kind: String, key: String) -> void:
 		Controls.restore_keyboard_shortcuts()
 	else:
 		Controls.clear_action(key)
+		if _bt_active_for_physical():
+			BluetoothControllerInput.clear_action_binding(key, true)
 	Controls.save_bindings()
 	_refresh_binding_labels()
 	_message.text = _ui_text("Прив’язку очищено", "Binding cleared")
@@ -1247,6 +1335,12 @@ func _clear_binding(kind: String, key: String) -> void:
 func _invert_binding(channel: String) -> void:
 	if _is_virtual():
 		_message.text = _ui_text("Інверсія ELRS/сенсора — в екрані «НАЛАШТ.» у польоті.", "ELRS/touch inversion is in the in-flight SETUP screen.")
+		return
+	if _bt_active_for_physical():
+		var next_inv := not BluetoothControllerInput.is_stick_inverted(channel)
+		BluetoothControllerInput.set_stick_invert(channel, next_inv, true)
+		_refresh_binding_labels()
+		_message.text = _ui_text("Напрямок «%s» інвертовано", "Inverted direction for “%s”") % _stick_label(channel)
 		return
 	if Controls.stick_bindings.get(channel, {}).is_empty():
 		_message.text = _ui_text("Спершу призначте стік (кнопка «Авто»)", "Assign a stick first (use the Auto button)")
@@ -1272,6 +1366,8 @@ func _apply_radiomaster_preset() -> void:
 	for ch in Controls.STICK_ACTIONS.keys():
 		Controls.stick_invert[ch] = false
 	Controls.save_bindings()
+	if _bt_active_for_physical():
+		BluetoothControllerInput.apply_fpv_aetr_preset(true)
 	_refresh_binding_labels()
 	_message.text = _ui_text("✓ Застосовано RC AETR (Mode 2). Перевірте стіки; за потреби — «КАЛІБРУВАННЯ СТІКІВ».", "✓ Applied RC AETR (Mode 2). Check the sticks; use STICK CALIBRATION if needed.")
 
@@ -1292,6 +1388,8 @@ func _apply_gamepad_preset() -> void:
 	for ch in Controls.STICK_ACTIONS.keys():
 		Controls.stick_invert[ch] = false
 	Controls.save_bindings()
+	if _bt_active_for_physical():
+		BluetoothControllerInput.apply_gamepad_preset(true)
 	_refresh_binding_labels()
 	_message.text = _ui_text("✓ Застосовано профіль: Стандартний геймпад", "✓ Applied profile: Standard Gamepad / MFi")
 
@@ -1318,6 +1416,10 @@ func _invert_all_sticks() -> void:
 		return
 	for ch in Controls.STICK_ACTIONS.keys():
 		Controls.stick_invert[ch] = not bool(Controls.stick_invert.get(ch, false))
+		if _bt_active_for_physical():
+			BluetoothControllerInput.set_stick_invert(ch, not BluetoothControllerInput.is_stick_inverted(ch), false)
+	if _bt_active_for_physical():
+		BluetoothControllerInput.save_profile()
 	# The filter state belongs to the old direction; never let it lag behind.
 	Controls.reset_stick_filters()
 	Controls.save_bindings()
@@ -1392,23 +1494,40 @@ func _input(event: InputEvent) -> void:
 			var direction_sign: float = 1.0 if delta > 0.0 else -1.0
 			Controls.apply_stick(_detect_channel, motion.axis, direction_sign)
 			Controls.save_bindings()
-			_finish_detect(_ui_text("Прив’язано: %s", "Bound: %s") % Controls.describe_stick(_detect_channel))
+			if _bt_active_for_physical():
+				BluetoothControllerInput.set_stick_axis(_detect_channel, motion.axis, true)
+				_finish_detect(_ui_text("Прив’язано: %s", "Bound: %s") % BluetoothControllerInput.describe_stick_axis(_detect_channel, MenuUI.is_english()))
+			else:
+				_finish_detect(_ui_text("Прив’язано: %s", "Bound: %s") % Controls.describe_stick(_detect_channel))
 			accept_event()
 		elif _detect == "action" and absf(delta) > 0.55:
+			if _bt_active_for_physical():
+				if BluetoothControllerInput.is_stick_axis(motion.axis):
+					_message.text = _ui_text("Ця вісь зайнята стіком — використайте іншу вісь або кнопку.", "This axis is used by a stick — use another axis or a button.")
+					accept_event()
+					return
+				BluetoothControllerInput.bind_action_axis_from_delta(_detect_action, motion.axis, init_val, motion.axis_value, true)
 			var low := 0.5 if motion.axis_value > 0.0 else -1.0
 			var high := 1.0 if motion.axis_value > 0.0 else -0.5
 			Controls.apply_action_binding(_detect_action, ControllerAction.Type.AXIS,
 					motion.axis, low, high)
 			Controls.save_bindings()
-			_finish_detect(_ui_text("Прив’язано: %s", "Bound: %s") % Controls.describe_binding(_detect_action))
+			var desc := BluetoothControllerInput.describe_action_binding(_detect_action, MenuUI.is_english()) \
+					if _bt_active_for_physical() else Controls.describe_binding(_detect_action)
+			_finish_detect(_ui_text("Прив’язано: %s", "Bound: %s") % desc)
 			accept_event()
 	elif event is InputEventJoypadButton:
 		var button := event as InputEventJoypadButton
 		if _detect == "action" and button.pressed:
+			if _bt_active_for_physical():
+				var mode_override := "level" if _detect_action == "arm" else ("toggle" if _detect_action == "toggle_arm" else "")
+				BluetoothControllerInput.bind_action_button(_detect_action, button.button_index, mode_override, true)
 			Controls.apply_action_binding(_detect_action, ControllerAction.Type.BUTTON,
 					button.button_index)
 			Controls.save_bindings()
-			_finish_detect(_ui_text("Прив’язано: %s", "Bound: %s") % Controls.describe_binding(_detect_action))
+			var desc_b := BluetoothControllerInput.describe_action_binding(_detect_action, MenuUI.is_english()) \
+					if _bt_active_for_physical() else Controls.describe_binding(_detect_action)
+			_finish_detect(_ui_text("Прив’язано: %s", "Bound: %s") % desc_b)
 			accept_event()
 
 
@@ -1519,6 +1638,8 @@ func _process(_delta: float) -> void:
 			next_stat = _ui_text("Джерело: %s", "Source: %s") % MobileInput.source_name()
 		elif not Controls.stick_conflicts.is_empty():
 			next_stat = _ui_text("⚠ Конфлікт осей: %s — перекалібруйте стіки.", "⚠ Axis conflict: %s — recalibrate sticks.") % ", ".join(PackedStringArray(Controls.stick_conflicts))
+		elif _bt_active_for_physical():
+			next_stat = _ui_text("BT / HID підключено: %s", "BT / HID connected: %s") % BluetoothControllerInput.device_name
 		elif Controls.active_device >= 0:
 			next_stat = _ui_text("Активний пульт: %s", "Active controller: %s") % Input.get_joy_name(Controls.active_device)
 		elif _connected.is_empty():
@@ -1531,6 +1652,12 @@ func _process(_delta: float) -> void:
 func _channel_value(channel: String) -> float:
 	if _is_virtual():
 		return clampf(MobileInput.axis(_virtual_axis_for(channel)), -1.0, 1.0)
+	if _bt_active_for_physical():
+		match channel:
+			"throttle": return clampf(BluetoothControllerInput.throttle_signed(), -1.0, 1.0)
+			"yaw": return clampf(BluetoothControllerInput.yaw(), -1.0, 1.0)
+			"pitch": return clampf(BluetoothControllerInput.pitch(), -1.0, 1.0)
+			"roll": return clampf(BluetoothControllerInput.roll(), -1.0, 1.0)
 	var value := Controls.physical_channel_value(channel)
 	if is_nan(value):
 		var positive: String = Controls.STICK_POSITIVE[channel]

@@ -42,6 +42,7 @@ DebugShot="*res://autoloads/DebugShot.gd"
 ElrsWifiInput="*res://autoloads/ElrsWifiInput.gd"
 TouchControls="*res://autoloads/TouchControls.gd"
 MobileInput="*res://autoloads/MobileInput.gd"
+BluetoothControllerInput="*res://autoloads/BluetoothControllerInput.gd"
 GDSync="*res://addons/GD-Sync/MultiplayerClient.gd"
 MultiplayerManager="*res://autoloads/MultiplayerManager.gd"
 

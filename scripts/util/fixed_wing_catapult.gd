@@ -1108,6 +1108,9 @@ func _read_pilot_throttle() -> float:
 		var eth = elrs.get("throttle")
 		if eth != null:
 			th = maxf(th, clampf((float(eth) + 1.0) * 0.5, 0.0, 1.0))
+	var bt := get_node_or_null("/root/BluetoothControllerInput")
+	if bt != null and bt.has_method("is_active") and bool(bt.call("is_active")):
+		th = maxf(th, clampf(float(bt.call("throttle", false)), 0.0, 1.0))
 	if Controls != null and Controls.has_method("get_throttle_value"):
 		th = maxf(th, clampf(float(Controls.call("get_throttle_value")), 0.0, 1.0))
 	if InputMap.has_action("throttle_up"):

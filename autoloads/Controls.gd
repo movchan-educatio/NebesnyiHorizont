@@ -10,6 +10,7 @@ var input_map_path := "%s/InputMap.cfg" % Global.config_dir
 var active_controller_guid := ""
 var default_controller_guid := ""
 var active_device := -1
+var _bt_input: Node = null
 
 var action_list := []
 
@@ -289,6 +290,12 @@ func make_joypad_events_global() -> void:
 func is_action_edge(event: InputEvent, action: String) -> bool:
 	if event is InputEventJoypadMotion:
 		return false
+	if event is InputEventJoypadButton:
+		if _bt_input == null or not is_instance_valid(_bt_input):
+			_bt_input = get_node_or_null("/root/BluetoothControllerInput")
+		if _bt_input != null and _bt_input.has_method("consumes_raw_event") \
+				and bool(_bt_input.call("consumes_raw_event", event)):
+			return false
 	return event.is_action_pressed(action)
 
 

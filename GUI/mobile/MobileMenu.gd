@@ -208,6 +208,11 @@ var _calib_hint: Label
 var _calib_step := 0
 var _calib_mins: Dictionary = {}
 var _calib_maxs: Dictionary = {}
+var _bt_info_panel: PanelContainer = null
+var _bt_info_label: Label = null
+var _bt_throttle_mode_btn: Button = null
+var _controls_ui_mode := ""
+const BT_BIND_CURRENT_ID := 1000
 
 # --- Rates ---
 var _rate_tab := "radio"
@@ -606,6 +611,11 @@ func _ready() -> void:
 		get_viewport().size_changed.connect(_on_mobile_viewport_resized)
 	_apply_masthead_layout()
 	_update_status()
+	if BluetoothControllerInput != null:
+		if not BluetoothControllerInput.connection_changed.is_connected(_on_bt_controller_changed):
+			BluetoothControllerInput.connection_changed.connect(_on_bt_controller_changed)
+		if not BluetoothControllerInput.status_changed.is_connected(_on_bt_status_changed):
+			BluetoothControllerInput.status_changed.connect(_on_bt_status_changed)
 	MenuUI.localize_tree(self)
 	if is_instance_valid(Global) and Global.has_signal("hud_layout_changed") \
 			and not Global.is_connected("hud_layout_changed", Callable(self, "_sync_hud_sliders")):
@@ -726,6 +736,11 @@ func _process(delta: float) -> void:
 			yaw = float(elrs.yaw())
 			pit = float(elrs.pitch())
 			rol = float(elrs.roll())
+		elif BluetoothControllerInput != null and BluetoothControllerInput.is_active():
+			thr = clampf((float(BluetoothControllerInput.throttle_signed(false)) + 1.0) * 0.5, 0.0, 1.0)
+			yaw = float(BluetoothControllerInput.yaw())
+			pit = float(BluetoothControllerInput.pitch())
+			rol = float(BluetoothControllerInput.roll())
 		elif Controls.active_device >= 0 or Input.get_connected_joypads().size() > 0:
 			var c_thr := Controls.physical_channel_value("throttle")
 			var c_yaw := Controls.physical_channel_value("yaw")
@@ -1588,9 +1603,18 @@ func _show(name: String) -> void:
 		_ensure_radio_3d_loaded()
 		_controls_scan_accum = 0.0
 		_last_elrs_status_key = ""
+		_controls_ui_mode = ""
+		if BluetoothControllerInput != null:
+			BluetoothControllerInput.refresh_connected_devices()
+		_sync_controls_mode_ui()
 		var elrs := get_node_or_null("/root/ElrsWifiInput")
 		if elrs != null and elrs.has_method("ensure_started"):
 			elrs.call("ensure_started", true)
+	else:
+		if not _auto_target.is_empty():
+			_auto_target = ""
+		if BluetoothControllerInput != null:
+			BluetoothControllerInput.set_capture_mode(false)
 	if name == "main":
 		_update_hero_drone_info(Global.drone_preset)
 		var main_rev := DroneCustomizationScript.get_config_revision()
@@ -1721,10 +1745,11 @@ func _on_input_chip_pressed() -> void:
 	var elrs_live: bool = elrs != null and (
 			bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active")
 			else (elrs.get("valid") == true))
+	var bt_live: bool = BluetoothControllerInput != null and BluetoothControllerInput.is_active()
 	var hid := Controls.has_radio_sticks()
 	var mode := str(Global.menu_settings.get("touch_input_mode", "auto")).to_lower()
 	var tc := get_node_or_null("/root/TouchControls")
-	if elrs_live or hid:
+	if elrs_live or bt_live or hid:
 		# Toggle between manual touch override and automatic radio input.
 		var next_mode := "auto" if mode == "touch" else "touch"
 		if next_mode == "auto" and tc != null and tc.has_method("set_automatic_input"):
@@ -1767,13 +1792,17 @@ func _update_status() -> void:
 	var elrs_live: bool = bool(elrs_info.get("active", false))
 	var elrs_state: String = str(elrs_info.get("state", "searching"))
 	var elrs_text: String = str(elrs_info.get("text", "ELRS: SEARCHING" if is_en else "ELRS: ПОШУК"))
+	var bt_info: Dictionary = BluetoothControllerInput.get_display_status(is_en) \
+			if BluetoothControllerInput != null else {"active": false, "text": ""}
+	var bt_live: bool = bool(bt_info.get("active", false))
+	var bt_text: String = str(bt_info.get("text", ""))
 	var hid := Controls.has_radio_sticks()
 	var mode := str(Global.menu_settings.get("touch_input_mode", "auto")).to_lower()
-	var source := "ELRS" if elrs_live else ("HID" if hid else "")
+	var source := "ELRS" if elrs_live else ("BT" if bt_live else ("HID" if hid else ""))
 	if mode == "touch":
 		source = ""
 	var has_src_lbl := _source_status != null and is_instance_valid(_source_status)
-	var key := ("E:" if is_en else "U:") + source + "|" + mode + "|" + elrs_state + "|" + elrs_text + "|" + str(elrs_live) + "|" + str(has_src_lbl)
+	var key := ("E:" if is_en else "U:") + source + "|" + mode + "|" + elrs_state + "|" + elrs_text + "|" + str(elrs_live) + "|" + bt_text + "|" + str(bt_live) + "|" + str(has_src_lbl)
 	if key == _last_elrs_status_key:
 		return
 	_last_elrs_status_key = key
@@ -1806,7 +1835,11 @@ func _update_status() -> void:
 		var src_text := elrs_text
 		var src_col := badge_color
 		var src_pill_box := badge_pill
-		if not elrs_live and hid:
+		if not elrs_live and bt_live:
+			src_text = bt_text
+			src_col = VoltThemeScript.GOOD
+			src_pill_box = _elrs_pill_active
+		elif not elrs_live and hid:
 			src_text = "HID: CONNECTED" if is_en else "ПУЛЬТ (HID): ПІДКЛЮЧЕНО"
 			src_col = VoltThemeScript.GOOD
 			src_pill_box = _elrs_pill_active
@@ -1819,6 +1852,8 @@ func _update_status() -> void:
 		match source:
 			"ELRS":
 				_input_label.text = MenuUI.translate_text("ВХІД: ELRS (RC)")
+			"BT":
+				_input_label.text = "INPUT: BT" if is_en else "ВХІД: BT (ПУЛЬТ)"
 			"HID":
 				_input_label.text = "INPUT: HID" if is_en else "ВХІД: ПУЛЬТ"
 			_:
@@ -2751,6 +2786,8 @@ func _build_controls() -> void:
 	dead_row.add_child(_slider(Controls.stick_deadzone, 0.0, 0.15, 0.01, func(val: float):
 		Controls.stick_deadzone = val
 		Controls.save_bindings()
+		if BluetoothControllerInput != null:
+			BluetoothControllerInput.set_deadzone(val)
 		dead_lbl.text = ("Deadzone: %d%%" if MenuUI.is_english() else "Мертва зона: %d%%") % int(round(val * 100.0))
 	))
 	tuning_v.add_child(dead_row)
@@ -2783,6 +2820,42 @@ func _build_controls() -> void:
 	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_v.add_theme_constant_override("separation", _gap(8))
 	scroll.add_child(right_v)
+
+	# Isolated Bluetooth controller status & quick-profile strip (shown only when BT is active without ELRS)
+	_bt_info_panel = _panel(Color(0.055, 0.075, 0.065, 0.92), Color(0.298, 0.851, 0.541, 0.45), 1, 10)
+	_bt_info_panel.visible = false
+	right_v.add_child(_bt_info_panel)
+	var bt_v := VBoxContainer.new()
+	bt_v.add_theme_constant_override("separation", _gap(6))
+	_bt_info_panel.add_child(bt_v)
+	_bt_info_label = _label("BLUETOOTH: —", 12, VoltThemeScript.GOOD, VoltThemeScript.font_mono())
+	_bt_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bt_v.add_child(_bt_info_label)
+	var bt_btns := HBoxContainer.new()
+	bt_btns.add_theme_constant_override("separation", _gap(6))
+	bt_v.add_child(bt_btns)
+	_bt_throttle_mode_btn = _button("ГАЗ: АВТО", 34)
+	_bt_throttle_mode_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bt_throttle_mode_btn.pressed.connect(_on_bt_cycle_throttle_mode)
+	bt_btns.add_child(_bt_throttle_mode_btn)
+	var bt_pad_btn := _button("BT ГЕЙМПАД", 34)
+	bt_pad_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bt_pad_btn.pressed.connect(func():
+		if BluetoothControllerInput != null:
+			BluetoothControllerInput.apply_gamepad_preset(true)
+			_controls_ui_mode = ""
+			_sync_controls_mode_ui()
+	)
+	bt_btns.add_child(bt_pad_btn)
+	var bt_rc_btn := _button("RC AETR", 34)
+	bt_rc_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bt_rc_btn.pressed.connect(func():
+		if BluetoothControllerInput != null:
+			BluetoothControllerInput.apply_fpv_aetr_preset(true)
+			_controls_ui_mode = ""
+			_sync_controls_mode_ui()
+	)
+	bt_btns.add_child(bt_rc_btn)
 
 	right_v.add_child(_label("ОСНОВНІ КАНАЛИ СТІКІВ", 14, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
 	right_v.add_child(_build_stick_row("roll", "КРЕН (ROLL)", 0))
@@ -2832,6 +2905,10 @@ func _build_stick_row(stick_name: String, label_txt: String, default_ch: int) ->
 	var cur_ch: int = int(elrs.get_stick_channel(stick_name)) if elrs != null else default_ch
 	opt.selected = cur_ch
 	opt.item_selected.connect(func(idx: int):
+		if _controls_uses_bt():
+			BluetoothControllerInput.set_stick_axis(stick_name, idx, true)
+			_sync_bt_stick_rows()
+			return
 		if elrs != null:
 			elrs.set_stick_channel(stick_name, idx)
 	)
@@ -2849,6 +2926,11 @@ func _build_stick_row(stick_name: String, label_txt: String, default_ch: int) ->
 	var is_inv: bool = bool(elrs.is_stick_inverted(stick_name)) if elrs != null else false
 	_update_invert_style(inv_b, is_inv)
 	inv_b.pressed.connect(func():
+		if _controls_uses_bt():
+			var bt_inv: bool = not BluetoothControllerInput.is_stick_inverted(stick_name)
+			BluetoothControllerInput.set_stick_invert(stick_name, bt_inv, true)
+			_update_invert_style(inv_b, bt_inv)
+			return
 		if elrs != null:
 			var now_inv: bool = not bool(elrs.is_stick_inverted(stick_name))
 			elrs.set_stick_invert(stick_name, now_inv)
@@ -2903,6 +2985,16 @@ func _build_switch_row(action_name: String, label_txt: String, default_ch: int, 
 	else:
 		opt.selected = 0
 	opt.item_selected.connect(func(idx: int):
+		if _controls_uses_bt():
+			var item_id: int = opt.get_item_id(idx)
+			if item_id == ACTION_DISABLED_ID:
+				BluetoothControllerInput.clear_action_binding(action_name, true)
+			elif item_id >= 0 and item_id < BluetoothControllerInput.AXIS_COUNT:
+				BluetoothControllerInput.bind_action_axis(action_name, item_id,
+						BluetoothControllerInput.DEFAULT_BIPOLAR_HIGH,
+						BluetoothControllerInput.DEFAULT_BIPOLAR_LOW, false, "", true)
+			_sync_bt_action_options()
+			return
 		if elrs != null:
 			var target_ch: int = opt.get_item_id(idx)
 			if target_ch == ACTION_DISABLED_ID:
@@ -2961,14 +3053,187 @@ func _update_invert_style(btn: Button, is_inv: bool) -> void:
 	VoltThemeScript.apply_button_variant(btn, "active_soft" if is_inv else "secondary", 8)
 
 
+func _on_bt_controller_changed(_active: bool) -> void:
+	_last_elrs_status_key = ""
+	_controls_ui_mode = ""
+	_update_status()
+	if _current == "controls":
+		_sync_controls_mode_ui()
+
+
+func _on_bt_status_changed(_text: String) -> void:
+	_last_elrs_status_key = ""
+	_update_status()
+	if _current == "controls":
+		_refresh_bt_info_banner()
+
+
+func _is_elrs_stream_live() -> bool:
+	var elrs := get_node_or_null("/root/ElrsWifiInput")
+	if elrs == null:
+		return false
+	return bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active") \
+			else (elrs.get("valid") == true)
+
+
+func _controls_uses_bt() -> bool:
+	return not _is_elrs_stream_live() \
+			and BluetoothControllerInput != null and BluetoothControllerInput.is_active()
+
+
+func _on_bt_cycle_throttle_mode() -> void:
+	if BluetoothControllerInput == null:
+		return
+	var cur := BluetoothControllerInput.throttle_mode
+	if cur == "auto":
+		BluetoothControllerInput.set_throttle_range_preset("fpv_bipolar", true)
+	elif cur == "fpv_full" and float((BluetoothControllerInput.stick_config.get("throttle", {}) as Dictionary).get("min", -1.0)) < -0.2:
+		BluetoothControllerInput.set_throttle_range_preset("fpv_unipolar", true)
+	elif cur == "fpv_full":
+		BluetoothControllerInput.set_throttle_range_preset("gamepad_centered", true)
+	else:
+		BluetoothControllerInput.set_throttle_mode("auto", true)
+	_refresh_bt_info_banner()
+
+
+func _refresh_bt_info_banner() -> void:
+	var use_bt := _controls_uses_bt()
+	if _bt_info_panel != null and is_instance_valid(_bt_info_panel):
+		_bt_info_panel.visible = use_bt
+	if not use_bt:
+		return
+	var is_en := MenuUI.is_english()
+	if _bt_info_label != null and is_instance_valid(_bt_info_label):
+		var mode_tag := ("GAMEPAD" if BluetoothControllerInput.is_throttle_centered() else "FPV FULL") \
+				if is_en else ("ГЕЙМПАД" if BluetoothControllerInput.is_throttle_centered() else "FPV ПОВНИЙ")
+		_bt_info_label.text = ("BLUETOOTH: %s · %s" % [BluetoothControllerInput.device_name, mode_tag])
+	if _bt_throttle_mode_btn != null and is_instance_valid(_bt_throttle_mode_btn):
+		var tm := BluetoothControllerInput.throttle_mode
+		var t_cfg: Dictionary = BluetoothControllerInput.stick_config.get("throttle", {})
+		if tm == "fpv_full" and float(t_cfg.get("min", -1.0)) >= -0.05:
+			_bt_throttle_mode_btn.text = "THR: FPV 0..+1" if is_en else "ГАЗ: FPV 0..+1"
+		elif tm == "fpv_full":
+			_bt_throttle_mode_btn.text = "THR: FPV -1..+1" if is_en else "ГАЗ: FPV -1..+1"
+		elif tm == "gamepad_centered":
+			_bt_throttle_mode_btn.text = "THR: GAMEPAD" if is_en else "ГАЗ: ГЕЙМПАД"
+		else:
+			_bt_throttle_mode_btn.text = "THR: AUTO" if is_en else "ГАЗ: АВТО"
+
+
+func _sync_bt_stick_rows() -> void:
+	if BluetoothControllerInput == null:
+		return
+	var is_en := MenuUI.is_english()
+	for stick_name in ["roll", "pitch", "throttle", "yaw"]:
+		var opt: OptionButton = _channel_options.get(stick_name) as OptionButton
+		if opt != null and is_instance_valid(opt):
+			opt.clear()
+			for i in range(BluetoothControllerInput.AXIS_COUNT):
+				opt.add_item(BluetoothControllerInput.axis_short_name(i, is_en), i)
+			var ax := BluetoothControllerInput.get_stick_axis(stick_name)
+			if ax >= 0 and ax < opt.item_count:
+				opt.selected = ax
+		var inv_b: Button = _invert_buttons.get(stick_name) as Button
+		if inv_b != null and is_instance_valid(inv_b):
+			_update_invert_style(inv_b, BluetoothControllerInput.is_stick_inverted(stick_name))
+
+
+func _sync_bt_action_options() -> void:
+	if BluetoothControllerInput == null:
+		return
+	var is_en := MenuUI.is_english()
+	for action in _action_options.keys():
+		var opt: OptionButton = _action_options[action] as OptionButton
+		if opt == null or not is_instance_valid(opt):
+			continue
+		opt.clear()
+		opt.add_item("OFF (-)" if is_en else "ВИМК. (-)", ACTION_DISABLED_ID)
+		var b := BluetoothControllerInput.get_action_binding(action)
+		var btype := String(b.get("type", "none"))
+		var bidx := int(b.get("index", -1))
+		var selected_idx := 0
+		if btype == "button" and bidx >= 0:
+			opt.add_item(BluetoothControllerInput.describe_action_binding(action, is_en), BT_BIND_CURRENT_ID)
+			selected_idx = opt.item_count - 1
+		for ax in range(BluetoothControllerInput.AXIS_COUNT):
+			if BluetoothControllerInput.is_stick_axis(ax):
+				continue
+			opt.add_item(BluetoothControllerInput.axis_short_name(ax, is_en), ax)
+			if btype == "axis" and bidx == ax:
+				selected_idx = opt.item_count - 1
+		opt.selected = selected_idx
+
+
+func _sync_elrs_stick_and_action_rows() -> void:
+	var elrs := get_node_or_null("/root/ElrsWifiInput")
+	for stick_name in ["roll", "pitch", "throttle", "yaw"]:
+		var opt: OptionButton = _channel_options.get(stick_name) as OptionButton
+		if opt != null and is_instance_valid(opt):
+			opt.clear()
+			for i in range(16):
+				opt.add_item("CH %d" % [i + 1], i)
+			if elrs != null:
+				opt.selected = clampi(int(elrs.get_stick_channel(stick_name)), 0, 15)
+		var inv_b: Button = _invert_buttons.get(stick_name) as Button
+		if inv_b != null and is_instance_valid(inv_b) and elrs != null:
+			_update_invert_style(inv_b, bool(elrs.is_stick_inverted(stick_name)))
+	for action in _action_options.keys():
+		var opt: OptionButton = _action_options[action] as OptionButton
+		if opt == null or not is_instance_valid(opt):
+			continue
+		opt.clear()
+		opt.add_item("ВИМК. (-)", ACTION_DISABLED_ID)
+		for i in range(4, 16):
+			opt.add_item("CH %d (AUX%d)" % [i + 1, i - 3], i)
+	_refresh_action_options()
+
+
+func _sync_controls_mode_ui() -> void:
+	var use_bt := _controls_uses_bt()
+	var want_mode := ("bt:" + BluetoothControllerInput.profile_key) if use_bt else "elrs"
+	_refresh_bt_info_banner()
+	if want_mode == _controls_ui_mode:
+		return
+	_controls_ui_mode = want_mode
+	if use_bt:
+		_sync_bt_stick_rows()
+		_sync_bt_action_options()
+	else:
+		_sync_elrs_stick_and_action_rows()
+
+
 func _start_auto_detect(target: String, btn: Button) -> void:
+	if _controls_uses_bt():
+		if _auto_target == target:
+			_auto_target = ""
+			BluetoothControllerInput.set_capture_mode(false)
+			btn.text = "АВТО"
+			VoltThemeScript.apply_button_variant(btn, "secondary", 8)
+			return
+		# Reset any previous auto-detect button text.
+		if not _auto_target.is_empty() and _auto_detect_buttons.has(_auto_target):
+			var prev_b: Button = _auto_detect_buttons[_auto_target] as Button
+			if prev_b != null and is_instance_valid(prev_b):
+				prev_b.text = "АВТО"
+				VoltThemeScript.apply_button_variant(prev_b, "secondary", 8)
+		_auto_target = target
+		btn.text = "РУХ..."
+		VoltThemeScript.apply_button_variant(btn, "active_soft", 8)
+		BluetoothControllerInput.set_capture_mode(true)
+		BluetoothControllerInput.capture_baseline()
+		if _calib_hint != null:
+			if target in ["roll", "pitch", "throttle", "yaw"]:
+				_calib_hint.text = "Порухайте стік на Bluetooth-пульті для призначення осі…"
+			else:
+				_calib_hint.text = "Натисніть кнопку або перемкніть тумблер на Bluetooth-пульті…"
+		return
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	var elrs_live: bool = elrs != null and (
 			bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active")
 			else (elrs.get("valid") == true))
 	if not elrs_live:
 		if _calib_hint != null:
-			_calib_hint.text = "Підключіть ELRS Wi-Fi перед призначенням!"
+			_calib_hint.text = "Підключіть Bluetooth-пульт або ELRS Wi-Fi перед призначенням!"
 		return
 	_auto_target = target
 	btn.text = "РУХ..."
@@ -2977,6 +3242,10 @@ func _start_auto_detect(target: String, btn: Button) -> void:
 
 
 func _process_controls_screen() -> void:
+	_sync_controls_mode_ui()
+	if _controls_uses_bt():
+		_process_controls_screen_bt()
+		return
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	if elrs == null:
 		return
@@ -3061,6 +3330,97 @@ func _process_controls_screen() -> void:
 			_calib_maxs[stick_name] = maxf(float(_calib_maxs.get(stick_name, norm)), norm)
 
 
+func _process_controls_screen_bt() -> void:
+	var bt := BluetoothControllerInput
+	if bt == null or not bt.is_active():
+		return
+
+	# Auto-detect stick axis or button/AUX switch on Bluetooth controller
+	if not _auto_target.is_empty():
+		var captured := false
+		if _auto_target in ["roll", "pitch", "throttle", "yaw"]:
+			var moved_ax := bt.detect_moved_axis(0.35, false)
+			if moved_ax >= 0:
+				bt.set_stick_axis(_auto_target, moved_ax, true)
+				_sync_bt_stick_rows()
+				_sync_bt_action_options()
+				captured = true
+		else:
+			var hit := bt.detect_action_input(0.45)
+			if not hit.is_empty():
+				var htype := String(hit.get("type", ""))
+				var hidx := int(hit.get("index", -1))
+				if htype == "button" and hidx >= 0:
+					bt.bind_action_button(_auto_target, hidx, "", true)
+					captured = true
+				elif htype == "axis" and hidx >= 0:
+					captured = bt.bind_action_axis_from_delta(
+							_auto_target, hidx, float(hit.get("baseline", 0.0)),
+							float(hit.get("value", 0.0)), true)
+				if captured:
+					_sync_bt_action_options()
+		if captured:
+			bt.set_capture_mode(false)
+			if _auto_detect_buttons.has(_auto_target):
+				var b: Button = _auto_detect_buttons[_auto_target] as Button
+				if b != null and is_instance_valid(b):
+					b.text = "АВТО"
+					VoltThemeScript.apply_button_variant(b, "secondary", 8)
+			if _calib_hint != null:
+				_calib_hint.text = "Призначено для Bluetooth-пульта і збережено!"
+			_auto_target = ""
+
+	# Update ARM Status Badge in real-time
+	if _arm_status_label != null and is_instance_valid(_arm_status_label):
+		var arm_bind := bt.get_action_binding("arm")
+		if String(arm_bind.get("type", "none")) != "none":
+			var is_armed := bt.is_action_active("arm")
+			if is_armed:
+				_arm_status_label.text = "АРМОВАНО"
+				_arm_status_label.add_theme_color_override("font_color", VoltThemeScript.GOOD)
+			else:
+				_arm_status_label.text = "ДИЗАРМ (OFF)"
+				_arm_status_label.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
+		else:
+			_arm_status_label.text = "ВИМКНЕНО"
+			_arm_status_label.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
+
+	# Update AUX Switches / Buttons Live Indicator Pills
+	for act in _switch_status_labels.keys():
+		var lbl: Label = _switch_status_labels[act] as Label
+		if lbl == null or not is_instance_valid(lbl):
+			continue
+		var ab := bt.get_action_binding(act)
+		if String(ab.get("type", "none")) != "none":
+			if bt.is_action_active(act):
+				lbl.text = "ON"
+				lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+			else:
+				lbl.text = "OFF"
+				lbl.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
+		else:
+			lbl.text = "-"
+			lbl.add_theme_color_override("font_color", VoltThemeScript.MUTED)
+
+	# Update Live Stick Signal Bars
+	for key in _channel_bars.keys():
+		var bar: ProgressBar = _channel_bars[key] as ProgressBar
+		if bar == null or not is_instance_valid(bar):
+			continue
+		match key:
+			"roll": bar.value = bt.roll()
+			"pitch": bar.value = bt.pitch()
+			"throttle": bar.value = clampf((bt.throttle_signed(false) + 1.0) * 0.5, 0.0, 1.0)
+			"yaw": bar.value = bt.yaw()
+
+	# Live Calibration recording in Step 1 (raw Bluetooth joypad axis space)
+	if _calib_step == 1:
+		for stick_name in ["roll", "pitch", "throttle", "yaw"]:
+			var raw_v := bt.raw_stick_axis(stick_name)
+			_calib_mins[stick_name] = minf(float(_calib_mins.get(stick_name, raw_v)), raw_v)
+			_calib_maxs[stick_name] = maxf(float(_calib_maxs.get(stick_name, raw_v)), raw_v)
+
+
 func _switch_level(raw: float, prev_on: bool) -> bool:
 	# Same hysteresis as ElrsWifiInput so the menu badge matches real behaviour.
 	if raw > 18000.0:
@@ -3085,7 +3445,8 @@ func _on_calibrate_pressed() -> void:
 	var elrs_valid: bool = elrs != null and (
 			bool(elrs.call("is_stream_active")) if elrs.has_method("is_stream_active")
 			else (elrs.get("valid") == true))
-	var joy_valid: bool = Controls.active_device >= 0 or Input.get_connected_joypads().size() > 0
+	var bt_valid: bool = not elrs_valid and BluetoothControllerInput != null and BluetoothControllerInput.is_active()
+	var joy_valid: bool = bt_valid or Controls.active_device >= 0 or Input.get_connected_joypads().size() > 0
 	if not elrs_valid and not joy_valid and not DisplayServer.is_touchscreen_available():
 		_calib_step = 0
 		_calib_btn.text = "КАЛІБРУВАТИ СТІКИ"
@@ -3103,11 +3464,29 @@ func _on_calibrate_pressed() -> void:
 		_calib_step = 2
 		_calib_btn.text = "ГОТОВО: ЗБЕРЕГТИ"
 		if _calib_hint != null:
-			_calib_hint.text = "КРОК 2: Відпустіть стіки по центру (газ у нуль) і натисніть Зберегти."
+			_calib_hint.text = "КРОК 2: Відпустіть стіки по центру (газ у нуль для FPV-пульта) і натисніть Зберегти."
 	elif _calib_step == 2:
 		var saved := 0
 		var failed: Array[String] = []
-		if mobile != null:
+		if bt_valid:
+			for stick_name in ["roll", "pitch", "throttle", "yaw"]:
+				var center := BluetoothControllerInput.raw_stick_axis(stick_name)
+				var lo: float = float(_calib_mins.get(stick_name, -1.0))
+				var hi: float = float(_calib_maxs.get(stick_name, 1.0))
+				if absf(hi - lo) < 0.20:
+					failed.append(stick_name)
+					continue
+				# Preserve existing axis polarity (e.g. gamepad Left Y where down > up).
+				var cur_cfg: Dictionary = BluetoothControllerInput.stick_config.get(stick_name, {})
+				var was_reversed := float(cur_cfg.get("min", -1.0)) > float(cur_cfg.get("max", 1.0))
+				var neg_end := hi if was_reversed else lo
+				var pos_end := lo if was_reversed else hi
+				if BluetoothControllerInput.set_stick_calibration(stick_name, neg_end, pos_end, center, -1, false):
+					saved += 1
+			if saved > 0:
+				BluetoothControllerInput.save_profile()
+				_refresh_bt_info_banner()
+		elif elrs_valid and mobile != null:
 			for stick_name in ["roll", "pitch", "throttle", "yaw"]:
 				var center := _calib_sample(elrs, stick_name)
 				var lo: float = float(_calib_mins.get(stick_name, -1.0))
@@ -3119,9 +3498,9 @@ func _on_calibrate_pressed() -> void:
 				saved += 1
 			if saved > 0:
 				mobile.call("save_calibration")
-				if elrs_valid and elrs.has_method("save_settings"):
+				if elrs.has_method("save_settings"):
 					elrs.save_settings()
-		if joy_valid:
+		if joy_valid and not bt_valid:
 			for stick_name in ["roll", "pitch", "throttle", "yaw"]:
 				var b: Dictionary = Controls.stick_bindings.get(stick_name, {})
 				if not b.is_empty():
@@ -7372,6 +7751,12 @@ func _reset_screen_refs() -> void:
 	_settings_tilt_lbl = null
 	_auto_target = ""
 	_calib_step = 0
+	_bt_info_panel = null
+	_bt_info_label = null
+	_bt_throttle_mode_btn = null
+	_controls_ui_mode = ""
+	if BluetoothControllerInput != null:
+		BluetoothControllerInput.set_capture_mode(false)
 	_screens.clear()
 	_hero_perf_bars.clear()
 	_hangar_perf_bars.clear()
@@ -7489,6 +7874,12 @@ func _exit_tree() -> void:
 		Global.disconnect("hud_layout_changed", Callable(self, "_sync_hud_sliders"))
 	if is_instance_valid(Progress) and Progress.coins_changed.is_connected(_on_mobile_coins_changed):
 		Progress.coins_changed.disconnect(_on_mobile_coins_changed)
+	if BluetoothControllerInput != null:
+		BluetoothControllerInput.set_capture_mode(false)
+		if BluetoothControllerInput.connection_changed.is_connected(_on_bt_controller_changed):
+			BluetoothControllerInput.connection_changed.disconnect(_on_bt_controller_changed)
+		if BluetoothControllerInput.status_changed.is_connected(_on_bt_status_changed):
+			BluetoothControllerInput.status_changed.disconnect(_on_bt_status_changed)
 	if _prefetch_timer != null and is_instance_valid(_prefetch_timer):
 		_prefetch_timer.stop()
 		_prefetch_timer.queue_free()

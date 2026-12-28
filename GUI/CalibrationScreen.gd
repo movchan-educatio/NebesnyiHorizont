@@ -1427,6 +1427,11 @@ func _on_calibration_done() -> void:
 				center = float(capture[3])
 			Controls.apply_stick_calibrated(channel, int(capture[0]),
 					negative_end, positive_end, center)
+			if BluetoothControllerInput != null and BluetoothControllerInput.is_active():
+				BluetoothControllerInput.set_stick_calibration(channel,
+						negative_end, positive_end, center, int(capture[0]), false)
+		if BluetoothControllerInput != null and BluetoothControllerInput.is_active():
+			BluetoothControllerInput.save_profile()
 
 		for action in ["throttle_up", "throttle_down", "yaw_left", "yaw_right", "pitch_up", "pitch_down", "roll_left", "roll_right"]:
 			InputMap.action_set_deadzone(action, Controls.stick_deadzone)
