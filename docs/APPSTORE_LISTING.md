@@ -25,7 +25,7 @@
 **Школа пілота та тренажер БПЛА**
 
 ### Промо-текст (Promotional Text, до 170 символів)
-Опануйте пілотування FPV-дронів у режимах ACRO, HORIZON та ANGLE! Школа пілота, траси з воротами, 4 карти, тактичні місії та підключення пульта через ELRS Wi-Fi.
+Опануйте FPV-дрони в ACRO, HORIZON та ANGLE! Школа пілота, 4 карти, тактичні місії, підтримка Bluetooth-контролерів (Xbox, PlayStation, MFi) та пультів ELRS Wi-Fi.
 
 ### Опис (Description)
 **«Небесний горизонт»** — це мобільний 3D-симулятор і тренажер оператора FPV-дронів, створений для тренування моторики стіків, точного проходження перешкод і виконання тактичних вильотів на iPhone та iPad.
@@ -36,11 +36,16 @@
 • **Тактичні кампанії та спецоперації:** розвідка секторів, супровід колони, доставка вантажу, прорив крізь перешкоди РЕБ і перехоплення повітряних цілей.
 • **Ангар із різними типами БПЛА:** легкі 5-дюймові квадрокоптери, 7–10-дюймові платформи, важкий нічний гексакоптер із системою скидання, крила розвідки та реактивний перехоплювач.
 • **Реалістична фізика та FPV Rates:** точне налаштування RC Rate, Super Rate, Expo, кута нахилу FPV-камери, маси батареї, вітру та зон радіоелектронної протидії.
-• **Підтримка апаратури керування (ELRS Wi-Fi та USB/Bluetooth):** вбудований приймач протоколу CRSF по Wi-Fi (UDP 11000) для підключення зовнішніх пультів керування без кабелів, а також сенсорне керування з плаваючими стіками.
-• **На iOS** доступні сенсорні стики й налаштування графіки.
+• **Підтримка Bluetooth-контролерів:** повноцінна робота з Bluetooth-геймпадами (Xbox, PlayStation DualSense / DualShock, MFi та іншими сумісними контролерами) — автоматичне визначення при підключенні, калібрування стіків, інверсія кожної осі, мертва зона, гнучке призначення кнопок і тумблерів (ARM, режими польоту, скид, БЧ, відео, респавн) та збереження окремих профілів.
+• **Пульти ELRS Wi-Fi та сенсорне керування:** вбудований приймач протоколу CRSF по Wi-Fi (UDP 11000) для бездротового підключення FPV-пультів ExpressLRS, а також налаштовувані сенсорні стіки на екрані.
+
+### Що нового (What's New, UA)
+• Додано підтримку Bluetooth-контролерів (Xbox, PlayStation, MFi та сумісних геймпадів) із миттєвим автовизначенням, калібруванням стіків, інверсією осей, гнучким призначенням кнопок і збереженням окремого профілю для кожного контролера.
+• Автоматичне перемикання між сенсорним керуванням і фізичним Bluetooth-контролером (включно з режимом оператора перед зльотом).
+• Покращено стабільність перемикання режимів FPV-відео та відгук тумблерів у польоті.
 
 ### Ключові слова (Keywords, до 100 символів)
-`fpv,дрон,симулятор,бпла,тренажер,квадрокоптер,elrs,acro,політ,школа пілота,drone,simulator`
+`fpv,дрон,симулятор,бпла,тренажер,elrs,bluetooth,геймпад,контролер,acro,школа пілота,drone`
 
 ---
 
@@ -53,7 +58,7 @@
 **FPV Drone Trainer & Missions**
 
 ### Promotional Text (up to 170 characters)
-Master FPV drone flight in ACRO, HORIZON, and ANGLE modes! Complete Flight School, time-trial gates across 4 maps, tactical missions, and ELRS Wi-Fi radio support.
+Master FPV drones in ACRO, HORIZON & ANGLE! Flight School, 4 maps, tactical missions, Bluetooth controller support (Xbox, PlayStation, MFi) and ELRS Wi-Fi radios.
 
 ### Description
 **Nebesnyi Horizont** is a 3D FPV drone flight simulator and operator trainer engineered for iPhone and iPad. Practice stick control, precision obstacle navigation, and tactical scenarios offline anywhere.
@@ -64,17 +69,24 @@ Master FPV drone flight in ACRO, HORIZON, and ANGLE modes! Complete Flight Schoo
 • **Tactical Campaign & Special Operations:** Execute reconnaissance, convoy escort, cargo delivery, electronic-warfare (EW) navigation, and aerial target interception.
 • **Diverse Aircraft Fleet:** From agile 5-inch freestyle quads and 7–10-inch tactical platforms to a 6-rotor heavy night hexacopter with wind-compensated payload release, fixed-wing recon UAVs, and a jet interceptor.
 • **Authentic Flight Physics & FPV Rates:** Customize RC Rate, Super Rate, Expo, camera tilt angle, battery sag, wind turbulence, and link limits.
-• **ELRS Wi-Fi & Controller Support:** Built-in CRSF-over-UDP (port 11000) receiver for wireless ExpressLRS RC transmitters, alongside Bluetooth/USB gamepads and customizable dual touch sticks.
-• **On iOS** use touch sticks and adjust graphics settings.
+• **Bluetooth Controller Support:** Full support for Bluetooth game controllers (Xbox, PlayStation DualSense / DualShock, MFi, and compatible controllers) with automatic hot-plug detection, stick calibration, per-axis inversion, deadzone tuning, custom button/switch bindings (ARM, flight modes, payload drop, warhead, video mode, respawn), and saved per-controller profiles.
+• **ELRS Wi-Fi & Touch Controls:** Built-in CRSF-over-UDP (port 11000) receiver for wireless ExpressLRS RC transmitters, alongside customizable dual on-screen touch sticks.
+
+### What's New (EN-US)
+• Added full Bluetooth controller support (Xbox, PlayStation, MFi, and compatible gamepads) with instant auto-detection, stick calibration, per-axis inversion, custom button mapping, and saved per-controller profiles.
+• Automatic switching between touch sticks and connected Bluetooth controllers (including pre-flight operator launch).
+• Improved FPV video mode cycling and switch responsiveness in flight.
 
 ### Keywords (up to 100 characters)
-`fpv,drone,simulator,uav,quadcopter,trainer,acro,elrs,flight,racing,pilot,rc,rates,wings`
+`fpv,drone,simulator,uav,quadcopter,trainer,acro,elrs,bluetooth,controller,gamepad,pilot,rc,rates`
 
 ---
 
 ## 4. App Review Notes (For Apple App Store Reviewer)
 
 - **No Account / Login Required:** All modes (Flight School, Training, Campaign, Special Ops, Hangar, Settings) are immediately playable offline with on-screen Touch Controls.
+- **Why Bluetooth Permission / Controller Support is Declared (`NSBluetoothAlwaysUsageDescription`, `GCSupportsControllerUserInteraction`):**
+  The app supports optional Bluetooth game controllers (Xbox, PlayStation, MFi) via Apple's standard `GCController` framework for drone flight control. No Bluetooth controller is required to play — on-screen touch controls remain fully functional at all times even without pairing or if Bluetooth access is declined. No personal or Bluetooth telemetry data is collected or transmitted.
 - **Why Local Network Permission is Requested (`NSLocalNetworkUsageDescription`):**
   Check GD-Sync LAN and online sessions for callsign, drone preset and lobby metadata. The optional ELRS input uses local UDP port 11000 and HTTP /udpcontrol requests to the transmitter. Verify discovery, prompt timing and offline play with permission denied on a fresh installation.
 - [Release checks and TestFlight script](MOBILE_ACCEPTANCE.md)
