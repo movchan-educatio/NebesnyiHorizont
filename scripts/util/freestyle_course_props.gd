@@ -706,7 +706,7 @@ static func _get_or_load_parts(model_file: String) -> Array:
 	var disk_faces: Dictionary = {}
 	var disk_dirty := false
 	if use_disk_cache:
-		disk_path = "user://terrain_cache/fs_faces_v1_%s_%d.bin" % [
+		disk_path = "user://terrain_cache/fs_faces_v2_%s_%d.bin" % [
 			model_file.get_basename(),
 			FileAccess.get_modified_time(res_path),
 		]
@@ -757,7 +757,7 @@ static func _extract_parts(node: Node, parent_xform: Transform3D, parts: Array,
 			# but skip tiny decorative beacons/glass so drones never snag on
 			# invisible/micro details when flying through tight gaps!
 			var nlow := mi.name.to_lower()
-			var is_decor := ("emit_" in nlow) or ("glass_" in nlow) or (mi.mesh.get_aabb().size.length() < 0.12)
+			var is_decor := ("emit_" in nlow) or ("glass" in nlow) or (mi.mesh.get_aabb().size.length() < 0.12)
 			var shape: Shape3D = null
 			var part_idx := parts.size()
 			if not is_decor:

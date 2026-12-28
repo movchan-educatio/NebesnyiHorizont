@@ -841,6 +841,8 @@ func refresh_input_mode_ui() -> void:
 				"STICKS — MOVE / LOOK · ARM — PLACE DRONE")
 	if _quick_btn != null and is_instance_valid(_quick_btn):
 		_quick_btn.visible = prep_visible
+	if _menu_btn != null and is_instance_valid(_menu_btn):
+		_menu_btn.visible = prep_visible
 	_update_ui_state()
 
 
@@ -1237,129 +1239,166 @@ func _build_ui() -> void:
 	var st := float(sm.get("top", 0))
 	var sb := float(sm.get("bottom", 0))
 
-	# Top-left compact tactical card
+	# Top-left tactical card (Volt Monolith style matching flight HUD)
+	var compact_h := vsize.y <= 640.0
+	var top_btn_h := 56.0 if compact_h else 66.0
+	var quick_btn_w := 248.0 if compact_h else 286.0
+	var menu_btn_w := 134.0 if compact_h else 156.0
+	var top_font_sz := 17 if compact_h else 19
+	var place_w := 312.0 if compact_h else 348.0
+	var place_h := 76.0 if compact_h else 86.0
+
 	var info_card := PanelContainer.new()
+	info_card.name = "OperatorInfoCard"
 	info_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_card.position = Vector2(20.0 + sl, 18.0 + st)
 	var card_sb := StyleBoxFlat.new()
-	card_sb.bg_color = Color(0.035, 0.045, 0.042, 0.78)
-	card_sb.border_color = Color(0.76, 0.84, 0.74, 0.42)
-	card_sb.border_width_left = 3
+	card_sb.bg_color = Color(0.055, 0.055, 0.065, 0.90)
+	card_sb.border_color = VoltThemeScript.YELLOW_BORDER
+	card_sb.border_width_left = 4
 	card_sb.border_width_top = 1
 	card_sb.border_width_right = 1
 	card_sb.border_width_bottom = 1
-	card_sb.set_corner_radius_all(6)
-	card_sb.content_margin_left = 12
-	card_sb.content_margin_right = 14
-	card_sb.content_margin_top = 8
-	card_sb.content_margin_bottom = 8
+	card_sb.set_corner_radius_all(10)
+	card_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	card_sb.shadow_size = 10
+	card_sb.shadow_offset = Vector2(0, 4)
+	card_sb.content_margin_left = 15
+	card_sb.content_margin_right = 18
+	card_sb.content_margin_top = 10
+	card_sb.content_margin_bottom = 10
 	info_card.add_theme_stylebox_override("panel", card_sb)
 	_ui_layer.add_child(info_card)
 
 	var info_vb := VBoxContainer.new()
 	info_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	info_vb.add_theme_constant_override("separation", 2)
+	info_vb.add_theme_constant_override("separation", 3)
 	info_card.add_child(info_vb)
 
 	_drone_label = Label.new()
 	_drone_label.text = DroneCatalog.get_drone_name(_preset_idx)
 	_drone_label.add_theme_font_override("font", VoltThemeScript.font_display())
-	_drone_label.add_theme_font_size_override("font_size", 18)
-	_drone_label.add_theme_color_override("font_color", Color(0.95, 0.96, 0.93))
+	_drone_label.add_theme_font_size_override("font_size", 19 if compact_h else 21)
+	_drone_label.add_theme_color_override("font_color", VoltThemeScript.TEXT)
 	info_vb.add_child(_drone_label)
 
 	_status_label = Label.new()
 	_status_label.add_theme_font_override("font", VoltThemeScript.font_mono())
-	_status_label.add_theme_font_size_override("font_size", 13)
-	_status_label.add_theme_color_override("font_color", Color(0.78, 0.84, 0.76))
+	_status_label.add_theme_font_size_override("font_size", 13 if compact_h else 14)
+	_status_label.add_theme_color_override("font_color", VoltThemeScript.STONE)
 	info_vb.add_child(_status_label)
 
-	# Top-right compact quick-start + optional menu button
+	# Top-right Volt Monolith action buttons (large, readable, consistent with flight HUD)
 	var top_right := HBoxContainer.new()
+	top_right.name = "OperatorTopRightBar"
 	top_right.anchor_left = 1.0
 	top_right.anchor_right = 1.0
+	top_right.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	top_right.offset_right = -(20.0 + sr)
-	top_right.offset_left = -(320.0 + sr)
+	top_right.offset_left = -(quick_btn_w + menu_btn_w + 36.0 + sr)
 	top_right.offset_top = 18.0 + st
-	top_right.offset_bottom = 64.0 + st
+	top_right.offset_bottom = 18.0 + st + top_btn_h
 	top_right.alignment = BoxContainer.ALIGNMENT_END
-	top_right.add_theme_constant_override("separation", 10)
+	top_right.add_theme_constant_override("separation", 12)
 	_ui_layer.add_child(top_right)
 
 	_quick_btn = Button.new()
 	_quick_btn.name = "QuickStartButton"
 	_quick_btn.text = _tx("ШВИДКИЙ СТАРТ", "QUICK START")
-	_quick_btn.custom_minimum_size = Vector2(168, 44)
+	_quick_btn.custom_minimum_size = Vector2(quick_btn_w, top_btn_h)
 	_quick_btn.focus_mode = Control.FOCUS_NONE
 	_quick_btn.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
-	_quick_btn.add_theme_font_size_override("font_size", 14)
+	_quick_btn.add_theme_font_size_override("font_size", top_font_sz)
 	var q_sb := StyleBoxFlat.new()
-	q_sb.bg_color = Color(0.055, 0.068, 0.062, 0.84)
-	q_sb.border_color = Color(0.82, 0.85, 0.80, 0.45)
-	q_sb.set_border_width_all(1)
-	q_sb.set_corner_radius_all(8)
-	q_sb.content_margin_left = 12
-	q_sb.content_margin_right = 12
+	q_sb.bg_color = Color(0.055, 0.055, 0.065, 0.92)
+	q_sb.border_color = VoltThemeScript.YELLOW_BORDER
+	q_sb.set_border_width_all(2)
+	q_sb.set_corner_radius_all(12)
+	q_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	q_sb.shadow_size = 10
+	q_sb.shadow_offset = Vector2(0, 4)
+	q_sb.content_margin_left = 18
+	q_sb.content_margin_right = 18
+	q_sb.content_margin_top = 8
+	q_sb.content_margin_bottom = 8
 	_quick_btn.add_theme_stylebox_override("normal", q_sb)
 	var q_hov := q_sb.duplicate() as StyleBoxFlat
-	q_hov.bg_color = Color(0.11, 0.14, 0.12, 0.94)
+	q_hov.bg_color = Color(0.14, 0.13, 0.04, 0.96)
+	q_hov.border_color = VoltThemeScript.YELLOW
 	_quick_btn.add_theme_stylebox_override("hover", q_hov)
-	_quick_btn.add_theme_stylebox_override("pressed", q_hov)
-	_quick_btn.add_theme_color_override("font_color", Color(0.93, 0.94, 0.90))
+	var q_prs := q_sb.duplicate() as StyleBoxFlat
+	q_prs.bg_color = VoltThemeScript.YELLOW
+	q_prs.border_color = VoltThemeScript.YELLOW
+	_quick_btn.add_theme_stylebox_override("pressed", q_prs)
+	_quick_btn.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
+	_quick_btn.add_theme_color_override("font_hover_color", VoltThemeScript.YELLOW_HOVER)
+	_quick_btn.add_theme_color_override("font_pressed_color", VoltThemeScript.TEXT_DARK)
 	_quick_btn.pressed.connect(quick_start)
 	top_right.add_child(_quick_btn)
 
-	if _use_touch_ui:
-		_menu_btn = Button.new()
-		_menu_btn.name = "OperatorMenuButton"
-		_menu_btn.text = _tx("МЕНЮ", "MENU")
-		_menu_btn.custom_minimum_size = Vector2(88, 44)
-		_menu_btn.focus_mode = Control.FOCUS_NONE
-		_menu_btn.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
-		_menu_btn.add_theme_font_size_override("font_size", 13)
-		_menu_btn.add_theme_stylebox_override("normal", q_sb)
-		_menu_btn.add_theme_stylebox_override("hover", q_hov)
-		_menu_btn.add_theme_stylebox_override("pressed", q_hov)
-		_menu_btn.add_theme_color_override("font_color", Color(0.88, 0.90, 0.86))
-		_menu_btn.pressed.connect(_on_pause_pressed)
-		top_right.add_child(_menu_btn)
+	_menu_btn = Button.new()
+	_menu_btn.name = "OperatorMenuButton"
+	_menu_btn.text = _tx("МЕНЮ", "MENU")
+	_menu_btn.custom_minimum_size = Vector2(menu_btn_w, top_btn_h)
+	_menu_btn.focus_mode = Control.FOCUS_NONE
+	_menu_btn.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
+	_menu_btn.add_theme_font_size_override("font_size", top_font_sz)
+	var m_sb := StyleBoxFlat.new()
+	m_sb.bg_color = Color(0.055, 0.055, 0.065, 0.92)
+	m_sb.border_color = VoltThemeScript.BORDER_STRONG
+	m_sb.set_border_width_all(2)
+	m_sb.set_corner_radius_all(12)
+	m_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	m_sb.shadow_size = 10
+	m_sb.shadow_offset = Vector2(0, 4)
+	m_sb.content_margin_left = 18
+	m_sb.content_margin_right = 18
+	m_sb.content_margin_top = 8
+	m_sb.content_margin_bottom = 8
+	_menu_btn.add_theme_stylebox_override("normal", m_sb)
+	var m_hov := m_sb.duplicate() as StyleBoxFlat
+	m_hov.bg_color = VoltThemeScript.SURFACE_HOVER
+	m_hov.border_color = VoltThemeScript.STONE
+	_menu_btn.add_theme_stylebox_override("hover", m_hov)
+	var m_prs := m_sb.duplicate() as StyleBoxFlat
+	m_prs.bg_color = Color(0.14, 0.13, 0.04, 0.96)
+	m_prs.border_color = VoltThemeScript.YELLOW
+	_menu_btn.add_theme_stylebox_override("pressed", m_prs)
+	_menu_btn.add_theme_color_override("font_color", VoltThemeScript.STONE)
+	_menu_btn.add_theme_color_override("font_hover_color", VoltThemeScript.TEXT)
+	_menu_btn.add_theme_color_override("font_pressed_color", VoltThemeScript.YELLOW)
+	_menu_btn.pressed.connect(_on_pause_pressed)
+	top_right.add_child(_menu_btn)
 
-	# Bottom-right large tactile placement button
+	# Bottom-right large tactile placement button (Volt Monolith primary CTA matching ARM)
 	_place_btn = Button.new()
 	_place_btn.name = "PlaceDroneButton"
 	_place_btn.text = _tx("ПОСТАВИТИ ДРОН", "PLACE DRONE")
+	_place_btn.custom_minimum_size = Vector2(place_w, place_h)
 	_place_btn.anchor_left = 1.0
 	_place_btn.anchor_right = 1.0
 	_place_btn.anchor_top = 1.0
 	_place_btn.anchor_bottom = 1.0
 	_place_btn.offset_right = -(24.0 + sr)
-	_place_btn.offset_left = -(268.0 + sr)
+	_place_btn.offset_left = -(24.0 + place_w + sr)
 	_place_btn.offset_bottom = -(24.0 + sb)
-	_place_btn.offset_top = -(90.0 + sb)
+	_place_btn.offset_top = -(24.0 + place_h + sb)
 	_place_btn.focus_mode = Control.FOCUS_NONE
+	VoltThemeScript.apply_button_variant(_place_btn, "primary", 14, 22, 12)
 	_place_btn.add_theme_font_override("font", VoltThemeScript.font_display())
-	_place_btn.add_theme_font_size_override("font_size", 19)
-
-	var p_norm := StyleBoxFlat.new()
-	p_norm.bg_color = Color(0.20, 0.44, 0.28, 0.94)
-	p_norm.border_color = Color(0.78, 0.95, 0.82, 0.90)
-	p_norm.set_border_width_all(2)
-	p_norm.set_corner_radius_all(12)
-	_place_btn.add_theme_stylebox_override("normal", p_norm)
-
-	var p_press := p_norm.duplicate() as StyleBoxFlat
-	p_press.bg_color = Color(0.28, 0.56, 0.36, 0.98)
-	_place_btn.add_theme_stylebox_override("hover", p_press)
-	_place_btn.add_theme_stylebox_override("pressed", p_press)
+	_place_btn.add_theme_font_size_override("font_size", 20 if compact_h else 22)
 
 	var p_dis := StyleBoxFlat.new()
-	p_dis.bg_color = Color(0.08, 0.09, 0.09, 0.62)
-	p_dis.border_color = Color(0.45, 0.47, 0.45, 0.35)
-	p_dis.set_border_width_all(1)
-	p_dis.set_corner_radius_all(12)
+	p_dis.bg_color = Color(0.055, 0.055, 0.065, 0.80)
+	p_dis.border_color = VoltThemeScript.BORDER
+	p_dis.set_border_width_all(2)
+	p_dis.set_corner_radius_all(14)
+	p_dis.content_margin_left = 22
+	p_dis.content_margin_right = 22
+	p_dis.content_margin_top = 12
+	p_dis.content_margin_bottom = 12
 	_place_btn.add_theme_stylebox_override("disabled", p_dis)
-	_place_btn.add_theme_color_override("font_color", Color(0.96, 0.99, 0.96))
-	_place_btn.add_theme_color_override("font_disabled_color", Color(0.58, 0.60, 0.58, 0.72))
+	_place_btn.add_theme_color_override("font_disabled_color", VoltThemeScript.STONE_DIM)
 	_place_btn.pressed.connect(func(): begin_placement())
 	_ui_layer.add_child(_place_btn)
 
@@ -1389,19 +1428,22 @@ func _build_ui() -> void:
 	_controller_hint_panel.anchor_right = 0.5
 	_controller_hint_panel.anchor_top = 1.0
 	_controller_hint_panel.anchor_bottom = 1.0
-	_controller_hint_panel.offset_left = -260.0
-	_controller_hint_panel.offset_right = 260.0
-	_controller_hint_panel.offset_top = -(58.0 + sb)
+	_controller_hint_panel.offset_left = -310.0
+	_controller_hint_panel.offset_right = 310.0
+	_controller_hint_panel.offset_top = -(64.0 + sb)
 	_controller_hint_panel.offset_bottom = -(20.0 + sb)
 	var hint_sb := StyleBoxFlat.new()
-	hint_sb.bg_color = Color(0.035, 0.045, 0.042, 0.80)
-	hint_sb.border_color = Color(0.76, 0.88, 0.76, 0.55)
-	hint_sb.set_border_width_all(1)
+	hint_sb.bg_color = Color(0.055, 0.055, 0.065, 0.90)
+	hint_sb.border_color = VoltThemeScript.YELLOW_BORDER
+	hint_sb.set_border_width_all(2)
 	hint_sb.set_corner_radius_all(999)
-	hint_sb.content_margin_left = 16
-	hint_sb.content_margin_right = 16
-	hint_sb.content_margin_top = 7
-	hint_sb.content_margin_bottom = 7
+	hint_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.50)
+	hint_sb.shadow_size = 8
+	hint_sb.shadow_offset = Vector2(0, 3)
+	hint_sb.content_margin_left = 20
+	hint_sb.content_margin_right = 20
+	hint_sb.content_margin_top = 8
+	hint_sb.content_margin_bottom = 8
 	_controller_hint_panel.add_theme_stylebox_override("panel", hint_sb)
 	_controller_hint_panel.visible = _controller_ui_mode
 	_ui_layer.add_child(_controller_hint_panel)
@@ -1410,8 +1452,8 @@ func _build_ui() -> void:
 	_controller_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_controller_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_controller_hint_label.add_theme_font_override("font", VoltThemeScript.font_mono())
-	_controller_hint_label.add_theme_font_size_override("font_size", 13)
-	_controller_hint_label.add_theme_color_override("font_color", Color(0.90, 0.96, 0.88))
+	_controller_hint_label.add_theme_font_size_override("font_size", 14 if compact_h else 15)
+	_controller_hint_label.add_theme_color_override("font_color", VoltThemeScript.STONE)
 	_controller_hint_label.text = _tx(
 			"СТІКИ — ХОДЬБА / ОГЛЯД · ARM — ПОСТАВИТИ ДРОН",
 			"STICKS — MOVE / LOOK · ARM — PLACE DRONE")
@@ -1459,11 +1501,15 @@ func _draw_walk_stick() -> void:
 		var sm := MenuUI.get_safe_margins(vp_s)
 		base = Vector2(126.0 + float(sm.get("left", 0)), vp_s.y - (124.0 + float(sm.get("bottom", 0))))
 		_walk_origin = base
-	_walk_stick_ctrl.draw_circle(base, _walk_radius, Color(0.03, 0.04, 0.04, 0.32))
-	_walk_stick_ctrl.draw_arc(base, _walk_radius, 0.0, TAU, 40, Color(0.86, 0.90, 0.86, 0.40), 2.0, true)
+	_walk_stick_ctrl.draw_circle(base, _walk_radius, Color(0.055, 0.055, 0.065, 0.44))
+	_walk_stick_ctrl.draw_arc(base, _walk_radius, 0.0, TAU, 40,
+			VoltThemeScript.YELLOW_BORDER if _walk_touch_id != -2 else VoltThemeScript.BORDER_STRONG, 2.0, true)
 	var knob_pos := base + _walk_knob
-	_walk_stick_ctrl.draw_circle(knob_pos, 26.0, Color(0.85, 0.90, 0.84, 0.52 if _walk_touch_id != -2 else 0.30))
-	_walk_stick_ctrl.draw_arc(knob_pos, 26.0, 0.0, TAU, 28, Color(0.94, 0.97, 0.94, 0.65), 1.5, true)
+	_walk_stick_ctrl.draw_circle(knob_pos, 26.0,
+			Color(VoltThemeScript.YELLOW.r, VoltThemeScript.YELLOW.g, VoltThemeScript.YELLOW.b, 0.62)
+			if _walk_touch_id != -2 else Color(0.918, 0.906, 0.875, 0.28))
+	_walk_stick_ctrl.draw_arc(knob_pos, 26.0, 0.0, TAU, 28,
+			VoltThemeScript.YELLOW if _walk_touch_id != -2 else VoltThemeScript.STONE, 2.0, true)
 
 
 func _on_pause_pressed() -> void:
@@ -1485,7 +1531,7 @@ func _update_ui_state() -> void:
 	if _status_label != null:
 		if state == State.PLACING_AND_GOGGLES:
 			_status_label.text = _tx("ПІДГОТОВКА ДО ЗЛЬОТУ…", "PREPARING TAKEOFF…")
-			_status_label.add_theme_color_override("font_color", Color(0.88, 0.95, 0.88))
+			_status_label.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 		elif _placement_hit and _placement_valid:
 			if _controller_ui_mode:
 				_status_label.text = _tx("ТОЧКА ГОТОВА", "SPOT CLEAR")
@@ -1493,13 +1539,13 @@ func _update_ui_state() -> void:
 				_status_label.text = _tx(
 						"ТОЧКА ГОТОВА · НАТИСНІТЬ «ПОСТАВИТИ ДРОН»",
 						"SPOT CLEAR · TAP «PLACE DRONE»")
-			_status_label.add_theme_color_override("font_color", Color(0.80, 0.96, 0.82))
+			_status_label.add_theme_color_override("font_color", VoltThemeScript.GOOD)
 		elif _placement_hit and not _placement_valid:
 			_status_label.text = _placement_reason
-			_status_label.add_theme_color_override("font_color", Color(0.95, 0.48, 0.44))
+			_status_label.add_theme_color_override("font_color", VoltThemeScript.DANGER)
 		else:
 			_status_label.text = _tx("ПОДИВІТЬСЯ ВНИЗ НА ЗЕМЛЮ (1.0–3.8 м)", "LOOK DOWN AT THE GROUND (1.0–3.8 m)")
-			_status_label.add_theme_color_override("font_color", Color(0.78, 0.84, 0.76))
+			_status_label.add_theme_color_override("font_color", VoltThemeScript.STONE)
 	if _aim_dot != null:
 		_aim_dot.queue_redraw()
 	if _walk_stick_ctrl != null and _walk_stick_ctrl.visible:
@@ -2160,6 +2206,8 @@ func begin_placement() -> bool:
 		_place_btn.visible = false
 	if _quick_btn != null:
 		_quick_btn.visible = false
+	if _menu_btn != null:
+		_menu_btn.visible = false
 	if _walk_stick_ctrl != null:
 		_walk_stick_ctrl.visible = false
 	if _aim_dot != null:
@@ -2319,8 +2367,29 @@ func _snap_real_drone_to_placed_pose() -> void:
 		body_half_y = (bcol.shape as BoxShape3D).size.y * 0.5
 	elif bcol != null and bcol.shape is CylinderShape3D:
 		body_half_y = (bcol.shape as CylinderShape3D).height * 0.5
-	var lift := maxf(_preview_ground_lift, body_half_y + 0.02)
-	var final_origin := _smoothed_preview_pos + _smoothed_preview_basis.y * lift
+	var lift := maxf(_preview_ground_lift, body_half_y + 0.03)
+	var placed_base := _smoothed_preview_pos
+	# Re-sample the footprint surface height so landing on road markings, curbs,
+	# or concrete slab edges always places the drone cleanly ON TOP of the highest solid surface.
+	var w3d := get_world_3d()
+	if w3d != null and w3d.direct_space_state != null:
+		var space := w3d.direct_space_state
+		var excl := _build_ray_exclude()
+		var fp_r := clampf(_preview_radius * 0.50, 0.12, 0.34)
+		var best_y := placed_base.y
+		for off in [Vector2.ZERO, Vector2(fp_r, 0.0), Vector2(-fp_r, 0.0), Vector2(0.0, fp_r), Vector2(0.0, -fp_r)]:
+			_footprint_ray_query.from = Vector3(placed_base.x + off.x, placed_base.y + 0.35, placed_base.z + off.y)
+			_footprint_ray_query.to = Vector3(placed_base.x + off.x, placed_base.y - 0.35, placed_base.z + off.y)
+			_footprint_ray_query.collision_mask = 1
+			_footprint_ray_query.collide_with_areas = false
+			_footprint_ray_query.exclude = excl
+			var fhit := space.intersect_ray(_footprint_ray_query)
+			if not fhit.is_empty():
+				var hy := float((fhit["position"] as Vector3).y)
+				if hy > best_y and hy <= placed_base.y + 0.22:
+					best_y = hy
+		placed_base.y = best_y
+	var final_origin := placed_base + _smoothed_preview_basis.y * lift
 	_final_placed_xf = Transform3D(_smoothed_preview_basis, final_origin)
 	_drone.global_transform = _final_placed_xf
 	_drone.visible = true

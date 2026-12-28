@@ -10,6 +10,8 @@ extends RefCounted
 ## and Hall #2 end-to-end back to the Gantry Crane and South Avenue Finish.
 
 const FreestyleCourseScript = preload("res://scripts/util/freestyle_course.gd")
+const RUINS_MAP_SCALE := 2.0
+const GATE_SIZE_SCALE := 1.0
 
 const COL_PRIMARY := Color(0.08, 0.94, 0.86)
 const COL_TECHNICAL := Color(1.0, 0.62, 0.14)
@@ -90,7 +92,7 @@ static func waypoints() -> Array:
 	var out: Array = []
 	for g in GATES_DATA:
 		var p: Array = g["pos"]
-		out.append(Vector3(float(p[0]), float(p[1]), float(p[2])))
+		out.append(Vector3(float(p[0]), float(p[1]), float(p[2])) * RUINS_MAP_SCALE)
 	return out
 
 
@@ -100,15 +102,15 @@ static func build_specs(ground_fn: Callable = Callable()) -> Array[Dictionary]:
 	for i in range(total):
 		var g: Dictionary = GATES_DATA[i]
 		var p: Array = g["pos"]
-		var pos := Vector3(float(p[0]), float(p[1]), float(p[2]))
+		var pos := Vector3(float(p[0]), float(p[1]), float(p[2])) * RUINS_MAP_SCALE
 		var dir: Vector3
 		if g.has("dir"):
 			var d: Array = g["dir"]
 			dir = Vector3(float(d[0]), float(d[1]), float(d[2])).normalized()
 		else:
 			var np: Array = GATES_DATA[(i + 1) % total]["pos"]
-			dir = (Vector3(float(np[0]), float(np[1]), float(np[2])) - pos).normalized()
-		var size := float(g.get("size", 3.2))
+			dir = (Vector3(float(np[0]), float(np[1]), float(np[2])) * RUINS_MAP_SCALE - pos).normalized()
+		var size := float(g.get("size", 3.2)) * GATE_SIZE_SCALE
 		var shape := int(g.get("shape", FreestyleCourseScript.SHAPE_SQUARE))
 		var col_key := String(g.get("col", "primary"))
 		var col := COL_PRIMARY

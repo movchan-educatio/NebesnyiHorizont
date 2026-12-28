@@ -497,7 +497,7 @@ static func _orient_wall_decal(outward_normal: Vector3) -> Basis:
 
 static func build_ruins_aaa_pass(map_root: Node3D, sun: DirectionalLight3D,
 		ground_fn: Callable, clear_fn: Callable, quality_level: int,
-		eco_mode: bool, tex_getter: Callable) -> void:
+		eco_mode: bool, tex_getter: Callable, map_scale: float = 2.0) -> void:
 	if map_root == null or not is_instance_valid(map_root):
 		return
 	var existing := map_root.get_node_or_null("RuinsAaaVisuals")
@@ -509,13 +509,13 @@ static func build_ruins_aaa_pass(map_root: Node3D, sun: DirectionalLight3D,
 	map_root.add_child(root)
 
 	var is_low := (quality_level == QualityManager.Level.LOW) or eco_mode
-	_build_god_rays(root, sun, is_low)
-	_build_window_soot_decals(root, is_low)
-	_build_rubble_pool(root, ground_fn, clear_fn, is_low, tex_getter)
-	_build_reflection_probes(root, is_low)
+	_build_god_rays(root, sun, is_low, map_scale)
+	_build_window_soot_decals(root, is_low, map_scale)
+	_build_rubble_pool(root, ground_fn, clear_fn, is_low, tex_getter, map_scale)
+	_build_reflection_probes(root, is_low, map_scale)
 
 
-static func _build_god_rays(parent: Node3D, sun: DirectionalLight3D, is_low: bool) -> void:
+static func _build_god_rays(parent: Node3D, sun: DirectionalLight3D, is_low: bool, map_scale: float = 2.0) -> void:
 	var rays_root := Node3D.new()
 	rays_root.name = "RuinsGodRays"
 	parent.add_child(rays_root)
@@ -527,13 +527,13 @@ static func _build_god_rays(parent: Node3D, sun: DirectionalLight3D, is_low: boo
 	var idx := 0
 	for spec in GOD_RAY_APERTURES:
 		var hero := bool(spec["hero"])
-		var pos: Vector3 = spec["pos"] as Vector3
-		var top_r := float(spec["top_r"])
-		var bot_r := float(spec["bot_r"])
-		var max_len := float(spec["max_len"])
+		var pos: Vector3 = (spec["pos"] as Vector3) * map_scale
+		var top_r := float(spec["top_r"]) * map_scale
+		var bot_r := float(spec["bot_r"]) * map_scale
+		var max_len := float(spec["max_len"]) * map_scale
 		var kind := String(spec["kind"])
 
-		var length := clampf(pos.y / maxf(-ray_dir.y, 0.12), 8.0, max_len)
+		var length := clampf(pos.y / maxf(-ray_dir.y, 0.12), 8.0 * map_scale, max_len)
 		var mesh := CylinderMesh.new()
 		mesh.top_radius = top_r
 		mesh.bottom_radius = bot_r
@@ -549,8 +549,8 @@ static func _build_god_rays(parent: Node3D, sun: DirectionalLight3D, is_low: boo
 		mi.material_override = _god_ray_mat if kind == "roof" else _god_ray_window_mat
 		mi.transform = Transform3D(basis, pos + ray_dir * (length * 0.5))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visibility_range_end = 145.0
-		mi.visibility_range_end_margin = 22.0
+		mi.visibility_range_end = 145.0 * map_scale
+		mi.visibility_range_end_margin = 22.0 * map_scale
 		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		mi.visible = (not is_low) or hero
 		mi.set_meta("aperture_pos", pos)
@@ -560,7 +560,7 @@ static func _build_god_rays(parent: Node3D, sun: DirectionalLight3D, is_low: boo
 		idx += 1
 
 
-static func _build_window_soot_decals(parent: Node3D, is_low: bool) -> void:
+static func _build_window_soot_decals(parent: Node3D, is_low: bool, map_scale: float = 2.0) -> void:
 	var decals_root := Node3D.new()
 	decals_root.name = "RuinsWindowSootDecals"
 	parent.add_child(decals_root)
@@ -571,25 +571,25 @@ static func _build_window_soot_decals(parent: Node3D, is_low: bool) -> void:
 		if is_low and not hero:
 			idx += 1
 			continue
-		var wx := float(spec["x"])
-		var y_top := float(spec["y_top"])
-		var wz := float(spec["z"])
+		var wx := float(spec["x"]) * map_scale
+		var y_top := float(spec["y_top"]) * map_scale
+		var wz := float(spec["z"]) * map_scale
 		var n: Vector3 = spec["n"] as Vector3
-		var w := float(spec["w"])
-		var h := float(spec["h"])
+		var w := float(spec["w"]) * map_scale
+		var h := float(spec["h"]) * map_scale
 
 		var d := Decal.new()
 		d.name = "SootDecal_%02d" % idx
 		d.transform = Transform3D(_orient_wall_decal(n), Vector3(wx, y_top + h * 0.44, wz))
-		d.size = Vector3(w, 1.8, h)
+		d.size = Vector3(w, 1.8 * map_scale, h)
 		d.texture_albedo = soot_tex
 		d.albedo_mix = 0.88
 		d.upper_fade = 0.20
 		d.lower_fade = 0.20
 		d.normal_fade = 0.45
 		d.distance_fade_enabled = true
-		d.distance_fade_begin = 115.0
-		d.distance_fade_length = 35.0
+		d.distance_fade_begin = 115.0 * map_scale
+		d.distance_fade_length = 35.0 * map_scale
 		d.cull_mask = 1
 		d.set_meta("hero", hero)
 		decals_root.add_child(d)
@@ -597,7 +597,7 @@ static func _build_window_soot_decals(parent: Node3D, is_low: bool) -> void:
 
 
 static func _build_rubble_pool(parent: Node3D, ground_fn: Callable,
-		clear_fn: Callable, is_low: bool, tex_getter: Callable) -> void:
+		clear_fn: Callable, is_low: bool, tex_getter: Callable, map_scale: float = 2.0) -> void:
 	var rubble_root := Node3D.new()
 	rubble_root.name = "RuinsRubblePool"
 	parent.add_child(rubble_root)
@@ -606,7 +606,7 @@ static func _build_rubble_pool(parent: Node3D, ground_fn: Callable,
 	var brick_dyn := 32 if is_low else 64
 	var rebar_static := 48 if is_low else 110
 	var rebar_dyn := 8 if is_low else 16
-	var vis_end := 105.0 if is_low else 155.0
+	var vis_end := (105.0 if is_low else 155.0) * map_scale
 
 	var brick_xfs: Array[Transform3D] = []
 	var brick_cols: Array[Color] = []
@@ -625,12 +625,12 @@ static func _build_rubble_pool(parent: Node3D, ground_fn: Callable,
 	while brick_xfs.size() < brick_static and tries < brick_static * 10:
 		tries += 1
 		var p: Array = RUBBLE_PERIMETERS[rng.randi_range(0, RUBBLE_PERIMETERS.size() - 1)]
-		var x0 := float(p[0])
-		var z0 := float(p[1])
-		var x1 := float(p[2])
-		var z1 := float(p[3])
+		var x0 := float(p[0]) * map_scale
+		var z0 := float(p[1]) * map_scale
+		var x1 := float(p[2]) * map_scale
+		var z1 := float(p[3]) * map_scale
 		var side := rng.randi_range(0, 3)
-		var off := rng.randf_range(0.35, 3.2)
+		var off := rng.randf_range(0.35, 3.2) * map_scale
 		var px := 0.0
 		var pz := 0.0
 		match side:
@@ -649,7 +649,7 @@ static func _build_rubble_pool(parent: Node3D, ground_fn: Callable,
 		if clear_fn.is_valid() and not bool(clear_fn.call(px, pz)):
 			continue
 		var gy := float(ground_fn.call(px, pz)) if ground_fn.is_valid() else 0.0
-		var sc := rng.randf_range(0.75, 1.85)
+		var sc := rng.randf_range(0.75, 1.85) * 1.25
 		var sy := sc * rng.randf_range(0.70, 1.25)
 		var yaw := rng.randf_range(0.0, TAU)
 		var xf := Transform3D(
@@ -663,12 +663,12 @@ static func _build_rubble_pool(parent: Node3D, ground_fn: Callable,
 	while rebar_xfs.size() < rebar_static and rtries < rebar_static * 10:
 		rtries += 1
 		var rp: Array = RUBBLE_PERIMETERS[rng.randi_range(0, RUBBLE_PERIMETERS.size() - 1)]
-		var rx0 := float(rp[0])
-		var rz0 := float(rp[1])
-		var rx1 := float(rp[2])
-		var rz1 := float(rp[3])
+		var rx0 := float(rp[0]) * map_scale
+		var rz0 := float(rp[1]) * map_scale
+		var rx1 := float(rp[2]) * map_scale
+		var rz1 := float(rp[3]) * map_scale
 		var rside := rng.randi_range(0, 3)
-		var roff := rng.randf_range(0.45, 2.8)
+		var roff := rng.randf_range(0.45, 2.8) * map_scale
 		var rpx := 0.0
 		var rpz := 0.0
 		match rside:
@@ -687,7 +687,7 @@ static func _build_rubble_pool(parent: Node3D, ground_fn: Callable,
 		if clear_fn.is_valid() and not bool(clear_fn.call(rpx, rpz)):
 			continue
 		var rgy := float(ground_fn.call(rpx, rpz)) if ground_fn.is_valid() else 0.0
-		var rsc := rng.randf_range(0.85, 1.60)
+		var rsc := rng.randf_range(0.85, 1.60) * 1.25
 		var ryaw := rng.randf_range(0.0, TAU)
 		rebar_xfs.append(Transform3D(
 			Basis(Vector3.UP, ryaw).scaled(Vector3(rsc, rsc, rsc)),
@@ -773,49 +773,49 @@ static func spawn_pooled_rubble_burst(map_root: Node3D, world_pos: Vector3,
 	b_mmi.set_meta("rubble_pool_cursor", cursor)
 
 
-static func _build_reflection_probes(parent: Node3D, is_low: bool) -> void:
+static func _build_reflection_probes(parent: Node3D, is_low: bool, map_scale: float = 2.0) -> void:
 	var probes_root := Node3D.new()
 	probes_root.name = "RuinsReflectionProbes"
 	parent.add_child(probes_root)
 
 	var p1 := ReflectionProbe.new()
 	p1.name = "RuinsReflectionProbe_Courtyard"
-	p1.position = Vector3(-18.0, 9.0, 52.0)
-	p1.size = Vector3(135.0, 32.0, 125.0)
+	p1.position = Vector3(-18.0, 9.0, 52.0) * map_scale
+	p1.size = Vector3(135.0, 32.0, 125.0) * map_scale
 	p1.intensity = 1.05
-	p1.max_distance = 180.0
+	p1.max_distance = 180.0 * map_scale
 	p1.interior = false
 	p1.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 	p1.update_mode = ReflectionProbe.UPDATE_ONCE
 	p1.box_projection = true
 	p1.enable_shadows = false
-	p1.blend_distance = 8.0
+	p1.blend_distance = 8.0 * map_scale
 	p1.cull_mask = 1
 	ReflectionProbeStaggerScript.register_probe(p1, true)
 	probes_root.add_child(p1)
 
 	var p2 := ReflectionProbe.new()
 	p2.name = "RuinsReflectionProbe_NorthAvenue"
-	p2.position = Vector3(48.0, 11.0, -34.0)
-	p2.size = Vector3(145.0, 36.0, 130.0)
+	p2.position = Vector3(48.0, 11.0, -34.0) * map_scale
+	p2.size = Vector3(145.0, 36.0, 130.0) * map_scale
 	p2.intensity = 1.05
-	p2.max_distance = 180.0
+	p2.max_distance = 180.0 * map_scale
 	p2.interior = false
 	p2.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 	p2.update_mode = ReflectionProbe.UPDATE_ONCE
 	p2.box_projection = true
 	p2.enable_shadows = false
-	p2.blend_distance = 8.0
+	p2.blend_distance = 8.0 * map_scale
 	p2.cull_mask = 1
 	ReflectionProbeStaggerScript.register_probe(p2, true)
 	probes_root.add_child(p2)
 
 	var p3 := ReflectionProbe.new()
 	p3.name = "RuinsReflectionProbe_Hall1Interior"
-	p3.position = Vector3(-104.0, 9.0, 40.0)
-	p3.size = Vector3(76.0, 26.0, 46.0)
+	p3.position = Vector3(-104.0, 9.0, 40.0) * map_scale
+	p3.size = Vector3(76.0, 26.0, 46.0) * map_scale
 	p3.intensity = 0.85
-	p3.max_distance = 90.0
+	p3.max_distance = 90.0 * map_scale
 	p3.interior = false
 	p3.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 	p3.ambient_color = Color(0.32, 0.40, 0.52, 1.0)
@@ -823,7 +823,7 @@ static func _build_reflection_probes(parent: Node3D, is_low: bool) -> void:
 	p3.update_mode = ReflectionProbe.UPDATE_ONCE
 	p3.box_projection = true
 	p3.enable_shadows = false
-	p3.blend_distance = 8.0
+	p3.blend_distance = 8.0 * map_scale
 	p3.cull_mask = 1
 	ReflectionProbeStaggerScript.register_probe(p3, not is_low)
 	probes_root.add_child(p3)

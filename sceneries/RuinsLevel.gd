@@ -8,7 +8,8 @@ const RUINS_HDRI_PATH := "res://maps/ruins/industrial_sunset_puresky.hdr"
 const RuinsRingsScript = preload("res://maps/ruins/scripts/ruins_freestyle_rings.gd")
 const RuinsAaaVisualsScript := preload("res://maps/ruins/scripts/ruins_aaa_visuals.gd")
 const RuinsOverhaulScript := preload("res://maps/ruins/scripts/ruins_geometry_overhaul.gd")
-const DEFAULT_SPAWN := Vector3(25.0, 0.14, 72.0)
+const RUINS_MAP_SCALE := 2.0
+const DEFAULT_SPAWN := Vector3(50.0, 0.14, 144.0)
 
 const RUINS_TEX_SLUGS := {
 	"brick": "red_bricks_04",
@@ -31,50 +32,62 @@ const RUINS_TEX_SLUGS := {
 }
 
 const BARREL_FIRES_GODOT := [
-	Vector3(-63.0, 1.35, 35.0),
-	Vector3(8.0, 1.35, 6.0),
-	Vector3(118.0, 1.35, -30.0),
-	Vector3(-198.0, 1.35, 158.0),
+	Vector3(-126.0, 1.35, 70.0),
+	Vector3(16.0, 1.35, 12.0),
+	Vector3(236.0, 1.35, -60.0),
+	Vector3(-396.0, 1.35, 316.0),
 ]
 
-## 2D AABBs (x0, z0, x1, z1) of buildings & dense obstacle blocks in Godot coords
-## so ground units and spawns never appear inside walls, buildings, or on rooftops.
+## 2D AABBs (x0, z0, x1, z1) of buildings & dense obstacle blocks in Godot world coords
+## (scaled proportionally by RUINS_MAP_SCALE = 2.0) so ground units and spawns never appear
+## inside walls, buildings, or on rooftops.
 const BUILDING_EXCLUSIONS := [
 	# Factory halls & warehouses
-	[-140.0, 21.0, -70.0, 59.0],    # Hall #1
-	[-158.0, -82.0, -102.0, -42.0], # Hall #2 (rotated 15 deg envelope)
-	[-73.0, -21.0, -37.0, 5.0],     # Hall #3
-	[-184.0, -4.0, -146.0, 24.0],   # Warehouse #4
-	[159.0, 31.0, 201.0, 59.0],     # Warehouse #5
-	[-46.0, -130.0, -18.0, -106.0], # Warehouse #6
-	[104.0, 81.0, 132.0, 103.0],    # Warehouse #7
+	[-280.0, 42.0, -140.0, 118.0],    # Hall #1
+	[-316.0, -164.0, -204.0, -84.0],  # Hall #2 (rotated 15 deg envelope)
+	[-146.0, -42.0, -74.0, 10.0],     # Hall #3
+	[-368.0, -8.0, -292.0, 48.0],     # Warehouse #4
+	[318.0, 62.0, 402.0, 118.0],      # Warehouse #5
+	[-92.0, -260.0, -36.0, -212.0],   # Warehouse #6
+	[208.0, 162.0, 264.0, 206.0],     # Warehouse #7
 	# Apartments
-	[44.0, 36.0, 116.0, 54.0],      # Apt #1
-	[113.0, -82.0, 177.0, -48.0],   # Apt #2
-	[31.0, -114.0, 89.0, -86.0],    # Apt #3
+	[88.0, 72.0, 232.0, 108.0],       # Apt #1
+	[226.0, -164.0, 354.0, -96.0],    # Apt #2
+	[62.0, -228.0, 178.0, -172.0],    # Apt #3
 	# Ruin shells
-	[-110.0, 76.0, -74.0, 100.0],   # Ruin52
-	[120.0, 46.0, 150.0, 64.0],     # Ruin51
-	[94.0, -24.0, 130.0, 0.0],      # Ruin54
-	[-166.0, -40.0, -134.0, -16.0], # Ruin55
-	[162.0, -106.0, 194.0, -78.0],  # Ruin56
-	[-58.0, -155.0, -32.0, -135.0], # Ruin57
+	[-220.0, 152.0, -148.0, 200.0],   # Ruin52
+	[240.0, 92.0, 300.0, 128.0],      # Ruin51
+	[188.0, -48.0, 260.0, 0.0],       # Ruin54
+	[-332.0, -80.0, -268.0, -32.0],   # Ruin55
+	[324.0, -212.0, 388.0, -156.0],   # Ruin56
+	[-116.0, -310.0, -64.0, -270.0],  # Ruin57
 	# Industrial & freestyle structures
-	[-238.0, 152.0, -192.0, 198.0], # Cooling tower
-	[168.0, -156.0, 222.0, -114.0], # Pipe tunnel
-	[-232.0, -165.0, -178.0, -135.0], # Container bridge
-	[35.0, 85.0, 62.0, 99.0],       # Scaffold
-	[-245.0, 36.0, -216.0, 60.0],   # Horizontal tanks
-	[-204.0, -83.0, -166.0, -67.0], # Silos
-	[-78.0, 182.0, -42.0, 198.0],   # Vertical tanks
-	[-38.0, -56.0, -22.0, -40.0],   # Chimney 1
-	[-76.0, -56.0, -64.0, -44.0],   # Chimney 2
-	[8.0, -87.0, 22.0, -73.0],      # Water tower
-	[-54.0, 70.0, -16.0, 86.0],     # Gantry crane
-	[-22.0, 195.0, 62.0, 215.0],    # Slab slalom
-	[208.0, 18.0, 222.0, 122.0],    # Pipe rack
-	[138.0, 144.0, 162.0, 158.0],   # Billboard
-	[-82.0, -8.0, -64.0, 42.0],     # Conveyor
+	[-476.0, 304.0, -384.0, 396.0],   # Cooling tower
+	[336.0, -312.0, 444.0, -228.0],   # Pipe tunnel
+	[-464.0, -330.0, -356.0, -270.0], # Container bridge
+	[70.0, 170.0, 124.0, 198.0],      # Scaffold
+	[-490.0, 72.0, -432.0, 120.0],    # Horizontal tanks
+	[-408.0, -166.0, -332.0, -134.0], # Silos
+	[-156.0, 364.0, -84.0, 396.0],    # Vertical tanks
+	[-76.0, -112.0, -44.0, -80.0],    # Chimney 1
+	[-152.0, -112.0, -128.0, -88.0],  # Chimney 2
+	[16.0, -174.0, 44.0, -146.0],     # Water tower
+	[-108.0, 140.0, -32.0, 172.0],    # Gantry crane
+	[-44.0, 390.0, 124.0, 430.0],     # Slab slalom
+	[416.0, 36.0, 444.0, 244.0],      # Pipe rack
+	[276.0, 288.0, 324.0, 316.0],     # Billboard
+	[-164.0, -16.0, -128.0, 84.0],    # Conveyor
+	# Mid-ring perimeter towers (2x)
+	[195.0, -522.0, 286.0, -458.0],
+	[462.0, -286.0, 538.0, -194.0],
+	[468.0, -92.0, 532.0, -28.0],
+	[464.0, 128.0, 556.0, 192.0],
+	[248.0, 434.0, 352.0, 506.0],
+	[-296.0, 448.0, -184.0, 512.0],
+	[-554.0, 12.0, -466.0, 68.0],
+	[-572.0, -108.0, -508.0, -52.0],
+	[-506.0, -282.0, -434.0, -198.0],
+	[-216.0, -498.0, -104.0, -442.0],
 ]
 
 static var _ruins_sky_mat: PanoramaSkyMaterial = null
@@ -119,9 +132,9 @@ func _scatter_legacy_map(_instance: Node3D) -> void:
 
 
 func _ready() -> void:
-	MAP_GROUND_SAFE = 560.0
-	MAP_FLIGHT_BOUND = 650.0
-	MAP_AIR_SAFE = 610.0
+	MAP_GROUND_SAFE = 1040.0
+	MAP_FLIGHT_BOUND = 1220.0
+	MAP_AIR_SAFE = 1140.0
 	_ground_y = 0.0
 	set_meta("disable_procedural_grass", true)
 	skip_material_upgrade = true
@@ -146,7 +159,10 @@ func _load_map_async() -> void:
 	if _map_instance != null:
 		await _yield_load_frame(56.0,
 				"RUINS COLLIDERS…" if en else "КОЛІЗІЇ РУЇН…")
+		var outer_obbs := RuinsOverhaulScript.fix_map_geometry(_map_instance, RUINS_MAP_SCALE)
+		_map_instance.scale = Vector3.ONE * RUINS_MAP_SCALE
 		await _setup_ruins_collisions_async(_map_instance)
+		_ground_y_cache.clear()
 		var t_cols := Time.get_ticks_msec() - t_step
 		t_step = Time.get_ticks_msec()
 		await _yield_load_frame(63.0,
@@ -157,8 +173,8 @@ func _load_map_async() -> void:
 		t_step = Time.get_ticks_msec()
 		await _yield_load_frame(70.0,
 				"INDUSTRIAL DISTRICTS…" if en else "ПРОМИСЛОВІ РАЙОНИ…")
-		var peri_root := _build_ruins_expanded_perimeter(false)
-		RuinsOverhaulScript.build_ruins_overhaul_visuals(_map_instance, peri_root, Callable(self, "_get_ruins_tex_inst"), QualityManager.get_active_level())
+		var peri_root := _build_ruins_expanded_perimeter(false, outer_obbs)
+		_ground_y_cache.clear()
 		var t_peri := Time.get_ticks_msec() - t_step
 		t_step = Time.get_ticks_msec()
 		get_tree().paused = false
@@ -170,11 +186,11 @@ func _load_map_async() -> void:
 		t_step = Time.get_ticks_msec()
 		await _yield_load_frame(82.0,
 				"ATMOSPHERE FX…" if en else "АТМОСФЕРА ТА ДЕТАЛІ…")
-		_setup_ruins_atmosphere_fx(_map_instance)
+		_setup_ruins_atmosphere_fx(self)
 		var t_atm := Time.get_ticks_msec() - t_step
 		t_step = Time.get_ticks_msec()
 		if Global.play_mode != Global.PlayMode.TUTORIAL:
-			var fs_root := await FreestylePropsScript.populate_async(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0, Callable(self, "_maybe_yield_load"))
+			var fs_root := await FreestylePropsScript.populate_async(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 88.0, 880.0, Callable(self, "_maybe_yield_load"))
 			RuinsOverhaulScript.upgrade_freestyle_props(fs_root, Callable(self, "_get_ruins_tex_inst"))
 		var t_fs := Time.get_ticks_msec() - t_step
 		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
@@ -195,27 +211,30 @@ func _load_map() -> void:
 				_map_instance = c as Node3D
 				break
 	if _map_instance != null:
+		var outer_obbs := RuinsOverhaulScript.fix_map_geometry(_map_instance, RUINS_MAP_SCALE)
+		_map_instance.scale = Vector3.ONE * RUINS_MAP_SCALE
 		_setup_ruins_collisions(_map_instance)
+		_ground_y_cache.clear()
 		_setup_ruins_animations(_map_instance)
 		_apply_ruins_materials(_map_instance)
-		var peri_root := _build_ruins_expanded_perimeter()
-		RuinsOverhaulScript.build_ruins_overhaul_visuals(_map_instance, peri_root, Callable(self, "_get_ruins_tex_inst"), QualityManager.get_active_level())
-		_setup_ruins_atmosphere_fx(_map_instance)
-		var fs_root := FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 48.0, 460.0)
+		var peri_root := _build_ruins_expanded_perimeter(true, outer_obbs)
+		_ground_y_cache.clear()
+		_setup_ruins_atmosphere_fx(self)
+		var fs_root := FreestylePropsScript.populate(self, "ruins", Callable(self, "_terrain_height_at"), _build_freestyle_exclusions(), DEFAULT_SPAWN, 60, 88.0, 880.0)
 		RuinsOverhaulScript.upgrade_freestyle_props(fs_root, Callable(self, "_get_ruins_tex_inst"))
 		WinterSnowScript.attach(self, Callable(self, "_terrain_height_at"), 1.0)
 
 
-func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
+func _build_ruins_expanded_perimeter(defer_cc0: bool = true, outer_obbs: Array[Dictionary] = []) -> Node3D:
 	if _map_instance == null:
 		return null
 	_outer_building_exclusions.clear()
 	_paved_road_exclusions.clear()
 	var peri_root := Node3D.new()
 	peri_root.name = "RuinsExpandedPerimeter"
-	_map_instance.add_child(peri_root)
+	add_child(peri_root)
 
-	# 1. Outer dirt ground collar (238..860 m) — 1 draw call + concave collider.
+	# 1. Outer dirt ground collar (476..1600 m) — 1 draw call + concave collider.
 	var dirt_mat := CC0PropLibrary.make_pbr_material(
 			"brown_mud_leaves_01", Color(0.66, 0.63, 0.58), 0.14, 0.96, 0.0, 0.12)
 	if dirt_mat == null:
@@ -225,8 +244,8 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		dirt_mat.metallic = 0.0
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const OUTER_R := 880.0
-	const INNER_R := 238.0
+	const OUTER_R := 1850.0
+	const INNER_R := 524.0
 	var ring_quads := [
 		[-OUTER_R, -OUTER_R, OUTER_R, -INNER_R],
 		[-OUTER_R, INNER_R, OUTER_R, OUTER_R],
@@ -266,18 +285,18 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 	gbody.add_child(gcs)
 	peri_root.add_child(gbody)
 
-	# 2. Outer perimeter asphalt ring road + radial connectors (1 merged mesh + collider).
+	# 2. Outer perimeter asphalt ring road + radial connectors (1 merged mesh + SOLID collider!).
 	var road_mat := CC0PropLibrary.make_pbr_material(
 			"asphalt_04", Color(0.58, 0.58, 0.60), 0.18, 0.93, 0.0, 0.14)
 	var road_boxes := [
-		Rect2(-510.0, -500.0, 1020.0, 20.0),   # North ring road (z = -490)
-		Rect2(-510.0, 480.0, 1020.0, 20.0),    # South ring road (z = +490)
-		Rect2(-510.0, -490.0, 20.0, 980.0),    # West ring road (x = -500)
-		Rect2(490.0, -490.0, 20.0, 980.0),     # East ring road (x = +500)
-		Rect2(15.0, -700.0, 20.0, 460.0),      # North Avenue extension
-		Rect2(15.0, 240.0, 20.0, 460.0),       # South Avenue extension
-		Rect2(-700.0, -40.0, 460.0, 20.0),     # West Cross Street extension
-		Rect2(240.0, -40.0, 460.0, 20.0),      # East Cross Street extension
+		Rect2(-1010.0, -996.0, 2020.0, 32.0),  # North ring road (z = -980)
+		Rect2(-1010.0, 964.0, 2020.0, 32.0),   # South ring road (z = +980)
+		Rect2(-1010.0, -980.0, 32.0, 1960.0),  # West ring road (x = -994)
+		Rect2(978.0, -980.0, 32.0, 1960.0),    # East ring road (x = +994)
+		Rect2(40.0, -1400.0, 30.0, 880.0),     # North Avenue extension (connects seamlessly to ±520m inner avenue)
+		Rect2(40.0, 520.0, 30.0, 880.0),       # South Avenue extension
+		Rect2(-1400.0, -76.0, 880.0, 32.0),    # West Cross Street extension
+		Rect2(520.0, 124.0, 880.0, 32.0),      # East Service Street extension
 	]
 	var rst := SurfaceTool.new()
 	rst.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -285,11 +304,10 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 	box_m.size = Vector3.ONE
 	for rb in road_boxes:
 		var r: Rect2 = rb
-		_paved_road_exclusions.append(r.grow(5.0))
+		_paved_road_exclusions.append(r.grow(6.0))
 		var c := r.get_center()
-		# Deep grounded roadbed thickness (0.28m) prevents hovering slits at ground level;
-		# offset north-south strips slightly above east-west strips to prevent coplanar z-fighting.
-		var ry := -0.100 if r.size.y > r.size.x else -0.106
+		# Top at +0.130m / +0.124m world (flush within 5mm of inner asphalt at 0.135m!)
+		var ry := -0.010 if r.size.y > r.size.x else -0.016
 		var xf := Transform3D(Basis().scaled(Vector3(r.size.x, 0.28, r.size.y)), Vector3(c.x, ry, c.y))
 		rst.append_from(box_m, 0, xf)
 	var road_mesh := rst.commit()
@@ -298,28 +316,40 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 	rmi.name = "OuterPerimeterRoads"
 	rmi.mesh = road_mesh
 	rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	rmi.visibility_range_end = 780.0
+	rmi.visibility_range_end = 0.0
 	peri_root.add_child(rmi)
+	var rbody := StaticBody3D.new()
+	rbody.name = "OuterPerimeterRoadsCol"
+	rbody.collision_layer = 1
+	rbody.collision_mask = 1
+	var rcs := CollisionShape3D.new()
+	var rtri := ConcavePolygonShape3D.new()
+	rtri.backface_collision = true
+	rtri.set_faces(road_mesh.get_faces())
+	rcs.shape = rtri
+	rbody.add_child(rcs)
+	peri_root.add_child(rbody)
 
-	# 3. 6 outer industrial ruin districts + 2 monumental architectural civic complexes.
+	# 3. 6 outer industrial ruin districts (scaled 2x, solid concrete slab colliders, open windows)
+	# + 2 monumental hollow fly-through civic complexes (scaled 2x).
 	var districts := [
-		["res://Assets/handcrafted/forge/industrial_07_unfinished_workshop_3f.glb", Vector2(-380.0, -340.0), 0.15, Vector2(28.0, 24.0)],
-		["res://Assets/handcrafted/forge/industrial_17_workshop_truss_roof.glb", Vector2(400.0, -340.0), -0.25, Vector2(30.0, 22.0)],
-		["res://Assets/handcrafted/forge/industrial_23_hangar_rib_tunnel.glb", Vector2(-390.0, 360.0), 0.40, Vector2(30.0, 22.0)],
-		["res://Assets/handcrafted/forge/industrial_04_gantry_crane_portal.glb", Vector2(410.0, 350.0), -0.30, Vector2(28.0, 22.0)],
-		["res://Assets/handcrafted/forge/industrial_13_cooling_tower_breached.glb", Vector2(-600.0, -140.0), 0.80, Vector2(24.0, 24.0)],
-		["res://Assets/frontline/factory_hall.glb", Vector2(610.0, 120.0), 0.0, Vector2(36.0, 26.0)],
+		["res://Assets/handcrafted/forge/industrial_07_unfinished_workshop_3f.glb", Vector2(-740.0, -680.0), 0.15, Vector2(56.0, 48.0)],
+		["res://Assets/handcrafted/forge/industrial_17_workshop_truss_roof.glb", Vector2(780.0, -680.0), -0.25, Vector2(60.0, 44.0)],
+		["res://Assets/handcrafted/forge/industrial_23_hangar_rib_tunnel.glb", Vector2(-760.0, 760.0), 0.40, Vector2(60.0, 44.0)],
+		["res://Assets/handcrafted/forge/industrial_04_gantry_crane_portal.glb", Vector2(780.0, 820.0), -0.30, Vector2(56.0, 44.0)],
+		["res://Assets/handcrafted/forge/industrial_13_cooling_tower_breached.glb", Vector2(-840.0, -420.0), 0.80, Vector2(48.0, 48.0)],
+		["res://Assets/handcrafted/forge/industrial_24_blast_furnace_shell.glb", Vector2(840.0, -260.0), 0.0, Vector2(60.0, 48.0)],
 	]
 	var slab_mat := CC0PropLibrary.make_pbr_material(
 			"hangar_concrete_floor", Color(0.54, 0.53, 0.50), 0.16, 0.94, 0.0, 0.14)
 	var use_outer_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
 	var outer_faces_disk: Dictionary = {}
 	var outer_faces_dirty := false
-	var outer_cache_path := "user://terrain_cache/ruins_outer_tri_v1_%d.bin" % FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd")
+	var outer_cache_path := "user://terrain_cache/ruins_outer_tri_v3_%d.bin" % FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd")
 	if use_outer_cache and FileAccess.file_exists(outer_cache_path):
 		var orf := FileAccess.open(outer_cache_path, FileAccess.READ)
 		if orf != null:
-			if orf.get_buffer(4).get_string_from_ascii() == "ROT1":
+			if orf.get_buffer(4).get_string_from_ascii() == "ROT3":
 				var cnt := orf.get_32()
 				for _oi in range(cnt):
 					var ok_key := orf.get_pascal_string()
@@ -327,6 +357,7 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 					if blen > 0:
 						outer_faces_disk[ok_key] = orf.get_buffer(blen).to_vector3_array()
 			orf.close()
+	var dist_idx := 0
 	for d in districts:
 		var gpath := String(d[0])
 		var pos2: Vector2 = d[1]
@@ -337,12 +368,22 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		sb_mesh.size = Vector3(half2.x * 2.1, 0.28, half2.y * 2.1)
 		slab.mesh = sb_mesh
 		slab.material_override = slab_mat
-		slab.position = Vector3(pos2.x, -0.09, pos2.y)
+		slab.position = Vector3(pos2.x, -0.06, pos2.y)
 		slab.rotation.y = yaw
 		slab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		slab.visibility_range_end = 560.0
+		slab.visibility_range_end = 0.0
 		peri_root.add_child(slab)
-		_outer_building_exclusions.append([pos2.x - half2.x - 4.0, pos2.y - half2.y - 4.0, pos2.x + half2.x + 4.0, pos2.y + half2.y + 4.0])
+		# Solid collider on every concrete foundation slab so drones never fall through concrete!
+		var slab_body := StaticBody3D.new()
+		slab_body.collision_layer = 1
+		slab_body.collision_mask = 1
+		var slab_cs := CollisionShape3D.new()
+		var slab_box := BoxShape3D.new()
+		slab_box.size = sb_mesh.size
+		slab_cs.shape = slab_box
+		slab_body.add_child(slab_cs)
+		slab.add_child(slab_body)
+		_outer_building_exclusions.append([pos2.x - half2.x - 6.0, pos2.y - half2.y - 6.0, pos2.x + half2.x + 6.0, pos2.y + half2.y + 6.0])
 		if not ResourceLoader.exists(gpath):
 			continue
 		var packed := load(gpath) as PackedScene
@@ -351,13 +392,20 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		var inst := packed.instantiate() as Node3D
 		if inst == null:
 			continue
-		inst.position = Vector3(pos2.x, 0.05, pos2.y)
+		inst.name = "OuterForgeDistrict_%d" % dist_idx
+		dist_idx += 1
+		inst.position = Vector3(pos2.x, 0.08, pos2.y)
 		inst.rotation.y = yaw
+		inst.scale = Vector3.ONE * RUINS_MAP_SCALE
 		peri_root.add_child(inst)
-		for existing_cs in inst.find_children("*", "CollisionShape3D", true, false):
-			var ecs := existing_cs as CollisionShape3D
-			if ecs != null and ecs.shape is ConcavePolygonShape3D:
-				(ecs.shape as ConcavePolygonShape3D).backface_collision = true
+		# Remove any pre-baked solid box -colonly StaticBody3D (such as factory_hall-colonly)
+		# that seals window cutouts; we generate hollow two-sided trimesh colliders below!
+		for existing_sb in inst.find_children("*", "StaticBody3D", true, false):
+			var esb := existing_sb as StaticBody3D
+			if esb != null and is_instance_valid(esb):
+				esb.collision_layer = 0
+				esb.collision_mask = 0
+				esb.queue_free()
 		var col_body := StaticBody3D.new()
 		col_body.collision_layer = 1
 		col_body.collision_mask = 1
@@ -365,9 +413,10 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		for mi_n in inst.find_children("*", "MeshInstance3D", true, false):
 			var mi := mi_n as MeshInstance3D
 			if mi != null and mi.mesh != null:
+				# Strip any dark/glass window plug surfaces (e.g. factory_hall.glb glass) so windows are open!
+				_strip_glass_surfaces_from_mesh(mi)
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				mi.visibility_range_end = 680.0
-				mi.visibility_range_end_margin = 60.0
+				mi.visibility_range_end = 0.0
 				var cs := CollisionShape3D.new()
 				var skey := "%s|%s" % [gpath, String(mi.name)]
 				var tri: Shape3D = _ruins_outer_shape_cache.get(skey, null) as Shape3D
@@ -397,7 +446,7 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
 		var owf := FileAccess.open(outer_cache_path, FileAccess.WRITE)
 		if owf != null:
-			owf.store_buffer("ROT1".to_ascii_buffer())
+			owf.store_buffer("ROT3".to_ascii_buffer())
 			owf.store_32(outer_faces_disk.size())
 			for ok_v in outer_faces_disk.keys():
 				var raw: PackedByteArray = (outer_faces_disk[ok_v] as PackedVector3Array).to_byte_array()
@@ -406,11 +455,17 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 				owf.store_buffer(raw)
 			owf.close()
 
-	# Monumental weathered civic complexes replacing flat low-poly admin_building & hospital GLBs.
-	RuinsOverhaulScript.build_monumental_civic_complex(peri_root, Vector2(-180.0, -610.0), 0.20, "admin", Callable(self, "_get_ruins_tex_inst"))
-	_outer_building_exclusions.append([-228.0, -638.0, -124.0, -582.0])
-	RuinsOverhaulScript.build_monumental_civic_complex(peri_root, Vector2(220.0, 610.0), -0.15, "hospital", Callable(self, "_get_ruins_tex_inst"))
-	_outer_building_exclusions.append([170.0, 580.0, 280.0, 640.0])
+	# Monumental weathered hollow fly-through civic complexes (2x proportional scale!).
+	RuinsOverhaulScript.build_monumental_civic_complex(peri_root, Vector2(-360.0, -820.0), 0.20, "admin", Callable(self, "_get_ruins_tex_inst"), RUINS_MAP_SCALE)
+	_outer_building_exclusions.append([-464.0, -884.0, -256.0, -756.0])
+	RuinsOverhaulScript.build_monumental_civic_complex(peri_root, Vector2(560.0, 865.0), -0.15, "hospital", Callable(self, "_get_ruins_tex_inst"), RUINS_MAP_SCALE)
+	_outer_building_exclusions.append([448.0, 800.0, 672.0, 930.0])
+
+	# Build seamless ground shader, burning barrels, chimney plumes, and ALL 16 hollow open-window
+	# outer buildings (registering all 16 footprints into _outer_building_exclusions BEFORE scattering grass!).
+	RuinsOverhaulScript.build_ruins_overhaul_visuals(
+			_map_instance, peri_root, Callable(self, "_get_ruins_tex_inst"),
+			QualityManager.get_active_level(), RUINS_MAP_SCALE, outer_obbs, _outer_building_exclusions)
 
 	# 4. Terrain-only weeds/grass on unpaved outer dirt lots (NEVER on concrete/asphalt/buildings).
 	var Veg := load("res://scripts/util/vegetation_assets.gd")
@@ -426,13 +481,13 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		rng.seed = 90917
 		var xfs: Array[Transform3D] = []
 		var tries := 0
-		while xfs.size() < 2600 and tries < 9000:
+		while xfs.size() < 2600 and tries < 12000:
 			tries += 1
-			var gx := rng.randf_range(-740.0, 740.0)
-			var gz := rng.randf_range(-740.0, 740.0)
-			if absf(gx) < 245.0 and absf(gz) < 245.0:
+			var gx := rng.randf_range(-1320.0, 1320.0)
+			var gz := rng.randf_range(-1320.0, 1320.0)
+			if absf(gx) < 490.0 and absf(gz) < 490.0:
 				continue
-			if _in_building_footprint(gx, gz, 5.0):
+			if _in_building_footprint(gx, gz, 8.0):
 				continue
 			var on_road := false
 			for rb in _paved_road_exclusions:
@@ -441,8 +496,8 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 					break
 			if on_road:
 				continue
-			var s := rng.randf_range(0.85, 1.75)
-			xfs.push_back(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, rng.randf_range(0.85, 1.45), s)), Vector3(gx, -0.02, gz)))
+			var s := rng.randf_range(0.95, 1.95)
+			xfs.push_back(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, rng.randf_range(0.90, 1.55), s)), Vector3(gx, -0.02, gz)))
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = tuft_mesh
@@ -455,13 +510,40 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true) -> Node3D:
 		g_mmi.set_meta("qa_instance_transforms", xfs)
 		g_mmi.material_override = gmat
 		g_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		g_mmi.visibility_range_end = 210.0
-		g_mmi.visibility_range_end_margin = 24.0
+		g_mmi.visibility_range_end = 360.0
+		g_mmi.visibility_range_end_margin = 36.0
 		g_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		peri_root.add_child(g_mmi)
 	if defer_cc0:
 		call_deferred("_build_ruins_cc0_props", peri_root)
 	return peri_root
+
+
+static func _strip_glass_surfaces_from_mesh(mi: MeshInstance3D) -> void:
+	var am := mi.mesh as ArrayMesh
+	if am == null:
+		return
+	var has_glass := false
+	for s in range(am.get_surface_count()):
+		var mat := mi.get_active_material(s)
+		var mlow := String(mat.resource_name).to_lower() if mat != null else ""
+		if mlow == "glass" or mlow.contains("glass") or mlow.contains("window_plug"):
+			has_glass = true
+			break
+	if not has_glass:
+		return
+	var clean_mesh := ArrayMesh.new()
+	for s in range(am.get_surface_count()):
+		var mat := mi.get_active_material(s)
+		var mlow := String(mat.resource_name).to_lower() if mat != null else ""
+		if mlow == "glass" or mlow.contains("glass") or mlow.contains("window_plug"):
+			continue
+		clean_mesh.add_surface_from_arrays(am.surface_get_primitive_type(s), am.surface_get_arrays(s))
+		var smat := am.surface_get_material(s)
+		if smat != null:
+			clean_mesh.surface_set_material(clean_mesh.get_surface_count() - 1, smat)
+	if clean_mesh.get_surface_count() > 0:
+		mi.mesh = clean_mesh
 
 
 func _build_ruins_cc0_props(peri_root: Node3D) -> void:
@@ -512,42 +594,42 @@ func _build_ruins_cc0_props(peri_root: Node3D) -> void:
 			Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, py, pz)))
 		placed_pts.append(Vector2(px, pz))
 
-	# 1. Outer & perimeter yard containers + barriers + utility equipment
+	# 1. Outer & perimeter yard containers + barriers + utility equipment (2x scaled anchors)
 	var yard_anchors := [
-		Vector2(-345.0, -310.0), Vector2(365.0, -310.0), Vector2(-355.0, 325.0),
-		Vector2(375.0, 320.0), Vector2(-555.0, -105.0), Vector2(560.0, 80.0),
-		Vector2(-150.0, -570.0), Vector2(180.0, 570.0),
-		Vector2(-175.0, -145.0), Vector2(170.0, -155.0), Vector2(-160.0, 175.0), Vector2(175.0, 165.0),
+		Vector2(-640.0, -580.0), Vector2(680.0, -580.0), Vector2(-660.0, 620.0),
+		Vector2(690.0, 610.0), Vector2(-890.0, -240.0), Vector2(890.0, 180.0),
+		Vector2(-240.0, -760.0), Vector2(300.0, 860.0),
+		Vector2(-350.0, -290.0), Vector2(340.0, -310.0), Vector2(-320.0, 350.0), Vector2(350.0, 330.0),
 	]
 	var small_ids := ["concrete_road_barrier", "barrel_02", "wooden_military_crate", "old_tyre", "compost_bags", "metal_trash_can"]
 	for yi in range(yard_anchors.size()):
 		var anchor: Vector2 = yard_anchors[yi]
-		add_prop.call("shipping_container_cc0", anchor.x, anchor.y, float(yi) * 0.55, 1.0, 7.5)
+		add_prop.call("shipping_container_cc0", anchor.x, anchor.y, float(yi) * 0.55, 1.35, 9.0)
 		add_prop.call("portable_generator" if yi % 2 == 0 else "exterior_aircon_unit",
-				anchor.x + rng.randf_range(-8.0, 8.0), anchor.y + rng.randf_range(6.0, 11.0),
-				rng.randf_range(0.0, TAU), 1.15, 3.8)
+				anchor.x + rng.randf_range(-12.0, 12.0), anchor.y + rng.randf_range(8.0, 14.0),
+				rng.randf_range(0.0, TAU), 1.30, 4.5)
 		for k in range(4):
 			var sp_id: String = small_ids[(yi + k) % small_ids.size()]
-			var ox := anchor.x + rng.randf_range(-14.0, 14.0)
-			var oz := anchor.y + rng.randf_range(-12.0, 12.0)
-			var sc := 1.25 if sp_id == "old_tyre" else 1.1
-			add_prop.call(sp_id, ox, oz, rng.randf_range(0.0, TAU), sc, 3.2)
+			var ox := anchor.x + rng.randf_range(-18.0, 18.0)
+			var oz := anchor.y + rng.randf_range(-16.0, 16.0)
+			var sc := 1.40 if sp_id == "old_tyre" else 1.25
+			add_prop.call(sp_id, ox, oz, rng.randf_range(0.0, TAU), sc, 3.8)
 
-	# 2. Roadside street lamps & barriers outside ring road shoulders
-	for rx in range(-440, 441, 88):
-		add_prop.call("street_lamp_02", float(rx), -516.0, 0.0, 2.0, 4.0)
-		add_prop.call("street_lamp_02", float(rx), 516.0, PI, 2.0, 4.0)
-		if (rx / 88) % 2 == 0:
-			add_prop.call("concrete_road_barrier", float(rx) + 22.0, -472.0, 0.0, 1.25, 3.5)
-			add_prop.call("concrete_road_barrier", float(rx) - 22.0, 472.0, PI, 1.25, 3.5)
-	for rz in range(-420, 421, 105):
-		add_prop.call("street_lamp_02", -526.0, float(rz), PI * 0.5, 2.0, 4.0)
-		add_prop.call("street_lamp_02", 526.0, float(rz), -PI * 0.5, 2.0, 4.0)
+	# 2. Roadside street lamps & barriers outside 2x ring road shoulders (z=±980, x=±994)
+	for rx in range(-880, 881, 176):
+		add_prop.call("street_lamp_02", float(rx), -1012.0, 0.0, 2.2, 5.0)
+		add_prop.call("street_lamp_02", float(rx), 1012.0, PI, 2.2, 5.0)
+		if (rx / 176) % 2 == 0:
+			add_prop.call("concrete_road_barrier", float(rx) + 36.0, -952.0, 0.0, 1.40, 4.0)
+			add_prop.call("concrete_road_barrier", float(rx) - 36.0, 952.0, PI, 1.40, 4.0)
+	for rz in range(-840, 841, 210):
+		add_prop.call("street_lamp_02", -1026.0, float(rz), PI * 0.5, 2.2, 5.0)
+		add_prop.call("street_lamp_02", 1026.0, float(rz), -PI * 0.5, 2.2, 5.0)
 
 	for prop_id in batches.keys():
 		var pid := String(prop_id)
 		var xfs: Array[Transform3D] = batches[pid]
-		var vis := 540.0 if pid == "shipping_container_cc0" else 380.0
+		var vis := 920.0 if pid == "shipping_container_cc0" else 640.0
 		CC0PropLibrary.spawn_multimesh(props_root, "RuinsCC0_" + pid, pid, xfs, vis, false)
 		CC0PropLibrary.add_multimesh_colliders(props_root, "RuinsCC0_" + pid + "_Col", pid, xfs)
 	print("[RUINS] CC0 props placed: %d instances across %d batches" % [placed_pts.size(), batches.size()])
@@ -611,7 +693,6 @@ func _flatten_ruins_dirt_spikes(map_root: Node3D) -> void:
 
 
 func _setup_ruins_collisions_async(map_root: Node3D) -> void:
-	RuinsOverhaulScript.fix_map_geometry(map_root)
 	await _maybe_yield_load(57.0, "")
 	if not is_instance_valid(self) or not is_instance_valid(map_root):
 		return
@@ -623,25 +704,24 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 			if ch is CollisionShape3D:
 				var cs := ch as CollisionShape3D
 				if cs.shape is ConcavePolygonShape3D:
-					# Enforce two-sided collision on ground, dirt mounds/hills, and
-					# structures so high-speed FPV dives never tunnel into hills or slabs.
 					(cs.shape as ConcavePolygonShape3D).backface_collision = true
 
 	var extra_tris := PackedVector3Array()
 	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
 	var cache_path := ""
 	if use_cache:
-		var stamp := "%d_%d" % [
+		var stamp := "%d_%d_%d" % [
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
+			FileAccess.get_modified_time("res://maps/ruins/scripts/ruins_geometry_overhaul.gd"),
 		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v4_%s.bin" % stamp
+		cache_path = "user://terrain_cache/ruins_extra_tris_v5_s2_%s.bin" % stamp
 		if not _ruins_extra_tris_cache.is_empty():
 			extra_tris = _ruins_extra_tris_cache
 		elif FileAccess.file_exists(cache_path):
 			var cf := FileAccess.open(cache_path, FileAccess.READ)
 			if cf != null:
-				if cf.get_buffer(4).get_string_from_ascii() == "RET4":
+				if cf.get_buffer(4).get_string_from_ascii() == "RET5":
 					var blen := cf.get_32()
 					if blen > 0:
 						extra_tris = cf.get_buffer(blen).to_vector3_array()
@@ -649,11 +729,11 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 							_ruins_extra_tris_cache = extra_tris
 				cf.close()
 	if extra_tris.is_empty():
-		# Keep raised dirt/grass/gravel hills & rubble mounds (c.y >= 0.25) solid
-		# so the drone can never fly inside terrain mounds on Ruins.
+		# Build complete two-sided trimesh collisions for ALL solid architecture,
+		# outer/mid-ring buildings, chimneys, roads, asphalt, pavement, road markings,
+		# concrete curbs/slabs, and terrain across the entire 2x-scaled Ruins map!
 		var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
-			"asphalt": true, "road": true,
-			"pavement": true, "wild_rooibos_bush": true,
+			"wild_rooibos_bush": true,
 			"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
 			"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
 			"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
@@ -663,7 +743,7 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 			if not is_instance_valid(node):
 				continue
 			var mi := node as MeshInstance3D
-			if mi.mesh == null:
+			if mi.mesh == null or not mi.visible:
 				continue
 			var mname := String(mi.name)
 			if mname.begins_with("Train_") or mname.begins_with("EFFECTS_") or mname == "P_overhead_crane":
@@ -688,7 +768,7 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 					var v1 := xf * verts[indices[i + 1] if not indices.is_empty() else (i + 1)]
 					var v2 := xf * verts[indices[i + 2] if not indices.is_empty() else (i + 2)]
 					var c := (v0 + v1 + v2) * (1.0 / 3.0)
-					if absf(c.x) <= 290.0 and absf(c.z) <= 290.0 and c.y >= 0.25:
+					if absf(c.x) <= 1050.0 and absf(c.z) <= 1050.0 and c.y >= -0.45:
 						extra_tris.append(v0)
 						extra_tris.append(v1)
 						extra_tris.append(v2)
@@ -705,7 +785,7 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 			if wf != null:
 				var raw := extra_tris.to_byte_array()
-				wf.store_buffer("RET4".to_ascii_buffer())
+				wf.store_buffer("RET5".to_ascii_buffer())
 				wf.store_32(raw.size())
 				wf.store_buffer(raw)
 				wf.close()
@@ -715,7 +795,8 @@ func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 
 
 func _finalize_ruins_collision_nodes(map_root: Node3D, extra_tris: PackedVector3Array) -> void:
-	var struct_body := map_root.get_node_or_null("RuinsStructuralCollision") as StaticBody3D
+	# Attach world-space RuinsStructuralCollision directly to self (scale=1.0) so it never double-scales!
+	var struct_body := get_node_or_null("RuinsStructuralCollision") as StaticBody3D
 	if struct_body == null and not extra_tris.is_empty():
 		struct_body = StaticBody3D.new()
 		struct_body.name = "RuinsStructuralCollision"
@@ -728,16 +809,17 @@ func _finalize_ruins_collision_nodes(map_root: Node3D, extra_tris: PackedVector3
 		cshape.set_faces(extra_tris)
 		cs.shape = cshape
 		struct_body.add_child(cs)
-		_add_cyl_col(struct_body, "SiloW", Vector3(-194.0, 8.75, -75.0), 4.25, 17.5)
-		_add_cyl_col(struct_body, "SiloC", Vector3(-185.0, 8.75, -75.0), 4.25, 17.5)
-		_add_cyl_col(struct_body, "SiloE", Vector3(-176.0, 8.75, -75.0), 4.25, 17.5)
-		_add_cyl_col(struct_body, "WaterTowerTank", Vector3(15.0, 20.0, -80.0), 5.25, 8.5)
+		var ms := RUINS_MAP_SCALE
+		_add_cyl_col(struct_body, "SiloW", Vector3(-194.0, 8.75, -75.0) * ms, 4.25 * ms, 17.5 * ms)
+		_add_cyl_col(struct_body, "SiloC", Vector3(-185.0, 8.75, -75.0) * ms, 4.25 * ms, 17.5 * ms)
+		_add_cyl_col(struct_body, "SiloE", Vector3(-176.0, 8.75, -75.0) * ms, 4.25 * ms, 17.5 * ms)
+		_add_cyl_col(struct_body, "WaterTowerTank", Vector3(15.0, 20.0, -80.0) * ms, 5.25 * ms, 8.5 * ms)
 		for hx in [-238.0, -230.0, -222.0]:
-			_add_cyl_col(struct_body, "HorizTank_%d" % int(abs(hx)), Vector3(hx, 3.4, 48.0),
-					2.5, 18.0, Vector3(PI * 0.5, 0.0, 0.0))
-		_add_box_col(struct_body, "PipeRackOverhead", Vector3(215.0, 8.1, 70.0), Vector3(5.2, 1.8, 100.0))
-		_add_box_col(struct_body, "GantryTopTruss", Vector3(-35.0, 17.1, 78.0), Vector3(30.4, 2.5, 9.6))
-		map_root.add_child(struct_body)
+			_add_cyl_col(struct_body, "HorizTank_%d" % int(abs(hx)), Vector3(hx, 3.4, 48.0) * ms,
+					2.5 * ms, 18.0 * ms, Vector3(PI * 0.5, 0.0, 0.0))
+		_add_box_col(struct_body, "PipeRackOverhead", Vector3(215.0, 8.1, 70.0) * ms, Vector3(5.2, 1.8, 100.0) * ms)
+		_add_box_col(struct_body, "GantryTopTruss", Vector3(-35.0, 17.1, 78.0) * ms, Vector3(30.4, 2.5, 9.6) * ms)
+		add_child(struct_body)
 
 	var loco := map_root.find_child("Train_SteamLoco", true, false) as Node3D
 	if loco != null and loco.get_node_or_null("TrainCollider") == null:
@@ -765,40 +847,33 @@ func _finalize_ruins_collision_nodes(map_root: Node3D, extra_tris: PackedVector3
 
 
 func _setup_ruins_collisions(map_root: Node3D) -> void:
-	RuinsOverhaulScript.fix_map_geometry(map_root)
-	# 1. Harden COLLISION-colonly (ensure layer/mask 1 and solid two-sided triangles)
 	for sb in map_root.find_children("*", "StaticBody3D", true, false):
 		var body := sb as StaticBody3D
 		body.collision_layer = 1
 		body.collision_mask = 1
-		# Enforce two-sided trimesh collisions on terrain, dirt mounds/hills, and
-		# structures so thin shells cannot be tunnelled. Openings stay open (trimesh, no fill).
 		for ch in body.get_children():
 			if ch is CollisionShape3D:
 				var cs := ch as CollisionShape3D
 				if cs.shape is ConcavePolygonShape3D:
-					# Enforce two-sided collision on ground, dirt mounds/hills, and
-					# structures so high-speed FPV dives never tunnel into hills or slabs.
 					var tri := cs.shape as ConcavePolygonShape3D
 					tri.backface_collision = true
 
-	# 2. Build exact hollow-preserving ConcavePolygonShape3D for hero structures
-	# that had collide=False in Blender (cooling tower, pipe tunnel, billboard, hall roofs)
 	var extra_tris := PackedVector3Array()
 	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
 	var cache_path := ""
 	if use_cache:
-		var stamp := "%d_%d" % [
+		var stamp := "%d_%d_%d" % [
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
+			FileAccess.get_modified_time("res://maps/ruins/scripts/ruins_geometry_overhaul.gd"),
 		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v4_%s.bin" % stamp
+		cache_path = "user://terrain_cache/ruins_extra_tris_v5_s2_%s.bin" % stamp
 		if not _ruins_extra_tris_cache.is_empty():
 			extra_tris = _ruins_extra_tris_cache
 		elif FileAccess.file_exists(cache_path):
 			var cf := FileAccess.open(cache_path, FileAccess.READ)
 			if cf != null:
-				if cf.get_buffer(4).get_string_from_ascii() == "RET4":
+				if cf.get_buffer(4).get_string_from_ascii() == "RET5":
 					var blen := cf.get_32()
 					if blen > 0:
 						extra_tris = cf.get_buffer(blen).to_vector3_array()
@@ -806,18 +881,15 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 							_ruins_extra_tris_cache = extra_tris
 				cf.close()
 	if extra_tris.is_empty():
-		# Keep raised dirt/grass/gravel hills & rubble mounds (c.y >= 0.25) solid
-		# so the drone can never fly inside terrain mounds on Ruins.
 		var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
-			"asphalt": true, "road": true,
-			"pavement": true, "wild_rooibos_bush": true,
+			"wild_rooibos_bush": true,
 			"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
 			"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
 			"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
 			"loco_black": true, "loco_red": true, "brass": true, "glass": true, "lamp": true}
 		for node in map_root.find_children("*", "MeshInstance3D", true, false):
 			var mi := node as MeshInstance3D
-			if mi.mesh == null:
+			if mi.mesh == null or not mi.visible:
 				continue
 			var mname := String(mi.name)
 			if mname.begins_with("Train_") or mname.begins_with("EFFECTS_") or mname == "P_overhead_crane":
@@ -842,7 +914,7 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 					var v1 := xf * verts[indices[i + 1] if not indices.is_empty() else (i + 1)]
 					var v2 := xf * verts[indices[i + 2] if not indices.is_empty() else (i + 2)]
 					var c := (v0 + v1 + v2) * (1.0 / 3.0)
-					if absf(c.x) <= 290.0 and absf(c.z) <= 290.0 and c.y >= 0.25:
+					if absf(c.x) <= 1050.0 and absf(c.z) <= 1050.0 and c.y >= -0.45:
 						extra_tris.append(v0)
 						extra_tris.append(v1)
 						extra_tris.append(v2)
@@ -854,62 +926,13 @@ func _setup_ruins_collisions(map_root: Node3D) -> void:
 			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 			if wf != null:
 				var raw := extra_tris.to_byte_array()
-				wf.store_buffer("RET4".to_ascii_buffer())
+				wf.store_buffer("RET5".to_ascii_buffer())
 				wf.store_32(raw.size())
 				wf.store_buffer(raw)
 				wf.close()
 			else:
 				push_warning("[RuinsLevel] failed to write cache: " + cache_path)
-
-	var struct_body := map_root.get_node_or_null("RuinsStructuralCollision") as StaticBody3D
-	if struct_body == null and not extra_tris.is_empty():
-		struct_body = StaticBody3D.new()
-		struct_body.name = "RuinsStructuralCollision"
-		struct_body.collision_layer = 1
-		struct_body.collision_mask = 1
-		var cs := CollisionShape3D.new()
-		cs.name = "ConcaveHull"
-		var cshape := ConcavePolygonShape3D.new()
-		cshape.backface_collision = true
-		cshape.set_faces(extra_tris)
-		cs.shape = cshape
-		struct_body.add_child(cs)
-		# Analytical shapes for solid cylindrical tanks/silos & upper pipe rack / gantry truss
-		_add_cyl_col(struct_body, "SiloW", Vector3(-194.0, 8.75, -75.0), 4.25, 17.5)
-		_add_cyl_col(struct_body, "SiloC", Vector3(-185.0, 8.75, -75.0), 4.25, 17.5)
-		_add_cyl_col(struct_body, "SiloE", Vector3(-176.0, 8.75, -75.0), 4.25, 17.5)
-		_add_cyl_col(struct_body, "WaterTowerTank", Vector3(15.0, 20.0, -80.0), 5.25, 8.5)
-		for hx in [-238.0, -230.0, -222.0]:
-			_add_cyl_col(struct_body, "HorizTank_%d" % int(abs(hx)), Vector3(hx, 3.4, 48.0),
-					2.5, 18.0, Vector3(PI * 0.5, 0.0, 0.0))
-		_add_box_col(struct_body, "PipeRackOverhead", Vector3(215.0, 8.1, 70.0), Vector3(5.2, 1.8, 100.0))
-		_add_box_col(struct_body, "GantryTopTruss", Vector3(-35.0, 17.1, 78.0), Vector3(30.4, 2.5, 9.6))
-		map_root.add_child(struct_body)
-
-	# 3. Dynamic colliders on the animated steam locomotive and overhead crane
-	var loco := map_root.find_child("Train_SteamLoco", true, false) as Node3D
-	if loco != null and loco.get_node_or_null("TrainCollider") == null:
-		var tbody := AnimatableBody3D.new()
-		tbody.name = "TrainCollider"
-		tbody.sync_to_physics = false
-		tbody.collision_layer = 1
-		tbody.collision_mask = 1
-		_add_box_col(tbody, "Boiler", Vector3(1.2, 2.55, 0.0), Vector3(8.2, 2.5, 2.3))
-		_add_box_col(tbody, "Cab", Vector3(-3.78, 2.65, 0.0), Vector3(2.8, 2.8, 3.1))
-		_add_box_col(tbody, "Tender", Vector3(-9.25, 2.1, 0.0), Vector3(6.7, 2.4, 2.8))
-		loco.add_child(tbody)
-
-	var crane := map_root.find_child("P_overhead_crane", true, false) as Node3D
-	if crane != null and crane.get_node_or_null("CraneCollider") == null:
-		var cbody := AnimatableBody3D.new()
-		cbody.name = "CraneCollider"
-		cbody.sync_to_physics = false
-		cbody.collision_layer = 1
-		cbody.collision_mask = 1
-		_add_box_col(cbody, "BridgeGirder", Vector3(0.0, 0.4, 0.0), Vector3(28.0, 1.4, 2.8))
-		crane.add_child(cbody)
-
-	print("[RuinsLevel] structural collision ready: %d mesh tris + tanks/silos/train/crane" % (extra_tris.size() / 3))
+	_finalize_ruins_collision_nodes(map_root, extra_tris)
 
 
 static func _is_missing_structural_tri(c: Vector3, mat_name: String) -> bool:
@@ -1045,7 +1068,7 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 		var dist := Vector2(ctr.x, ctr.z).length()
 		var is_clutter := aabb.size.length() < 90.0 and aabb.size.y < 10.0
 
-		var shadow_dist := 125.0 if eco_or_low else 220.0
+		var shadow_dist := 180.0 if eco_or_low else 360.0
 		var all_non_shadow := is_effect or dist > shadow_dist
 		var has_arch_shadow_mat := false
 		if not all_non_shadow:
@@ -1063,12 +1086,12 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 			# Double-sided shadow casting prevents light leaks through thin ruined walls/arches.
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 		if nname.contains("grass") or nname.contains("fern") or nname.contains("bush"):
-			mi.visibility_range_end = 260.0 if eco_or_low else 360.0
-			mi.visibility_range_end_margin = 24.0
+			mi.visibility_range_end = 420.0 if eco_or_low else 620.0
+			mi.visibility_range_end_margin = 36.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		elif is_clutter and aabb.size.length() < 18.0 and dist > 160.0:
-			mi.visibility_range_end = 480.0 if eco_or_low else 650.0
-			mi.visibility_range_end_margin = 35.0
+		elif is_clutter and aabb.size.length() < 18.0 and dist > 260.0:
+			mi.visibility_range_end = 780.0 if eco_or_low else 1150.0
+			mi.visibility_range_end_margin = 55.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 		# Raise puddle surface slightly (+1.2 cm) so shallow blobs never z-fight with asphalt.
@@ -1112,7 +1135,7 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			mi.set_surface_override_material(s, upgraded[mname] as Material)
 		if has_puddle and mi.mesh.get_surface_count() == 1:
-			mi.position.y += 0.014
+			mi.position.y += 0.014 / RUINS_MAP_SCALE
 	if not OS.has_environment("QA_NO_OCCLUDERS"):
 		_build_ruins_occluders(map_root)
 
@@ -1227,7 +1250,7 @@ func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int
 		mat.metallic_specular = minf(mat.metallic_specular, 0.24)
 
 
-func _setup_ruins_atmosphere_fx(map_root: Node3D) -> void:
+func _setup_ruins_atmosphere_fx(fx_root: Node3D) -> void:
 	_fire_lights.clear()
 	var lowspec := QualityManager.get_active_level() == QualityManager.Level.LOW
 	for i in range(BARREL_FIRES_GODOT.size()):
@@ -1237,48 +1260,49 @@ func _setup_ruins_atmosphere_fx(map_root: Node3D) -> void:
 		fl.position = pos
 		fl.light_color = Color(1.0, 0.48, 0.15)
 		fl.light_energy = 3.4
-		fl.omni_range = 19.0
+		fl.omni_range = 24.0
 		fl.omni_attenuation = 1.55
 		fl.shadow_enabled = false
 		fl.distance_fade_enabled = true
-		fl.distance_fade_begin = 95.0
-		fl.distance_fade_length = 25.0
-		map_root.add_child(fl)
+		fl.distance_fade_begin = 140.0
+		fl.distance_fade_length = 35.0
+		fx_root.add_child(fl)
 		_fire_lights.append(fl)
 		if not lowspec:
-			_spawn_barrel_embers(map_root, pos, i)
+			_spawn_barrel_embers(fx_root, pos, i)
 
-	var loco := map_root.find_child("Train_SteamLoco", true, false) as Node3D
+	var loco := _map_instance.find_child("Train_SteamLoco", true, false) as Node3D if _map_instance != null else null
 	if loco != null and loco.get_node_or_null("TrainHeadlampLight") == null:
 		var hl := OmniLight3D.new()
 		hl.name = "TrainHeadlampLight"
 		hl.position = Vector3(5.8, 3.66, 0.0)
 		hl.light_color = Color(1.0, 0.80, 0.44)
 		hl.light_energy = 2.0
-		hl.omni_range = 18.0
+		hl.omni_range = 28.0
 		hl.shadow_enabled = false
 		loco.add_child(hl)
 
 	RuinsAaaVisualsScript.build_ruins_aaa_pass(
-		map_root,
+		fx_root,
 		get_node_or_null("Sun") as DirectionalLight3D,
 		Callable(self, "_find_ground_y"),
 		Callable(self, "_is_rubble_spot_clear"),
 		QualityManager.get_active_level(),
 		QualityManager.is_eco_mode(),
-		Callable(self, "_get_ruins_tex_inst")
+		Callable(self, "_get_ruins_tex_inst"),
+		RUINS_MAP_SCALE
 	)
 
 
 func _is_rubble_spot_clear(px: float, pz: float) -> bool:
 	var p2 := Vector2(px, pz)
-	if p2.distance_to(Vector2(DEFAULT_SPAWN.x, DEFAULT_SPAWN.z)) < 12.0:
+	if p2.distance_to(Vector2(DEFAULT_SPAWN.x, DEFAULT_SPAWN.z)) < 16.0:
 		return false
-	if p2.distance_to(Vector2(21.0, 72.0)) < 12.0:
+	if p2.distance_to(Vector2(42.0, 144.0)) < 16.0:
 		return false
-	if p2.distance_to(Vector2(15.0, 4.0)) < 12.0:
+	if p2.distance_to(Vector2(30.0, 8.0)) < 16.0:
 		return false
-	if _in_train_corridor(px, pz, 11.5):
+	if _in_train_corridor(px, pz, 14.0):
 		return false
 	for rb in _paved_road_exclusions:
 		if (rb as Rect2).has_point(p2):
@@ -1287,7 +1311,7 @@ func _is_rubble_spot_clear(px: float, pz: float) -> bool:
 		return false
 	for wp in RuinsRingsScript.waypoints():
 		var wpv: Vector3 = wp
-		if p2.distance_to(Vector2(wpv.x, wpv.z)) < 5.5:
+		if p2.distance_to(Vector2(wpv.x, wpv.z)) < 8.5:
 			return false
 	return true
 
@@ -1420,10 +1444,12 @@ func _tune_map_environment() -> void:
 				sun.shadow_blur = 0.90
 		var fpv := get_node_or_null("Drone/FPVCamera") as Camera3D
 		if fpv != null:
-			if qlevel == QualityManager.Level.LOW and fpv.far > 1100.0:
-				fpv.far = 1100.0
-			elif QualityManager.is_mobile_renderer() and fpv.far > 1400.0:
-				fpv.far = 1400.0
+			if qlevel == QualityManager.Level.LOW:
+				fpv.far = clampf(fpv.far, 1650.0, 2200.0)
+			elif QualityManager.is_mobile_renderer():
+				fpv.far = clampf(fpv.far, 1900.0, 2600.0)
+			else:
+				fpv.far = maxf(fpv.far, 2600.0)
 		if we != null and we.environment != null:
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 
@@ -1441,8 +1467,7 @@ func _tune_map_environment() -> void:
 	fill.light_specular = 0.16
 	fill.light_volumetric_fog_energy = 0.0
 
-	if _map_instance != null:
-		RuinsAaaVisualsScript.sync_to_sun_and_quality(_map_instance, sun, qlevel, eco)
+	RuinsAaaVisualsScript.sync_to_sun_and_quality(self, sun, qlevel, eco)
 
 
 func _apply_ruins_agx_grade(env: Environment) -> void:
@@ -1474,7 +1499,7 @@ func _apply_ruins_agx_grade(env: Environment) -> void:
 	if _weather != 3:
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_density = 0.00050
+		env.fog_density = 0.00032
 		env.fog_light_color = Color(0.70, 0.68, 0.66)
 		env.fog_light_energy = 0.85
 		env.fog_sun_scatter = 0.56
@@ -1547,17 +1572,20 @@ func _spawn_ground_height(x: float, z: float) -> float:
 	return _find_ground_y(x, z)
 
 
-static func _in_train_corridor(x: float, z: float, margin: float = 8.0) -> bool:
-	return x >= -240.0 and x <= 42.0 and absf(z - 112.0) < margin
+static func _in_train_corridor(x: float, z: float, margin: float = 12.0) -> bool:
+	return x >= -480.0 and x <= 84.0 and absf(z - 224.0) < margin * RUINS_MAP_SCALE
 
 
 func _build_freestyle_exclusions() -> Array:
 	var excl: Array = []
-	# Full railway track corridor & inner paved avenues so freestyle props never block streets
-	excl.append([-254.0, 88.0, 56.0, 136.0])
-	excl.append([12.0, -255.0, 38.0, 255.0])
-	excl.append([-255.0, -40.0, 255.0, -20.0])
-	excl.append([-255.0, 62.0, 255.0, 82.0])
+	# Full railway track corridor & inner paved avenues (2x scaled) so freestyle props never block streets
+	excl.append([-508.0, 176.0, 112.0, 272.0])
+	excl.append([24.0, -510.0, 76.0, 510.0])
+	excl.append([-510.0, -80.0, 510.0, -40.0])
+	excl.append([-510.0, 124.0, 510.0, 164.0])
+	# Keep combat & escort spawn pads clear of random freestyle props
+	excl.append([26.0, -374.0, 74.0, -326.0])
+	excl.append([-460.0, -84.0, -412.0, -36.0])
 	for box in BUILDING_EXCLUSIONS:
 		excl.append(box)
 	for box in _outer_building_exclusions:
@@ -1610,7 +1638,7 @@ func _find_dry_spot(x: float, z: float) -> Vector2:
 			var pz := clampf(cz + sin(ang) * rad, -MAP_GROUND_SAFE, MAP_GROUND_SAFE)
 			if _is_ground_spot_clear(px, pz):
 				return Vector2(px, pz)
-	return Vector2(25.0, 72.0)
+	return Vector2(50.0, 144.0)
 
 
 func _special_ground_point(x: float, z: float) -> Vector3:
@@ -1632,39 +1660,50 @@ func _guard_drone_above_terrain() -> void:
 	var p := drone.global_position
 	if absf(p.x) > MAP_FLIGHT_BOUND or absf(p.z) > MAP_FLIGHT_BOUND:
 		return
-	var now := Time.get_ticks_msec()
-	var xz := Vector2(p.x, p.z)
-	if now - _guard_probe_ms >= 100 or _guard_probe_xz.distance_squared_to(xz) > 2.25:
-		_guard_probe_ms = now
-		_guard_probe_xz = xz
-		_guard_probe_y = _find_ground_y(p.x, p.z)
+	if p.y > 2.8:
+		return
+	# Exact uncached downward probe near ground so the drone NEVER sinks through
+	# road markings, concrete curbs, asphalt strips, or concrete slabs.
+	var space := get_world_3d().direct_space_state
 	var gy := _guard_probe_y
+	if space != null:
+		var q := PhysicsRayQueryParameters3D.create(
+				Vector3(p.x, minf(p.y + 0.45, 2.4), p.z),
+				Vector3(p.x, -4.0, p.z))
+		q.collision_mask = 1
+		q.collide_with_areas = false
+		q.exclude = [drone.get_rid()]
+		var hit := space.intersect_ray(q)
+		gy = 0.0 if hit.is_empty() else clampf((hit["position"] as Vector3).y, -0.5, 2.2)
+		_guard_probe_y = gy
+	else:
+		gy = _find_ground_y(p.x, p.z)
 	var bottom_ext := float(drone.call("_body_bottom_extent")) if drone.has_method("_body_bottom_extent") else 0.12
-	if p.y < gy + bottom_ext - 0.01:
-		drone.global_position = Vector3(p.x, gy + bottom_ext + 0.02, p.z)
+	if p.y < gy + bottom_ext - 0.005:
+		drone.global_position = Vector3(p.x, gy + bottom_ext + 0.015, p.z)
 		var lv := drone.linear_velocity
 		if lv.y < 0.0:
 			drone.linear_velocity = Vector3(lv.x, 0.0, lv.z)
 
 
 func _find_ruins_spawn() -> Dictionary:
-	var raw_xz := Vector2(25.0, 72.0)
+	var raw_xz := Vector2(50.0, 144.0)
 	var yaw := 0.0
 	if Global.play_mode == Global.PlayMode.TUTORIAL or (Global.play_mode == Global.PlayMode.TRAINING and Global.combat_training):
-		# Open north Main Avenue straight facing south (+Z) cleanly inside bounds.
-		raw_xz = Vector2(26.5, -218.0)
+		# Open north Main Avenue straight facing south (+Z) cleanly inside bounds (2x scaled).
+		raw_xz = Vector2(53.0, -436.0)
 		yaw = PI
 	elif Global.play_mode == Global.PlayMode.COMBAT and Global.special_mission in [2, 11]:
 		# Behind Convoy A on open west East-West Street facing east toward Avenue.
-		raw_xz = Vector2(-218.0, -30.0)
+		raw_xz = Vector2(-436.0, -60.0)
 		yaw = -PI * 0.5
 	elif Global.play_mode == Global.PlayMode.TRAINING:
-		# Freestyle launch on left lane of avenue, centered cleanly in viaduct span toward Gate 1.
-		raw_xz = Vector2(21.0, 72.0)
+		# Freestyle launch on left lane of avenue, centered cleanly in viaduct span toward Gate 1 (42, 8.6, 94).
+		raw_xz = Vector2(42.0, 144.0)
 		yaw = 0.0
 	else:
 		# Combat / Special Ops: open north Main Avenue apron facing south toward skyline.
-		raw_xz = Vector2(25.0, -175.0)
+		raw_xz = Vector2(50.0, -350.0)
 		yaw = PI
 
 	var resolved := _resolve_spawn_position(raw_xz)
@@ -1728,22 +1767,22 @@ func _place_drone_over_ground() -> void:
 func _spawn_vehicles() -> void:
 	var lowspec := QualityManager.get_active_level() == QualityManager.Level.LOW
 	var ew_street := [
-		Vector3(-210.0, 0.0, -30.0), Vector3(-100.0, 0.0, -30.0),
-		Vector3(25.0, 0.0, -30.0), Vector3(160.0, 0.0, -30.0),
+		Vector3(-420.0, 0.0, -60.0), Vector3(-200.0, 0.0, -60.0),
+		Vector3(50.0, 0.0, -60.0), Vector3(320.0, 0.0, -60.0),
 	]
 	var south_service := [
-		Vector3(-190.0, 0.0, 72.0), Vector3(-60.0, 0.0, 72.0),
-		Vector3(25.0, 0.0, 72.0), Vector3(145.0, 0.0, 72.0),
+		Vector3(-380.0, 0.0, 144.0), Vector3(-120.0, 0.0, 144.0),
+		Vector3(50.0, 0.0, 144.0), Vector3(290.0, 0.0, 144.0),
 	]
 	_add_vehicle(Vehicle.Kind.TRUCK, ew_street, 8.5, false, false, 0.0, false)
 	_add_vehicle(Vehicle.Kind.APC, south_service, 9.0, false, false, 0.0, false)
 	if not lowspec:
 		_add_vehicle(Vehicle.Kind.TANK, [
-			Vector3(25.0, 0.0, -140.0), Vector3(25.0, 0.0, -30.0),
-			Vector3(25.0, 0.0, 72.0), Vector3(25.0, 0.0, -30.0),
+			Vector3(50.0, 0.0, -280.0), Vector3(50.0, 0.0, -60.0),
+			Vector3(50.0, 0.0, 144.0), Vector3(50.0, 0.0, -60.0),
 		], 6.4, false, false, 0.0, false)
 		_add_vehicle(Vehicle.Kind.HELI,
-			_loop_waypoints(0.0, 0.0, 155.0, 8, 0.4), 12.0, false, false, 70.0, false)
+			_loop_waypoints(0.0, 0.0, 290.0, 8, 0.4), 12.0, false, false, 115.0, false)
 
 
 func _spawn_combat_mission(mission_id: int) -> void:
@@ -1752,17 +1791,17 @@ func _spawn_combat_mission(mission_id: int) -> void:
 	_kills.clear()
 	randomize()
 	_offset_targets = false
-	_mission_offset = Vector3(randf_range(-8.0, 8.0), 0.0, randf_range(-8.0, 8.0))
+	_mission_offset = Vector3(randf_range(-14.0, 14.0), 0.0, randf_range(-14.0, 14.0))
 
 	var _arch := MissionCatalog.get_campaign_archetype(mission_id)
 	match _arch:
 		1:
-			# Spread infantry across 4 distinct urban sectors of the 560 m ruins map.
+			# Spread infantry across 4 distinct urban sectors of the 2x Ruins city.
 			var sectors := [
-				Vector3(-320.0, 0.0, -190.0),
-				Vector3(330.0, 0.0, 150.0),
-				Vector3(-250.0, 0.0, 270.0),
-				Vector3(290.0, 0.0, -240.0),
+				Vector3(-360.0, 0.0, -60.0),
+				Vector3(360.0, 0.0, 144.0),
+				Vector3(-240.0, 0.0, 144.0),
+				Vector3(320.0, 0.0, -60.0),
 			]
 			sectors.shuffle()
 			var sp_xz := _player_spawn_xz()
@@ -1773,13 +1812,13 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				inf_count = 8
 			for i in range(inf_count):
 				var sec: Vector3 = (sectors[i % sectors.size()] as Vector3) + _mission_offset
-				if Vector2(sec.x, sec.z).distance_to(sp_xz) < 135.0:
+				if Vector2(sec.x, sec.z).distance_to(sp_xz) < 160.0:
 					var safe_bc := _ensure_enemy_xz_clearance(
-						Vector2(sec.x, sec.z), 135.0, MAP_GROUND_SAFE - 24.0, false)
+						Vector2(sec.x, sec.z), 160.0, MAP_GROUND_SAFE - 40.0, false)
 					sec = Vector3(safe_bc.x, 0.0, safe_bc.y)
 				var sub_idx := i / sectors.size()
 				var angle := float(sub_idx) * 2.5 + float(i) * 0.9 + randf_range(-0.25, 0.25)
-				var dist := randf_range(26.0, 54.0)
+				var dist := randf_range(26.0, 58.0)
 				var raw_p := sec + Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
 				var dry_i := _find_dry_spot(raw_p.x, raw_p.z)
 				var pos := Vector3(dry_i.x, 0.0, dry_i.y)
@@ -1792,12 +1831,12 @@ func _spawn_combat_mission(mission_id: int) -> void:
 
 		2:
 			var tank_route := [
-				Vector3(-360.0, 0.0, -220.0), Vector3(-110.0, 0.0, -220.0),
-				Vector3(-110.0, 0.0, 140.0), Vector3(-360.0, 0.0, 140.0),
+				Vector3(-420.0, 0.0, -60.0), Vector3(50.0, 0.0, -60.0),
+				Vector3(50.0, 0.0, 144.0), Vector3(-360.0, 0.0, 144.0),
 			]
 			var apc_route := [
-				Vector3(140.0, 0.0, -180.0), Vector3(360.0, 0.0, -180.0),
-				Vector3(360.0, 0.0, 230.0), Vector3(140.0, 0.0, 230.0),
+				Vector3(50.0, 0.0, -60.0), Vector3(360.0, 0.0, -60.0),
+				Vector3(360.0, 0.0, 144.0), Vector3(50.0, 0.0, 144.0),
 			]
 			_add_vehicle(Vehicle.Kind.TANK, tank_route, randf_range(5.4, 6.4), true, true)
 			_mission_targets_total += 1
@@ -1805,65 +1844,65 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var bmp_route := [
-					Vector3(25.0, 0.0, 20.0), Vector3(155.0, 0.0, 20.0),
+					Vector3(50.0, 0.0, 40.0), Vector3(310.0, 0.0, 40.0),
 				]
 				_add_vehicle(Vehicle.Kind.BMP, bmp_route, 8.8, true, true)
 				_mission_targets_total += 1
-			_add_mission_infantry(_special_ground_point(8.0, 15.0), Vector3(1.0, 0.0, 0.0), 10.0, 1.7, false)
+			_add_mission_infantry(_special_ground_point(16.0, 30.0), Vector3(1.0, 0.0, 0.0), 10.0, 1.7, false)
 			if Global.difficulty != Global.Difficulty.RECRUIT:
-				_add_mission_infantry(_special_ground_point(-80.0, 72.0), Vector3(-1.0, 0.0, 0.0), 10.0, 1.7, false)
-			_add_aa_gun(_special_ground_point(85.0, -28.0), false)
+				_add_mission_infantry(_special_ground_point(-160.0, 144.0), Vector3(-1.0, 0.0, 0.0), 10.0, 1.7, false)
+			_add_aa_gun(_special_ground_point(170.0, -56.0), false)
 
 		3:
-			var heli_pts := _loop_waypoints(0.0, 0.0, 140.0, 8, 0.25)
-			_add_vehicle(Vehicle.Kind.HELI, heli_pts, randf_range(11.5, 13.5), true, true, randf_range(64.0, 74.0))
+			var heli_pts := _loop_waypoints(0.0, 0.0, 260.0, 8, 0.25)
+			_add_vehicle(Vehicle.Kind.HELI, heli_pts, randf_range(11.5, 13.5), true, true, randf_range(108.0, 124.0))
 			_mission_targets_total += 1
 			var sam_route := [
-				Vector3(25.0, 0.0, -30.0), Vector3(165.0, 0.0, -30.0),
+				Vector3(50.0, 0.0, -60.0), Vector3(330.0, 0.0, -60.0),
 			]
 			_add_vehicle(Vehicle.Kind.SAM, sam_route, 4.4, true, true)
 			_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var m3_bmp := [
-					Vector3(-175.0, 0.0, 72.0), Vector3(120.0, 0.0, 72.0),
+					Vector3(-350.0, 0.0, 144.0), Vector3(240.0, 0.0, 144.0),
 				]
 				_add_vehicle(Vehicle.Kind.BMP, m3_bmp, 8.6, true, true)
 				_mission_targets_total += 1
-			_add_aa_gun(_special_ground_point(-115.0, -28.0), false)
-			_add_aa_gun(_special_ground_point(115.0, 72.0), false)
+			_add_aa_gun(_special_ground_point(-230.0, -56.0), false)
+			_add_aa_gun(_special_ground_point(230.0, 144.0), false)
 
 		4:
 			var p_pts1 := [
-				Vector3(-215.0, 0.0, -175.0), Vector3(215.0, 0.0, -120.0),
-				Vector3(205.0, 0.0, 165.0), Vector3(-210.0, 0.0, 110.0),
+				Vector3(-420.0, 0.0, -340.0), Vector3(420.0, 0.0, -240.0),
+				Vector3(410.0, 0.0, 320.0), Vector3(-410.0, 0.0, 220.0),
 			]
 			var p_pts2 := [
-				Vector3(215.0, 0.0, -170.0), Vector3(-200.0, 0.0, -135.0),
-				Vector3(-215.0, 0.0, 180.0), Vector3(210.0, 0.0, 125.0),
+				Vector3(420.0, 0.0, -330.0), Vector3(-400.0, 0.0, -260.0),
+				Vector3(-420.0, 0.0, 350.0), Vector3(410.0, 0.0, 240.0),
 			]
-			_add_vehicle(Vehicle.Kind.SHAHED, p_pts1, randf_range(17.5, 21.5), true, false, randf_range(72.0, 84.0))
+			_add_vehicle(Vehicle.Kind.SHAHED, p_pts1, randf_range(17.5, 21.5), true, false, randf_range(115.0, 132.0))
 			_mission_targets_total += 1
-			_add_vehicle(Vehicle.Kind.SHAHED, p_pts2, randf_range(17.5, 21.5), true, false, randf_range(76.0, 88.0))
+			_add_vehicle(Vehicle.Kind.SHAHED, p_pts2, randf_range(17.5, 21.5), true, false, randf_range(120.0, 138.0))
 			_mission_targets_total += 1
 			var m4_sam := [
-				Vector3(-190.0, 0.0, 72.0), Vector3(25.0, 0.0, 72.0),
+				Vector3(-380.0, 0.0, 144.0), Vector3(50.0, 0.0, 144.0),
 			]
 			_add_vehicle(Vehicle.Kind.SAM, m4_sam, 4.6, true, true)
 			_mission_targets_total += 1
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				var m4_bmp := [
-					Vector3(25.0, 0.0, -30.0), Vector3(175.0, 0.0, -30.0),
+					Vector3(50.0, 0.0, -60.0), Vector3(350.0, 0.0, -60.0),
 				]
 				_add_vehicle(Vehicle.Kind.BMP, m4_bmp, 9.0, true, true)
 				_mission_targets_total += 1
 			if Global.difficulty == Global.Difficulty.ACE:
 				var m4_apc := [
-					Vector3(-200.0, 0.0, -30.0), Vector3(-50.0, 0.0, -30.0),
+					Vector3(-400.0, 0.0, -60.0), Vector3(-100.0, 0.0, -60.0),
 				]
 				_add_vehicle(Vehicle.Kind.APC, m4_apc, 9.4, true, true, 0.0, true, "btr8")
 				_mission_targets_total += 1
-			_add_aa_gun(_special_ground_point(-125.0, 72.0), false)
-			_add_aa_gun(_special_ground_point(130.0, 20.0), false)
+			_add_aa_gun(_special_ground_point(-250.0, 144.0), false)
+			_add_aa_gun(_special_ground_point(260.0, 40.0), false)
 
 	_offset_targets = false
 	if mission_id != 1:
@@ -1875,9 +1914,9 @@ func _spawn_combat_mission(mission_id: int) -> void:
 
 func _spawn_frontline_bonus_targets() -> void:
 	var spots := [
-		[_special_ground_point(10.0, 12.0), Vector3(1.0, 0.0, 0.0), 10.0],
-		[_special_ground_point(-100.0, -28.0), Vector3(0.0, 0.0, 1.0), 10.0],
-		[_special_ground_point(135.0, 72.0), Vector3(-1.0, 0.0, 0.0), 10.0],
+		[_special_ground_point(20.0, 24.0), Vector3(1.0, 0.0, 0.0), 10.0],
+		[_special_ground_point(-200.0, -56.0), Vector3(0.0, 0.0, 1.0), 10.0],
+		[_special_ground_point(270.0, 144.0), Vector3(-1.0, 0.0, 0.0), 10.0],
 	]
 	for spot in spots:
 		_add_mission_infantry(spot[0] as Vector3, spot[1] as Vector3, float(spot[2]), 1.65, false)
@@ -1891,7 +1930,7 @@ func _spawn_reinforcement_wave() -> void:
 		var timer := get_node_or_null("ReinforcementTimer") as Timer
 		if timer != null:
 			timer.stop()
-	var anchors := [Vector2(-105.0, -28.0), Vector2(130.0, 20.0), Vector2(-60.0, 72.0), Vector2(125.0, 72.0)]
+	var anchors := [Vector2(-210.0, -56.0), Vector2(260.0, 40.0), Vector2(-120.0, 144.0), Vector2(250.0, 144.0)]
 	var anc: Vector2 = anchors[(_reinforcement_wave - 1) % anchors.size()]
 	var dry := _find_dry_spot(anc.x + randf_range(-16.0, 16.0), anc.y + randf_range(-12.0, 12.0))
 	_add_mission_infantry(Vector3(dry.x, 0.0, dry.y), Vector3(1.0, 0.0, 0.2), 9.0, 1.75, false)
@@ -1924,7 +1963,7 @@ func _spawn_special_mission(mission_id: int) -> void:
 	_reserved_ground_route.clear()
 	_special_extract_active = false
 	_special_extract_hold = 0.0
-	_special_extract_point = _special_ground_point(25.0, -175.0)
+	_special_extract_point = _special_ground_point(50.0, -350.0)
 	_special_extract_beacon = null
 	_special_pickup_prop = null
 	_offset_targets = false
@@ -1936,31 +1975,31 @@ func _spawn_special_mission(mission_id: int) -> void:
 
 	match mission_id:
 		1:
-			_add_special_zone(_special_ground_point(-105.0, -28.0), 40.0, 2.0, "РОЗВІДКА 1/3")
-			_add_special_zone(_special_ground_point(150.0, -28.0), 40.0, 2.0, "РОЗВІДКА 2/3")
-			_add_special_zone(_special_ground_point(125.0, 72.0), 42.0, 2.0, "РОЗВІДКА 3/3")
+			_add_special_zone(_special_ground_point(-210.0, -56.0), 46.0, 2.0, "РОЗВІДКА 1/3")
+			_add_special_zone(_special_ground_point(300.0, -56.0), 46.0, 2.0, "РОЗВІДКА 2/3")
+			_add_special_zone(_special_ground_point(250.0, 144.0), 48.0, 2.0, "РОЗВІДКА 3/3")
 			_spawn_special_guards([
-				_special_ground_point(-80.0, -28.0),
-				_special_ground_point(120.0, -28.0),
-				_special_ground_point(80.0, 72.0),
+				_special_ground_point(-160.0, -56.0),
+				_special_ground_point(240.0, -56.0),
+				_special_ground_point(160.0, 144.0),
 			])
 		2:
 			_setup_special_escort()
 		3:
-			_add_special_zone(_special_ground_point(130.0, 72.0), 38.0, 2.5, "ЕВАКУАЦІЯ · ПІЛОТ")
-			_add_special_zone(_special_ground_point(25.0, -175.0), 46.0, 2.5, "ЕВАКУАЦІЯ · БАЗА")
+			_add_special_zone(_special_ground_point(260.0, 144.0), 42.0, 2.5, "ЕВАКУАЦІЯ · ПІЛОТ")
+			_add_special_zone(_special_ground_point(50.0, -350.0), 50.0, 2.5, "ЕВАКУАЦІЯ · БАЗА")
 			_special_pickup_prop = _spawn_special_pickup_marker(_special_zones[0]["pos"], true)
 			_spawn_special_guards([
-				_special_ground_point(95.0, 72.0),
-				_special_ground_point(150.0, 72.0),
+				_special_ground_point(190.0, 144.0),
+				_special_ground_point(300.0, 144.0),
 			])
 		4:
-			_add_special_zone(_special_ground_point(-145.0, -30.0), 36.0, 2.0, "ВАНТАЖ · ЗАБРАТИ")
-			_add_special_zone(_special_ground_point(135.0, 20.0), 38.0, 2.0, "ВАНТАЖ · ДОСТАВИТИ")
+			_add_special_zone(_special_ground_point(-290.0, -60.0), 42.0, 2.0, "ВАНТАЖ · ЗАБРАТИ")
+			_add_special_zone(_special_ground_point(270.0, 40.0), 44.0, 2.0, "ВАНТАЖ · ДОСТАВИТИ")
 			_special_pickup_prop = _spawn_special_pickup_marker(_special_zones[0]["pos"], false)
 			_spawn_special_guards([
-				_special_ground_point(-85.0, -30.0),
-				_special_ground_point(80.0, 20.0),
+				_special_ground_point(-170.0, -60.0),
+				_special_ground_point(160.0, 40.0),
 			])
 		5:
 			_spawn_special_strike(false)
@@ -1999,16 +2038,16 @@ func _build_ruins_street_route(raw_pts: Array) -> Array[Vector3]:
 
 
 func _setup_special_escort() -> void:
-	# Clean paved street route: West EW Street -> Main Avenue -> South Service Road (never hits train/buildings)
+	# Clean paved street route (2x scaled): West EW Street -> Main Avenue -> South Service Road
 	var route := _build_ruins_street_route([
-		Vector2(-205.0, -30.0), Vector2(-100.0, -30.0), Vector2(25.0, -30.0),
-		Vector2(25.0, 20.0), Vector2(25.0, 72.0), Vector2(145.0, 72.0),
+		Vector2(-410.0, -60.0), Vector2(-200.0, -60.0), Vector2(50.0, -60.0),
+		Vector2(50.0, 40.0), Vector2(50.0, 144.0), Vector2(290.0, 144.0),
 	])
 	var vehicle := VEHICLE.new()
 	vehicle.kind = Vehicle.Kind.TRUCK
 	vehicle.hostile = false
 	vehicle.track_drone = false
-	vehicle.move_speed = 11.0
+	vehicle.move_speed = 14.0
 	add_child(vehicle)
 	vehicle.max_health = 480.0
 	vehicle.health = 480.0
@@ -2021,14 +2060,14 @@ func _setup_special_escort() -> void:
 	_special_convoy_start = route[0]
 	_special_convoy_dest = route[route.size() - 1]
 	_spawn_special_guards([
-		_special_ground_point(-85.0, -18.0),
-		_special_ground_point(10.0, 12.0),
-		_special_ground_point(95.0, 62.0),
+		_special_ground_point(-170.0, -36.0),
+		_special_ground_point(20.0, 24.0),
+		_special_ground_point(190.0, 124.0),
 	])
 	_add_vehicle(Vehicle.Kind.APC, [
-		_special_ground_point(145.0, 72.0),
-		_special_ground_point(55.0, 72.0),
-	], 5.6, true, false, 0.0, false, "btr8")
+		_special_ground_point(290.0, 144.0),
+		_special_ground_point(110.0, 144.0),
+	], 6.4, true, false, 0.0, false, "btr8")
 
 
 func _update_escort_mission(delta: float, drone: Drone) -> void:
@@ -2068,14 +2107,14 @@ func _update_escort_mission(delta: float, drone: Drone) -> void:
 func _setup_special_dual_escort() -> void:
 	_setup_special_escort()
 	var route_b := _build_ruins_street_route([
-		Vector2(25.0, -185.0), Vector2(25.0, -80.0), Vector2(25.0, -30.0),
-		Vector2(25.0, 72.0), Vector2(-145.0, 72.0),
+		Vector2(50.0, -370.0), Vector2(50.0, -160.0), Vector2(50.0, -60.0),
+		Vector2(50.0, 144.0), Vector2(-290.0, 144.0),
 	])
 	var vehicle_b := VEHICLE.new()
 	vehicle_b.kind = Vehicle.Kind.TRUCK
 	vehicle_b.hostile = false
 	vehicle_b.track_drone = false
-	vehicle_b.move_speed = 10.5
+	vehicle_b.move_speed = 13.5
 	add_child(vehicle_b)
 	vehicle_b.max_health = 480.0
 	vehicle_b.health = 480.0
@@ -2138,89 +2177,89 @@ func _update_dual_escort_mission(delta: float, drone: Drone) -> void:
 
 func _spawn_special_strike(ew_breach: bool) -> void:
 	_add_vehicle(Vehicle.Kind.SAM, [
-		Vector3(25.0, 0.0, -30.0), Vector3(170.0, 0.0, -30.0),
+		Vector3(50.0, 0.0, -60.0), Vector3(340.0, 0.0, -60.0),
 	], 4.8, true, true)
 	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.BMP, [
-		Vector3(-175.0, 0.0, 72.0), Vector3(120.0, 0.0, 72.0),
+		Vector3(-350.0, 0.0, 144.0), Vector3(240.0, 0.0, 144.0),
 	], 9.0, true, true)
 	_mission_targets_total += 1
 	_spawn_special_guards([
-		_special_ground_point(80.0, -30.0),
-		_special_ground_point(-75.0, 72.0),
+		_special_ground_point(160.0, -60.0),
+		_special_ground_point(-150.0, 144.0),
 	], false, "spetsnaz" if ew_breach else "")
-	_add_aa_gun(_special_ground_point(-120.0, -30.0), false)
+	_add_aa_gun(_special_ground_point(-240.0, -60.0), false)
 	if ew_breach:
-		_spawn_special_guards([_special_ground_point(115.0, 72.0)], false, "spetsnaz")
-		_add_aa_gun(_special_ground_point(125.0, 20.0), false)
+		_spawn_special_guards([_special_ground_point(230.0, 144.0)], false, "spetsnaz")
+		_add_aa_gun(_special_ground_point(250.0, 40.0), false)
 
 
 func _spawn_special_rear_convoy() -> void:
 	_add_vehicle(Vehicle.Kind.APC, [
-		Vector3(-190.0, 0.0, -30.0), Vector3(25.0, 0.0, -30.0),
+		Vector3(-380.0, 0.0, -60.0), Vector3(50.0, 0.0, -60.0),
 	], 9.0, true, true, 0.0, true, "btr8")
 	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.APC, [
-		Vector3(25.0, 0.0, 20.0), Vector3(155.0, 0.0, 20.0),
+		Vector3(50.0, 0.0, 40.0), Vector3(310.0, 0.0, 40.0),
 	], 7.2, true, true, 0.0, true, "mtsm")
 	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.TRUCK, [
-		Vector3(-165.0, 0.0, 72.0), Vector3(135.0, 0.0, 72.0),
+		Vector3(-330.0, 0.0, 144.0), Vector3(270.0, 0.0, 144.0),
 	], 8.0, true, false, 0.0, true, "ural")
 	_mission_targets_total += 1
 	_spawn_special_guards([
-		_special_ground_point(10.0, 12.0),
-		_special_ground_point(-90.0, 72.0),
+		_special_ground_point(20.0, 24.0),
+		_special_ground_point(-180.0, 144.0),
 	], true, "spetsnaz")
-	_add_aa_gun(_special_ground_point(95.0, -30.0), false)
+	_add_aa_gun(_special_ground_point(190.0, -60.0), false)
 
 
 func _spawn_special_oreshnik(deep_strike: bool) -> void:
 	_add_vehicle(Vehicle.Kind.SAM, [
-		Vector3(85.0, 0.0, 72.0), Vector3(165.0, 0.0, 72.0),
+		Vector3(170.0, 0.0, 144.0), Vector3(330.0, 0.0, 144.0),
 	], 3.6 if deep_strike else 3.4, true, true, 0.0, true, "oreshnik")
 	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.APC, [
-		Vector3(-190.0, 0.0, -30.0), Vector3(25.0, 0.0, -30.0),
+		Vector3(-380.0, 0.0, -60.0), Vector3(50.0, 0.0, -60.0),
 	], 9.0 if deep_strike else 8.4, true, true, 0.0, true, "btr8")
 	_mission_targets_total += 1
-	_add_aa_gun(_special_ground_point(-45.0, 72.0), false)
+	_add_aa_gun(_special_ground_point(-90.0, 144.0), false)
 	if deep_strike:
 		_add_vehicle(Vehicle.Kind.SAM, [
-			Vector3(35.0, 0.0, -30.0), Vector3(165.0, 0.0, -30.0),
+			Vector3(70.0, 0.0, -60.0), Vector3(330.0, 0.0, -60.0),
 		], 4.6, true, true)
 		_mission_targets_total += 1
 		_add_vehicle(Vehicle.Kind.APC, [
-			Vector3(25.0, 0.0, 20.0), Vector3(155.0, 0.0, 20.0),
+			Vector3(50.0, 0.0, 40.0), Vector3(310.0, 0.0, 40.0),
 		], 7.2, true, true, 0.0, true, "mtsm")
 		_mission_targets_total += 1
 		_spawn_special_guards([
-			_special_ground_point(25.0, -30.0),
-			_special_ground_point(110.0, 72.0),
+			_special_ground_point(50.0, -60.0),
+			_special_ground_point(220.0, 144.0),
 		], true, "spetsnaz")
-		_add_aa_gun(_special_ground_point(-125.0, -30.0), false)
+		_add_aa_gun(_special_ground_point(-250.0, -60.0), false)
 	else:
 		_add_vehicle(Vehicle.Kind.TRUCK, [
-			Vector3(25.0, 0.0, 20.0), Vector3(155.0, 0.0, 20.0),
+			Vector3(50.0, 0.0, 40.0), Vector3(310.0, 0.0, 40.0),
 		], 7.2, true, false, 0.0, true, "ural")
 		_mission_targets_total += 1
 		_spawn_special_guards([
-			_special_ground_point(65.0, 20.0),
-			_special_ground_point(-80.0, -30.0),
+			_special_ground_point(130.0, 40.0),
+			_special_ground_point(-160.0, -60.0),
 		], false, "spetsnaz")
 
 
 func _spawn_missile_wave() -> void:
 	var count: int = MISSILE_WAVE_COUNTS[_intercept_wave]
 	var wave_no := _intercept_wave + 1
-	var edge_x := 680.0
-	var lane_half := 460.0
+	var edge_x := 1120.0
+	var lane_half := 760.0
 	var lane_step := (lane_half * 2.0) / maxf(float(count) - 1.0, 1.0)
 	for i in range(count):
 		var lane := randf_range(-lane_half, lane_half) if count == 1 \
-				else -lane_half + lane_step * float(i) + randf_range(-8.0, 8.0)
-		var goal_lane := clampf(lane + randf_range(-16.0, 16.0), -lane_half, lane_half)
-		var altitude := randf_range(80.0, 98.0)
+				else -lane_half + lane_step * float(i) + randf_range(-16.0, 16.0)
+		var goal_lane := clampf(lane + randf_range(-24.0, 24.0), -lane_half, lane_half)
+		var altitude := randf_range(120.0, 145.0)
 		var speed := randf_range(26.0, 35.0) * Global.get_difficulty_missile_speed_scale()
 		var start := Vector3(-edge_x, 0.0, lane)
 		var goal := Vector3(edge_x, 0.0, goal_lane)
@@ -2241,35 +2280,35 @@ func _spawn_missile_wave() -> void:
 
 
 func _setup_special_dawn_defense() -> void:
-	_dawn_defense_pos = _special_ground_point(25.0, -145.0)
+	_dawn_defense_pos = _special_ground_point(50.0, -290.0)
 	_dawn_defense_beacon = _spawn_special_beacon(_dawn_defense_pos, "ОПОРНИЙ ПУНКТ", Color(0.95, 0.76, 0.28))
 	_add_vehicle(Vehicle.Kind.BMP, [
-		Vector3(25.0, 0.0, 72.0), Vector3(25.0, 0.0, -90.0),
+		Vector3(50.0, 0.0, 144.0), Vector3(50.0, 0.0, -180.0),
 	], 7.6, true, true)
 	_mission_targets_total += 1
 	_add_vehicle(Vehicle.Kind.APC, [
-		Vector3(-170.0, 0.0, -30.0), Vector3(25.0, 0.0, -30.0), Vector3(25.0, 0.0, -95.0),
+		Vector3(-340.0, 0.0, -60.0), Vector3(50.0, 0.0, -60.0), Vector3(50.0, 0.0, -190.0),
 	], 8.0, true, true, 0.0, true, "btr8")
 	_mission_targets_total += 1
 	if Global.difficulty == Global.Difficulty.ACE:
 		_add_vehicle(Vehicle.Kind.TANK, [
-			Vector3(165.0, 0.0, -30.0), Vector3(25.0, 0.0, -30.0), Vector3(25.0, 0.0, -100.0),
+			Vector3(330.0, 0.0, -60.0), Vector3(50.0, 0.0, -60.0), Vector3(50.0, 0.0, -200.0),
 		], 5.8, true, true)
 		_mission_targets_total += 1
 	_spawn_special_guards([
-		_special_ground_point(10.0, -70.0),
-		_special_ground_point(35.0, -60.0),
+		_special_ground_point(20.0, -140.0),
+		_special_ground_point(70.0, -120.0),
 	], true, "spetsnaz")
-	_add_aa_gun(_special_ground_point(25.0, -15.0), false)
+	_add_aa_gun(_special_ground_point(50.0, -30.0), false)
 
 
 func _setup_special_sar_landing() -> void:
-	_add_special_zone(_special_ground_point(135.0, 72.0), 38.0, 2.5, "РЯТУВАЛЬНА ЗОНА · ПОСАДКА")
-	_add_special_zone(_special_ground_point(25.0, -175.0), 44.0, 2.5, "БАЗА · ПОСАДКА")
+	_add_special_zone(_special_ground_point(270.0, 144.0), 42.0, 2.5, "РЯТУВАЛЬНА ЗОНА · ПОСАДКА")
+	_add_special_zone(_special_ground_point(50.0, -350.0), 48.0, 2.5, "БАЗА · ПОСАДКА")
 	_special_pickup_prop = _spawn_special_pickup_marker(_special_zones[0]["pos"], true)
 	_spawn_special_guards([
-		_special_ground_point(90.0, 72.0),
-		_special_ground_point(155.0, 72.0),
+		_special_ground_point(180.0, 144.0),
+		_special_ground_point(310.0, 144.0),
 	], false)
 
 
@@ -2279,11 +2318,11 @@ func _spawn_kamikaze_drones() -> void:
 		if kz is Node3D:
 			var n := kz as Node3D
 			var p := n.global_position
-			if p.y < 78.0:
-				n.global_position = Vector3(p.x, 78.0, p.z)
+			if p.y < 120.0:
+				n.global_position = Vector3(p.x, 120.0, p.z)
 
 
 func _setup_reb() -> void:
 	super._setup_reb()
 	if _reb != null:
-		_reb.base_range_m = maxf(880.0, MAP_FLIGHT_BOUND * 2.6)
+		_reb.base_range_m = maxf(1600.0, MAP_FLIGHT_BOUND * 2.6)
