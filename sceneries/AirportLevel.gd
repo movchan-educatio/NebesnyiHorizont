@@ -29,23 +29,26 @@ const HM_TLON := 37.7415
 const FREESTYLE_TERMINAL_FOOTPRINT := Rect2(-240.0, 0.0, 360.0, 110.0)
 
 ## Building and hangar clear boxes [x0, z0, x1, z1] in Godot world coords.
-const BUILDING_EXCLUSIONS := [
+const SOLID_SITES := [
 	[-32.0, 44.0, 120.0, 110.0],     # NewTerminal + HeroFacade
 	[196.0, -24.0, 282.0, 48.0],     # ControlTower including the scaled slab
 	[244.0, -108.0, 276.0, -52.0],   # FuelTanks
 	[282.0, -98.0, 318.0, -62.0],    # RadarStation
-	[310.0, -218.0, 370.0, -152.0],  # Hangar_A
-	[592.0, 6.0, 658.0, 74.0],       # Hangar_B (clear east pad)
-	[-532.0, -74.0, -468.0, -6.0],   # Hangar_C
 	[-608.0, -168.0, -552.0, -112.0],# CollapsedHangar
 	[352.0, 372.0, 442.0, 456.0],    # OldTerminalRuins
 	[-235.0, 116.0, 235.0, 162.0],   # DepartureOverpass corridor
 	[595.0, -195.0, 645.0, -145.0],  # AircraftWreck_A
 	[-545.0, -60.0, -495.0, -10.0],  # AircraftWreck_B
 	[405.0, 515.0, 455.0, 565.0],    # AirlinerWreck2
+	[-235.0, -255.0, -195.0, -215.0],# RadarStation_West
+]
+
+const BUILDING_EXCLUSIONS := SOLID_SITES + [
+	[310.0, -218.0, 370.0, -152.0],  # Hangar_A
+	[592.0, 6.0, 658.0, 74.0],       # Hangar_B (clear east pad)
+	[-532.0, -74.0, -468.0, -6.0],   # Hangar_C
 	[-186.0, -166.0, -124.0, -104.0],# Hangar_ApronWest
 	[124.0, -296.0, 186.0, -234.0],  # Hangar_ApronNorth
-	[-235.0, -255.0, -195.0, -215.0],# RadarStation_West
 ]
 
 ## Authored open hangar fly-through axes [center, yaw_rad].
@@ -117,8 +120,17 @@ func _build_fictional_terminal() -> void:
 	FreestyleTerminalScript.build(self, FREESTYLE_TERMINAL_FOOTPRINT,
 			Callable(self, "_surface_h"), _mats)
 
+func _heavy_footprint(x: float, z: float, pad: float) -> bool:
+	# The bumper can breach hangar bays. Keep all other site exclusions.
+	return _blocked_by_sites(SOLID_SITES, x, z, pad)
+
+
 func _in_building_footprint(x: float, z: float, pad: float = 0.0) -> bool:
-	for b in _airport_building_boxes():
+	return _blocked_by_sites(_airport_building_boxes(), x, z, pad)
+
+
+func _blocked_by_sites(sites: Array, x: float, z: float, pad: float) -> bool:
+	for b in sites:
 		if x >= float(b[0]) - pad and x <= float(b[2]) + pad and z >= float(b[1]) - pad and z <= float(b[3]) + pad:
 			return true
 	return super._in_building_footprint(x, z, pad)
@@ -1106,6 +1118,9 @@ func _build_airport_world_structures_async() -> void:
 
 func _get_cached_airport_model(file: String, ground_floor_only: bool, need_faces: bool = false) -> Array:
 	var cache_key := "%s|%d" % [file, 1 if ground_floor_only else 0]
+	var split := file == "Hangar.glb" and preload("res://combat/field_visuals.gd").level_for(self) != null
+	if split:
+		cache_key += "|sections"
 	if _airport_model_cache.has(cache_key):
 		return _airport_model_cache[cache_key] as Array
 	var path := MAP_MODELS + file
@@ -1113,7 +1128,8 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool, need_faces
 		push_warning("[Airport] missing model: " + path)
 		_airport_model_cache[cache_key] = []
 		return []
-	var use_disk_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	# AGB1 stores only merged meshes, including their unbroken collision.
+	var use_disk_cache := not split and not OS.has_environment("QA_NO_TERRAIN_CACHE")
 	var disk_path := ""
 	if use_disk_cache:
 		var mtime := FileAccess.get_modified_time(path)
@@ -1176,6 +1192,7 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool, need_faces
 		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
 			parts.append(n as MeshInstance3D)
 
+	var bays := {}
 	var groups := {}
 	for mi in parts:
 		var gt: Transform3D = mi.transform
@@ -1185,6 +1202,12 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool, need_faces
 				gt = (pnode as Node3D).transform * gt
 			pnode = pnode.get_parent()
 		var m_lower := String(mi.name).to_lower()
+		if split and (m_lower.begins_with("hangarwall") or m_lower.begins_with("hangarcol")):
+			var tag := "Walls" if m_lower.begins_with("hangarwall") else "Columns"
+			if not bays.has(tag):
+				bays[tag] = {"bay": tag, "mesh": mi.mesh, "boxes": []}
+			bays[tag].boxes.append(gt * mi.mesh.get_aabb())
+			continue
 		for s in range(mi.mesh.get_surface_count()):
 			var sm := mi.mesh.surface_get_material(s)
 			var key := String(sm.resource_name) if sm != null else ""
@@ -1221,6 +1244,7 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool, need_faces
 			"shape_2s": null,
 			"shape_1s": null,
 		})
+	entries.append_array(bays.values())
 	inst.free()
 	if use_disk_cache and not disk_path.is_empty() and not entries.is_empty():
 		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
@@ -1247,6 +1271,47 @@ func _get_cached_airport_model(file: String, ground_floor_only: bool, need_faces
 	return entries
 
 
+func _add_hangar_bays(entry: Dictionary, pose: Transform3D, scl: float, tag: String) -> void:
+	# Reuse the authored centered panel and column meshes, including their UVs.
+	var walls: bool = entry.bay == "Walls"
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = entry.mesh
+	mm.instance_count = entry.boxes.size()
+	var visual := MultiMeshInstance3D.new()
+	visual.multimesh = mm
+	visual.name = tag + "_" + entry.bay + "_MM"
+	visual.material_override = _mats["HangarPaintedCladding" if walls else "HangarPaintedFrame"]
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	visual.visibility_range_end = 2200.0
+	visual.transform = pose
+	var body := StaticBody3D.new()
+	body.name = tag + "_" + entry.bay
+	body.transform = pose
+	var template := mm.mesh.get_aabb()
+	for i in mm.instance_count:
+		var box: AABB = entry.boxes[i]
+		var size := box.size * scl
+		var center := box.get_center() * scl
+		var basis := Basis.from_scale(size / template.size)
+		mm.set_instance_transform(i, Transform3D(basis, center - basis * template.get_center()))
+		var part := CollisionShape3D.new()
+		part.position = center
+		if walls:
+			var panel := BoxShape3D.new()
+			panel.size = size
+			part.shape = panel
+		else:
+			var post := CylinderShape3D.new()
+			post.radius = size.x * 0.5
+			post.height = size.y
+			part.shape = post
+		body.add_child(part)
+	add_child(visual)
+	add_child(body)
+	preload("res://combat/field_breakage.gd").register(body, visual)
+
+
 func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_colliders: bool,
 		node_name: String, scl := 1.0, minor_prop: bool = false, ground_floor_only: bool = false,
 		primitive_collider: bool = false) -> void:
@@ -1256,6 +1321,9 @@ func _load_airport_model(file: String, pos: Vector3, rot_y: float, with_collider
 	var no_col_mats := ["MarkingWhite", "MarkingYellow", "BrokenGlass"]
 	for entry_v in entries:
 		var entry: Dictionary = entry_v
+		if entry.has("bay"):
+			_add_hangar_bays(entry, Transform3D(Basis(Vector3.UP, rot_y), pos), scl, node_name)
+			continue
 		var key: String = entry["key"]
 		var merged: ArrayMesh = entry["mesh"]
 		var aabb: AABB = entry["aabb"]
@@ -1397,6 +1465,8 @@ func _build_airport_occluders() -> void:
 	add_occ.call("Occ_ControlTower", Vector3(216.0, 18.0, -4.0), Vector3(6.5, 32.0, 6.5), 0.3)
 	add_occ.call("Occ_FuelTanks", Vector3(250.0, _surface_h(250.0, -300.0) + 3.5, -300.0), Vector3(12.0, 6.0, 12.0), 0.3)
 	add_occ.call("Occ_Substation", Vector3(-350.0, _surface_h(-350.0, 120.0) + 2.6, 120.0), Vector3(12.0, 4.5, 8.5), 0.4)
+	if preload("res://combat/field_visuals.gd").level_for(self) != null:
+		return # A breached wall must no longer occlude the interior.
 	# Hangar solid lower side walls only (local Z = +-15.6 scaled; leaves X bore and clerestory open)
 	for hspec in [
 		["A", Vector2(340.0, -185.0), 0.35],

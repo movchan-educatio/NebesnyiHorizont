@@ -921,6 +921,11 @@ func _walk(node: Node) -> void:
 func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = false) -> void:
 	if src == null or src.mesh == null:
 		return
+	if src.name == &"z06_ruins_stone" or src.name == &"z01_basecamp_wood":
+		var count := preload("res://maps/lis_forest_freestyle/scripts/lis_building_sections.gd").build(src)
+		if count > 0:
+			bodies_created += count
+			return
 	var key := _mesh_cache_key(src.mesh, use_trimesh)
 	var shape: Shape3D = _shape_cache.get(key, null) as Shape3D
 	if shape == null:
@@ -1058,7 +1063,9 @@ func _harden_solid_bodies(node: Node) -> void:
 		return
 	if node is StaticBody3D:
 		var body := node as StaticBody3D
-		body.collision_layer = 1
+		# Preserve the bumper layer only on registered combat sections and trees.
+		if not body.has_meta(&"field_mesh"):
+			body.collision_layer = 1
 		body.collision_mask = 1
 		for cs_node in body.get_children():
 			if cs_node is CollisionShape3D:

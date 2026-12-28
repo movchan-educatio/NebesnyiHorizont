@@ -101,15 +101,23 @@ static func strike(body: Object, shape_index: int) -> void:
 	_topple(mesh, idx)
 	if batch.has_meta(&"field_leaves"):
 		_topple(batch.get_meta(&"field_leaves"), idx)
+	if part.has_meta(&"field_trim"):
+		var trim: Array = part.get_meta(&"field_trim")
+		var details: MultiMeshInstance3D = trim[0]
+		var floor_y := details.to_local(part.global_position).y - (part.shape as BoxShape3D).size.y * 0.5
+		for offset in int(trim[2]):
+			_topple(details, trim[1] + offset, floor_y)
 	var origin := part.global_position
 	if part.shape is CylinderShape3D:
 		origin.y -= maxf(0.0, part.shape.height * 0.5 - 0.55)
 	elif part.shape is BoxShape3D:
 		origin.y -= maxf(0.0, part.shape.size.y * 0.5 - 0.75)
+	elif part.shape is ConcavePolygonShape3D:
+		origin.y -= maxf(0.0, mesh.multimesh.mesh.get_aabb().size.y * 0.5 - 0.75)
 	Effect.spawn(batch, origin, Effect.Mode.BREAK)
 
 
-static func _topple(batch: MultiMeshInstance3D, index: int) -> void:
+static func _topple(batch: MultiMeshInstance3D, index: int, floor_y := INF) -> void:
 	var mm := batch.multimesh
 	if index >= mm.instance_count:
 		return
@@ -131,7 +139,7 @@ static func _topple(batch: MultiMeshInstance3D, index: int) -> void:
 	piece.add_to_group(&"falling_sections")
 	var end := xf
 	end.basis = Basis(Vector3.RIGHT, 1.38) * xf.basis
-	var base_height := (xf * mm.mesh.get_aabb()).position.y
+	var base_height := minf(floor_y, (xf * mm.mesh.get_aabb()).position.y)
 	end.origin.y += base_height - (end * mm.mesh.get_aabb()).position.y - 0.08
 	var tw := piece.create_tween()
 	tw.tween_property(piece, "transform", end, 0.62).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)

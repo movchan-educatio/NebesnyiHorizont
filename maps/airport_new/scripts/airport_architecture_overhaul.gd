@@ -34,6 +34,7 @@ static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 	var steel_xfs: Array[Transform3D] = []
 	var door_xfs: Array[Transform3D] = []
 	var light_xfs: Array[Transform3D] = []
+	var rack_parts := {}
 	var detail_xfs: Array[Transform3D] = []
 	var detail_cols: Array[Color] = []
 
@@ -115,6 +116,7 @@ static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 				light_xfs.append(h_xf * Transform3D(Basis.IDENTITY.scaled(Vector3(2.8, 0.22, 0.85)),
 						Vector3(tx, lintel_y - 0.05, lz)))
 
+		var walls := root.get_parent().get_node_or_null(String(spec.name) + "_Walls") as StaticBody3D
 		# 3. Interior safety floor clearance stripes + side-wall maintenance gantries, workbenches,
 		#    tool cabinets & hydraulic service jacks (strictly tucked at |Z| >= half_w - 2.6 m!).
 		for side_sgn: float in [-1.0, 1.0]:
@@ -125,11 +127,22 @@ static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 
 			# Side-wall steel maintenance catwalk / storage racks + tool cabinets.
 			var wz: float = side_sgn * (half_w - 1.55)
-			detail_xfs.append(h_xf * Transform3D(Basis.IDENTITY.scaled(Vector3(half_len * 1.45, 0.24, 2.0)),
-					Vector3(0.0, 3.2, wz)))
-			detail_cols.append(rack_grey)
+			if not walls:
+				detail_xfs.append(h_xf * Transform3D(Basis.IDENTITY.scaled(Vector3(half_len * 1.45, 0.24, 2.0)),
+						Vector3(0.0, 3.2, wz)))
+				detail_cols.append(rack_grey)
 			for ri: int in range(6):
 				var rx: float = lerpf(-half_len * 0.70, half_len * 0.70, float(ri) / 5.0)
+				if walls:
+					# Each rack bay, post and cabinet falls with its own cladding.
+					rx = (float(ri) - 2.5) * 7.0 * sc
+					for part: CollisionShape3D in walls.get_children():
+						if absf(part.position.x - rx) < 0.1 and signf(part.position.z) == side_sgn:
+							rack_parts[part] = detail_xfs.size()
+							break
+					detail_xfs.append(h_xf * Transform3D(Basis.from_scale(Vector3(6.9 * sc, 0.24, 2.0)),
+							Vector3(rx, 3.2, wz)))
+					detail_cols.append(rack_grey)
 				# Vertical rack support posts grounded on hangar slab.
 				detail_xfs.append(h_xf * Transform3D(Basis.IDENTITY.scaled(Vector3(0.24, 3.3, 0.24)),
 						Vector3(rx, 1.65, side_sgn * (half_w - 2.45))))
@@ -167,6 +180,8 @@ static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 	dmat.roughness = 0.62
 	dmat.metallic = 0.24
 	_spawn_colored_mm(root, "HangarInteriorDetail_MM", cube, detail_xfs, detail_cols, dmat, 680.0)
+	for part in rack_parts:
+		part.set_meta(&"field_trim", [root.get_node("HangarInteriorDetail_MM"), rack_parts[part], 3])
 	print("[AirportOverhaul] monumentalized %d hangars with trusses, doors, signage & interior bays" % hangar_specs.size())
 
 

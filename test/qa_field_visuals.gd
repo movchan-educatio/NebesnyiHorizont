@@ -20,6 +20,92 @@ func _credit(_points: int) -> void:
 	credits += 1
 
 
+func _check_breach(tank: Vehicle, which: String) -> void:
+	var target: CollisionShape3D
+	var neighbour: CollisionShape3D
+	var blast_target: CollisionShape3D
+	var panels := 0
+	var columns := 0
+	var racks := 0
+	for body in get_tree().get_nodes_in_group(&"field_breakable"):
+		var tag := String(body.name)
+		if tag.begins_with("Hangar_") and tag.ends_with("_Walls"):
+			panels += body.get_child_count()
+			for part: CollisionShape3D in body.get_children():
+				racks += int(part.has_meta(&"field_trim"))
+				if tag == "Hangar_A_Walls" and part.position.z > 0 and absf(part.position.x - 4.69) < 0.1:
+					target = part
+					neighbour = body.get_child(0) if part.get_index() != 0 else body.get_child(11)
+		elif tag.begins_with("Hangar_") and tag.ends_with("_Columns"):
+			columns += body.get_child_count()
+			if tag == "Hangar_B_Columns":
+				blast_target = body.get_child(0)
+		elif tag.begins_with("z06_ruins_stone_Section_"):
+			panels += 1
+			if tag.ends_with("_4"):
+				target = body.get_child(0)
+			elif tag.ends_with("_5"):
+				neighbour = body.get_child(0)
+		elif tag.begins_with("z01_basecamp_wood_Section_"):
+			columns += 1
+			if tag.ends_with("_1"):
+				blast_target = body.get_child(0)
+		elif tag == "BreakablePiers":
+			target = body.get_child(4)
+			neighbour = body.get_child(8)
+			blast_target = body.get_child(12)
+	if which == "Airport":
+		_check(panels == 60 and columns == 50 and racks == panels, "five hangars with matched racks %d/%d/%d" % [panels, columns, racks])
+	elif which == "Lis":
+		_check(panels == 15 and columns == 2, "stone bays and cabins %d/%d" % [panels, columns])
+	_check(target != null and neighbour != null, "building sections registered")
+	if not target or not neighbour:
+		return
+	var center := target.global_position
+	var outward := target.global_basis.z.normalized()
+	if which == "Lis":
+		center.y = level._find_ground_y(center.x, center.z)
+	else:
+		center.y -= target.shape.size.y * 0.5
+	var probe := center + Vector3.UP * 1.2
+	var ray := PhysicsRayQueryParameters3D.create(probe + outward * 2, probe - outward * 2, 1, [tank.get_rid()])
+	var space := get_world_3d().direct_space_state
+	var first := space.intersect_ray(ray)
+	_check(first.get("collider") == target.get_parent(), "intact building blocks ray " + str(probe))
+	var pose := tank.global_transform
+	tank.global_basis = target.global_basis.orthonormalized().scaled(pose.basis.get_scale())
+	var sensor := tank._front.get_child(0) as CollisionShape3D
+	var length := absf((sensor.global_position - tank.global_position).dot(outward))
+	tank.global_position = center + outward * (length + 2.0)
+	await get_tree().physics_frame
+	var blocked := tank._is_path_blocked(-outward, length + 3.0)
+	_check(not blocked, "heavy steering permits approach")
+	for step in range(ceili((length + 5.0) * 2.0)):
+		tank.global_position -= outward * 0.5
+		await get_tree().physics_frame
+	_check(target.disabled and not neighbour.disabled, "bumper opens only the contacted bay")
+	_check(space.intersect_ray(ray).is_empty(), "no residual wall after crossing")
+	tank.global_transform = pose
+	if blast_target:
+		var cabin_ray: PhysicsRayQueryParameters3D
+		if which == "Lis":
+			var cabin := blast_target.global_position + Vector3.RIGHT * 2.0
+			cabin_ray = PhysicsRayQueryParameters3D.create(cabin + Vector3.UP * 5.0, cabin, 1)
+			_check(space.intersect_ray(cabin_ray).get("collider") == blast_target.get_parent(), "solid cabin roof")
+		var blast := Explosion.new()
+		blast.damage = 15.0
+		blast.radius = 4.0
+		blast.position = blast_target.global_position
+		level.add_child(blast)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		_check(blast_target.disabled, "building section destroyed by blast")
+		if cabin_ray:
+			_check(space.intersect_ray(cabin_ray).is_empty(), "no residual cabin roof")
+	else:
+		_check(false, "missing blast target")
+
+
 func _run() -> void:
 	var which := OS.get_environment("QA_FIELD")
 	if which.is_empty():
@@ -85,6 +171,8 @@ func _run() -> void:
 		await get_tree().physics_frame
 		await get_tree().physics_frame
 		_check(other.disabled, "blast disables second shape")
+	if tank._front:
+		await _check_breach(tank, which)
 	var floor_body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
