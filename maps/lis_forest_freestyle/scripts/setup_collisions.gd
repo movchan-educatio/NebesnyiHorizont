@@ -1012,12 +1012,14 @@ func _add_scatter_trunk_colliders() -> void:
 		body.collision_layer = 1
 		body.collision_mask = 1
 		body.transform = mmi.transform
+		var indices := PackedInt32Array()
 		var cached_meta: Variant = mmi.get_meta("instance_transforms", null)
 		var cached_list: Array = cached_meta if cached_meta is Array else []
 		for i in range(mm.instance_count):
 			var xf: Transform3D = cached_list[i] if i < cached_list.size() else mm.get_instance_transform(i)
 			if xf.basis.x.length_squared() < 0.0001:
 				continue
+			indices.append(i)
 			var s := xf.basis.get_scale().y
 			var h := clampf(aabb.size.y * s, 1.2, 18.0)
 			var radius := clampf(maxf(aabb.size.x, aabb.size.z) * 0.5 * s * 0.72, 0.12, 1.1)
@@ -1041,6 +1043,10 @@ func _add_scatter_trunk_colliders() -> void:
 			body.free()
 		else:
 			scatter.add_child(body)
+			var crown: MultiMeshInstance3D
+			if nm.ends_with("_p1"):
+				crown = scatter.get_node_or_null(nm.trim_suffix("_p1") + "_p0")
+			preload("res://combat/field_breakage.gd").register(body, mmi, crown, indices)
 	print("[LIS] solid trunk colliders: %d" % added)
 
 

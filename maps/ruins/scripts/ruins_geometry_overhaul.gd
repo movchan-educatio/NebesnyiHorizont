@@ -1316,6 +1316,11 @@ static func _build_hollow_outer_buildings(peri_root: Node3D, outer_obbs: Array[D
 	var steel_xfs: Array[Transform3D] = []
 	var roof_xfs: Array[Transform3D] = []
 	var building_meta: Array[Dictionary] = []
+	var sections := StaticBody3D.new()
+	sections.name = "BreakablePiers"
+	detail_root.add_child(sections)
+	var pier_indices := PackedInt32Array()
+	var combat := preload("res://combat/field_visuals.gd").level_for(detail_root) != null
 
 	var palette: Array[Color] = [
 		Color(0.55, 0.52, 0.47),
@@ -1342,7 +1347,21 @@ static func _build_hollow_outer_buildings(peri_root: Node3D, outer_obbs: Array[D
 			bs.size = sz
 			cs.shape = bs
 			cs.transform = base_xf * Transform3D(Basis.IDENTITY, local_ctr)
-			col_body.add_child(cs)
+			if target_arr == "pier":
+				pier_indices.append(concrete_xfs.size() - 1)
+				sections.add_child(cs)
+			else:
+				col_body.add_child(cs)
+
+	var add_pier := func(base: Transform3D, center: Vector3, size: Vector3, tint: Color, storey: float) -> void:
+		if not combat:
+			add_box.call(base, center, size, tint)
+			return
+		var upper := size.y - storey
+		add_box.call(base, center + Vector3.UP * storey * 0.5,
+				Vector3(size.x, upper, size.z), tint)
+		add_box.call(base, center - Vector3.UP * upper * 0.5,
+				Vector3(size.x, storey, size.z), tint, "pier")
 
 	var bidx: int = 0
 	for obb: Dictionary in outer_obbs:
@@ -1417,13 +1436,13 @@ static func _build_hollow_outer_buildings(peri_root: Node3D, outer_obbs: Array[D
 		for ix: int in range(nx + 1):
 			var px: float = lerpf(-w * 0.5 + pier_w * 0.5, w * 0.5 - pier_w * 0.5, float(ix) / float(nx))
 			for sgn_z: float in [-1.0, 1.0]:
-				add_box.call(base_xf, Vector3(px, h * 0.5, sgn_z * (d * 0.5 - wall_t * 0.5)),
-						Vector3(pier_w, h, wall_t), trim_tone, "concrete", true)
+				add_pier.call(base_xf, Vector3(px, h * 0.5, sgn_z * (d * 0.5 - wall_t * 0.5)),
+						Vector3(pier_w, h, wall_t), trim_tone, floor_h)
 		for iz: int in range(1, nz):
 			var pz: float = lerpf(-d * 0.5 + pier_w * 0.5, d * 0.5 - pier_w * 0.5, float(iz) / float(nz))
 			for sgn_x: float in [-1.0, 1.0]:
-				add_box.call(base_xf, Vector3(sgn_x * (w * 0.5 - wall_t * 0.5), h * 0.5, pz),
-						Vector3(wall_t, h, pier_w), trim_tone, "concrete", true)
+				add_pier.call(base_xf, Vector3(sgn_x * (w * 0.5 - wall_t * 0.5), h * 0.5, pz),
+						Vector3(wall_t, h, pier_w), trim_tone, floor_h)
 
 		# Spandrel sills (upper stories only; ground floor stays wide-open down to floor!) + header lintels
 		for fl: int in range(stories):
@@ -1507,6 +1526,9 @@ static func _build_hollow_outer_buildings(peri_root: Node3D, outer_obbs: Array[D
 	cmat.metallic = 0.0
 	cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_spawn_colored_box_mm(detail_root, "OuterHollowConcrete_MM", cube, concrete_xfs, concrete_cols, cmat, 1650.0)
+	if not pier_indices.is_empty():
+		preload("res://combat/field_breakage.gd").register(sections,
+				detail_root.get_node("OuterHollowConcrete_MM"), null, pier_indices)
 
 	var rmat := StandardMaterial3D.new()
 	var rdiff: Texture2D = get_tex.call("gravel_floor_02", "diff") as Texture2D

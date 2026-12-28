@@ -182,6 +182,20 @@ var _rotor: Node3D = null
 var _tail_rotor: Node3D = null
 var _drone: Node3D = null
 var _vehicle_model: Node3D = null
+const FieldVisuals := preload("res://combat/field_visuals.gd")
+const FieldEffect := preload("res://combat/field_effect.gd")
+const Breakage := preload("res://combat/field_breakage.gd")
+var _field_level: Node
+var _visuals: FieldVisuals
+var _front: Breakage
+var _damage_fx: Node3D
+var _trail_fx: Node3D
+var _sweep: RayCast3D
+var _fall_time := 0.0
+var _travel := 0.0
+var _rest_height := 0.0
+var _scan_phase := 0.0
+var _flight_velocity := Vector3.ZERO
 var _lod_proxy: Node3D = null
 var _lod_tick := 0.0
 var _visual_lod := 0
@@ -344,7 +358,17 @@ func _ready() -> void:
 	collision_layer = 1
 	collision_mask = 1
 	sync_to_physics = false
+	_field_level = FieldVisuals.level_for(self)
 	_build_body()
+	if _field_level:
+		FieldEffect.prepare(_field_level)
+		_visuals = FieldVisuals.new()
+		_visuals.attach(self, maxf(6.0, _half_len * 1.3))
+		if _vehicle_model:
+			_rest_height = _vehicle_model.position.y
+		if kind in [Kind.TANK, Kind.BMP, Kind.APC, Kind.SAM] or variant in ["mlrs", "ural"]:
+			_front = Breakage.new()
+			_front.mount(self, _variant_get("box", MODEL_BOX[kind]))
 	_setup_weak_spots()
 	if not hostile:
 		var beacon := MeshInstance3D.new()
@@ -780,7 +804,7 @@ func _update_mobile_lod(delta: float) -> void:
 func _apply_vehicle_style(model: Node3D) -> void:
 	# Authored variants with a deliberate high-contrast paint scheme (the
 	# cruise missile must read against green terrain) keep their GLB materials.
-	if _variant_get("keep_authored_colors", false):
+	if not _field_level and _variant_get("keep_authored_colors", false):
 		return
 	var tint := Color(0.80, 0.86, 0.70)
 	match kind:
@@ -795,6 +819,11 @@ func _apply_vehicle_style(model: Node3D) -> void:
 		Kind.SAM:
 			tint = Color(0.45, 0.51, 0.34)
 	tint = _variant_get("tint", tint)
+	if _field_level:
+		var box: Vector3 = _variant_get("box", MODEL_BOX.get(kind, Vector3.ONE))
+		FieldVisuals.finish_model(_field_level, model, Color.WHITE if _is_air() else tint.lerp(Color.WHITE, 0.34),
+				0.0 if _is_air() else box.y)
+		return
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		var mesh := mi as MeshInstance3D
 		if mesh == null or mesh.mesh == null:
@@ -886,13 +915,23 @@ func _setup_track_belts() -> void:
 		_track_texture = _make_track_texture()
 	var box: Vector3 = MODEL_BOX.get(kind, Vector3(3.0, 2.0, 6.0))
 	var length := maxf(box.z * 0.82, 3.0)
+	# The T-72 GLB is centered on the muzzle-to-rear span, not the contact patch.
+	# Measured local bounds of the bottom 25 cm of each imported chassis.
+	var center := Vector3(0.0, 0.33, 0.0)
+	var half_span := box.x * 0.38
+	var width := 0.18
+	if _field_level:
+		length = 5.28 if kind == Kind.TANK else 5.78
+		center = Vector3(0.01, 0.15, 1.32) if kind == Kind.TANK else Vector3(0.156, 0.15, -0.055)
+		half_span = 1.58 if kind == Kind.TANK else 1.74
+		width = 0.56 if kind == Kind.TANK else 0.47
 	for side in [-1.0, 1.0]:
 		var belt := MeshInstance3D.new()
 		belt.name = "TrackBelt_%s" % ("L" if side < 0 else "R")
 		var mesh := BoxMesh.new()
-		mesh.size = Vector3(0.18, 0.42, length)
+		mesh.size = Vector3(width, 0.28 if _field_level else 0.42, length)
 		belt.mesh = mesh
-		belt.position = Vector3(side * box.x * 0.38, 0.33, 0.0)
+		belt.position = center + Vector3.RIGHT * side * half_span
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = _track_texture
 		mat.albedo_color = Color(0.62, 0.64, 0.58)
@@ -919,6 +958,7 @@ static func _make_track_texture() -> ImageTexture:
 			for x in range(0, 64, 8):
 				img.set_pixel(x, y, Color(0.20, 0.21, 0.18, 1.0))
 				img.set_pixel(x + 1, y, Color(0.16, 0.17, 0.15, 1.0))
+	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 
@@ -1574,6 +1614,9 @@ func _cached_group(group_name: String) -> Array:
 
 
 func _physics_process(delta: float) -> void:
+	if _visuals and is_destroyed:
+		_update_crash_fall(delta)
+		return
 	_update_mobile_lod(delta)
 	_group_cache_timer = maxf(0.0, _group_cache_timer - delta)
 	_los_cache_timer = maxf(0.0, _los_cache_timer - delta)
@@ -1589,6 +1632,7 @@ func _physics_process(delta: float) -> void:
 				return
 	delta = minf(delta + _ai_accum, 0.25)
 	_ai_accum = 0.0
+	var previous := global_position
 	_combat_engage(delta)
 	if variant == "mlrs":
 		_update_mlrs_salvo(delta)
@@ -1601,6 +1645,10 @@ func _physics_process(delta: float) -> void:
 	if _waypoints.is_empty():
 		_engine_speed = 0.0
 		_update_height(delta)
+		if _visuals:
+			_update_field_motion(delta, previous)
+			_update_engine_audio(delta)
+			return
 		if kind == Kind.HELI:
 			if _rotor != null:
 				_rotor.rotation.y += delta * 30.0
@@ -1622,9 +1670,42 @@ func _physics_process(delta: float) -> void:
 	_enforce_map_bounds()
 	_update_height(delta)
 	_engine_speed = _step / maxf(delta, 0.0001)
-	_animate(delta)
-	_aim_turret(delta)
+	if _visuals:
+		_update_field_motion(delta, previous)
+	else:
+		_animate(delta)
+		_aim_turret(delta)
 	_update_engine_audio(delta)
+
+
+func _update_field_motion(delta: float, previous: Vector3) -> void:
+	var displacement := global_position - previous
+	if _is_air():
+		_flight_velocity = (displacement / maxf(delta, 0.001)).limit_length(90.0)
+	_travel += displacement.dot(-global_basis.z.normalized())
+	_step = 0.0
+	var dt := _visuals.tick(delta)
+	# Fire readiness reads the turret's actual angle. Only idle scans can pause.
+	var aiming := _engaging or track_drone or is_instance_valid(ai_target) \
+			or (hostile and _player_dist <= maxf(fire_range * 1.45, 110.0))
+	if aiming:
+		_aim_turret(delta)
+	if dt <= 0.0 or _visual_lod != 0:
+		if not _visuals._visible or _visual_lod != 0:
+			_travel = 0.0
+		if _dust and (not _visuals._visible or _visual_lod != 0):
+			_dust.emitting = false
+		return
+	_step = _travel
+	_travel = 0.0
+	_scan_phase += dt
+	if _vehicle_model and not _is_air():
+		var speed := clampf(absf(_step) / dt / maxf(move_speed, 1.0), 0.0, 1.0)
+		_vehicle_model.position.y = _rest_height + 0.003 * sin(_scan_phase * 37.0) \
+				+ 0.019 * speed * sin(_susp_bump_phase * 1.3)
+	_animate(dt)
+	if not aiming:
+		_aim_turret(dt)
 
 
 func _move_along_route(delta: float) -> void:
@@ -2361,7 +2442,15 @@ func _structure_ceiling(pos: Vector3) -> float:
 	return best
 
 
+func _inside_solid_site(level: Node, x: float, z: float, pad: float) -> bool:
+	if _front and level.has_method("_heavy_footprint"):
+		return level._heavy_footprint(x, z, pad)
+	return level._in_building_footprint(x, z, pad)
+
+
 func _is_flat_collider(collider: Object) -> bool:
+	if _front and collider is StaticBody3D and collider.has_meta(&"field_mesh"):
+		return true
 	if collider == null or not (collider is CollisionObject3D):
 		return false
 	var nm := String((collider as Node).name) if collider is Node else ""
@@ -2495,7 +2584,7 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 			var bpad := maxf(_half_len * 0.72, 3.2)
 			for step_f in [0.33, 0.66, 1.0]:
 				var tp: Vector3 = global_position + forward * (probe_dist * float(step_f))
-				if bool(cur_lvl.call("_in_building_footprint", tp.x, tp.z, bpad)):
+				if _inside_solid_site(cur_lvl, tp.x, tp.z, bpad):
 					_last_obstacle_normal = -forward.normalized()
 					return true
 
@@ -2538,7 +2627,7 @@ func _escape_building_overlap() -> void:
 	var cur_lvl := get_tree().current_scene
 	if cur_lvl == null or not cur_lvl.has_method("_in_building_footprint"):
 		return
-	if bool(cur_lvl.call("_in_building_footprint", global_position.x, global_position.z, 2.0)):
+	if _inside_solid_site(cur_lvl, global_position.x, global_position.z, 2.0):
 		if cur_lvl.has_method("_find_dry_spot"):
 			var clear_pt: Vector2 = cur_lvl.call("_find_dry_spot", global_position.x, global_position.z)
 			global_position.x = clear_pt.x
@@ -2618,12 +2707,13 @@ func _update_height(delta: float) -> void:
 
 
 func _animate(delta: float) -> void:
+	var belt_speed := _step / delta if _visuals else _engine_speed
 	var spin := _step / maxf(_wheel_radius, 0.28)
 	for wheel in _wheels:
 		wheel.rotation.x += spin
 	for fw in _front_wheels:
 		fw.rotation.y = lerpf(fw.rotation.y, _steer_angle, clampf(delta * 8.5, 0.0, 1.0))
-	if _step <= 0.0001:
+	if absf(_step) <= 0.0001:
 		_steer_angle = move_toward(_steer_angle, 0.0, delta * 2.5)
 		_yaw_vel = move_toward(_yaw_vel, 0.0, delta * 4.0)
 	_step = 0.0
@@ -2640,9 +2730,9 @@ func _animate(delta: float) -> void:
 		var mat := _track_mats[i]
 		if mat != null:
 			var side_sign := -1.0 if i == 0 else 1.0
-			var track_v := _engine_speed + side_sign * _yaw_vel * 1.35
+			var track_v := belt_speed + side_sign * _yaw_vel * 1.35
 			var off: Vector3 = mat.uv1_offset
-			off.y -= track_v * delta * 0.9
+			off.y = fposmod(off.y - track_v * delta * 0.9, 1.0)
 			mat.uv1_offset = off
 	if _barrel != null:
 		_barrel_recoil = move_toward(_barrel_recoil, 0.0, delta * 3.8)
@@ -2684,7 +2774,8 @@ func _aim_turret(delta: float) -> void:
 				_barrel.rotation.x = lerp_angle(_barrel.rotation.x, desired_elev, clampf(delta * 4.5, 0.0, 1.0))
 		_turret_servo_audio(before, delta)
 		return
-	_turret.rotation.y = lerp_angle(_turret.rotation.y, 0.0,
+	var scan := sin(_scan_phase * 0.44) * 0.35 if _visuals else 0.0
+	_turret.rotation.y = lerp_angle(_turret.rotation.y, scan,
 			clampf(delta * 2.0, 0.0, 1.0))
 	if _barrel != null:
 		_barrel.rotation.x = lerp_angle(_barrel.rotation.x, 0.0, clampf(delta * 3.0, 0.0, 1.0))
@@ -3270,18 +3361,26 @@ func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 				lvl.call("_on_vehicle_mobility_kill", self)
 		else:
 			_damage_speed_mult = 0.72
-		if valid_parent:
+		if valid_parent and not _visuals:
 			ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 1.4, 14.0)
 	if hp_ratio < 0.30 and hp_ratio > 0.0 and not _fire_started:
 		_fire_started = true
 		if not bool(get_meta("mobility_killed", false)):
 			_damage_speed_mult = 0.45
-		if valid_parent:
+		if valid_parent and not _visuals:
 			ExplosionScript.fire_column(parent, global_position + Vector3.UP * 1.1, 8.0)
+	if _visuals and health > 0.0 and valid_parent:
+		var point := hit_position if hit_position != Vector3.ZERO else global_position + Vector3.UP
+		FieldEffect.spawn(parent, point, FieldEffect.Mode.HIT)
+		if not is_instance_valid(_damage_fx):
+			_damage_fx = FieldEffect.spawn(self, global_position + Vector3.UP * _muzzle_height,
+					FieldEffect.Mode.DAMAGE)
+		_flash()
 	if hit_position != Vector3.ZERO and health > 0.0 and valid_parent:
-		ExplosionScript.spark_burst(parent, hit_position)
-		DestructionFxScript.hit(parent, self, hit_position, _fx_kind(),
-				clampf(applied / 70.0, 0.28, 1.0))
+		if not _visuals:
+			ExplosionScript.spark_burst(parent, hit_position)
+			DestructionFxScript.hit(parent, self, hit_position, _fx_kind(),
+					clampf(applied / 70.0, 0.28, 1.0))
 		CombatSfxScript.play_target_hit(parent, hit_position, false,
 				kind in [Kind.TANK, Kind.BMP, Kind.APC, Kind.SAM])
 	if health <= 0.0:
@@ -3373,6 +3472,15 @@ func _destroy() -> void:
 	if is_destroyed or not is_instance_valid(self):
 		return
 	is_destroyed = true
+	if _front:
+		_front.set_deferred(&"monitoring", false)
+	if is_instance_valid(_damage_fx):
+		_damage_fx.queue_free()
+	if _visuals:
+		if _vehicle_model:
+			_vehicle_model.visible = true
+		if _lod_proxy:
+			_lod_proxy.visible = false
 	if _dust != null and is_instance_valid(_dust):
 		_dust.emitting = false
 	remove_from_group("combat_target")
@@ -3395,12 +3503,18 @@ func _destroy() -> void:
 		# Approved DestructionFx look.  The live Vehicle keeps its own char
 		# timing and its physics crash fall, so the presentation layer only
 		# supplies the blast, debris and fire.
-		DestructionFxScript.destroy(parent, self, _fx_kind(), gy, {
-			"char_unit": false,
-			"move_unit": false,
-			"burn": not aerial,
-			"debris": true,
-		})
+		if _visuals:
+			var pos := global_position + Vector3.UP * (0.9 if aerial else 1.65)
+			FieldEffect.spawn(parent, pos, FieldEffect.Mode.BLAST, 0.65 if aerial else 1.4)
+			if not aerial:
+				FieldEffect.spawn(parent, pos + global_basis * Vector3(0, 0.65, 0.96), FieldEffect.Mode.WRECK, 1.55)
+		else:
+			DestructionFxScript.destroy(parent, self, _fx_kind(), gy, {
+				"char_unit": false,
+				"move_unit": false,
+				"burn": not aerial,
+				"debris": true,
+			})
 		CombatSfxScript.play_boom(parent, global_position, 4.5, true, true)
 		_route_last_sfx_bus(parent, &"Combat")
 		if not aerial:
@@ -3427,7 +3541,9 @@ func _destroy() -> void:
 	else:
 		_char_hull()
 		_settle_wreck()
-		if QualityManager.get_active_level() != QualityManager.Level.LOW:
+		if _visuals:
+			set_physics_process(false)
+		elif QualityManager.get_active_level() != QualityManager.Level.LOW:
 			_spawn_cookoff_smoke()
 
 	destroyed.emit(points + _bonus_points)
@@ -3445,7 +3561,9 @@ func _char_hull() -> void:
 			continue
 		mesh.material_overlay = null
 		var active_mat := mesh.get_active_material(0)
-		if active_mat is StandardMaterial3D:
+		if active_mat is ShaderMaterial and active_mat.shader == FieldVisuals.SURFACE:
+			mesh.set_instance_shader_parameter(&"scorch", 1.0)
+		elif active_mat is StandardMaterial3D:
 			var charred := (active_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 			charred.albedo_color = charred.albedo_color * Color(0.16, 0.145, 0.135, 1.0)
 			charred.roughness = clampf(maxf(charred.roughness, 0.94), 0.0, 1.0)
@@ -3463,6 +3581,16 @@ func _char_hull() -> void:
 func _settle_wreck() -> void:
 	var tween := create_tween()
 	tween.set_parallel(true)
+	if _visuals:
+		tween.tween_property(self, "position:y", position.y - 0.22, 0.48)
+		tween.tween_property(self, "rotation:x", rotation.x + 0.035, 0.55)
+		tween.tween_property(self, "rotation:z", rotation.z - 0.074, 0.55)
+		tween.tween_property(self, "scale:y", _base_scale.y * 0.89, 0.52)
+		if _turret:
+			tween.tween_property(_turret, "position:y", _turret.position.y + 0.42, 0.16)
+			tween.tween_property(_turret, "rotation:z", -0.24, 0.46)
+			tween.chain().tween_property(_turret, "position:y", _turret.position.y - 0.29, 0.25)
+		return
 	tween.tween_property(self, "position:y", position.y - 0.38, 0.55)
 	tween.tween_property(self, "rotation:x", deg_to_rad(12.0), 0.55)
 	tween.tween_property(self, "rotation:z", deg_to_rad(-8.5), 0.55)
@@ -3665,7 +3793,15 @@ func _start_crash_fall(ground_y: float = 1.0e20) -> void:
 	_crash_pitch = deg_to_rad(randf_range(24.0, 55.0))
 	_crash_trail_cd = 0.0
 	# Approved fire/smoke trail follows the falling wreck.
-	DestructionFxScript.trail(self)
+	if _visuals:
+		_crash_vel = _flight_velocity * 0.83
+		_crash_vel.y = minf(_crash_vel.y, -1.8)
+		_crash_spin = (1.0 if _crash_spin >= 0.0 else -1.0) * maxf(absf(_crash_spin), 0.85)
+		_crash_roll = clampf(_crash_roll, -0.8, 0.8)
+		_sweep = FieldVisuals.sweep(self)
+		_trail_fx = FieldEffect.spawn(self, global_position + Vector3.UP, FieldEffect.Mode.TRAIL)
+	else:
+		DestructionFxScript.trail(self)
 	if _rotor != null:
 		_rotor.rotation.y += randf_range(0.0, TAU)
 
@@ -3674,10 +3810,28 @@ func _update_crash_fall(delta: float) -> void:
 	if not _crash_falling:
 		return
 	if kind == Kind.HELI:
+		var rotor_dt := _visuals.tick(delta) * exp(-0.56 * _fall_time) if _visuals else delta
 		if _rotor != null:
-			_rotor.rotation.y += delta * 14.0
+			_rotor.rotation.y += rotor_dt * 14.0
 		if _tail_rotor != null:
-			_tail_rotor.rotation.x += delta * 20.0
+			_tail_rotor.rotation.x += rotor_dt * 20.0
+	if _visuals:
+		_fall_time += delta
+		_crash_vel.y -= 9.81 * delta
+		_crash_vel.x *= exp(-0.22 * delta)
+		_crash_vel.z *= exp(-0.22 * delta)
+		var drift := _crash_vel * delta
+		rotation.y += _crash_spin * delta * smoothstep(0.0, 0.9, _fall_time)
+		rotation.z = lerp_angle(rotation.z, _crash_roll + 0.32 * sin(_fall_time * 3.2), delta * 1.6)
+		rotation.x = lerp_angle(rotation.x, -_crash_pitch, delta * 1.15)
+		if FieldVisuals.contact(_sweep, global_position, drift, 0.48):
+			global_position = _sweep.get_collision_point()
+			_crash_impact(global_position.y)
+		elif _fall_time > 12.0:
+			_crash_impact(_ground_y(global_position.x, global_position.z))
+		else:
+			global_position += drift
+		return
 	_crash_vel.y -= 21.0 * delta
 	_crash_vel.x *= 1.0 - delta * 0.35
 	_crash_vel.z *= 1.0 - delta * 0.35
@@ -3699,14 +3853,26 @@ func _crash_impact(gy: float) -> void:
 	rotation.z += randf_range(-0.28, 0.28)
 	scale = Vector3(_base_scale.x * 1.05, _base_scale.y * 0.72, _base_scale.z * 1.05)
 	var parent := get_parent()
-	DestructionFxScript.stop_trail(self)
+	if _visuals:
+		set_physics_process(false)
+		if is_instance_valid(_trail_fx):
+			_trail_fx.queue_free()
+		_char_hull()
+	else:
+		DestructionFxScript.stop_trail(self)
 	if parent != null:
-		DestructionFxScript.impact(parent, self, _fx_kind(), gy)
+		if _visuals:
+			var size := 1.65 if kind == Kind.HELI else 0.9
+			var pos := global_position + Vector3.UP * size
+			FieldEffect.spawn(parent, pos, FieldEffect.Mode.BLAST, size)
+			FieldEffect.spawn(parent, pos, FieldEffect.Mode.WRECK, size)
+		else:
+			DestructionFxScript.impact(parent, self, _fx_kind(), gy)
 		CombatSfxScript.play_boom(parent, global_position, 4.5, true, true)
 		_route_last_sfx_bus(parent, &"Combat")
 		CombatSfxScript.start_burning(parent, global_position, 30.0)
 		_route_last_sfx_bus(parent, &"Combat")
-	if QualityManager.get_active_level() != QualityManager.Level.LOW:
+	if not _visuals and QualityManager.get_active_level() != QualityManager.Level.LOW:
 		_spawn_cookoff_smoke()
 
 

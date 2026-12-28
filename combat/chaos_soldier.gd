@@ -60,6 +60,7 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if is_destroyed or _disabled:
 		return
+	_update_field_lod(delta)
 	if _detailed_rig != null:
 		_detailed_rig.set_firing(_chaos_burst > 0 and _reload_timer <= 0.0
 				and target != null and is_instance_valid(target))

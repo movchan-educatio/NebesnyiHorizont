@@ -1530,6 +1530,15 @@ func _build_freestyle_exclusions() -> Array:
 	return excl
 
 
+func _heavy_footprint(x: float, z: float, pad: float) -> bool:
+	# Outer hollow structures use real pier/column probes for heavy traffic.
+	for box in BUILDING_EXCLUSIONS:
+		if x >= float(box[0]) - pad and x <= float(box[2]) + pad \
+				and z >= float(box[1]) - pad and z <= float(box[3]) + pad:
+			return true
+	return false
+
+
 func _in_building_footprint(x: float, z: float, pad: float = 2.5) -> bool:
 	for box in BUILDING_EXCLUSIONS:
 		if x >= float(box[0]) - pad and x <= float(box[2]) + pad \

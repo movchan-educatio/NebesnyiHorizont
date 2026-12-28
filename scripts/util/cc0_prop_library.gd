@@ -241,6 +241,7 @@ static func add_multimesh_colliders(parent: Node3D, node_name: String, prop_id: 
 		sb.free()
 		return null
 	parent.add_child(sb)
+	preload("res://combat/field_breakage.gd").register_props(sb, prop_id)
 	return sb
 
 

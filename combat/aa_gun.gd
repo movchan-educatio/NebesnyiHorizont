@@ -27,6 +27,11 @@ var is_destroyed := false
 var _drone: Drone = null
 var _combat: Node = null
 var _turret: Node3D = null
+const FieldVisuals := preload("res://combat/field_visuals.gd")
+const FieldEffect := preload("res://combat/field_effect.gd")
+var _visuals: FieldVisuals
+var _light_smoke: Node3D
+var _scan := 0.0
 var _barrels: Node3D = null
 var _muzzles: Array[Marker3D] = []
 var _meshes: Array[MeshInstance3D] = []
@@ -65,6 +70,11 @@ func _ready() -> void:
 	collision_mask = 1
 	_disabled = _qa_disabled()
 	_build()
+	var field := FieldVisuals.level_for(self)
+	if field:
+		_visuals = FieldVisuals.new()
+		_visuals.attach(self, 3.0)
+		FieldVisuals.finish_model(field, self, Color.WHITE, 2.6)
 	scale *= Vector3.ONE * 2.16
 	var cs := get_tree().current_scene if get_tree() != null else null
 	if cs != null:
@@ -97,6 +107,8 @@ func _process(_delta: float) -> void:
 	if is_destroyed or _disabled:
 		_warning_light.visible = false
 		return
+	if _visuals and not _visuals._visible:
+		return
 	var pulse := 0.85 + sin(Time.get_ticks_msec() * 0.007) * 0.25
 	_warning_light.scale = Vector3.ONE * pulse
 
@@ -116,7 +128,11 @@ func _physics_process(delta: float) -> void:
 		_los_timer = 0.12
 		_update_target()
 
+	var dt := _visuals.tick(delta) if _visuals else 0.0
 	if not _can_engage():
+		if dt > 0.0 and _turret:
+			_scan += dt
+			_turret.rotation.y = lerp_angle(_turret.rotation.y, 0.42 * sin(_scan * 0.58), dt)
 		_burst_left = 0
 		_recover = maxf(_recover, 0.45)
 		return
@@ -282,7 +298,10 @@ func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 	if is_destroyed:
 		return
 	health = maxf(0.0, health - amount)
-	if hit_position != Vector3.ZERO:
+	if _visuals and health > 0.0:
+		if not is_instance_valid(_light_smoke):
+			_light_smoke = FieldEffect.spawn(self, global_position + Vector3.UP * 2.0, FieldEffect.Mode.DAMAGE)
+	elif not _visuals and hit_position != Vector3.ZERO:
 		ExplosionScript.spark_burst(get_parent(), hit_position)
 	_flash()
 	if health <= 0.0:
@@ -352,7 +371,12 @@ func _destroy() -> void:
 	if _turret != null and is_instance_valid(_turret):
 		_turret.rotation.z = deg_to_rad(-8.0)
 	var parent := get_parent()
-	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
+	if _visuals:
+		if is_instance_valid(_light_smoke):
+			_light_smoke.queue_free()
+		FieldEffect.spawn(parent, global_position + Vector3.UP * 1.35, FieldEffect.Mode.BLAST)
+		FieldEffect.spawn(parent, global_position + Vector3.UP * 1.65, FieldEffect.Mode.WRECK)
+	elif parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		ExplosionScript.spawn(parent, global_position + Vector3.UP * 1.35, 7.0, 0.0)
 		ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 1.8, 32.0)
 		ExplosionScript.fire_column(parent, global_position + Vector3.UP * 0.8, 9.0)

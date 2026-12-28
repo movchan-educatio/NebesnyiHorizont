@@ -93,6 +93,7 @@ var _reload_duration := 1.8
 var _hit_flinch := 0.0
 var _hit_dir := 1.0
 var _dead := false
+var field_speed := -1.0
 var _death_variant := 0
 var _death_progress := 0.0
 var _mobile_animation_hz := -1.0
@@ -199,6 +200,9 @@ func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 		mi.extra_cull_margin = 3.8
 
 	_anim_player = _find_animation_player(model)
+	if _uses_authored_anims and (_anim_player == null or not _anim_player.has_animation("Idle_Ready")
+			or not _anim_player.has_animation("Walk_Terrain")):
+		_uses_authored_anims = false
 	if _uses_authored_anims and _anim_player != null:
 		_anim_player.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		for clip_name in AUTHORED_LOOP_ANIMS:
@@ -523,6 +527,10 @@ func hit_react(heavy: bool = false) -> void:
 	_hit_anim_timer = 0.42
 
 
+func has_collapse() -> bool:
+	return not _uses_authored_anims or (_anim_player != null and _anim_player.has_animation("Death_Collapse"))
+
+
 func play_death(variant: int = -1) -> void:
 	if _dead:
 		return
@@ -683,7 +691,7 @@ func _update_authored_animation(pose_delta: float) -> void:
 	if _hit_anim_timer > 0.0 and _anim_player.has_animation("Hit_React"):
 		target_anim = "Hit_React"
 		spd = 1.15
-		blend = 0.08
+		blend = 0.15 if field_speed >= 0.0 else 0.08
 	elif _crouch > 0.45:
 		if (_firing or _fire_anim_timer > 0.0) and _anim_player.has_animation("Cover_Peek_Fire"):
 			target_anim = "Cover_Peek_Fire"
@@ -706,6 +714,11 @@ func _update_authored_animation(pose_delta: float) -> void:
 			target_anim = "Walk_Terrain"
 			spd = clampf(_walk_stride * 1.05, 0.75, 1.40)
 			blend = 0.15
+		if field_speed >= 0.0:
+			var clip := _anim_player.get_animation(target_anim)
+			var stride_length := 2.65 if target_anim == "Sprint_Terrain" else 1.42
+			if clip:
+				spd = clampf(field_speed * clip.length / stride_length, 0.12, 2.2)
 	if target_anim != _active_anim or not _anim_player.is_playing():
 		_active_anim = target_anim
 		_anim_player.play(target_anim, blend)

@@ -47,6 +47,13 @@ var is_destroyed := false
 var _drone: Drone = null
 var _combat: Node = null
 var _model: Node3D = null
+const FieldVisuals := preload("res://combat/field_visuals.gd")
+const FieldEffect := preload("res://combat/field_effect.gd")
+var _visuals: FieldVisuals
+var _shadow: MeshInstance3D
+var _step_origin := Vector3.ZERO
+var _breath := 0.0
+var _flinch := 0.0
 var _pitch: Node3D = null
 var _muzzle: Node3D = null
 var _label: Label3D = null
@@ -217,6 +224,12 @@ func _ready() -> void:
 	_walk_phase = fmod(float(abs(get_instance_id())) * 0.6180339, TAU)
 	_resolve_infantry_class()
 	_build()
+	var field := FieldVisuals.level_for(self)
+	if field and _model:
+		_visuals = FieldVisuals.new()
+		_visuals.attach(self, 2.4)
+		FieldVisuals.finish_model(field, _model, Color.WHITE, 0.0, true)
+		_shadow = FieldVisuals.shadow(self)
 	_build_lod_proxy()
 	# Uniform +50% scale boost over baseline (1.80x) across all platforms (and mobile visual scale on top),
 	# scaling visuals, LOD proxy, and CollisionShape3D together cleanly.
@@ -468,7 +481,13 @@ func _build_fallback() -> void:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color(0.22, 0.27, 0.14)
 	body.material_override = material
-	add_child(body)
+	if FieldVisuals.level_for(self):
+		_model = Node3D.new()
+		_model.name = "FallbackModel"
+		add_child(_model)
+		_model.add_child(body)
+	else:
+		add_child(body)
 	_meshes.append(body)
 	var marker := Marker3D.new()
 	marker.name = "MuzzleFallback"
@@ -614,7 +633,7 @@ func _resume_lod_animation() -> void:
 	if _stride > 0.02 and _anim.get_animation_list().has("Walk") \
 			and not _anim.is_playing():
 		_anim.play("Walk")
-		_anim.playback_speed = 1.0  # Near LOD: full speed (30 fps)
+		_anim.speed_scale = 1.0  # Near LOD: full speed (30 fps)
 
 
 func _apply_animation_lod(dist: float) -> void:
@@ -624,11 +643,11 @@ func _apply_animation_lod(dist: float) -> void:
 	# Mid LOD (95–260 m): 15 fps (playback speed 0.5)
 	# Far LOD (>260 m): paused (speed 0.0)
 	if dist < 95.0:
-		_anim.playback_speed = 1.0
+		_anim.speed_scale = 1.0
 	elif dist < 260.0:
-		_anim.playback_speed = 0.5
+		_anim.speed_scale = 0.5
 	else:
-		_anim.playback_speed = 0.0
+		_anim.speed_scale = 0.0
 
 
 func _mobile_visual_lod_enabled() -> bool:
@@ -651,10 +670,21 @@ func _cached_group(group_name: String) -> Array:
 	return cached
 
 
+func _update_field_lod(delta: float) -> void:
+	if _visuals:
+		_step_origin = global_position
+		_visuals.tick(delta)
+		if _detailed_rig:
+			_detailed_rig.set_process(_visuals._visible and not _using_proxy)
+			if _lod_proxy == null:
+				_detailed_rig.set_mobile_animation_lod(120.0 if _visuals._interval > 0.0 else 0.0)
+
+
 func _physics_process(delta: float) -> void:
 	_group_cache_timer = maxf(0.0, _group_cache_timer - delta)
 	if is_destroyed or _disabled:
 		return
+	_update_field_lod(delta)
 	if _detailed_rig != null:
 		var has_tgt := (_drone != null and is_instance_valid(_drone)) \
 				or (_convoy_target != null and is_instance_valid(_convoy_target))
@@ -1525,6 +1555,14 @@ func _try_callout() -> void:
 
 
 func _set_locomotion(delta: float, speed: float) -> void:
+	if _visuals:
+		var offset := global_position - _step_origin
+		speed = minf(12.0, Vector2(offset.x, offset.z).length() / maxf(delta, 0.001))
+		if _detailed_rig:
+			_detailed_rig.field_speed = speed / maxf(global_basis.y.length(), 0.01)
+		else:
+			_breath += delta * 2.65
+			_flinch = move_toward(_flinch, 0.0, delta * 5.0)
 	if speed > 0.35 and _panic_state != 2:
 		_step_timer -= delta
 		if _step_timer <= 0.0:
@@ -1537,7 +1575,7 @@ func _set_locomotion(delta: float, speed: float) -> void:
 	var target_stride := clampf(speed / 2.2, 0.0, 1.45)
 	_stride = lerpf(_stride, target_stride, clampf(delta * 7.5, 0.0, 1.0))
 	if _stride > 0.01 or target_stride > 0.01:
-		_walk_phase += delta * (2.0 + speed * 3.4)
+		_walk_phase += delta * (speed * 3.4 if _visuals else (2.0 + speed * 3.4))
 	var sprint_w := clampf((speed - 1.2) / 5.0, 0.0, 1.0) * (1.0 - _prone_pose)
 	var yaw_rate := angle_difference(_prev_inf_yaw, rotation.y) / maxf(delta, 0.004)
 	_prev_inf_yaw = rotation.y
@@ -1563,7 +1601,9 @@ func _set_locomotion(delta: float, speed: float) -> void:
 			_knee_l.rotation.x = 0.0
 		if _knee_r != null:
 			_knee_r.rotation.x = 0.0
-		_model.position.y = 0.0
+		_model.position.y = 0.012 * sin(_breath) if _visuals else 0.0
+		if _visuals:
+			_model.rotation.z = _flinch * 0.14
 		return
 	var swing := sin(_walk_phase)
 	var amplitude := lerpf(0.0, 0.55, _stride)
@@ -1792,7 +1832,9 @@ func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 	var parent := get_parent()
 	var valid_parent := parent != null and is_instance_valid(parent) and parent.is_inside_tree()
 	health = maxf(0.0, health - amount)
-	if hit_position != Vector3.ZERO and health > 0.0 and valid_parent:
+	if _visuals:
+		_flinch = 1.0
+	if not _visuals and hit_position != Vector3.ZERO and health > 0.0 and valid_parent:
 		ExplosionScript.spark_burst(parent, hit_position)
 	var now := Time.get_ticks_msec()
 	if now - _last_hit_fx_ms > 110:
@@ -1800,7 +1842,10 @@ func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 		var fx_pos := hit_position if hit_position != Vector3.ZERO \
 				else global_position + Vector3.UP * 1.15
 		if valid_parent:
-			DestructionFxScript.hit(parent, self, fx_pos, "infantry", 1.0)
+			if _visuals:
+				FieldEffect.spawn(parent, fx_pos, FieldEffect.Mode.HIT, 0.5)
+			else:
+				DestructionFxScript.hit(parent, self, fx_pos, "infantry", 1.0)
 			CombatSfxScript.play_infantry_hit(parent, fx_pos, -4.0)
 			if health > 0.0:
 				CombatSfxScript.play_hitmarker(parent, false, -2.5)
@@ -1913,11 +1958,14 @@ func _destroy() -> void:
 			mesh.material_overlay = null
 	var parent := get_parent()
 	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
-		ExplosionScript.spark_burst(parent, global_position + Vector3.UP * 1.1)
-		ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 0.3, 8.0)
+		if not _visuals:
+			ExplosionScript.spark_burst(parent, global_position + Vector3.UP * 1.1)
+			ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 0.3, 8.0)
 		CombatSfxScript.play_soldier_death(parent,
 				global_position + Vector3.UP * 1.0, -3.5)
-	if _detailed_rig != null and is_instance_valid(_detailed_rig):
+	if _visuals:
+		_fall_on_surface()
+	elif _detailed_rig != null and is_instance_valid(_detailed_rig):
 		if _using_proxy and _distance < 150.0 and _lod_proxy != null and is_instance_valid(_lod_proxy) and _model != null and is_instance_valid(_model):
 			_using_proxy = false
 			_lod_proxy.visible = false
@@ -1932,6 +1980,39 @@ func _destroy() -> void:
 		tween.tween_property(self, "rotation:x", deg_to_rad(82.0), 0.42)
 		tween.tween_property(self, "position:y", position.y - 0.12, 0.42)
 	destroyed.emit(points)
+
+
+func _fall_on_surface() -> void:
+	# Restore the real skeleton even if the last LOD tick had paused it.
+	if _lod_proxy:
+		_lod_proxy.hide()
+	_using_proxy = false
+	_model.show()
+	var ray := FieldVisuals.sweep(self)
+	var up := Vector3.UP
+	var ground := global_position
+	if FieldVisuals.contact(ray, ground + Vector3.UP * 1.25, Vector3.DOWN * 5.0, 0.0):
+		if ray.get_collision_normal().y > 0.55:
+			up = ray.get_collision_normal()
+			ground = ray.get_collision_point()
+	ray.queue_free()
+	var facing := (-global_basis.z).slide(up).normalized()
+	var aligned := Basis.looking_at(facing, up).scaled(scale)
+	var tween := create_tween().set_parallel(true)
+	tween.tween_property(self, "global_transform", Transform3D(aligned, ground), 0.32)
+	tween.tween_property(_shadow, "scale", Vector3(1.2, 1, 2.1), 0.48)
+	if _detailed_rig and _detailed_rig.has_collapse():
+		tween.tween_property(_model, "rotation", Vector3.ZERO, 0.18)
+		tween.tween_property(_model, "position:y", 0.0, 0.18)
+		_detailed_rig.set_mobile_animation_lod(0.0)
+		_detailed_rig.set_process(true)
+		_detailed_rig.play_death()
+	else:
+		if _detailed_rig:
+			_detailed_rig.set_process(false)
+		tween.tween_property(_model, "rotation:x", -PI * 0.5, 0.58).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tween.tween_property(_model, "position", Vector3(0, 0.14, -0.32), 0.58)
+		tween.chain().tween_property(_model, "position:y", 0.105, 0.14)
 
 
 ## QA-only: force a burst (slightly off-target) for the screenshot preview.

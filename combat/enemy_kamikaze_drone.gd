@@ -76,6 +76,11 @@ var _aim_clock: float = 0.0
 var _move_velocity := Vector3.ZERO
 var _has_target_sample: bool = false
 var _fall_velocity := Vector3.ZERO
+const FieldVisuals := preload("res://combat/field_visuals.gd")
+const FieldEffect := preload("res://combat/field_effect.gd")
+var _visuals: FieldVisuals
+var _sweep: RayCast3D
+var _light_smoke: Node3D
 var _fall_timer: float = 0.0
 var _warned: bool = false
 var _dead_notified: bool = false
@@ -175,6 +180,11 @@ func _build_model() -> void:
 	_model.scale = Vector3.ONE * 3.2
 	add_child(_model)
 	DroneCatalog.apply_pack_colors(_model)
+	var field := FieldVisuals.level_for(self)
+	if field:
+		_visuals = FieldVisuals.new()
+		_visuals.attach(self, 2.5)
+		FieldVisuals.finish_model(field, _model, Color.WHITE, 0.0)
 	_setup_rotor_pivots(_model)
 	_attach_nav_leds(_model)
 	if OS.has_environment("DRONE_KAMIKAZE_DEBUG"):
@@ -866,6 +876,10 @@ func _bank_visual(delta: float, target_roll: float) -> void:
 
 
 func _spin_props(delta: float) -> void:
+	if _visuals:
+		delta = _visuals.tick(delta)
+		if delta <= 0.0:
+			return
 	var spin := 1.0
 	if phase == Phase.DIVE:
 		spin = 1.7
@@ -914,6 +928,8 @@ func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO) -> void:
 		print("[KAMIKAZE] hit remaining=", health)
 	if health <= 0.0:
 		_begin_fall(false)
+	elif _visuals and not is_instance_valid(_light_smoke):
+		_light_smoke = FieldEffect.spawn(self, global_position, FieldEffect.Mode.DAMAGE, 0.5)
 
 
 func _impact() -> void:
@@ -966,7 +982,15 @@ func _begin_fall(impacted: bool) -> void:
 	if _buzz != null and is_instance_valid(_buzz):
 		_buzz.stop()
 	CombatSfx.play_kamikaze_fall(self, global_position)
-	_ready_damage_trail()
+	if _visuals:
+		if is_instance_valid(_light_smoke):
+			_light_smoke.queue_free()
+		_sweep = FieldVisuals.sweep(self)
+		_fall_velocity += _move_velocity * 0.55
+		_damage_trail = FieldEffect.spawn(self, global_position, FieldEffect.Mode.TRAIL, 0.5)
+		FieldEffect.spawn(get_parent(), global_position, FieldEffect.Mode.BLAST, 0.5)
+	else:
+		_ready_damage_trail()
 	if not _dead_notified:
 		_dead_notified = true
 		destroyed.emit(points)
@@ -978,13 +1002,16 @@ func _process_fall(delta: float) -> void:
 	_fall_timer += delta
 	if not _fall_velocity.is_finite():
 		_fall_velocity = Vector3(0.0, -5.0, 0.0)
-	_fall_velocity.y -= 18.0 * delta
+	_fall_velocity.y -= (9.81 if _visuals else 18.0) * delta
+	if _sweep and FieldVisuals.contact(_sweep, global_position, _fall_velocity * delta, 0.2):
+		call_deferred("_explode_deferred", _sweep.get_collision_point())
+		return
 	global_position += _fall_velocity * delta
 	if _model != null and is_instance_valid(_model):
 		_model.rotate_x(4.5 * delta)
 		_model.rotate_z(3.1 * delta)
 	_spin_props(delta * 0.4)
-	if _fall_timer >= 1.4:
+	if _fall_timer >= (12.0 if _visuals else 1.4):
 		call_deferred("_explode_deferred", global_position)
 
 
@@ -1007,9 +1034,12 @@ func _explode_deferred(at_pos: Vector3) -> void:
 	if is_inside_tree() and at_pos.is_finite():
 		var parent := get_parent()
 		if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
-			DestructionFx.detach_and_fade_trail(_damage_trail, parent)
-			DestructionFx.spawn_multiphase_explosion(parent, at_pos, 0.56, at_pos.y, true)
-			Explosion.spark_burst(parent, at_pos)
+			if _visuals:
+				FieldEffect.spawn(parent, at_pos, FieldEffect.Mode.BLAST, 0.5)
+			else:
+				DestructionFx.detach_and_fade_trail(_damage_trail, parent)
+				DestructionFx.spawn_multiphase_explosion(parent, at_pos, 0.56, at_pos.y, true)
+				Explosion.spark_burst(parent, at_pos)
 			CombatSfx.play_enemy_drone_destroy(parent, at_pos, -1.0)
 			if _target != null and is_instance_valid(_target):
 				var tdist := at_pos.distance_to(_target.global_position)

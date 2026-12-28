@@ -69,7 +69,13 @@ func _run() -> void:
 	bmp.move_speed = 7.0
 	bmp._drone = drone
 	bmp.global_position = Vector3(0, 0, 0)
-	drone.global_position = Vector3(0, 0, 35)
+	# Engagement measures from the scaled muzzle. Check both sides of the
+	# threshold, with the drone ahead and the reverse lane clear.
+	var muzzle := bmp._muzzle_world()
+	drone.global_position = muzzle + Vector3.FORWARD * bmp.fire_range * 0.36
+	bmp.call("_combat_engage", 0.1)
+	_check(not bmp._retreating, "BMP holds outside 35% of its fire range")
+	drone.global_position = muzzle + Vector3.FORWARD * bmp.fire_range * 0.34
 	bmp.call("_combat_engage", 0.1)
 	_check((bmp.get("_retreating") == true), "BMP retreats under 35% of its fire range")
 

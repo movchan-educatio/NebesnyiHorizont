@@ -379,6 +379,8 @@ func _physics_process(delta: float) -> void:
 		break
 	if not hit.is_empty():
 		var collider = hit.get("collider")
+		if damage > 0.0:
+			preload("res://combat/field_breakage.gd").strike(collider, hit.get("shape", -1))
 		var point: Vector3 = hit.get("position", to)
 		var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
 		if hit_normal.is_zero_approx():

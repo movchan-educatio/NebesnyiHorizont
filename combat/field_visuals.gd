@@ -1,0 +1,162 @@
+extends VisibleOnScreenNotifier3D
+## Presentation only. Never gate simulation, target visibility to AI or scoring.
+const SURFACE := preload("res://shaders/combat_surface.gdshader")
+const LEVELS := ["res://sceneries/LisLevel.tscn", "res://sceneries/AirportLevel.tscn",
+		"res://sceneries/RuinsLevel.tscn"]
+
+var _elapsed := 0.0
+var _interval := 0.0
+var _check := 0.0
+var _headless := DisplayServer.get_name() == "headless"
+var _visible := true
+
+static func level_for(node: Node) -> Node:
+	if Global.play_mode != Global.PlayMode.COMBAT and not Global.combat_training:
+		return null
+	while node != null:
+		if node.scene_file_path in LEVELS:
+			return node
+		node = node.get_parent()
+	return null
+
+
+func attach(unit: Node3D, extent: float) -> void:
+	name = "VisualBounds"
+	aabb = AABB(-Vector3.ONE * extent, Vector3.ONE * extent * 2.0)
+	unit.add_child(self)
+
+
+func tick(dt: float) -> float:
+	_check -= dt
+	if _check <= 0.0:
+		_check = 0.18
+		var camera := get_viewport().get_camera_3d()
+		var d2 := global_position.distance_squared_to(camera.global_position) if camera else 0.0
+		_visible = _headless or camera == null or is_on_screen()
+		_interval = 0.0 if d2 < 8100.0 else (0.0667 if d2 < 62500.0 else 0.1333)
+	if not _visible:
+		return 0.0
+	_elapsed += dt
+	if _elapsed < _interval:
+		return 0.0
+	var step := _elapsed
+	_elapsed = 0.0
+	return step
+
+
+static func finish_model(level: Node, model: Node3D, tint: Color, hull_height: float,
+		soldier := false) -> void:
+	# Cache by source material on the level. No texture copies or persistent GLB references.
+	if not level.has_meta(&"combat_finishes"):
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.24
+		noise.fractal_octaves = 2
+		var grain := NoiseTexture2D.new()
+		grain.width = 128
+		grain.height = 128
+		grain.noise = noise
+		grain.seamless = true
+		grain.as_normal_map = true
+		grain.bump_strength = 2.0
+		grain.generate_mipmaps = true
+		level.set_meta(&"combat_finishes", {"grain": grain})
+	var cache: Dictionary = level.get_meta(&"combat_finishes")
+	var hull := model if model is CollisionObject3D else (model.get_parent() as Node3D)
+	var to_hull := hull.global_transform.affine_inverse()
+	for node in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var xf := to_hull * mi.global_transform
+		if hull_height > 0.0:
+			mi.set_instance_shader_parameter(&"hull_y",
+					Vector4(xf.basis.x.y, xf.basis.y.y, xf.basis.z.y, xf.origin.y) / hull_height)
+		for i in mi.mesh.get_surface_count():
+			var src := mi.get_active_material(i) as StandardMaterial3D
+			if src == null or src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
+					or src.emission_enabled or src.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+				continue
+			var key := "%s/%s/%s/%s" % [src.get_instance_id(), tint, soldier, hull_height > 0.0]
+			if not cache.has(key):
+				cache[key] = _finish(src, cache["grain"], tint, soldier, hull_height > 0.0)
+			if mi.material_override != null:
+				mi.material_override = cache[key]
+			else:
+				mi.set_surface_override_material(i, cache[key])
+
+
+static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
+		soldier: bool, ground: bool) -> Material:
+	var tag := src.resource_name.to_lower()
+	var lens := tag.contains("optic") or tag.contains("glass") or tag.contains("lamp") \
+			or tag.contains("window") or tag.contains("szyby") or tag.contains("light") \
+			or src.roughness < 0.1
+	var rubber := tag.contains("rubber") or tag.contains("track") or tag.contains("tire_") \
+			or (tag == "tire" and not src.resource_path.contains("btr8_carrier"))
+	var fabric := soldier and src.metallic < 0.1 and src.roughness >= 0.85 and not tag.contains("helmet")
+	var metal := tag.contains("steel") or tag.contains("gunmetal") \
+			or (src.metallic > 0.25 and src.metallic_texture == null)
+	var color := src.albedo_color
+	if lens:
+		var glass := src.duplicate() as StandardMaterial3D
+		glass.roughness = 0.12
+		glass.metallic = 0.34
+		glass.emission_enabled = true
+		glass.emission = Color(0.15, 0.27, 0.33) if not tag.contains("lamp") else Color(1, 0.76, 0.38)
+		glass.emission_energy_multiplier = 0.32
+		return glass
+	if rubber:
+		color *= Color(0.55, 0.58, 0.61)
+	elif color.v > 0.15:
+		color *= tint
+	var mat := ShaderMaterial.new()
+	mat.shader = SURFACE
+	mat.set_shader_parameter(&"paint", src.albedo_texture)
+	mat.set_shader_parameter(&"grain", grain)
+	mat.set_shader_parameter(&"relief", src.normal_texture)
+	mat.set_shader_parameter(&"normal_strength", src.normal_scale if src.normal_enabled else 0.0)
+	mat.set_shader_parameter(&"orm", src.roughness_texture)
+	mat.set_shader_parameter(&"tint", color)
+	mat.set_shader_parameter(&"fabric", fabric)
+	mat.set_shader_parameter(&"projected", not soldier and src.albedo_texture == null)
+	mat.set_shader_parameter(&"dust", 0.33 if ground else 0.0)
+	mat.set_shader_parameter(&"rough", 0.91 if fabric or rubber else (0.61 if metal else 0.77))
+	mat.set_shader_parameter(&"metal", 0.0 if rubber else (0.61 if metal else 0.12))
+	return mat
+
+
+static func sweep(unit: CollisionObject3D) -> RayCast3D:
+	var ray := RayCast3D.new()
+	ray.enabled = false
+	ray.top_level = true
+	ray.collision_mask = 1
+	ray.add_exception(unit)
+	unit.add_child(ray)
+	ray.global_basis = Basis.IDENTITY
+	return ray
+
+
+static func contact(ray: RayCast3D, origin: Vector3, drift: Vector3, pad: float) -> bool:
+	ray.global_position = origin
+	ray.target_position = drift - Vector3.UP * pad
+	ray.force_raycast_update()
+	return ray.is_colliding()
+
+
+static func shadow(unit: Node3D) -> MeshInstance3D:
+	var shadow_mesh := MeshInstance3D.new()
+	shadow_mesh.name = "ContactShadow"
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(0.96, 0.74)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_texture = DestructionFx._texture("smoke")
+	mat.albedo_color = Color(0.025, 0.018, 0.012, 0.84)
+	plane.material = mat
+	shadow_mesh.mesh = plane
+	shadow_mesh.position.y = 0.026
+	shadow_mesh.visibility_range_end = 95.0
+	shadow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	unit.add_child(shadow_mesh)
+	return shadow_mesh

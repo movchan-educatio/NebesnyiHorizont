@@ -281,6 +281,7 @@ func _apply_damage() -> void:
 		damage_resolved.emit(false, false)
 		return
 	var tree := get_tree()
+	preload("res://combat/field_breakage.gd").blast(self, radius)
 	var any_hit := false
 	var any_killed := false
 	var any_wounded := false
@@ -1184,6 +1185,8 @@ func _spawn_light() -> void:
 			_light.light_energy = 0.0
 		return
 	var cap := MAX_ACTIVE_FLASH_LIGHTS_LOW if _is_low_or_eco() else MAX_ACTIVE_FLASH_LIGHTS_HIGH
+	if preload("res://combat/field_visuals.gd").level_for(self):
+		cap = mini(cap, 2)
 	if not _light_counted:
 		if _active_flash_lights >= cap:
 			return

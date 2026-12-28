@@ -2215,6 +2215,7 @@ func _build_airport_trees() -> void:
 
 	var total_trees := 0
 	var col_cells: Dictionary = {}
+	var tree_visuals := {}
 	for vi in range(veg_trees.size()):
 		var entry: Dictionary = veg_trees[vi]
 		var trunk := entry.get("trunk") as Mesh
@@ -2225,15 +2226,13 @@ func _build_airport_trees() -> void:
 			if xfs.is_empty():
 				continue
 			total_trees += xfs.size()
-			_spawn_mm_batch("AirportTree_%s_T_%d_%d" % [String(entry["name"]), cell.x, cell.y],
+			var trunk_batch := _spawn_mm_batch("AirportTree_%s_T_%d_%d" % [String(entry["name"]), cell.x, cell.y],
 					trunk, xfs, null, veg_range, cast_shadows)
-			_spawn_mm_batch("AirportTree_%s_L_%d_%d" % [String(entry["name"]), cell.x, cell.y],
+			var crown_batch := _spawn_mm_batch("AirportTree_%s_L_%d_%d" % [String(entry["name"]), cell.x, cell.y],
 					leaves, xfs, null, veg_range, false)
-			for xf in xfs:
-				var ckey := Vector2i(floori(xf.origin.x / 180.0), floori(xf.origin.z / 180.0))
-				if not col_cells.has(ckey):
-					col_cells[ckey] = [] as Array[Transform3D]
-				(col_cells[ckey] as Array[Transform3D]).append(xf)
+			var key := "%d_%d_%d" % [vi, cell.x, cell.y]
+			col_cells[key] = xfs
+			tree_visuals[key] = [trunk_batch, crown_batch]
 
 	# Lightweight trunk cylinder colliders in playable area
 	var trunk_cyl := CylinderShape3D.new()
@@ -2241,7 +2240,7 @@ func _build_airport_trees() -> void:
 	trunk_cyl.height = 5.2
 	for ckey in col_cells.keys():
 		var sb := StaticBody3D.new()
-		sb.name = "AirportTreeCol_%d_%d" % [ckey.x, ckey.y]
+		sb.name = "AirportTreeCol_" + String(ckey)
 		sb.collision_layer = 1
 		sb.collision_mask = 1
 		for xf in col_cells[ckey]:
@@ -2251,6 +2250,7 @@ func _build_airport_trees() -> void:
 			cs.position = (xf as Transform3D).origin + Vector3(0.0, 2.5 * s, 0.0)
 			sb.add_child(cs)
 		add_child(sb)
+		preload("res://combat/field_breakage.gd").register(sb, tree_visuals[ckey][0], tree_visuals[ckey][1])
 	print("[Airport] real MultiMesh trees placed: %d" % total_trees)
 
 
