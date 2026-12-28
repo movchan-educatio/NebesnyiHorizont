@@ -463,10 +463,8 @@ func _run_menu_suite() -> Dictionary:
 	get_tree().current_scene = menu
 	if prev_cur != null and is_instance_valid(prev_cur) and prev_cur != self and prev_cur != menu:
 		prev_cur.queue_free()
-	print("[PERF] menu cold launch: instantiating hero")
 	var mount_t0: int = Time.get_ticks_usec()
 	var hero_ok: bool = await _wait_hero(menu, int(Global.drone_preset), 30.0)
-	print("[PERF] menu cold launch hero_ok=", hero_ok)
 	var mount_first_draw_ms: float = float(Time.get_ticks_usec() - mount_t0) / 1000.0
 	result["cold_launch"] = {
 		"load_ms": load_ms,
@@ -479,7 +477,6 @@ func _run_menu_suite() -> Dictionary:
 
 	var order: Array[int] = DroneCatalog.menu_display_order()
 	var passes: Array[Dictionary] = []
-	print("[PERF] menu hero model passes start")
 	for pass_idx in range(1, 3):
 		var rows: Array[Dictionary] = []
 		var max_switch_ms: float = 0.0
@@ -554,7 +551,6 @@ func _run_menu_suite() -> Dictionary:
 		await _await_post_draw()
 		_save_shot("menu_hangar_f5.png")
 
-	print("[PERF] menu warm reload start")
 	var warm_t0: int = Time.get_ticks_usec()
 	var started: bool = SceneLoader.start_menu_load(MENU_SCENE)
 	var finished: bool = await _await_loader_finished(started, 60.0)
