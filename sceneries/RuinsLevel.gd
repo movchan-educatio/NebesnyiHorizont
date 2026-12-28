@@ -405,6 +405,9 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true, outer_obbs: Array[D
 			if esb != null and is_instance_valid(esb):
 				esb.collision_layer = 0
 				esb.collision_mask = 0
+				for ch in esb.get_children():
+					if ch is CollisionShape3D:
+						(ch as CollisionShape3D).disabled = true
 				esb.queue_free()
 		var col_body := StaticBody3D.new()
 		col_body.collision_layer = 1
@@ -412,7 +415,7 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true, outer_obbs: Array[D
 		inst.add_child(col_body)
 		for mi_n in inst.find_children("*", "MeshInstance3D", true, false):
 			var mi := mi_n as MeshInstance3D
-			if mi != null and mi.mesh != null:
+			if mi != null and mi.mesh != null and mi.visible:
 				# Strip any dark/glass window plug surfaces (e.g. factory_hall.glb glass) so windows are open!
 				_strip_glass_surfaces_from_mesh(mi)
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -440,7 +443,7 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true, outer_obbs: Array[D
 					if tri != null:
 						_ruins_outer_shape_cache[skey] = tri
 				cs.shape = tri
-				cs.transform = mi.transform
+				cs.transform = _relative_xform(inst, mi)
 				col_body.add_child(cs)
 	if use_outer_cache and outer_faces_dirty and not outer_faces_disk.is_empty():
 		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
@@ -692,110 +695,162 @@ func _flatten_ruins_dirt_spikes(map_root: Node3D) -> void:
 							((col as CollisionShape3D).shape as ConcavePolygonShape3D).set_faces(new_mesh.get_faces())
 
 
+const _RUINS_SKIP_COL_MATS := {
+	"smoke": true, "fire": true, "water": true, "puddle": true,
+	"wild_rooibos_bush": true,
+	"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
+	"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
+	"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
+	"loco_black": true, "loco_red": true, "brass": true, "glass": true, "lamp": true,
+}
+
+
+static func _relative_xform(ancestor: Node3D, node: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
+
+
+static func _strip_legacy_map_colliders(map_root: Node3D) -> void:
+	# Disable and remove the legacy baked GLB COLLISION StaticBody3D (and any
+	# other imported StaticBody3D inside FPV_Ruins_Map.glb): it wraps all 10
+	# mid-ring multi-story towers in solid 12-tri closed boxes and seals real
+	# doorways/windows on inner halls, apartments, and ruin shells. Exact
+	# two-sided trimesh collisions are built directly from the overhauled
+	# visible meshes in RuinsStructuralCollision below.
+	for sb in map_root.find_children("*", "StaticBody3D", true, false):
+		var body := sb as StaticBody3D
+		if body == null or not is_instance_valid(body):
+			continue
+		body.collision_layer = 0
+		body.collision_mask = 0
+		for ch in body.get_children():
+			if ch is CollisionShape3D:
+				(ch as CollisionShape3D).disabled = true
+		body.queue_free()
+
+
+static func _append_mesh_collision_tris(mi: MeshInstance3D, out_tris: PackedVector3Array) -> void:
+	if mi == null or mi.mesh == null or not mi.visible:
+		return
+	var mname := String(mi.name)
+	if mname.begins_with("Train_") or mname.begins_with("EFFECTS_") or mname == "P_overhead_crane":
+		return
+	var xf := mi.global_transform
+	for s in range(mi.mesh.get_surface_count()):
+		var mat := mi.get_active_material(s)
+		var mat_name := String(mat.resource_name).to_lower() if mat != null else ""
+		if _RUINS_SKIP_COL_MATS.has(mat_name):
+			continue
+		var arrays := mi.mesh.surface_get_arrays(s)
+		if arrays.is_empty():
+			continue
+		var verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+		if verts.is_empty():
+			continue
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var tri_verts: int = indices.size() if not indices.is_empty() else verts.size()
+		var i := 0
+		while i + 2 < tri_verts:
+			var v0 := xf * verts[indices[i] if not indices.is_empty() else i]
+			var v1 := xf * verts[indices[i + 1] if not indices.is_empty() else (i + 1)]
+			var v2 := xf * verts[indices[i + 2] if not indices.is_empty() else (i + 2)]
+			# Test triangle AABB intersection with the playable world bounds (not centroid)
+			# so large dirt_0_0 ground triangles spanning past +-1100m are never dropped!
+			var min_x := minf(v0.x, minf(v1.x, v2.x))
+			var max_x := maxf(v0.x, maxf(v1.x, v2.x))
+			var min_z := minf(v0.z, minf(v1.z, v2.z))
+			var max_z := maxf(v0.z, maxf(v1.z, v2.z))
+			var max_y := maxf(v0.y, maxf(v1.y, v2.y))
+			if max_x >= -1100.0 and min_x <= 1100.0 and max_z >= -1100.0 and min_z <= 1100.0 and max_y >= -0.45:
+				out_tris.append(v0)
+				out_tris.append(v1)
+				out_tris.append(v2)
+			i += 3
+
+
+func _ruins_collision_cache_path() -> String:
+	var stamp := "%d_%d_%d" % [
+		FileAccess.get_modified_time(MAP_SCENE),
+		FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
+		FileAccess.get_modified_time("res://maps/ruins/scripts/ruins_geometry_overhaul.gd"),
+	]
+	return "user://terrain_cache/ruins_extra_tris_v6_s2_%s.bin" % stamp
+
+
+func _load_cached_ruins_tris(cache_path: String) -> PackedVector3Array:
+	if not _ruins_extra_tris_cache.is_empty():
+		return _ruins_extra_tris_cache
+	if not FileAccess.file_exists(cache_path):
+		return PackedVector3Array()
+	var cf := FileAccess.open(cache_path, FileAccess.READ)
+	if cf == null:
+		return PackedVector3Array()
+	var tris := PackedVector3Array()
+	if cf.get_buffer(4).get_string_from_ascii() == "RET6":
+		var blen := cf.get_32()
+		if blen > 0:
+			tris = cf.get_buffer(blen).to_vector3_array()
+			if not _is_mobile_runtime():
+				_ruins_extra_tris_cache = tris
+	cf.close()
+	return tris
+
+
+func _save_cached_ruins_tris(cache_path: String, extra_tris: PackedVector3Array) -> void:
+	if extra_tris.is_empty():
+		return
+	if not _is_mobile_runtime():
+		_ruins_extra_tris_cache = extra_tris
+	DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+	var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+	if wf != null:
+		var raw := extra_tris.to_byte_array()
+		wf.store_buffer("RET6".to_ascii_buffer())
+		wf.store_32(raw.size())
+		wf.store_buffer(raw)
+		wf.close()
+	else:
+		push_warning("[RuinsLevel] failed to write cache: " + cache_path)
+
+
 func _setup_ruins_collisions_async(map_root: Node3D) -> void:
 	await _maybe_yield_load(57.0, "")
 	if not is_instance_valid(self) or not is_instance_valid(map_root):
 		return
-	for sb in map_root.find_children("*", "StaticBody3D", true, false):
-		var body := sb as StaticBody3D
-		body.collision_layer = 1
-		body.collision_mask = 1
-		for ch in body.get_children():
-			if ch is CollisionShape3D:
-				var cs := ch as CollisionShape3D
-				if cs.shape is ConcavePolygonShape3D:
-					(cs.shape as ConcavePolygonShape3D).backface_collision = true
+	_strip_legacy_map_colliders(map_root)
 
 	var extra_tris := PackedVector3Array()
 	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
-	var cache_path := ""
+	var cache_path := _ruins_collision_cache_path() if use_cache else ""
 	if use_cache:
-		var stamp := "%d_%d_%d" % [
-			FileAccess.get_modified_time(MAP_SCENE),
-			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
-			FileAccess.get_modified_time("res://maps/ruins/scripts/ruins_geometry_overhaul.gd"),
-		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v5_s2_%s.bin" % stamp
-		if not _ruins_extra_tris_cache.is_empty():
-			extra_tris = _ruins_extra_tris_cache
-		elif FileAccess.file_exists(cache_path):
-			var cf := FileAccess.open(cache_path, FileAccess.READ)
-			if cf != null:
-				if cf.get_buffer(4).get_string_from_ascii() == "RET5":
-					var blen := cf.get_32()
-					if blen > 0:
-						extra_tris = cf.get_buffer(blen).to_vector3_array()
-						if not _is_mobile_runtime():
-							_ruins_extra_tris_cache = extra_tris
-				cf.close()
+		extra_tris = _load_cached_ruins_tris(cache_path)
 	if extra_tris.is_empty():
-		# Build complete two-sided trimesh collisions for ALL solid architecture,
-		# outer/mid-ring buildings, chimneys, roads, asphalt, pavement, road markings,
+		# Build complete two-sided trimesh collisions for ALL solid visible architecture,
+		# inner/mid-ring buildings, chimneys, roads, asphalt, pavement, road markings,
 		# concrete curbs/slabs, and terrain across the entire 2x-scaled Ruins map!
-		var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
-			"wild_rooibos_bush": true,
-			"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
-			"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
-			"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
-			"loco_black": true, "loco_red": true, "brass": true, "glass": true, "lamp": true}
 		var slice_us := Time.get_ticks_usec()
 		for node in map_root.find_children("*", "MeshInstance3D", true, false):
 			if not is_instance_valid(node):
 				continue
-			var mi := node as MeshInstance3D
-			if mi.mesh == null or not mi.visible:
-				continue
-			var mname := String(mi.name)
-			if mname.begins_with("Train_") or mname.begins_with("EFFECTS_") or mname == "P_overhead_crane":
-				continue
-			var xf := mi.global_transform
-			for s in range(mi.mesh.get_surface_count()):
-				var mat := mi.get_active_material(s)
-				var mat_name := String(mat.resource_name).to_lower() if mat != null else ""
-				if skip_mats.has(mat_name):
-					continue
-				var arrays := mi.mesh.surface_get_arrays(s)
-				if arrays.is_empty():
-					continue
-				var verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-				if verts.is_empty():
-					continue
-				var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-				var tri_verts: int = indices.size() if not indices.is_empty() else verts.size()
-				var i := 0
-				while i + 2 < tri_verts:
-					var v0 := xf * verts[indices[i] if not indices.is_empty() else i]
-					var v1 := xf * verts[indices[i + 1] if not indices.is_empty() else (i + 1)]
-					var v2 := xf * verts[indices[i + 2] if not indices.is_empty() else (i + 2)]
-					var c := (v0 + v1 + v2) * (1.0 / 3.0)
-					if absf(c.x) <= 1050.0 and absf(c.z) <= 1050.0 and c.y >= -0.45:
-						extra_tris.append(v0)
-						extra_tris.append(v1)
-						extra_tris.append(v2)
-					i += 3
+			_append_mesh_collision_tris(node as MeshInstance3D, extra_tris)
 			if Time.get_ticks_usec() - slice_us > 36000:
 				await _maybe_yield_load(58.0, "", 36.0)
 				if not is_instance_valid(self) or not is_instance_valid(map_root):
 					return
 				slice_us = Time.get_ticks_usec()
-		if use_cache and not extra_tris.is_empty():
-			if not _is_mobile_runtime():
-				_ruins_extra_tris_cache = extra_tris
-			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
-			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
-			if wf != null:
-				var raw := extra_tris.to_byte_array()
-				wf.store_buffer("RET5".to_ascii_buffer())
-				wf.store_32(raw.size())
-				wf.store_buffer(raw)
-				wf.close()
-			else:
-				push_warning("[RuinsLevel] failed to write cache: " + cache_path)
+		if use_cache:
+			_save_cached_ruins_tris(cache_path, extra_tris)
 	_finalize_ruins_collision_nodes(map_root, extra_tris)
 
 
 func _finalize_ruins_collision_nodes(map_root: Node3D, extra_tris: PackedVector3Array) -> void:
 	# Attach world-space RuinsStructuralCollision directly to self (scale=1.0) so it never double-scales!
+	# Uses exact two-sided visual trimesh only (no solid box/cylinder overlays that seal open trusses or openings).
 	var struct_body := get_node_or_null("RuinsStructuralCollision") as StaticBody3D
 	if struct_body == null and not extra_tris.is_empty():
 		struct_body = StaticBody3D.new()
@@ -809,16 +864,6 @@ func _finalize_ruins_collision_nodes(map_root: Node3D, extra_tris: PackedVector3
 		cshape.set_faces(extra_tris)
 		cs.shape = cshape
 		struct_body.add_child(cs)
-		var ms := RUINS_MAP_SCALE
-		_add_cyl_col(struct_body, "SiloW", Vector3(-194.0, 8.75, -75.0) * ms, 4.25 * ms, 17.5 * ms)
-		_add_cyl_col(struct_body, "SiloC", Vector3(-185.0, 8.75, -75.0) * ms, 4.25 * ms, 17.5 * ms)
-		_add_cyl_col(struct_body, "SiloE", Vector3(-176.0, 8.75, -75.0) * ms, 4.25 * ms, 17.5 * ms)
-		_add_cyl_col(struct_body, "WaterTowerTank", Vector3(15.0, 20.0, -80.0) * ms, 5.25 * ms, 8.5 * ms)
-		for hx in [-238.0, -230.0, -222.0]:
-			_add_cyl_col(struct_body, "HorizTank_%d" % int(abs(hx)), Vector3(hx, 3.4, 48.0) * ms,
-					2.5 * ms, 18.0 * ms, Vector3(PI * 0.5, 0.0, 0.0))
-		_add_box_col(struct_body, "PipeRackOverhead", Vector3(215.0, 8.1, 70.0) * ms, Vector3(5.2, 1.8, 100.0) * ms)
-		_add_box_col(struct_body, "GantryTopTruss", Vector3(-35.0, 17.1, 78.0) * ms, Vector3(30.4, 2.5, 9.6) * ms)
 		add_child(struct_body)
 
 	var loco := map_root.find_child("Train_SteamLoco", true, false) as Node3D
@@ -843,137 +888,23 @@ func _finalize_ruins_collision_nodes(map_root: Node3D, extra_tris: PackedVector3
 		_add_box_col(cbody, "BridgeGirder", Vector3(0.0, 0.4, 0.0), Vector3(28.0, 1.4, 2.8))
 		crane.add_child(cbody)
 
-	print("[RuinsLevel] structural collision ready: %d mesh tris + tanks/silos/train/crane" % (extra_tris.size() / 3))
+	print("[RuinsLevel] structural collision ready: %d exact mesh tris + train/crane" % (extra_tris.size() / 3))
 
 
 func _setup_ruins_collisions(map_root: Node3D) -> void:
-	for sb in map_root.find_children("*", "StaticBody3D", true, false):
-		var body := sb as StaticBody3D
-		body.collision_layer = 1
-		body.collision_mask = 1
-		for ch in body.get_children():
-			if ch is CollisionShape3D:
-				var cs := ch as CollisionShape3D
-				if cs.shape is ConcavePolygonShape3D:
-					var tri := cs.shape as ConcavePolygonShape3D
-					tri.backface_collision = true
+	_strip_legacy_map_colliders(map_root)
 
 	var extra_tris := PackedVector3Array()
 	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
-	var cache_path := ""
+	var cache_path := _ruins_collision_cache_path() if use_cache else ""
 	if use_cache:
-		var stamp := "%d_%d_%d" % [
-			FileAccess.get_modified_time(MAP_SCENE),
-			FileAccess.get_modified_time("res://sceneries/RuinsLevel.gd"),
-			FileAccess.get_modified_time("res://maps/ruins/scripts/ruins_geometry_overhaul.gd"),
-		]
-		cache_path = "user://terrain_cache/ruins_extra_tris_v5_s2_%s.bin" % stamp
-		if not _ruins_extra_tris_cache.is_empty():
-			extra_tris = _ruins_extra_tris_cache
-		elif FileAccess.file_exists(cache_path):
-			var cf := FileAccess.open(cache_path, FileAccess.READ)
-			if cf != null:
-				if cf.get_buffer(4).get_string_from_ascii() == "RET5":
-					var blen := cf.get_32()
-					if blen > 0:
-						extra_tris = cf.get_buffer(blen).to_vector3_array()
-						if not _is_mobile_runtime():
-							_ruins_extra_tris_cache = extra_tris
-				cf.close()
+		extra_tris = _load_cached_ruins_tris(cache_path)
 	if extra_tris.is_empty():
-		var skip_mats := {"smoke": true, "fire": true, "water": true, "puddle": true,
-			"wild_rooibos_bush": true,
-			"fern_02": true, "grass_medium_01": true, "quiver_tree_01_leaf": true,
-			"wild_rooibos_bush_twigs": true, "wild_rooibos_bush_leaves": true,
-			"street_lamp_01_glass": true, "street_lamp_01_bulb": true,
-			"loco_black": true, "loco_red": true, "brass": true, "glass": true, "lamp": true}
 		for node in map_root.find_children("*", "MeshInstance3D", true, false):
-			var mi := node as MeshInstance3D
-			if mi.mesh == null or not mi.visible:
-				continue
-			var mname := String(mi.name)
-			if mname.begins_with("Train_") or mname.begins_with("EFFECTS_") or mname == "P_overhead_crane":
-				continue
-			var xf := mi.global_transform
-			for s in range(mi.mesh.get_surface_count()):
-				var mat := mi.get_active_material(s)
-				var mat_name := String(mat.resource_name).to_lower() if mat != null else ""
-				if skip_mats.has(mat_name):
-					continue
-				var arrays := mi.mesh.surface_get_arrays(s)
-				if arrays.is_empty():
-					continue
-				var verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-				if verts.is_empty():
-					continue
-				var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-				var tri_verts: int = indices.size() if not indices.is_empty() else verts.size()
-				var i := 0
-				while i + 2 < tri_verts:
-					var v0 := xf * verts[indices[i] if not indices.is_empty() else i]
-					var v1 := xf * verts[indices[i + 1] if not indices.is_empty() else (i + 1)]
-					var v2 := xf * verts[indices[i + 2] if not indices.is_empty() else (i + 2)]
-					var c := (v0 + v1 + v2) * (1.0 / 3.0)
-					if absf(c.x) <= 1050.0 and absf(c.z) <= 1050.0 and c.y >= -0.45:
-						extra_tris.append(v0)
-						extra_tris.append(v1)
-						extra_tris.append(v2)
-					i += 3
-		if use_cache and not extra_tris.is_empty():
-			if not _is_mobile_runtime():
-				_ruins_extra_tris_cache = extra_tris
-			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
-			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
-			if wf != null:
-				var raw := extra_tris.to_byte_array()
-				wf.store_buffer("RET5".to_ascii_buffer())
-				wf.store_32(raw.size())
-				wf.store_buffer(raw)
-				wf.close()
-			else:
-				push_warning("[RuinsLevel] failed to write cache: " + cache_path)
+			_append_mesh_collision_tris(node as MeshInstance3D, extra_tris)
+		if use_cache:
+			_save_cached_ruins_tris(cache_path, extra_tris)
 	_finalize_ruins_collision_nodes(map_root, extra_tris)
-
-
-static func _is_missing_structural_tri(c: Vector3, mat_name: String) -> bool:
-	# Cooling Tower hyperboloid shell & catwalk (open arches + hollow funnel preserved!)
-	if c.x >= -238.0 and c.x <= -192.0 and c.z >= 152.0 and c.z <= 198.0 and c.y >= 0.35 and c.y <= 45.5:
-		return mat_name == "concrete" or mat_name == "grate"
-	# 54 m Corrugated Pipe Tunnel (open bore + skylight preserved!)
-	if c.x >= 166.0 and c.x <= 224.0 and c.z >= -156.0 and c.z <= -114.0 and c.y >= 0.5 and c.y <= 13.0:
-		return mat_name == "rust2" or mat_name == "rust"
-	# Torn Billboard panel & steel frame (all 3 holes preserved!)
-	if c.x >= 138.0 and c.x <= 162.0 and c.z >= 142.0 and c.z <= 159.0 and c.y >= 6.4 and c.y <= 16.5:
-		return mat_name == "roof" or mat_name == "metal"
-	# Hall #1 roofs & gables (y >= 13.0 leaves gates & windows completely open!)
-	if c.x >= -140.0 and c.x <= -70.0 and c.z >= 21.0 and c.z <= 59.0 and c.y >= 12.9:
-		return mat_name == "roof" or mat_name == "brick"
-	# Hall #2 roofs & gables
-	if c.x >= -158.0 and c.x <= -102.0 and c.z >= -82.0 and c.z <= -42.0 and c.y >= 10.9:
-		return mat_name == "roof" or mat_name == "brick"
-	# Hall #3 roofs & gables
-	if c.x >= -73.0 and c.x <= -37.0 and c.z >= -21.0 and c.z <= 5.0 and c.y >= 11.9:
-		return mat_name == "roof" or mat_name == "brick"
-	# Warehouses roofs (Warehouses 4, 5, 6, 7)
-	if ((c.x >= -184.0 and c.x <= -146.0 and c.z >= -4.0 and c.z <= 24.0 and c.y >= 6.8)
-			or (c.x >= 159.0 and c.x <= 201.0 and c.z >= 31.0 and c.z <= 59.0 and c.y >= 8.8)
-			or (c.x >= -46.0 and c.x <= -18.0 and c.z >= -130.0 and c.z <= -106.0 and c.y >= 5.3)
-			or (c.x >= 104.0 and c.x <= 132.0 and c.z >= 81.0 and c.z <= 103.0 and c.y >= 4.8)):
-		return mat_name == "concrete"
-	return false
-
-
-static func _add_cyl_col(parent: Node3D, col_name: String, pos: Vector3,
-		r: float, h: float, rot_euler: Vector3 = Vector3.ZERO) -> void:
-	var cs := CollisionShape3D.new()
-	cs.name = col_name
-	var cyl := CylinderShape3D.new()
-	cyl.radius = r
-	cyl.height = h
-	cs.shape = cyl
-	cs.position = pos
-	cs.rotation = rot_euler
-	parent.add_child(cs)
 
 
 static func _add_box_col(parent: Node3D, col_name: String, pos: Vector3, size: Vector3) -> void:
