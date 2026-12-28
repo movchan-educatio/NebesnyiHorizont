@@ -180,8 +180,7 @@ func _exit_tree() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventJoypadButton and BluetoothControllerInput != null \
-			and BluetoothControllerInput.consumes_raw_event(event):
+	if BluetoothControllerInput != null and BluetoothControllerInput.consumes_raw_event(event):
 		return
 	if has_method("is_operator_launch_active") and bool(call("is_operator_launch_active")):
 		if event.is_action("pause_menu") and event.is_pressed() and not event.is_echo():
@@ -235,10 +234,7 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 	if event.is_action_pressed("cycle_video_mode"):
-		var vo := get_node_or_null("FPVOverlay")
-		if vo != null and vo.has_method("set_user_visible"):
-			vo.call("set_user_visible", true)
-		Graphics.cycle_fpv_video_mode()
+		_handle_cycle_video_mode()
 		if get_viewport() != null:
 			get_viewport().set_input_as_handled()
 		return
@@ -256,6 +252,13 @@ func _input(event: InputEvent) -> void:
 			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 		elif pause_menu.visible and pause_menu.can_resume:
 			pause_menu.emit_signal("resumed")
+
+
+func _handle_cycle_video_mode() -> void:
+	var vo := get_node_or_null("FPVOverlay")
+	if vo != null and vo.has_method("set_user_visible"):
+		vo.call("set_user_visible", true)
+	Graphics.cycle_fpv_video_mode()
 
 
 func _on_level_hud_config_updated() -> void:

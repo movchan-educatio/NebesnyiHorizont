@@ -210,9 +210,17 @@ var _calib_mins: Dictionary = {}
 var _calib_maxs: Dictionary = {}
 var _bt_info_panel: PanelContainer = null
 var _bt_info_label: Label = null
+var _bt_diag_label: Label = null
 var _bt_throttle_mode_btn: Button = null
+var _bt_connected_row: HBoxContainer = null
+var _bt_scan_btn: Button = null
+var _bt_status_pill: PanelContainer = null
+var _bt_status_label: Label = null
+var _bt_status_dot: ColorRect = null
+var _bt_panel_style_state := ""
 var _controls_ui_mode := ""
 const BT_BIND_CURRENT_ID := 1000
+const BT_BIND_BTN_BASE_ID := 2000
 
 # --- Rates ---
 var _rate_tab := "radio"
@@ -1848,6 +1856,18 @@ func _update_status() -> void:
 		if _source_status_pill != null and is_instance_valid(_source_status_pill):
 			_source_status_pill.add_theme_stylebox_override("panel", src_pill_box)
 
+	if _bt_status_label != null and is_instance_valid(_bt_status_label):
+		var bt_pill_txt := bt_text if bt_live else ("BT: SEARCHING" if is_en else "BT: ПОШУК")
+		var bt_pill_col: Color = VoltThemeScript.GOOD if bt_live else Color(0.45, 0.78, 1.0, 0.95)
+		_bt_status_label.text = bt_pill_txt
+		_bt_status_label.add_theme_color_override("font_color", bt_pill_col)
+		if _bt_status_dot != null and is_instance_valid(_bt_status_dot):
+			_bt_status_dot.color = bt_pill_col
+		if _bt_status_pill != null and is_instance_valid(_bt_status_pill):
+			var bt_border := Color(0.298, 0.851, 0.541, 0.55) if bt_live else Color(0.32, 0.68, 1.0, 0.45)
+			_bt_status_pill.add_theme_stylebox_override("panel",
+					VoltThemeScript.pill_box(VoltThemeScript.SURFACE, bt_border, _gap(12), _gap(5)))
+
 	if is_instance_valid(_input_label):
 		match source:
 			"ELRS":
@@ -2683,6 +2703,35 @@ func _build_controls() -> void:
 
 	hdr.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
+	# Dedicated always-visible Bluetooth status pill in header (click to rescan)
+	_bt_status_pill = PanelContainer.new()
+	_bt_status_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_bt_status_pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	_bt_status_pill.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_bt_status_pill.add_theme_stylebox_override("panel", VoltThemeScript.pill_box(
+			VoltThemeScript.SURFACE, Color(0.32, 0.68, 1.0, 0.45), _gap(12), _gap(5)))
+	var bt_pill_row := HBoxContainer.new()
+	bt_pill_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bt_pill_row.add_theme_constant_override("separation", _gap(6))
+	bt_pill_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_bt_status_dot = ColorRect.new()
+	_bt_status_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bt_status_dot.custom_minimum_size = Vector2(7, 7)
+	_bt_status_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_bt_status_dot.color = Color(0.45, 0.78, 1.0, 0.95)
+	bt_pill_row.add_child(_bt_status_dot)
+	_bt_status_label = _label("BT: ПОШУК", 12, Color(0.45, 0.78, 1.0, 0.95), VoltThemeScript.font_mono())
+	_bt_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bt_status_label.add_theme_font_size_override("font_size", _fs_small(12))
+	bt_pill_row.add_child(_bt_status_label)
+	_bt_status_pill.add_child(bt_pill_row)
+	_bt_status_pill.gui_input.connect(func(ev: InputEvent):
+		if (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT) \
+				or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
+			_on_bt_scan_pressed()
+	)
+	hdr.add_child(_bt_status_pill)
+
 	var src_pill := PanelContainer.new()
 	_source_status_pill = src_pill
 	src_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2766,6 +2815,10 @@ func _build_controls() -> void:
 	_calib_btn.pressed.connect(_on_calibrate_pressed)
 	left_v.add_child(_calib_btn)
 
+	var bt_help_btn := _button("ПІДКЛЮЧЕННЯ BLUETOOTH / ДОВІДКА", 38, false)
+	bt_help_btn.pressed.connect(_open_bt_guide_modal)
+	left_v.add_child(bt_help_btn)
+
 	var elrs_help_btn := _button("ДОВІДКА: ПІДКЛЮЧЕННЯ ELRS Wi-Fi", 38, false)
 	elrs_help_btn.icon = MenuIcons.icon_wifi(VoltThemeScript.YELLOW, 18)
 	elrs_help_btn.add_theme_constant_override("h_separation", _gap(8))
@@ -2821,23 +2874,48 @@ func _build_controls() -> void:
 	right_v.add_theme_constant_override("separation", _gap(8))
 	scroll.add_child(right_v)
 
-	# Isolated Bluetooth controller status & quick-profile strip (shown only when BT is active without ELRS)
-	_bt_info_panel = _panel(Color(0.055, 0.075, 0.065, 0.92), Color(0.298, 0.851, 0.541, 0.45), 1, 10)
-	_bt_info_panel.visible = false
+	# Always-visible Bluetooth controller card (hidden only while an active ELRS Wi-Fi stream is driving controls)
+	_bt_info_panel = _panel(Color(0.045, 0.062, 0.082, 0.94), Color(0.32, 0.68, 1.0, 0.50), 1, 10)
+	_bt_info_panel.visible = true
 	right_v.add_child(_bt_info_panel)
 	var bt_v := VBoxContainer.new()
 	bt_v.add_theme_constant_override("separation", _gap(6))
 	_bt_info_panel.add_child(bt_v)
-	_bt_info_label = _label("BLUETOOTH: —", 12, VoltThemeScript.GOOD, VoltThemeScript.font_mono())
+	_bt_info_label = _label("BLUETOOTH: ПОШУК ПУЛЬТА (HID / GCController)", 12, Color(0.45, 0.78, 1.0, 1.0), VoltThemeScript.font_mono())
 	_bt_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	bt_v.add_child(_bt_info_label)
-	var bt_btns := HBoxContainer.new()
-	bt_btns.add_theme_constant_override("separation", _gap(6))
-	bt_v.add_child(bt_btns)
+	_bt_diag_label = _label("Увімкніть BLE Joystick на пульті (або спарювання геймпада) та підключіть у Bluetooth системи — гра підхопить автоматично.", 11, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
+	_bt_diag_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bt_v.add_child(_bt_diag_label)
+
+	var bt_pair_row := HBoxContainer.new()
+	bt_pair_row.add_theme_constant_override("separation", _gap(6))
+	bt_v.add_child(bt_pair_row)
+	_bt_scan_btn = _button("ПЕРЕВІРИТИ BT", 34)
+	_bt_scan_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bt_scan_btn.pressed.connect(_on_bt_scan_pressed)
+	bt_pair_row.add_child(_bt_scan_btn)
+	if OS.get_name() == "Windows" or OS.get_name() == "macOS":
+		var bt_os_btn := _button("ВІДКРИТИ BLUETOOTH", 34)
+		bt_os_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bt_os_btn.pressed.connect(func():
+			if BluetoothControllerInput != null:
+				BluetoothControllerInput.open_system_bluetooth_settings()
+		)
+		bt_pair_row.add_child(bt_os_btn)
+	var bt_guide_small := _button("ІНСТРУКЦІЯ BT", 34)
+	bt_guide_small.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bt_guide_small.pressed.connect(_open_bt_guide_modal)
+	bt_pair_row.add_child(bt_guide_small)
+
+	_bt_connected_row = HBoxContainer.new()
+	_bt_connected_row.add_theme_constant_override("separation", _gap(6))
+	_bt_connected_row.visible = false
+	bt_v.add_child(_bt_connected_row)
 	_bt_throttle_mode_btn = _button("ГАЗ: АВТО", 34)
 	_bt_throttle_mode_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bt_throttle_mode_btn.pressed.connect(_on_bt_cycle_throttle_mode)
-	bt_btns.add_child(_bt_throttle_mode_btn)
+	_bt_connected_row.add_child(_bt_throttle_mode_btn)
 	var bt_pad_btn := _button("BT ГЕЙМПАД", 34)
 	bt_pad_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bt_pad_btn.pressed.connect(func():
@@ -2846,7 +2924,7 @@ func _build_controls() -> void:
 			_controls_ui_mode = ""
 			_sync_controls_mode_ui()
 	)
-	bt_btns.add_child(bt_pad_btn)
+	_bt_connected_row.add_child(bt_pad_btn)
 	var bt_rc_btn := _button("RC AETR", 34)
 	bt_rc_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bt_rc_btn.pressed.connect(func():
@@ -2855,7 +2933,7 @@ func _build_controls() -> void:
 			_controls_ui_mode = ""
 			_sync_controls_mode_ui()
 	)
-	bt_btns.add_child(bt_rc_btn)
+	_bt_connected_row.add_child(bt_rc_btn)
 
 	right_v.add_child(_label("ОСНОВНІ КАНАЛИ СТІКІВ", 14, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()))
 	right_v.add_child(_build_stick_row("roll", "КРЕН (ROLL)", 0))
@@ -2989,10 +3067,12 @@ func _build_switch_row(action_name: String, label_txt: String, default_ch: int, 
 			var item_id: int = opt.get_item_id(idx)
 			if item_id == ACTION_DISABLED_ID:
 				BluetoothControllerInput.clear_action_binding(action_name, true)
+			elif item_id >= BT_BIND_BTN_BASE_ID and item_id < BT_BIND_BTN_BASE_ID + 64:
+				BluetoothControllerInput.bind_action_button(action_name, item_id - BT_BIND_BTN_BASE_ID, "", true, false)
 			elif item_id >= 0 and item_id < BluetoothControllerInput.AXIS_COUNT:
 				BluetoothControllerInput.bind_action_axis(action_name, item_id,
-						BluetoothControllerInput.DEFAULT_BIPOLAR_HIGH,
-						BluetoothControllerInput.DEFAULT_BIPOLAR_LOW, false, "", true)
+						BluetoothControllerInput.DEFAULT_SWITCH_HIGH,
+						BluetoothControllerInput.DEFAULT_SWITCH_LOW, false, "", true)
 			_sync_bt_action_options()
 			return
 		if elrs != null:
@@ -3096,18 +3176,88 @@ func _on_bt_cycle_throttle_mode() -> void:
 	_refresh_bt_info_banner()
 
 
+func _on_bt_scan_pressed() -> void:
+	if BluetoothControllerInput == null:
+		return
+	var found := BluetoothControllerInput.scan_now()
+	_last_elrs_status_key = ""
+	_controls_ui_mode = ""
+	_update_status()
+	_sync_controls_mode_ui()
+	if _calib_hint != null and is_instance_valid(_calib_hint):
+		var is_en := MenuUI.is_english()
+		if found:
+			_calib_hint.text = ("Bluetooth connected: %s" if is_en else "Bluetooth підключено: %s") % BluetoothControllerInput.device_name
+		else:
+			_calib_hint.text = ("No active Bluetooth controller found. Pair & connect it in system Bluetooth settings (or enable BLE Joystick on your radio)." if is_en \
+					else "Активний Bluetooth-пульт не знайдено. Увімкніть BLE Joystick на пульті й натисніть «Підключити» в Bluetooth системи.")
+
+
 func _refresh_bt_info_banner() -> void:
+	var elrs_live := _is_elrs_stream_live()
 	var use_bt := _controls_uses_bt()
 	if _bt_info_panel != null and is_instance_valid(_bt_info_panel):
-		_bt_info_panel.visible = use_bt
-	if not use_bt:
+		_bt_info_panel.visible = not elrs_live
+	if elrs_live:
 		return
 	var is_en := MenuUI.is_english()
-	if _bt_info_label != null and is_instance_valid(_bt_info_label):
-		var mode_tag := ("GAMEPAD" if BluetoothControllerInput.is_throttle_centered() else "FPV FULL") \
-				if is_en else ("ГЕЙМПАД" if BluetoothControllerInput.is_throttle_centered() else "FPV ПОВНИЙ")
-		_bt_info_label.text = ("BLUETOOTH: %s · %s" % [BluetoothControllerInput.device_name, mode_tag])
-	if _bt_throttle_mode_btn != null and is_instance_valid(_bt_throttle_mode_btn):
+	if _bt_connected_row != null and is_instance_valid(_bt_connected_row):
+		_bt_connected_row.visible = use_bt
+	var want_style := "connected" if use_bt else "waiting"
+	if use_bt:
+		if _bt_panel_style_state != want_style and _bt_info_panel != null and is_instance_valid(_bt_info_panel):
+			_bt_panel_style_state = want_style
+			var ok_sb := StyleBoxFlat.new()
+			ok_sb.bg_color = Color(0.055, 0.085, 0.068, 0.94)
+			ok_sb.border_color = Color(0.298, 0.851, 0.541, 0.55)
+			ok_sb.set_border_width_all(1)
+			ok_sb.set_corner_radius_all(10)
+			ok_sb.content_margin_left = _gap(10)
+			ok_sb.content_margin_right = _gap(10)
+			ok_sb.content_margin_top = _gap(8)
+			ok_sb.content_margin_bottom = _gap(8)
+			_bt_info_panel.add_theme_stylebox_override("panel", ok_sb)
+		if _bt_info_label != null and is_instance_valid(_bt_info_label):
+			var mode_tag := ("GAMEPAD" if BluetoothControllerInput.is_throttle_centered() else "FPV FULL") \
+					if is_en else ("ГЕЙМПАД" if BluetoothControllerInput.is_throttle_centered() else "FPV ПОВНИЙ")
+			var next_lbl := ("BLUETOOTH: %s · %s" % [BluetoothControllerInput.device_name, mode_tag])
+			if _bt_info_label.text != next_lbl:
+				_bt_info_label.text = next_lbl
+				_bt_info_label.add_theme_color_override("font_color", VoltThemeScript.GOOD)
+		if _bt_diag_label != null and is_instance_valid(_bt_diag_label):
+			var next_diag := BluetoothControllerInput.get_live_diagnostic_text(is_en)
+			if _bt_diag_label.text != next_diag:
+				_bt_diag_label.text = next_diag
+	else:
+		if _bt_panel_style_state != want_style and _bt_info_panel != null and is_instance_valid(_bt_info_panel):
+			_bt_panel_style_state = want_style
+			var wait_sb := StyleBoxFlat.new()
+			wait_sb.bg_color = Color(0.045, 0.062, 0.082, 0.94)
+			wait_sb.border_color = Color(0.32, 0.68, 1.0, 0.50)
+			wait_sb.set_border_width_all(1)
+			wait_sb.set_corner_radius_all(10)
+			wait_sb.content_margin_left = _gap(10)
+			wait_sb.content_margin_right = _gap(10)
+			wait_sb.content_margin_top = _gap(8)
+			wait_sb.content_margin_bottom = _gap(8)
+			_bt_info_panel.add_theme_stylebox_override("panel", wait_sb)
+		if _bt_info_label != null and is_instance_valid(_bt_info_label):
+			var wait_lbl := "BLUETOOTH: WAITING FOR CONTROLLER (HID / GCController)" if is_en \
+					else "BLUETOOTH: ОЧІКУВАННЯ ПУЛЬТА (HID / GCController)"
+			if _bt_info_label.text != wait_lbl:
+				_bt_info_label.text = wait_lbl
+				_bt_info_label.add_theme_color_override("font_color", Color(0.45, 0.78, 1.0, 1.0))
+		if _bt_diag_label != null and is_instance_valid(_bt_diag_label):
+			var wait_diag := ""
+			if OS.get_name() == "iOS":
+				wait_diag = "Pair your controller in iPhone Settings → Bluetooth; the game detects it automatically." if is_en \
+						else "Підключіть пульт / геймпад у Налаштуваннях iPhone → Bluetooth — гра підхопить автоматично."
+			else:
+				wait_diag = "Enable BLE Joystick on your RC radio (or gamepad pairing) and connect in system Bluetooth settings." if is_en \
+						else "Увімкніть BLE Joystick на пульті (або спарювання геймпада) і підключіть у Bluetooth Windows — гра підхопить автоматично."
+			if _bt_diag_label.text != wait_diag:
+				_bt_diag_label.text = wait_diag
+	if use_bt and _bt_throttle_mode_btn != null and is_instance_valid(_bt_throttle_mode_btn):
 		var tm := BluetoothControllerInput.throttle_mode
 		var t_cfg: Dictionary = BluetoothControllerInput.stick_config.get("throttle", {})
 		if tm == "fpv_full" and float(t_cfg.get("min", -1.0)) >= -0.05:
@@ -3152,7 +3302,7 @@ func _sync_bt_action_options() -> void:
 		var btype := String(b.get("type", "none"))
 		var bidx := int(b.get("index", -1))
 		var selected_idx := 0
-		if btype == "button" and bidx >= 0:
+		if btype == "button" and bidx >= 0 and bidx >= 16:
 			opt.add_item(BluetoothControllerInput.describe_action_binding(action, is_en), BT_BIND_CURRENT_ID)
 			selected_idx = opt.item_count - 1
 		for ax in range(BluetoothControllerInput.AXIS_COUNT):
@@ -3160,6 +3310,10 @@ func _sync_bt_action_options() -> void:
 				continue
 			opt.add_item(BluetoothControllerInput.axis_short_name(ax, is_en), ax)
 			if btype == "axis" and bidx == ax:
+				selected_idx = opt.item_count - 1
+		for btn_idx in range(16):
+			opt.add_item("BTN %s" % BluetoothControllerInput.button_short_name(btn_idx), BT_BIND_BTN_BASE_ID + btn_idx)
+			if btype == "button" and bidx == btn_idx:
 				selected_idx = opt.item_count - 1
 		opt.selected = selected_idx
 
@@ -3346,12 +3500,12 @@ func _process_controls_screen_bt() -> void:
 				_sync_bt_action_options()
 				captured = true
 		else:
-			var hit := bt.detect_action_input(0.45)
+			var hit := bt.detect_action_input(0.28)
 			if not hit.is_empty():
 				var htype := String(hit.get("type", ""))
 				var hidx := int(hit.get("index", -1))
 				if htype == "button" and hidx >= 0:
-					bt.bind_action_button(_auto_target, hidx, "", true)
+					bt.bind_action_button(_auto_target, hidx, "", true, bool(hit.get("invert", false)))
 					captured = true
 				elif htype == "axis" and hidx >= 0:
 					captured = bt.bind_action_axis_from_delta(
@@ -3412,6 +3566,11 @@ func _process_controls_screen_bt() -> void:
 			"pitch": bar.value = bt.pitch()
 			"throttle": bar.value = clampf((bt.throttle_signed(false) + 1.0) * 0.5, 0.0, 1.0)
 			"yaw": bar.value = bt.yaw()
+
+	if _bt_diag_label != null and is_instance_valid(_bt_diag_label):
+		var next_diag := bt.get_live_diagnostic_text(MenuUI.is_english())
+		if _bt_diag_label.text != next_diag:
+			_bt_diag_label.text = next_diag
 
 	# Live Calibration recording in Step 1 (raw Bluetooth joypad axis space)
 	if _calib_step == 1:
@@ -7371,6 +7530,104 @@ func _open_legal_modal() -> void:
 	VoltThemeScript.animate_pop_in(card, 0.16)
 
 
+func _open_bt_guide_modal() -> void:
+	var existing := get_node_or_null("MobileBtGuideModal")
+	if existing != null and is_instance_valid(existing):
+		existing.queue_free()
+	var is_en := MenuUI.is_english()
+	var backdrop := ColorRect.new()
+	backdrop.name = "MobileBtGuideModal"
+	backdrop.color = Color(0.02, 0.02, 0.025, 0.94)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.z_index = 95
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(backdrop)
+
+	var margin := SafeMargins.new(_read_mobile_safe_area, Vector4i.ZERO,
+			Vector4i(_gap(28), _gap(18), _gap(28), _gap(18)))
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.add_child(margin)
+
+	var card := _panel(Color(0.039, 0.039, 0.045, 0.99), Color(0.32, 0.68, 1.0, 0.75), 2, 16)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", _gap(10))
+	card.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+	var title := _label(
+		"HOW TO CONNECT BLUETOOTH CONTROLLER (iPHONE & PC)" if is_en else "ЯК ПІДКЛЮЧИТИ BLUETOOTH-ПУЛЬТ (iPHONE ТА ПК)",
+		18, Color(0.45, 0.78, 1.0, 1.0), VoltThemeScript.font_display())
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title)
+	var close_b := _button("CLOSE" if is_en else "ЗАКРИТИ", 38, false)
+	close_b.icon = MenuIcons.icon_close(VoltThemeScript.STONE, 16)
+	close_b.add_theme_constant_override("h_separation", _gap(6))
+	close_b.custom_minimum_size = Vector2(_ui_sz(126), _ui_sz(38))
+	close_b.pressed.connect(func(): backdrop.queue_free())
+	hdr.add_child(close_b)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+
+	var body_txt := (
+		"1. iPHONE / iPAD (iOS — Apple GCController):\n"
+		+ "   • Відкрийте на iPhone: Налаштування → Bluetooth.\n"
+		+ "   • Увімкніть режим спарювання на контролері (DualSense, Xbox Wireless, MFi, 8BitDo, Backbone/Kishi або пульт із підтримкою MFi/Gamepad) та підключіть його до iPhone.\n"
+		+ "   • Поверніться в гру — вона автоматично підхопить пульт одразу після повернення (бейдж BT стане зеленим і покаже назву пульта).\n"
+		+ "   • Важливо для iPhone: звичайний ExpressLRS BLE Joystick без MFi-профілю iOS не передає в GCController — для таких FPV-пультів на iPhone використовуйте вбудований режим ELRS Wi-Fi.\n\n"
+		+ "2. ПК (Windows / macOS — Bluetooth-геймпад або ELRS BLE Joystick):\n"
+		+ "   • Для FPV-пульта: на пульті відкрийте SYS → ExpressLRS → BLE Joystick.\n"
+		+ "   • У Bluetooth Windows оберіть «ELRS Joystick» (або ваш геймпад) і переконайтеся, що статус «Підключено», а не лише «Спарено».\n\n"
+		+ "3. НАЛАШТУВАННЯ ОСЕЙ, ГАЗУ ТА ТУМБЛЕРІВ (ЯК У ELRS):\n"
+		+ "   • Натисніть «АВТО» біля будь-якої осі або дії (ARM, СКИД, БЧ, Режими) і посуньте стік, натисніть кнопку або перемкніть тумблер.\n"
+		+ "   • Перемикач «ГАЗ» підтримує нецентрований FPV-газ (-1..+1 і 0..+1) та центрований газ геймпада.\n"
+		+ "   • Натисніть «КАЛІБРУВАТИ СТІКИ» — діапазони min/max/center збережуться окремо в user://bluetooth_controller.cfg."
+		if not is_en else
+		"1. iPHONE / iPAD (iOS — Apple GCController):\n"
+		+ "   • On iPhone open Settings → Bluetooth.\n"
+		+ "   • Put your controller into pairing mode (DualSense, Xbox Wireless, MFi, 8BitDo, Backbone/Kishi, or MFi/Gamepad-capable radio) and connect it.\n"
+		+ "   • Switch back to Sky Horizon — the controller is detected immediately on resume (green BT badge with device name).\n"
+		+ "   • iOS note: Apple GCController only exposes MFi/Xbox/PlayStation gamepad profiles; for raw ExpressLRS FPV radios on iPhone, use the built-in ELRS Wi-Fi mode.\n\n"
+		+ "2. PC (Windows / macOS — Bluetooth Gamepad or ELRS BLE Joystick):\n"
+		+ "   • For FPV radios: open SYS → ExpressLRS → BLE Joystick.\n"
+		+ "   • In OS Bluetooth settings ensure 'ELRS Joystick' (or your gamepad) is Connected, not merely Paired.\n\n"
+		+ "3. AXES, THROTTLE & SWITCHES (SAME AS ELRS):\n"
+		+ "   • Press AUTO next to any stick or action (ARM, DROP, WARHEAD, Modes) and move a stick, press a button, or flip an AUX switch.\n"
+		+ "   • The THROTTLE selector supports non-centered FPV (-1..+1 or 0..+1) and centered gamepad sticks.\n"
+		+ "   • Press CALIBRATE STICKS to store min/max/center separately in user://bluetooth_controller.cfg."
+	)
+	var body := _label(body_txt, 14, VoltThemeScript.TEXT)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(body)
+
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", _gap(8))
+	vb.add_child(foot)
+	if OS.get_name() == "Windows" or OS.get_name() == "macOS":
+		var open_bt := _button("OPEN SYSTEM BLUETOOTH" if is_en else "ВІДКРИТИ BLUETOOTH СИСТЕМИ", 40, true)
+		open_bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		open_bt.pressed.connect(func():
+			if BluetoothControllerInput != null:
+				BluetoothControllerInput.open_system_bluetooth_settings()
+		)
+		foot.add_child(open_bt)
+	var scan_close := _button("CHECK NOW" if is_en else "ПЕРЕВІРИТИ ЗАРАЗ", 40, OS.get_name() == "iOS")
+	scan_close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scan_close.pressed.connect(func():
+		_on_bt_scan_pressed()
+		backdrop.queue_free()
+	)
+	foot.add_child(scan_close)
+
+
 func _open_elrs_guide_modal() -> void:
 	var elrs := get_node_or_null("/root/ElrsWifiInput")
 	if elrs != null and elrs.has_method("ensure_started"):
@@ -7753,7 +8010,14 @@ func _reset_screen_refs() -> void:
 	_calib_step = 0
 	_bt_info_panel = null
 	_bt_info_label = null
+	_bt_diag_label = null
 	_bt_throttle_mode_btn = null
+	_bt_connected_row = null
+	_bt_scan_btn = null
+	_bt_status_pill = null
+	_bt_status_label = null
+	_bt_status_dot = null
+	_bt_panel_style_state = ""
 	_controls_ui_mode = ""
 	if BluetoothControllerInput != null:
 		BluetoothControllerInput.set_capture_mode(false)

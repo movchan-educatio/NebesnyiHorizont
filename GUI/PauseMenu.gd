@@ -407,6 +407,8 @@ func get_scene_drone() -> Node:
 func _input(event: InputEvent) -> void:
 	if !can_show:
 		return
+	if BluetoothControllerInput != null and BluetoothControllerInput.consumes_raw_event(event):
+		return
 	var tc := get_node_or_null("/root/TouchControls")
 	if tc != null and tc.has_method("is_layout_editing") and bool(tc.call("is_layout_editing")):
 		return

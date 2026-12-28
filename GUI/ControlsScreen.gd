@@ -684,6 +684,32 @@ func _build_device_bindings_column() -> Control:
 	_bt_throttle_option.item_selected.connect(_on_bt_throttle_mode_selected)
 	bt_thr_row.add_child(_bt_throttle_option)
 
+	var bt_actions_row := HBoxContainer.new()
+	bt_actions_row.add_theme_constant_override("separation", 6)
+	device_box.add_child(bt_actions_row)
+	var bt_scan := MenuUI.button(_ui_text("Перевірити BT", "Scan BT"), 28)
+	bt_scan.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bt_scan.add_theme_font_size_override("font_size", 11)
+	bt_scan.pressed.connect(func():
+		if BluetoothControllerInput != null:
+			var ok := BluetoothControllerInput.scan_now()
+			_refresh_devices()
+			_refresh_binding_labels()
+			_message.text = (_ui_text("BT підключено: %s", "BT connected: %s") % BluetoothControllerInput.device_name) if ok \
+					else _ui_text("Активний Bluetooth-пульт не знайдено. Перевірте з’єднання у Bluetooth системи.",
+							"No active Bluetooth controller found. Check system Bluetooth connection.")
+	)
+	bt_actions_row.add_child(bt_scan)
+	if OS.get_name() == "Windows" or OS.get_name() == "macOS":
+		var bt_sys := MenuUI.button(_ui_text("Bluetooth системи", "System Bluetooth"), 28)
+		bt_sys.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bt_sys.add_theme_font_size_override("font_size", 11)
+		bt_sys.pressed.connect(func():
+			if BluetoothControllerInput != null:
+				BluetoothControllerInput.open_system_bluetooth_settings()
+		)
+		bt_actions_row.add_child(bt_sys)
+
 	# Quick profiles row for instant 1-click binding
 	device_box.add_child(MenuUI.spacer(2))
 	var prof_title := MenuUI.body(_ui_text("ШВИДКІ ПРИЗНАЧЕННЯ:", "QUICK BINDINGS:"), 11, MenuUI.ACCENT)
@@ -1473,12 +1499,17 @@ func _input(event: InputEvent) -> void:
 		if Controls.active_device < 0 or device == Controls.active_device:
 			_motion_stamp_usec = Time.get_ticks_usec()
 	if event.is_action_pressed("ui_cancel"):
-		accept_event()
 		if _detect != "":
-			_cancel_detect()
+			# While capturing a Bluetooth/HID button, only Escape cancels — raw
+			# joypad button 1 (e.g. RadioMaster S1 wheel) must be bindable!
+			if event is InputEventKey:
+				accept_event()
+				_cancel_detect()
+				return
 		else:
+			accept_event()
 			_go_back()
-		return
+			return
 	if _detect_virtual or _detect == "":
 		return
 	if event is InputEventJoypadMotion:
@@ -1500,7 +1531,7 @@ func _input(event: InputEvent) -> void:
 			else:
 				_finish_detect(_ui_text("Прив’язано: %s", "Bound: %s") % Controls.describe_stick(_detect_channel))
 			accept_event()
-		elif _detect == "action" and absf(delta) > 0.55:
+		elif _detect == "action" and absf(delta) > 0.30:
 			if _bt_active_for_physical():
 				if BluetoothControllerInput.is_stick_axis(motion.axis):
 					_message.text = _ui_text("Ця вісь зайнята стіком — використайте іншу вісь або кнопку.", "This axis is used by a stick — use another axis or a button.")
@@ -1518,10 +1549,11 @@ func _input(event: InputEvent) -> void:
 			accept_event()
 	elif event is InputEventJoypadButton:
 		var button := event as InputEventJoypadButton
-		if _detect == "action" and button.pressed:
+		var allow_release := _bt_active_for_physical() and not button.pressed
+		if _detect == "action" and (button.pressed or allow_release):
 			if _bt_active_for_physical():
 				var mode_override := "level" if _detect_action == "arm" else ("toggle" if _detect_action == "toggle_arm" else "")
-				BluetoothControllerInput.bind_action_button(_detect_action, button.button_index, mode_override, true)
+				BluetoothControllerInput.bind_action_button(_detect_action, button.button_index, mode_override, true, not button.pressed)
 			Controls.apply_action_binding(_detect_action, ControllerAction.Type.BUTTON,
 					button.button_index)
 			Controls.save_bindings()

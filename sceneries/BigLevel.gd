@@ -13205,9 +13205,16 @@ func _update_hud() -> void:
 				detail, _mission_targets_destroyed, _mission_targets_total, time_str, craft_info])
 
 
+func _handle_cycle_video_mode() -> void:
+	var video_overlay := get_node_or_null("FPVOverlay")
+	if video_overlay != null and video_overlay.has_method("set_user_visible"):
+		video_overlay.call("set_user_visible", true)
+	var mode := Graphics.cycle_fpv_video_mode()
+	_set_flash(_txt("ВІДЕО: %s", "VIDEO: %s") % Graphics.fpv_video_mode_name(mode))
+
+
 func _input(event: InputEvent) -> void:
-	if event is InputEventJoypadButton and BluetoothControllerInput != null \
-			and BluetoothControllerInput.consumes_raw_event(event):
+	if BluetoothControllerInput != null and BluetoothControllerInput.consumes_raw_event(event):
 		return
 	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
 		return
@@ -13284,12 +13291,6 @@ func _input(event: InputEvent) -> void:
 		GameSettings.hud_config["osd"] = _osd_visible
 		GameSettings.save_hud_config()
 		_apply_osd()
-	if event.is_action_pressed("cycle_video_mode"):
-		var video_overlay := get_node_or_null("FPVOverlay")
-		if video_overlay != null and video_overlay.has_method("set_user_visible"):
-			video_overlay.call("set_user_visible", true)
-		var mode := Graphics.cycle_fpv_video_mode()
-		_set_flash(_txt("ВІДЕО: %s", "VIDEO: %s") % Graphics.fpv_video_mode_name(mode))
 	if event.is_action_pressed("toggle_weather"):
 		var next_wt := (_weather + 1) % 5
 		GameSettings.hud_config["weather"] = next_wt

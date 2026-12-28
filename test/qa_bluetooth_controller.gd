@@ -87,6 +87,7 @@ func _run() -> void:
 	await _test_radio_touch_and_dual_payload_safety()
 	await _test_mobile_menu_bt_badge()
 	await _test_controls_screen_bt_sync()
+	await _test_ingame_airport_actions_and_pause_isolation()
 
 	bt.simulate_device_disconnected()
 	if bt.arm_state_changed.is_connected(_on_arm_signal):
@@ -121,6 +122,7 @@ func _test_script_compilation() -> void:
 		"res://GUI/mobile/MobileMenu.gd",
 		"res://GUI/ControlsScreen.gd",
 		"res://GUI/CalibrationScreen.gd",
+		"res://GUI/PauseMenu.gd",
 	]
 	var all_ok := true
 	for path in scripts:
@@ -344,12 +346,140 @@ func _test_fpv_bt_uncentered_axes_and_hysteresis() -> void:
 	bt.set_capture_mode(true)
 	bt.capture_baseline()
 	_send_button(3, 12, true)
-	var det_btn := bt.detect_action_input(0.45)
+	var det_btn := bt.detect_action_input(0.28)
 	_check(String(det_btn.get("type", "")) == "button" and int(det_btn.get("index", -1)) == 12,
 			"auto-detect captures digital BT button 12")
 	bt.bind_action_button("activate_payload", 12, "", false)
 	bt.set_capture_mode(false)
 	_send_button(3, 12, false)
+
+	# Regression 1: unipolar +1.0 -> 0.0 capture (e.g. RadioMaster Pocket ELRS BLE SD on axis 7)
+	# MUST produce (-0.35 / -0.65, inv=true) so BOTH unipolar (1->0) and bipolar (1->-1) work cleanly.
+	bt.bind_action_axis_from_delta("respawn", 7, 1.0, 0.0, false)
+	var rb := bt.get_action_binding("respawn")
+	_check(absf(float(rb.get("threshold_high", 0.0)) + 0.35) < 0.01
+			and absf(float(rb.get("threshold_low", 0.0)) + 0.65) < 0.01
+			and bool(rb.get("invert", false)),
+			"unipolar +1.0 -> 0.0 respawn capture produces (-0.35 / -0.65, invert=true)")
+	# Start already latched ON (0.0): first click (0.0 -> 1.0) MUST fire respawn immediately!
+	_send_motion(3, 7, 0.0)
+	bt._sync_initial_switch_states()
+	_received_actions.clear()
+	_send_motion(3, 7, 1.0) # unlatch click -> fires because started latched!
+	await get_tree().process_frame
+	var fired_respawn_unlatch := false
+	for ev in _received_actions:
+		if ev["action"] == "respawn" and ev["pressed"]:
+			fired_respawn_unlatch = true
+	_check(fired_respawn_unlatch, "latching respawn button starting ON fires on very first click (0.0 -> 1.0)")
+
+	# Normal press (1.0 -> 0.0) fires respawn; immediate momentary release (<450ms) MUST NOT double-fire!
+	_received_actions.clear()
+	_send_motion(3, 7, 0.0) # ON -> fires
+	_send_motion(3, 7, 1.0) # immediate release (<450ms) -> ignored
+	await get_tree().process_frame
+	var respawn_count := 0
+	for ev in _received_actions:
+		if ev["action"] == "respawn" and ev["pressed"]:
+			respawn_count += 1
+	_check(respawn_count == 1, "unipolar respawn press (1.0 -> 0.0) fires once and rapid release does not double-fire")
+
+	# Safety: activate_payload (БЧ) and deploy_payload (СКИД) MUST NEVER fire on ON -> OFF release!
+	bt.bind_action_axis("activate_payload", 5, 0.45, 0.15, false, "edge", false)
+	_send_motion(3, 5, 1.0) # already ON
+	bt._sync_initial_switch_states()
+	_received_actions.clear()
+	_send_motion(3, 5, 0.0) # ON -> OFF (3-pos middle) MUST reset without detonating!
+	await get_tree().process_frame
+	var accidental_wh := false
+	for ev in _received_actions:
+		if ev["action"] == "activate_payload" and ev["pressed"]:
+			accidental_wh = true
+	_check(not accidental_wh and not bt.is_action_active("activate_payload"),
+			"activate_payload (БЧ) resets cleanly at 0.0 and NEVER fires on ON -> OFF")
+	_received_actions.clear()
+	_send_motion(3, 5, 1.0) # 0.0 -> +1.0 -> fires cleanly!
+	await get_tree().process_frame
+	var intentional_wh := false
+	for ev in _received_actions:
+		if ev["action"] == "activate_payload" and ev["pressed"]:
+			intentional_wh = true
+	_check(intentional_wh, "activate_payload (БЧ) fires cleanly on 0.0 -> +1.0 after 3-pos reset")
+
+	# Regression 2: scroll wheel / dial on CH9-CH16 digital button starting HIGH (1 -> 0) MUST auto-detect
+	# and fire in BOTH directions once settled (starting at 0 -> turning to 1 works on first turn!).
+	_send_button(3, 1, true)
+	bt.set_capture_mode(true)
+	bt.capture_baseline()
+	_send_button(3, 1, false)
+	var det_wheel_btn := bt.detect_action_input(0.28)
+	_check(String(det_wheel_btn.get("type", "")) == "button" and int(det_wheel_btn.get("index", -1)) == 1
+			and bool(det_wheel_btn.get("invert", false)),
+			"auto-detect captures scroll wheel / CH10 button transitioning 1 -> 0")
+	bt.bind_action_button("cycle_video_mode", 1, "", false, bool(det_wheel_btn.get("invert", false)))
+	bt.set_capture_mode(false)
+	# Wheel currently left at 0 (latched ON): turning to 1 fires immediately!
+	_received_actions.clear()
+	_send_button(3, 1, true)
+	await get_tree().process_frame
+	var fired_wheel_dir1 := false
+	for ev in _received_actions:
+		if ev["action"] == "cycle_video_mode" and ev["pressed"]:
+			fired_wheel_dir1 = true
+	_check(fired_wheel_dir1, "scroll wheel button starting latched fires on first turn (0 -> 1)")
+	_received_actions.clear()
+	_send_button(3, 1, false)
+	await get_tree().process_frame
+	var fired_wheel_dir2 := false
+	for ev in _received_actions:
+		if ev["action"] == "cycle_video_mode" and ev["pressed"]:
+			fired_wheel_dir2 = true
+	_check(fired_wheel_dir2, "scroll wheel button also fires on return turn (1 -> 0)")
+
+	# Regression 3: legacy v1 profile with broken inverted respawn (+0.25 / -0.15) auto-migrates to (-0.35 / -0.65)
+	var v1_cfg := ConfigFile.new()
+	var sec := "profile_legacy_v1_guid_elrs_1_0_0"
+	v1_cfg.set_value("bluetooth", "version", 1)
+	v1_cfg.set_value(sec, "name", "ELRS 1.0.0")
+	v1_cfg.set_value(sec, "name_key", "elrs_1_0_0")
+	v1_cfg.set_value(sec, "guid", "legacy_v1_guid")
+	v1_cfg.set_value(sec, "is_gamepad_profile", false)
+	v1_cfg.set_value(sec, "throttle_mode", "fpv_full")
+	v1_cfg.set_value(sec, "stick_roll_axis", 0)
+	v1_cfg.set_value(sec, "stick_pitch_axis", 1)
+	v1_cfg.set_value(sec, "stick_throttle_axis", 4)
+	v1_cfg.set_value(sec, "stick_yaw_axis", 5)
+	v1_cfg.set_value(sec, "action_respawn_type", "axis")
+	v1_cfg.set_value(sec, "action_respawn_index", 7)
+	v1_cfg.set_value(sec, "action_respawn_th_high", 0.25)
+	v1_cfg.set_value(sec, "action_respawn_th_low", -0.15)
+	v1_cfg.set_value(sec, "action_respawn_invert", true)
+	v1_cfg.set_value(sec, "action_respawn_mode", "edge")
+	v1_cfg.set_value(sec, "action_activate_payload_type", "axis")
+	v1_cfg.set_value(sec, "action_activate_payload_index", 2)
+	v1_cfg.set_value(sec, "action_activate_payload_th_high", 0.20)
+	v1_cfg.set_value(sec, "action_activate_payload_th_low", -0.20)
+	v1_cfg.set_value(sec, "action_activate_payload_invert", false)
+	v1_cfg.set_value(sec, "action_activate_payload_mode", "edge")
+	v1_cfg.save(TEST_CFG)
+	bt.simulate_device_connected(8, "ELRS 1.0.0", "legacy_v1_guid", {2: 0.0, 7: 1.0})
+	var mig_r := bt.get_action_binding("respawn")
+	var mig_a := bt.get_action_binding("activate_payload")
+	_check(absf(float(mig_r.get("threshold_high", 0.0)) + 0.35) < 0.01
+			and absf(float(mig_a.get("threshold_high", 0.0)) - 0.45) < 0.01,
+			"v1 ELRS BLE profile auto-migrates inverted respawn (-0.35/-0.65) and 3-pos payload (0.45/0.15)")
+	_received_actions.clear()
+	_send_motion(8, 7, 0.0)
+	await get_tree().process_frame
+	var mig_respawn_fired := false
+	for ev in _received_actions:
+		if ev["action"] == "respawn" and ev["pressed"]:
+			mig_respawn_fired = true
+	_check(mig_respawn_fired, "migrated v1 respawn binding fires cleanly on 1.0 -> 0.0")
+	# Restore Pocket device 3 for persistence test below
+	bt.simulate_device_connected(3, "RadioMaster Pocket BT", "bt-rm-pocket-99", {
+		0: 0.0, 1: 0.0, 2: -1.0, 3: 0.0, 4: -1.0, 5: -1.0, 6: 1.0,
+	})
 
 
 func _test_profile_persistence_and_reconnect() -> void:
@@ -479,14 +609,154 @@ func _test_mobile_menu_bt_badge() -> void:
 	menu.call("_process_controls_screen")
 
 	var page_status: Label = menu.get("_source_status")
+	var bt_hdr_lbl: Label = menu.get("_bt_status_label")
 	var input_lbl: Label = menu.get("_input_label")
 	var bt_panel: Control = menu.get("_bt_info_panel")
 	_check(page_status != null and page_status.text.contains("Xbox"),
 			"MobileMenu Radio Setup badge displays connected Bluetooth controller name")
+	_check(bt_hdr_lbl != null and bt_hdr_lbl.text.contains("Xbox"),
+			"MobileMenu dedicated BT header pill displays connected Bluetooth controller name")
 	_check(input_lbl != null and input_lbl.text.contains("BT"),
 			"MobileMenu input badge displays BT source")
 	_check(bt_panel != null and bt_panel.visible,
 			"MobileMenu shows Bluetooth quick-profile & throttle mode bar when BT is active")
 
+	# Disconnected state MUST still keep BT card and BT header pill visible for iPhone & PC pairing
+	bt.simulate_device_disconnected()
+	await get_tree().process_frame
+	menu.call("_update_status")
+	menu.call("_process_controls_screen")
+	_check(bt_panel != null and bt_panel.visible and bt_hdr_lbl != null and bt_hdr_lbl.text.contains("BT:"),
+			"MobileMenu keeps Bluetooth pairing card and header pill visible while waiting for controller")
+
+	# Distinct iOS GCController names with shared generic GUID must not collide
+	var k1 := BluetoothControllerInput.build_profile_key("__GCMFi", "Xbox Wireless Controller")
+	var k2 := BluetoothControllerInput.build_profile_key("__GCMFi", "DualSense Wireless Controller")
+	_check(k1 != k2, "distinct iOS GCController names keep separate profile keys even with shared GUID")
+
 	menu.queue_free()
 	await get_tree().process_frame
+
+
+func _test_ingame_airport_actions_and_pause_isolation() -> void:
+	var bt := BluetoothControllerInput
+	var orig_vm := int(Graphics.fpv_video_mode)
+	var orig_weapon := str(Global.get_drone_weapon())
+	var orig_mission := Global.combat_mission
+
+	# Configure an exact RadioMaster Pocket ELRS BLE HID layout on device 0
+	bt.simulate_device_connected(0, "ELRS 1.0.0", "bt-ingame-airport-test", {
+		0: 0.0, 1: 0.0, 2: -1.0, 3: 0.0, 4: -1.0, 5: 0.0, 6: 0.0, 7: 1.0,
+	})
+	bt.set_stick_axis("roll", 0, false)
+	bt.set_stick_axis("pitch", 1, false)
+	bt.set_stick_axis("throttle", 4, false)
+	bt.set_stick_axis("yaw", 5, false)
+	bt.bind_action_axis("arm", 3, 0.45, 0.15, false, "level", false)
+	bt.bind_action_axis("deploy_payload", 6, 0.45, 0.15, false, "edge", false)
+	bt.bind_action_axis("activate_payload", 2, 0.45, 0.15, false, "edge", false)
+	bt.bind_action_axis_from_delta("respawn", 7, 1.0, 0.0, false)
+	bt.bind_action_button("fire_weapon", 0, "level", false, false)
+	bt.bind_action_button("cycle_video_mode", 1, "edge", false, true)
+	bt.bind_action_button("pause_menu", 7, "edge", false, false)
+
+	# Load real AirportLevel (Combat Mission 1) as child to test BigLevel + Level + PauseMenu!
+	Global.play_mode = Global.PlayMode.COMBAT
+	Global.combat_mission = 1
+	# Pick a drop-capable preset first to test physical DROP + ARM + VIDEO + RESPAWN + PAUSE
+	var drop_preset := -1
+	for idx in range(DroneCatalog.PRESETS.size()):
+		var p: Dictionary = DroneCatalog.preset(idx)
+		if not DroneCatalog.is_uman(idx) and bool(p.get("has_drop", false)) and bool(p.get("combat", false)):
+			drop_preset = idx
+			break
+	Global.drone_preset = drop_preset if drop_preset >= 0 else 0
+	Global.menu_settings["drone_weapon"] = "none"
+	Graphics.set_fpv_video_mode(1)
+
+	var packed := load("res://sceneries/AirportLevel.tscn") as PackedScene
+	if packed == null:
+		_check(false, "load AirportLevel.tscn for in-game Bluetooth test")
+		return
+	var lvl := packed.instantiate()
+	add_child(lvl)
+	for _i in range(20):
+		await get_tree().physics_frame
+	if lvl.has_method("force_close_operator_launch"):
+		lvl.call("force_close_operator_launch", true)
+	for _i in range(5):
+		await get_tree().physics_frame
+
+	# 1. ARM via raw InputEventJoypadMotion on axis 3
+	var drone := lvl.get_node_or_null("Drone")
+	var fc = drone.get("flight_controller") if drone != null else null
+	if fc != null and fc.has_method("set_require_disarm_before_arm"):
+		fc.call("set_require_disarm_before_arm", false)
+	var ev_arm := InputEventJoypadMotion.new()
+	ev_arm.device = 0; ev_arm.axis = 3; ev_arm.axis_value = 1.0
+	Input.parse_input_event(ev_arm)
+	for _i in range(3):
+		await get_tree().physics_frame
+	_check(fc != null and bool(fc.get("state_armed")),
+			"in-game AirportLevel: BT axis 3 arms the drone cleanly")
+
+	# 2. cycle_video_mode via S1 wheel (button 1, invert=true) MUST step by EXACTLY +1 (not +2!)
+	var vm0 := int(Graphics.fpv_video_mode)
+	var ev_w0 := InputEventJoypadButton.new()
+	ev_w0.device = 0; ev_w0.button_index = 1; ev_w0.pressed = true
+	Input.parse_input_event(ev_w0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var vm1 := int(Graphics.fpv_video_mode)
+	var ev_w1 := InputEventJoypadButton.new()
+	ev_w1.device = 0; ev_w1.button_index = 1; ev_w1.pressed = false
+	Input.parse_input_event(ev_w1)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var vm2 := int(Graphics.fpv_video_mode)
+	_check(((vm1 - vm0 + 4) % 4) == 1 and ((vm2 - vm1 + 4) % 4) == 1,
+			"in-game AirportLevel: cycle_video_mode steps by EXACTLY +1 (no double-fire) in both wheel directions")
+
+	# 3. Raw BT button 4 (default InputMap pause_menu) MUST NOT hijack PauseMenu when unbound on BT!
+	var pm = lvl.get("pause_menu")
+	var ev_raw_b4 := InputEventJoypadButton.new()
+	ev_raw_b4.device = 0; ev_raw_b4.button_index = 4; ev_raw_b4.pressed = true
+	Input.parse_input_event(ev_raw_b4)
+	await get_tree().process_frame
+	_check(not get_tree().paused and (pm == null or not pm.visible),
+			"in-game PauseMenu ignores unbound raw BT button 4 (Back)")
+	var ev_raw_b4_up := InputEventJoypadButton.new()
+	ev_raw_b4_up.device = 0; ev_raw_b4_up.button_index = 4; ev_raw_b4_up.pressed = false
+	Input.parse_input_event(ev_raw_b4_up)
+	await get_tree().process_frame
+
+	# 4. Physical DROP (axis 6 -> 1.0) drops real payload on drop-capable drone when airborne
+	if drop_preset >= 0 and drone != null:
+		drone.global_position.y += 14.0
+		await get_tree().physics_frame
+		var cs := lvl.get_node_or_null("CombatSystem")
+		var ammo_before := int(cs.get("ammo")) if cs != null else 0
+		var ev_drop := InputEventJoypadMotion.new()
+		ev_drop.device = 0; ev_drop.axis = 6; ev_drop.axis_value = 1.0
+		Input.parse_input_event(ev_drop)
+		for _i in range(3):
+			await get_tree().physics_frame
+		var ammo_after := int(cs.get("ammo")) if cs != null else 0
+		_check(ammo_before > 0 and ammo_after == ammo_before - 1,
+				"in-game AirportLevel: BT deploy_payload (axis 6) drops bomb and decrements CombatSystem ammo")
+
+	# 5. Respawn via SD latching button (axis 7: 1.0 -> 0.0) increments _respawn_seq!
+	var rseq0 := int(lvl.get("_respawn_seq"))
+	var ev_resp := InputEventJoypadMotion.new()
+	ev_resp.device = 0; ev_resp.axis = 7; ev_resp.axis_value = 0.0
+	Input.parse_input_event(ev_resp)
+	for _i in range(4):
+		await get_tree().physics_frame
+	_check(int(lvl.get("_respawn_seq")) == rseq0 + 1,
+			"in-game AirportLevel: BT respawn (axis 7, 1.0 -> 0.0) triggers request_respawn()")
+
+	lvl.queue_free()
+	await get_tree().process_frame
+	Graphics.set_fpv_video_mode(orig_vm)
+	Global.menu_settings["drone_weapon"] = orig_weapon
+	Global.combat_mission = orig_mission

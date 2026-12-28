@@ -18,11 +18,11 @@ signal arm_state_changed(armed: bool)
 signal profile_changed(profile_key: String)
 signal action_triggered(action: String, active: bool)
 
-const CONFIG_VERSION := 1
+const CONFIG_VERSION := 2
 const DEFAULT_CONFIG_PATH := "user://bluetooth_controller.cfg"
 
 const AXIS_COUNT := 16
-const BUTTON_COUNT := 32
+const BUTTON_COUNT := 64
 
 ## Jitter-only floor matching ElrsWifiInput.AXIS_DEADBAND.
 const AXIS_DEADBAND := 0.004
@@ -36,8 +36,30 @@ const ASSIST_HOVER_THROTTLE := 0.45
 ## margin for Bluetooth ADC noise.
 const DEFAULT_BIPOLAR_HIGH := 0.25
 const DEFAULT_BIPOLAR_LOW := -0.15
+## Dual-compatible positive switch thresholds (work cleanly on BOTH unipolar
+## 0..+1 HID axes and bipolar -1..+1 / 3-pos -1/0/+1 switches without sticking ON at 0.0).
+const DEFAULT_SWITCH_HIGH := 0.45
+const DEFAULT_SWITCH_LOW := 0.15
+## Unipolar/bipolar inverted rest-at-+1 thresholds (+1.0 = OFF, 0.0 or -1.0 = ON).
+const DEFAULT_UNIPOLAR_INV_HIGH := -0.35
+const DEFAULT_UNIPOLAR_INV_LOW := -0.65
 const DEFAULT_TRIGGER_HIGH := 0.55
 const DEFAULT_TRIGGER_LOW := 0.35
+
+## One-shot utility/UI pulse actions that can safely fire on either transition of
+## an RC transmitter's latching push-push button (e.g. SD) or scroll wheel (e.g. S1)
+## once held past debounce. Never includes weapon/payload/arm actions.
+const LATCHING_PULSE_ACTIONS := [
+	"respawn",
+	"cycle_video_mode",
+	"cycle_flight_modes",
+	"toggle_weather",
+	"toggle_osd",
+	"toggle_fpv_effects",
+	"pause_menu",
+]
+const LATCHING_AXIS_RETRIGGER_MS := 450
+const LATCHING_INV_BTN_RETRIGGER_MS := 250
 
 const BIND_NONE := 0
 const BIND_BUTTON := 1
@@ -167,6 +189,8 @@ var _bound_th_low := PackedFloat32Array()
 var _bound_invert := PackedByteArray()
 var _bound_mode := PackedInt32Array()
 var _bound_state := PackedByteArray()
+var _bound_last_on_msec := PackedInt64Array()
+var _bound_latch_pulse := PackedByteArray()
 
 var _armed_level_state: bool = false
 var _detected_throttle_centered: bool = true
@@ -174,6 +198,9 @@ var _hardware_connected: bool = false
 var _elrs_node: Node = null
 var _preferred_guid: String = ""
 var _last_event_usec: int = -1
+var _hotplug_scan_accum: float = 0.0
+var _last_pressed_button: int = -1
+var _in_input_callback: bool = false
 
 
 func _ready() -> void:
@@ -192,9 +219,74 @@ func _ready() -> void:
 	_load_global_prefs()
 	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
 		Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	set_process(true)
 	set_process_input(true)
 	set_physics_process(true)
 	refresh_connected_devices()
+
+
+func _notification(what: int) -> void:
+	# iOS: when returning from Settings -> Bluetooth after pairing a GCController,
+	# rescan immediately so the controller becomes live on the very first frame.
+	if what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		call_deferred("scan_now")
+
+
+func _process(delta: float) -> void:
+	# Low-frequency (1 Hz) hot-plug watchdog so BLE HID transmitters (e.g.
+	# ExpressLRS BLE Joystick waking from sleep on Windows/iOS) are discovered
+	# immediately even if the OS delays or omits a joy_connection_changed event.
+	_hotplug_scan_accum += delta
+	if _hotplug_scan_accum < 1.0:
+		return
+	_hotplug_scan_accum = 0.0
+	if connected and not _hardware_connected:
+		return
+	var pads := Input.get_connected_joypads()
+	if connected and _hardware_connected:
+		if not pads.has(active_device):
+			_deactivate_device(true)
+			if not pads.is_empty():
+				var next_dev := _pick_preferred_device(pads)
+				_activate_device(next_dev, Input.get_joy_name(next_dev), Input.get_joy_guid(next_dev), true)
+	elif not pads.is_empty():
+		var pick := _pick_preferred_device(pads)
+		_activate_device(pick, Input.get_joy_name(pick), Input.get_joy_guid(pick), true)
+
+
+## Immediate manual rescan of connected Bluetooth/HID controllers.
+func scan_now() -> bool:
+	_hotplug_scan_accum = 0.0
+	refresh_connected_devices()
+	emit_signal("status_changed", status_text)
+	return is_active()
+
+
+## Opens OS Bluetooth settings on desktop platforms so the pilot can pair or
+## reconnect a Bluetooth gamepad / ELRS BLE Joystick in one click.
+func open_system_bluetooth_settings() -> bool:
+	var os_name := OS.get_name()
+	if os_name == "Windows":
+		return OS.shell_open("ms-settings:bluetooth") == OK
+	if os_name == "macOS":
+		return OS.shell_open("x-apple.systempreferences:com.apple.BluetoothSettings") == OK
+	return false
+
+
+## Compact live readout of raw axes & pressed buttons for setup diagnostics.
+func get_live_diagnostic_text(english: bool = false) -> String:
+	if not is_active():
+		return "No active Bluetooth/HID signal" if english else "Немає активного сигналу Bluetooth/HID"
+	var parts := PackedStringArray()
+	for ax in range(8):
+		parts.append("A%d:%+.2f" % [ax + 1, _raw_axes[ax]])
+	var active_btns := PackedStringArray()
+	for b in range(mini(BUTTON_COUNT, 24)):
+		if _raw_buttons[b] != 0:
+			active_btns.append(button_short_name(b))
+	var btn_str := ",".join(active_btns) if not active_btns.is_empty() \
+			else (button_short_name(_last_pressed_button) if _last_pressed_button >= 0 else "—")
+	return "%s  |  %s: %s" % [" ".join(parts), "BTN" if english else "КН", btn_str]
 
 
 # ------------------------------------------------------------------ Hot-Plug
@@ -281,6 +373,7 @@ func _activate_device(device: int, p_name: String, p_guid: String, from_hardware
 	_raw_buttons.fill(0)
 	_armed_level_state = false
 	_last_event_usec = -1
+	_last_pressed_button = -1
 
 	var loaded := _load_profile_for_device(device_guid, device_name, from_hardware)
 	if not loaded:
@@ -290,6 +383,9 @@ func _activate_device(device: int, p_name: String, p_guid: String, from_hardware
 
 	if from_hardware:
 		_poll_hardware_state()
+		if OS.is_debug_build() and DisplayServer.get_name() != "headless":
+			print_verbose("[BT] connected dev=%d name=%s guid=%s gamepad=%s" % [
+				device, device_name, device_guid, str(is_gamepad_profile)])
 	_update_auto_throttle_detection()
 	_sync_initial_switch_states()
 
@@ -315,6 +411,7 @@ func _deactivate_device(check_disarm: bool) -> void:
 	_raw_axes.fill(0.0)
 	_raw_buttons.fill(0)
 	_bound_state.fill(0)
+	_last_pressed_button = -1
 	status_text = "BT: НЕ ПІДКЛЮЧЕНО"
 	emit_signal("status_changed", status_text)
 	if was_connected:
@@ -328,9 +425,15 @@ func _short_device_name() -> String:
 
 
 static func build_profile_key(p_guid: String, p_name: String) -> String:
-	var raw := p_guid.strip_edges()
-	if raw.is_empty() or raw == "00000000000000000000000000000000":
-		raw = p_name.strip_edges().to_lower()
+	var g := p_guid.strip_edges()
+	var n := p_name.strip_edges().to_lower()
+	var raw := ""
+	if not g.is_empty() and g != "00000000000000000000000000000000" and not n.is_empty():
+		raw = g + "_" + n
+	elif not g.is_empty() and g != "00000000000000000000000000000000":
+		raw = g
+	else:
+		raw = n
 	var out := ""
 	for i in range(raw.length()):
 		var c := raw.unicode_at(i)
@@ -420,7 +523,9 @@ func get_last_event_latency_ms() -> float:
 # ------------------------------------------------------------------ Input & Tick
 
 func _input(event: InputEvent) -> void:
+	_in_input_callback = true
 	handle_input_event(event)
+	_in_input_callback = false
 
 
 ## Processes raw InputEventJoypadMotion and InputEventJoypadButton events.
@@ -458,6 +563,8 @@ func handle_input_event(event: InputEvent) -> void:
 		if idx < 0 or idx >= BUTTON_COUNT:
 			return
 		_raw_buttons[idx] = 1 if btn.pressed else 0
+		if btn.pressed:
+			_last_pressed_button = idx
 		_last_event_usec = Time.get_ticks_usec()
 		if not capture_mode and not is_elrs_overriding():
 			_evaluate_button_actions(idx, btn.pressed)
@@ -479,6 +586,10 @@ func _poll_hardware_state() -> void:
 	var dev := active_device
 	for ax in range(AXIS_COUNT):
 		_raw_axes[ax] = clampf(Input.get_joy_axis(dev, ax), -1.0, 1.0)
+	if capture_mode:
+		for b in range(BUTTON_COUNT):
+			_raw_buttons[b] = 1 if Input.is_joy_button_pressed(dev, b) else 0
+		return
 	for i in range(_bound_count):
 		if _bound_type[i] == BIND_BUTTON:
 			var b := _bound_index[i]
@@ -672,11 +783,15 @@ func _sync_initial_switch_states() -> void:
 		var idx := _bound_index[i]
 		var on := false
 		if btype == BIND_BUTTON and idx >= 0 and idx < BUTTON_COUNT:
-			on = _raw_buttons[idx] != 0
+			var raw_pressed := _raw_buttons[idx] != 0
+			on = (not raw_pressed) if _bound_invert[i] != 0 else raw_pressed
 		elif btype == BIND_AXIS and idx >= 0 and idx < AXIS_COUNT:
 			on = _eval_axis_switch(_raw_axes[idx], _bound_th_high[i], _bound_th_low[i],
 					_bound_invert[i] != 0, false)
 		_bound_state[i] = 1 if on else 0
+		# Treat any switch already latched ON at sync/level-entry as held long ago,
+		# so the pilot's very first press of a latching button/wheel fires immediately.
+		_bound_last_on_msec[i] = -10000
 		if _bound_actions[i] == "arm" and _bound_mode[i] == MODE_LEVEL:
 			_armed_level_state = on
 
@@ -706,10 +821,11 @@ func _evaluate_button_actions(button_index: int, pressed: bool) -> void:
 	for i in range(_bound_count):
 		if _bound_type[i] != BIND_BUTTON or _bound_index[i] != button_index:
 			continue
+		var now_on := (not pressed) if _bound_invert[i] != 0 else pressed
 		var prev_on := _bound_state[i] != 0
-		if pressed != prev_on:
-			_bound_state[i] = 1 if pressed else 0
-			_fire_bound_transition(i, pressed)
+		if now_on != prev_on:
+			_bound_state[i] = 1 if now_on else 0
+			_fire_bound_transition(i, now_on)
 
 
 func _evaluate_all_bound_actions() -> void:
@@ -719,7 +835,8 @@ func _evaluate_all_bound_actions() -> void:
 		var prev_on := _bound_state[i] != 0
 		var now_on := prev_on
 		if btype == BIND_BUTTON and idx >= 0 and idx < BUTTON_COUNT:
-			now_on = _raw_buttons[idx] != 0
+			var raw_pressed := _raw_buttons[idx] != 0
+			now_on = (not raw_pressed) if _bound_invert[i] != 0 else raw_pressed
 		elif btype == BIND_AXIS and idx >= 0 and idx < AXIS_COUNT:
 			now_on = _eval_axis_switch(_raw_axes[idx], _bound_th_high[i], _bound_th_low[i],
 					_bound_invert[i] != 0, prev_on)
@@ -731,11 +848,14 @@ func _evaluate_all_bound_actions() -> void:
 func _fire_bound_transition(slot: int, on: bool) -> void:
 	var action := _bound_actions[slot]
 	var mode := _bound_mode[slot]
+	var now_ms := Time.get_ticks_msec()
 	emit_signal("action_triggered", action, on)
 
 	# Unified ARM handling (mirrors ElrsWifiInput for level switches AND
 	# supports clean momentary toggle buttons for Bluetooth gamepads).
 	if action == "arm" or action == "toggle_arm":
+		if on:
+			_bound_last_on_msec[slot] = now_ms
 		if mode == MODE_LEVEL:
 			_armed_level_state = on
 			emit_signal("arm_state_changed", on)
@@ -753,25 +873,55 @@ func _fire_bound_transition(slot: int, on: bool) -> void:
 
 	var hold_level := (mode == MODE_LEVEL) or (action in HELD_ACTIONS)
 	if hold_level:
+		if on:
+			_bound_last_on_msec[slot] = now_ms
 		_dispatch_action_event(action, on, true)
-	elif on:
+		return
+
+	if on:
+		_bound_last_on_msec[slot] = now_ms
 		_dispatch_action_event(action, true, false)
+	elif not is_gamepad_profile and _bound_latch_pulse[slot] != 0:
+		# RC transmitter latching push-push button (e.g. RadioMaster SD) or
+		# CH9-CH16 scroll wheel (e.g. S1): fire cleanly on 1->0 as well once held
+		# past the momentary-flick guard so every click / wheel turn works
+		# (including the first move if it started latched), while quick taps
+		# (< 450 ms) on momentary buttons never double-fire.
+		var min_hold := LATCHING_INV_BTN_RETRIGGER_MS if (_bound_type[slot] == BIND_BUTTON and _bound_invert[slot] != 0) else LATCHING_AXIS_RETRIGGER_MS
+		if (now_ms - _bound_last_on_msec[slot]) >= min_hold:
+			_bound_last_on_msec[slot] = now_ms
+			_dispatch_action_event(action, true, false)
 
 
 func _dispatch_action_event(action: String, on: bool, hold_level: bool) -> void:
+	if action.is_empty() or not InputMap.has_action(action):
+		return
+	# Godot 4.8 silently drops Input.parse_input_event() called re-entrantly
+	# from inside an active _input() callback. Deferring to the end of the
+	# current frame delivers the synthetic InputEventAction to every scene
+	# _input() handler reliably on both Windows and iOS with zero frame loss.
+	if _in_input_callback:
+		call_deferred("_emit_action_event", action, on, hold_level)
+	else:
+		_emit_action_event(action, on, hold_level)
+
+
+func _emit_action_event(action: String, on: bool, hold_level: bool) -> void:
 	if action.is_empty() or not InputMap.has_action(action):
 		return
 	var event := InputEventAction.new()
 	event.action = action
 	event.pressed = on
 	event.strength = 1.0 if on else 0.0
+	# Parse the synthetic event BEFORE Input.action_press() (exact same order
+	# as ElrsWifiInput) so scene _input handlers always see a clean press edge.
+	Input.parse_input_event(event)
 	if on:
 		Input.action_press(action)
+		if not hold_level:
+			call_deferred("_release_action", action)
 	else:
 		Input.action_release(action)
-	Input.parse_input_event(event)
-	if on and not hold_level:
-		call_deferred("_release_action", action)
 
 
 func _release_action(action: String) -> void:
@@ -1018,7 +1168,7 @@ func get_action_binding(action: String) -> Dictionary:
 
 
 func bind_action_button(action: String, button_index: int, mode: String = "",
-		save_now: bool = true) -> void:
+		save_now: bool = true, invert: bool = false) -> void:
 	if action.is_empty():
 		return
 	var target_action := "arm" if action == "toggle_arm" else action
@@ -1045,7 +1195,7 @@ func bind_action_button(action: String, button_index: int, mode: String = "",
 		"index": button_index,
 		"threshold_high": DEFAULT_TRIGGER_HIGH,
 		"threshold_low": DEFAULT_TRIGGER_LOW,
-		"invert": false,
+		"invert": invert,
 		"mode": resolved_mode,
 	}
 	action_bindings[target_action] = entry
@@ -1108,17 +1258,35 @@ func bind_action_axis(action: String, axis_index: int,
 	return true
 
 
-## Computes optimal threshold & hysteresis from observed (baseline -> target) axis swing.
+## Computes threshold & hysteresis from observed (baseline -> target) axis travel.
+## Handles ALL Bluetooth/HID axis ranges accurately:
+##   - Unipolar 0..+1 / 0..-1 (triggers, DirectInput sliders, 3-pos 0/0.5/1)
+##   - Inverted unipolar +1..0 / -1..0 (e.g. ELRS BLE HID latching buttons like SD)
+##   - Bipolar -1..+1 / +1..-1 (2-pos and 3-pos RC switches, including mid-travel)
 func bind_action_axis_from_delta(action: String, axis_index: int,
 		baseline: float, target: float, save_now: bool = true) -> bool:
 	var delta := target - baseline
 	if absf(delta) < 0.25:
 		return false
 	var inv := delta < 0.0
-	var b_eff := -baseline if inv else baseline
-	var t_eff := -target if inv else target
-	var mid := (b_eff + t_eff) * 0.5
-	var hyst := clampf((t_eff - b_eff) * 0.15, 0.08, 0.20)
+	var v_base := -baseline if inv else baseline
+	var v_targ := -target if inv else target
+	# Case 1: Resting near 0.0 and moving toward +1.0 (or -1.0 when inv):
+	# unipolar trigger / 0..+1 slider / 3-pos center -> end.
+	if absf(v_base) < 0.25 and v_targ >= 0.25:
+		return bind_action_axis(action, axis_index, 0.42, 0.18, inv, "", save_now)
+	# Case 2: Resting at extreme (+1.0 with inv, or -1.0 without inv) and target
+	# landed near 0.0 (unipolar +1->0 like ELRS BLE SD, or bipolar caught mid-travel).
+	# (-0.35 / -0.65) cleanly separates rest (-1.0) from active (0.0 OR +1.0)!
+	if v_base < -0.40 and absf(v_targ) < 0.25:
+		return bind_action_axis(action, axis_index, DEFAULT_UNIPOLAR_INV_HIGH, DEFAULT_UNIPOLAR_INV_LOW, inv, "", save_now)
+	# Case 3: Full bipolar swing (-1 -> +1 or +1 -> -1). Using (0.45 / 0.15)
+	# works for 2-pos switches AND lets 3-pos switches reset cleanly at 0.0.
+	if v_base < -0.40 and v_targ >= 0.25:
+		return bind_action_axis(action, axis_index, DEFAULT_SWITCH_HIGH, DEFAULT_SWITCH_LOW, inv, "", save_now)
+	# Case 4: Partial upper/lower segment (e.g. 0.5 -> 1.0 on a 3-pos switch).
+	var mid := (v_base + v_targ) * 0.5
+	var hyst := clampf((v_targ - v_base) * 0.18, 0.06, 0.15)
 	return bind_action_axis(action, axis_index, mid + hyst, mid - hyst, inv, "", save_now)
 
 
@@ -1188,6 +1356,12 @@ static func button_short_name(button_index: int) -> String:
 # ------------------------------------------------------------------ Auto-Detect Helpers
 
 func capture_baseline() -> void:
+	if connected and _hardware_connected and active_device >= 0:
+		var dev := active_device
+		for ax in range(AXIS_COUNT):
+			_raw_axes[ax] = clampf(Input.get_joy_axis(dev, ax), -1.0, 1.0)
+		for b in range(BUTTON_COUNT):
+			_raw_buttons[b] = 1 if Input.is_joy_button_pressed(dev, b) else 0
 	for i in range(AXIS_COUNT):
 		_baseline_axes[i] = _raw_axes[i]
 	for b in range(BUTTON_COUNT):
@@ -1196,7 +1370,7 @@ func capture_baseline() -> void:
 
 ## Returns moved axis index (0..15), or -1 if none crossed `threshold`.
 ## Set `exclude_sticks = true` when capturing AUX switches.
-func detect_moved_axis(threshold: float = 0.35, exclude_sticks: bool = false) -> int:
+func detect_moved_axis(threshold: float = 0.28, exclude_sticks: bool = false) -> int:
 	var best_ax := -1
 	var best_delta := 0.0
 	for ax in range(AXIS_COUNT):
@@ -1209,14 +1383,19 @@ func detect_moved_axis(threshold: float = 0.35, exclude_sticks: bool = false) ->
 	return best_ax
 
 
-## Detects either a pressed digital button OR a moved non-stick analog axis.
+## Detects either a digital button change (0->1 OR 1->0, e.g. CH9-CH16 wheel/switch)
+## OR a moved non-stick analog axis (including pots / scroll wheels).
 ## Returns {} when nothing moved yet, or:
-##   {"type": "button", "index": int}
+##   {"type": "button", "index": int, "invert": bool}
 ##   {"type": "axis", "index": int, "baseline": float, "value": float}
-func detect_action_input(axis_threshold: float = 0.45) -> Dictionary:
+func detect_action_input(axis_threshold: float = 0.28) -> Dictionary:
 	for b in range(BUTTON_COUNT):
-		if _raw_buttons[b] != 0 and _baseline_buttons[b] == 0:
-			return {"type": "button", "index": b}
+		if _raw_buttons[b] != _baseline_buttons[b]:
+			return {
+				"type": "button",
+				"index": b,
+				"invert": (_raw_buttons[b] == 0 and _baseline_buttons[b] != 0),
+			}
 	var ax := detect_moved_axis(axis_threshold, true)
 	if ax >= 0:
 		return {
@@ -1424,6 +1603,8 @@ func _rebuild_runtime_cache() -> void:
 	var inverts := PackedByteArray()
 	var modes := PackedInt32Array()
 	var states := PackedByteArray()
+	var last_on := PackedInt64Array()
+	var latch_pulses := PackedByteArray()
 
 	for act in ALL_ACTIONS:
 		# "arm" and "toggle_arm" share one authoritative slot ("arm") so an
@@ -1442,14 +1623,18 @@ func _rebuild_runtime_cache() -> void:
 			continue
 		var mode_str := String(b.get("mode", "edge"))
 		var mode_i := MODE_LEVEL if mode_str == "level" else (MODE_TOGGLE if mode_str == "toggle" else MODE_EDGE)
+		var inv_b := 1 if bool(b.get("invert", false)) else 0
+		var is_latch_pulse := 1 if (mode_i == MODE_EDGE and (act in LATCHING_PULSE_ACTIONS)) else 0
 		_bound_actions.append(act)
 		types.append(btype)
 		indices.append(idx)
 		th_highs.append(float(b.get("threshold_high", DEFAULT_BIPOLAR_HIGH)))
 		th_lows.append(float(b.get("threshold_low", DEFAULT_BIPOLAR_LOW)))
-		inverts.append(1 if bool(b.get("invert", false)) else 0)
+		inverts.append(inv_b)
 		modes.append(mode_i)
 		states.append(0)
+		last_on.append(-10000)
+		latch_pulses.append(is_latch_pulse)
 
 	_bound_count = _bound_actions.size()
 	_bound_type = types
@@ -1459,6 +1644,8 @@ func _rebuild_runtime_cache() -> void:
 	_bound_invert = inverts
 	_bound_mode = modes
 	_bound_state = states
+	_bound_last_on_msec = last_on
+	_bound_latch_pulse = latch_pulses
 
 
 # ------------------------------------------------------------------ Persistence (user://)
@@ -1551,6 +1738,8 @@ func _load_profile_for_device(p_guid: String, p_name: String, from_hardware: boo
 			"calibrated": bool(cfg.get_value(section, "stick_%s_calibrated" % stick_name, false)),
 		}
 
+	var cfg_version := int(cfg.get_value("bluetooth", "version", 1))
+	var migrated := false
 	action_bindings.clear()
 	for act in ALL_ACTIONS:
 		var btype := str(cfg.get_value(section, "action_%s_type" % act, "none"))
@@ -1558,12 +1747,29 @@ func _load_profile_for_device(p_guid: String, p_name: String, from_hardware: boo
 		if not (btype in ["none", "button", "axis"]) or idx < -1:
 			btype = "none"
 			idx = -1
+		var th_hi := float(cfg.get_value(section, "action_%s_th_high" % act, DEFAULT_BIPOLAR_HIGH))
+		var th_lo := float(cfg.get_value(section, "action_%s_th_low" % act, DEFAULT_BIPOLAR_LOW))
+		var inv := bool(cfg.get_value(section, "action_%s_invert" % act, false))
+		# Migrate v1 profiles: an inverted axis saved with (+0.25 / -0.15) is
+		# mathematically unreachable on unipolar 0..+1 HID axes (like ELRS BLE SD);
+		# (-0.35 / -0.65) handles both unipolar +1->0 AND bipolar +1->-1 cleanly.
+		# Likewise, a non-inverted 3-pos RC axis with (+0.20 / -0.20) sticks ON at 0.0;
+		# (0.45 / 0.15) resets cleanly at 0.0 while keeping +1.0 active.
+		if cfg_version < 2 and btype == "axis" and not is_gamepad_profile:
+			if inv and is_equal_approx(th_hi, DEFAULT_BIPOLAR_HIGH) and is_equal_approx(th_lo, DEFAULT_BIPOLAR_LOW):
+				th_hi = DEFAULT_UNIPOLAR_INV_HIGH
+				th_lo = DEFAULT_UNIPOLAR_INV_LOW
+				migrated = true
+			elif not inv and th_hi > 0.0 and th_hi < 0.30 and th_lo < 0.0 and act != "arm" and act != "toggle_arm":
+				th_hi = DEFAULT_SWITCH_HIGH
+				th_lo = DEFAULT_SWITCH_LOW
+				migrated = true
 		action_bindings[act] = {
 			"type": btype,
 			"index": idx,
-			"threshold_high": float(cfg.get_value(section, "action_%s_th_high" % act, DEFAULT_BIPOLAR_HIGH)),
-			"threshold_low": float(cfg.get_value(section, "action_%s_th_low" % act, DEFAULT_BIPOLAR_LOW)),
-			"invert": bool(cfg.get_value(section, "action_%s_invert" % act, false)),
+			"threshold_high": th_hi,
+			"threshold_low": th_lo,
+			"invert": inv,
 			"mode": str(cfg.get_value(section, "action_%s_mode" % act, "edge")),
 		}
 
@@ -1574,4 +1780,6 @@ func _load_profile_for_device(p_guid: String, p_name: String, from_hardware: boo
 	elif String((action_bindings.get("arm", {}) as Dictionary).get("type", "none")) != "none":
 		action_bindings["toggle_arm"] = (action_bindings["arm"] as Dictionary).duplicate()
 
+	if migrated:
+		save_profile()
 	return true
