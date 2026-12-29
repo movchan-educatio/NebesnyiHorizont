@@ -31,9 +31,11 @@ void fragment() {
 	float ndotv = abs(dot(normalize(NORMAL), normalize(VIEW)));
 	float edge_fade = pow(clamp(ndotv, 0.0, 1.0), fresnel_power);
 
-	// Longitudinal fade: UV.y = 0 at roof/window aperture top, UV.y = 1 at floor bottom.
-	float top_fade = smoothstep(0.0, 0.14, UV.y);
-	float bottom_fade = pow(clamp(1.0 - UV.y, 0.0, 1.0), 1.45);
+	// CylinderMesh reserves the other half of the UV atlas for its caps,
+	// even on open cylinders. Fade the side wall fully before the bottom rim.
+	float along = clamp(UV.y * 2.0, 0.0, 1.0);
+	float top_fade = smoothstep(0.0, 0.16, along);
+	float bottom_fade = pow(1.0 - along, 1.45);
 	float len_fade = top_fade * bottom_fade;
 
 	// Camera near/far distance fades so flying directly through a beam stays smooth.

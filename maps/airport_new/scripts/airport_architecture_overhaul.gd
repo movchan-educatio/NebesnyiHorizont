@@ -185,8 +185,11 @@ static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 
 	var cube := BoxMesh.new()
 	cube.size = Vector3.ONE
-	_spawn_mm(root, "HangarSteelTrusses_MM", cube, steel_xfs, mats.get("HangarPaintedFrame", mats.get("DarkSteel")), 960.0)
-	_spawn_mm(root, "HangarSlidingDoors_MM", cube, door_xfs, mats.get("HangarPaintedCladding", mats.get("ConcreteDark")), 920.0)
+	# Visibility is evaluated from each shared batch's center, not the nearest
+	# instance. Include both approaches to the outer hangars in every batch.
+	const HANGAR_RANGE := 960.0
+	_spawn_mm(root, "HangarSteelTrusses_MM", cube, steel_xfs, mats.get("HangarPaintedFrame", mats.get("DarkSteel")), HANGAR_RANGE)
+	_spawn_mm(root, "HangarSlidingDoors_MM", cube, door_xfs, mats.get("HangarPaintedCladding", mats.get("ConcreteDark")), HANGAR_RANGE)
 
 	var lmat := StandardMaterial3D.new()
 	lmat.albedo_color = Color(1.0, 0.92, 0.74, 1.0)
@@ -194,13 +197,17 @@ static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 	lmat.emission = Color(1.0, 0.84, 0.52)
 	lmat.emission_energy_multiplier = 1.05
 	lmat.roughness = 0.22
-	_spawn_mm(root, "HangarBayLights_MM", cube, light_xfs, lmat, 620.0)
+	_spawn_mm(root, "HangarBayLights_MM", cube, light_xfs, lmat, HANGAR_RANGE)
 
 	var dmat := StandardMaterial3D.new()
 	dmat.vertex_color_use_as_albedo = true
 	dmat.roughness = 0.62
 	dmat.metallic = 0.24
-	_spawn_colored_mm(root, "HangarInteriorDetail_MM", cube, detail_xfs, detail_cols, dmat, 680.0)
+	_spawn_colored_mm(root, "HangarInteriorDetail_MM", cube, detail_xfs, detail_cols, dmat, HANGAR_RANGE)
+	# The low/eco vegetation limit would otherwise hide the entire batch
+	# while the player is still inside hangar 4 or 5.
+	for batch_name in ["HangarSteelTrusses_MM", "HangarSlidingDoors_MM", "HangarBayLights_MM", "HangarInteriorDetail_MM"]:
+		root.get_node(batch_name).set_meta(&"keep_visibility_range", true)
 	for part in rack_parts:
 		part.set_meta(&"field_trim", [root.get_node("HangarInteriorDetail_MM"), rack_parts[part], 3])
 	print("[AirportOverhaul] monumentalized %d hangars with trusses, doors, signage & interior bays" % hangar_specs.size())

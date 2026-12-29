@@ -259,9 +259,9 @@ static func _ensure_god_ray_mats() -> void:
 		var m := ShaderMaterial.new()
 		m.shader = LIGHT_SHAFT_SHADER
 		m.set_shader_parameter("ray_color", Color(1.0, 0.80, 0.50, 1.0))
-		m.set_shader_parameter("intensity", 0.19)
+		m.set_shader_parameter("intensity", 0.115)
 		m.set_shader_parameter("fresnel_power", 2.15)
-		m.set_shader_parameter("depth_fade_distance", 2.4)
+		m.set_shader_parameter("depth_fade_distance", 4.8)
 		m.set_shader_parameter("near_fade_start", 2.0)
 		m.set_shader_parameter("near_fade_end", 6.5)
 		m.set_shader_parameter("far_fade_start", 82.0)
@@ -273,9 +273,9 @@ static func _ensure_god_ray_mats() -> void:
 		var mw := ShaderMaterial.new()
 		mw.shader = LIGHT_SHAFT_SHADER
 		mw.set_shader_parameter("ray_color", Color(1.0, 0.82, 0.54, 1.0))
-		mw.set_shader_parameter("intensity", 0.16)
+		mw.set_shader_parameter("intensity", 0.09)
 		mw.set_shader_parameter("fresnel_power", 2.25)
-		mw.set_shader_parameter("depth_fade_distance", 2.2)
+		mw.set_shader_parameter("depth_fade_distance", 4.0)
 		mw.set_shader_parameter("near_fade_start", 2.0)
 		mw.set_shader_parameter("near_fade_end", 6.0)
 		mw.set_shader_parameter("far_fade_start", 78.0)
