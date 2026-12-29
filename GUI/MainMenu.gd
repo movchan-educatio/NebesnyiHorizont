@@ -2805,6 +2805,44 @@ func _open_workshop() -> void:
 	_go(WORKSHOP_SCREEN)
 
 
+func _open_creator_hub() -> void:
+	if get_node_or_null("CreatorHubModal") != null:
+		return
+	var script_res = load("res://scripts/creator/creator_hub.gd")
+	if script_res != null:
+		var hub: Control = script_res.new() as Control
+		if hub != null:
+			hub.name = "CreatorHubModal"
+			add_child(hub)
+
+
+func _open_multiplayer_lobby() -> void:
+	if get_node_or_null("MultiplayerLobbyModal") != null:
+		return
+	var script_res = load("res://GUI/mobile/MultiplayerLobbyModal.gd")
+	if script_res != null:
+		var modal: Control = script_res.new() as Control
+		if modal != null:
+			modal.name = "MultiplayerLobbyModal"
+			add_child(modal)
+
+
+func _launch_acro_academy() -> void:
+	Global.pending_acro_academy = true
+	Global.pending_creator_content = {}
+	Global.pending_creator_editor = false
+	Global.play_mode = Global.PlayMode.TRAINING
+	Global.combat_training = false
+	Global.special_mission = 0
+	var mid := str(Global.menu_settings.get("selected_map", "ruins"))
+	var reg = load("res://scripts/util/map_registry.gd")
+	var canonical: String = str(reg.call("normalize_id", mid)) if reg != null else "ruins"
+	if not FullVersion.allows(str(reg.call("get_unlock_id", canonical)) if reg != null else "map_ruins"):
+		canonical = "ruins"
+	var scene_path: String = str(reg.call("get_scene_path", canonical)) if reg != null else "res://sceneries/RuinsLevel.tscn"
+	_go(scene_path)
+
+
 func _open_hud_editor() -> void:
 	var tc := get_node_or_null("/root/TouchControls")
 	if tc != null and tc.has_method("open_layout_editor"):
@@ -2863,6 +2901,9 @@ func _build_ufds_ribbon() -> Control:
 		{"key": Global.PlayMode.TUTORIAL, "icon": "🎓", "title": "Туторіал", "en": "Tutorial", "action": func(): _select_mode(Global.PlayMode.TUTORIAL)},
 		{"key": Global.PlayMode.TRAINING, "icon": "🌲", "title": "Фрістайл", "en": "Freestyle", "action": func(): _select_mode(Global.PlayMode.TRAINING)},
 		{"key": Global.PlayMode.COMBAT, "icon": "⚔️", "title": "Бойовий", "en": "Combat", "action": func(): _select_mode(Global.PlayMode.COMBAT)},
+		{"key": "acro", "icon": "🎯", "title": "Pro Acro", "en": "Pro Acro", "action": func(): _launch_acro_academy()},
+		{"key": "creator", "icon": "🛠️", "title": "Creator Hub", "en": "Creator Hub", "action": func(): _open_creator_hub()},
+		{"key": "multiplayer", "icon": "🌐", "title": "MP 2.0", "en": "MP 2.0", "action": func(): _open_multiplayer_lobby()},
 		{"key": "hangar", "icon": "🛸", "title": "Ангар", "en": "Fleet Hangar", "action": func(): _go(DRONE_SCREEN)},
 		{"key": "workshop", "icon": "🔧", "title": "Майстерня", "en": "Workshop", "action": func(): _open_workshop()},
 		{"key": "calibration", "icon": "🕹️", "title": "Калібрування", "en": "RC Calibration", "action": func(): _go(CALIBRATION_SCREEN)},

@@ -127,6 +127,11 @@ var calibration_return_scene := ""
 var workshop_return_scene := ""
 var workshop_initial_preset: int = -1
 
+## Pending Update 3 Creator Hub / Editor / Pro Acro Academy launch payload consumed by BigLevel.
+var pending_creator_content: Dictionary = {}
+var pending_creator_editor: bool = false
+var pending_acro_academy: bool = false
+
 
 func get_difficulty_name() -> String:
 	var is_en := _is_english()
@@ -1006,6 +1011,44 @@ func open_game_center_leaderboard() -> void:
 		if gc != null and gc.has_method("show_game_center"):
 			gc.call("show_game_center", {"view": "leaderboards"})
 	emit_signal("leaderboard_requested")
+
+
+func submit_game_center_score(leaderboard_id: String, score_value: int) -> bool:
+	var clean_id := leaderboard_id.strip_edges()
+	if clean_id.is_empty() or score_value <= 0:
+		return false
+	if not OS.has_environment("DRONE_NO_RECORD"):
+		var cache: Dictionary = campaign_records.get("game_center_cache", {}) as Dictionary
+		var prev := int(cache.get(clean_id, 0))
+		if score_value > prev:
+			cache[clean_id] = score_value
+			campaign_records["game_center_cache"] = cache
+			save_campaign_records()
+	if Engine.has_singleton("GameCenter"):
+		var gc := Engine.get_singleton("GameCenter")
+		if gc != null and gc.has_method("post_score"):
+			gc.call("post_score", {"score": score_value, "category": clean_id})
+			return true
+	return false
+
+
+func submit_game_center_achievement(achievement_id: String, percent_complete: float = 100.0) -> bool:
+	var clean_id := achievement_id.strip_edges()
+	if clean_id.is_empty():
+		return false
+	if Engine.has_singleton("GameCenter"):
+		var gc := Engine.get_singleton("GameCenter")
+		if gc != null and gc.has_method("award_achievement"):
+			gc.call("award_achievement", {"name": clean_id, "progress": clampf(percent_complete, 0.0, 100.0)})
+			return true
+	return false
+
+
+func get_game_center_cached_score(leaderboard_id: String) -> int:
+	var cache: Variant = campaign_records.get("game_center_cache", {})
+	if cache is Dictionary:
+		return int((cache as Dictionary).get(leaderboard_id, 0))
+	return 0
 
 
 const PILOT_RANKS := CareerProgressionScript.RANKS

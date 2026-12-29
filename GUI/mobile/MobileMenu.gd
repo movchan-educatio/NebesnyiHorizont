@@ -4114,6 +4114,33 @@ func _build_play() -> void:
 	_play_daily_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	daily_row.add_child(_play_daily_lbl)
 
+	var creator_btn := _button("CREATOR HUB" if is_en else "CREATOR HUB", 34, false, "ghost")
+	creator_btn.name = "PlayCreatorHubButton"
+	creator_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
+	creator_btn.add_theme_font_size_override("font_size", _fs_small(11))
+	creator_btn.custom_minimum_size = Vector2(_ui_sz(116), _ui_sz(34))
+	VoltThemeScript.apply_button_variant(creator_btn, "ghost", 999, _gap(10), _gap(3))
+	creator_btn.pressed.connect(_open_creator_hub)
+	daily_row.add_child(creator_btn)
+
+	var acro_btn := _button("PRO ACRO" if is_en else "PRO ACRO", 34, false, "ghost")
+	acro_btn.name = "PlayAcroAcademyButton"
+	acro_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
+	acro_btn.add_theme_font_size_override("font_size", _fs_small(11))
+	acro_btn.custom_minimum_size = Vector2(_ui_sz(96), _ui_sz(34))
+	VoltThemeScript.apply_button_variant(acro_btn, "ghost", 999, _gap(10), _gap(3))
+	acro_btn.pressed.connect(_launch_acro_academy)
+	daily_row.add_child(acro_btn)
+
+	var mp2_btn := _button("MP 2.0", 34, false, "ghost")
+	mp2_btn.name = "PlayMultiplayer2Button"
+	mp2_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
+	mp2_btn.add_theme_font_size_override("font_size", _fs_small(11))
+	mp2_btn.custom_minimum_size = Vector2(_ui_sz(76), _ui_sz(34))
+	VoltThemeScript.apply_button_variant(mp2_btn, "ghost", 999, _gap(10), _gap(3))
+	mp2_btn.pressed.connect(_open_multiplayer_lobby)
+	daily_row.add_child(mp2_btn)
+
 	_build_mobile_mission_strip(v, is_en)
 
 	# Map cards
@@ -4712,6 +4739,38 @@ func _open_multiplayer_lobby() -> void:
 	if modal != null:
 		modal.name = "MultiplayerLobbyModal"
 		add_child(modal)
+
+
+func _open_creator_hub() -> void:
+	if get_node_or_null("CreatorHubModal") != null:
+		return
+	var hub_script = load("res://scripts/creator/creator_hub.gd")
+	if hub_script == null:
+		return
+	var hub: Control = hub_script.new() as Control
+	if hub != null:
+		hub.name = "CreatorHubModal"
+		add_child(hub)
+
+
+func _launch_acro_academy() -> void:
+	Global.pending_acro_academy = true
+	Global.pending_creator_content = {}
+	Global.pending_creator_editor = false
+	Global.play_mode = Global.PlayMode.TRAINING
+	Global.combat_training = false
+	Global.special_mission = 0
+	var reg = load("res://scripts/util/map_registry.gd")
+	var canonical: String = str(reg.call("normalize_id", _selected_map)) if reg != null else "ruins"
+	if not FullVersion.allows(str(reg.call("get_unlock_id", canonical)) if reg != null else "map_ruins"):
+		canonical = "ruins"
+	var scene_path: String = str(reg.call("get_scene_path", canonical)) if reg != null else "res://sceneries/RuinsLevel.tscn"
+	var sl := get_node_or_null("/root/SceneLoader")
+	if sl != null and sl.has_method("start_level_load"):
+		sl.call("start_level_load", scene_path, canonical, Global.play_mode,
+				Global.combat_mission, Global.get_difficulty_name(), false)
+	elif get_tree() != null:
+		get_tree().call_deferred("change_scene_to_file", scene_path)
 
 
 func _open_mobile_records() -> void:

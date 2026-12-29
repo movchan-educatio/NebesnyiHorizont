@@ -60,6 +60,11 @@ const ReconStrikeChainScript := preload("res://combat/recon_strike_chain.gd")
 const ArmorHitboxScript := preload("res://combat/armor_hitbox.gd")
 const CareerProgressionScript := preload("res://scripts/career/career_progression.gd")
 const ContractManagerScript := preload("res://scripts/career/contract_manager.gd")
+const MultiplayerBridgeScript := preload("res://scripts/util/multiplayer_session_bridge.gd")
+const FreestyleTrickEngineScript := preload("res://scripts/freestyle/freestyle_trick_engine.gd")
+const ProAcroAcademyScript := preload("res://scripts/freestyle/acro_academy.gd")
+const GhostRacingManagerScript := preload("res://scripts/replay/ghost_racing_manager.gd")
+const TrackMissionEditorScript := preload("res://scripts/creator/track_mission_editor.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -924,6 +929,7 @@ func _ready() -> void:
 	_setup_reb()
 	_setup_tactical_ops_v21()
 	_setup_dvr_recorder()
+	_setup_update3_systems()
 	_update_hud()
 	_setup_weather()
 	_setup_vision_overlay()
@@ -5344,6 +5350,10 @@ func _on_ring_entered(body: Node3D, ring: Area3D) -> void:
 	_rings_passed += 1
 	_ring_clean_streak += 1
 	_score += 50 + mini(_ring_clean_streak, 10) * 10
+	if _ghost_racing != null and is_instance_valid(_ghost_racing) and _ghost_racing.has_method("report_gate_split"):
+		_ghost_racing.call("report_gate_split", _rings_passed, _rings_total, _mission_time)
+	if _mp_bridge != null and is_instance_valid(_mp_bridge) and _mp_bridge.has_method("report_race_gate"):
+		_mp_bridge.call("report_race_gate", _rings_passed, 1, _mission_time)
 	_spawn_ring_pass_effect(passed_xf)
 	if Audio != null and Audio.has_method("play_gate_pass"):
 		Audio.call("play_gate_pass", 0.0,
@@ -5355,6 +5365,8 @@ func _on_ring_entered(body: Node3D, ring: Area3D) -> void:
 	if _rings_passed >= _rings_total:
 		_freestyle_ghost_saved_once = true
 		_save_training_ghost()
+		if _ghost_racing != null and is_instance_valid(_ghost_racing) and not _ghost_record_samples.is_empty():
+			_ghost_racing.call("record_finished_run", _ghost_record_samples, _mission_time, _score)
 		var done_title := _txt("БОЙОВЕ ТРЕНУВАННЯ ЗАВЕРШЕНО", "COMBAT TRAINING COMPLETE") \
 				if Global.combat_training else _txt("ФРІСТАЙЛ ЗАВЕРШЕНО", "FREESTYLE COMPLETE")
 		_finish_mission(done_title)
@@ -5907,6 +5919,8 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 		ContractManagerScript.report_event("flir_kill", 1)
 		if _battlefield_director != null and _battlefield_director.active_smoke_count() > 0:
 			CareerProgressionScript.increment_stat("smoke_flir_kills", 1, true)
+	if _mp_bridge != null and is_instance_valid(_mp_bridge) and _mp_bridge.has_method("report_coop_kill"):
+		_mp_bridge.call("report_coop_kill", target_label, points)
 	if Global.play_mode == Global.PlayMode.COMBAT:
 		var combat := get_node_or_null("CombatSystem")
 		if combat != null and combat.has_method("add_bonus_score"):
@@ -14194,6 +14208,71 @@ var _wind_field = WindFieldSystemScript.new()
 var _current_wind_vector: Vector3 = Vector3.ZERO
 var _dvr_recorder: Node = null
 var _dvr_studio: CanvasLayer = null
+var _mp_bridge: Node = null
+var _trick_engine: Node = null
+var _acro_academy: Node = null
+var _ghost_racing: Node = null
+var _track_editor: Node = null
+
+
+func _setup_update3_systems() -> void:
+	_mp_bridge = MultiplayerBridgeScript.attach_if_active(self)
+	var d := _get_perf_drone()
+	if Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training:
+		if _trick_engine == null or not is_instance_valid(_trick_engine):
+			_trick_engine = FreestyleTrickEngineScript.new()
+			_trick_engine.name = "FreestyleTrickEngine"
+			add_child(_trick_engine)
+			_trick_engine.call("initialize", self, d, _ground_y, true)
+		if _ghost_racing == null or not is_instance_valid(_ghost_racing):
+			_ghost_racing = GhostRacingManagerScript.new()
+			_ghost_racing.name = "GhostRacingManager"
+			add_child(_ghost_racing)
+			_ghost_racing.call("setup", self, _get_current_map_id(), true)
+			if int(_ghost_racing.call("get_active_ghost_count")) > 0:
+				_ghost_racing.call("start_race")
+	if Global.pending_acro_academy:
+		Global.pending_acro_academy = false
+		call_deferred("open_acro_academy")
+	if Global.pending_creator_editor or not Global.pending_creator_content.is_empty():
+		var payload := Global.pending_creator_content.duplicate(true)
+		var open_ed := Global.pending_creator_editor
+		Global.pending_creator_content = {}
+		Global.pending_creator_editor = false
+		call_deferred("_apply_pending_creator_payload", payload, open_ed)
+
+
+func _apply_pending_creator_payload(payload: Dictionary, open_ed: bool) -> void:
+	if _track_editor == null or not is_instance_valid(_track_editor):
+		_track_editor = TrackMissionEditorScript.new()
+		_track_editor.name = "TrackMissionEditor"
+		add_child(_track_editor)
+	if open_ed:
+		_track_editor.call("open_editor", self, _get_current_map_id(), payload, true)
+	elif not payload.is_empty():
+		_track_editor.call("start_playtest", payload)
+
+
+func open_acro_academy() -> void:
+	var d := _get_perf_drone()
+	if _trick_engine == null or not is_instance_valid(_trick_engine):
+		_trick_engine = FreestyleTrickEngineScript.new()
+		_trick_engine.name = "FreestyleTrickEngine"
+		add_child(_trick_engine)
+		_trick_engine.call("initialize", self, d, _ground_y, true)
+	if _acro_academy == null or not is_instance_valid(_acro_academy):
+		_acro_academy = ProAcroAcademyScript.new()
+		_acro_academy.name = "ProAcroAcademy"
+		add_child(_acro_academy)
+	_acro_academy.call("start_academy", d, _trick_engine, 0, true)
+
+
+func open_track_editor() -> void:
+	if _track_editor == null or not is_instance_valid(_track_editor):
+		_track_editor = TrackMissionEditorScript.new()
+		_track_editor.name = "TrackMissionEditor"
+		add_child(_track_editor)
+	_track_editor.call("open_editor", self, _get_current_map_id(), {}, true)
 
 
 func _setup_dvr_recorder() -> void:

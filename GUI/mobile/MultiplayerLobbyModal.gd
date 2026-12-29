@@ -1,8 +1,9 @@
 class_name MultiplayerLobbyModal
 extends Control
 
-## Self-contained VoltTheme online lobby modal for MobileMenu (iOS + PC).
-## Powered by GD-Sync (Global Cloud relays + Local LAN Wi-Fi mode).
+## Self-contained VoltTheme Multiplayer 2.0 lobby modal (iOS + PC).
+## Supports GD-Sync Global Cloud, dedicated `wss://` Relay, and Local Wi-Fi LAN,
+## 4 competitive/co-op modes, and Drone Workshop `DW1-...` design sync preview.
 
 const VoltThemeScript := preload("res://GUI/mobile/VoltTheme.gd")
 const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
@@ -11,7 +12,10 @@ var _status_lbl: Label = null
 var _err_lbl: Label = null
 var _callsign_edit: LineEdit = null
 var _net_mode_opt: OptionButton = null
+var _relay_row: HBoxContainer = null
+var _relay_url_edit: LineEdit = null
 var _connect_btn: Button = null
+var _design_badge_lbl: Label = null
 
 var _lobby_box: VBoxContainer = null
 var _room_box: VBoxContainer = null
@@ -25,8 +29,8 @@ var _room_players_lbl: Label = null
 var _start_match_btn: Button = null
 
 const MAP_IDS: Array[String] = ["ruins", "airport", "lis_forest_freestyle", "oilrig"]
-const MODE_IDS: Array[String] = ["freestyle", "race", "combat"]
-const NET_MODES: Array[String] = ["online", "lan"]
+const MODE_IDS: Array[String] = ["freestyle", "race", "coop_strike", "pvp_intercept"]
+const NET_MODES: Array[String] = ["online", "relay", "lan"]
 
 
 func _ready() -> void:
@@ -126,11 +130,11 @@ func _build_ui() -> void:
 	add_child(center)
 
 	var card := _styled_panel(Color(0.055, 0.062, 0.075, 0.98), VoltThemeScript.BORDER_STRONG, 16)
-	card.custom_minimum_size = Vector2(640, 420)
+	card.custom_minimum_size = Vector2(680, 460)
 	center.add_child(card)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(612, 396)
+	scroll.custom_minimum_size = Vector2(652, 434)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	card.add_child(scroll)
 
@@ -144,10 +148,7 @@ func _build_ui() -> void:
 	hdr.add_theme_constant_override("separation", 10)
 	root.add_child(hdr)
 
-	var has_cloud: bool = mp != null and bool(mp.call("has_cloud_keys"))
-	var title_txt := ("ONLINE MULTIPLAYER" if is_en else "ОНЛАЙН-МУЛЬТИПЛЕЄР") if has_cloud \
-			else ("LOCAL MULTIPLAYER (WI-FI)" if is_en else "МУЛЬТИПЛЕЄР (ЛОКАЛЬНИЙ WI-FI)")
-	var title := _mk_lbl(title_txt, 18, VoltThemeScript.YELLOW)
+	var title := _mk_lbl("MULTIPLAYER 2.0 (CLOUD / WSS / LAN)" if is_en else "МУЛЬТИПЛЕЄР 2.0 (CLOUD / WSS / LAN)", 18, VoltThemeScript.YELLOW)
 	title.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title)
@@ -180,24 +181,52 @@ func _build_ui() -> void:
 
 	_net_mode_opt = OptionButton.new()
 	_net_mode_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_net_mode_opt.custom_minimum_size = Vector2(200, 36)
+	_net_mode_opt.custom_minimum_size = Vector2(215, 36)
+	var has_cloud: bool = mp != null and bool(mp.call("has_cloud_keys"))
 	var cur_mode: String = str(mp.get("connection_mode")) if mp != null else "lan"
+	var sel_idx := 0
 	if has_cloud:
-		_net_mode_opt.add_item("GLOBAL CLOUD" if is_en else "ОНЛАЙН-СЕРВЕР")
-		_net_mode_opt.set_item_metadata(0, "online")
-		_net_mode_opt.add_item("LOCAL WI-FI (LAN)" if is_en else "ЛОКАЛЬНИЙ WI-FI (LAN)")
-		_net_mode_opt.set_item_metadata(1, "lan")
-		_net_mode_opt.selected = 1 if cur_mode == "lan" else 0
-	else:
-		_net_mode_opt.add_item("LOCAL WI-FI (LAN)" if is_en else "ЛОКАЛЬНИЙ WI-FI (LAN)")
-		_net_mode_opt.set_item_metadata(0, "lan")
-		_net_mode_opt.selected = 0
+		_net_mode_opt.add_item("GD-SYNC CLOUD" if is_en else "GD-SYNC ОНЛАЙН")
+		_net_mode_opt.set_item_metadata(_net_mode_opt.item_count - 1, "online")
+		if cur_mode == "online":
+			sel_idx = _net_mode_opt.item_count - 1
+	_net_mode_opt.add_item("WSS RELAY SERVER" if is_en else "WSS РЕЛЕЙ-СЕРВЕР")
+	_net_mode_opt.set_item_metadata(_net_mode_opt.item_count - 1, "relay")
+	if cur_mode == "relay":
+		sel_idx = _net_mode_opt.item_count - 1
+	_net_mode_opt.add_item("LOCAL WI-FI (LAN)" if is_en else "ЛОКАЛЬНИЙ WI-FI (LAN)")
+	_net_mode_opt.set_item_metadata(_net_mode_opt.item_count - 1, "lan")
+	if cur_mode == "lan":
+		sel_idx = _net_mode_opt.item_count - 1
+	_net_mode_opt.selected = sel_idx
+	_net_mode_opt.item_selected.connect(func(_i: int) -> void: _sync_relay_row_vis())
 	row1.add_child(_net_mode_opt)
 
 	_connect_btn = _mk_btn("CONNECT" if is_en else "ПІДКЛЮЧИТИСЯ", "primary", 36)
 	_connect_btn.custom_minimum_size = Vector2(142, 36)
 	_connect_btn.pressed.connect(_on_connect_pressed)
 	row1.add_child(_connect_btn)
+
+	# WSS Relay URL row
+	_relay_row = HBoxContainer.new()
+	_relay_row.add_theme_constant_override("separation", 8)
+	conn_v.add_child(_relay_row)
+	var rlbl := _mk_lbl("WSS URL:", 12, VoltThemeScript.STONE_DIM)
+	rlbl.add_theme_font_override("font", VoltThemeScript.font_mono())
+	_relay_row.add_child(rlbl)
+	_relay_url_edit = LineEdit.new()
+	_relay_url_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_relay_url_edit.custom_minimum_size = Vector2(0, 32)
+	_relay_url_edit.text = str(mp.get("relay_url")) if mp != null else "wss://sky-horizon-relay.onrender.com"
+	_relay_url_edit.placeholder_text = "wss://your-relay.example.com"
+	_relay_row.add_child(_relay_url_edit)
+	_sync_relay_row_vis()
+
+	# Active Workshop DW1 design sync badge
+	_design_badge_lbl = _mk_lbl("", 11, Color(0.45, 0.92, 0.78))
+	_design_badge_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
+	conn_v.add_child(_design_badge_lbl)
+	_refresh_design_badge()
 
 	_err_lbl = _mk_lbl("", 12, Color(1.0, 0.45, 0.42))
 	_err_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -235,14 +264,14 @@ func _build_ui() -> void:
 		)
 
 	_mode_opt = OptionButton.new()
-	_mode_opt.custom_minimum_size = Vector2(145, 36)
-	_mode_opt.add_item("FREESTYLE" if is_en else "ФРІСТАЙЛ")
-	_mode_opt.add_item("RACE" if is_en else "ПЕРЕГОНИ")
-	_mode_opt.add_item("COMBAT" if is_en else "БОЙОВИЙ")
+	_mode_opt.custom_minimum_size = Vector2(215, 36)
+	for mode_id in MODE_IDS:
+		var lbl: String = str(mp.call("get_mode_label", mode_id, is_en)) if (mp != null and mp.has_method("get_mode_label")) else mode_id.to_upper()
+		_mode_opt.add_item(lbl)
 	opt_row.add_child(_mode_opt)
 
 	var create_btn := _mk_btn("CREATE" if is_en else "СТВОРИТИ", "primary", 36)
-	create_btn.custom_minimum_size = Vector2(126, 36)
+	create_btn.custom_minimum_size = Vector2(118, 36)
 	create_btn.pressed.connect(_on_create_pressed)
 	opt_row.add_child(create_btn)
 
@@ -313,6 +342,30 @@ func _build_ui() -> void:
 	room_btns.add_child(leave_btn)
 
 
+func _sync_relay_row_vis() -> void:
+	if _relay_row != null:
+		_relay_row.visible = (_selected_net_mode() == "relay")
+
+
+func _refresh_design_badge() -> void:
+	if _design_badge_lbl == null:
+		return
+	var is_en := _is_en()
+	var mp: Node = get_node_or_null("/root/MultiplayerManager")
+	var dc: String = ""
+	if mp != null and mp.has_method("get_local_design_code"):
+		dc = str(mp.call("get_local_design_code", Global.drone_preset))
+	if not dc.is_empty():
+		var short_dc := dc.left(20) + "…" + dc.right(5) if dc.length() > 28 else dc
+		_design_badge_lbl.text = ("WORKSHOP SYNC: %s (visible to peers)" if is_en
+				else "СИНХРОНІЗАЦІЯ WORKSHOP: %s (видно іншим)") % short_dc
+		_design_badge_lbl.add_theme_color_override("font_color", Color(0.45, 0.95, 0.78))
+	else:
+		_design_badge_lbl.text = "WORKSHOP SYNC: FACTORY STOCK (customize in Workshop to share DW1)" if is_en \
+				else "СИНХРОНІЗАЦІЯ WORKSHOP: ЗАВОДСЬКИЙ (налаштуйте в Майстерні для DW1)"
+		_design_badge_lbl.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
+
+
 func _on_connect_pressed() -> void:
 	var mp: Node = get_node_or_null("/root/MultiplayerManager")
 	if mp == null:
@@ -322,8 +375,9 @@ func _on_connect_pressed() -> void:
 		mp.call("disconnect_from_server", true)
 		return
 	var mode: String = _selected_net_mode()
-	mp.call("save_prefs", _callsign_edit.text, mode)
-	mp.call("connect_to_server", mode)
+	var rurl: String = _relay_url_edit.text if _relay_url_edit != null else ""
+	mp.call("save_prefs", _callsign_edit.text, mode, rurl)
+	mp.call("connect_to_server", mode, rurl)
 
 
 func _on_create_pressed() -> void:
@@ -331,7 +385,8 @@ func _on_create_pressed() -> void:
 	if mp == null:
 		return
 	_err_lbl.visible = false
-	mp.call("save_prefs", _callsign_edit.text, _selected_net_mode())
+	var rurl: String = _relay_url_edit.text if _relay_url_edit != null else ""
+	mp.call("save_prefs", _callsign_edit.text, _selected_net_mode(), rurl)
 	var mid: String = MAP_IDS[clampi(_map_opt.selected, 0, MAP_IDS.size() - 1)]
 	var mode: String = MODE_IDS[clampi(_mode_opt.selected, 0, MODE_IDS.size() - 1)]
 	mp.call("create_room", mid, mode, true)
@@ -342,7 +397,8 @@ func _on_join_pressed() -> void:
 	if mp == null:
 		return
 	_err_lbl.visible = false
-	mp.call("save_prefs", _callsign_edit.text, _selected_net_mode())
+	var rurl: String = _relay_url_edit.text if _relay_url_edit != null else ""
+	mp.call("save_prefs", _callsign_edit.text, _selected_net_mode(), rurl)
 	mp.call("join_room", _code_edit.text)
 
 
@@ -378,6 +434,7 @@ func _on_rooms_listed(rooms: Array) -> void:
 		var r: Dictionary = raw as Dictionary
 		var code: String = str(r.get("code", ""))
 		var mid: String = str(r.get("map_id", "airport"))
+		var mode_id: String = str(r.get("mode_id", "freestyle"))
 		var cnt: int = int(r.get("player_count", 0))
 		if cnt <= 0:
 			var pl: Variant = r.get("players", [])
@@ -385,7 +442,7 @@ func _on_rooms_listed(rooms: Array) -> void:
 		var max_p: int = int(r.get("max_players", 8))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		var info := _mk_lbl("%s  •  %s  (%d/%d)" % [code, mid.to_upper(), cnt, max_p], 13, VoltThemeScript.STONE)
+		var info := _mk_lbl("%s  •  %s  •  %s  (%d/%d)" % [code, mid.to_upper(), mode_id.to_upper(), cnt, max_p], 12, VoltThemeScript.STONE)
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
 		var btn := _mk_btn("JOIN" if is_en else "УВІЙТИ", "ghost", 32)
@@ -413,40 +470,55 @@ func _refresh_state() -> void:
 	var connecting: bool = bool(mp.call("is_connecting_to_server"))
 	var in_room: bool = bool(mp.call("is_in_room"))
 	var is_host: bool = bool(mp.call("is_room_host"))
+	var net_mode := str(mp.get("connection_mode"))
 
 	if conn:
-		var is_lan: bool = str(mp.get("connection_mode")) == "lan"
-		_status_lbl.text = "● LAN" if is_lan else "● ONLINE"
+		if net_mode == "lan":
+			_status_lbl.text = "● LAN"
+		elif net_mode == "relay":
+			_status_lbl.text = "● WSS RELAY"
+		else:
+			_status_lbl.text = "● CLOUD"
 		_status_lbl.add_theme_color_override("font_color", Color(0.35, 0.92, 0.55))
 		_connect_btn.text = "DISCONNECT" if is_en else "ВІДКЛЮЧИТИСЯ"
 		_net_mode_opt.disabled = true
+		if _relay_url_edit != null:
+			_relay_url_edit.editable = false
 	elif connecting:
 		var live_st := str(mp.get("last_status"))
 		_status_lbl.text = ("◌ " + live_st.to_upper()) if not live_st.is_empty() else ("◌ CONNECTING..." if is_en else "◌ ПІДКЛЮЧЕННЯ...")
 		_status_lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 		_connect_btn.text = "CANCEL" if is_en else "СКАСУВАТИ"
 		_net_mode_opt.disabled = true
+		if _relay_url_edit != null:
+			_relay_url_edit.editable = false
 	else:
 		_status_lbl.text = "● OFFLINE"
 		_status_lbl.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM)
 		_connect_btn.text = "CONNECT" if is_en else "ПІДКЛЮЧИТИСЯ"
 		_net_mode_opt.disabled = false
+		if _relay_url_edit != null:
+			_relay_url_edit.editable = true
 
+	_refresh_design_badge()
 	_lobby_box.visible = not in_room
 	_room_box.visible = in_room
 
 	if in_room:
 		var room: Dictionary = mp.get("current_room") as Dictionary
 		var code: String = str(room.get("code", "----"))
-		_room_code_lbl.text = ("ROOM CODE: %s" if is_en else "КОД КІМНАТИ: %s") % code
+		var rmode := str(room.get("mode_id", "freestyle"))
+		var mode_lbl: String = str(mp.call("get_mode_label", rmode, is_en)) if mp.has_method("get_mode_label") else rmode
+		_room_code_lbl.text = ("ROOM %s  ·  %s" if is_en else "КІМНАТА %s  ·  %s") % [code, mode_lbl]
 		var lines: Array[String] = []
 		var players: Variant = room.get("players", [])
 		if players is Array:
 			for p_raw in (players as Array):
 				if p_raw is Dictionary:
 					var pd: Dictionary = p_raw as Dictionary
-					var tag: String = " [HOST]" if bool(pd.get("is_host", false)) else ""
-					lines.append("• %s%s" % [str(pd.get("name", "PILOT")), tag])
+					var tag: String = " [HOST]" if pd.get("is_host") == true else ""
+					var dw_tag: String = " [DW1★]" if not str(pd.get("design_code", "")).is_empty() else ""
+					lines.append("• %s%s%s" % [str(pd.get("name", "PILOT")), tag, dw_tag])
 		_room_players_lbl.text = "\n".join(lines)
 		_start_match_btn.disabled = not is_host
 		_start_match_btn.text = ("START FLIGHT" if is_en else "ПОЧАТИ ВИЛІТ") if is_host \

@@ -22,6 +22,8 @@ var btn_hud_layout: Button
 var btn_weather: Button
 var btn_time_of_day: Button
 var btn_dvr_replay: Button
+var btn_acro_academy: Button
+var btn_track_editor: Button
 var btn_quit: Button
 
 var quad_settings: Control = null
@@ -51,6 +53,8 @@ func _ready() -> void:
 	_bind_button(btn_weather, Callable(self, "_on_weather_cycle_pressed"))
 	_bind_button(btn_time_of_day, Callable(self, "_on_time_of_day_pressed"))
 	_bind_button(btn_dvr_replay, Callable(self, "_on_dvr_replay_pressed"))
+	_bind_button(btn_acro_academy, Callable(self, "_on_acro_academy_pressed"))
+	_bind_button(btn_track_editor, Callable(self, "_on_track_editor_pressed"))
 	_bind_button(btn_quad, Callable(self, "_on_quad_pressed"))
 	if btn_help != null:
 		btn_help.visible = false
@@ -166,20 +170,28 @@ func _apply_military_styling() -> void:
 	btn_dvr_replay.name = "ButtonDvrReplay"
 	vbox.add_child(btn_dvr_replay)
 
+	btn_acro_academy = Button.new()
+	btn_acro_academy.name = "ButtonAcroAcademy"
+	vbox.add_child(btn_acro_academy)
+
+	btn_track_editor = Button.new()
+	btn_track_editor.name = "ButtonTrackEditor"
+	vbox.add_child(btn_track_editor)
+
 	btn_quit = Button.new()
 	btn_quit.name = "ButtonQuit"
 	vbox.add_child(btn_quit)
 
-	# Ensure clean order: header -> title -> resume -> switch_drone -> dvr_replay -> controls -> touch_sticks -> hud_layout -> weather -> time_of_day -> quad -> options -> main_menu -> quit
-	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu, btn_quit]
+	# Ensure clean order: header -> title -> resume -> switch_drone -> dvr_replay -> acro_academy -> track_editor -> controls -> touch_sticks -> hud_layout -> weather -> time_of_day -> quad -> options -> main_menu -> quit
+	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_dvr_replay, btn_acro_academy, btn_track_editor, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu, btn_quit]
 	var order_idx := 0
 	for el in desired_order:
 		if el != null and el.get_parent() == vbox:
 			vbox.move_child(el, order_idx)
 			order_idx += 1
 
-	var pause_btn_height := 72.0 if mobile_ui else 44.0
-	var btn_list := [btn_resume, btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu, btn_quit]
+	var pause_btn_height := 64.0 if mobile_ui else 42.0
+	var btn_list := [btn_resume, btn_switch_drone, btn_dvr_replay, btn_acro_academy, btn_track_editor, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu, btn_quit]
 
 	for b in btn_list:
 		if b != null:
@@ -220,6 +232,15 @@ func _apply_military_styling() -> void:
 	btn_dvr_replay.icon = MenuIcons.icon_camera(VoltThemeScript.YELLOW if mobile_ui else Color(0.36, 0.85, 1.0), 22 if mobile_ui else 18)
 	btn_dvr_replay.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
+	btn_acro_academy.text = "  PRO ACRO ACADEMY (10 LESSONS)" if MenuUI.is_english() else "  АКАДЕМІЯ PRO ACRO (10 УРОКІВ)"
+	btn_acro_academy.icon = MenuIcons.icon_rates(VoltThemeScript.YELLOW if mobile_ui else Color(0.32, 0.92, 1.0), 22 if mobile_ui else 18)
+	btn_acro_academy.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_acro_academy.visible = (Global.play_mode != Global.PlayMode.COMBAT)
+
+	btn_track_editor.text = "  3D TRACK & MISSION EDITOR" if MenuUI.is_english() else "  3D-РЕДАКТОР ТРАС І МІСІЙ"
+	btn_track_editor.icon = MenuIcons.icon_sliders(VoltThemeScript.YELLOW if mobile_ui else Color(0.95, 0.85, 0.25), 22 if mobile_ui else 18)
+	btn_track_editor.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
 	btn_quad.text = "  РЕЙТИ ТА ЕКСПО БОРТУ"
 	btn_quad.icon = MenuIcons.icon_rates(sec_icon_col, 22 if mobile_ui else 18)
 	btn_quad.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -250,7 +271,7 @@ func _apply_military_styling() -> void:
 	if mobile_ui:
 		VoltThemeScript.apply_button_variant(btn_resume, "primary", 14)
 		btn_resume.add_theme_font_override("font", VoltThemeScript.font_display())
-		for b in [btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_dvr_replay, btn_acro_academy, btn_track_editor, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu]:
 			VoltThemeScript.apply_button_variant(b, "secondary", 12)
 		VoltThemeScript.apply_button_variant(btn_quit, "danger", 12)
 	else:
@@ -625,6 +646,22 @@ func _on_dvr_replay_pressed() -> void:
 	var opened := bool(scene.call("open_dvr_replay_studio", Callable(self, "_on_sub_menu_closed")))
 	if not opened:
 		show_menu(true)
+
+
+func _on_acro_academy_pressed() -> void:
+	var scene := get_tree().current_scene if get_tree() != null else null
+	if scene == null or not scene.has_method("open_acro_academy"):
+		return
+	_on_resume_pressed()
+	scene.call("open_acro_academy")
+
+
+func _on_track_editor_pressed() -> void:
+	var scene := get_tree().current_scene if get_tree() != null else null
+	if scene == null or not scene.has_method("open_track_editor"):
+		return
+	_on_resume_pressed()
+	scene.call("open_track_editor")
 
 
 func _on_switch_drone_pressed() -> void:

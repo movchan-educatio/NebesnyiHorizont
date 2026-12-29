@@ -39,6 +39,7 @@ function serializeRoom(room) {
       id: p.id,
       name: p.name,
       preset: p.preset,
+      design_code: p.designCode || "",
       is_host: p.id === room.hostId,
     });
   }
@@ -106,6 +107,7 @@ wss.on("connection", (ws) => {
     ws,
     name: "PILOT",
     preset: 0,
+    designCode: "",
     roomCode: null,
     alive: true,
   };
@@ -133,6 +135,9 @@ wss.on("connection", (ws) => {
         if (typeof msg.preset === "number") {
           peer.preset = Math.max(0, Math.min(32, Math.floor(msg.preset)));
         }
+        if (typeof msg.design_code === "string") {
+          peer.designCode = msg.design_code.trim().slice(0, 320);
+        }
         if (peer.roomCode && rooms.has(peer.roomCode)) {
           const room = rooms.get(peer.roomCode);
           broadcastRoom(room, { t: "room_update", room: serializeRoom(room) });
@@ -158,6 +163,9 @@ wss.on("connection", (ws) => {
         }
         if (typeof msg.preset === "number") {
           peer.preset = Math.max(0, Math.min(32, Math.floor(msg.preset)));
+        }
+        if (typeof msg.design_code === "string") {
+          peer.designCode = msg.design_code.trim().slice(0, 320);
         }
         const code = generateRoomCode();
         const room = {
@@ -193,6 +201,9 @@ wss.on("connection", (ws) => {
         }
         if (typeof msg.preset === "number") {
           peer.preset = Math.max(0, Math.min(32, Math.floor(msg.preset)));
+        }
+        if (typeof msg.design_code === "string") {
+          peer.designCode = msg.design_code.trim().slice(0, 320);
         }
         room.clients.set(peer.id, peer);
         peer.roomCode = code;
