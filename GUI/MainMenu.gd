@@ -12,11 +12,12 @@ const FRONTLINE_LEVELS := {
 	"oilrig": "res://sceneries/OilRigLevel.tscn",
 	"lis_forest_freestyle": "res://sceneries/LisLevel.tscn",
 	"ruins": "res://sceneries/RuinsLevel.tscn",
+	"mountain_dam": "res://sceneries/MountainDamLevel.tscn",
 }
 ## Steppe і Village видалені з гри. Нафтова платформа замінила Умань як
-## фрістайл-карту; Ліс і Руїни — повноцінні карти з усіма місіями.
+## фрістайл-карту; Ліс, Руїни та Гірська ГЕС — повноцінні карти з усіма місіями.
 const FREESTYLE_ONLY_MAPS := ["oilrig"]
-const SELECTABLE_MAPS := ["oilrig", "lis_forest_freestyle", "airport", "ruins"]
+const SELECTABLE_MAPS := ["oilrig", "lis_forest_freestyle", "airport", "ruins", "mountain_dam"]
 
 static func _is_freestyle_map(id: String) -> bool:
 	return FREESTYLE_ONLY_MAPS.has(id)
@@ -34,6 +35,7 @@ const SPECIAL_MISSIONS := [
 	{"id": 11, "code": "DUAL-11", "name": "Подвійний конвой", "name_en": "Dual Convoy Escort", "desc": "Супроводити дві дружні колони паралельними маршрутами", "desc_en": "Escort two friendly convoys along dual routes.", "diff": "Важка", "diff_en": "Hard", "col": Color("e2c276")},
 	{"id": 12, "code": "DAWN-12", "name": "Оборона до світанку", "name_en": "Hold Until Dawn", "desc": "Відбити нічний штурм опорного пункту до сходу сонця", "desc_en": "Defend the outpost against a night assault until sunrise.", "diff": "Важка", "diff_en": "Hard", "col": Color("c96f67")},
 	{"id": 13, "code": "SAR-13", "name": "Пошук і порятунок", "name_en": "Search & Rescue", "desc": "Знайти екіпаж, здійснити посадку в зоні та повернутися на базу", "desc_en": "Locate the crew, land in the rescue zone, and return to base.", "diff": "Середня", "diff_en": "Medium", "col": Color("79a58a")},
+	{"id": 14, "code": "REC-14", "name": "Розвідка → Удар", "name_en": "Recon -> Strike", "desc": "Знайти й позначити цілі (FLIR крізь дим), знищити мобільний РЕБ та всі HVT", "desc_en": "Spot HVTs with FLIR through smoke, neutralize Mobile EW and eliminate all targets.", "diff": "Важка", "diff_en": "Hard", "col": Color("c96f67")},
 ]
 const START_SCREEN := "res://GUI/StartScreen.tscn"
 const GRAPHICS_SCREEN := "res://GUI/GraphicsScreen.tscn"
@@ -682,6 +684,7 @@ func _build() -> void:
 		{"id": "lis_forest_freestyle", "uk": "Ліс", "en": "Forest"},
 		{"id": "airport", "uk": "Аеропорт", "en": "Airport"},
 		{"id": "ruins", "uk": "Руїни", "en": "Ruins"},
+		{"id": "mountain_dam", "uk": "Гірська ГЕС", "en": "Mountain Dam"},
 	]
 	_map_buttons.clear()
 	for md in map_defs:

@@ -10,6 +10,7 @@ const TracerScript = preload("res://combat/tracer.gd")
 const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
+const BattlefieldDirectorScript = preload("res://combat/battlefield_director.gd")
 
 @export var max_health := 320.0
 @export var points := 500
@@ -60,6 +61,9 @@ static var _shared_muzzle_core_mat: StandardMaterial3D = null
 var _muzzle_index := 0
 var _aim_yaw := 0.0
 var _demo_miss := false
+var _radar_cued := false
+var _radar_cue_pos := Vector3.ZERO
+var _eff_detect_range := 46.0
 
 
 func _ready() -> void:
@@ -130,11 +134,21 @@ func _physics_process(delta: float) -> void:
 
 	var dt := _visuals.tick(delta) if _visuals else 0.0
 	if not _can_engage():
-		if dt > 0.0 and _turret:
+		# Pre-slew turret toward radar-cued target even before direct visual fire lock!
+		if _radar_cued and _turret != null:
+			var to_cue := _radar_cue_pos - _turret.global_position
+			var flat_cue := Vector3(to_cue.x, 0.0, to_cue.z)
+			if flat_cue.length_squared() > 0.04:
+				var cue_yaw := wrapf(atan2(-flat_cue.x, -flat_cue.z) - global_rotation.y, -PI, PI)
+				_turret.rotation.y = lerp_angle(_turret.rotation.y, cue_yaw, clampf(delta * 4.5, 0.0, 1.0))
+				if _barrels != null:
+					var cue_pitch := clampf(atan2(to_cue.y, flat_cue.length()), -0.25, 1.25)
+					_barrels.rotation.x = lerp_angle(_barrels.rotation.x, cue_pitch, clampf(delta * 4.5, 0.0, 1.0))
+		elif dt > 0.0 and _turret:
 			_scan += dt
 			_turret.rotation.y = lerp_angle(_turret.rotation.y, 0.42 * sin(_scan * 0.58), dt)
 		_burst_left = 0
-		_recover = maxf(_recover, 0.45)
+		_recover = maxf(_recover, 0.28 if _radar_cued else 0.45)
 		return
 
 	var aligned := _aim_at_drone(delta)
@@ -165,15 +179,24 @@ func _can_engage() -> bool:
 	if _combat != null and _combat.has_method("can_take_damage"):
 		if not bool(_combat.call("can_take_damage")):
 			return false
-	return _los_clear and _distance <= detect_range and _distance > 4.0
+	return _los_clear and _distance <= maxf(_eff_detect_range, detect_range) and _distance > 4.0
 
 
 func _update_target() -> void:
 	_los_clear = false
+	_radar_cued = false
+	_eff_detect_range = detect_range
 	if _turret == null or _drone == null or not is_instance_valid(_drone):
 		return
+	var director := BattlefieldDirectorScript.find_in_tree(self)
+	if director != null:
+		var cue := director.query_shared_target(global_position)
+		if not cue.is_empty():
+			_radar_cued = true
+			_radar_cue_pos = cue["pos"] as Vector3
+			_eff_detect_range = detect_range * float(cue.get("range_mult", 1.22))
 	_distance = _turret.global_position.distance_to(_drone.global_position)
-	if _distance > detect_range:
+	if _distance > _eff_detect_range:
 		return
 	var world := get_world_3d()
 	if world == null:
@@ -183,6 +206,8 @@ func _update_target() -> void:
 		return
 	var from := _turret.global_position + Vector3.UP * 0.35
 	var target := _drone.global_position
+	if director != null and director.is_los_obscured_by_smoke(from, target, false):
+		return
 	_los_query.collision_mask = 1
 	_los_query.collide_with_areas = false
 	_los_query.exclude = [get_rid()]

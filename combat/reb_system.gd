@@ -14,6 +14,19 @@ extends Node3D
 
 signal link_updated(lq: float)
 signal failsafe_changed(active: bool)
+signal frequency_hopped(band_name: String, shield_sec: float)
+signal relay_state_changed(active: bool)
+
+const FHSS_BANDS: Array[String] = [
+	"915 MHz ELRS",
+	"868 MHz LORA",
+	"2.4 GHz FHSS",
+	"1.3 GHz VRX",
+	"5.8 GHz RACE",
+]
+const FHSS_BOOST_DURATION := 10.0
+const FHSS_COOLDOWN_SEC := 15.0
+const FHSS_JAM_REDUCTION := 0.65
 
 ## Pilot/home antenna position.  Set by the level after spawning.
 @export var home_position := Vector3.ZERO
@@ -47,6 +60,20 @@ var failsafe := false
 var distance_m := 0.0
 var blocked := false
 var in_ew := 0.0
+## EW 2.0: Dynamic mobile jammers (EW trucks, anti-drone rifles), Friendly Relay UAV & FHSS.
+var _dynamic_jammers: Dictionary = {}
+var mobile_ew_active := false
+var active_jammer_count := 0
+var relay_active := false
+var relay_node: Node3D = null
+var relay_distance_m := 0.0
+var _cached_relay_los := false
+var fhss_band_index := 0
+var fhss_band_name := "915 MHz ELRS"
+var fhss_boost_timer := 0.0
+var fhss_cooldown := 0.0
+var fhss_shield := 0.0
+var fhss_hop_count := 0
 ## False when the player disabled link limits in "Other settings".  The REB
 ## node then keeps reporting a perfect link so the drone can fly out of range.
 var limits_enabled := true
@@ -115,6 +142,74 @@ func add_ew_dome(pos: Vector3, radius: float = 200.0, strength: float = 0.85,
 		"fov": deg_to_rad(clampf(fov_deg, 10.0, 360.0)),
 	})
 	_build_mast(pos, directional)
+
+
+## EW 2.0: Register or update a live mobile jammer (EW Truck or Anti-Drone EW Rifle).
+## Automatically tracks the node's current world position and clears when destroyed/freed.
+func register_dynamic_jammer(jammer_id: String, emitter: Node3D, radius: float = 195.0,
+		strength: float = 0.88, directional: bool = false,
+		yaw_rad: float = 0.0, fov_deg: float = 65.0) -> void:
+	if jammer_id.is_empty() or emitter == null or not is_instance_valid(emitter):
+		return
+	_dynamic_jammers[jammer_id] = {
+		"node": emitter,
+		"radius": clampf(radius, 18.0, 500.0),
+		"strength": clampf(strength, 0.0, 1.0),
+		"directional": directional,
+		"yaw": yaw_rad,
+		"fov": deg_to_rad(clampf(fov_deg, 10.0, 360.0)),
+	}
+
+
+func unregister_dynamic_jammer(jammer_id: String) -> void:
+	if _dynamic_jammers.has(jammer_id):
+		_dynamic_jammers.erase(jammer_id)
+
+
+func get_dynamic_jammer_count() -> int:
+	return _dynamic_jammers.size()
+
+
+## EW 2.0: Frequency Hopping (FHSS) — jump to a clean radio channel to cut
+## hostile EW jamming effectiveness by 65% until enemy jammers re-lock.
+func trigger_frequency_hop() -> Dictionary:
+	if fhss_cooldown > 0.0:
+		return {
+			"ok": false,
+			"band": fhss_band_name,
+			"cooldown": fhss_cooldown,
+		}
+	fhss_band_index = (fhss_band_index + 1) % FHSS_BANDS.size()
+	fhss_band_name = FHSS_BANDS[fhss_band_index]
+	fhss_boost_timer = FHSS_BOOST_DURATION
+	fhss_cooldown = FHSS_COOLDOWN_SEC
+	fhss_shield = FHSS_JAM_REDUCTION
+	fhss_hop_count += 1
+	frequency_hopped.emit(fhss_band_name, fhss_boost_timer)
+	return {
+		"ok": true,
+		"band": fhss_band_name,
+		"shield_sec": fhss_boost_timer,
+		"cooldown": fhss_cooldown,
+	}
+
+
+func get_telemetry_summary() -> Dictionary:
+	return {
+		"lq": link_quality,
+		"in_ew": in_ew,
+		"blocked": blocked,
+		"failsafe": failsafe,
+		"relay_active": relay_active,
+		"fhss_band": fhss_band_name,
+		"fhss_shield": fhss_shield,
+		"fhss_boost_left": fhss_boost_timer,
+		"fhss_cooldown": fhss_cooldown,
+		"mobile_ew_active": mobile_ew_active,
+		"active_jammers": active_jammer_count,
+		"fiber_active": fiber_optic_active,
+		"fiber_remaining_m": fiber_remaining_m,
+	}
 
 
 ## A visible antenna mast at each jammer so the player can learn to avoid it.
@@ -226,22 +321,43 @@ func _physics_process(delta: float) -> void:
 		var custom_r := float(_drone.get("engineering_vtx_range_m"))
 		if custom_r > 100.0:
 			eff_range = custom_r
-	var distance_lq := clampf(1.0 - distance_m / maxf(eff_range, 1.0), 0.0, 1.0)
 
-	# 2. Terrain / tree-line occlusion.  The ray goes from the pilot antenna
-	# to the drone; a hit means the picture is behind a hill or a tree line.
+	# Tick FHSS timers
+	if fhss_boost_timer > 0.0:
+		fhss_boost_timer = maxf(fhss_boost_timer - delta, 0.0)
+		fhss_shield = FHSS_JAM_REDUCTION * clampf(fhss_boost_timer / 2.0, 0.25, 1.0) if fhss_boost_timer > 0.0 else 0.0
+	else:
+		fhss_shield = 0.0
+	if fhss_cooldown > 0.0:
+		fhss_cooldown = maxf(fhss_cooldown - delta, 0.0)
+
+	# 2. Terrain / tree-line occlusion & Friendly Relay UAV dual-path LOS.
+	var home_ant := home_position + Vector3.UP * antenna_height
 	_los_timer -= delta
 	if _los_timer <= 0.0:
 		_los_timer = 0.10
-		_cached_los = _line_of_sight(home_position + Vector3.UP * antenna_height, drone_pos)
-	var los := _cached_los
+		_cached_los = _line_of_sight(home_ant, drone_pos)
+		_cached_relay_los = _evaluate_relay_los(home_ant, drone_pos)
+	var prev_relay := relay_active
+	relay_active = _cached_relay_los and (not _cached_los or distance_m > eff_range * 0.55)
+	if relay_active != prev_relay:
+		relay_state_changed.emit(relay_active)
+
+	var los := _cached_los or relay_active
+	var effective_dist := distance_m
+	if relay_active:
+		eff_range *= 1.45
+		effective_dist = minf(distance_m, relay_distance_m * 0.85)
+	var distance_lq := clampf(1.0 - effective_dist / maxf(eff_range, 1.0), 0.0, 1.0)
+
 	var occlusion := 0.0
 	if not los:
 		occlusion = occlusion_loss * clampf(distance_m / 120.0, 0.25, 1.0)
 
-	# 3. EW domes: stronger near the centre, directional stations only inside
-	# their cone.  The zones can be disabled independently from range loss.
+	# 3. EW domes (static masts + EW 2.0 dynamic mobile EW trucks & anti-drone rifles).
 	var ew := 0.0
+	var dyn_ew_hit := false
+	var live_jammers := 0
 	if reb_zones_enabled:
 		for dome in ew_domes:
 			var dpos: Vector3 = dome.get("position", Vector3.ZERO)
@@ -249,6 +365,7 @@ func _physics_process(delta: float) -> void:
 			var d := drone_pos.distance_to(dpos)
 			if d > radius:
 				continue
+			live_jammers += 1
 			var falloff := 1.0 - d / radius
 			var s: float = float(dome.get("strength", 0.8)) * falloff
 			if bool(dome.get("directional", false)):
@@ -259,6 +376,45 @@ func _physics_process(delta: float) -> void:
 				if to_drone.length() > 0.01 and fwd.angle_to(to_drone.normalized()) > float(dome.get("fov", 1.2)) * 0.5:
 					s *= 0.15
 			ew = maxf(ew, s)
+
+		if not _dynamic_jammers.is_empty():
+			var dead_keys: Array[String] = []
+			for jid in _dynamic_jammers.keys():
+				var rec: Dictionary = _dynamic_jammers[jid] as Dictionary
+				var emitter: Variant = rec.get("node", null)
+				if not is_instance_valid(emitter) or not (emitter is Node3D) \
+						or not (emitter as Node3D).is_inside_tree() \
+						or (emitter as Node).get("is_destroyed") == true:
+					dead_keys.append(str(jid))
+					continue
+				var epos := (emitter as Node3D).global_position
+				var eradius := float(rec.get("radius", 195.0))
+				var ed := drone_pos.distance_to(epos)
+				if ed > eradius:
+					continue
+				live_jammers += 1
+				var efall := 1.0 - ed / eradius
+				var es := float(rec.get("strength", 0.88)) * efall
+				if bool(rec.get("directional", false)):
+					var to_d := drone_pos - epos
+					to_d.y = 0.0
+					var eyaw := float(rec.get("yaw", 0.0))
+					var efwd := Vector3(sin(eyaw), 0.0, cos(eyaw))
+					if to_d.length() > 0.01 and efwd.angle_to(to_d.normalized()) > float(rec.get("fov", 0.7)) * 0.5:
+						es *= 0.12
+				if es > 0.08:
+					dyn_ew_hit = true
+				ew = maxf(ew, es)
+			for dk in dead_keys:
+				_dynamic_jammers.erase(dk)
+
+	active_jammer_count = live_jammers
+	mobile_ew_active = dyn_ew_hit
+	# Relay elevation angle + active FHSS frequency hop mitigate enemy jamming!
+	if relay_active:
+		ew *= 0.75
+	if fhss_shield > 0.0:
+		ew *= (1.0 - fhss_shield)
 	ew = clampf(ew * ew_effect_scale, 0.0, 1.0)
 	in_ew = ew
 
@@ -436,6 +592,26 @@ func _apply_unlimited_link() -> void:
 	if _radio != null:
 		_radio.set("input_latency_frames", 0)
 	emit_signal("link_updated", link_quality)
+
+
+func _evaluate_relay_los(home_ant: Vector3, drone_pos: Vector3) -> bool:
+	if relay_node == null or not is_instance_valid(relay_node) or not relay_node.is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			relay_node = tree.get_first_node_in_group("friendly_relay_drone") as Node3D
+	if relay_node == null or not is_instance_valid(relay_node):
+		relay_distance_m = 0.0
+		return false
+	if relay_node.has_method("is_operational") and not bool(relay_node.call("is_operational")):
+		return false
+	var rpos: Vector3 = relay_node.call("get_relay_position") if relay_node.has_method("get_relay_position") else relay_node.global_position
+	var rrange: float = float(relay_node.call("get_relay_range_m")) if relay_node.has_method("get_relay_range_m") else 780.0
+	var d_home := home_ant.distance_to(rpos)
+	var d_drone := rpos.distance_to(drone_pos)
+	relay_distance_m = d_drone
+	if d_home > rrange or d_drone > rrange:
+		return false
+	return _line_of_sight(home_ant, rpos) and _line_of_sight(rpos, drone_pos)
 
 
 func _line_of_sight(from: Vector3, to: Vector3) -> bool:

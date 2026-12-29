@@ -52,6 +52,14 @@ const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_pro
 const WindFieldSystemScript := preload("res://scripts/level/wind_field_system.gd")
 const DvrRecorderScript := preload("res://scripts/replay/dvr_flight_recorder.gd")
 const DvrStudioScript := preload("res://scripts/replay/dvr_replay_studio.gd")
+const BattlefieldDirectorScript := preload("res://combat/battlefield_director.gd")
+const FriendlyRelayDroneScript := preload("res://combat/relay_drone.gd")
+const DayNightCycleScript := preload("res://scripts/level/day_night_cycle.gd")
+const ThermalVisionSystemScript := preload("res://scripts/level/thermal_vision_system.gd")
+const ReconStrikeChainScript := preload("res://combat/recon_strike_chain.gd")
+const ArmorHitboxScript := preload("res://combat/armor_hitbox.gd")
+const CareerProgressionScript := preload("res://scripts/career/career_progression.gd")
+const ContractManagerScript := preload("res://scripts/career/contract_manager.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -292,6 +300,11 @@ enum VisionMode { NORMAL = 0, NVG = 1, FLIR_WHITE_HOT = 2, FLIR_BLACK_HOT = 3 }
 var _vision_mode: VisionMode = VisionMode.NORMAL
 var _vision_overlay: ColorRect = null
 var _vision_material: ShaderMaterial = null
+var _battlefield_director: BattlefieldDirectorScript = null
+var _relay_drone: FriendlyRelayDroneScript = null
+var _day_night_cycle: DayNightCycleScript = null
+var _thermal_vision: ThermalVisionSystemScript = null
+var _recon_strike_chain: ReconStrikeChainScript = null
 var _thunder_timer: float = 14.0
 var _lightning_light: DirectionalLight3D = null
 var _lightning_flash_timer: float = 0.0
@@ -909,6 +922,7 @@ func _ready() -> void:
 	if _has_bomb_sight():
 		call_deferred("_setup_bomber_systems")
 	_setup_reb()
+	_setup_tactical_ops_v21()
 	_setup_dvr_recorder()
 	_update_hud()
 	_setup_weather()
@@ -5884,6 +5898,15 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 			"mlrs": target_label = _txt("РСЗВ", "MLRS")
 			"spaag": target_label = _txt("ЗЕНІТНА ППО", "MOBILE AA")
 			"recon_uav": target_label = _txt("БПЛА-РОЗВІДНИК", "RECON UAV")
+			"ew_truck":
+				target_label = _txt("МОБІЛЬНА СТАНЦІЯ РЕБ", "MOBILE EW TRUCK")
+				CareerProgressionScript.increment_stat("mobile_ew_kills", 1, true)
+				ContractManagerScript.report_event("mobile_ew_kill", 1)
+	if _vision_mode == VisionMode.FLIR_WHITE_HOT or _vision_mode == VisionMode.FLIR_BLACK_HOT:
+		CareerProgressionScript.increment_stat("flir_kills", 1, true)
+		ContractManagerScript.report_event("flir_kill", 1)
+		if _battlefield_director != null and _battlefield_director.active_smoke_count() > 0:
+			CareerProgressionScript.increment_stat("smoke_flir_kills", 1, true)
 	if Global.play_mode == Global.PlayMode.COMBAT:
 		var combat := get_node_or_null("CombatSystem")
 		if combat != null and combat.has_method("add_bonus_score"):
@@ -6017,6 +6040,14 @@ func _on_infantry_unit_destroyed(points: int, is_primary: bool, unit: Node3D = n
 		return
 	_kills["INF"] = int(_kills.get("INF", 0)) + 1
 	_score += points
+	if unit != null and is_instance_valid(unit):
+		var ivar := str(unit.get("variant"))
+		if ivar == "shotgun" or ivar == "ew_rifle":
+			CareerProgressionScript.increment_stat("cuas_kills", 1, true)
+			ContractManagerScript.report_event("cuas_kill", 1)
+	if _vision_mode == VisionMode.FLIR_WHITE_HOT or _vision_mode == VisionMode.FLIR_BLACK_HOT:
+		CareerProgressionScript.increment_stat("flir_kills", 1, true)
+		ContractManagerScript.report_event("flir_kill", 1)
 	var flash_msg := ""
 	if is_primary:
 		flash_msg = "%s %d/%d)" % [
@@ -6472,10 +6503,16 @@ func _setup_vision_overlay() -> void:
 
 
 func _apply_vision_mode() -> void:
+	var is_flir := (_vision_mode == VisionMode.FLIR_WHITE_HOT or _vision_mode == VisionMode.FLIR_BLACK_HOT)
+	if _thermal_vision != null and is_instance_valid(_thermal_vision):
+		_thermal_vision.set_vision_mode(int(_vision_mode))
 	if _vision_material != null:
 		_vision_material.set_shader_parameter("vision_mode", int(_vision_mode))
 		var gain := 4.6 if _weather == 3 else (1.65 if _weather == 2 else (1.35 if (_weather == 1 or _weather == 4) else 1.0))
+		if _day_night_cycle != null and is_instance_valid(_day_night_cycle):
+			gain = maxf(gain, _day_night_cycle.computed_night_gain)
 		_vision_material.set_shader_parameter("night_gain", gain)
+		_vision_material.set_shader_parameter("flir_physical_pass", 1.0 if is_flir else 0.0)
 	if _vision_overlay != null:
 		_vision_overlay.visible = (_vision_mode != VisionMode.NORMAL)
 	var fpv_ov := get_node_or_null("FPVOverlay") as CanvasLayer
@@ -7634,6 +7671,8 @@ func _spawn_special_mission(mission_id: int) -> void:
 			_setup_special_dawn_defense()
 		13:
 			_setup_special_sar_landing()
+		14:
+			_setup_special_recon_strike()
 
 	if mission_id >= 5 and mission_id <= 10:
 		_special_extract_beacon = _spawn_special_beacon(_special_extract_point,
@@ -9560,6 +9599,11 @@ func _setup_reb() -> void:
 				{"p": Vector2(-35, -30), "r": 185.0, "s": 0.84, "dir": false, "yaw": 0.0, "fov": 75.0},
 				{"p": Vector2(115, 72), "r": 205.0, "s": 0.88, "dir": true, "yaw": -145.0, "fov": 80.0},
 			]
+		"mountain_dam":
+			domes = [
+				{"p": Vector2(-115, -140), "r": 210.0, "s": 0.86, "dir": false, "yaw": 0.0, "fov": 75.0},
+				{"p": Vector2(125, -210), "r": 225.0, "s": 0.88, "dir": true, "yaw": -125.0, "fov": 85.0},
+			]
 		"village":
 			domes = [
 				{"p": Vector2(-52, -68), "r": 120.0, "s": 0.80, "dir": false, "yaw": 0.0, "fov": 70.0},
@@ -9607,6 +9651,147 @@ func _on_reb_failsafe(active: bool) -> void:
 		_set_flash("FAILSAFE — ВТРАЧЕНО ЗВ'ЯЗОК")
 	else:
 		_set_flash("ЗВ'ЯЗОК ВІДНОВЛЕНО")
+
+
+## Initializes Tactical Operations 2.0 systems: BattlefieldDirector,
+## Physical FLIR ThermalVisionSystem, Dynamic DayNightCycle, and Friendly Relay UAV.
+func _setup_tactical_ops_v21() -> void:
+	if _battlefield_director == null or not is_instance_valid(_battlefield_director):
+		_battlefield_director = BattlefieldDirectorScript.new()
+		_battlefield_director.name = "BattlefieldDirector"
+		add_child(_battlefield_director)
+		_battlefield_director.bda_reported.connect(_on_battlefield_bda)
+		_battlefield_director.radar_link_severed.connect(_on_radar_link_severed)
+	if _day_night_cycle == null or not is_instance_valid(_day_night_cycle):
+		_day_night_cycle = DayNightCycleScript.new()
+		_day_night_cycle.name = "DayNightCycle"
+		add_child(_day_night_cycle)
+		_day_night_cycle.bind_scene(self)
+	if _thermal_vision == null or not is_instance_valid(_thermal_vision):
+		_thermal_vision = ThermalVisionSystemScript.new()
+		_thermal_vision.name = "ThermalVisionSystem"
+		add_child(_thermal_vision)
+	# Deploy Friendly High-Altitude Relay UAV in Combat mode (especially critical in Mountain Dam canyon!)
+	if Global.play_mode == Global.PlayMode.COMBAT and (_relay_drone == null or not is_instance_valid(_relay_drone)):
+		_relay_drone = FriendlyRelayDroneScript.new()
+		_relay_drone.name = "FriendlyRelayDrone"
+		add_child(_relay_drone)
+		var relay_center := Vector3(0.0, 0.0, -140.0) if frontline_map == "mountain_dam" else Vector3.ZERO
+		var relay_alt := 175.0 if frontline_map == "mountain_dam" else 115.0
+		_relay_drone.configure_orbit(relay_center, 95.0, relay_alt, 0.20, 820.0)
+		if _reb != null and is_instance_valid(_reb):
+			_reb.relay_node = _relay_drone
+			if not _reb.relay_state_changed.is_connected(_on_relay_state_changed):
+				_reb.relay_state_changed.connect(_on_relay_state_changed)
+	# Spawn a Mobile EW Jamming Truck in mid/high combat sorties or EW Breach ops
+	if Global.play_mode == Global.PlayMode.COMBAT and (Global.combat_mission >= 2 or Global.special_mission in [6, 9, 14]):
+		var ew_pts: Array = [
+			Vector3(96.0, 0.0, -160.0), Vector3(138.0, 0.0, -245.0),
+		] if frontline_map == "mountain_dam" else [
+			Vector3(-92.0, 0.0, -45.0), Vector3(88.0, 0.0, -58.0),
+		]
+		_add_vehicle(Vehicle.Kind.TRUCK, ew_pts, 5.8, true, false, 0.0, true, "ew_truck")
+
+
+func _setup_special_recon_strike() -> void:
+	var hvts: Array[Node3D] = []
+	var is_dam := (frontline_map == "mountain_dam")
+	var tank_pts: Array = [Vector3(-110.0, 0.0, -135.0), Vector3(-148.0, 0.0, -210.0)] if is_dam \
+			else [Vector3(-96.0, 0.0, 28.0), Vector3(-35.0, 0.0, -28.0)]
+	var sam_pts: Array = [Vector3(108.0, 0.0, -155.0), Vector3(145.0, 0.0, -230.0)] if is_dam \
+			else [Vector3(82.0, 0.0, 42.0), Vector3(45.0, 0.0, -48.0)]
+	var ew_pts: Array = [Vector3(92.0, 0.0, -110.0), Vector3(122.0, 0.0, -190.0)] if is_dam \
+			else [Vector3(-18.0, 0.0, -68.0), Vector3(62.0, 0.0, -68.0)]
+	_add_vehicle(Vehicle.Kind.TANK, tank_pts, 5.2, true, true)
+	_add_vehicle(Vehicle.Kind.SAM, sam_pts, 5.5, true, true)
+	_add_vehicle(Vehicle.Kind.TRUCK, ew_pts, 5.5, true, true, 0.0, true, "ew_truck")
+	# Add C-UAS anti-drone guards (shotgunner + EW rifle operator)
+	var g1 := Vector3(-102.0, 0.0, -150.0) if is_dam else Vector3(-62.0, 0.0, 18.0)
+	var g2 := Vector3(102.0, 0.0, -170.0) if is_dam else Vector3(58.0, 0.0, 16.0)
+	_add_mission_infantry(g1, Vector3(1.0, 0.0, 0.0), 10.0, 1.3, false, "shotgun")
+	_add_mission_infantry(g2, Vector3(-1.0, 0.0, 0.0), 10.0, 1.2, false, "ew_rifle")
+
+	for node in get_tree().get_nodes_in_group("primary_combat_target"):
+		if node is Node3D and is_instance_valid(node):
+			hvts.append(node as Node3D)
+	if _recon_strike_chain == null or not is_instance_valid(_recon_strike_chain):
+		_recon_strike_chain = ReconStrikeChainScript.new()
+		_recon_strike_chain.name = "ReconStrikeChain"
+		_recon_strike_chain.add_to_group("recon_strike_chain")
+		add_child(_recon_strike_chain)
+		_recon_strike_chain.target_marked.connect(func(_t: Node3D, m: int, tot: int) -> void:
+			_set_flash(_txt("РОЗВІДКА: ЦІЛЬ ПОЗНАЧЕНО (%d/%d)", "RECON: HVT MARKED (%d/%d)") % [m, tot])
+		)
+		_recon_strike_chain.phase_changed.connect(func(ph: int) -> void:
+			if ph == ReconStrikeChainScript.Phase.STRIKE:
+				_set_flash(_txt("ФАЗА «УДАР»: ЗНИЩІТЬ УСІ ПОЗНАЧЕНІ HVT!", "STRIKE PHASE: ENGAGE ALL MARKED HVTs!"))
+		)
+		_recon_strike_chain.chain_completed.connect(func(summary: Dictionary) -> void:
+			_score += int(summary.get("bonus_score", 650))
+			_set_flash(_txt("ЛАНЦЮЖОК «РОЗВІДКА → УДАР» ЗАВЕРШЕНО! +650", "RECON -> STRIKE CHAIN COMPLETE! +650"))
+		)
+	var drone_n := get_node_or_null("Drone") as Node3D
+	var cam_n := get_viewport().get_camera_3d() if get_viewport() != null else null
+	_recon_strike_chain.start_chain(drone_n, hvts, cam_n)
+
+
+func _on_battlefield_bda(_unit: Node, bda: Dictionary) -> void:
+	var sub := str(bda.get("subsystem_effect", ""))
+	if not sub.is_empty():
+		_set_flash(ArmorHitboxScript.format_bda_toast(bda, MenuUI.is_english()))
+	match sub:
+		"MOBILITY_KILL", "ENGINE_FIRE":
+			CareerProgressionScript.increment_stat("bda_engine_hits", 1, true)
+			ContractManagerScript.report_event("bda_weakspot", 1)
+		"AMMO_COOKOFF":
+			CareerProgressionScript.increment_stat("bda_ammo_cookoffs", 1, true)
+			ContractManagerScript.report_event("bda_weakspot", 1)
+		"CAGE_BREACHED":
+			CareerProgressionScript.increment_stat("bda_cage_breaches", 1, true)
+			ContractManagerScript.report_event("cage_breach", 1)
+		"OPTICS_DESTROYED":
+			CareerProgressionScript.increment_stat("bda_optics_kills", 1, true)
+			ContractManagerScript.report_event("optics_disable", 1)
+
+
+func _on_radar_link_severed(_src: String) -> void:
+	_set_flash(_txt("РЛС-ЦІЛЕВКАЗАННЯ ВОРОГА ПОРУШЕНО!", "ENEMY RADAR HANDOFF SEVERED!"))
+
+
+func _on_relay_state_changed(active: bool) -> void:
+	if active:
+		CareerProgressionScript.increment_stat("relay_sorties", 1, true)
+		_set_flash(_txt("РЕТРАНСЛЯТОР LOS АКТИВНИЙ — ЗВ'ЯЗОК СТАБІЛЬНИЙ", "FRIENDLY RELAY LOS ACTIVE — LINK BRIDGED"))
+
+
+func cycle_time_of_day() -> String:
+	if _day_night_cycle == null or not is_instance_valid(_day_night_cycle):
+		return ""
+	_day_night_cycle.cycle_preset()
+	var lbl: String = _day_night_cycle.get_preset_label(MenuUI.is_english())
+	if _vision_material != null:
+		_vision_material.set_shader_parameter("night_gain", _day_night_cycle.computed_night_gain)
+	_set_flash((_txt("ЧАС ДОБИ: ", "TIME OF DAY: ")) + lbl)
+	return lbl
+
+
+func get_time_of_day_label(is_en: bool) -> String:
+	if _day_night_cycle != null and is_instance_valid(_day_night_cycle):
+		return _day_night_cycle.get_preset_label(is_en)
+	return "DAY (13:00)" if is_en else "ДЕНЬ (13:00)"
+
+
+func trigger_fhss_frequency_hop() -> Dictionary:
+	if _reb == null or not is_instance_valid(_reb) or not _reb.has_method("trigger_frequency_hop"):
+		return {"ok": false}
+	var res: Dictionary = _reb.call("trigger_frequency_hop") as Dictionary
+	if bool(res.get("ok", false)):
+		CareerProgressionScript.increment_stat("fhss_hops", 1, true)
+		ContractManagerScript.report_event("fhss_hop", 1)
+		_set_flash(_txt("FHSS СТРИБОК ЧАСТОТИ → %s (ЗАХИСТ РЕБ 10с)", "FHSS HOP → %s (EW SHIELD 10s)") % str(res.get("band", "")))
+	else:
+		_set_flash(_txt("FHSS ПЕРЕЗАРЯДКА: %.0fс", "FHSS COOLDOWN: %.0fs") % float(res.get("cooldown", 0.0)))
+	return res
 
 
 func notify_weapon_hit(killed: bool = false, wounded: bool = false, payload: bool = false) -> void:
@@ -13246,6 +13431,11 @@ func _update_hud() -> void:
 							_txt("ЕКІПАЖ", "CREW"), 1 if _special_index > 0 else 0,
 							_txt("БАЗА", "BASE"), 1 if _special_index > 1 else 0]
 						st_step = "2/2" if _special_index > 0 else "1/2"
+					14:
+						sdetail = _recon_strike_chain.get_hud_status(MenuUI.is_english()) \
+								if (_recon_strike_chain != null and is_instance_valid(_recon_strike_chain)) \
+								else _txt("РОЗВІДКА → УДАР", "RECON -> STRIKE")
+						st_step = "2/2" if (_recon_strike_chain != null and _recon_strike_chain.phase >= 2) else "1/2"
 					_:
 						sdetail = "%s %d/%d" % [
 							_txt("ЦІЛІ", "TARGETS"), _mission_targets_destroyed, _mission_targets_total]
@@ -13333,6 +13523,10 @@ func _input(event: InputEvent) -> void:
 			var next_w := (_weather + 1) % 5
 			GameSettings.hud_config["weather"] = next_w
 			GameSettings.save_hud_config()
+		elif event.keycode == KEY_F6:
+			cycle_time_of_day()
+		elif event.keycode == KEY_U:
+			trigger_fhss_frequency_hop()
 		elif event.keycode == KEY_J:
 			_rig_visible = not _rig_visible
 			if GameSettings != null:

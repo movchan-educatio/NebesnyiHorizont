@@ -98,6 +98,9 @@ const VARIANTS := {
 	"recon_uav": {"kind": Kind.SHAHED, "path": "res://Assets/vehicles/enemy_recon_uav.glb",
 		"size": 5.40, "yaw": 0.0, "box": Vector3(5.4, 1.25, 3.4),
 		"hp": 70.0, "points": 360, "tint": Color(0.96, 0.98, 1.0)},
+	"ew_truck": {"kind": Kind.TRUCK, "path": "res://Assets/vehicles/ural_4320.glb",
+		"size": 9.36, "yaw": PI, "box": Vector3(3.24, 4.10, 9.36),
+		"hp": 250.0, "points": 620, "tint": Color(0.84, 0.88, 0.80)},
 }
 const MLRS_SALVO_INTERVAL := 9.0
 const MLRS_ROCKETS := 6
@@ -111,6 +114,8 @@ const EnemyMarkingsScript = preload("res://combat/enemy_markings.gd")
 const HitFxScript = preload("res://combat/hit_fx.gd")
 const DestructionFxScript = preload("res://combat/destruction_fx.gd")
 const TerrainQueryScript = preload("res://scripts/util/terrain_height_query.gd")
+const ArmorHitboxScript = preload("res://combat/armor_hitbox.gd")
+const BattlefieldDirectorScript = preload("res://combat/battlefield_director.gd")
 
 @export var fire_range := 78.0
 @export var tracer_damage := 6.0
@@ -268,9 +273,16 @@ var _crash_fire: GPUParticles3D = null
 var _fire_cd := 1.0
 var _fx_nodes: Array[Node] = []
 var _cookoff_smoke: GPUParticles3D = null
+var _armor_hitbox: ArmorHitboxScript = null
+var _smoke_charges: int = 2
+var _smoke_cd: float = 0.0
+var _ew_jammer_id: String = ""
+var _ew_mast_node: Node3D = null
+var _radar_report_cd: float = 0.0
 
 
 func _exit_tree() -> void:
+	_unregister_mobile_ew()
 	if _engine_player != null and is_instance_valid(_engine_player):
 		_engine_player.stop()
 	if _track_player != null and is_instance_valid(_track_player):
@@ -374,6 +386,7 @@ func _ready() -> void:
 			_front = Breakage.new()
 			_front.mount(self, _variant_get("box", MODEL_BOX[kind]))
 	_setup_weak_spots()
+	_setup_armor_hitbox_and_ew()
 	if not hostile:
 		var beacon := MeshInstance3D.new()
 		beacon.name = "FriendlyConvoyBeacon"
@@ -571,6 +584,8 @@ func _build_body() -> void:
 				_radar = _vehicle_model.find_child("RadarDish", true, false) as Node3D
 			elif kind == Kind.SAM and variant != "oreshnik":
 				_attach_sam_radar_turret()
+			elif variant == "ew_truck":
+				_attach_mobile_ew_mast()
 			return
 	if MODEL_PATHS.has(kind):
 		var path: String = MODEL_PATHS[kind]
@@ -616,6 +631,91 @@ func _attach_sam_radar_turret() -> void:
 		_box(_radar, Vector3(0.28, 0.05, 0.22), Vector3(dx, 1.18, -0.06), hull)
 	_box(_radar, Vector3(2.15, 0.07, 0.08), Vector3(0, 1.05, -0.08), metal)
 	_box(_radar, Vector3(0.22, 0.22, 0.22), Vector3(0, 1.34, 0), light)
+
+
+func _attach_mobile_ew_mast() -> void:
+	if _ew_mast_node != null and is_instance_valid(_ew_mast_node):
+		return
+	var hull := _mat(Color(0.22, 0.26, 0.18), 0.78)
+	var metal := _mat(Color(0.18, 0.20, 0.22), 0.38, 0.72)
+	var beacon := _mat(Color(1.0, 0.16, 0.12), 0.25, 0.0, Color(1.0, 0.15, 0.08))
+	_ew_mast_node = Node3D.new()
+	_ew_mast_node.name = "MobileEwArray"
+	_ew_mast_node.position = Vector3(0.0, 2.35, 1.0)
+	add_child(_ew_mast_node)
+	_box(_ew_mast_node, Vector3(2.2, 1.25, 3.6), Vector3(0.0, 0.45, 0.0), hull)
+	_cyl(_ew_mast_node, 0.09, 3.4, Vector3(0.0, 2.2, 0.0), metal)
+	# Phased-array EW dome & twin cross-dipoles
+	_box(_ew_mast_node, Vector3(1.4, 0.42, 1.4), Vector3(0.0, 3.85, 0.0), metal)
+	_box(_ew_mast_node, Vector3(2.1, 0.08, 0.12), Vector3(0.0, 4.18, 0.0), metal)
+	_box(_ew_mast_node, Vector3(0.12, 0.08, 2.1), Vector3(0.0, 4.18, 0.0), metal)
+	_box(_ew_mast_node, Vector3(0.26, 0.26, 0.26), Vector3(0.0, 4.38, 0.0), beacon)
+	_radar = _ew_mast_node
+
+
+func _setup_armor_hitbox_and_ew() -> void:
+	var box: Vector3 = _variant_get("box", MODEL_BOX.get(kind, Vector3(3.0, 2.2, 6.0)))
+	var equip_cage := false
+	if hostile and variant != "ew_truck" and variant != "oreshnik" and not _is_air():
+		if kind == Kind.TANK or kind == Kind.BMP:
+			equip_cage = true
+		elif kind == Kind.SAM and Global.difficulty >= Global.Difficulty.OPERATOR:
+			equip_cage = true
+		elif kind == Kind.APC and Global.difficulty >= Global.Difficulty.ACE:
+			equip_cage = true
+	_armor_hitbox = ArmorHitboxScript.new()
+	_armor_hitbox.configure(kind, box, equip_cage)
+	if equip_cage:
+		_armor_hitbox.attach_cope_cage_mesh(self)
+	if kind in [Kind.TANK, Kind.BMP, Kind.APC, Kind.SAM]:
+		_smoke_charges = 2 if kind == Kind.TANK else 1
+	else:
+		_smoke_charges = 0
+	if variant == "ew_truck":
+		add_to_group("mobile_ew_vehicle")
+		_ew_jammer_id = "mobile_ew_%d" % get_instance_id()
+		_sync_mobile_ew()
+
+
+func _sync_mobile_ew() -> void:
+	if _ew_jammer_id.is_empty() or is_destroyed:
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var reb := tree.get_first_node_in_group("reb_system")
+	if reb != null and reb.has_method("register_dynamic_jammer"):
+		reb.call("register_dynamic_jammer", _ew_jammer_id, self, 205.0, 0.90, false, 0.0, 360.0)
+
+
+func _unregister_mobile_ew() -> void:
+	if _ew_jammer_id.is_empty():
+		return
+	var tree := get_tree()
+	if tree != null:
+		var reb := tree.get_first_node_in_group("reb_system")
+		if reb != null and reb.has_method("unregister_dynamic_jammer"):
+			reb.call("unregister_dynamic_jammer", _ew_jammer_id)
+	_ew_jammer_id = ""
+
+
+func get_armor_hitbox() -> ArmorHitboxScript:
+	return _armor_hitbox
+
+
+func try_deploy_smoke_screen() -> bool:
+	if is_destroyed or not hostile or _smoke_charges <= 0 or _smoke_cd > 0.0:
+		return false
+	if not (kind in [Kind.TANK, Kind.BMP, Kind.APC, Kind.SAM]):
+		return false
+	var director := BattlefieldDirectorScript.find_in_tree(self)
+	if director == null:
+		return false
+	_smoke_charges -= 1
+	_smoke_cd = 16.0
+	var fwd := -global_transform.basis.z
+	director.deploy_smoke_screen(get_parent() as Node3D, global_position, fwd, 12.0, 14.0)
+	return true
 
 
 func _build_fallback_hull(hull: StandardMaterial3D, dark: StandardMaterial3D,
@@ -2932,9 +3032,22 @@ func _combat_engage(delta: float) -> void:
 		return
 	if not hostile or is_destroyed or _combat_disabled():
 		return
+	if _smoke_cd > 0.0:
+		_smoke_cd = maxf(_smoke_cd - delta, 0.0)
+	if variant == "ew_truck":
+		_sync_mobile_ew()
 	if _spawn_fire_grace_active():
 		return
-	if kind == Kind.SHAHED or (kind == Kind.TRUCK and (fire_range <= 0.0 or variant == "mlrs")):
+	if kind == Kind.SHAHED or (kind == Kind.TRUCK and (fire_range <= 0.0 or variant == "mlrs" or variant == "ew_truck")):
+		# Recon UAVs still sweep & report radar detections to BattlefieldDirector
+		if variant == "recon_uav" and _drone != null and is_instance_valid(_drone):
+			_radar_report_cd -= delta
+			if _radar_report_cd <= 0.0 and global_position.distance_to(_drone.global_position) <= 280.0:
+				_radar_report_cd = 0.65
+				var dir_r := BattlefieldDirectorScript.find_in_tree(self)
+				if dir_r != null:
+					var d_vel := (_drone as RigidBody3D).linear_velocity if _drone is RigidBody3D else Vector3.ZERO
+					dir_r.report_radar_detection(self, _drone.global_position, d_vel, 0.92)
 		return
 	_fire_cd -= delta
 	if _drone == null or not is_instance_valid(_drone):
@@ -2962,8 +3075,31 @@ func _combat_engage(delta: float) -> void:
 		return
 	var to := _drone.global_position - muzzle
 	var dist := drone_dist
+	var director := BattlefieldDirectorScript.find_in_tree(self)
+	var optics_dead: bool = _armor_hitbox != null and bool(_armor_hitbox.optics_destroyed)
+	# Radar-equipped units broadcast target handoff to all allied AA/infantry
+	var is_radar_unit := (kind == Kind.SAM or variant == "spaag" or variant == "recon_uav")
+	if is_radar_unit and not optics_dead and dist <= maxf(fire_range * 1.55, 220.0):
+		_radar_report_cd -= delta
+		if _radar_report_cd <= 0.0 and director != null:
+			_radar_report_cd = 0.55
+			var d_vel := (_drone as RigidBody3D).linear_velocity if _drone is RigidBody3D else Vector3.ZERO
+			director.report_radar_detection(self, _drone.global_position, d_vel, 1.0)
+	# Non-radar armored vehicles gain cued detection range from friendly radar handoff
+	var eff_fire_range := fire_range
+	if optics_dead:
+		eff_fire_range *= 0.60
+	elif director != null:
+		var cue := director.query_shared_target(global_position)
+		if not cue.is_empty():
+			eff_fire_range *= float(cue.get("range_mult", 1.18))
+	# Pop tactical smoke screen if an armed strike drone dives close
+	if dist < 44.0 and _smoke_charges > 0 and _smoke_cd <= 0.0 and _drone is RigidBody3D:
+		var closing_spd := -((_drone as RigidBody3D).linear_velocity.dot(to.normalized()))
+		if closing_spd > 12.0:
+			try_deploy_smoke_screen()
 	_retreat_step = 0.0
-	if dist > fire_range or dist < 3.0:
+	if dist > eff_fire_range or dist < 3.0:
 		_retreating = false
 		return
 	_retreating = false
@@ -3034,6 +3170,8 @@ func _combat_engage(delta: float) -> void:
 		q.exclude = [get_rid()]
 		var hit := space.intersect_ray(q)
 		_los_to_drone = hit.is_empty() or hit.get("collider") == _drone
+		if _los_to_drone and director != null and director.is_los_obscured_by_smoke(muzzle, _drone.global_position, false):
+			_los_to_drone = false
 	if not _los_to_drone:
 		return
 	_engaging = true
@@ -3057,7 +3195,8 @@ func _combat_engage(delta: float) -> void:
 					rotation.y = lerp_angle(rotation.y, world_aim, clampf(delta * _turn_rate, 0.0, 1.0))
 				aim_ready = absf(angle_difference(rotation.y, world_aim)) <= 0.55
 	if aim_ready and _fire_cd <= 0.0:
-		_fire_cd = fire_interval + randf_range(-0.12, 0.20)
+		var cadence_mult := 1.85 if optics_dead else 1.0
+		_fire_cd = fire_interval * cadence_mult + randf_range(-0.12, 0.20)
 		var lead := Vector3.ZERO
 		if _drone is RigidBody3D:
 			lead = (_drone as RigidBody3D).linear_velocity * (dist / tracer_speed) * 0.8
@@ -3443,7 +3582,40 @@ func take_damage(amount: float, hit_position: Vector3 = Vector3.ZERO) -> void:
 	var multiplier := _weak_spot_multiplier(hit_position)
 	var armor_scale := _armor_mitigation(hit_position, multiplier)
 	var applied := amount * multiplier * armor_scale
+	var bda: Dictionary = {}
+	if _armor_hitbox != null and hit_position != Vector3.ZERO:
+		var raw_loc := to_local(hit_position)
+		# Normalize out node scale if vehicle was uniformly scaled in _ready
+		var bda_eval: Dictionary = _armor_hitbox.evaluate_hit(raw_loc, amount, raw_loc.y >= _armor_hitbox.hull_box.y * 0.85)
+		bda = bda_eval
+		# Blend modular ArmorHitbox evaluation cleanly (preserves strong weak-spot/cage mechanics)
+		applied = float(bda_eval.get("applied_damage", applied))
+		multiplier = maxf(multiplier, float(bda_eval.get("multiplier", 1.0)))
+		var b_pts := int(bda_eval.get("bonus_points", 0))
+		if b_pts > 0:
+			_bonus_points += b_pts
+		var sub_eff := str(bda_eval.get("subsystem_effect", ""))
+		if sub_eff == "MOBILITY_KILL" and hostile and not bool(get_meta("mobility_killed", false)):
+			_damage_speed_mult = 0.0
+			set_meta("mobility_killed", true)
+			var lvl_mk := _find_level_scene()
+			if lvl_mk != null and is_instance_valid(lvl_mk) and lvl_mk.has_method("_on_vehicle_mobility_kill"):
+				lvl_mk.call("_on_vehicle_mobility_kill", self)
+		elif sub_eff == "AMMO_COOKOFF":
+			set_meta("ammo_cookoff_hit", true)
+			if valid_parent:
+				ExplosionScript.spark_burst(parent, hit_position)
+		elif sub_eff == "OPTICS_DESTROYED":
+			_radar_spin = 0.0
+			set_meta("optics_destroyed", true)
+		elif sub_eff == "CAGE_BREACHED":
+			set_meta("cope_cage_breached", true)
+		var dir_bda := BattlefieldDirectorScript.find_in_tree(self)
+		if dir_bda != null:
+			dir_bda.report_bda(self, bda)
 	health = maxf(0.0, health - applied)
+	if health > 0.0 and hostile and _smoke_charges > 0 and _smoke_cd <= 0.0:
+		try_deploy_smoke_screen()
 	var hp_ratio := health / maxf(max_health, 1.0)
 	if hp_ratio < 0.68 and hp_ratio > 0.0 and not _smoke_started:
 		_smoke_started = true
@@ -3566,6 +3738,8 @@ func _destroy() -> void:
 	if is_destroyed or not is_instance_valid(self):
 		return
 	is_destroyed = true
+	_unregister_mobile_ew()
+	remove_from_group("mobile_ew_vehicle")
 	if _front:
 		_front.set_deferred(&"monitoring", false)
 	if is_instance_valid(_damage_fx):

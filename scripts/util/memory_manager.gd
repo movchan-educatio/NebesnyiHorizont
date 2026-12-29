@@ -16,6 +16,7 @@ const ALL_MAP_IDS: Array[String] = [
 	"ruins",
 	"oilrig",
 	"lis_forest_freestyle",
+	"mountain_dam",
 ]
 
 
@@ -46,6 +47,10 @@ static func on_level_exit(_map_id: String = "", purge_vram_caches: bool = true) 
 		["res://combat/destructible_landmark.gd", "reset_level_counters"],
 		["res://combat/weapon_fx.gd", "clear_level_pools"],
 		["res://combat/sfx.gd", "reset_level_counters"],
+		["res://combat/armor_hitbox.gd", "clear_static_caches"],
+		["res://combat/battlefield_director.gd", "clear_static_caches"],
+		["res://combat/relay_drone.gd", "clear_static_caches"],
+		["res://scripts/level/thermal_vision_system.gd", "clear_static_caches"],
 		["res://scripts/util/object_kit.gd", "clear_level_state"],
 		["res://scripts/util/world_detail.gd", "clear_level_state"],
 		["res://scripts/util/military_structures.gd", "clear_level_state"],
@@ -75,6 +80,9 @@ static func _purge_map_caches(map_id: String) -> void:
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/scatter_multimesh.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_freestyle_rings.gd", "clear_static_caches")
+		"mountain_dam":
+			_call_if_cached("res://sceneries/MountainDamLevel.gd", "clear_static_caches")
+			_call_if_cached("res://maps/mountain_dam/scripts/mountain_dam_builder.gd", "clear_static_caches")
 
 
 static func _purge_shared_caches(include_diorama: bool = true) -> void:

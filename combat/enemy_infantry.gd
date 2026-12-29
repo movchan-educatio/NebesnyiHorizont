@@ -27,6 +27,7 @@ const CombatSfxScript = preload("res://combat/sfx.gd")
 const HitFxScript = preload("res://combat/hit_fx.gd")
 const DestructionFxScript = preload("res://combat/destruction_fx.gd")
 const TerrainQueryScript = preload("res://scripts/util/terrain_height_query.gd")
+const BattlefieldDirectorScript = preload("res://combat/battlefield_director.gd")
 
 @export var max_health := 55.0
 @export var points := 150
@@ -171,19 +172,29 @@ var _run_lean_x := 0.0
 var _run_bank_z := 0.0
 var _prev_inf_yaw := 0.0
 var _sprint_bob_y := 0.0
+var _ew_gun_jammer_id := ""
+var _ew_gun_active := false
+var _radar_cued := false
+var _eff_detect_range := 142.0
 
 
-## Squads get a deterministic class mix: 55% assault, 25% heavy, 20% sniper.
-## Explicit variants from the level scripts are normalised but never overridden.
+func _exit_tree() -> void:
+	_clear_ew_rifle_beam()
+
+
 func _resolve_infantry_class() -> void:
 	if variant.is_empty():
 		var cls_roll := absi(get_instance_id()) % 20
-		if cls_roll < 11:
+		if cls_roll < 9:
 			variant = "assault"
-		elif cls_roll < 16:
+		elif cls_roll < 13:
 			variant = "heavy"
-		else:
+		elif cls_roll < 16:
 			variant = "sniper"
+		elif cls_roll < 18:
+			variant = "shotgun"
+		else:
+			variant = "ew_rifle"
 	else:
 		var raw := variant.strip_edges().to_lower()
 		if raw == "spetsnaz":
@@ -205,6 +216,29 @@ func _resolve_infantry_class() -> void:
 			burst_pause_min = 1.6
 			burst_pause_max = 2.4
 			points = maxi(points, 220)
+		"shotgun":
+			# Anti-drone C-UAS shotgunner: deadly close-range buckshot spread
+			max_health = maxf(max_health, 65.0)
+			detect_range = minf(detect_range, 62.0)
+			tracer_damage = 11.5
+			tracer_speed = 115.0
+			burst_shots = 2
+			shot_interval = 0.52
+			burst_pause_min = 1.15
+			burst_pause_max = 1.75
+			points = maxi(points, 240)
+			add_to_group("cuas_shotgun")
+		"ew_rifle":
+			# Anti-drone directional RF gun operator: projects live directional EW beam
+			max_health = maxf(max_health, 60.0)
+			detect_range = maxf(detect_range, 108.0)
+			tracer_damage = 0.0
+			burst_shots = 1
+			shot_interval = 0.45
+			burst_pause_min = 0.6
+			burst_pause_max = 0.9
+			points = maxi(points, 280)
+			add_to_group("cuas_ew_rifle")
 	health = max_health
 
 
@@ -260,6 +294,13 @@ func _ready() -> void:
 			burst_shots = 4
 	if variant == "sniper":
 		tracer_damage = maxf(tracer_damage * 1.25, 32.0)
+	elif variant == "shotgun":
+		detect_range = minf(detect_range, 62.0)
+		tracer_damage = 11.5
+		burst_shots = 2
+	elif variant == "ew_rifle":
+		detect_range = maxf(detect_range, 108.0)
+		tracer_damage = 0.0
 	# Mission 1 (TAC-01) slightly eases fire cadence for introductory sorties
 	# while keeping rifle hits genuinely dangerous (4-6 hits drops a drone).
 	if Global.play_mode == Global.PlayMode.COMBAT and Global.special_mission == 0 \
@@ -1666,8 +1707,13 @@ func _can_engage() -> bool:
 		return false
 	var controller := _drone.get_node_or_null("FlightController") as FlightController
 	if controller == null or not controller.state_armed:
+		if variant == "ew_rifle":
+			_clear_ew_rifle_beam()
 		return false
-	return _los_clear and _distance <= detect_range and _distance > 3.5
+	var ok := _los_clear and _distance <= maxf(_eff_detect_range, detect_range) and _distance > 3.5
+	if variant == "ew_rifle" and not ok:
+		_clear_ew_rifle_beam()
+	return ok
 
 
 func _has_clear_los(from: Vector3, target: Vector3, target_node: Node) -> bool:
@@ -1708,11 +1754,20 @@ func _has_clear_los(from: Vector3, target: Vector3, target_node: Node) -> bool:
 func _update_target() -> void:
 	_los_clear = false
 	_convoy_target = null
+	_radar_cued = false
+	_eff_detect_range = detect_range
+	var director := BattlefieldDirectorScript.find_in_tree(self)
+	if director != null:
+		var cue := director.query_shared_target(global_position)
+		if not cue.is_empty():
+			_radar_cued = true
+			_eff_detect_range = detect_range * float(cue.get("range_mult", 1.18))
 	var eye_h := lerpf(2.58, 1.38, _prone_pose)
 	var from := global_position + Vector3.UP * eye_h
 	if _drone != null and is_instance_valid(_drone):
 		_distance = global_position.distance_to(_drone.global_position)
-		if _distance <= detect_range and _has_clear_los(from, _drone.global_position, _drone):
+		var smoke_blocked := director != null and director.is_los_obscured_by_smoke(from, _drone.global_position, false)
+		if not smoke_blocked and _distance <= _eff_detect_range and _has_clear_los(from, _drone.global_position, _drone):
 			var fc := _drone.get_node_or_null("FlightController") as FlightController
 			if fc != null and fc.state_armed:
 				_los_clear = true
@@ -1720,6 +1775,8 @@ func _update_target() -> void:
 				return
 	else:
 		_distance = 1e9
+	if variant == "ew_rifle":
+		_clear_ew_rifle_beam()
 	if get_tree() != null:
 		for node in _cached_group("escort_convoy"):
 			var convoy := node as Node3D
@@ -1765,6 +1822,9 @@ func _aim_at_drone(delta: float) -> bool:
 func _fire() -> void:
 	if _muzzle == null:
 		return
+	if variant == "ew_rifle":
+		_emit_ew_rifle_beam()
+		return
 	if _detailed_rig != null:
 		_detailed_rig.kick()
 	if (not _mobile_visual_lod_enabled() or (not _using_proxy \
@@ -1784,6 +1844,24 @@ func _fire() -> void:
 		target += global_transform.basis.x.normalized() * 1.15
 	var dir := (target - muzzle_pos).normalized()
 	var acc_scale := maxf(Global.get_difficulty_enemy_accuracy_scale(), 0.25)
+	if variant == "shotgun":
+		# Anti-drone 12-gauge buckshot spread (5 fast pellets)
+		var tracer_parent_sg := get_parent()
+		var base_spread := 0.055 / acc_scale
+		for _p in range(5):
+			var pdir := (dir + Vector3(
+				randf_range(-1.0, 1.0),
+				randf_range(-1.0, 1.0),
+				randf_range(-1.0, 1.0)) * base_spread).normalized()
+			if tracer_parent_sg != null:
+				AATracer.acquire(tracer_parent_sg, muzzle_pos, pdir, tracer_speed,
+						0.0 if shooting_convoy else tracer_damage, self,
+						Color(1.0, 0.74, 0.28), 0.72, false, ["aa_tracer", "shotgun_pellet"],
+						Vector3.ZERO, true, true)
+		CombatSfxScript.play_rifle(get_parent(), muzzle_pos, -3.0)
+		_muzzle_flash_dir(muzzle_pos, dir)
+		_recoil = 0.20
+		return
 	var spread := (0.012 + _distance * 0.00045) / acc_scale
 	dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
 			randf_range(-1.0, 1.0)) * spread).normalized()
@@ -1972,9 +2050,40 @@ func _flash() -> void:
 			mesh.material_overlay = null
 
 
+func _emit_ew_rifle_beam() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var reb := tree.get_first_node_in_group("reb_system")
+	if reb == null or not reb.has_method("register_dynamic_jammer"):
+		return
+	if _ew_gun_jammer_id.is_empty():
+		_ew_gun_jammer_id = "ew_rifle_%d" % get_instance_id()
+	var yaw := rotation.y + PI
+	if _drone != null and is_instance_valid(_drone):
+		var to_d := _drone.global_position - global_position
+		to_d.y = 0.0
+		if to_d.length_squared() > 0.01:
+			yaw = atan2(to_d.x, to_d.z)
+	reb.call("register_dynamic_jammer", _ew_gun_jammer_id, self, detect_range + 15.0, 0.74, true, yaw, 34.0)
+	_ew_gun_active = true
+
+
+func _clear_ew_rifle_beam() -> void:
+	if not _ew_gun_active and _ew_gun_jammer_id.is_empty():
+		return
+	_ew_gun_active = false
+	var tree := get_tree()
+	if tree != null and not _ew_gun_jammer_id.is_empty():
+		var reb := tree.get_first_node_in_group("reb_system")
+		if reb != null and reb.has_method("unregister_dynamic_jammer"):
+			reb.call("unregister_dynamic_jammer", _ew_gun_jammer_id)
+
+
 func _destroy() -> void:
 	if is_destroyed:
 		return
+	_clear_ew_rifle_beam()
 	_alert_group(global_position)
 	is_destroyed = true
 	# The ragdoll death pose lives on the rig child and keeps animating; this

@@ -43,6 +43,7 @@ const MAP_META := [
 	{"id": "lis_forest_freestyle", "name": "ЛІС", "name_en": "FOREST", "tag": "ВСІ МІСІЇ", "tag_en": "ALL MISSIONS", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "79a58a"},
 	{"id": "airport", "name": "АЕРОПОРТ", "name_en": "AIRPORT", "tag": "ВСІ МІСІЇ", "tag_en": "ALL MISSIONS", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "e2c276"},
 	{"id": "ruins", "name": "РУЇНИ", "name_en": "RUINS", "tag": "ФРІСТАЙЛ + БОЙОВІ", "tag_en": "FREESTYLE + COMBAT", "diff": "СКЛАДНА", "diff_en": "HARD", "col": "e29a52"},
+	{"id": "mountain_dam", "name": "ГІРСЬКА ГЕС", "name_en": "MOUNTAIN DAM", "tag": "DAM DIVE + БОЙОВІ", "tag_en": "DAM DIVE + COMBAT", "diff": "СКЛАДНА", "diff_en": "HARD", "col": "58b4d1"},
 ]
 const FREESTYLE_ONLY_MAPS := ["oilrig"]
 
@@ -4411,7 +4412,7 @@ func _build_mobile_mission_strip(parent: VBoxContainer, is_en: bool) -> void:
 		strip.add_child(b)
 		_mission_buttons["tac:%d" % m_id] = b
 
-	for s_id in range(1, 14):
+	for s_id in range(1, 15):
 		var op_prefix := "OP" if is_en else "СО"
 		var b := _button("%s-%02d · %s" % [op_prefix, s_id, Global.get_special_mission_name(s_id)],
 				34, _selected_special == s_id)
@@ -4483,7 +4484,7 @@ func _refresh_mobile_mission_strip() -> void:
 			b.modulate = Color(1, 1, 1, 1 if unlocked else 0.45)
 			_apply_button_primary_style(b, _selected_special == 0 and _selected_mission == m_id)
 	var op_prefix := "OP" if is_en else "СО"
-	for s_id in range(1, 14):
+	for s_id in range(1, 15):
 		var b: Button = _mission_buttons.get("spec:%d" % s_id, null) as Button
 		if b != null:
 			var srec := Global.get_special_mission_record(s_id) if Global.has_method("get_special_mission_record") else {}
@@ -5010,6 +5011,7 @@ func _launch(combat_training: bool = false) -> void:
 		"oilrig": "res://sceneries/OilRigLevel.tscn",
 		"lis_forest_freestyle": "res://sceneries/LisLevel.tscn",
 		"ruins": "res://sceneries/RuinsLevel.tscn",
+		"mountain_dam": "res://sceneries/MountainDamLevel.tscn",
 	}
 	var launch_map := "ruins" if (_selected_mode == Global.PlayMode.TUTORIAL and not _is_freestyle_map(_selected_map) and _selected_map != "airport" and _selected_map != "ruins") else _selected_map
 	var path: String = scenes.get(launch_map, "res://sceneries/LisLevel.tscn")

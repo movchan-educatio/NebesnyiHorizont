@@ -94,6 +94,15 @@ func sample_wind(world_pos: Vector3, ground_y: float, weather: int,
 			alt_factor *= canopy_shield
 			var ridge_eddy := sin(world_pos.x * 0.025 + _time_accum * 1.3) * cos(world_pos.z * 0.025)
 			spatial_wake.y = ridge_eddy * 0.60 * clampf(agl / 24.0, 0.2, 1.0)
+		"canyon_dam":
+			# Mountain Hydro Dam: strong canyon venturi funneling + crest leeward downdraft on Dam Dive
+			base_dir = Vector3(0.18, 0.0, -0.98).normalized()
+			base_speed *= 1.18
+			var near_dam_face := clampf(1.0 - absf(world_pos.z + 18.0) / 48.0, 0.0, 1.0) * clampf(1.0 - absf(world_pos.x) / 155.0, 0.0, 1.0)
+			var canyon_jet := sin(world_pos.z * 0.024 + _time_accum * 1.8)
+			spatial_wake.x = canyon_jet * 1.25
+			spatial_wake.y = -1.65 * near_dam_face + cos(world_pos.x * 0.03 + _time_accum * 1.5) * 0.85
+			spatial_wake.z = cos(world_pos.y * 0.045 - _time_accum * 2.1) * 1.10 * near_dam_face
 
 	var gust := sin(_time_accum * 0.4) * 0.5 + sin(_time_accum * 1.1) * 0.3 + sin(_time_accum * 2.7) * 0.2
 	var turb_vec := Vector3(

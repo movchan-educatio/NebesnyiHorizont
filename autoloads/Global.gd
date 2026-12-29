@@ -2,6 +2,8 @@ extends Node
 
 const LocScript = preload("res://scripts/util/localization_manager.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
+const CareerProgressionScript = preload("res://scripts/career/career_progression.gd")
+const ContractManagerScript = preload("res://scripts/career/contract_manager.gd")
 
 signal game_mode_changed
 signal leaderboard_requested
@@ -59,6 +61,7 @@ const SPECIAL_MISSION_NAMES := {
 	11: "ПОДВІЙНИЙ КОНВОЙ",
 	12: "ОБОРОНА ДО СВІТАНКУ",
 	13: "ПОШУК І ПОРЯТУНОК",
+	14: "РОЗВІДКА → УДАР",
 }
 const SPECIAL_MISSION_NAMES_EN := {
 	1: "RECONNAISSANCE",
@@ -74,6 +77,7 @@ const SPECIAL_MISSION_NAMES_EN := {
 	11: "DUAL CONVOY ESCORT",
 	12: "HOLD UNTIL DAWN",
 	13: "SEARCH & RESCUE",
+	14: "RECON -> STRIKE",
 }
 
 
@@ -798,6 +802,17 @@ func get_daily_challenge() -> Dictionary:
 			"desc_ua": "Зачистка вузла ППО та бронегрупи на аеродромі",
 			"desc_en": "Clear air defense and armor around the abandoned airport",
 		},
+		{
+			"id": "daily_mountain_dam_dive",
+			"map": "mountain_dam",
+			"mode": PlayMode.TRAINING,
+			"mission": 1,
+			"bonus_score": 550,
+			"title_ua": "ГІРСЬКА ГЕС · DAM DIVE",
+			"title_en": "MOUNTAIN DAM DIVE",
+			"desc_ua": "Виконайте Dam Dive зі стіни ГЕС та пройдіть тунелі водоскидів",
+			"desc_en": "Execute a vertical Dam Dive and fly through the spillway tunnels",
+		},
 	]
 	var tpl: Dictionary = pool[seed_idx % pool.size()].duplicate(true)
 	var rec: Dictionary = campaign_records.get("daily_challenge", {})
@@ -915,7 +930,7 @@ func get_leaderboard_summary(is_en: bool = false) -> String:
 	var stars := campaign_stars_total()
 	for m_id in range(1, 5):
 		best_score = maxi(best_score, int(get_mission_record(m_id).get("best_score", 0)))
-	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle"]:
+	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle", "mountain_dam"]:
 		best_score = maxi(best_score, int(get_training_record(map_id).get("best_score", 0)))
 	var daily_streak := int(campaign_records.get("daily_challenge", {}).get("streak", 0))
 	if is_en:
@@ -934,9 +949,13 @@ func get_records_report(is_en: bool = false) -> String:
 	var rank_info := get_pilot_rank_info()
 	var xp := int(menu_settings.get("career_xp", 0))
 	var dc: Dictionary = campaign_records.get("daily_challenge", {})
-	lines.append("%s: %s (%d XP)" % [
+	CareerProgressionScript.sync_from_global(menu_settings, int(dc.get("streak", 0)))
+	lines.append("%s: [%s] %s (%d/%d · %d XP)" % [
 		"PILOT RANK" if is_en else "РАНГ ПІЛОТА",
+		str(rank_info.get("badge", "I")),
 		str(rank_info.get("rank_en" if is_en else "rank_ua", "")),
+		int(rank_info.get("rank_id", 1)),
+		int(rank_info.get("rank_total", 15)),
 		xp])
 	lines.append("%s: %d  (%s)" % [
 		"DAILY STREAK" if is_en else "ЩОДЕННА СЕРІЯ",
@@ -959,9 +978,9 @@ func get_records_report(is_en: bool = false) -> String:
 		else:
 			lines.append("  • TAC-0%d: —" % m_id)
 	lines.append("")
-	lines.append("SPECIAL OPS (1..13):" if is_en else "СПЕЦОПЕРАЦІЇ (1..13):")
+	lines.append("SPECIAL OPS (1..14):" if is_en else "СПЕЦОПЕРАЦІЇ (1..14):")
 	var any_spec := false
-	for sp_id in range(1, 14):
+	for sp_id in range(1, 15):
 		var srec := get_special_mission_record(sp_id)
 		if bool(srec.get("completed", false)):
 			any_spec = true
@@ -975,8 +994,9 @@ func get_records_report(is_en: bool = false) -> String:
 	var course_names := {
 		"airport": "Airport" if is_en else "Аеропорт", "ruins": "Ruins" if is_en else "Руїни",
 		"oilrig": "Oil Rig" if is_en else "Нафтова платформа", "lis_forest_freestyle": "Forest" if is_en else "Ліс",
+		"mountain_dam": "Mountain Dam" if is_en else "Гірська ГЕС",
 	}
-	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle"]:
+	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle", "mountain_dam"]:
 		var trec := get_training_record(map_id)
 		if bool(trec.get("completed", false)):
 			var finishes := int(trec.get("finishes", 0))
@@ -985,6 +1005,10 @@ func get_records_report(is_en: bool = false) -> String:
 				course_names.get(map_id, map_id.to_upper()), float(trec.get("best_time", 0.0)),
 				"★".repeat(maxi(1, int(trec.get("stars", 1)))),
 				str(trec.get("rank", trec.get("best_rank", "B"))), int(trec.get("best_score", 0))] + count)
+	lines.append("")
+	lines.append(ContractManagerScript.format_contracts_summary(is_en))
+	lines.append("")
+	lines.append(CareerProgressionScript.format_medals_report(is_en))
 	return "\n".join(lines)
 
 
@@ -996,37 +1020,12 @@ func open_game_center_leaderboard() -> void:
 	emit_signal("leaderboard_requested")
 
 
-const PILOT_RANKS := [
-	{"xp": 0, "ua": "КУРСАНТ", "en": "CADET"},
-	{"xp": 500, "ua": "МОЛ. ОПЕРАТОР", "en": "JR. OPERATOR"},
-	{"xp": 1500, "ua": "БОЙОВИЙ ПІЛОТ", "en": "COMBAT PILOT"},
-	{"xp": 3500, "ua": "СТАРШИЙ АС", "en": "SENIOR ACE"},
-	{"xp": 7000, "ua": "КОМАНДИР ЕСКАДРИЛЬЇ", "en": "SQUADRON LEAD"},
-]
+const PILOT_RANKS := CareerProgressionScript.RANKS
 
 
 func get_pilot_rank_info(xp_val: int = -1) -> Dictionary:
 	var xp: int = maxi(0, int(menu_settings.get("career_xp", 0))) if xp_val < 0 else maxi(0, xp_val)
-	var idx := 0
-	for i in range(PILOT_RANKS.size()):
-		if xp >= int(PILOT_RANKS[i]["xp"]):
-			idx = i
-	var rank: Dictionary = PILOT_RANKS[idx]
-	var cur_min := int(rank["xp"])
-	var next_xp := xp
-	var progress := 1.0
-	if idx + 1 < PILOT_RANKS.size():
-		next_xp = int(PILOT_RANKS[idx + 1]["xp"])
-		var span := maxi(1, next_xp - cur_min)
-		progress = clampf(float(xp - cur_min) / float(span), 0.0, 1.0)
-	return {
-		"xp": xp,
-		"rank_idx": idx,
-		"rank_ua": String(rank["ua"]),
-		"rank_en": String(rank["en"]),
-		"next_xp": next_xp,
-		"progress": progress,
-	}
+	return CareerProgressionScript.get_rank_info(xp)
 
 
 func record_sortie_career(xp_gain: int, kills: Dictionary = {},
@@ -1049,8 +1048,11 @@ func record_sortie_career(xp_gain: int, kills: Dictionary = {},
 	menu_settings["career_hits"] = maxi(0, int(menu_settings.get("career_hits", 0))) + maxi(0, hits)
 	menu_settings["career_drops"] = maxi(0, int(menu_settings.get("career_drops", 0))) + maxi(0, drops)
 	save_menu_settings()
+	var dc_streak := int(campaign_records.get("daily_challenge", {}).get("streak", 0))
+	var new_medals := CareerProgressionScript.sync_from_global(menu_settings, dc_streak)
 	var info := get_pilot_rank_info()
 	info["prev_rank_idx"] = prev_idx
 	info["promoted"] = int(info.get("rank_idx", 0)) > prev_idx
 	info["xp_gain"] = gained
+	info["new_medals"] = new_medals
 	return info

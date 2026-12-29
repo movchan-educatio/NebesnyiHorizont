@@ -22,6 +22,9 @@ static func get_map_brief(map_id: String, is_en: bool) -> String:
 		"oilrig":
 			return "Offshore Archipelago (3× 3.3 km): central rig 30-gate course, 4 satellite platforms & 3 sea tankers." \
 					if is_en else "Нафтова платформа (3× 3.3 км): траса 30 воріт, 4 супутні вишки й 3 танкери у відкритому морі."
+		"mountain_dam":
+			return "Mountain Hydro Dam & Canyon: 124 m vertical Dam Dive, 3 fly-through spillway tunnels, reservoir & tactical canyon plateaus." \
+					if is_en else "Гірська ГЕС / Каньйон: 124 м вертикальний Dam Dive, 3 наскрізні тунелі водоскидів, водосховище й бойові тераси."
 	return "Open tactical sector." if is_en else "Тактичний сектор."
 
 
@@ -389,7 +392,7 @@ static func _special_spec(special_id: int, is_en: bool) -> Dictionary:
 				"reward_coins": 400,
 				"reward_xp": 760,
 			}
-		_:
+		13:
 			return {
 				"code": "OP-13",
 				"title": "Combat SAR Landing" if is_en else "Рятувальна посадка SAR",
@@ -404,4 +407,20 @@ static func _special_spec(special_id: int, is_en: bool) -> Dictionary:
 				"fail_condition": "Hard crash or timeout." if is_en else "Критичне падіння борту або вичерпано час.",
 				"reward_coins": 320,
 				"reward_xp": 600,
+			}
+		_:
+			return {
+				"code": "OP-14",
+				"title": "Recon -> Strike Chain" if is_en else "Ланцюжок «Розвідка → Удар»",
+				"difficulty": "Hard" if is_en else "Складна",
+				"color": Color("c96f67"),
+				"stages": [
+					"1. Scan & mark all HVTs (FLIR cuts through smoke)" if is_en else "1. Знайти й позначити всі HVT (FLIR бачить крізь дим)",
+					"2. Neutralize Mobile EW & Radar handoff" if is_en else "2. Придушити мобільний РЕБ та РЛС-наведення",
+					"3. Strike and destroy all marked HVTs" if is_en else "3. Завдати удар та знищити всі позначені цілі",
+				],
+				"win_condition": "Mark all HVTs in Recon phase and eliminate them in Strike phase." if is_en else "Позначити всі HVT у фазі Розвідки та знищити у фазі Удару.",
+				"fail_condition": "All drones lost or timeout." if is_en else "Втрачено всі дрони або вичерпано час.",
+				"reward_coins": 460,
+				"reward_xp": 880,
 			}

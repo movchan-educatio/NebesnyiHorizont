@@ -7,6 +7,7 @@ uniform float thermal_sensitivity : hint_range(0.5, 3.0) = 1.4;
 uniform float scanline_strength : hint_range(0.0, 1.0) = 0.14;
 uniform float noise_strength : hint_range(0.0, 1.0) = 0.04;
 uniform float night_gain : hint_range(1.0, 12.0) = 1.0;
+uniform float flir_physical_pass : hint_range(0.0, 1.0) = 0.0;
 
 float pseudo_noise(vec2 co) {
 	return fract(sin(dot(co.xy, vec2(12.9898, 78.233))) * 43758.5453);
@@ -46,7 +47,14 @@ void fragment() {
 			float edge = clamp((lum - (ln + ls + lw + le) * 0.25) * gain * 2.5, -0.18, 0.24);
 			float warmth = clamp((c.r - c.b) * 1.45 + max(c.r - c.g, 0.0) * 0.70, 0.0, 1.0);
 			float sky_cool = clamp((c.b - c.r) * 1.60, 0.0, 1.0) * smoothstep(0.68, 0.05, uv.y);
-			float thermal = clamp(agc * 0.76 * (thermal_sensitivity * 0.75) + warmth * 0.36 - sky_cool * 0.28 + edge + noise * 0.35 + 0.06, 0.04, 0.98);
+			float base_thermal = clamp(agc * 0.76 * (thermal_sensitivity * 0.75) + warmth * 0.36 - sky_cool * 0.28 + edge + noise * 0.35 + 0.06, 0.04, 0.98);
+			// Physical FLIR signature pass: hot LWIR emitters (vehicles/infantry/fires) radiate high
+			// calibrated unshaded radiance even in total darkness & behind IR-transmissive smoke,
+			// while cold terrain stays subdued for razor-sharp target contrast.
+			float phys_cold = clamp(lum * 0.38 + edge * 0.65 - sky_cool * 0.22 + 0.07, 0.04, 0.52);
+			float phys_hot = smoothstep(0.68, 0.96, lum) * 0.98;
+			float phys_thermal = clamp(max(phys_cold, phys_hot) + noise * 0.30, 0.03, 0.99);
+			float thermal = mix(base_thermal, phys_thermal, flir_physical_pass);
 			float vig = clamp(1.0 - dist_from_center * 0.22, 0.0, 1.0);
 			if (vision_mode == 2) {
 				vec3 white_hot = mix(vec3(0.05, 0.06, 0.08), vec3(0.96, 0.97, 0.99), smoothstep(0.03, 0.95, thermal)) * vig;
