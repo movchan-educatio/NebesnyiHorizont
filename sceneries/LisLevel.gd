@@ -21,6 +21,7 @@ var _map_instance: Node3D = null
 var _water_mask: LisWaterMask = null
 var _sky_fill_light: DirectionalLight3D = null
 var _lis_outpost_exclusions: Array[Rect2] = []
+var _lis_structure_footprints: Array[Rect2] = []
 var _outer_ground := preload("res://maps/lis_forest_freestyle/scripts/lis_outer_ground.gd").new()
 var _outer_mesh: ArrayMesh
 var _dry_ground_accum := 0.0
@@ -48,6 +49,7 @@ static func clear_static_caches() -> void:
 
 func _exit_tree() -> void:
 	_lis_outpost_exclusions.clear()
+	_lis_structure_footprints.clear()
 	_outer_mesh = null
 	_outer_ground = null
 	_water_mask = null
@@ -137,6 +139,7 @@ func _load_map_async() -> void:
 			"RIVER MASK & HYDROPHYSICS…" if en else "РІЧКОВА МАСКА Й ГІДРОФІЗИКА…")
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
+	_collect_lis_structure_footprints()
 	var t_wat := Time.get_ticks_msec() - t_l
 	t_l = Time.get_ticks_msec()
 	await _yield_load_frame(80.0,
@@ -188,6 +191,7 @@ func _load_map() -> void:
 	FreestylePropsScript.populate(self, "forest", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 58, 48.0, 460.0)
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)
+	_collect_lis_structure_footprints()
 	LisAaaVisualsScript.build_lis_aaa_pass(
 			_map_instance,
 			get_node_or_null("Sun") as DirectionalLight3D,
@@ -890,12 +894,82 @@ func _special_ground_point(x: float, z: float) -> Vector3:
 	return Vector3(px, _find_ground_y(px, pz) + 0.05, pz)
 
 
+func _collect_lis_structure_footprints() -> void:
+	_lis_structure_footprints.clear()
+	for r in _lis_outpost_exclusions:
+		_lis_structure_footprints.append(r)
+	if _map_instance == null:
+		return
+	for group_name in ["Structures", "FreestyleGeometry"]:
+		var grp := _map_instance.get_node_or_null(group_name)
+		if grp == null:
+			continue
+		var stack: Array[Node] = [grp]
+		while not stack.is_empty():
+			var cur: Node = stack.pop_back()
+			if cur is MeshInstance3D:
+				var mi := cur as MeshInstance3D
+				if mi.mesh != null and mi.visible:
+					var nm := String(mi.name).to_lower()
+					if not nm.contains("ring") and not nm.contains("gate") and not nm.contains("bridge"):
+						var laabb := mi.mesh.get_aabb()
+						if laabb.size.length_squared() > 0.01:
+							var xf := mi.global_transform
+							var min_x := 1.0e9
+							var max_x := -1.0e9
+							var min_z := 1.0e9
+							var max_z := -1.0e9
+							var min_y := 1.0e9
+							for corner_i in range(8):
+								var c_pt := xf * laabb.get_endpoint(corner_i)
+								min_x = minf(min_x, c_pt.x)
+								max_x = maxf(max_x, c_pt.x)
+								min_z = minf(min_z, c_pt.z)
+								max_z = maxf(max_z, c_pt.z)
+								min_y = minf(min_y, c_pt.y)
+							var sx := max_x - min_x
+							var sz := max_z - min_z
+							if sx <= 85.0 and sz <= 85.0 and (sx >= 2.2 or sz >= 2.2):
+								var cx := 0.5 * (min_x + max_x)
+								var cz := 0.5 * (min_z + max_z)
+								var gy := 0.0
+								if _water_mask != null and _water_mask.ready_ok:
+									var t := _water_mask.sample_terrain(cx, cz)
+									gy = float(t.get("y", 0.0))
+								else:
+									gy = _find_ground_y(cx, cz)
+								# Skip overhead sky-arches high above vehicles; keep all ground-touching
+								# structures, ruin shells, stilted treehouses, watchtowers and ramps.
+								if min_y <= gy + 3.6:
+									_lis_structure_footprints.append(Rect2(min_x, min_z, sx, sz))
+			for ch in cur.get_children():
+				stack.append(ch)
+
+
+func _in_building_footprint(x: float, z: float, pad: float = 0.0) -> bool:
+	for r in _lis_structure_footprints:
+		if x >= r.position.x - pad and x <= r.end.x + pad \
+				and z >= r.position.y - pad and z <= r.end.y + pad:
+			return true
+	return super._in_building_footprint(x, z, pad)
+
+
 func _sanitize_ground_waypoints(wps: Array, closed_loop: bool = true) -> Array:
 	if wps.is_empty():
 		return wps
+	var base_wps: Array = wps
 	if _water_mask != null and _water_mask.ready_ok:
-		return _water_mask.build_dry_route(wps, true, closed_loop)
-	return super._sanitize_ground_waypoints(wps, closed_loop)
+		base_wps = _water_mask.build_dry_route(wps, true, closed_loop)
+	var seed_pts: Array[Vector3] = []
+	for wp in base_wps:
+		if wp is Vector3:
+			var v: Vector3 = wp as Vector3
+			seed_pts.append(Vector3(v.x, _find_ground_y(v.x, v.z), v.z))
+	if seed_pts.size() >= 2:
+		var planned := GroundRoutePlanner.plan_polyline(self, seed_pts, 5.2, MAP_GROUND_SAFE - 14.0, closed_loop)
+		if planned.size() >= 2:
+			return planned
+	return base_wps
 
 
 func _map_water_level() -> float:
@@ -989,17 +1063,39 @@ func _keep_unit_on_dry_bank(unit: Node3D, is_vehicle: bool) -> void:
 				else Vector3(target_x, _find_ground_y(target_x, p.z), p.z)
 		unit.global_position = Vector3(dry.x, dry.y + (0.1 if is_vehicle else 0.0), dry.z)
 	var inland_yaw := atan2(-inland_dir.x, -inland_dir.z)
-	unit.rotation.y = inland_yaw
 	if not is_vehicle:
-		unit.set("_patrol_dir", -float(unit.get("_patrol_dir")) if unit.get("_patrol_dir") != null else -1.0)
-		unit.set("_strafe_dir", -float(unit.get("_strafe_dir")) if unit.get("_strafe_dir") != null else -1.0)
+		unit.rotation.y = inland_yaw
+		var p_axis_v = unit.get("_patrol_axis")
+		var p_axis: Vector3 = p_axis_v if p_axis_v is Vector3 else Vector3(0.0, 0.0, 1.0)
+		var orig_v = unit.get("_patrol_origin")
+		var safe_orig := unit.global_position + inland_dir * 8.0
+		if absf(p_axis.x) > 0.65:
+			# Axis points toward the river bank; realign parallel to shore and anchor inland.
+			unit.set("_patrol_axis", Vector3(0.0, 0.0, 1.0))
+			unit.set("_patrol_origin", safe_orig)
+		else:
+			var dot_in := p_axis.dot(inland_dir)
+			if absf(dot_in) > 0.05:
+				unit.set("_patrol_dir", 1.0 if dot_in > 0.0 else -1.0)
+			if orig_v is Vector3:
+				var ov: Vector3 = orig_v as Vector3
+				if LisWaterMaskScript.distance_to_water_edge(ov.x, ov.z) < buf + 4.0:
+					unit.set("_patrol_origin", safe_orig)
 		if unit.get("_panic_dir") is Vector3:
 			unit.set("_panic_dir", inland_dir)
 	else:
-		var wps = unit.get("_waypoints")
-		if (wps is Array or wps is PackedVector3Array) and wps.size() > 0:
-			var idx: int = (int(unit.get("_wp_index")) if unit.get("_wp_index") != null else 0)
-			unit.set("_wp_index", (idx + 1) % wps.size())
+		# Steer gently inland instead of slamming yaw or blindly skipping waypoints every 0.25s.
+		unit.set("_water_detour_yaw", inland_yaw)
+		unit.set("_water_detour_left", 1.8)
+		if cur_wet:
+			unit.rotation.y = inland_yaw
+			var wps = unit.get("_waypoints")
+			if (wps is Array or wps is PackedVector3Array) and wps.size() > 1:
+				var idx: int = (int(unit.get("_wp_index")) if unit.get("_wp_index") != null else 0) % wps.size()
+				var wp: Vector3 = wps[idx]
+				if LisWaterMaskScript.distance_to_water_edge(wp.x, wp.z) < buf \
+						or Vector2(wp.x - p.x, wp.z - p.z).length() < 24.0:
+					unit.set("_wp_index", (idx + 1) % wps.size())
 
 
 func _find_lis_spawn() -> Dictionary:
@@ -1183,10 +1279,10 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			var heli_pts := _loop_waypoints(0.0, -10.0, 130.0, 8, 0.25)
 			_add_vehicle(Vehicle.Kind.HELI, heli_pts, randf_range(11.5, 13.5), true, true, randf_range(56.0, 68.0))
 			var sam_box := [
-				Vector3(140.0, 0.0, -55.0) + _mission_offset,
-				Vector3(215.0, 0.0, -55.0) + _mission_offset,
-				Vector3(215.0, 0.0, 75.0) + _mission_offset,
-				Vector3(140.0, 0.0, 75.0) + _mission_offset,
+				Vector3(145.0, 0.0, -170.0) + _mission_offset,
+				Vector3(230.0, 0.0, -170.0) + _mission_offset,
+				Vector3(230.0, 0.0, -55.0) + _mission_offset,
+				Vector3(145.0, 0.0, -55.0) + _mission_offset,
 			]
 			_add_vehicle(Vehicle.Kind.SAM, sam_box, 4.4, true, true)
 			if Global.difficulty == Global.Difficulty.ACE:
@@ -1215,7 +1311,7 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.SAM, m4_sam, 4.6, true, true)
 			if Global.difficulty != Global.Difficulty.RECRUIT:
 				var m4_bmp := [
-					Vector3(145.0, 0.0, -90.0), Vector3(220.0, 0.0, 70.0),
+					Vector3(145.0, 0.0, -145.0), Vector3(145.0, 0.0, 125.0),
 				]
 				_add_vehicle(Vehicle.Kind.BMP, m4_bmp, 9.2, true, true)
 			if Global.difficulty == Global.Difficulty.ACE:
@@ -1338,6 +1434,8 @@ func _spawn_special_mission(mission_id: int) -> void:
 			_setup_special_dawn_defense()
 		13:
 			_setup_special_sar_landing()
+		14:
+			_setup_special_recon_strike()
 
 	if mission_id >= 5 and mission_id <= 10:
 		_special_extract_beacon = _spawn_special_beacon(_special_extract_point,
@@ -1353,9 +1451,13 @@ func _build_lis_escort_route(raw_pts: Array) -> Array[Vector3]:
 	for p2 in raw_pts:
 		var v2: Vector2 = p2 as Vector2
 		seed_pts.append(_special_ground_point(v2.x, v2.y))
+	var dry := seed_pts
 	if _water_mask != null and _water_mask.ready_ok:
-		return _water_mask.build_dry_route(seed_pts, true, false)
-	return seed_pts
+		dry = _water_mask.build_dry_route(seed_pts, true, false)
+	var planned := GroundRoutePlanner.plan_polyline(self, dry, 5.6, MAP_GROUND_SAFE - 14.0, false)
+	if planned.size() >= 2:
+		return planned
+	return dry
 
 
 func _setup_special_escort() -> void:
@@ -1425,12 +1527,15 @@ func _update_escort_mission(delta: float, drone: Drone) -> void:
 	if _special_convoy_stall >= 4.0:
 		_special_convoy_stall = 0.0
 		_special_convoy_recoveries += 1
-		_special_convoy.call("escort_emergency_advance")
-		if _special_convoy_recoveries >= 4 and _water_mask != null and _water_mask.ready_ok:
+		if _special_convoy_recoveries >= 2:
 			_special_convoy_recoveries = 0
-			var reroute := _water_mask.build_dry_route([_special_convoy.global_position, _special_convoy_dest], true, false)
+			var reroute := GroundRoutePlanner.plan(self, _special_convoy.global_position, _special_convoy_dest, 5.2, MAP_GROUND_SAFE - 14.0)
 			if reroute.size() >= 2:
 				_special_convoy.call("set_waypoints", reroute)
+			else:
+				_special_convoy.call("escort_emergency_advance")
+		else:
+			_special_convoy.call("escort_emergency_advance")
 
 
 func _setup_special_dual_escort() -> void:
@@ -1490,7 +1595,16 @@ func _update_dual_escort_mission(delta: float, drone: Drone) -> void:
 			_special_convoy_stall = 0.0
 		if _special_convoy_stall >= 4.0:
 			_special_convoy_stall = 0.0
-			_special_convoy.call("escort_emergency_advance")
+			_special_convoy_recoveries += 1
+			if _special_convoy_recoveries >= 2:
+				_special_convoy_recoveries = 0
+				var reroute := GroundRoutePlanner.plan(self, _special_convoy.global_position, _special_convoy_dest, 5.2, MAP_GROUND_SAFE - 14.0)
+				if reroute.size() >= 2:
+					_special_convoy.call("set_waypoints", reroute)
+				else:
+					_special_convoy.call("escort_emergency_advance")
+			else:
+				_special_convoy.call("escort_emergency_advance")
 	if not b_arrived:
 		if _special_convoy_b_stall_anchor == Vector3.ZERO:
 			_special_convoy_b_stall_anchor = _special_convoy_b.global_position
@@ -1501,7 +1615,16 @@ func _update_dual_escort_mission(delta: float, drone: Drone) -> void:
 			_special_convoy_b_stall = 0.0
 		if _special_convoy_b_stall >= 4.0:
 			_special_convoy_b_stall = 0.0
-			_special_convoy_b.call("escort_emergency_advance")
+			_special_convoy_b_recoveries += 1
+			if _special_convoy_b_recoveries >= 2:
+				_special_convoy_b_recoveries = 0
+				var reroute_b := GroundRoutePlanner.plan(self, _special_convoy_b.global_position, _special_convoy_b_dest, 5.2, MAP_GROUND_SAFE - 14.0)
+				if reroute_b.size() >= 2:
+					_special_convoy_b.call("set_waypoints", reroute_b)
+				else:
+					_special_convoy_b.call("escort_emergency_advance")
+			else:
+				_special_convoy_b.call("escort_emergency_advance")
 
 
 func _spawn_special_strike(ew_breach: bool) -> void:
@@ -1649,3 +1772,19 @@ func _setup_reb() -> void:
 	super._setup_reb()
 	if _reb != null:
 		_reb.base_range_m = maxf(880.0, MAP_FLIGHT_BOUND * 2.6)
+
+
+func _ew_truck_route() -> Array:
+	return [
+		Vector3(-275.0, 0.0, -150.0), Vector3(-265.0, 0.0, 120.0),
+	]
+
+
+func _recon_strike_specs() -> Dictionary:
+	return {
+		"tank": [Vector3(-220.0, 0.0, -90.0), Vector3(-150.0, 0.0, 55.0)],
+		"sam": [Vector3(150.0, 0.0, -75.0), Vector3(215.0, 0.0, 65.0)],
+		"ew": [Vector3(-275.0, 0.0, -150.0), Vector3(-265.0, 0.0, 120.0)],
+		"g1": _special_ground_point(-165.0, 120.0),
+		"g2": _special_ground_point(170.0, 45.0),
+	}

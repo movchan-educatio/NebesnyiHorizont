@@ -2721,6 +2721,19 @@ func _find_dry_spot(x: float, z: float) -> Vector2:
 func _sanitize_ground_waypoints(wps: Array, closed_loop: bool = true) -> Array:
 	if wps.is_empty() or frontline_map.is_empty():
 		return wps
+	if frontline_map in ["ruins", "airport"]:
+		var seed_pts: Array = []
+		for wp in wps:
+			var v: Vector3 = wp as Vector3
+			var dry := _find_dry_spot(v.x, v.z)
+			seed_pts.append(Vector3(dry.x, _find_ground_y(dry.x, dry.y), dry.y))
+		var planned := GroundRoutePlanner.plan_polyline(self, seed_pts, 5.6, MAP_GROUND_SAFE - 14.0, closed_loop)
+		if planned.size() >= 2:
+			var res: Array = []
+			for p in planned:
+				res.append(p)
+			return res
+		return seed_pts
 	var cleaned: Array = []
 	for wp in wps:
 		var v: Vector3 = wp as Vector3
@@ -5608,39 +5621,64 @@ func _spread_away_from_existing(pos: Vector2, min_inf_dist: float,
 
 ## Only at spawn. The authored footprint tables miss some scaled roofs,
 ## and separation offsets can push a previously valid waypoint into a wall.
-func _open_vehicle_start(hint: Vector3) -> Vector3:
+func _open_vehicle_start(hint: Vector3, check_units: bool = true) -> Vector3:
 	var space := get_world_3d().direct_space_state
-	var hull := CylinderShape3D.new()
-	hull.radius = 4.2
-	hull.height = 2.8
-	var clearance := PhysicsShapeQueryParameters3D.new()
-	clearance.shape = hull
-	clearance.collision_mask = 1
+	if space == null:
+		return hint
 	var ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
 	var sky_offsets := [
 		Vector3.ZERO,
-		Vector3(4.2, 0.0, 0.0), Vector3(-4.2, 0.0, 0.0),
-		Vector3(0.0, 0.0, 4.2), Vector3(0.0, 0.0, -4.2),
-		Vector3(3.4, 0.0, 3.4), Vector3(-3.4, 0.0, -3.4),
+		Vector3(3.8, 0.0, 0.0), Vector3(-3.8, 0.0, 0.0),
+		Vector3(0.0, 0.0, 3.8), Vector3(0.0, 0.0, -3.8),
 	]
-	for i in 96:
-		var angle := i * 2.399963
-		var p := hint + Vector3(cos(angle), 0, sin(angle)) * (i * 1.6)
+	var max_bound := MAP_GROUND_SAFE - 14.0
+	for i in 120:
+		var angle := float(i) * 2.399963
+		var rad := 0.0 if i == 0 else (3.5 + float(i) * 1.65)
+		var p := hint + Vector3(cos(angle), 0.0, sin(angle)) * rad
+		if absf(p.x) > max_bound or absf(p.z) > max_bound:
+			continue
 		if not _is_ground_spot_clear(p.x, p.z):
 			continue
+		if _in_building_footprint(p.x, p.z, 5.5):
+			continue
+		if check_units:
+			var too_close := false
+			for inf in _infantry_units:
+				if is_instance_valid(inf) and Vector2(inf.global_position.x - p.x, inf.global_position.z - p.z).length_squared() < 169.0:
+					too_close = true
+					break
+			if too_close:
+				continue
+			for v in _vehicles:
+				if is_instance_valid(v) and int(v.kind) != Vehicle.Kind.HELI and int(v.kind) != Vehicle.Kind.SHAHED:
+					if Vector2(v.global_position.x - p.x, v.global_position.z - p.z).length_squared() < 324.0:
+						too_close = true
+						break
+			if too_close:
+				continue
 		var ground := Vector3(p.x, _find_ground_y(p.x, p.z), p.z)
-		clearance.transform.origin = ground + Vector3.UP * 1.95
-		if not space.intersect_shape(clearance, 1).is_empty():
+		if not GroundRoutePlanner.is_point_clear(self, ground, 4.8):
+			continue
+		# Ensure the vehicle has open exit corridors in at least 4 compass directions
+		# so it never spawns boxed into an alley between two buildings.
+		var clear_exits := 0
+		for ei in range(8):
+			var ea := TAU * float(ei) / 8.0
+			var ep := ground + Vector3(cos(ea) * 8.5, 0.0, sin(ea) * 8.5)
+			if GroundRoutePlanner.is_point_clear(self, ep, 4.0):
+				clear_exits += 1
+		if clear_exits < 4:
 			continue
 		var sky_clear := true
 		for off in sky_offsets:
 			ray.from = ground + off + Vector3.UP * 140.0
-			ray.to = ground + off + Vector3.UP * 0.65
+			ray.to = ground + off + Vector3.UP * 0.75
 			if not space.intersect_ray(ray).is_empty():
 				sky_clear = false
 				break
 		if sky_clear:
-			return p
+			return Vector3(p.x, ground.y, p.z)
 	push_warning("No clear vehicle approach near %s" % hint)
 	return hint
 
@@ -5731,15 +5769,31 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 			if not is_air and not shifted.is_empty():
 				var wp0: Vector3 = shifted[0]
 				var spread_xz := _spread_away_from_existing(
-					Vector2(wp0.x, wp0.z), 0.0, 28.0, 18.0, MAP_GROUND_SAFE - 14.0)
+					Vector2(wp0.x, wp0.z), 14.0, 28.0, 18.0, MAP_GROUND_SAFE - 14.0)
 				var delta_xz := Vector3(spread_xz.x - wp0.x, 0.0, spread_xz.y - wp0.z)
 				if delta_xz.length_squared() > 1.0:
 					for wi in range(shifted.size()):
 						shifted[wi] = _clamp_ground_vec3((shifted[wi] as Vector3) + delta_xz)
+			if not is_air and frontline_map in ["airport", "ruins", "lis_forest_freestyle"]:
+				for wi in range(shifted.size()):
+					shifted[wi] = _open_vehicle_start(shifted[wi] as Vector3, wi == 0)
 			if not is_air and not frontline_map.is_empty():
 				shifted = _sanitize_ground_waypoints(shifted, true)
-		if not is_air and frontline_map in ["airport", "ruins", "lis_forest_freestyle"]:
-			shifted[0] = _open_vehicle_start(shifted[0])
+		elif not is_air and frontline_map in ["airport", "ruins", "lis_forest_freestyle"] and not shifted.is_empty():
+			for wi in range(shifted.size()):
+				shifted[wi] = _open_vehicle_start(shifted[wi] as Vector3, wi == 0)
+			shifted = _sanitize_ground_waypoints(shifted, true)
+		if not is_air and shifted.size() == 2:
+			var a2: Vector3 = shifted[0]
+			var b2: Vector3 = shifted[1]
+			var span2 := Vector2(b2.x - a2.x, b2.z - a2.z)
+			if span2.length() < 32.0:
+				var dir2 := span2.normalized() if span2.length_squared() > 0.01 else Vector2(1.0, 0.0)
+				var ext := a2 + Vector3(dir2.x * 55.0, 0.0, dir2.y * 55.0)
+				ext = _clamp_ground_vec3(ext)
+				if frontline_map in ["airport", "ruins", "lis_forest_freestyle"]:
+					ext = _open_vehicle_start(ext, false)
+				shifted[1] = ext
 		waypoints = shifted
 	var vehicle := VEHICLE.new()
 	vehicle.kind = kind
@@ -5988,9 +6042,15 @@ func _open_infantry_position(hint: Vector3) -> Vector3:
 			continue
 		var occupied := false
 		for unit in _infantry_units:
-			if is_instance_valid(unit) and Vector2(unit.global_position.x - point.x, unit.global_position.z - point.z).length_squared() < 4.0:
+			if is_instance_valid(unit) and Vector2(unit.global_position.x - point.x, unit.global_position.z - point.z).length_squared() < 9.0:
 				occupied = true
 				break
+		if not occupied:
+			for veh in _vehicles:
+				if is_instance_valid(veh) and int(veh.kind) != Vehicle.Kind.HELI and int(veh.kind) != Vehicle.Kind.SHAHED:
+					if Vector2(veh.global_position.x - point.x, veh.global_position.z - point.z).length_squared() < 144.0:
+						occupied = true
+						break
 		if occupied:
 			continue
 		var pos := EnemyRiflemanScript.open_spawn(self, space, point)
@@ -6045,6 +6105,11 @@ func _add_mission_infantry(pos: Vector3, patrol_axis: Vector3, patrol_dist: floa
 	var dir := patrol_axis.normalized() if patrol_axis.length_squared() > 0.001 else Vector3.FORWARD
 	unit.rotation = Vector3(0.0, atan2(-dir.x, -dir.z), 0.0)
 	unit.set_patrol(ground_pos, dir, patrol_dist, patrol_spd)
+	if not bool(unit.call("_can_step", dir, 0.85)) and not bool(unit.call("_can_step", -dir, 0.85)):
+		unit.call("_reanchor_open_patrol")
+		var open_ax: Vector3 = unit.get("_patrol_axis")
+		if open_ax.length_squared() > 0.001:
+			unit.rotation = Vector3(0.0, atan2(-open_ax.x, -open_ax.z), 0.0)
 	_register_objective(unit, count_as_primary)
 	_infantry_units.append(unit)
 	unit.destroyed.connect(_on_infantry_unit_destroyed.bind(count_as_primary, unit))
@@ -8466,19 +8531,36 @@ func _spawn_extended_mission_reinforcements(mission_id: int) -> void:
 	var variants := ["assault", "heavy", "sniper", "spetsnaz"]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("ext_mission_%d_%s" % [mission_id, frontline_map])
+	var max_r := clampf(MAP_GROUND_SAFE - 65.0, 120.0, 320.0)
+	var min_r := minf(160.0, max_r * 0.65)
 	for i in range(extra_inf):
 		var ang := (float(i) / maxf(float(extra_inf), 1.0)) * TAU + rng.randf_range(-0.35, 0.35)
-		var dist := rng.randf_range(160.0, 320.0)
+		var dist := rng.randf_range(min_r, max_r)
 		var p := _special_ground_point(cos(ang) * dist, sin(ang) * dist)
 		var ivar: String = variants[(mission_id + i) % variants.size()]
 		var pang := rng.randf() * TAU
 		_add_mission_infantry(p, Vector3(cos(pang), 0.0, sin(pang)), rng.randf_range(14.0, 24.0), rng.randf_range(1.0, 1.3), true, ivar)
+	var v_max_r := clampf(MAP_GROUND_SAFE - 85.0, 120.0, 320.0)
+	var v_min_r := minf(180.0, v_max_r * 0.65)
 	for v_i in range(extra_veh):
 		var ang := rng.randf_range(0.0, TAU)
-		var dist := rng.randf_range(190.0, 340.0)
-		var c := _special_ground_point(cos(ang) * dist, sin(ang) * dist)
-		var side := Vector3(-sin(ang), 0.0, cos(ang)) * 55.0
-		var box := [c - side, c + side, c + side + Vector3(0, 0, 22), c - side + Vector3(0, 0, 22)]
+		var dist := rng.randf_range(v_min_r, v_max_r)
+		var raw_x := cos(ang) * dist
+		var raw_z := sin(ang) * dist
+		if frontline_map == "lis_forest_freestyle" and absf(raw_x) < 140.0:
+			raw_x = 165.0 if (v_i % 2 == 0) else -175.0
+		var c := _open_vehicle_start(_special_ground_point(raw_x, raw_z), true)
+		var side: Vector3
+		var ortho: Vector3
+		if frontline_map == "lis_forest_freestyle":
+			# Keep patrol loop along a single dry river bank so vehicles never ping-pong across the stream.
+			var bank_sign := 1.0 if c.x >= 0.0 else -1.0
+			side = Vector3(0.0, 0.0, 52.0)
+			ortho = Vector3(bank_sign * 34.0, 0.0, 0.0)
+		else:
+			side = Vector3(-sin(ang), 0.0, cos(ang)) * 48.0
+			ortho = Vector3(cos(ang), 0.0, sin(ang)) * 38.0
+		var box := [c - side, c + side, c + side + ortho, c - side + ortho]
 		var kind := Vehicle.Kind.TANK if (mission_id >= 11 and v_i == 0) else Vehicle.Kind.APC
 		_add_vehicle(kind, box, rng.randf_range(4.8, 6.2), true, true)
 
@@ -9692,25 +9774,42 @@ func _setup_tactical_ops_v21() -> void:
 			_reb.relay_node = _relay_drone
 			if not _reb.relay_state_changed.is_connected(_on_relay_state_changed):
 				_reb.relay_state_changed.connect(_on_relay_state_changed)
-	# Spawn a Mobile EW Jamming Truck in mid/high combat sorties or EW Breach ops
-	if Global.play_mode == Global.PlayMode.COMBAT and (Global.combat_mission >= 2 or Global.special_mission in [6, 9, 14]):
-		var ew_pts: Array = [
-			Vector3(-92.0, 0.0, -45.0), Vector3(88.0, 0.0, -58.0),
-		]
-		_add_vehicle(Vehicle.Kind.TRUCK, ew_pts, 5.8, true, false, 0.0, true, "ew_truck")
+	# Spawn a Mobile EW Jamming Truck in mid/high campaign sorties or EW Breach ops
+	# (OP-14 spawns its own HVT ew_truck inside _setup_special_recon_strike).
+	if Global.play_mode == Global.PlayMode.COMBAT \
+			and ((Global.special_mission == 0 and Global.combat_mission >= 2) \
+			or Global.special_mission in [6, 9]):
+		_add_vehicle(Vehicle.Kind.TRUCK, _ew_truck_route(), 5.8, true, false, 0.0, true, "ew_truck")
+
+
+func _ew_truck_route() -> Array:
+	return [
+		Vector3(-92.0, 0.0, -45.0), Vector3(88.0, 0.0, -58.0),
+	]
+
+
+func _recon_strike_specs() -> Dictionary:
+	return {
+		"tank": [Vector3(-96.0, 0.0, 28.0), Vector3(-35.0, 0.0, -28.0)],
+		"sam": [Vector3(82.0, 0.0, 42.0), Vector3(45.0, 0.0, -48.0)],
+		"ew": [Vector3(-18.0, 0.0, -68.0), Vector3(62.0, 0.0, -68.0)],
+		"g1": Vector3(-62.0, 0.0, 18.0),
+		"g2": Vector3(58.0, 0.0, 16.0),
+	}
 
 
 func _setup_special_recon_strike() -> void:
 	var hvts: Array[Node3D] = []
-	var tank_pts: Array = [Vector3(-96.0, 0.0, 28.0), Vector3(-35.0, 0.0, -28.0)]
-	var sam_pts: Array = [Vector3(82.0, 0.0, 42.0), Vector3(45.0, 0.0, -48.0)]
-	var ew_pts: Array = [Vector3(-18.0, 0.0, -68.0), Vector3(62.0, 0.0, -68.0)]
+	var specs := _recon_strike_specs()
+	var tank_pts: Array = specs.get("tank", [Vector3(-96.0, 0.0, 28.0), Vector3(-35.0, 0.0, -28.0)])
+	var sam_pts: Array = specs.get("sam", [Vector3(82.0, 0.0, 42.0), Vector3(45.0, 0.0, -48.0)])
+	var ew_pts: Array = specs.get("ew", [Vector3(-18.0, 0.0, -68.0), Vector3(62.0, 0.0, -68.0)])
 	_add_vehicle(Vehicle.Kind.TANK, tank_pts, 5.2, true, true)
 	_add_vehicle(Vehicle.Kind.SAM, sam_pts, 5.5, true, true)
 	_add_vehicle(Vehicle.Kind.TRUCK, ew_pts, 5.5, true, true, 0.0, true, "ew_truck")
 	# Add C-UAS anti-drone guards (shotgunner + EW rifle operator)
-	var g1 := Vector3(-62.0, 0.0, 18.0)
-	var g2 := Vector3(58.0, 0.0, 16.0)
+	var g1: Vector3 = specs.get("g1", Vector3(-62.0, 0.0, 18.0))
+	var g2: Vector3 = specs.get("g2", Vector3(58.0, 0.0, 16.0))
 	_add_mission_infantry(g1, Vector3(1.0, 0.0, 0.0), 10.0, 1.3, false, "shotgun")
 	_add_mission_infantry(g2, Vector3(-1.0, 0.0, 0.0), 10.0, 1.2, false, "ew_rifle")
 

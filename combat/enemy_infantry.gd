@@ -134,6 +134,14 @@ var _patrol_speed := 0.0
 var _patrol_dir := 1.0
 var _patrol_flip_cd := 0.0
 var _patrol_pause_timer := 0.0
+var _patrol_avoid_side := 1.0
+var _patrol_avoid_timer := 0.0
+var _patrol_avoid_dir := Vector3.ZERO
+var _patrol_stuck_anchor := Vector3.ZERO
+var _patrol_stuck_timer := 0.0
+var _patrol_reanchor_strikes := 0
+var _patrol_recent_flips := 0
+var _patrol_flip_window := 0.0
 var _advance_block_cd := 0.0
 var _panic_state := 0          # 0 calm, 1 scattering/seeking cover, 2 in cover
 var _panic_timer := 0.0
@@ -954,6 +962,13 @@ func set_patrol(origin: Vector3, axis: Vector3, distance: float, speed: float) -
 	_patrol_range = maxf(0.5, distance) * (0.85 + 0.075 * float(lane_seed % 5))
 	_patrol_speed = speed
 	_patrol_dir = -1.0 if lane_seed % 2 == 1 else 1.0
+	_patrol_avoid_side = -1.0 if (lane_seed % 3 == 0) else 1.0
+	_patrol_avoid_timer = 0.0
+	_patrol_avoid_dir = Vector3.ZERO
+	_patrol_stuck_anchor = origin
+	_patrol_stuck_timer = 0.0
+	_patrol_recent_flips = 0
+	_patrol_flip_window = 0.0
 
 
 func _can_step(move_dir: Vector3, step_len: float) -> bool:
@@ -1011,11 +1026,14 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 				if next_h < wl + 0.34 and next_h <= cur_h:
 					return false
 	if scene != null and scene.has_method("_in_building_footprint"):
-		if bool(scene.call("_in_building_footprint", to.x, to.z, 0.75)):
+		var cur_in_fp := bool(scene.call("_in_building_footprint", global_position.x, global_position.z, 0.75))
+		var next_in_fp := bool(scene.call("_in_building_footprint", to.x, to.z, 0.75))
+		if next_in_fp and not cur_in_fp:
 			return false
-		var mid := global_position.lerp(to, 0.5)
-		if bool(scene.call("_in_building_footprint", mid.x, mid.z, 0.60)):
-			return false
+		if not cur_in_fp:
+			var mid := global_position.lerp(to, 0.5)
+			if bool(scene.call("_in_building_footprint", mid.x, mid.z, 0.60)):
+				return false
 	_ensure_ray_queries()
 	_ray_exclude.clear()
 	_ray_exclude.append(get_rid())
@@ -1024,27 +1042,39 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 	_step_query.collision_mask = 0xFFFFFFFF
 	_step_side_query.collision_mask = 0xFFFFFFFF
 	var probe_len := step_len + 0.65
+	var end_y := global_position.y
+	if scene != null and scene.get("frontline_map") != null \
+			and String(scene.get("frontline_map")) == "lis_forest_freestyle" \
+			and scene.has_method("_find_ground_y"):
+		end_y = float(scene.call("_find_ground_y",
+				global_position.x + move_dir.x * probe_len,
+				global_position.z + move_dir.z * probe_len))
+		# Reject cliff faces (>~37 deg) while letting gentle forest slopes pass cleanly.
+		if absf(end_y - global_position.y) > maxf(0.85, probe_len * 0.75):
+			return false
 	var right := Vector3(move_dir.z, 0.0, -move_dir.x).normalized()
-	# Probe both knee (0.55 m) and chest (1.25 m) heights across center + shoulders
-	# so soldiers never clip through low walls, ruin slabs, hangars, or fences.
+	# Probe both knee (0.55 m) and chest (1.25 m) heights across center + shoulders,
+	# following slope elevation and using absf(hn.y) so backface ground normals
+	# from double-sided trimesh terrain never masquerade as vertical walls.
 	for h_off: float in [0.55, 1.25]:
-		var base_o := global_position + Vector3.UP * h_off
+		var base_o := Vector3(global_position.x, global_position.y + h_off, global_position.z)
+		var base_e := Vector3(global_position.x + move_dir.x * probe_len, end_y + h_off, global_position.z + move_dir.z * probe_len)
 		for side: float in [0.0, -0.34, 0.34]:
-			var origin := base_o + right * side
-			_step_side_query.from = origin
-			_step_side_query.to = origin + move_dir * probe_len
+			_step_side_query.from = base_o + right * side
+			_step_side_query.to = base_e + right * side
 			_step_side_query.exclude = _ray_exclude
 			var h := space.intersect_ray(_step_side_query)
 			if not h.is_empty():
 				var hn: Vector3 = h.get("normal", Vector3.UP)
-				if hn.y < 0.70:
+				if absf(hn.y) < 0.70:
 					return false
 	# A ray may miss a corner between samples. Confirm a rotation-invariant
 	# torso cylinder does not hit a vertical obstacle (ignoring walkable slopes
 	# and allowing clean escape if already overlapping an obstacle).
 	if _nav_clearance_shape != null:
+		var step_end_y := lerpf(global_position.y, end_y, clampf(step_len / maxf(probe_len, 0.01), 0.0, 1.0))
 		var cur_xf := Transform3D(Basis.IDENTITY, global_position + Vector3.UP * 1.45)
-		var cand_xf := Transform3D(Basis.IDENTITY, global_position + move_dir * step_len + Vector3.UP * 1.45)
+		var cand_xf := Transform3D(Basis.IDENTITY, Vector3(global_position.x + move_dir.x * step_len, step_end_y + 1.45, global_position.z + move_dir.z * step_len))
 		if CharacterClearanceScript.step_blocked_by_obstacle(space, _body_overlap_query,
 				_nav_clearance_shape, cur_xf, cand_xf, move_dir, _ray_exclude):
 			return false
@@ -1056,7 +1086,8 @@ func _try_step_with_steer(dir: Vector3, step_dist: float) -> Vector3:
 	if flat.length_squared() < 0.0001:
 		return Vector3.ZERO
 	flat = flat.normalized()
-	for ang: float in [0.0, 0.785398 * _strafe_dir, -0.785398 * _strafe_dir]:
+	for ang: float in [0.0, 0.65 * _strafe_dir, -0.65 * _strafe_dir,
+			1.25 * _strafe_dir, -1.25 * _strafe_dir]:
 		var cand := flat.rotated(Vector3.UP, ang)
 		if _can_step(cand, step_dist):
 			return cand
@@ -1082,6 +1113,7 @@ func _find_escape_direction(preferred_dir: Vector3, step_dist: float) -> Vector3
 
 
 func _begin_panic_sprint(dir: Vector3, duration: float) -> void:
+	_dive_prone_timer = 0.0
 	var flat := Vector3(dir.x, 0.0, dir.z)
 	if flat.length_squared() < 0.0001:
 		_panic_state = 2 if _role_evader else 0
@@ -1180,23 +1212,17 @@ func _advance_on_drone(delta: float) -> bool:
 	var adv_spd := 4.7 if _tactic_role == 0 else 3.8
 	var step := adv_spd * delta
 	var moved := false
-	if _can_step(forward, step):
-		global_position += forward * step
+	var chosen := _try_step_with_steer(forward, step)
+	if chosen != Vector3.ZERO:
+		global_position += chosen * step
 		moved = true
 	else:
-		var side := global_transform.basis.x * _strafe_dir
-		side.y = 0.0
-		side = side.normalized()
-		if _can_step(side, step):
-			global_position += side * step
-			moved = true
-		else:
-			_strafe_dir = -_strafe_dir
-			_flank_angle = -_flank_angle
-			_advance_block_cd = 1.25
-			_set_locomotion(delta, 0.0)
-			_snap_to_ground()
-			return false
+		_strafe_dir = -_strafe_dir
+		_flank_angle = -_flank_angle
+		_advance_block_cd = 0.85
+		_set_locomotion(delta, 0.0)
+		_snap_to_ground()
+		return false
 	if moved:
 		_apply_squad_separation(delta)
 	_snap_to_ground()
@@ -1236,6 +1262,79 @@ func _apply_squad_separation(delta: float) -> void:
 			global_position += sep_dir * sep_step
 
 
+func _pick_open_patrol_axis() -> Vector3:
+	var best_dir := Vector3.ZERO
+	var best_score := -1.0
+	var seed_off := fmod(float(absi(get_instance_id())) * 0.37, TAU)
+	for i in range(8):
+		var ang := seed_off + TAU * float(i) / 8.0
+		var d := Vector3(cos(ang), 0.0, sin(ang))
+		if not _can_step(d, 0.12) or not _can_step(d, 0.35):
+			continue
+		var score := 1.0
+		for probe_r: float in [1.4, 3.0, 5.2]:
+			if _can_step(d, probe_r):
+				score += 1.0
+			else:
+				break
+		if _can_step(-d, 0.65):
+			score += 0.5
+		if score > best_score:
+			best_score = score
+			best_dir = d
+	return best_dir
+
+
+func _unstick_from_overlap() -> bool:
+	var scene := _find_level_scene()
+	var world := get_world_3d()
+	if scene == null or world == null or world.direct_space_state == null:
+		return false
+	var space := world.direct_space_state
+	var excl: Array[RID] = [get_rid()]
+	var prev_pos := global_position
+	for r: float in [1.8, 3.2, 5.2, 8.0, 12.0]:
+		for i in range(12):
+			var ang := TAU * float(i) / 12.0
+			var cand := prev_pos + Vector3(cos(ang) * r, 0.0, sin(ang) * r)
+			var opened := open_spawn(scene, space, cand, excl)
+			if opened.is_finite():
+				global_position = opened
+				if _pick_open_patrol_axis() != Vector3.ZERO:
+					return true
+				global_position = prev_pos
+	if scene.has_method("_open_infantry_position"):
+		var safe_p: Vector3 = scene.call("_open_infantry_position", prev_pos)
+		if safe_p.is_finite() and safe_p.distance_to(prev_pos) < 35.0:
+			global_position = safe_p
+			if _pick_open_patrol_axis() != Vector3.ZERO:
+				return true
+			global_position = prev_pos
+	return false
+
+
+func _reanchor_open_patrol() -> void:
+	_patrol_reanchor_strikes += 1
+	var open_axis := _pick_open_patrol_axis()
+	if open_axis == Vector3.ZERO or _patrol_reanchor_strikes >= 2:
+		if _unstick_from_overlap():
+			_patrol_reanchor_strikes = 0
+			open_axis = _pick_open_patrol_axis()
+	if open_axis != Vector3.ZERO:
+		_patrol_origin = global_position
+		_patrol_axis = open_axis
+		_patrol_dir = 1.0
+		_patrol_avoid_timer = 0.0
+		_patrol_pause_timer = 0.0
+		_patrol_flip_cd = 1.2
+		_patrol_recent_flips = 0
+		_patrol_flip_window = 0.0
+		_patrol_stuck_anchor = global_position
+		_patrol_stuck_timer = 0.0
+	else:
+		_patrol_pause_timer = 0.9
+
+
 func _patrol_step(delta: float) -> void:
 	if _patrol_flip_cd > 0.0:
 		_patrol_flip_cd = maxf(0.0, _patrol_flip_cd - delta)
@@ -1262,22 +1361,52 @@ func _patrol_step(delta: float) -> void:
 		_set_locomotion(delta, 0.0)
 		_snap_to_ground()
 		return
+	# Patrol oscillation / stuck watchdog: re-anchor to an open corridor if
+	# pinned between obstacles (e.g. trees, rocks, walls) instead of ping-ponging.
+	if _patrol_stuck_anchor == Vector3.ZERO:
+		_patrol_stuck_anchor = global_position
+	_patrol_flip_window += delta
+	if _patrol_flip_window >= 5.0:
+		_patrol_flip_window = 0.0
+		_patrol_recent_flips = 0
+	var anchor_dist := Vector2(global_position.x - _patrol_stuck_anchor.x,
+			global_position.z - _patrol_stuck_anchor.z).length()
+	if anchor_dist > 1.35:
+		_patrol_stuck_anchor = global_position
+		_patrol_stuck_timer = 0.0
+		_patrol_reanchor_strikes = 0
+	else:
+		_patrol_stuck_timer += delta
+	if _patrol_recent_flips >= 3 or _patrol_stuck_timer >= 3.5:
+		_reanchor_open_patrol()
+
 	var along := (global_position - _patrol_origin).dot(_patrol_axis)
-	if along >= _patrol_range:
+	if along >= _patrol_range and _patrol_dir > 0.0:
 		_patrol_dir = -1.0
-	elif along <= -_patrol_range:
+		_patrol_avoid_timer = 0.0
+	elif along <= -_patrol_range and _patrol_dir < 0.0:
 		_patrol_dir = 1.0
-	var step_dir := _patrol_axis * _patrol_dir
+		_patrol_avoid_timer = 0.0
+
+	var base_dir := _patrol_axis * _patrol_dir
+	var step_dir := base_dir
+	if _patrol_avoid_timer > 0.0:
+		_patrol_avoid_timer = maxf(0.0, _patrol_avoid_timer - delta)
+		if _patrol_avoid_dir.length_squared() > 0.01:
+			if _patrol_avoid_timer < 0.45 and _can_step(base_dir, 0.85):
+				_patrol_avoid_timer = 0.0
+			else:
+				step_dir = _patrol_avoid_dir
+
 	var desired_yaw := atan2(-step_dir.x, -step_dir.z)
 	var yaw_diff := absf(angle_difference(rotation.y, desired_yaw))
-	rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(delta * 6.5, 0.0, 1.0))
+	rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(delta * 7.5, 0.0, 1.0))
 	if _detailed_rig != null:
 		_detailed_rig.set_aim_pitch(0.0)
 		_detailed_rig.set_look_yaw(0.0)
 	elif _pitch != null:
 		_pitch.rotation.x = lerp_angle(_pitch.rotation.x, 0.0, clampf(delta * 4.0, 0.0, 1.0))
-	# Turn in place first at patrol endpoints; only advance along forward (-Z) once aligned.
-	if yaw_diff > 0.28:
+	if yaw_diff > 0.42:
 		_set_locomotion(delta, 0.0)
 		_snap_to_ground()
 		return
@@ -1293,12 +1422,31 @@ func _patrol_step(delta: float) -> void:
 		global_position += forward * step_dist
 		moved = true
 	else:
-		var reverse_dir := -step_dir
-		if _patrol_flip_cd <= 0.0 and _can_step(reverse_dir, maxf(step_dist, 0.25)):
-			_patrol_dir = -_patrol_dir
-			_patrol_flip_cd = 0.9
+		# Steer smoothly around small obstacles (tree trunks, rocks, props) first
+		# instead of flipping 180 deg or freezing in place.
+		var detour := Vector3.ZERO
+		var s := _patrol_avoid_side
+		for ang_deg: float in [38.0 * s, -38.0 * s, 72.0 * s, -72.0 * s, 102.0 * s, -102.0 * s]:
+			var cand := base_dir.rotated(Vector3.UP, deg_to_rad(ang_deg)).normalized()
+			if _can_step(cand, step_dist) and _can_step(cand, maxf(step_dist, 0.45)):
+				detour = cand
+				_patrol_avoid_side = 1.0 if ang_deg >= 0.0 else -1.0
+				break
+		if detour != Vector3.ZERO:
+			_patrol_avoid_dir = detour
+			_patrol_avoid_timer = 0.95
+			global_position += detour * step_dist
+			moved = true
 		else:
-			_patrol_pause_timer = 1.6
+			var at_endpoint := absf(along) >= _patrol_range * 0.85
+			var reverse_dir := -base_dir
+			if not at_endpoint and _patrol_flip_cd <= 0.0 and _can_step(reverse_dir, maxf(step_dist, 0.35)):
+				_patrol_dir = -_patrol_dir
+				_patrol_avoid_timer = 0.0
+				_patrol_flip_cd = 1.2
+				_patrol_recent_flips += 1
+			else:
+				_reanchor_open_patrol()
 	_snap_to_ground()
 	_set_locomotion(delta, _patrol_speed if moved else 0.0)
 
@@ -1338,6 +1486,9 @@ func _update_panic(delta: float = 0.016) -> void:
 		return
 	# Hit the dirt (real dive-prone) if a drone swoops directly overhead or dives at a survivor!
 	if _dive_cooldown <= 0.0 and ((_tactic_role == 2 and dist <= 28.0) or (dist <= 15.5 and randf() < 0.55)):
+		_panic_state = 0
+		_panic_timer = 0.0
+		_has_cover_target = false
 		_dive_prone_timer = randf_range(2.1, 3.5)
 		_dive_cooldown = randf_range(6.0, 9.5)
 		_burst_left = 0
@@ -1400,7 +1551,7 @@ func _panic_step(delta: float) -> void:
 					clampf(delta * 4.0, 0.0, 1.0))
 		var moved := false
 		var abort_sprint := false
-		if yaw_diff < 0.65:
+		if yaw_diff < 1.05:
 			var forward := -global_transform.basis.z
 			forward.y = 0.0
 			if forward.length_squared() > 0.0001:
@@ -2017,10 +2168,13 @@ func _react_to_alert(source_pos: Vector3) -> void:
 	var blast_d := global_position.distance_to(source_pos)
 	if blast_d <= 26.0 and _dive_cooldown <= 0.0 and randf() < 0.45:
 		# Hit the dirt immediately from nearby explosion or comrade going down!
+		_panic_state = 0
+		_panic_timer = 0.0
+		_has_cover_target = false
 		_dive_prone_timer = randf_range(1.8, 3.2)
 		_dive_cooldown = randf_range(5.5, 9.0)
 		_burst_left = 0
-	elif _panic_state == 0 and randf() < 0.55:
+	elif _panic_state == 0 and _dive_prone_timer <= 0.0 and randf() < 0.55:
 		var away := global_position - source_pos
 		away.y = 0.0
 		if away.length_squared() < 0.01:

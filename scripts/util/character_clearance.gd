@@ -47,12 +47,13 @@ static func step_blocked_by_obstacle(space: PhysicsDirectSpaceState3D,
 	flat_move = flat_move.normalized()
 	var n: Vector3 = cur_rest.get("normal", Vector3.ZERO)
 	var flat_n := Vector3(n.x, 0.0, n.z)
-	if flat_n.length_squared() > 0.0001 and flat_move.dot(flat_n.normalized()) > 0.25:
-		var pt: Vector3 = cur_rest.get("point", current_transform.origin)
-		var away := current_transform.origin - pt
-		away.y = 0.0
-		if away.length_squared() < 0.0001 or flat_move.dot(away.normalized()) > 0.0:
-			return false
+	if flat_n.length_squared() > 0.0001 and flat_move.dot(flat_n.normalized()) > 0.15:
+		return false
+	var pt: Vector3 = cur_rest.get("point", current_transform.origin)
+	var away := current_transform.origin - pt
+	away.y = 0.0
+	if away.length_squared() > 0.0001 and flat_move.dot(away.normalized()) > 0.25:
+		return false
 	return true
 
 
@@ -66,25 +67,21 @@ static func _non_walkable_rest(space: PhysicsDirectSpaceState3D,
 	query.collision_mask = 1
 	query.collide_with_bodies = true
 	query.collide_with_areas = false
-	query.exclude = excludes
-	var rest := space.get_rest_info(query)
-	if rest.is_empty():
-		return rest
-	var n: Vector3 = rest.get("normal", Vector3.ZERO)
-	if absf(n.y) < max_slope_ny:
-		return rest
-	# Deepest contact was walkable ground/slope: exclude that collider once
-	# and re-check so an adjacent vertical wall is still detected.
-	var ground_rid: RID = rest.get("rid", RID())
-	if not ground_rid.is_valid():
-		return {}
-	var retry_excludes: Array[RID] = excludes.duplicate()
-	retry_excludes.append(ground_rid)
-	query.exclude = retry_excludes
-	rest = space.get_rest_info(query)
-	if rest.is_empty():
-		return rest
-	n = rest.get("normal", Vector3.ZERO)
-	if absf(n.y) < max_slope_ny:
-		return rest
+	var retry_excludes: Array[RID] = excludes
+	for _attempt in range(3):
+		query.exclude = retry_excludes
+		var rest := space.get_rest_info(query)
+		if rest.is_empty():
+			return {}
+		var n: Vector3 = rest.get("normal", Vector3.ZERO)
+		if absf(n.y) < max_slope_ny:
+			return rest
+		# Deepest contact was walkable ground/slope: exclude that ground body
+		# and re-check so an adjacent vertical wall is still detected.
+		var ground_rid: RID = rest.get("rid", RID())
+		if not ground_rid.is_valid():
+			return {}
+		if retry_excludes == excludes:
+			retry_excludes = excludes.duplicate()
+		retry_excludes.append(ground_rid)
 	return {}

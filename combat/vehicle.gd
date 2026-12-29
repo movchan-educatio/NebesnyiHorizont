@@ -123,6 +123,7 @@ const DestructionFxScript = preload("res://combat/destruction_fx.gd")
 const TerrainQueryScript = preload("res://scripts/util/terrain_height_query.gd")
 const ArmorHitboxScript = preload("res://combat/armor_hitbox.gd")
 const BattlefieldDirectorScript = preload("res://combat/battlefield_director.gd")
+const GroundRoutePlannerScript = preload("res://scripts/util/ground_route_planner.gd")
 
 @export var fire_range := 78.0
 @export var tracer_damage := 6.0
@@ -160,6 +161,17 @@ var _retreating := false
 var _watchdog_anchor := Vector3.ZERO
 var _watchdog_stall := 0.0
 var _watchdog_recoveries := 0
+var _wp_best_dist := 1.0e9
+var _wp_no_progress_time := 0.0
+var _orbit_anchor := Vector3.ZERO
+var _orbit_time := 0.0
+var _orbit_max_r := 0.0
+var _orbit_avoids := 0
+var _detour_waypoints: PackedVector3Array = PackedVector3Array()
+var _replan_cd := 0.0
+var _replan_strikes := 0
+var _retreat_blocked_cd := 0.0
+var _corridor_direct_clear := 1.0
 var _orbit_phase := 0.0
 var _last_obstacle_normal := Vector3.ZERO
 ## Escort convoys can be pinned by a nav dead end.  This flag makes the truck
@@ -1771,6 +1783,18 @@ func set_waypoints(points: Array) -> void:
 	_watchdog_anchor = global_position
 	_watchdog_stall = 0.0
 	_watchdog_recoveries = 0
+	_wp_best_dist = 1.0e9
+	_wp_no_progress_time = 0.0
+	_orbit_anchor = global_position
+	_orbit_time = 0.0
+	_orbit_max_r = 0.0
+	_orbit_avoids = 0
+	_replan_strikes = 0
+	_detour_waypoints = PackedVector3Array()
+	_avoid_hold = 0.0
+	_water_detour_left = 0.0
+	_stuck_time = 0.0
+	_reverse_left = 0.0
 	if kind == Kind.SHAHED:
 		_shahed_phase = ShahedPhase.PATROL
 		_shahed_phase_timer = 0.0
@@ -1920,24 +1944,45 @@ func _move_along_route(delta: float) -> void:
 				and bool(lvl_esc.call("is_operator_launch_active")):
 			return
 	if is_escort and _escort_goal_seek and _waypoints.size() > 0:
-		# Emergency mode: drive straight at the final checkpoint.  The convoy is
-		# kinematic and the route generator has already sanitised the corridor;
-		# ignoring the look-ahead blocker is what lets it escape a dead-end.
 		_wp_index = _waypoints.size() - 1
-	var target := _waypoints[_wp_index]
+	if _replan_cd > 0.0:
+		_replan_cd = maxf(0.0, _replan_cd - delta)
+	var using_detour := not _detour_waypoints.is_empty() and not _is_air()
+	var target := _detour_waypoints[0] if using_detour else _waypoints[_wp_index]
 	var flat := target - global_position
 	flat.y = 0.0
-	var wp_reach := 8.0 if (kind == Kind.HELI or kind == Kind.SHAHED) else 6.5
-	if flat.length() < wp_reach:
-		if is_escort:
+	var is_final_escort_wp := is_escort and not using_detour and _wp_index >= _waypoints.size() - 1
+	var wp_reach := 8.0 if (kind == Kind.HELI or kind == Kind.SHAHED) else (
+			(9.5 if _detour_waypoints.size() > 1 else 8.5) if using_detour else 8.0)
+	var pass_by := not _is_air() and not is_final_escort_wp and flat.length() < 13.5 \
+			and (using_detour or _avoid_hold > 0.0 or _water_detour_left > 0.0)
+	if flat.length() < wp_reach or pass_by:
+		if using_detour:
+			_detour_waypoints.remove_at(0)
+			if not _detour_waypoints.is_empty():
+				target = _detour_waypoints[0]
+				_wp_best_dist = 1.0e9
+				_wp_no_progress_time = 0.0
+			else:
+				target = _waypoints[_wp_index]
+				_wp_best_dist = 1.0e9
+				_wp_no_progress_time = 0.0
+		elif is_escort:
 			if _wp_index < _waypoints.size() - 1:
 				_wp_index += 1
+				_wp_best_dist = 1.0e9
+				_wp_no_progress_time = 0.0
+				_replan_strikes = 0
 			else:
 				_step = 0.0
 				return
+			target = _waypoints[_wp_index]
 		else:
 			_wp_index = (_wp_index + 1) % _waypoints.size()
-		target = _waypoints[_wp_index]
+			_wp_best_dist = 1.0e9
+			_wp_no_progress_time = 0.0
+			_replan_strikes = 0
+			target = _waypoints[_wp_index]
 		flat = target - global_position
 		flat.y = 0.0
 		if flat.length_squared() < 0.01:
@@ -1946,9 +1991,12 @@ func _move_along_route(delta: float) -> void:
 
 	var desired_yaw := atan2(-flat.x, -flat.z)
 	var effective_speed_boost := 1.0
-	if meander_amplitude > 0.0 and not _engaging and kind != Kind.HELI and kind != Kind.SHAHED:
+	if meander_amplitude > 0.0 and not _engaging and not using_detour \
+			and _avoid_hold <= 0.0 and flat.length() > 24.0 \
+			and kind != Kind.HELI and kind != Kind.SHAHED:
+		var m_scale := 0.35 if _frontline_map() in ["ruins", "lis_forest_freestyle"] else 1.0
 		_weave_phase += delta * (0.75 if kind == Kind.TANK else 1.25)
-		desired_yaw += sin(_weave_phase) * meander_amplitude
+		desired_yaw += sin(_weave_phase) * meander_amplitude * m_scale
 	var sep_speed_mult := 1.0
 	if kind != Kind.HELI and kind != Kind.SHAHED:
 		var cur_fwd := -global_transform.basis.z
@@ -1974,9 +2022,12 @@ func _move_along_route(delta: float) -> void:
 					var ahead := cur_fwd.dot(dir_other)
 					if ahead > 0.25:
 						var lat_sign := -1.0 if right.dot(dir_other) >= 0.0 else 1.0
-						desired_yaw += lat_sign * clampf((1.0 - d / safe_d) * 0.9, 0.15, 0.75)
-						if d < safe_d * 0.75 and ahead > 0.55:
-							sep_speed_mult = minf(sep_speed_mult, 0.25)
+						if absf(right.dot(dir_other)) < 0.22:
+							# Head-on approach: deterministic right-hand passing prevents deadlock.
+							lat_sign = 1.0
+						desired_yaw += lat_sign * clampf((1.0 - d / safe_d) * 0.95, 0.20, 0.85)
+						if d < safe_d * 0.72 and ahead > 0.62 and get_instance_id() < node.get_instance_id():
+							sep_speed_mult = minf(sep_speed_mult, 0.35)
 	if _is_air():
 		var lim := _arena_limit()
 		var margin := 14.0
@@ -1991,18 +2042,13 @@ func _move_along_route(delta: float) -> void:
 				if inward.length_squared() > 0.01:
 					desired_yaw = lerp_angle(desired_yaw, atan2(-inward.x, -inward.z), 0.72)
 
-	# Look tens of metres ahead instead of reacting at bumper distance.  The
-	# corridor score favours headings that keep the target in front while
-	# staying clear of walls, gates and scattered wreckage.  Only the airport
-	# needs this: frontline maps already have an analytic height field and a
-	# tuned nav mesh, and their terrain mesh is not a flat-surface collider.
-	if _frontline_map() == "airport":
+	if _frontline_map() == "airport" and not _is_air():
 		_update_predictive_corridor(delta, desired_yaw, move_speed,
 				flat.normalized(), is_escort)
-		# Blend toward the corridor heading instead of overwriting it:
-		# the separation/avoidance yaw computed above must survive, or
-		# vehicles at the airport ignore each other and drive through.
-		desired_yaw = lerp_angle(desired_yaw, _corridor_yaw, 0.45)
+		if _corridor_direct_clear < 0.85:
+			desired_yaw = lerp_angle(desired_yaw, _corridor_yaw, 0.45)
+	else:
+		_corridor_speed = 1.0
 	if _water_detour_left > 0.0:
 		_water_detour_left = maxf(0.0, _water_detour_left - delta)
 		desired_yaw = lerp_angle(desired_yaw, _water_detour_yaw,
@@ -2010,15 +2056,18 @@ func _move_along_route(delta: float) -> void:
 	if _avoid_hold > 0.0:
 		_avoid_hold = maxf(0.0, _avoid_hold - delta)
 		var wp_dir := flat.normalized()
-		var wp_clear := not _is_path_blocked(wp_dir, _half_len + 5.5) \
+		var wp_clear := not _is_path_blocked(wp_dir, _half_len + 6.0) \
 				and not _is_water_hazard(global_position.x + wp_dir.x * 6.0, global_position.z + wp_dir.z * 6.0)
-		if not wp_clear or _avoid_hold > 0.45:
+		if wp_clear and _avoid_hold < 0.65:
+			_avoid_hold = 0.0
+		else:
 			desired_yaw = lerp_angle(desired_yaw, _avoid_smooth_yaw,
-					clampf(_avoid_hold / 0.55, 0.20, 1.0))
+					clampf(_avoid_hold / 0.55, 0.35, 1.0))
 	var prev_yaw := rotation.y
 	var yaw_diff := angle_difference(rotation.y, desired_yaw)
 	if _reverse_left <= 0.0:
-		rotation.y = lerp_angle(rotation.y, desired_yaw, 1.0 - exp(-maxf(delta, 0.001) * _turn_rate))
+		var eff_turn := _turn_rate * (1.45 if (not _is_air() and absf(yaw_diff) > deg_to_rad(85.0)) else 1.0)
+		rotation.y = lerp_angle(rotation.y, desired_yaw, 1.0 - exp(-maxf(delta, 0.001) * eff_turn))
 	_yaw_vel = angle_difference(prev_yaw, rotation.y) / maxf(delta, 0.001)
 	_steer_angle = clampf(yaw_diff * 0.65, -0.46, 0.46)
 
@@ -2031,9 +2080,11 @@ func _move_along_route(delta: float) -> void:
 		if d_dist < 85.0:
 			effective_speed = move_speed * 1.45 * _damage_speed_mult * sep_speed_mult
 	elif kind != Kind.HELI and kind != Kind.SHAHED:
-		# Slow down during sharp turns so tracked/wheeled vehicles turn tightly
-		# and always move strictly forward along their nose (-Z).
-		var turn_factor := clampf(1.0 - (absf(yaw_diff) / PI) * 0.65, 0.35, 1.0)
+		# Slow down sharply on tight turns (>95 deg) while boosting turn rate so
+		# tracked/wheeled vehicles pivot cleanly out of narrow pockets without stalling.
+		var abs_yaw := absf(yaw_diff)
+		var turn_factor := 0.18 if abs_yaw > deg_to_rad(95.0) \
+				else clampf(1.0 - (abs_yaw / PI) * 0.78, 0.24, 1.0)
 		effective_speed *= turn_factor
 
 	# Aerial units bank smoothly into turns; ground units align to terrain slope in _update_height.
@@ -2058,61 +2109,61 @@ func _move_along_route(delta: float) -> void:
 	var blocked := false
 	if kind != Kind.HELI and kind != Kind.SHAHED and _reverse_left <= 0.0:
 		var look_ahead := _step + (3.4 if is_escort else 2.2)
-		if _frontline_map() == "airport":
-			look_ahead = maxf(look_ahead, clampf(move_speed * 1.6, 20.0, 42.0))
 		blocked = _is_path_blocked(forward, look_ahead)
 		if blocked:
 			# Try whisker steering angles with side-consistency bias so obstacles/shorelines never oscillate.
 			var steered := false
-			var probe_angles := [26.0, 48.0, 72.0, 98.0, -26.0, -48.0, -72.0, -98.0] if _avoid_side >= 0.0 \
-					else [-26.0, -48.0, -72.0, -98.0, 26.0, 48.0, 72.0, 98.0]
+			var probe_angles := [26.0, 48.0, 72.0, 98.0, 126.0, -26.0, -48.0, -72.0, -98.0, -126.0] if _avoid_side >= 0.0 \
+					else [-26.0, -48.0, -72.0, -98.0, -126.0, 26.0, 48.0, 72.0, 98.0, 126.0]
 			for ang_deg: float in probe_angles:
 				var test_dir := forward.rotated(Vector3.UP, deg_to_rad(ang_deg)).normalized()
 				if not _is_path_blocked(test_dir, look_ahead * 0.95) \
-						and not _is_water_hazard(global_position.x + test_dir.x * 4.0, global_position.z + test_dir.z * 4.0) \
-						and not _is_water_hazard(global_position.x + test_dir.x * 8.5, global_position.z + test_dir.z * 8.5):
+						and not _is_water_hazard(global_position.x + test_dir.x * 4.5, global_position.z + test_dir.z * 4.5) \
+						and not _is_water_hazard(global_position.x + test_dir.x * 9.0, global_position.z + test_dir.z * 9.0):
 					var steer_yaw := atan2(-test_dir.x, -test_dir.z)
 					_avoid_side = 1.0 if ang_deg >= 0.0 else -1.0
 					_avoid_smooth_yaw = steer_yaw
-					_avoid_hold = maxf(_avoid_hold, 1.5)
-					rotation.y = lerp_angle(rotation.y, steer_yaw, 1.0 - exp(-maxf(delta, 0.001) * (_turn_rate * 2.4 + 2.0)))
+					_avoid_hold = maxf(_avoid_hold, 1.55)
+					_orbit_avoids += 1
+					rotation.y = lerp_angle(rotation.y, steer_yaw, 1.0 - exp(-maxf(delta, 0.001) * (_turn_rate * 2.6 + 2.4)))
 					var hull_fwd := -global_transform.basis.z
 					hull_fwd.y = 0.0
 					if hull_fwd.length_squared() > 0.0001:
 						forward = hull_fwd.normalized()
 					else:
 						forward = test_dir
-					var align_mul := clampf(cos(angle_difference(rotation.y, steer_yaw)), 0.25, 1.0)
-					_step = effective_speed * 0.72 * align_mul * delta
+					var align_mul := clampf(cos(angle_difference(rotation.y, steer_yaw)), 0.30, 1.0)
+					_step = effective_speed * 0.76 * align_mul * delta
 					blocked = false
 					steered = true
 					_stuck_time = maxf(0.0, _stuck_time - delta * 0.4)
 					break
 			if not steered:
+				_orbit_avoids += 1
 				_step = 0.0
 				_stuck_time += delta
-				if _stuck_time > 1.1:
+				if _stuck_time > 0.85:
 					_stuck_time = 0.0
-					if is_escort:
-						# No instant 6.5 m sidestep: that was one source of the
-						# "popping across the map" look.  The predictive
-						# corridor steers early now; on a genuine dead end we
-						# switch to the goal approach and let the level's
-						# watchdog re-plan instead of teleporting.
-						_escort_goal_seek = true
-					else:
-						_wp_index = (_wp_index + 1) % max(_waypoints.size(), 1)
-						if _last_obstacle_normal != Vector3.ZERO:
-							var avoid_dir := forward.bounce(_last_obstacle_normal).normalized()
-							avoid_dir.y = 0.0
-							if avoid_dir.length_squared() > 0.01:
-								rotation.y = atan2(-avoid_dir.x, -avoid_dir.z)
-						_reverse_left = 1.0
+					if not _replan_around_obstacle(is_escort):
+						if not is_escort:
+							_wp_index = (_wp_index + 1) % max(_waypoints.size(), 1)
+							_wp_best_dist = 1.0e9
+							_wp_no_progress_time = 0.0
+					if _last_obstacle_normal != Vector3.ZERO:
+						var avoid_dir := forward.bounce(_last_obstacle_normal).normalized()
+						avoid_dir.y = 0.0
+						if avoid_dir.length_squared() > 0.01:
+							rotation.y = lerp_angle(rotation.y, atan2(-avoid_dir.x, -avoid_dir.z), 0.55)
+					_avoid_side = -_avoid_side if _avoid_side != 0.0 else 1.0
+					_reverse_left = 1.05
 		else:
 			_stuck_time = maxf(0.0, _stuck_time - delta * 0.5)
 
 	var lim := _arena_limit()
 	if _reverse_left > 0.0 and kind != Kind.HELI and kind != Kind.SHAHED:
+		# Rotate while backing out so the nose swings clear of the dead-end pocket.
+		var rev_turn := (1.0 if _avoid_side >= 0.0 else -1.0) * _turn_rate * 0.9 * delta
+		rotation.y += rev_turn
 		var rev_pos := global_position - forward * effective_speed * 0.62 * delta
 		if absf(rev_pos.x) <= lim and absf(rev_pos.z) <= lim \
 				and not _is_water_hazard(rev_pos.x, rev_pos.z) \
@@ -2156,6 +2207,7 @@ func _move_along_route(delta: float) -> void:
 					_water_detour_yaw = atan2(-best_dir.x, -best_dir.z)
 					_water_detour_left = 2.2
 					_avoid_side = best_side
+					_orbit_avoids += 1
 				rotation.y = lerp_angle(rotation.y, _water_detour_yaw,
 						1.0 - exp(-maxf(delta, 0.001) * (_turn_rate * 2.4 + 1.8)))
 				var cur_hull := -global_transform.basis.z
@@ -2199,6 +2251,10 @@ func _update_movement_watchdog(delta: float, holding: bool, hovering: bool,
 			or holding or hovering or tank_hold or _waypoints.size() <= 1:
 		_watchdog_anchor = global_position
 		_watchdog_stall = 0.0
+		_orbit_anchor = global_position
+		_orbit_time = 0.0
+		_orbit_max_r = 0.0
+		_orbit_avoids = 0
 		return
 	if is_in_group("escort_convoy") and not _waypoints.is_empty() \
 			and _wp_index >= _waypoints.size() - 1 \
@@ -2206,9 +2262,66 @@ func _update_movement_watchdog(delta: float, holding: bool, hovering: bool,
 		# The convoy is parked at its final checkpoint: arrival is success.
 		_watchdog_anchor = global_position
 		_watchdog_stall = 0.0
+		_orbit_anchor = global_position
+		_orbit_time = 0.0
+		_orbit_max_r = 0.0
+		_orbit_avoids = 0
 		return
 	if _watchdog_anchor == Vector3.ZERO:
 		_watchdog_anchor = global_position
+	if _orbit_anchor == Vector3.ZERO:
+		_orbit_anchor = global_position
+	var is_escort := is_in_group("escort_convoy") or not hostile
+	# Macro cul-de-sac / donut detector: if the vehicle has repeatedly avoided
+	# obstacles while trapped inside a small (<12m) pocket for 6.0s, pick the
+	# longest open exit corridor and pivot straight out of the pocket.
+	_orbit_time += delta
+	_orbit_max_r = maxf(_orbit_max_r, Vector2(global_position.x - _orbit_anchor.x, global_position.z - _orbit_anchor.z).length())
+	if _orbit_time >= 4.5:
+		var was_trapped := _orbit_max_r < 12.0 and _orbit_avoids >= 2
+		_orbit_anchor = global_position
+		_orbit_time = 0.0
+		_orbit_max_r = 0.0
+		_orbit_avoids = 0
+		if was_trapped:
+			_escape_pocket(is_escort)
+			return
+	# Orbit / donut detection: driving continuously without getting closer to
+	# the active waypoint means a wide building or blocked waypoint is trapping
+	# the vehicle in a steering loop.
+	var has_detour := not _detour_waypoints.is_empty()
+	var goal_wp := _detour_waypoints[0] if has_detour \
+			else _waypoints[clampi(_wp_index, 0, _waypoints.size() - 1)]
+	var dist_to_wp := Vector2(goal_wp.x - global_position.x, goal_wp.z - global_position.z).length()
+	if dist_to_wp < _wp_best_dist - 1.5:
+		_wp_best_dist = dist_to_wp
+		_wp_no_progress_time = 0.0
+	else:
+		_wp_no_progress_time += delta
+		var progress_limit := 4.5 if has_detour else (6.5 if is_escort else 5.2)
+		if _wp_no_progress_time >= progress_limit:
+			_wp_no_progress_time = 0.0
+			_wp_best_dist = 1.0e9
+			_avoid_hold = 0.0
+			if has_detour:
+				_detour_waypoints.remove_at(0)
+				if _detour_waypoints.is_empty() and not is_escort and _waypoints.size() > 1:
+					_wp_index = (_wp_index + 1) % _waypoints.size()
+					_replan_strikes = 0
+			elif not is_escort and _replan_strikes >= 1 and _waypoints.size() > 1:
+				# Already tried replanning toward this patrol waypoint; move on instead of looping.
+				_wp_index = (_wp_index + 1) % _waypoints.size()
+				_detour_waypoints = PackedVector3Array()
+				_replan_strikes = 0
+			else:
+				_replan_strikes += 1
+				if not _replan_around_obstacle(is_escort):
+					if is_escort and _wp_index < _waypoints.size() - 1:
+						_wp_index += 1
+					elif not is_escort and _waypoints.size() > 1:
+						_wp_index = (_wp_index + 1) % _waypoints.size()
+						_replan_strikes = 0
+			return
 	if global_position.distance_to(_watchdog_anchor) > 0.6:
 		_watchdog_anchor = global_position
 		_watchdog_stall = 0.0
@@ -2222,16 +2335,125 @@ func _update_movement_watchdog(delta: float, holding: bool, hovering: bool,
 	_recover_from_stall()
 
 
+func _replan_around_obstacle(is_escort: bool) -> bool:
+	if _replan_cd > 0.0 or _is_air() or _waypoints.is_empty():
+		return false
+	var level := _find_level_scene()
+	if level == null or not level.has_method("_find_ground_y"):
+		return false
+	_replan_cd = 4.5
+	var goal_idx := (_waypoints.size() - 1) if is_escort else clampi(_wp_index, 0, _waypoints.size() - 1)
+	var goal := _waypoints[goal_idx]
+	if not is_escort and not GroundRoutePlannerScript.is_point_clear(level, goal, 4.6):
+		# Current patrol waypoint itself is obstructed: skip to the next leg.
+		_wp_index = (_wp_index + 1) % _waypoints.size()
+		goal = _waypoints[_wp_index]
+	var planned := GroundRoutePlannerScript.plan(level, global_position, goal, 5.2, _arena_limit())
+	if planned.size() < 2:
+		# Tight forest trails or alleys: retry with vehicle-width clearance.
+		planned = GroundRoutePlannerScript.plan(level, global_position, goal, 4.0, _arena_limit())
+	if planned.size() >= 2:
+		if is_escort:
+			var end_p: Vector3 = planned[planned.size() - 1]
+			if Vector2(end_p.x - goal.x, end_p.z - goal.z).length() > 35.0:
+				return false
+			var det_e := PackedVector3Array()
+			for i in range(1, planned.size()):
+				det_e.append(planned[i])
+			_detour_waypoints = det_e
+		else:
+			if planned.size() == 2 and Vector2(planned[1].x - goal.x, planned[1].z - goal.z).length() < 8.0:
+				# Straight-line replan to the same blocked patrol goal adds no detour; skip waypoint instead.
+				return false
+			var det := PackedVector3Array()
+			for i in range(1, planned.size()):
+				det.append(planned[i])
+			_detour_waypoints = det
+		_wp_best_dist = 1.0e9
+		_wp_no_progress_time = 0.0
+		_avoid_hold = 0.0
+		return true
+	return false
+
+
+func _escape_pocket(is_escort: bool) -> void:
+	if _is_air() or _waypoints.is_empty():
+		return
+	_avoid_hold = 0.0
+	_water_detour_left = 0.0
+	_stuck_time = 0.0
+	_reverse_left = 0.0
+	_wp_best_dist = 1.0e9
+	_wp_no_progress_time = 0.0
+	_avoid_side = -_avoid_side if _avoid_side != 0.0 else 1.0
+	if not is_escort and _waypoints.size() > 1:
+		_wp_index = (_wp_index + 1) % _waypoints.size()
+		_replan_strikes = 0
+	var goal_idx := (_waypoints.size() - 1) if is_escort else clampi(_wp_index, 0, _waypoints.size() - 1)
+	var goal := _waypoints[goal_idx]
+	var to_goal := Vector3(goal.x - global_position.x, 0.0, goal.z - global_position.z)
+	var goal_dir := to_goal.normalized() if to_goal.length_squared() > 0.01 else Vector3.FORWARD
+	var lim := _arena_limit() - 8.0
+	var level := _find_level_scene()
+	var best_dir := Vector3.ZERO
+	var best_reach := 0.0
+	var best_score := -1.0e9
+	for i in range(16):
+		var ang := TAU * float(i) / 16.0
+		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		var reach := 0.0
+		for probe: float in [6.0, 12.0, 18.0, 24.0]:
+			var tp := global_position + dir * probe
+			if absf(tp.x) > lim or absf(tp.z) > lim or _is_water_hazard(tp.x, tp.z):
+				break
+			if _is_path_blocked(dir, probe):
+				break
+			if level != null and not GroundRoutePlannerScript.is_point_clear(level, tp, 4.4):
+				break
+			reach = probe
+		if reach > 0.0:
+			var sc := reach * 2.0 + dir.dot(goal_dir) * 4.0
+			if sc > best_score:
+				best_score = sc
+				best_dir = dir
+				best_reach = reach
+	if best_dir != Vector3.ZERO:
+		var exit_dist := clampf(best_reach, 6.0, 20.0)
+		var exit_pt := global_position + best_dir * exit_dist
+		exit_pt.x = clampf(exit_pt.x, -lim, lim)
+		exit_pt.z = clampf(exit_pt.z, -lim, lim)
+		var info := _sample_ground(exit_pt.x, exit_pt.z)
+		exit_pt.y = float(info["y"])
+		var det := PackedVector3Array([exit_pt])
+		if level != null and level.has_method("_find_ground_y"):
+			var tail := GroundRoutePlannerScript.plan(level, exit_pt, goal, 5.2, _arena_limit())
+			if tail.size() < 2:
+				tail = GroundRoutePlannerScript.plan(level, exit_pt, goal, 4.0, _arena_limit())
+			for j in range(1, tail.size()):
+				det.append(tail[j])
+		_detour_waypoints = det
+		_replan_cd = 4.5
+		return
+	_replan_cd = 0.0
+	_replan_around_obstacle(is_escort)
+
+
 func _recover_from_stall() -> void:
 	_retreating = false
 	_reverse_left = 0.0
 	_stuck_time = 0.0
-	if is_in_group("escort_convoy"):
-		_escort_goal_seek = true
-		if _waypoints.size() > 1:
-			_wp_index = _waypoints.size() - 1
+	_avoid_hold = 0.0
+	var is_escort := is_in_group("escort_convoy")
+	if is_escort:
+		if not _replan_around_obstacle(true):
+			_escort_goal_seek = true
+			if _waypoints.size() > 1:
+				_wp_index = _waypoints.size() - 1
 	elif _waypoints.size() > 1:
 		_wp_index = (_wp_index + 1) % _waypoints.size()
+		_wp_best_dist = 1.0e9
+		_wp_no_progress_time = 0.0
+		_replan_around_obstacle(false)
 	if _watchdog_recoveries >= 3:
 		# Three stalled windows in a row: the segment itself is unusable.
 		_watchdog_recoveries = 0
@@ -2244,12 +2466,11 @@ func _recover_from_stall() -> void:
 func _nudge_toward_route() -> void:
 	if _waypoints.is_empty():
 		return
-	var target := _waypoints[clampi(_wp_index, 0, _waypoints.size() - 1)]
+	var target := _detour_waypoints[0] if not _detour_waypoints.is_empty() \
+			else _waypoints[clampi(_wp_index, 0, _waypoints.size() - 1)]
 	var flat := target - global_position
 	flat.y = 0.0
 	if flat.length_squared() < 4.0 and _waypoints.size() > 1:
-		# Standing on the current node: aim at the next leg instead of
-		# teleporting nowhere.
 		target = _waypoints[(_wp_index + 1) % _waypoints.size()]
 		flat = target - global_position
 		flat.y = 0.0
@@ -2257,33 +2478,44 @@ func _nudge_toward_route() -> void:
 		return
 	var dir := flat.normalized()
 	var lim := _arena_limit() - 2.0
-	# Tiny crawl steps only — the old 8/5/3 m placement looked like a teleport.
-	for dist in [2.0, 1.2]:
-		var cand := global_position + dir * float(dist)
-		cand.x = clampf(cand.x, -lim, lim)
-		cand.z = clampf(cand.z, -lim, lim)
-		if _is_water_hazard(cand.x, cand.z):
-			continue
-		if not _is_air() and _is_path_blocked(dir, float(dist) + 1.0):
-			continue
-		var info := _sample_ground(cand.x, cand.z)
-		global_position = _avoid_structures(
-				Vector3(cand.x, float(info["y"]), cand.z))
-		rotation.y = atan2(-dir.x, -dir.z)
-		return
+	# Try straight toward route first, then angled open exits so a dead-end wall
+	# never blocks the short crawl nudge.
+	for ang_deg: float in [0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0]:
+		var cand_dir := dir.rotated(Vector3.UP, deg_to_rad(ang_deg))
+		for dist in [1.85, 1.1]:
+			var cand := global_position + cand_dir * float(dist)
+			cand.x = clampf(cand.x, -lim, lim)
+			cand.z = clampf(cand.z, -lim, lim)
+			if _is_water_hazard(cand.x, cand.z):
+				continue
+			if not _is_air() and _is_path_blocked(cand_dir, float(dist) + 1.0):
+				continue
+			var info := _sample_ground(cand.x, cand.z)
+			global_position = _avoid_structures(
+					Vector3(cand.x, float(info["y"]), cand.z))
+			rotation.y = atan2(-cand_dir.x, -cand_dir.z)
+			return
 
 
-## Escort mission recovery: clear the stuck/reverse state and head straight for
-## the final checkpoint.  Called by the mission director after a real stall.
+## Escort mission recovery: clear stuck state and dynamically re-plan a clean
+## obstacle-free route from the convoy's current position to the final checkpoint.
 func escort_emergency_advance() -> void:
 	_stuck_time = 0.0
 	_reverse_left = 0.0
 	_retreating = false
-	_escort_goal_seek = true
+	_avoid_hold = 0.0
 	_watchdog_anchor = global_position
 	_watchdog_stall = 0.0
+	_orbit_anchor = global_position
+	_orbit_time = 0.0
+	_orbit_max_r = 0.0
+	_wp_no_progress_time = 0.0
+	_wp_best_dist = 1.0e9
+	_replan_cd = 0.0
+	_escort_goal_seek = true
 	if _waypoints.size() > 1 and _wp_index < _waypoints.size() - 1:
 		_wp_index = _waypoints.size() - 1
+	_replan_around_obstacle(true)
 
 
 ## Shahed-136 route patrol.  The drone is a target for the player, not an
@@ -2651,11 +2883,15 @@ func _is_flat_collider(collider: Object) -> bool:
 		return true
 	if collider == null or not (collider is CollisionObject3D):
 		return false
-	var nm := String((collider as Node).name) if collider is Node else ""
+	var cnode := collider as Node
+	var nm := String(cnode.name) if cnode != null else ""
+	var pnm := String(cnode.get_parent().name) if (cnode != null and cnode.get_parent() != null) else ""
 	for suffix in ["COL__M_Ground", "COL__M_Tarmac", "DEC__M_Tarmac",
 			"DEC__M_FarConc", "COL__M_Paint", "DEC__M_Paint",
-			"COL__M_Yellow", "COL__M_Glass"]:
-		if nm.contains(suffix):
+			"COL__M_Yellow", "COL__M_Glass",
+			"ApronAndRunway", "AirportBasePlane", "AirportSpawnPadCol",
+			"BedrockFloor", "OuterRuinsGround", "OuterPerimeterRoadsCol"]:
+		if nm.contains(suffix) or pnm.contains(suffix):
 			return true
 	return false
 
@@ -2699,13 +2935,17 @@ func _corridor_clearance(dir: Vector3, distance: float) -> float:
 	_corridor_lat[0] = 0.0
 	_corridor_lat[1] = -half_w
 	_corridor_lat[2] = half_w
+	var end_gy := _ground_y(global_position.x + dnorm.x * distance, global_position.z + dnorm.z * distance) if not _is_air() else global_position.y
 	for lat: float in _corridor_lat:
-		var ray_from := global_position + Vector3.UP * y_off + right * lat
-		var ray_to := ray_from + dnorm * distance
+		var ray_from := Vector3(global_position.x, global_position.y + y_off, global_position.z) + right * lat
+		var ray_to := Vector3(global_position.x + dnorm.x * distance, end_gy + y_off, global_position.z + dnorm.z * distance) + right * lat
 		_corridor_ray_q.from = ray_from
 		_corridor_ray_q.to = ray_to
 		var hit := space.intersect_ray(_corridor_ray_q)
 		if hit.is_empty() or _is_flat_collider(hit.get("collider")):
+			continue
+		var hn: Vector3 = hit.get("normal", Vector3.UP)
+		if absf(hn.y) >= 0.68:
 			continue
 		var hp: Vector3 = hit.get("position", ray_to)
 		var along := (hp - ray_from).dot(dnorm)
@@ -2718,38 +2958,38 @@ func _update_predictive_corridor(delta: float, desired_yaw: float, speed: float,
 	_corridor_cd -= delta
 	if _corridor_cd > 0.0 or speed < 1.0:
 		return
-	# Hard budget for low-spec phones: three headings three times a second,
-	# five headings four times a second on desktop.  The old 9-query version
-	# could stall a frame when a dozen units were driving at once.
 	var mobile := _is_mobile_target_platform()
 	_corridor_cd = 0.34 if mobile else 0.25
-	var look := clampf(speed * (2.4 if is_escort else 1.9), 28.0, 70.0)
+	var look := clampf(speed * (2.0 if is_escort else 1.5), 18.0, 44.0)
 	var offsets := [0.0, 0.45, -0.45] if mobile \
 			else [0.0, 0.32, -0.32, 0.68, -0.68]
 	var best_yaw := desired_yaw
 	var best_score := -1.0e9
 	var best_clear := 1.0
+	_corridor_direct_clear = 1.0
 	for off in offsets:
 		var yaw := desired_yaw + float(off)
 		var dir := Vector3(-sin(yaw), 0.0, -cos(yaw))
 		var clear := _corridor_clearance(dir, look)
+		if absf(float(off)) < 0.01:
+			_corridor_direct_clear = clear
 		var score := clear * 2.8 + dir.dot(goal_dir) * 1.0 - absf(float(off)) * 0.6
 		if score > best_score:
 			best_score = score
 			best_yaw = yaw
 			best_clear = clear
 	_corridor_yaw = best_yaw
-	_corridor_speed = clampf(best_clear * 1.35, 0.35, 1.0)
+	_corridor_speed = clampf(best_clear * 1.35, 0.45, 1.0)
 
 
 func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 	# Cast past the front bumper rather than only from the center of the chassis.
-	var probe_dist := maxf(dist, _half_len + 2.2)
+	var probe_dist := maxf(dist, _half_len + 1.8)
+	var end_x := global_position.x + forward.x * probe_dist
+	var end_z := global_position.z + forward.z * probe_dist
 	# Treat open water the same as a wall so whisker steering turns away before
-	# the chassis reaches it.  The old code only checked the *next* step.
-	if not _is_air() and _is_water_hazard(
-			global_position.x + forward.x * probe_dist,
-			global_position.z + forward.z * probe_dist):
+	# the chassis reaches it.
+	if not _is_air() and _is_water_hazard(end_x, end_z):
 		return true
 	# Hero Hall bounding box hard avoidance: vehicles must NEVER drive through or clip factory hall walls
 	var map := _frontline_map()
@@ -2758,33 +2998,37 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 		if not site.is_empty():
 			var hc: Vector2 = site["center"]
 			var hh: Vector2 = site["half"]
-			var test_pos := global_position + forward * probe_dist
-			if absf(test_pos.x - hc.x) < hh.x + 3.0 and absf(test_pos.z - hc.y) < hh.y + 3.0:
-				var to_center := Vector2(test_pos.x - hc.x, test_pos.z - hc.y)
+			if absf(end_x - hc.x) < hh.x + 3.0 and absf(end_z - hc.y) < hh.y + 3.0:
+				var to_center := Vector2(end_x - hc.x, end_z - hc.y)
 				_last_obstacle_normal = Vector3(to_center.x, 0.0, to_center.y).normalized()
 				return true
-	# Registered large structures (forge workshops, plant, etc.).  Look ahead
-	# by the same bumper margin so the existing whisker steering detours around
-	# them early instead of the vehicle ending up stuck against a wall.
 	for zone in TerrainQueryScript.structure_exclusions():
-		var test_pos := global_position + forward * probe_dist
 		var zc: Vector2 = zone.get("center", Vector2.ZERO)
 		var zh: Vector2 = zone.get("half", Vector2.ZERO)
-		if absf(test_pos.x - zc.x) < zh.x + 3.0 \
-				and absf(test_pos.z - zc.y) < zh.y + 3.0:
-			var away := Vector2(test_pos.x - zc.x, test_pos.z - zc.y)
+		if absf(end_x - zc.x) < zh.x + 3.0 \
+				and absf(end_z - zc.y) < zh.y + 3.0:
+			var away := Vector2(end_x - zc.x, end_z - zc.y)
 			_last_obstacle_normal = Vector3(away.x, 0.0, away.y).normalized()
 			return true
-	# Respect building footprints on ALL maps (Airport, Ruins, BigLevel halls/structures)
+	# Respect building footprints on ALL maps using actual lateral half-width.
+	# If already inside the margin, allow headings that exit cleanly outward.
 	if not _is_air() and is_inside_tree():
-		var cur_lvl := get_tree().current_scene
+		var cur_lvl := _find_level_scene()
 		if cur_lvl != null and cur_lvl.has_method("_in_building_footprint"):
-			var bpad := maxf(_half_len * 0.72, 3.2)
-			for step_f in [0.33, 0.66, 1.0]:
-				var tp: Vector3 = global_position + forward * (probe_dist * float(step_f))
-				if _inside_solid_site(cur_lvl, tp.x, tp.z, bpad):
+			var bpad := maxf(_model_box().x * 0.50, 2.2)
+			var cur_in := _inside_solid_site(cur_lvl, global_position.x, global_position.z, bpad)
+			if cur_in:
+				var exit_x := global_position.x + forward.x * (probe_dist + 4.5)
+				var exit_z := global_position.z + forward.z * (probe_dist + 4.5)
+				if _inside_solid_site(cur_lvl, exit_x, exit_z, bpad):
 					_last_obstacle_normal = -forward.normalized()
 					return true
+			else:
+				for step_f in [0.35, 0.70, 1.0]:
+					var tp: Vector3 = global_position + forward * (probe_dist * float(step_f))
+					if _inside_solid_site(cur_lvl, tp.x, tp.z, bpad):
+						_last_obstacle_normal = -forward.normalized()
+						return true
 
 	var world := get_world_3d()
 	if world == null:
@@ -2793,27 +3037,38 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 	if space == null:
 		return false
 
-	var center_y := global_position.y + 0.9
-	var start_center := Vector3(global_position.x, center_y, global_position.z)
+	# Slope-follow terrain height at the probe endpoint so uphill hills never
+	# false-trigger horizontal bumper rays, while steep cliffs still block.
+	var end_gy := global_position.y
+	if not _is_air():
+		var t_end := _terrain_ground(end_x, end_z)
+		if not t_end.is_empty():
+			end_gy = float(t_end["y"])
+			if map == "lis_forest_freestyle" and absf(end_gy - global_position.y) > maxf(2.6, probe_dist * 0.52):
+				_last_obstacle_normal = -forward.normalized()
+				return true
+
 	var right_dir := Vector3(forward.z, 0.0, -forward.x).normalized()
 	var half_w := maxf(_model_box().x * 0.44, 1.1)
 
-	_path_origins[0] = start_center
-	_path_origins[1] = start_center + right_dir * half_w
-	_path_origins[2] = start_center - right_dir * half_w
+	_path_origins[0] = Vector3(global_position.x, 0.0, global_position.z)
+	_path_origins[1] = _path_origins[0] + right_dir * half_w
+	_path_origins[2] = _path_origins[0] - right_dir * half_w
 	_path_ray_q.collision_mask = 0xFFFFFFFF
 	_path_ray_q.exclude = _corridor_exclusions()
 
 	for origin in _path_origins:
-		for y_off: float in [-0.25, 0.65, 1.45]:
-			_path_ray_q.from = origin + Vector3(0.0, y_off, 0.0)
-			_path_ray_q.to = _path_ray_q.from + forward * probe_dist
+		for h_above: float in [0.95, 1.65, 2.35]:
+			_path_ray_q.from = Vector3(origin.x, global_position.y + h_above, origin.z)
+			_path_ray_q.to = Vector3(origin.x + forward.x * probe_dist, end_gy + h_above, origin.z + forward.z * probe_dist)
 			var hit := space.intersect_ray(_path_ray_q)
 			if not hit.is_empty():
 				if _is_flat_collider(hit.get("collider")):
 					continue
 				var n: Vector3 = hit.get("normal", Vector3.UP)
-				if n.y < 0.68:
+				# Use absf(n.y) because double-sided ConcavePolygonShape3D terrain
+				# can return inverted backface normals (ny ≈ -0.95) on walkable ground.
+				if absf(n.y) < 0.68:
 					_last_obstacle_normal = n
 					return true
 	return false
@@ -3110,27 +3365,41 @@ func _combat_engage(delta: float) -> void:
 		_retreating = false
 		return
 	_retreating = false
+	if _retreat_blocked_cd > 0.0:
+		_retreat_blocked_cd = maxf(0.0, _retreat_blocked_cd - delta)
 	# Engagement profiles: SAM and BMP hold distance instead of letting the
 	# drone close in; the helicopter orbits the target with lateral strafes.
 	if kind == Kind.SAM or kind == Kind.BMP or kind == Kind.APC:
 		var keep_ratio := 0.35 if kind == Kind.SAM or kind == Kind.BMP else 0.45
 		var keep := fire_range * keep_ratio
-		if dist < keep:
+		if dist < keep and _retreat_blocked_cd <= 0.0:
 			var away := global_position - _drone.global_position
 			away.y = 0.0
 			if away.length_squared() < 0.01:
 				away = -global_transform.basis.z
-			var dir := away.normalized()
-			var step_pos := global_position + dir * move_speed * 0.55 * delta
+			var base_dir := away.normalized()
 			var lim := _arena_limit()
-			if absf(step_pos.x) <= lim and absf(step_pos.z) <= lim \
-					and not _is_water_hazard(step_pos.x, step_pos.z) \
-					and not _is_path_blocked(dir, 2.0):
-				_retreating = true
-				_retreat_step = step_pos.distance_to(global_position)
-				rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z),
-						clampf(delta * 3.0, 0.0, 1.0))
-				global_position = step_pos
+			var retreat_angles := [0.0, 36.0, -36.0, 72.0, -72.0, 108.0, -108.0] if _avoid_side >= 0.0 \
+					else [0.0, -36.0, 36.0, -72.0, 72.0, -108.0, 108.0]
+			var moved_retreat := false
+			for ang_deg: float in retreat_angles:
+				var dir := base_dir.rotated(Vector3.UP, deg_to_rad(ang_deg)).normalized()
+				var step_pos := global_position + dir * move_speed * 0.58 * delta
+				if absf(step_pos.x) <= lim and absf(step_pos.z) <= lim \
+						and not _is_water_hazard(step_pos.x, step_pos.z) \
+						and not _is_path_blocked(dir, 2.4):
+					_retreating = true
+					_retreat_step = step_pos.distance_to(global_position)
+					if absf(ang_deg) > 1.0:
+						_avoid_side = 1.0 if ang_deg > 0.0 else -1.0
+					rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z),
+							clampf(delta * 3.5, 0.0, 1.0))
+					global_position = step_pos
+					moved_retreat = true
+					break
+			if not moved_retreat:
+				# Boxed in by walls/shoreline: resume normal route instead of jittering.
+				_retreat_blocked_cd = 2.0
 	elif kind == Kind.HELI:
 		_orbit_phase += delta * 0.55
 		var flat := Vector3(to.x, 0.0, to.z)

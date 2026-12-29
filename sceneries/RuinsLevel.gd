@@ -1772,7 +1772,7 @@ func _spawn_combat_mission(mission_id: int) -> void:
 		2:
 			var tank_route := [
 				Vector3(-420.0, 0.0, -60.0), Vector3(50.0, 0.0, -60.0),
-				Vector3(50.0, 0.0, 144.0), Vector3(-360.0, 0.0, 144.0),
+				Vector3(50.0, 0.0, 130.0), Vector3(-360.0, 0.0, 130.0),
 			]
 			var apc_route := [
 				Vector3(50.0, 0.0, -60.0), Vector3(360.0, 0.0, -60.0),
@@ -1782,7 +1782,7 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.APC, apc_route, randf_range(9.5, 11.0), true, true)
 			if Global.difficulty == Global.Difficulty.ACE:
 				var bmp_route := [
-					Vector3(50.0, 0.0, 40.0), Vector3(310.0, 0.0, 40.0),
+					Vector3(50.0, 0.0, 32.0), Vector3(280.0, 0.0, 32.0),
 				]
 				_add_vehicle(Vehicle.Kind.BMP, bmp_route, 8.8, true, true)
 			_add_mission_infantry(_special_ground_point(16.0, 30.0), Vector3(1.0, 0.0, 0.0), 10.0, 1.7, false)
@@ -1799,7 +1799,7 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.SAM, sam_route, 4.4, true, true)
 			if Global.difficulty == Global.Difficulty.ACE:
 				var m3_bmp := [
-					Vector3(-350.0, 0.0, 144.0), Vector3(240.0, 0.0, 144.0),
+					Vector3(-350.0, 0.0, 130.0), Vector3(240.0, 0.0, 130.0),
 				]
 				_add_vehicle(Vehicle.Kind.BMP, m3_bmp, 8.6, true, true)
 			_add_aa_gun(_special_ground_point(-230.0, -56.0), false)
@@ -1817,7 +1817,7 @@ func _spawn_combat_mission(mission_id: int) -> void:
 			_add_vehicle(Vehicle.Kind.SHAHED, p_pts1, randf_range(17.5, 21.5), true, false, randf_range(115.0, 132.0))
 			_add_vehicle(Vehicle.Kind.SHAHED, p_pts2, randf_range(17.5, 21.5), true, false, randf_range(120.0, 138.0))
 			var m4_sam := [
-				Vector3(-380.0, 0.0, 144.0), Vector3(50.0, 0.0, 144.0),
+				Vector3(-380.0, 0.0, 130.0), Vector3(50.0, 0.0, 130.0),
 			]
 			_add_vehicle(Vehicle.Kind.SAM, m4_sam, 4.6, true, true)
 			if Global.difficulty != Global.Difficulty.RECRUIT:
@@ -1948,6 +1948,8 @@ func _spawn_special_mission(mission_id: int) -> void:
 			_setup_special_dawn_defense()
 		13:
 			_setup_special_sar_landing()
+		14:
+			_setup_special_recon_strike()
 
 	if mission_id >= 5 and mission_id <= 10:
 		_special_extract_beacon = _spawn_special_beacon(_special_extract_point,
@@ -1993,8 +1995,8 @@ func _setup_special_escort() -> void:
 		_special_ground_point(-195.0, 45.0),
 	])
 	_add_vehicle(Vehicle.Kind.APC, [
-		_special_ground_point(-120.0, 144.0),
-		_special_ground_point(-140.0, 144.0),
+		_special_ground_point(-280.0, 130.0),
+		_special_ground_point(-140.0, 130.0),
 	], 6.4, true, false, 0.0, false, "btr8")
 
 
@@ -2108,7 +2110,7 @@ func _spawn_special_strike(ew_breach: bool) -> void:
 		Vector3(50.0, 0.0, -60.0), Vector3(340.0, 0.0, -60.0),
 	], 4.8, true, true)
 	_add_vehicle(Vehicle.Kind.BMP, [
-		Vector3(-350.0, 0.0, 144.0), Vector3(240.0, 0.0, 144.0),
+		Vector3(-350.0, 0.0, 130.0), Vector3(240.0, 0.0, 130.0),
 	], 9.0, true, true)
 	_spawn_special_guards([
 		_special_ground_point(160.0, -60.0),
@@ -2125,10 +2127,10 @@ func _spawn_special_rear_convoy() -> void:
 		Vector3(-380.0, 0.0, -60.0), Vector3(50.0, 0.0, -60.0),
 	], 9.0, true, true, 0.0, true, "btr8")
 	_add_vehicle(Vehicle.Kind.APC, [
-		Vector3(50.0, 0.0, 40.0), Vector3(310.0, 0.0, 40.0),
+		Vector3(50.0, 0.0, 32.0), Vector3(280.0, 0.0, 32.0),
 	], 7.2, true, true, 0.0, true, "mtsm")
 	_add_vehicle(Vehicle.Kind.TRUCK, [
-		Vector3(-330.0, 0.0, 144.0), Vector3(270.0, 0.0, 144.0),
+		Vector3(-330.0, 0.0, 130.0), Vector3(270.0, 0.0, 130.0),
 	], 8.0, true, false, 0.0, true, "ural")
 	_spawn_special_guards([
 		_special_ground_point(20.0, 24.0),
@@ -2150,7 +2152,7 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 			Vector3(70.0, 0.0, -60.0), Vector3(330.0, 0.0, -60.0),
 		], 4.6, true, true)
 		_add_vehicle(Vehicle.Kind.APC, [
-			Vector3(50.0, 0.0, 40.0), Vector3(310.0, 0.0, 40.0),
+			Vector3(50.0, 0.0, 32.0), Vector3(280.0, 0.0, 32.0),
 		], 7.2, true, true, 0.0, true, "mtsm")
 		_spawn_special_guards([
 			_special_ground_point(50.0, -60.0),
@@ -2159,7 +2161,7 @@ func _spawn_special_oreshnik(deep_strike: bool) -> void:
 		_add_aa_gun(_special_ground_point(-250.0, -60.0), false)
 	else:
 		_add_vehicle(Vehicle.Kind.TRUCK, [
-			Vector3(50.0, 0.0, 40.0), Vector3(310.0, 0.0, 40.0),
+			Vector3(50.0, 0.0, 32.0), Vector3(280.0, 0.0, 32.0),
 		], 7.2, true, false, 0.0, true, "ural")
 		_spawn_special_guards([
 			_special_ground_point(130.0, 40.0),
@@ -2229,3 +2231,19 @@ func _setup_reb() -> void:
 	super._setup_reb()
 	if _reb != null:
 		_reb.base_range_m = maxf(1600.0, MAP_FLIGHT_BOUND * 2.6)
+
+
+func _ew_truck_route() -> Array:
+	return [
+		Vector3(-340.0, 0.0, -60.0), Vector3(260.0, 0.0, -60.0),
+	]
+
+
+func _recon_strike_specs() -> Dictionary:
+	return {
+		"tank": [Vector3(-340.0, 0.0, -60.0), Vector3(-110.0, 0.0, -60.0)],
+		"sam": [Vector3(90.0, 0.0, -60.0), Vector3(310.0, 0.0, -60.0)],
+		"ew": [Vector3(-240.0, 0.0, 130.0), Vector3(240.0, 0.0, 130.0)],
+		"g1": _special_ground_point(-160.0, -56.0),
+		"g2": _special_ground_point(200.0, 144.0),
+	}

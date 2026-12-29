@@ -2576,8 +2576,8 @@ func _spawn_combat_mission(mission_id: int) -> void:
 				Vector3(140.0, 0.0, -220.0), Vector3(-180.0, 0.0, -220.0),
 			]
 			var apc_box := [
-				Vector3(-240.0, 0.0, 192.0), Vector3(240.0, 0.0, 192.0),
-				Vector3(240.0, 0.0, 212.0), Vector3(-240.0, 0.0, 212.0),
+				Vector3(-240.0, 0.0, 176.0), Vector3(240.0, 0.0, 176.0),
+				Vector3(240.0, 0.0, 190.0), Vector3(-240.0, 0.0, 190.0),
 			]
 			_add_vehicle(Vehicle.Kind.TANK, tank_box, randf_range(5.4, 6.4), true, true)
 			_add_vehicle(Vehicle.Kind.APC, apc_box, randf_range(9.8, 11.2), true, true)
@@ -2709,7 +2709,7 @@ func _spawn_special_mission(mission_id: int) -> void:
 				Vector3(-420.0, 0.0, -675.0), Vector3(420.0, 0.0, -675.0),
 			], 9.2, true, true, 0.0, true, "btr8")
 			_add_vehicle(Vehicle.Kind.APC, [
-				Vector3(-280.0, 0.0, 192.0), Vector3(280.0, 0.0, 192.0),
+				Vector3(-280.0, 0.0, 182.0), Vector3(280.0, 0.0, 182.0),
 			], 7.0, true, true, 0.0, true, "mtsm")
 			_add_vehicle(Vehicle.Kind.TRUCK, [
 				Vector3(455.0, 0.0, -220.0), Vector3(455.0, 0.0, 150.0),
@@ -2755,6 +2755,8 @@ func _spawn_special_mission(mission_id: int) -> void:
 			_spawn_special_guards([
 				Vector3(550.0, 0.0, -150.0), Vector3(520.0, 0.0, -210.0),
 			], false)
+		14:
+			_setup_special_recon_strike()
 
 	if mission_id >= 5 and mission_id <= 10:
 		_special_extract_beacon = _spawn_special_beacon(_special_extract_point,
@@ -2763,3 +2765,19 @@ func _spawn_special_mission(mission_id: int) -> void:
 	print("[Airport] spawned Special Operation %d (%s), targets=%d" % [
 		mission_id, Global.get_special_mission_name(mission_id), _mission_targets_total
 	])
+
+
+func _ew_truck_route() -> Array:
+	return [
+		Vector3(-320.0, 0.0, -340.0), Vector3(180.0, 0.0, -340.0),
+	]
+
+
+func _recon_strike_specs() -> Dictionary:
+	return {
+		"tank": [Vector3(-220.0, 0.0, -260.0), Vector3(110.0, 0.0, -260.0)],
+		"sam": [Vector3(265.0, 0.0, -240.0), Vector3(410.0, 0.0, -240.0)],
+		"ew": [Vector3(-320.0, 0.0, -675.0), Vector3(240.0, 0.0, -675.0)],
+		"g1": _special_ground_point(-140.0, -180.0),
+		"g2": _special_ground_point(255.0, -120.0),
+	}
