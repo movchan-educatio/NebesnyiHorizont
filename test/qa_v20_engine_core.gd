@@ -8,15 +8,12 @@ extends Node3D
 ##  5. WindFieldSystem spatial altitude/wake profiles
 ##  6. Live Drone1 integration (engineering + Betaflight + VRS state)
 ##  7. RebSystem fiber-optic accumulated path spool & snap physics
-##  8. DvrFlightRecorder (.shdvr round-trip) + DvrReplayStudio (6 cams) + BlackboxHud + 0 orphans
 
 const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
 const TerrainQueryScript := preload("res://scripts/util/terrain_height_query.gd")
 const EngineeringSpecScript := preload("res://workshop/scripts/drone_engineering_spec.gd")
 const BetaflightTuningScript := preload("res://workshop/scripts/betaflight_tuning.gd")
 const WindFieldScript := preload("res://scripts/level/wind_field_system.gd")
-const DvrRecorderScript := preload("res://scripts/replay/dvr_flight_recorder.gd")
-const DvrStudioScript := preload("res://scripts/replay/dvr_replay_studio.gd")
 const RebScript := preload("res://combat/reb_system.gd")
 const DroneScene := preload("res://drone/drones/Drone1.tscn")
 
@@ -46,9 +43,8 @@ func _run_all() -> void:
 	_test_wind_field_system()
 	await _test_live_drone_integration()
 	await _test_reb_fiber_physics()
-	await _test_dvr_and_replay_studio()
 	if "--with-lis-ram" in OS.get_cmdline_user_args():
-		await _test_lis_live_ram_and_dvr()
+		await _test_lis_live_ram()
 
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -250,52 +246,7 @@ func _test_reb_fiber_physics() -> void:
 	await get_tree().process_frame
 
 
-func _test_dvr_and_replay_studio() -> void:
-	var rec := DvrRecorderScript.new()
-	rec.name = "TestRecorder"
-	add_child(rec)
-	rec.start_session(null, "oilrig", 11, null)
-	for i in range(180):
-		var t := float(i) / 60.0
-		var pos := Vector3(sin(t) * 18.0, 8.0 + cos(t * 2.0) * 3.0, cos(t) * 18.0)
-		var rot := Vector3(sin(t) * 0.35, t * 0.8, cos(t) * 0.45)
-		var vel := Vector3(cos(t) * 18.0, -sin(t * 2.0) * 6.0, -sin(t) * 18.0)
-		var gyro := Vector3(sin(t * 4.0) * 180.0, cos(t * 3.0) * 120.0, sin(t * 5.0) * 240.0)
-		var sp := gyro * 0.92
-		var sticks := Vector4(0.55 + sin(t) * 0.2, cos(t) * 0.4, sin(t) * 0.5, cos(t * 2.0) * 0.6)
-		var meta := Vector4(24.2 - t * 0.08, 42.0, 0.96, 0.05)
-		rec.record_raw_sample(t, pos, rot, vel, gyro, sp, sticks, meta, 1)
-		if i == 10:
-			rec.mark_event("ARM", "ARM")
-		elif i == 90:
-			rec.mark_event("GATE", "GATE #1")
-	var clip := rec.stop_and_snapshot()
-	_check(int(clip.get("frame_count", 0)) == 180, "DvrFlightRecorder captured exact 180 frames")
-	_check((clip.get("events", []) as Array).size() == 2, "DvrFlightRecorder preserved 2 timeline markers")
-
-	var saved_path := DvrRecorderScript.save_clip_file(clip, "qa_v20_test_clip.shdvr")
-	_check(not saved_path.is_empty() and FileAccess.file_exists(saved_path), "Saved compressed .shdvr file: %s" % saved_path)
-	var loaded_clip := DvrRecorderScript.load_clip_file(saved_path)
-	_check(int(loaded_clip.get("frame_count", 0)) == 180 and str(loaded_clip.get("map_id", "")) == "oilrig",
-			"Loaded .shdvr matches frame_count=180 and map_id=oilrig")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(saved_path))
-
-	var studio := DvrStudioScript.new()
-	studio.name = "TestStudio"
-	add_child(studio)
-	var opened := studio.open_with_clip(self, loaded_clip)
-	_check(opened, "DvrReplayStudio opened cleanly with loaded .shdvr clip")
-	for cm in range(6):
-		studio.set_camera_mode(cm)
-		studio._process(0.05)
-	_check(studio._replay_cam != null and is_instance_valid(studio._replay_cam), "DvrReplayStudio cycled all 6 camera modes")
-	studio.close_studio()
-	rec.queue_free()
-	await get_tree().process_frame
-	await get_tree().process_frame
-
-
-func _test_lis_live_ram_and_dvr() -> void:
+func _test_lis_live_ram() -> void:
 	var before_mb := float(OS.get_static_memory_usage()) / 1048576.0
 	var packed := load("res://sceneries/LisLevel.tscn") as PackedScene
 	_check(packed != null, "LisLevel.tscn loads cleanly")
@@ -307,7 +258,7 @@ func _test_lis_live_ram_and_dvr() -> void:
 	lvl.name = "LisLiveProbe"
 	add_child(lvl)
 	var t0 := Time.get_ticks_msec()
-	while lvl.get_node_or_null("DvrFlightRecorder") == null and Time.get_ticks_msec() - t0 < 25000:
+	while not bool(lvl.get("is_level_ready")) and Time.get_ticks_msec() - t0 < 25000:
 		await get_tree().process_frame
 	for _i in range(20):
 		await get_tree().physics_frame
@@ -316,13 +267,7 @@ func _test_lis_live_ram_and_dvr() -> void:
 	print("[LIS_RAM_V20] before=%.1fMB loaded=%.1fMB peak=%.1fMB load_ms=%d" % [
 		before_mb, loaded_mb, peak_mb, Time.get_ticks_msec() - t0
 	])
-	_check(lvl.has_method("has_dvr_replay") and bool(lvl.call("has_dvr_replay")),
-			"Live LisLevel recorded DVR frames automatically")
-	var opened := bool(lvl.call("open_dvr_replay_studio"))
-	_check(opened, "Live LisLevel opened DvrReplayStudio cleanly")
-	var studio_node := lvl.get_node_or_null("DvrReplayStudio")
-	if studio_node != null and studio_node.has_method("close_studio"):
-		studio_node.call("close_studio")
+	_check(bool(lvl.get("is_level_ready")), "Live LisLevel finished initialization")
 	lvl.queue_free()
 	await get_tree().process_frame
 	await get_tree().process_frame

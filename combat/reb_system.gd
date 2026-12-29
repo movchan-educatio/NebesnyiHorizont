@@ -249,10 +249,10 @@ func _physics_process(delta: float) -> void:
 			limits_enabled = false
 			reb_zones_enabled = false
 			_set_masts_visible(false)
-		if not _unlimited_applied:
+		if not _unlimited_applied or in_ew > 0.0:
 			_apply_unlimited_link()
 		return
-	# Simulator aid: "link_limit" off means no range, terrain, EW or failsafe
+	# Simulator aid: "link_limit" off means no range, terrain, static EW or failsafe
 	# effects.  Reading the setting live lets the pause menu toggle it in flight.
 	var limits := _read_limits_enabled()
 	var zones := _read_reb_zones_enabled()
@@ -261,14 +261,33 @@ func _physics_process(delta: float) -> void:
 		reb_zones_enabled = zones
 		_set_masts_visible(limits_enabled and reb_zones_enabled)
 		_unlimited_applied = false
+	# Tick FHSS timers
+	if fhss_boost_timer > 0.0:
+		fhss_boost_timer = maxf(fhss_boost_timer - delta, 0.0)
+		fhss_shield = FHSS_JAM_REDUCTION * clampf(fhss_boost_timer / 2.0, 0.25, 1.0) if fhss_boost_timer > 0.0 else 0.0
+	else:
+		fhss_shield = 0.0
+	if fhss_cooldown > 0.0:
+		fhss_cooldown = maxf(fhss_cooldown - delta, 0.0)
+
 	var fiber_enabled := is_fiber_optic_enabled()
+	# Unlimited range protects controls and failsafe. Nearby combat units can
+	# still disturb the video feed, independently of the optional static domes.
 	if not limits_enabled and not fiber_enabled:
 		fiber_optic_active = false
 		if not _unlimited_applied:
 			_apply_unlimited_link()
+		if Global.play_mode == Global.PlayMode.COMBAT or Global.combat_training:
+			in_ew = _mobile_interference(drone_pos) * (1.0 - fhss_shield) * ew_effect_scale
+			interference = in_ew * 0.72
+			tear_amount = in_ew * 0.4
 		return
 	if fiber_enabled:
+		if not fiber_optic_active:
+			_unlimited_applied = false
 		if fiber_snapped:
+			mobile_ew_active = false
+			active_jammer_count = 0
 			fiber_optic_active = false
 			_unlimited_applied = false
 			link_quality = 0.0
@@ -308,15 +327,6 @@ func _physics_process(delta: float) -> void:
 		if custom_r > 100.0:
 			eff_range = custom_r
 
-	# Tick FHSS timers
-	if fhss_boost_timer > 0.0:
-		fhss_boost_timer = maxf(fhss_boost_timer - delta, 0.0)
-		fhss_shield = FHSS_JAM_REDUCTION * clampf(fhss_boost_timer / 2.0, 0.25, 1.0) if fhss_boost_timer > 0.0 else 0.0
-	else:
-		fhss_shield = 0.0
-	if fhss_cooldown > 0.0:
-		fhss_cooldown = maxf(fhss_cooldown - delta, 0.0)
-
 	# 2. Terrain / tree-line occlusion & Friendly Relay UAV dual-path LOS.
 	var home_ant := home_position + Vector3.UP * antenna_height
 	_los_timer -= delta
@@ -342,7 +352,6 @@ func _physics_process(delta: float) -> void:
 
 	# 3. EW domes (static masts + EW 2.0 dynamic mobile EW trucks & anti-drone rifles).
 	var ew := 0.0
-	var dyn_ew_hit := false
 	var live_jammers := 0
 	if reb_zones_enabled:
 		for dome in ew_domes:
@@ -363,39 +372,8 @@ func _physics_process(delta: float) -> void:
 					s *= 0.15
 			ew = maxf(ew, s)
 
-		if not _dynamic_jammers.is_empty():
-			var dead_keys: Array[String] = []
-			for jid in _dynamic_jammers.keys():
-				var rec: Dictionary = _dynamic_jammers[jid] as Dictionary
-				var emitter: Variant = rec.get("node", null)
-				if not is_instance_valid(emitter) or not (emitter is Node3D) \
-						or not (emitter as Node3D).is_inside_tree() \
-						or (emitter as Node).get("is_destroyed") == true:
-					dead_keys.append(str(jid))
-					continue
-				var epos := (emitter as Node3D).global_position
-				var eradius := float(rec.get("radius", 195.0))
-				var ed := drone_pos.distance_to(epos)
-				if ed > eradius:
-					continue
-				live_jammers += 1
-				var efall := 1.0 - ed / eradius
-				var es := float(rec.get("strength", 0.88)) * efall
-				if bool(rec.get("directional", false)):
-					var to_d := drone_pos - epos
-					to_d.y = 0.0
-					var eyaw := float(rec.get("yaw", 0.0))
-					var efwd := Vector3(sin(eyaw), 0.0, cos(eyaw))
-					if to_d.length() > 0.01 and efwd.angle_to(to_d.normalized()) > float(rec.get("fov", 0.7)) * 0.5:
-						es *= 0.12
-				if es > 0.08:
-					dyn_ew_hit = true
-				ew = maxf(ew, es)
-			for dk in dead_keys:
-				_dynamic_jammers.erase(dk)
-
-	active_jammer_count = live_jammers
-	mobile_ew_active = dyn_ew_hit
+	ew = maxf(ew, _mobile_interference(drone_pos))
+	active_jammer_count += live_jammers
 	# Relay elevation angle + active FHSS frequency hop mitigate enemy jamming!
 	if relay_active:
 		ew *= 0.75
@@ -441,6 +419,43 @@ func _physics_process(delta: float) -> void:
 		var tick_ms := 1000.0 / float(maxi(Engine.physics_ticks_per_second, 30))
 		_radio.set("input_latency_frames", int(clampf(latency_ms / tick_ms, 0.0, 28.0)))
 	emit_signal("link_updated", link_quality)
+
+
+func _mobile_interference(drone_pos: Vector3) -> float:
+	var ew := 0.0
+	mobile_ew_active = false
+	active_jammer_count = 0
+	if not _dynamic_jammers.is_empty():
+		var dead_keys: Array[String] = []
+		for jid in _dynamic_jammers.keys():
+			var rec: Dictionary = _dynamic_jammers[jid] as Dictionary
+			var emitter: Variant = rec.get("node", null)
+			if not is_instance_valid(emitter) or not (emitter is Node3D) \
+					or not (emitter as Node3D).is_inside_tree() \
+					or (emitter as Node).get("is_destroyed") == true:
+				dead_keys.append(str(jid))
+				continue
+			var epos := (emitter as Node3D).global_position
+			var eradius := float(rec.get("radius", 195.0))
+			var ed := drone_pos.distance_to(epos)
+			if ed > eradius:
+				continue
+			active_jammer_count += 1
+			var efall := 1.0 - ed / eradius
+			var es := float(rec.get("strength", 0.88)) * efall
+			if bool(rec.get("directional", false)):
+				var to_d := drone_pos - epos
+				to_d.y = 0.0
+				var eyaw := float(rec.get("yaw", 0.0))
+				var efwd := Vector3(sin(eyaw), 0.0, cos(eyaw))
+				if to_d.length() > 0.01 and efwd.angle_to(to_d.normalized()) > float(rec.get("fov", 0.7)) * 0.5:
+					es *= 0.12
+			if es > 0.08:
+				mobile_ew_active = true
+			ew = maxf(ew, es)
+		for dk in dead_keys:
+			_dynamic_jammers.erase(dk)
+	return ew
 
 
 func _read_limits_enabled() -> bool:
@@ -559,6 +574,8 @@ func _set_masts_visible(active: bool) -> void:
 
 ## Perfect downlink and clean controls; used when link limits are disabled.
 func _apply_unlimited_link() -> void:
+	mobile_ew_active = false
+	active_jammer_count = 0
 	_unlimited_applied = true
 	if failsafe:
 		failsafe = false

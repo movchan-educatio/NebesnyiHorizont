@@ -22,10 +22,14 @@ const TEXT_MUTED := Color(0.918, 0.906, 0.875, 0.65)
 const ACCENT_GREEN := Color(0.282, 0.867, 0.561)
 const ACCENT_AMBER := Color(1.0, 0.882, 0.0)
 
+const CARD_HEIGHT := 128
+const GRID_GAP := 12
+
 var _root: Control = null
 var _panel: PanelContainer = null
 var _title_lbl: Label = null
 var _threat_lbl: Label = null
+var _scroll: ScrollContainer
 var _grid: GridContainer = null
 var _close_btn: Button = null
 var _prev_paused: bool = false
@@ -97,54 +101,55 @@ func _build_ui() -> void:
 
 	_title_lbl = Label.new()
 	_title_lbl.add_theme_font_override("font", VoltThemeScript.font_display())
-	_title_lbl.add_theme_font_size_override("font_size", 22)
+	_title_lbl.add_theme_font_size_override("font_size", 30)
 	_title_lbl.add_theme_color_override("font_color", ACCENT_AMBER)
 	title_box.add_child(_title_lbl)
 
 	_threat_lbl = Label.new()
 	_threat_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
-	_threat_lbl.add_theme_font_size_override("font_size", 13)
+	_threat_lbl.add_theme_font_size_override("font_size", 22)
 	_threat_lbl.add_theme_color_override("font_color", TEXT_MUTED)
 	_threat_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title_box.add_child(_threat_lbl)
 
 	_close_btn = Button.new()
-	_close_btn.custom_minimum_size = Vector2(140, 44)
+	_close_btn.custom_minimum_size = Vector2(280, CARD_HEIGHT)
 	_close_btn.focus_mode = Control.FOCUS_NONE
-	_close_btn.icon = MenuIcons.icon_close(VoltThemeScript.STONE, 16)
+	_close_btn.icon = MenuIcons.icon_close(VoltThemeScript.STONE, 32)
 	_close_btn.add_theme_constant_override("h_separation", 8)
-	_close_btn.add_theme_font_size_override("font_size", 15)
+	_close_btn.add_theme_font_size_override("font_size", 26)
 	VoltThemeScript.apply_button_variant(_close_btn, "secondary", 10)
 	_close_btn.pressed.connect(close)
 	hdr.add_child(_close_btn)
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	vb.add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.scroll_deadzone = 12
+	vb.add_child(_scroll)
 
 	_grid = GridContainer.new()
-	_grid.columns = 2
 	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_grid.add_theme_constant_override("h_separation", 12)
-	_grid.add_theme_constant_override("v_separation", 12)
-	scroll.add_child(_grid)
+	_grid.add_theme_constant_override("h_separation", GRID_GAP)
+	_grid.add_theme_constant_override("v_separation", GRID_GAP)
+	_scroll.add_child(_grid)
 
+	_root.resized.connect(_sync_panel_bounds)
 	_sync_panel_bounds()
 
 
 func _sync_panel_bounds() -> void:
 	if _panel == null or not is_inside_tree():
 		return
-	var vp_node := get_viewport()
-	var vp := vp_node.get_visible_rect().size if vp_node != null else Vector2(1280.0, 720.0)
-	if vp.x < 10.0 or vp.y < 10.0:
-		vp = Vector2(1280.0, 720.0)
-	var pw := clampf(vp.x * 0.88, 560.0, 980.0)
-	var ph := clampf(vp.y * 0.84, 400.0, 740.0)
-	_panel.custom_minimum_size = Vector2(pw, ph)
-	if _grid != null:
-		_grid.columns = 2 if vp.x >= 720.0 else 1
+	var vp := _root.size
+	var insets := MenuUI.mobile_notch_insets(vp)
+	var width := minf(1900.0, vp.x - 2.0 * maxf(insets.x, insets.z) - 48.0)
+	_panel.custom_minimum_size.x = width
+	_grid.columns = 3 if width >= 1540.0 else 2
+	# Fit complete rows below the header, including the gaps between them.
+	var available := vp.y - 2.0 * maxf(insets.y, insets.w) - CARD_HEIGHT - 44.0
+	var rows := ceili(float(_grid.get_child_count()) / _grid.columns)
+	var visible_rows := clampi(int((available + GRID_GAP) / (CARD_HEIGHT + GRID_GAP)), 1, maxi(1, rows))
+	_scroll.custom_minimum_size.y = visible_rows * (CARD_HEIGHT + GRID_GAP) - GRID_GAP
 
 
 func open(level_root: Node, current_preset: int) -> void:
@@ -160,8 +165,9 @@ func open(level_root: Node, current_preset: int) -> void:
 		tree.paused = true
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	_sync_panel_bounds()
 	_populate(level_root, current_preset)
+	_sync_panel_bounds()
+	_scroll.scroll_vertical = 0
 	visible = true
 
 
@@ -298,6 +304,7 @@ func _weapon_badge(p: Dictionary) -> String:
 
 func _populate(level_root: Node, current_preset: int) -> void:
 	for child in _grid.get_children():
+		_grid.remove_child(child)
 		child.queue_free()
 	var mode_label := _tx("БОЙОВИЙ ВИЛІТ", "COMBAT SORTIE") if Global.play_mode == Global.PlayMode.COMBAT \
 			else _tx("ПОЛІГОН / ФРІСТАЙЛ", "TRAINING / FREESTYLE")
@@ -338,9 +345,9 @@ func _populate(level_root: Node, current_preset: int) -> void:
 func _make_drone_card(idx: int, p: Dictionary, is_active: bool, is_rec: bool) -> Button:
 	var btn := Button.new()
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.custom_minimum_size = Vector2(260, 88)
+	btn.custom_minimum_size = Vector2(260, CARD_HEIGHT)
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.mouse_filter = Control.MOUSE_FILTER_PASS
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = CARD_ACTIVE_BG if is_active else (CARD_REC_BG if is_rec else CARD_BG)
 	sb.border_color = ACCENT_AMBER if is_active else (ACCENT_GREEN if is_rec else VoltThemeScript.BORDER_STRONG)
@@ -370,7 +377,7 @@ func _make_drone_card(idx: int, p: Dictionary, is_active: bool, is_rec: bool) ->
 	btn.clip_text = true
 	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	btn.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
-	btn.add_theme_font_size_override("font_size", 14)
+	btn.add_theme_font_size_override("font_size", 22)
 	btn.add_theme_color_override("font_color", ACCENT_AMBER if is_active else (TEXT_MAIN if not is_rec else ACCENT_GREEN))
 	btn.pressed.connect(_on_card_pressed.bind(idx))
 	return btn

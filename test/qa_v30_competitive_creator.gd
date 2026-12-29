@@ -185,6 +185,9 @@ func _test_multiplayer_20() -> void:
 	await get_tree().process_frame
 	_check(modal._mode_opt != null and modal._mode_opt.item_count == 4,
 			"MultiplayerLobbyModal exposes all 4 gameplay modes")
+	for field in [modal._net_mode_opt, modal._map_opt, modal._mode_opt, modal._code_edit, modal._connect_btn]:
+		_check(field.size.y >= 128 and modal.get_global_rect().encloses(field.get_global_rect()),
+				"Lobby touch target " + str(field.name))
 	modal.queue_free()
 	await get_tree().process_frame
 

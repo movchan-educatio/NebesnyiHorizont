@@ -1,6 +1,20 @@
 extends Node
 ## Run with Godot --headless --path . res://test/qa_tactical_assets.tscn
 
+const CaptureNet := preload("res://combat/capture_net.gd")
+
+class TestDrone extends RigidBody3D:
+	var flight_controller := {"state_armed": true}
+
+class TestCombat extends Node:
+	var hits := 0
+
+	func can_take_damage() -> bool:
+		return true
+
+	func damage_drone(_amount: float, _pos: Vector3, _origin: Vector3) -> void:
+		hits += 1
+
 var failures := 0
 
 
@@ -15,6 +29,7 @@ func _ready() -> void:
 
 
 func _run() -> void:
+	await _test_net()
 	for kind in [Vehicle.Kind.TANK, Vehicle.Kind.BMP, Vehicle.Kind.APC]:
 		_check_cage(kind)
 	var truck := Vehicle.new()
@@ -89,3 +104,39 @@ func _check_cage(kind: int) -> void:
 		vehicle._apply_visual_lod(0)
 		_check(not cage.visible, "Breached cage stays hidden")
 	vehicle.free()
+
+
+func _test_net() -> void:
+	var drone := TestDrone.new()
+	drone.freeze = true
+	add_child(drone)
+	var source := StaticBody3D.new()
+	add_child(source)
+	var combat := TestCombat.new()
+	add_child(combat)
+	var wall := StaticBody3D.new()
+	var col := CollisionShape3D.new()
+	col.shape = BoxShape3D.new()
+	wall.add_child(col)
+	wall.position = Vector3(0, 0, -5)
+	add_child(wall)
+	for scenario in ["blocked", "dodge", "hit"]:
+		drone.position = Vector3(0, 0, -10)
+		await get_tree().physics_frame
+		_check(CaptureNet.launch(source, drone, Vector3.ZERO, combat), "Launch " + scenario)
+		var net := get_node("CaptureNet")
+		net.set_physics_process(false)
+		if scenario == "dodge":
+			drone.position.x = 5.0
+		for i in 120:
+			net._physics_process(1.0 / 60.0)
+			if net.is_queued_for_deletion():
+				break
+		_check(net.is_queued_for_deletion(), "Net expires " + scenario)
+		_check(combat.hits == (1 if scenario == "hit" else 0), "Net contact " + scenario)
+		if scenario == "blocked":
+			wall.queue_free()
+		await get_tree().process_frame
+	drone.free()
+	source.free()
+	combat.free()

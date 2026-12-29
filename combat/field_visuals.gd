@@ -150,6 +150,7 @@ static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
 	var mat := ShaderMaterial.new()
 	mat.shader = SURFACE
 	mat.set_shader_parameter(&"paint", src.albedo_texture)
+	mat.set_shader_parameter(&"use_vertex_color", src.vertex_color_use_as_albedo)
 	mat.set_shader_parameter(&"grain", grain)
 	mat.set_shader_parameter(&"relief", src.normal_texture)
 	mat.set_shader_parameter(&"normal_strength", src.normal_scale if src.normal_enabled else 0.0)

@@ -93,9 +93,6 @@ var _bf_prev_setpoint: Array[float] = []
 var _bf_prev_throttle := 0.0
 var _last_inertia := Vector3(0.004, 0.007, 0.004)
 var _last_mass := 0.65
-## Latest commanded angular rate setpoints in deg/s (x=pitch, y=yaw, z=roll)
-## for Blackbox DVR telemetry overlay.
-var last_setpoint_deg := Vector3.ZERO
 var _level_inertia_scale := 1.0
 var _is_fixed_wing := false
 ## Slow attitude trim for LEVEL/HORIZON.  Heavy combat airframes carry the
@@ -414,12 +411,6 @@ func _betaflight_pid(index: int, setpoint: float, measurement: float,
 	# The PID loop must track the commanded angular rate while the stick is
 	# held.  Without this assignment, only feedforward reacts to stick changes
 	# and the drone stops responding as soon as the stick settles.
-	if index == Controller.PITCH_SPEED:
-		last_setpoint_deg.x = rad_to_deg(setpoint)
-	elif index == Controller.YAW_SPEED:
-		last_setpoint_deg.y = rad_to_deg(setpoint)
-	elif index == Controller.ROLL_SPEED:
-		last_setpoint_deg.z = rad_to_deg(setpoint)
 	pid.set_target(setpoint)
 	var out := pid.get_output(measurement, delta, false)
 

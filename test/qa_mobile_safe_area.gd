@@ -33,6 +33,11 @@ func _run() -> void:
 	screen.add_child(menu)
 	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await get_tree().create_timer(1.0).timeout
+	if menu._nav_buttons.size() != 6 or menu._nav_buttons.has("multiplayer") or menu._nav_buttons.has("workshop"):
+		failures += 1
+	for action in [menu._hero_multiplayer_btn, menu._hero_workshop_btn]:
+		if not is_instance_valid(action) or not action.is_visible_in_tree() or action.size.y < 126:
+			failures += 1
 	for tag in ["left", "right", "system_right", "system_left", "privacy_right", "privacy_left"]:
 		menu.left = tag.ends_with("left")
 		if tag.begins_with("system"):

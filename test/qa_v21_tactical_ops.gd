@@ -222,6 +222,23 @@ func _test_ew20_mobile_jammer_relay_and_fhss() -> void:
 	_check(reb.mobile_ew_active and ew_before_hop > 0.35,
 			"Mobile EW dynamic jammer actively degrades signal (in_ew=%.2f)" % ew_before_hop)
 
+	# Assisted flight keeps the radio stable while the FPV feed warns of mobile EW.
+	var old_mode := Global.play_mode
+	Global.play_mode = Global.PlayMode.COMBAT
+	GameSettings.hud_config["link_limit"] = false
+	GameSettings.hud_config["reb_zones"] = false
+	reb._physics_process(0.1)
+	_check(reb.mobile_ew_active and reb.interference > 0.2 and reb.link_quality == 1.0 \
+			and not reb.failsafe and reb.stick_jitter == Vector2.ZERO, "Assisted mobile EW affects video only")
+	ew_emitter.position.x = 300.0
+	reb._physics_process(0.1)
+	_check(not reb.mobile_ew_active and is_zero_approx(reb.interference), "Video clears outside mobile EW")
+	ew_emitter.position.x = 0.0
+	GameSettings.hud_config["link_limit"] = true
+	GameSettings.hud_config["reb_zones"] = true
+	Global.play_mode = old_mode
+	reb._physics_process(0.1)
+
 	# Trigger FHSS Frequency Hop -> slashes jamming significantly!
 	var hop := reb.trigger_frequency_hop()
 	_check(bool(hop.get("ok", false)) and reb.fhss_band_index == 1 and reb.fhss_shield > 0.5,

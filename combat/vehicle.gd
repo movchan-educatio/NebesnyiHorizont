@@ -283,6 +283,8 @@ var _cookoff_smoke: GPUParticles3D = null
 var _armor_hitbox: ArmorHitboxScript = null
 var _smoke_charges: int = 2
 var _smoke_cd: float = 0.0
+const CaptureNet := preload("res://combat/capture_net.gd")
+var _net_cooldown := 1.0
 var _ew_jammer_id: String = ""
 var _radar_report_cd: float = 0.0
 
@@ -652,14 +654,17 @@ func _setup_armor_hitbox_and_ew() -> void:
 		_smoke_charges = 2 if kind == Kind.TANK else 1
 	else:
 		_smoke_charges = 0
-	if variant == "ew_truck":
+	if variant == "ew_truck" and hostile:
 		add_to_group("mobile_ew_vehicle")
 		_ew_jammer_id = "mobile_ew_%d" % get_instance_id()
 		_sync_mobile_ew()
 
 
 func _sync_mobile_ew() -> void:
-	if _ew_jammer_id.is_empty() or is_destroyed:
+	if not hostile or is_destroyed or (_armor_hitbox != null and _armor_hitbox.optics_destroyed):
+		_unregister_mobile_ew()
+		return
+	if _ew_jammer_id.is_empty():
 		return
 	var tree := get_tree()
 	if tree == null:
@@ -3050,6 +3055,7 @@ func _combat_engage(delta: float) -> void:
 					var d_vel := (_drone as RigidBody3D).linear_velocity if _drone is RigidBody3D else Vector3.ZERO
 					dir_r.report_radar_detection(self, _drone.global_position, d_vel, 0.92)
 		return
+	_net_cooldown = maxf(0.0, _net_cooldown - delta)
 	_fire_cd -= delta
 	if _drone == null or not is_instance_valid(_drone):
 		var lvl := _find_level_scene()
@@ -3175,6 +3181,13 @@ func _combat_engage(delta: float) -> void:
 			_los_to_drone = false
 	if not _los_to_drone:
 		return
+	if _net_cooldown <= 0.0 and dist <= 38.0 and not optics_dead and _armor_hitbox != null \
+			and _armor_hitbox.has_cope_cage and not _armor_hitbox.cope_cage_breached:
+		var level := _find_level_scene()
+		var combat := level.get_node_or_null("CombatSystem") if level != null else null
+		var start := global_position + Vector3.UP * (_armor_hitbox.hull_box.y + 0.5)
+		if CaptureNet.launch(self, _drone as RigidBody3D, start, combat):
+			_net_cooldown = 8.0
 	_engaging = true
 	if kind == Kind.HELI:
 		var flat := Vector3(to.x, 0.0, to.z)

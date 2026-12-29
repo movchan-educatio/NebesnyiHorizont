@@ -1414,9 +1414,7 @@ func _build_nav_capsule(parent: HBoxContainer) -> void:
 	var items := [
 		{"id": "main", "ico": "home", "ua": "Головна", "en": "Home"},
 		{"id": "play", "ico": "sortie", "ua": "Виліт", "en": "Sortie"},
-		{"id": "multiplayer", "ico": "multiplayer", "ua": "Мультиплеєр", "en": "Multiplayer"},
 		{"id": "drone", "ico": "hangar", "ua": "Ангар", "en": "Hangar"},
-		{"id": "workshop", "ico": "workshop", "ua": "Майстерня", "en": "Workshop"},
 		{"id": "controls", "ico": "radio", "ua": "Пульт 3D", "en": "Radio 3D"},
 		{"id": "rates", "ico": "rates", "ua": "Рейти", "en": "Rates"},
 		{"id": "settings", "ico": "settings", "ua": "Налаштування", "en": "Settings"},
@@ -1436,12 +1434,7 @@ func _build_nav_capsule(parent: HBoxContainer) -> void:
 		btn.set_meta("ico_kind", ico_kind)
 		btn.set_meta("ua", str(it["ua"]))
 		btn.set_meta("en", str(it["en"]))
-		if sid == "multiplayer":
-			btn.pressed.connect(_open_multiplayer_lobby)
-		elif sid == "workshop":
-			btn.pressed.connect(func(): _open_drone_workshop(Global.drone_preset))
-		else:
-			btn.pressed.connect(func(): _show(sid))
+		btn.pressed.connect(func(): _show(sid))
 		vb.add_child(btn)
 		_nav_buttons[sid] = btn
 	_update_nav_capsule()
@@ -1453,16 +1446,12 @@ func _capsule_icon(kind: String, col: Color, icon_px: int = 30) -> Texture2D:
 			return MenuIcons.icon_home(col, icon_px)
 		"sortie":
 			return MenuIcons.icon_sortie(col, icon_px)
-		"multiplayer":
-			return MenuIcons.icon_multiplayer(col, icon_px)
 		"radio":
 			return MenuIcons.icon_radio(col, icon_px)
 		"rates":
 			return MenuIcons.icon_rates(col, icon_px)
 		"hangar":
 			return MenuIcons.icon_hangar(col, icon_px)
-		"workshop":
-			return MenuIcons.icon_wrench(col, icon_px)
 		_:
 			return MenuIcons.icon_settings(col, icon_px)
 
@@ -1472,8 +1461,8 @@ func _update_nav_capsule() -> void:
 		return
 	var compact := _vsize().x < 700.0
 	_nav_capsule.visible = not is_pause_mode
-	var cap_px := 46 if compact else 56
-	var ico_px := 24 if compact else 30
+	var cap_px := 46 if compact else 80
+	var ico_px := 24 if compact else 48
 	var cap_sz := Vector2(_ui_sz(cap_px), _ui_sz(cap_px))
 	for sid in _nav_buttons.keys():
 		var btn: Button = _nav_buttons[sid] as Button
@@ -2083,7 +2072,7 @@ func _build_3d_hero() -> Control:
 	quick_row.add_theme_constant_override("separation", _gap(6))
 	right_cluster.add_child(quick_row)
 	if FullVersion.enabled and not is_pause_mode:
-		_version_button = _button("", 56, false, "active_soft")
+		_version_button = _button("", 80, false, "active_soft")
 		_version_button.name = "FullVersion"
 		_version_button.add_theme_font_size_override("font_size", _fs_small(14))
 		_version_button.pressed.connect(FullVersion.show_offer)
@@ -2093,7 +2082,7 @@ func _build_3d_hero() -> Control:
 	var tut_need := not Global.is_tutorial_completed()
 	var tut_txt := ("TUTORIAL" if is_en else "НАВЧАННЯ") if not tut_need \
 			else ("FIRST FLIGHT" if is_en else "ПЕРШИЙ ПОЛІТ")
-	var tut_btn := _button(tut_txt, 56, false, "secondary")
+	var tut_btn := _button(tut_txt, 80, false, "secondary")
 	_hero_tut_btn = tut_btn
 	tut_btn.icon = MenuIcons.icon_school(VoltThemeScript.YELLOW, 20)
 	tut_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -2110,7 +2099,7 @@ func _build_3d_hero() -> Control:
 	quick_row.add_child(tut_btn)
 
 	if not is_pause_mode:
-		var mp_hero_btn := _button("MULTIPLAYER" if is_en else "МУЛЬТИПЛЕЄР", 56, false, "secondary")
+		var mp_hero_btn := _button("MULTIPLAYER" if is_en else "МУЛЬТИПЛЕЄР", 80, false, "secondary")
 		mp_hero_btn.name = "HeroMultiplayerButton"
 		_hero_multiplayer_btn = mp_hero_btn
 		mp_hero_btn.icon = MenuIcons.icon_multiplayer(VoltThemeScript.YELLOW, 20)
@@ -2148,14 +2137,14 @@ func _build_3d_hero() -> Control:
 	prev_btn.expand_icon = false
 	prev_btn.add_theme_constant_override("h_separation", _gap(7))
 	prev_btn.add_theme_font_size_override("font_size", _fs(15))
-	prev_btn.custom_minimum_size = Vector2(_ui_sz(148), _ui_sz(50))
+	prev_btn.custom_minimum_size = Vector2(_ui_sz(148), _ui_sz(80))
 	prev_btn.pressed.connect(_select_prev_drone)
 	cycle_row.add_child(prev_btn)
 
 	var idx_pill := PanelContainer.new()
 	idx_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	idx_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	idx_pill.custom_minimum_size = Vector2(_ui_sz(78), _ui_sz(50))
+	idx_pill.custom_minimum_size = Vector2(_ui_sz(78), _ui_sz(80))
 	idx_pill.add_theme_stylebox_override("panel", VoltThemeScript.pill_box(
 			VoltThemeScript.SURFACE_SOLID, VoltThemeScript.BORDER_STRONG, _gap(10), _gap(6)))
 	cycle_row.add_child(idx_pill)
@@ -2173,7 +2162,7 @@ func _build_3d_hero() -> Control:
 	next_btn.expand_icon = false
 	next_btn.add_theme_constant_override("h_separation", _gap(7))
 	next_btn.add_theme_font_size_override("font_size", _fs(15))
-	next_btn.custom_minimum_size = Vector2(_ui_sz(148), _ui_sz(50))
+	next_btn.custom_minimum_size = Vector2(_ui_sz(148), _ui_sz(80))
 	next_btn.pressed.connect(_select_next_drone)
 	cycle_row.add_child(next_btn)
 
@@ -2191,7 +2180,7 @@ func _build_3d_hero() -> Control:
 		hero_ws_btn.add_theme_constant_override("h_separation", _gap(8))
 		hero_ws_btn.add_theme_font_override("font", VoltThemeScript.font_display())
 		hero_ws_btn.add_theme_font_size_override("font_size", _fs(16))
-		hero_ws_btn.custom_minimum_size = Vector2(_ui_sz(216), maxf(52, _ui_sz(66)))
+		hero_ws_btn.custom_minimum_size = Vector2(_ui_sz(216), maxf(52, _ui_sz(80)))
 		hero_ws_btn.size_flags_vertical = Control.SIZE_SHRINK_END
 		hero_ws_btn.pressed.connect(func(): _open_drone_workshop(Global.drone_preset))
 		bottom_selector.add_child(hero_ws_btn)
@@ -2204,7 +2193,7 @@ func _build_3d_hero() -> Control:
 	play_btn.expand_icon = false
 	play_btn.add_theme_constant_override("h_separation", _gap(8))
 	play_btn.add_theme_font_size_override("font_size", _fs(20))
-	play_btn.custom_minimum_size = Vector2(_ui_sz(292), maxf(52, _ui_sz(66)))
+	play_btn.custom_minimum_size = Vector2(_ui_sz(292), maxf(52, _ui_sz(80)))
 	play_btn.size_flags_vertical = Control.SIZE_SHRINK_END
 	play_btn.pressed.connect(func():
 		if is_pause_mode:

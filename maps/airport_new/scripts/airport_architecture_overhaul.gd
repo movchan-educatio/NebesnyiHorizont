@@ -29,6 +29,24 @@ static func build_all(level: Node3D, surface_h: Callable, mats: Dictionary,
 	_strip_blocking_glass_and_weather_fsprops(level, mats)
 
 
+# Shadowless localized fill under the ceiling fixtures. Distance fade keeps
+# lights outside the current bay out of the phone renderer's light list.
+static func _bay_light(parent: Node3D, pos: Vector3, radius: float) -> void:
+	var light := OmniLight3D.new()
+	light.name = "BayLight"
+	light.position = pos
+	light.light_color = Color(1.0, 0.90, 0.76)
+	light.light_energy = 0.62
+	light.light_specular = 0.25
+	light.omni_range = radius
+	light.omni_attenuation = 0.72
+	light.shadow_enabled = false
+	light.distance_fade_enabled = true
+	light.distance_fade_begin = 38.0
+	light.distance_fade_length = 22.0
+	parent.add_child(light)
+
+
 static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 		hangar_specs: Array[Dictionary]) -> void:
 	var steel_xfs: Array[Transform3D] = []
@@ -51,6 +69,9 @@ static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 		var sc: float = float(spec["scale"])
 		var gy: float = float(surface_h.call(p2.x, p2.y))
 		var h_xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(p2.x, gy, p2.y))
+
+		for side in [-1.0, 1.0]:
+			_bay_light(root, h_xf * (Vector3(side * 9.0, 5.2, 0.0) * sc), 12.0 * sc)
 
 		# Hangar.glb local extents (scaled by sc):
 		#   X in [-21*sc .. +21*sc] (open fly-through gates at +-21*sc)
@@ -171,7 +192,7 @@ static func _enrich_hangars(root: Node3D, surface_h: Callable, mats: Dictionary,
 	lmat.albedo_color = Color(1.0, 0.92, 0.74, 1.0)
 	lmat.emission_enabled = true
 	lmat.emission = Color(1.0, 0.84, 0.52)
-	lmat.emission_energy_multiplier = 2.0
+	lmat.emission_energy_multiplier = 1.05
 	lmat.roughness = 0.22
 	_spawn_mm(root, "HangarBayLights_MM", cube, light_xfs, lmat, 620.0)
 
@@ -189,6 +210,8 @@ static func _dress_combat_terminal(root: Node3D, surface_h: Callable, mats: Dict
 	# Enriches Combat NewTerminal with crisp structural roof fascia, mechanical penthouses,
 	# warm interior lighting, and terminal signage — ZERO windows/glass so all bays stay flyable!
 	var apron_y: float = float(surface_h.call(44.0, 78.0))
+	for x in [-2.0, 44.0, 90.0]:
+		_bay_light(root, Vector3(x, apron_y + 6.0, 78.0), 14.0)
 	var cube := BoxMesh.new()
 	cube.size = Vector3.ONE
 
@@ -246,7 +269,7 @@ static func _dress_combat_terminal(root: Node3D, surface_h: Callable, mats: Dict
 	lmat.albedo_color = Color(0.98, 0.92, 0.80, 1.0)
 	lmat.emission_enabled = true
 	lmat.emission = Color(1.0, 0.88, 0.68)
-	lmat.emission_energy_multiplier = 1.5
+	lmat.emission_energy_multiplier = 0.95
 	_spawn_mm(root, "CombatTerminalLights_MM", cube, light_xfs, lmat, 820.0)
 	var amat := StandardMaterial3D.new()
 	amat.vertex_color_use_as_albedo = true

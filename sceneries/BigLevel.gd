@@ -50,8 +50,6 @@ const OperatorLaunchControllerScript := preload("res://scripts/util/operator_lau
 const FixedWingCatapultScript := preload("res://scripts/util/fixed_wing_catapult.gd")
 const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
 const WindFieldSystemScript := preload("res://scripts/level/wind_field_system.gd")
-const DvrRecorderScript := preload("res://scripts/replay/dvr_flight_recorder.gd")
-const DvrStudioScript := preload("res://scripts/replay/dvr_replay_studio.gd")
 const BattlefieldDirectorScript := preload("res://combat/battlefield_director.gd")
 const FriendlyRelayDroneScript := preload("res://combat/relay_drone.gd")
 const DayNightCycleScript := preload("res://scripts/level/day_night_cycle.gd")
@@ -929,7 +927,6 @@ func _ready() -> void:
 		call_deferred("_setup_bomber_systems")
 	_setup_reb()
 	_setup_tactical_ops_v21()
-	_setup_dvr_recorder()
 	_setup_update3_systems()
 	_update_hud()
 	_setup_weather()
@@ -6727,7 +6724,7 @@ func _update_audio_priority(delta: float) -> void:
 
 	if _ew_crackle_player != null:
 		var ew := 0.0
-		if _reb != null and _reb.limits_enabled and _reb.reb_zones_enabled:
+		if _reb != null and not _reb.fiber_optic_active:
 			ew = clampf(_reb.in_ew, 0.0, 1.0)
 		if _reb != null and _reb.limits_enabled and _reb.link_quality < 0.72:
 			ew += maxf(0.0, (0.72 - _reb.link_quality) / 0.72) * 0.6
@@ -10290,8 +10287,7 @@ func _update_telemetry(delta: float) -> void:
 		_reb.in_ew = 0.0
 		_reb.link_quality = 1.0
 		_reb.failsafe = false
-	var jamming: bool = (not fiber_mode) and _reb != null and _reb.limits_enabled \
-			and _reb.reb_zones_enabled and _reb.in_ew > 0.08
+	var jamming: bool = (not fiber_mode) and _reb != null and _reb.in_ew > 0.08
 	var warn_phase := int(Time.get_ticks_msec() / 280) % 2 == 0
 	var lq_line := ""
 	if fiber_mode:
@@ -10312,6 +10308,8 @@ func _update_telemetry(delta: float) -> void:
 		var jam_tag := ""
 		if jamming:
 			jam_tag = _txt("  ПРИДУШЕННЯ", "  JAMMED") if warn_phase else ""
+		if _reb.mobile_ew_active and jamming:
+			jam_tag = _txt("  РЕБ", "  EW")
 		var link_status := _reb.get_status_text()
 		# The REB subsystem keeps English tokens for QA; the HUD speaks
 		# Ukrainian, so translate only the displayed copy.
@@ -14277,8 +14275,6 @@ func _on_training_auto_restart() -> void:
 
 var _wind_field = WindFieldSystemScript.new()
 var _current_wind_vector: Vector3 = Vector3.ZERO
-var _dvr_recorder: Node = null
-var _dvr_studio: CanvasLayer = null
 var _mp_bridge: Node = null
 var _ghost_racing: Node = null
 
@@ -14293,50 +14289,6 @@ func _setup_update3_systems() -> void:
 			_ghost_racing.call("setup", self, _get_current_map_id(), true)
 			if int(_ghost_racing.call("get_active_ghost_count")) > 0:
 				_ghost_racing.call("start_race")
-
-
-func _setup_dvr_recorder() -> void:
-	if _dvr_recorder != null and is_instance_valid(_dvr_recorder):
-		_dvr_recorder.queue_free()
-	_dvr_recorder = DvrRecorderScript.new()
-	_dvr_recorder.name = "DvrFlightRecorder"
-	add_child(_dvr_recorder)
-	var d := _get_perf_drone()
-	var reb := get_node_or_null("RebSystem")
-	_dvr_recorder.start_session(d, _get_current_map_id(), Global.drone_preset, reb)
-
-
-func has_dvr_replay() -> bool:
-	if _dvr_recorder != null and is_instance_valid(_dvr_recorder) and _dvr_recorder.get_frame_count() > 2:
-		return true
-	return not DvrRecorderScript.latest_clip.is_empty()
-
-
-func open_dvr_replay_studio(on_closed: Callable = Callable()) -> bool:
-	if _dvr_studio != null and is_instance_valid(_dvr_studio):
-		return true
-	var clip: Dictionary = {}
-	if _dvr_recorder != null and is_instance_valid(_dvr_recorder) and _dvr_recorder.get_frame_count() > 2:
-		clip = _dvr_recorder.export_clip_dict()
-		if not clip.is_empty():
-			DvrRecorderScript.latest_clip = clip
-	elif not DvrRecorderScript.latest_clip.is_empty():
-		clip = DvrRecorderScript.latest_clip
-	if clip.is_empty():
-		return false
-	_dvr_studio = DvrStudioScript.new()
-	_dvr_studio.name = "DvrReplayStudio"
-	add_child(_dvr_studio)
-	if not _dvr_studio.open_with_clip(self, clip):
-		_dvr_studio.queue_free()
-		_dvr_studio = null
-		return false
-	_dvr_studio.closed.connect(func():
-		_dvr_studio = null
-		if on_closed.is_valid():
-			on_closed.call()
-	)
-	return true
 
 
 func _update_wind_simulation(delta: float) -> void:

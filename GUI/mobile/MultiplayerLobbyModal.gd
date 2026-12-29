@@ -8,6 +8,10 @@ extends Control
 const VoltThemeScript := preload("res://GUI/mobile/VoltTheme.gd")
 const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
 
+# The landscape canvas is at least 1920 x 1080. At 375 pt high, 128 units give a 44 pt tap target.
+const TOUCH_HEIGHT := 128
+const FIELD_FONT := 30
+
 var _status_lbl: Label = null
 var _err_lbl: Label = null
 var _callsign_edit: LineEdit = null
@@ -78,26 +82,44 @@ func _styled_panel(bg: Color, border: Color, radius: int = 14) -> PanelContainer
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(radius)
-	sb.content_margin_left = 14
-	sb.content_margin_right = 14
-	sb.content_margin_top = 12
-	sb.content_margin_bottom = 12
+	sb.content_margin_left = 24
+	sb.content_margin_right = 24
+	sb.content_margin_top = 18
+	sb.content_margin_bottom = 18
 	p.add_theme_stylebox_override("panel", sb)
 	return p
 
 
-func _mk_btn(txt: String, variant: String = "ghost", min_h: int = 40) -> Button:
+func _mk_btn(txt: String, variant: String = "ghost", min_w: int = TOUCH_HEIGHT) -> Button:
 	var b := Button.new()
 	b.text = txt
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(0, min_h)
-	b.add_theme_font_override("font", VoltThemeScript.font_mono())
-	b.add_theme_font_size_override("font_size", 13)
+	b.custom_minimum_size = Vector2(min_w, TOUCH_HEIGHT)
+	b.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
+	b.add_theme_font_size_override("font_size", 28)
 	VoltThemeScript.apply_button_variant(b, variant, 10, 14, 6)
 	return b
 
 
-func _mk_lbl(txt: String, sz: int = 13, col: Color = VoltThemeScript.STONE) -> Label:
+func _field(width: int = 0) -> LineEdit:
+	var field := LineEdit.new()
+	field.custom_minimum_size = Vector2(width, TOUCH_HEIGHT)
+	field.add_theme_font_size_override("font_size", FIELD_FONT)
+	return field
+
+
+func _option() -> OptionButton:
+	var opt := OptionButton.new()
+	opt.custom_minimum_size.y = TOUCH_HEIGHT
+	opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opt.add_theme_font_size_override("font_size", FIELD_FONT)
+	var popup := opt.get_popup()
+	popup.add_theme_font_size_override("font_size", FIELD_FONT)
+	popup.add_theme_constant_override("v_separation", 90)
+	return opt
+
+
+func _mk_lbl(txt: String, sz: int = 24, col: Color = VoltThemeScript.STONE) -> Label:
 	var l := Label.new()
 	l.text = txt
 	l.add_theme_font_override("font", VoltThemeScript.font_ui())
@@ -130,58 +152,62 @@ func _build_ui() -> void:
 	add_child(center)
 
 	var card := _styled_panel(Color(0.055, 0.062, 0.075, 0.98), VoltThemeScript.BORDER_STRONG, 16)
-	card.custom_minimum_size = Vector2(680, 460)
+	card.custom_minimum_size = Vector2(1640, 880)
 	center.add_child(card)
 
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 16)
+	card.add_child(layout)
+
+	# Keep the close button accessible even in long public room lists.
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 20)
+	layout.add_child(hdr)
+
+	var title := _mk_lbl("MULTIPLAYER" if is_en else "МУЛЬТИПЛЕЄР", 40, VoltThemeScript.YELLOW)
+	title.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
+	hdr.add_child(title)
+
+	_status_lbl = _mk_lbl("OFFLINE", 24, VoltThemeScript.STONE_DIM)
+	_status_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
+	_status_lbl.clip_text = true
+	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hdr.add_child(_status_lbl)
+
+	var close_btn := _mk_btn("✕")
+	close_btn.add_theme_font_size_override("font_size", 44)
+	close_btn.pressed.connect(func() -> void: queue_free())
+	hdr.add_child(close_btn)
+
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(652, 434)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	card.add_child(scroll)
+	scroll.follow_focus = true
+	layout.add_child(scroll)
 
 	var root := VBoxContainer.new()
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_theme_constant_override("separation", 10)
+	root.add_theme_constant_override("separation", 18)
 	scroll.add_child(root)
-
-	# Header
-	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
-	root.add_child(hdr)
-
-	var title := _mk_lbl("MULTIPLAYER" if is_en else "МУЛЬТИПЛЕЄР", 18, VoltThemeScript.YELLOW)
-	title.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr.add_child(title)
-
-	_status_lbl = _mk_lbl("OFFLINE", 12, VoltThemeScript.STONE_DIM)
-	_status_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
-	hdr.add_child(_status_lbl)
-
-	var close_btn := _mk_btn("✕", "ghost", 34)
-	close_btn.custom_minimum_size = Vector2(40, 34)
-	close_btn.pressed.connect(func() -> void: queue_free())
-	hdr.add_child(close_btn)
 
 	# Connection bar
 	var conn_box := _styled_panel(Color(0.04, 0.045, 0.055, 0.9), VoltThemeScript.BORDER, 10)
 	root.add_child(conn_box)
 	var conn_v := VBoxContainer.new()
-	conn_v.add_theme_constant_override("separation", 8)
+	conn_v.add_theme_constant_override("separation", 16)
 	conn_box.add_child(conn_v)
 
 	var row1 := HBoxContainer.new()
-	row1.add_theme_constant_override("separation", 8)
+	row1.add_theme_constant_override("separation", 16)
 	conn_v.add_child(row1)
 
-	_callsign_edit = LineEdit.new()
+	_callsign_edit = _field(340)
 	_callsign_edit.placeholder_text = "Callsign" if is_en else "Позивний"
 	_callsign_edit.text = str(mp.get("callsign")) if mp != null else "PILOT"
-	_callsign_edit.custom_minimum_size = Vector2(165, 36)
 	row1.add_child(_callsign_edit)
 
-	_net_mode_opt = OptionButton.new()
-	_net_mode_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_net_mode_opt.custom_minimum_size = Vector2(215, 36)
+	_net_mode_opt = _option()
 	var has_cloud: bool = mp != null and bool(mp.call("has_cloud_keys"))
 	var cur_mode: String = str(mp.get("connection_mode")) if mp != null else "lan"
 	var sel_idx := 0
@@ -202,56 +228,53 @@ func _build_ui() -> void:
 	_net_mode_opt.item_selected.connect(func(_i: int) -> void: _sync_relay_row_vis())
 	row1.add_child(_net_mode_opt)
 
-	_connect_btn = _mk_btn("CONNECT" if is_en else "ПІДКЛЮЧИТИСЯ", "primary", 36)
-	_connect_btn.custom_minimum_size = Vector2(142, 36)
+	_connect_btn = _mk_btn("CONNECT" if is_en else "ПІДКЛЮЧИТИСЯ", "primary", 340)
 	_connect_btn.pressed.connect(_on_connect_pressed)
 	row1.add_child(_connect_btn)
 
 	# WSS Relay URL row
 	_relay_row = HBoxContainer.new()
-	_relay_row.add_theme_constant_override("separation", 8)
+	_relay_row.add_theme_constant_override("separation", 16)
 	conn_v.add_child(_relay_row)
-	var rlbl := _mk_lbl("WSS URL:", 12, VoltThemeScript.STONE_DIM)
+	var rlbl := _mk_lbl("WSS URL:", 24, VoltThemeScript.STONE_DIM)
 	rlbl.add_theme_font_override("font", VoltThemeScript.font_mono())
 	_relay_row.add_child(rlbl)
-	_relay_url_edit = LineEdit.new()
+	_relay_url_edit = _field()
 	_relay_url_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_relay_url_edit.custom_minimum_size = Vector2(0, 32)
 	_relay_url_edit.text = str(mp.get("relay_url")) if mp != null else "wss://sky-horizon-relay.onrender.com"
 	_relay_url_edit.placeholder_text = "wss://your-relay.example.com"
 	_relay_row.add_child(_relay_url_edit)
 	_sync_relay_row_vis()
 
 	# Active Workshop DW1 design sync badge
-	_design_badge_lbl = _mk_lbl("", 11, Color(0.45, 0.92, 0.78))
+	_design_badge_lbl = _mk_lbl("", 22, Color(0.45, 0.92, 0.78))
 	_design_badge_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
+	_design_badge_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	conn_v.add_child(_design_badge_lbl)
 	_refresh_design_badge()
 
-	_err_lbl = _mk_lbl("", 12, Color(1.0, 0.45, 0.42))
+	_err_lbl = _mk_lbl("", 24, Color(1.0, 0.45, 0.42))
 	_err_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_err_lbl.visible = false
 	conn_v.add_child(_err_lbl)
 
 	# Lobby view (create / join / public list)
 	_lobby_box = VBoxContainer.new()
-	_lobby_box.add_theme_constant_override("separation", 10)
+	_lobby_box.add_theme_constant_override("separation", 16)
 	root.add_child(_lobby_box)
 
 	var create_panel := _styled_panel(Color(0.04, 0.045, 0.055, 0.9), VoltThemeScript.BORDER, 10)
 	_lobby_box.add_child(create_panel)
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 8)
+	cv.add_theme_constant_override("separation", 16)
 	create_panel.add_child(cv)
-	cv.add_child(_mk_lbl("CREATE ROOM" if is_en else "СТВОРИТИ КІМНАТУ", 13, VoltThemeScript.YELLOW))
+	cv.add_child(_mk_lbl("CREATE ROOM" if is_en else "СТВОРИТИ КІМНАТУ", 28, VoltThemeScript.YELLOW))
 
 	var opt_row := HBoxContainer.new()
-	opt_row.add_theme_constant_override("separation", 8)
+	opt_row.add_theme_constant_override("separation", 16)
 	cv.add_child(opt_row)
 
-	_map_opt = OptionButton.new()
-	_map_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_map_opt.custom_minimum_size = Vector2(0, 36)
+	_map_opt = _option()
 	for mid in MAP_IDS:
 		_map_opt.add_item(MapRegistryScript.get_label(mid, is_en))
 	opt_row.add_child(_map_opt)
@@ -263,37 +286,33 @@ func _build_ui() -> void:
 				FullVersion.show_offer()
 		)
 
-	_mode_opt = OptionButton.new()
-	_mode_opt.custom_minimum_size = Vector2(215, 36)
+	_mode_opt = _option()
 	for mode_id in MODE_IDS:
 		var lbl: String = str(mp.call("get_mode_label", mode_id, is_en)) if (mp != null and mp.has_method("get_mode_label")) else mode_id.to_upper()
 		_mode_opt.add_item(lbl)
 	opt_row.add_child(_mode_opt)
 
-	var create_btn := _mk_btn("CREATE" if is_en else "СТВОРИТИ", "primary", 36)
-	create_btn.custom_minimum_size = Vector2(118, 36)
+	var create_btn := _mk_btn("CREATE" if is_en else "СТВОРИТИ", "primary", 280)
 	create_btn.pressed.connect(_on_create_pressed)
 	opt_row.add_child(create_btn)
 
 	# Join by code
 	var join_row := HBoxContainer.new()
-	join_row.add_theme_constant_override("separation", 8)
+	join_row.add_theme_constant_override("separation", 16)
 	_lobby_box.add_child(join_row)
 
-	_code_edit = LineEdit.new()
+	_code_edit = _field()
 	_code_edit.placeholder_text = "ROOM CODE (e.g. K7P2)" if is_en else "КОД КІМНАТИ (напр. K7P2)"
 	_code_edit.max_length = 6
 	_code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_code_edit.custom_minimum_size = Vector2(0, 38)
 	join_row.add_child(_code_edit)
 
-	var join_btn := _mk_btn("JOIN BY CODE" if is_en else "УВІЙТИ ЗА КОДОМ", "ghost", 38)
-	join_btn.custom_minimum_size = Vector2(165, 38)
+	var join_btn := _mk_btn("JOIN BY CODE" if is_en else "УВІЙТИ ЗА КОДОМ", "secondary", 380)
 	join_btn.pressed.connect(_on_join_pressed)
 	join_row.add_child(join_btn)
 
-	var refresh_btn := _mk_btn("↻", "ghost", 38)
-	refresh_btn.custom_minimum_size = Vector2(44, 38)
+	var refresh_btn := _mk_btn("↻", "secondary")
+	refresh_btn.add_theme_font_size_override("font_size", 48)
 	refresh_btn.pressed.connect(func() -> void:
 		if mp != null:
 			mp.call("request_room_list")
@@ -306,35 +325,35 @@ func _build_ui() -> void:
 
 	# Active Room view
 	_room_box = VBoxContainer.new()
-	_room_box.add_theme_constant_override("separation", 10)
+	_room_box.add_theme_constant_override("separation", 16)
 	_room_box.visible = false
 	root.add_child(_room_box)
 
 	var room_card := _styled_panel(Color(0.06, 0.07, 0.05, 0.95), VoltThemeScript.YELLOW, 12)
 	_room_box.add_child(room_card)
 	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 8)
+	rv.add_theme_constant_override("separation", 16)
 	room_card.add_child(rv)
 
-	_room_code_lbl = _mk_lbl("ROOM: ----", 22, VoltThemeScript.YELLOW)
+	_room_code_lbl = _mk_lbl("ROOM: ----", 32, VoltThemeScript.YELLOW)
 	_room_code_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
+	_room_code_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rv.add_child(_room_code_lbl)
 
-	_room_players_lbl = _mk_lbl("", 13, VoltThemeScript.STONE)
+	_room_players_lbl = _mk_lbl("", 26, VoltThemeScript.STONE)
 	_room_players_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rv.add_child(_room_players_lbl)
 
 	var room_btns := HBoxContainer.new()
-	room_btns.add_theme_constant_override("separation", 10)
+	room_btns.add_theme_constant_override("separation", 16)
 	rv.add_child(room_btns)
 
-	_start_match_btn = _mk_btn("START FLIGHT" if is_en else "ПОЧАТИ ВИЛІТ", "primary", 44)
+	_start_match_btn = _mk_btn("START FLIGHT" if is_en else "ПОЧАТИ ВИЛІТ", "primary")
 	_start_match_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_start_match_btn.pressed.connect(_on_start_match_pressed)
 	room_btns.add_child(_start_match_btn)
 
-	var leave_btn := _mk_btn("LEAVE ROOM" if is_en else "ВИЙТИ З КІМНАТИ", "ghost", 44)
-	leave_btn.custom_minimum_size = Vector2(165, 44)
+	var leave_btn := _mk_btn("LEAVE ROOM" if is_en else "ВИЙТИ З КІМНАТИ", "secondary", 380)
 	leave_btn.pressed.connect(func() -> void:
 		if mp != null:
 			mp.call("leave_room")
@@ -426,7 +445,7 @@ func _on_rooms_listed(rooms: Array) -> void:
 	if rooms.is_empty():
 		_rooms_list_box.add_child(_mk_lbl(
 			"No open public rooms yet — create one!" if is_en else "Відкритих кімнат ще немає — створіть першу!",
-			12, VoltThemeScript.STONE_DIM))
+			24, VoltThemeScript.STONE_DIM))
 		return
 	for raw in rooms:
 		if not (raw is Dictionary):
@@ -441,12 +460,12 @@ func _on_rooms_listed(rooms: Array) -> void:
 			cnt = (pl as Array).size() if pl is Array else 1
 		var max_p: int = int(r.get("max_players", 8))
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var info := _mk_lbl("%s  •  %s  •  %s  (%d/%d)" % [code, mid.to_upper(), mode_id.to_upper(), cnt, max_p], 12, VoltThemeScript.STONE)
+		row.add_theme_constant_override("separation", 16)
+		var info := _mk_lbl("%s  •  %s  •  %s  (%d/%d)" % [code, mid.to_upper(), mode_id.to_upper(), cnt, max_p], 24, VoltThemeScript.STONE)
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.add_child(info)
-		var btn := _mk_btn("JOIN" if is_en else "УВІЙТИ", "ghost", 32)
-		btn.custom_minimum_size = Vector2(90, 32)
+		var btn := _mk_btn("JOIN" if is_en else "УВІЙТИ", "secondary", 200)
 		btn.pressed.connect(func() -> void:
 			var mp: Node = get_node_or_null("/root/MultiplayerManager")
 			if mp != null:

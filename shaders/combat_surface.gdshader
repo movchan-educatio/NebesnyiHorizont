@@ -10,6 +10,7 @@ uniform float normal_strength = 1.0;
 uniform float rough = 0.76;
 uniform float metal = 0.16;
 uniform float dust = 0.0;
+uniform bool use_vertex_color = false;
 uniform bool fabric = false;
 uniform bool projected = false;
 // Dot with the original mesh vertex to recover height in hull space.
@@ -25,6 +26,7 @@ void vertex() {
 
 void fragment() {
 	vec3 base = texture(paint, UV).rgb * tint.rgb;
+	if (use_vertex_color) base *= COLOR.rgb;
 	vec2 micro = texture(grain, detail_uv * (fabric ? 26.0 : 14.0)).rg * 2.0 - 1.0;
 	vec2 macro = (texture(relief, UV).rg * 2.0 - 1.0) * normal_strength;
 	vec2 packed_rm = texture(orm, UV).gb;

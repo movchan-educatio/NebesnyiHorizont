@@ -583,7 +583,7 @@ static func _ensure_god_ray_mats() -> void:
 		var m := ShaderMaterial.new()
 		m.shader = LIGHT_SHAFT_SHADER
 		m.set_shader_parameter("ray_color", Color(1.0, 0.89, 0.70, 1.0))
-		m.set_shader_parameter("intensity", 0.25)
+		m.set_shader_parameter("intensity", 0.075)
 		m.set_shader_parameter("fresnel_power", 2.10)
 		m.set_shader_parameter("depth_fade_distance", 2.6)
 		m.set_shader_parameter("near_fade_start", 2.5)
@@ -597,7 +597,7 @@ static func _ensure_god_ray_mats() -> void:
 		var mw := ShaderMaterial.new()
 		mw.shader = LIGHT_SHAFT_SHADER
 		mw.set_shader_parameter("ray_color", Color(1.0, 0.90, 0.72, 1.0))
-		mw.set_shader_parameter("intensity", 0.22)
+		mw.set_shader_parameter("intensity", 0.055)
 		mw.set_shader_parameter("fresnel_power", 2.15)
 		mw.set_shader_parameter("depth_fade_distance", 2.4)
 		mw.set_shader_parameter("near_fade_start", 2.0)
@@ -885,12 +885,12 @@ static func _build_god_rays(parent: Node3D, sun: DirectionalLight3D,
 		var gate_sign := -1.0 if local_ray.x >= 0.0 else 1.0
 		var wall_sign := 1.0 if local_ray.z <= 0.0 else -1.0
 
-		# 3 wide tapered gate shafts streaming from the sun-facing open hangar lintel
-		for lz in [-6.2, 0.0, 6.2]:
+		# Two offset gate shafts streaming from the sun-facing open hangar lintel
+		for lz in [-6.2, 6.2]:
 			var lpos := Vector3(gate_sign * (21.0 - 1.0) * sc, 6.0 * sc, float(lz) * sc)
 			var wpos := h_origin + hb * lpos
 			var len_g := clampf((6.0 * sc) / maxf(-ray_dir.y, 0.18), 10.0, 24.0)
-			add_shaft.call(wpos, 2.2, 5.4, len_g, "gate", hero, lpos, h_origin, yaw, true, sc)
+			add_shaft.call(wpos, 1.5, 3.6, len_g, "gate", hero, lpos, h_origin, yaw, true, sc)
 
 		# 2 clerestory shafts entering through the sun-facing side wall openings
 		for lx in [-10.5, 10.5]:

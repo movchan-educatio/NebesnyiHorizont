@@ -321,6 +321,28 @@ static func _merge_aabbs(boxes: Array) -> AABB:
 	return merged
 
 
+# Palm contact points in viewmodel space relative to the centered, scaled GLB.
+# X is the half span. Y follows the rails/wing underside, Z the support station.
+# A combined bounding box also includes landing feet, payloads and tail fins.
+const PALM_CONTACTS := {
+	"grim7": Vector3(0.078, -0.038, 0.052),
+	"grim7m": Vector3(0.080, -0.053, 0.056),
+	"strila8": Vector3(0.073, -0.037, 0.056),
+	"quad5": Vector3(0.071, -0.039, 0.036),
+	"sokil_vtol": Vector3(0.090, -0.104, 0.032),
+	"military_fpv": Vector3(0.074, -0.039, 0.055),
+	"baba_yaga": Vector3(0.110, -0.052, 0.047),
+	"leleka100": Vector3(0.155, -0.014, -0.041),
+	"furia": Vector3(0.162, -0.042, 0.015),
+	"chaklun_jet": Vector3(0.133, -0.047, 0.026),
+	"wraith": Vector3(0.150, -0.066, 0.063),
+	"komar": Vector3(0.087, -0.044, 0.046),
+	"shmel": Vector3(0.077, -0.044, 0.055),
+	"freestyle_3": Vector3(0.078, -0.028, 0.038),
+	"freestyle_5": Vector3(0.072, -0.035, 0.037),
+	"freestyle_7": Vector3(0.082, -0.035, 0.048),
+}
+
 static func compute_model_fit(model: Node3D, preset_idx: int) -> Dictionary:
 	var p := DroneCatalog.preset(preset_idx)
 	var fallback_dim: Vector3 = p.get("dimensions", Vector3(0.32, 0.12, 0.32))
@@ -355,7 +377,6 @@ static func compute_model_fit(model: Node3D, preset_idx: int) -> Dictionary:
 	# Keep closest vertex cleanly beyond CAMERA_NEAR (0.03 m) and out of center reticle.
 	var hold_dist := clampf(0.36 + half_z + 0.08, 0.44, 0.72)
 	var hold_y := clampf(-0.20 - half_y * 0.16, -0.28, -0.16)
-	var nearest_z := hold_dist - half_z
 
 	# Dynamic left/right palm contact points derived from the actual chassis/frame AABB.
 	# Kept slightly lower and closer to chassis center so palms cradle beneath the frame
@@ -369,6 +390,13 @@ static func compute_model_fit(model: Node3D, preset_idx: int) -> Dictionary:
 	var grip_y := (grip_y_local - full_center.y) * held_scale
 	var grip_z := (grip_z_local - full_center.z) * held_scale
 
+	var preset_id := str(p.get("id", ""))
+	var contact: Vector3 = PALM_CONTACTS.get(preset_id, Vector3(grip_half_x, grip_y, grip_z))
+	# Give the tall VTOL and the hexacopter landing gear room above the bottom edge.
+	if preset_id in ["sokil_vtol", "baba_yaga"]:
+		hold_y = -0.178
+		hold_dist = 0.74
+
 	return {
 		"preset_index": preset_idx,
 		"preset_id": str(p.get("id", "")),
@@ -378,10 +406,10 @@ static func compute_model_fit(model: Node3D, preset_idx: int) -> Dictionary:
 		"held_scale": held_scale,
 		"model_offset": -full_center * held_scale,
 		"hold_pos": Vector3(0.0, hold_y, -hold_dist),
-		"hold_rot_deg": Vector3(13.0, -4.0, 0.0),
-		"nearest_z": nearest_z,
-		"left_arm_pos": Vector3(-grip_half_x, grip_y, grip_z),
-		"right_arm_pos": Vector3(grip_half_x, grip_y, grip_z),
+		"hold_rot_deg": Vector3(13.0, 0.0, 0.0),
+		"nearest_z": hold_dist - half_z,
+		"left_arm_pos": Vector3(-contact.x, contact.y, contact.z),
+		"right_arm_pos": contact,
 		"left_arm_rot_deg": Vector3(3.0, 12.0, -8.0),
 		"right_arm_rot_deg": Vector3(3.0, -12.0, 8.0),
 		"ground_lift": maxf(-full_aabb.position.y, 0.04) + 0.015,

@@ -172,6 +172,8 @@ var _run_lean_x := 0.0
 var _run_bank_z := 0.0
 var _prev_inf_yaw := 0.0
 var _sprint_bob_y := 0.0
+const CaptureNet := preload("res://combat/capture_net.gd")
+var _net_cooldown := 0.0
 var _ew_gun_jammer_id := ""
 var _ew_gun_active := false
 var _radar_cued := false
@@ -263,6 +265,11 @@ func _ready() -> void:
 	# Deterministic per-soldier gait offset so squads never march in lockstep.
 	_walk_phase = fmod(float(abs(get_instance_id())) * 0.6180339, TAU)
 	_resolve_infantry_class()
+	# Specialists hold their post instead of repeatedly diving when the drone approaches.
+	if variant in ["shotgun", "ew_rifle"]:
+		_role_evader = false
+		panic_range = 0.0
+		_recover = 0.45
 	_build()
 	var field := FieldVisuals.level_for(self)
 	if field and _model:
@@ -793,6 +800,7 @@ func _physics_process(delta: float) -> void:
 	delta = minf(delta + _ai_accum, 0.25)
 	_ai_accum = 0.0
 
+	_net_cooldown = maxf(0.0, _net_cooldown - delta)
 	_apply_recoil(delta)
 	if _reload_timer > 0.0:
 		_reload_timer = maxf(0.0, _reload_timer - delta)
@@ -841,6 +849,8 @@ func _physics_process(delta: float) -> void:
 	_apply_squad_separation(delta)
 
 	if not _can_engage():
+		if _ew_gun_active:
+			_clear_ew_rifle_beam()
 		_burst_left = 0
 		_tactical_knee = false
 		_recover = maxf(_recover, 0.45)
@@ -1823,6 +1833,12 @@ func _fire() -> void:
 	if _muzzle == null:
 		return
 	if variant == "ew_rifle":
+		if _convoy_target != null or not is_instance_valid(_drone):
+			return
+		if _net_cooldown <= 0.0 and not _demo_miss and CaptureNet.launch(self, _drone, _muzzle.global_position, _combat):
+			_net_cooldown = 6.0
+			if _detailed_rig != null:
+				_detailed_rig.kick()
 		_emit_ew_rifle_beam()
 		return
 	if _detailed_rig != null:

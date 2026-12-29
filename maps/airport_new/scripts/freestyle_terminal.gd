@@ -401,7 +401,7 @@ static func _add_open_architectural_detail(root: Node3D, cube: BoxMesh,
 	lmat.albedo_color = Color(0.98, 0.94, 0.84, 1.0)
 	lmat.emission_enabled = true
 	lmat.emission = Color(1.0, 0.92, 0.76)
-	lmat.emission_energy_multiplier = 1.65
+	lmat.emission_energy_multiplier = 1.0
 	lmat.roughness = 0.20
 	_spawn_mm(root, "TerminalLighting", cube, light_xfs, lmat, 900.0)
 
