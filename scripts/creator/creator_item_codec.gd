@@ -154,7 +154,9 @@ const PALETTE := {
 	"unit_relay_drone": {
 		"cat": "unit", "ua": "Дружній БПЛА-ретранслятор", "en": "Friendly Relay UAV",
 		"unit_type": "relay_drone",
-		"preview_glb": "res://Assets/Drones/ua_norm/furia_a1sm.glb", "default_scale": 1.0,
+		"preview_glb": "res://Assets/Drones/ua_norm/furia_a1sm.glb",
+		"mobile_preview_glb": "res://Assets/Drones/ua_norm/furia_a1sm_mobile.glb",
+		"default_scale": 1.0,
 	},
 }
 

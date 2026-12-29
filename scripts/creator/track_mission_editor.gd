@@ -526,12 +526,17 @@ static func _spawn_authored_visual(item_type: String, pos: Vector3, yaw_deg: flo
 		return null
 	var spec := CodecScript.PALETTE[item_type] as Dictionary
 	var res_path := ""
+	var use_mobile := OS.has_feature("ios") or OS.has_feature("android") or OS.has_feature("mobile")
 	if spec.has("scene"):
 		res_path = str(spec["scene"])
 	elif spec.has("glb"):
 		res_path = str(spec["glb"])
+	elif use_mobile and spec.has("mobile_preview_glb"):
+		res_path = str(spec["mobile_preview_glb"])
 	elif spec.has("preview_glb"):
 		res_path = str(spec["preview_glb"])
+		if not ResourceLoader.exists(res_path) and spec.has("mobile_preview_glb"):
+			res_path = str(spec["mobile_preview_glb"])
 	if res_path.is_empty() or not ResourceLoader.exists(res_path):
 		return null
 	var packed := ResourceLoader.load(res_path) as PackedScene
