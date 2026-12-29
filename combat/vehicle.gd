@@ -277,7 +277,6 @@ var _armor_hitbox: ArmorHitboxScript = null
 var _smoke_charges: int = 2
 var _smoke_cd: float = 0.0
 var _ew_jammer_id: String = ""
-var _ew_mast_node: Node3D = null
 var _radar_report_cd: float = 0.0
 
 
@@ -584,8 +583,6 @@ func _build_body() -> void:
 				_radar = _vehicle_model.find_child("RadarDish", true, false) as Node3D
 			elif kind == Kind.SAM and variant != "oreshnik":
 				_attach_sam_radar_turret()
-			elif variant == "ew_truck":
-				_attach_mobile_ew_mast()
 			return
 	if MODEL_PATHS.has(kind):
 		var path: String = MODEL_PATHS[kind]
@@ -633,40 +630,17 @@ func _attach_sam_radar_turret() -> void:
 	_box(_radar, Vector3(0.22, 0.22, 0.22), Vector3(0, 1.34, 0), light)
 
 
-func _attach_mobile_ew_mast() -> void:
-	if _ew_mast_node != null and is_instance_valid(_ew_mast_node):
-		return
-	var hull := _mat(Color(0.22, 0.26, 0.18), 0.78)
-	var metal := _mat(Color(0.18, 0.20, 0.22), 0.38, 0.72)
-	var beacon := _mat(Color(1.0, 0.16, 0.12), 0.25, 0.0, Color(1.0, 0.15, 0.08))
-	_ew_mast_node = Node3D.new()
-	_ew_mast_node.name = "MobileEwArray"
-	_ew_mast_node.position = Vector3(0.0, 2.35, 1.0)
-	add_child(_ew_mast_node)
-	_box(_ew_mast_node, Vector3(2.2, 1.25, 3.6), Vector3(0.0, 0.45, 0.0), hull)
-	_cyl(_ew_mast_node, 0.09, 3.4, Vector3(0.0, 2.2, 0.0), metal)
-	# Phased-array EW dome & twin cross-dipoles
-	_box(_ew_mast_node, Vector3(1.4, 0.42, 1.4), Vector3(0.0, 3.85, 0.0), metal)
-	_box(_ew_mast_node, Vector3(2.1, 0.08, 0.12), Vector3(0.0, 4.18, 0.0), metal)
-	_box(_ew_mast_node, Vector3(0.12, 0.08, 2.1), Vector3(0.0, 4.18, 0.0), metal)
-	_box(_ew_mast_node, Vector3(0.26, 0.26, 0.26), Vector3(0.0, 4.38, 0.0), beacon)
-	_radar = _ew_mast_node
-
-
 func _setup_armor_hitbox_and_ew() -> void:
 	var box: Vector3 = _variant_get("box", MODEL_BOX.get(kind, Vector3(3.0, 2.2, 6.0)))
-	var equip_cage := false
-	if hostile and variant != "ew_truck" and variant != "oreshnik" and not _is_air():
-		if kind == Kind.TANK or kind == Kind.BMP:
-			equip_cage = true
-		elif kind == Kind.SAM and Global.difficulty >= Global.Difficulty.OPERATOR:
-			equip_cage = true
-		elif kind == Kind.APC and Global.difficulty >= Global.Difficulty.ACE:
-			equip_cage = true
+	# Only activate physical cope-cage zone when the authored GLB supplies a real
+	# CopeCage mesh node (never bolt primitive boxes onto authored armor GLBs).
+	var authored_cage: Node3D = _vehicle_model.find_child("CopeCage", true, false) as Node3D \
+			if (_vehicle_model != null and is_instance_valid(_vehicle_model)) else null
+	var equip_cage := authored_cage != null
 	_armor_hitbox = ArmorHitboxScript.new()
 	_armor_hitbox.configure(kind, box, equip_cage)
-	if equip_cage:
-		_armor_hitbox.attach_cope_cage_mesh(self)
+	if authored_cage != null:
+		_armor_hitbox.bind_authored_cope_cage(authored_cage)
 	if kind in [Kind.TANK, Kind.BMP, Kind.APC, Kind.SAM]:
 		_smoke_charges = 2 if kind == Kind.TANK else 1
 	else:

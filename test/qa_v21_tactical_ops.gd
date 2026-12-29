@@ -99,16 +99,18 @@ func _test_armor_hitbox_and_cope_cage() -> void:
 	_check(int(bda_opt["zone"]) == ArmorHitboxScript.Zone.OPTICS_RADAR and ah.optics_destroyed,
 			"Optics/radar hit triggers OPTICS_DESTROYED")
 
-	# 8. Attach physical cope cage mesh cleanly
-	var host := Node3D.new()
-	add_child(host)
-	var cage_node := ah.attach_cope_cage_mesh(host)
-	_check(cage_node != null and cage_node.get_child_count() >= 10,
-			"Cope Cage procedural 3D slat mesh attached (%d bars)" % (cage_node.get_child_count() if cage_node != null else 0))
+	# 8. Authored CopeCage node binding hides cage on breach (no procedural primitives)
+	var authored_cage_stub := Node3D.new()
+	authored_cage_stub.name = "CopeCage"
+	add_child(authored_cage_stub)
+	ah.configure(ArmorHitboxScript.KIND_TANK, tank_box, true)
+	ah.bind_authored_cope_cage(authored_cage_stub)
+	ah.evaluate_hit(Vector3(0.0, 3.1, 0.0), 300.0, true)
+	_check(not authored_cage_stub.visible, "Breaching Cope Cage hides bound authored cage node cleanly")
 	var toast_ua := ArmorHitboxScript.format_bda_toast(bda_ammo, false)
 	var toast_en := ArmorHitboxScript.format_bda_toast(bda_ammo, true)
 	_check(toast_ua.contains("ДЕТОНАЦІЯ") and toast_en.contains("AMMO RACK"), "Localized UA/EN BDA toast formatting valid")
-	host.queue_free()
+	authored_cage_stub.queue_free()
 
 
 func _test_battlefield_director_radar_and_smoke() -> void:
@@ -137,9 +139,10 @@ func _test_battlefield_director_radar_and_smoke() -> void:
 	_check(not dir.has_active_radar_track() and severed_count[0] == 1,
 			"Destroying radar source severs BattlefieldDirector handoff track")
 
-	# Smoke screen blocks optical LOS, but FLIR sees right through it!
+	# Smoke screen blocks optical LOS, uses real GPUParticles3D plumes (no SphereMesh), and FLIR pierces it!
 	var smoke_node := dir.deploy_smoke_screen(self, Vector3(0.0, 0.0, -30.0), Vector3.FORWARD, 12.0, 14.0)
-	_check(smoke_node != null and dir.active_smoke_count() == 1, "Tactical smoke screen deployed cleanly")
+	var has_gpu_plumes := smoke_node != null and smoke_node.get_child_count() == 3 and (smoke_node.get_child(0) is GPUParticles3D)
+	_check(has_gpu_plumes and dir.active_smoke_count() == 1, "Tactical smoke screen deployed via GPUParticles3D plumes (zero SphereMesh)")
 	var opt_blocked := dir.is_los_obscured_by_smoke(Vector3(0.0, 4.0, 0.0), Vector3(0.0, 3.0, -60.0), false)
 	var flir_blocked := dir.is_los_obscured_by_smoke(Vector3(0.0, 4.0, 0.0), Vector3(0.0, 3.0, -60.0), true)
 	_check(opt_blocked and not flir_blocked, "Smoke obscures optical LOS while Physical FLIR penetrates smoke cleanly")
@@ -195,10 +198,11 @@ func _test_ew20_mobile_jammer_relay_and_fhss() -> void:
 	var lq_blocked := reb.link_quality
 	_check(reb.blocked and lq_blocked < 0.72, "Terrain wall blocks direct LOS without relay (lq=%.2f)" % lq_blocked)
 
-	# Deploy Friendly High-Altitude Relay Drone above the wall -> bridges LOS!
+	# Deploy Friendly High-Altitude Relay Drone (authored Furia A1-SM GLB) above the wall -> bridges LOS!
 	var relay := FriendlyRelayDroneScript.new()
 	relay.name = "TestRelay"
 	add_child(relay)
+	_check(relay.has_authored_model(), "FriendlyRelayDrone loads authored Furia A1-SM GLB model (zero primitives)")
 	relay.configure_orbit(Vector3(0.0, 0.0, -70.0), 30.0, 130.0, 0.0, 780.0)
 	reb.relay_node = relay
 	for _i in range(14):

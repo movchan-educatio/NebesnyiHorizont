@@ -16,6 +16,7 @@ signal bda_reported(unit: Node, bda: Dictionary)
 
 const TRACK_TTL_SEC := 6.5
 const MAX_ACTIVE_SMOKE_CLOUDS := 14
+const DestructionFxScript := preload("res://combat/destruction_fx.gd")
 
 ## Active shared radar track: {pos, vel, confidence, source_id, source_name, expires_at_sec, range_bonus}
 var _shared_track: Dictionary = {}
@@ -25,11 +26,11 @@ var _bda_history: Array[Dictionary] = []
 var _clock_sec: float = 0.0
 var _flir_active: bool = false
 
-static var _smoke_sphere_mesh: SphereMesh = null
+static var _smoke_process_mat: ParticleProcessMaterial = null
 
 
 static func clear_static_caches() -> void:
-	_smoke_sphere_mesh = null
+	_smoke_process_mat = null
 
 
 static func find_in_tree(from: Node) -> BattlefieldDirector:
@@ -83,12 +84,13 @@ func _physics_process(delta: float) -> void:
 					node.queue_free()
 				_smoke_volumes.remove_at(i)
 			elif node != null and is_instance_valid(node):
-				var age := dur - left
-				var grow := clampf(0.45 + age * 0.45, 0.45, 1.35)
-				node.scale = Vector3(grow, clampf(0.55 + age * 0.25, 0.55, 1.15), grow)
-				var alpha_base := clampf(left / 2.6, 0.0, 1.0) * 0.88
+				var alpha_base := clampf(left / 2.6, 0.0, 1.0) * 0.84
 				var eff_alpha := alpha_base * (0.08 if _flir_active else 1.0)
 				_set_smoke_node_alpha(node, eff_alpha)
+				if left <= 3.0:
+					for c in node.get_children():
+						if c is GPUParticles3D:
+							(c as GPUParticles3D).emitting = false
 
 
 # ------------------------------------------------------------ Radar Handoff
@@ -181,44 +183,84 @@ func deploy_smoke_screen(parent_3d: Node3D, origin: Vector3, forward_dir: Vector
 
 
 func _build_smoke_cluster(center: Vector3, radius: float) -> Node3D:
-	if _smoke_sphere_mesh == null:
-		_smoke_sphere_mesh = SphereMesh.new()
-		_smoke_sphere_mesh.radius = 1.0
-		_smoke_sphere_mesh.height = 2.0
-		_smoke_sphere_mesh.radial_segments = 12
-		_smoke_sphere_mesh.rings = 6
+	if _smoke_process_mat == null:
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		pm.emission_sphere_radius = 2.6
+		pm.direction = Vector3(0.18, 1.0, 0.12)
+		pm.spread = 48.0
+		pm.gravity = Vector3(0.45, 0.65, -0.22)
+		pm.initial_velocity_min = 1.4
+		pm.initial_velocity_max = 3.2
+		pm.damping_min = 0.55
+		pm.damping_max = 1.15
+		pm.angle_min = 0.0
+		pm.angle_max = 360.0
+		pm.angular_velocity_min = -32.0
+		pm.angular_velocity_max = 32.0
+		var scale_curve := Curve.new()
+		scale_curve.add_point(Vector2(0.0, 0.42))
+		scale_curve.add_point(Vector2(0.28, 1.10))
+		scale_curve.add_point(Vector2(1.0, 1.75))
+		var scale_tex := CurveTexture.new()
+		scale_tex.curve = scale_curve
+		pm.scale_curve = scale_tex
+		var grad := Gradient.new()
+		grad.colors = PackedColorArray([
+			Color(0.84, 0.85, 0.82, 0.0),
+			Color(0.76, 0.78, 0.74, 0.92),
+			Color(0.68, 0.70, 0.67, 0.72),
+			Color(0.60, 0.62, 0.60, 0.0),
+		])
+		grad.offsets = PackedFloat32Array([0.0, 0.16, 0.68, 1.0])
+		var grad_tex := GradientTexture1D.new()
+		grad_tex.gradient = grad
+		pm.color_ramp = grad_tex
+		_smoke_process_mat = pm
+
 	var root := Node3D.new()
 	root.name = "TacticalSmokeScreen"
 	root.add_to_group("smoke_screen")
 	root.position = center
+
 	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
-	mat.albedo_color = Color(0.74, 0.76, 0.73, 0.88)
-	mat.roughness = 1.0
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.billboard_keep_scale = true
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color(0.82, 0.84, 0.80, 0.84)
+	mat.albedo_texture = DestructionFxScript.create_cloud_puff_texture()
 	root.set_meta("smoke_material", mat)
 
+	var quad := QuadMesh.new()
+	var puff_size := clampf(radius * 0.78, 6.5, 11.5)
+	quad.size = Vector2(puff_size, puff_size)
+	quad.material = mat
+
 	var offsets := [
-		Vector3(0.0, 0.6, 0.0),
-		Vector3(radius * 0.42, 0.2, radius * 0.22),
-		Vector3(-radius * 0.42, 0.3, -radius * 0.18),
-		Vector3(0.15 * radius, 1.8, -radius * 0.35),
+		Vector3(0.0, 0.0, 0.0),
+		Vector3(radius * 0.38, -0.2, radius * 0.18),
+		Vector3(-radius * 0.38, -0.2, -radius * 0.18),
 	]
-	var scales := [
-		Vector3(radius * 0.62, radius * 0.45, radius * 0.62),
-		Vector3(radius * 0.52, radius * 0.38, radius * 0.52),
-		Vector3(radius * 0.54, radius * 0.40, radius * 0.54),
-		Vector3(radius * 0.48, radius * 0.44, radius * 0.48),
-	]
+	var low_q := QualityManager.get_active_level() == QualityManager.Level.LOW
 	for i in range(offsets.size()):
-		var puff := MeshInstance3D.new()
-		puff.mesh = _smoke_sphere_mesh
-		puff.material_override = mat
-		puff.position = offsets[i] as Vector3
-		puff.scale = scales[i] as Vector3
-		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(puff)
+		var gp := GPUParticles3D.new()
+		gp.name = "SmokeGrenadePlume_%d" % i
+		gp.position = offsets[i] as Vector3
+		gp.amount = 10 if low_q else 18
+		gp.lifetime = 4.2
+		gp.preprocess = 0.65
+		gp.local_coords = false
+		gp.fixed_fps = 30
+		gp.randomness = 0.28
+		gp.visibility_aabb = AABB(Vector3(-radius, -4.0, -radius), Vector3(radius * 2.0, radius * 2.2, radius * 2.0))
+		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gp.process_material = _smoke_process_mat
+		gp.draw_pass_1 = quad
+		gp.emitting = DisplayServer.get_name() != "headless"
+		root.add_child(gp)
 	return root
 
 

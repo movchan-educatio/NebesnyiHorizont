@@ -10,7 +10,7 @@
 | Оновлення | Назва | Статус | Готовність | Примітка |
 |---|---|---|---|---|
 | **Оновлення 1 (v2.0)** | Engine Core, Workshop Pro & DVR Studio | ✅ Виконано (код) | `[x]` | MapRegistry, TerrainHeightQuery, RAM Lis −216 МБ піку, Workshop Pro, Betaflight 4.5 Lab, WindField, VRS, Fiber, DVR & Blackbox Studio (`59/59` QA PASS). Подальше стиснення GLB `Lis` <520 МБ та iPhone Metal — окрема асет-ітерація. |
-| **Оновлення 2 (v2.1)** | Tactical Operations 2.0 & Dynamic Battlefield | ✅ Виконано (без карти №5) | `[x]` | `BattlefieldDirector`, `ArmorHitbox` + «мангали» + BDA, димові завіси, C-UAS дробовик/РЕБ-рушниця, мобільний РЕБ, дрон-ретранслятор LOS, FHSS, Кар'єра 2.0 (15 звань + 24 медалі), процедурні контракти, `OP-14` «Розвідка → Удар», `DayNightCycle` + фізичний FLIR (`48/48` QA PASS). Карту №5 знято — чекатиме на повноцінну authored 3D-карту. |
+| **Оновлення 2 (v2.1)** | Tactical Operations 2.0 & Dynamic Battlefield | ✅ Виконано (без карти №5) | `[x]` | `BattlefieldDirector` (РЛС→ППО + `GPUParticles3D` димові завіси), `ArmorHitbox` + BDA, C-UAS дробовик/РЕБ-рушниця, мобільний РЕБ (`ural_4320.glb`), дрон-ретранслятор (`furia_a1sm.glb`), FHSS, Кар'єра 2.0 (15 звань + 24 медалі), процедурні контракти, `OP-14` «Розвідка → Удар», `DayNightCycle` + фізичний FLIR (`49/49` QA PASS, 0 3D-примітивів). |
 | **Оновлення 3 (v2.2 / v3.0)** | Competitive FPV, Multiplayer 2.0 & Creator Hub | ⬜ Очікує | `[ ]` | Онлайн/LAN 4 режими + синхронізація Workshop, Freestyle Trick Engine, Acro Academy, редактор трас/місій із кодами |
 
 ---
@@ -47,13 +47,13 @@
 ## Оновлення 2 (v2.1) — «TACTICAL OPERATIONS 2.0 & DYNAMIC BATTLEFIELD»
 
 ### Фаза 2.1 — Тактичний ШІ 2.0 та модульні зони ураження броні
-- [x] Створити координатор бою `combat/battlefield_director.gd` (`BattlefieldDirector`): передача цілевказання РЛС → ППО/бронетехніка/піхота із розривом каналу при знищенні РЛС, розгортання аерозольних димових завіс техніки (блокують оптичний LOS, але прозорі для фізичного FLIR) та єдина шина подій BDA.
-- [x] Створити систему модульної броні `combat/armor_hitbox.gd` (`ArmorHitbox`): зони ураження (`FRONT_GLACIS`, `SIDE_SKIRT`, `REAR_ENGINE`, `ROOF_HATCH`, `AMMO_RACK`, `OPTICS_RADAR`, `COPE_CAGE`), фізичні процедурні «мангали» на техніці (поглинання верхніх ударів до пробиття + деформація каркаса), ефекти підсистем (`MOBILITY_KILL`, `AMMO_COOKOFF`, `OPTICS_DESTROYED`, `CAGE_BREACHED`) та UA/EN BDA-сповіщення.
+- [x] Створити координатор бою `combat/battlefield_director.gd` (`BattlefieldDirector`): передача цілевказання РЛС → ППО/бронетехніка/піхота із розривом каналу при знищенні РЛС, розгортання аерозольних димових завіс техніки на `GPUParticles3D` (`DestructionFx` cloud puff, блокують оптичний LOS, але прозорі для фізичного FLIR) та єдина шина подій BDA.
+- [x] Створити систему модульної броні `combat/armor_hitbox.gd` (`ArmorHitbox`): зони ураження (`FRONT_GLACIS`, `SIDE_SKIRT`, `REAR_ENGINE`, `ROOF_HATCH`, `AMMO_RACK`, `OPTICS_RADAR`, `COPE_CAGE`), підтримка authored GLB вузла `CopeCage` (без процедурних примітивів), ефекти підсистем (`MOBILITY_KILL`, `AMMO_COOKOFF`, `OPTICS_DESTROYED`, `CAGE_BREACHED`) та UA/EN BDA-сповіщення.
 - [x] Додати контрзаходи піхоти в `combat/enemy_infantry.gd`: клас `shotgun` (антидроновий дробовик ближньої дії з картечним розльотом) і клас `ew_rifle` (оператор антидронової РЕБ-рушниці з живим направленим променем глушіння); інтегрувати `BattlefieldDirector` і дим у `combat/vehicle.gd`, `combat/aa_gun.gd` та `combat/enemy_infantry.gd`.
 
 ### Фаза 2.2 — РЕБ 2.0, Контракти та Кар'єра 2.0
-- [x] Розширити `combat/reb_system.gd` (РЕБ 2.0): трекінг динамічних рухомих глушників (мобільна станція РЕБ `ew_truck` у `Vehicle.VARIANTS` із фазованою антеною та автоматичним зняттям купола після знищення, плюс антидронові рушниці піхоти), двопроменевий LOS через ретранслятор і активний стрибок частоти **FHSS** (`trigger_frequency_hop`, клавіша `U`, 5 діапазонів, придушення РЕБ на 65% з кулдауном).
-- [x] Створити дружній висотний дрон-ретранслятор `combat/relay_drone.gd` (`FriendlyRelayDrone`) для мостування радіосигналу над каньйонами та пагорбами (`Home → Relay → Drone`).
+- [x] Розширити `combat/reb_system.gd` (РЕБ 2.0): трекінг динамічних рухомих глушників (мобільна станція РЕБ `ew_truck` на чистому authored `ural_4320.glb` із автоматичним зняттям купола після знищення, плюс антидронові рушниці піхоти), двопроменевий LOS через ретранслятор і активний стрибок частоти **FHSS** (`trigger_frequency_hop`, клавіша `U`, 5 діапазонів, придушення РЕБ на 65% з кулдауном).
+- [x] Створити дружній висотний дрон-ретранслятор `combat/relay_drone.gd` (`FriendlyRelayDrone`) на базі authored GLB **`furia_a1sm.glb`** (`furia_a1sm_mobile.glb` для iOS/мобільних) для мостування радіосигналу над перешкодами (`Home → Relay → Drone`).
 - [x] Створити `scripts/career/career_progression.gd` (`CareerProgression`): **15 звань** (від Курсанта до Маршала «Небесний Горизонт») та **24 тактичні медалі** з атомарним збереженням `.bak`; інтегрувати в `autoloads/Global.gd`.
 - [x] Створити `scripts/career/contract_manager.gd` (`ContractManager` — детермінований генератор 3 щоденних контрактів із прогресом і виплатами) та `combat/recon_strike_chain.gd` (`ReconStrikeChain` + спецоперація `OP-14: РОЗВІДКА → УДАР / RECON -> STRIKE` у `BigLevel`, `MissionCatalog`, `MainMenu` та `MobileMenu`).
 
@@ -63,7 +63,7 @@
 - [x] Реалізувати фізичний тепловізійний прохід FLIR: `shaders/thermal_signature.gdshader`, `scripts/level/thermal_vision_system.gd` (`ThermalVisionSystem`) та оновлений `shaders/tactical_vision.gdshader` — реальна калібрована LWIR-радіація техніки/піхоти в повній темряві й крізь димові завіси зі збереженням оклюзії твердих стін та чистим відновленням матеріалів.
 
 ### Фаза 2.4 — Автоматичне QA та регресія (Godot 4.8)
-- [x] Створити комплексний автотест `test/qa_v21_tactical_ops.tscn` / `.gd` для всіх підсистем v2.1 (`48/48 PASS`, `0` помилок, `0` orphans).
+- [x] Створити комплексний автотест `test/qa_v21_tactical_ops.tscn` / `.gd` для всіх підсистем v2.1 (`49/49 PASS`, `0` помилок, `0` orphans, перевірено authored GLB `furia_a1sm.glb` і `GPUParticles3D` дим).
 - [x] Прогнати повну регресію у Godot 4.8: `qa_v20_engine_core` (`55/55 PASS`), `qa_mobile_menus_smoke` (`21/21 PASS`), `qa_mobile_safe_area` (`0` failures), `qa_full_version` (`0` failures).
 
 ---

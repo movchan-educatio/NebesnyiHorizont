@@ -52,14 +52,10 @@ var hit_count: int = 0
 var last_bda: Dictionary = {}
 
 var _cage_root: Node3D = null
-var _cage_bars: Array[MeshInstance3D] = []
-static var _shared_cage_mat: StandardMaterial3D = null
-static var _shared_breached_mat: StandardMaterial3D = null
 
 
 static func clear_static_caches() -> void:
-	_shared_cage_mat = null
-	_shared_breached_mat = null
+	pass
 
 
 func configure(p_kind: int, p_box: Vector3, equip_cope_cage: bool = false) -> void:
@@ -76,103 +72,16 @@ func configure(p_kind: int, p_box: Vector3, equip_cope_cage: bool = false) -> vo
 	last_bda = {}
 
 
-## Attaches a lightweight procedural steel slat cage ("mangal") over the turret/roof.
-func attach_cope_cage_mesh(owner_node: Node3D) -> Node3D:
-	if not has_cope_cage or owner_node == null or not is_instance_valid(owner_node):
-		return null
-	if _cage_root != null and is_instance_valid(_cage_root):
-		return _cage_root
-	if _shared_cage_mat == null:
-		_shared_cage_mat = StandardMaterial3D.new()
-		_shared_cage_mat.albedo_color = Color(0.24, 0.25, 0.22)
-		_shared_cage_mat.metallic = 0.72
-		_shared_cage_mat.roughness = 0.58
-	if _shared_breached_mat == null:
-		_shared_breached_mat = StandardMaterial3D.new()
-		_shared_breached_mat.albedo_color = Color(0.11, 0.09, 0.08)
-		_shared_breached_mat.metallic = 0.45
-		_shared_breached_mat.roughness = 0.88
-
-	var root := Node3D.new()
-	root.name = "CopeCage"
-	var cage_w := hull_box.x * 0.78
-	var cage_l := hull_box.z * 0.54
-	var base_y := hull_box.y * 0.76
-	var top_y := hull_box.y + 0.92
-	var strut_h := maxf(top_y - base_y, 0.7)
-	var half_w := cage_w * 0.5
-	var half_l := cage_l * 0.5
-
-	# 4 corner vertical steel posts
-	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(0.08, strut_h, 0.08)
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			var post := MeshInstance3D.new()
-			post.mesh = post_mesh
-			post.material_override = _shared_cage_mat
-			post.position = Vector3(sx * half_w, base_y + strut_h * 0.5, sz * half_l)
-			post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			root.add_child(post)
-			_cage_bars.append(post)
-
-	# Perimeter roof frame + slat grill bars across the top
-	var long_bar := BoxMesh.new()
-	long_bar.size = Vector3(0.07, 0.07, cage_l + 0.14)
-	for i in range(5):
-		var frac := -1.0 + 2.0 * float(i) / 4.0
-		var bar := MeshInstance3D.new()
-		bar.mesh = long_bar
-		bar.material_override = _shared_cage_mat
-		bar.position = Vector3(frac * half_w, top_y, 0.0)
-		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(bar)
-		_cage_bars.append(bar)
-
-	var cross_bar := BoxMesh.new()
-	cross_bar.size = Vector3(cage_w + 0.14, 0.06, 0.07)
-	for j in range(6):
-		var frac_z := -1.0 + 2.0 * float(j) / 5.0
-		var cbar := MeshInstance3D.new()
-		cbar.mesh = cross_bar
-		cbar.material_override = _shared_cage_mat
-		cbar.position = Vector3(0.0, top_y + 0.04, frac_z * half_l)
-		cbar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(cbar)
-		_cage_bars.append(cbar)
-
-	# Angled upper side screens (classic FPV grill skirt on cage sides)
-	var side_mesh := BoxMesh.new()
-	side_mesh.size = Vector3(0.05, 0.42, cage_l)
-	for sx in [-1.0, 1.0]:
-		var skirt := MeshInstance3D.new()
-		skirt.mesh = side_mesh
-		skirt.material_override = _shared_cage_mat
-		skirt.position = Vector3(sx * (half_w + 0.12), top_y - 0.16, 0.0)
-		skirt.rotation.z = sx * deg_to_rad(-22.0)
-		skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(skirt)
-		_cage_bars.append(skirt)
-
-	owner_node.add_child(root)
-	_cage_root = root
-	return root
+## Binds an authored 3D GLB cope-cage node if the vehicle model includes one.
+## Procedural box primitives are intentionally not generated so vehicles retain
+## pure authored GLB visual fidelity.
+func bind_authored_cope_cage(cage_node: Node3D) -> void:
+	_cage_root = cage_node
 
 
 func _deform_breached_cage() -> void:
-	if _cage_root == null or not is_instance_valid(_cage_root):
-		return
-	var idx := 0
-	for bar in _cage_bars:
-		if not is_instance_valid(bar):
-			continue
-		bar.material_override = _shared_breached_mat
-		if idx % 3 == 0:
-			bar.rotation_degrees += Vector3(14.0, 8.0, -24.0)
-			bar.position.y -= 0.18
-		elif idx % 5 == 0:
-			bar.visible = false
-		idx += 1
+	if _cage_root != null and is_instance_valid(_cage_root):
+		_cage_root.visible = false
 
 
 ## Evaluates a hit in vehicle-local coordinates (before node scaling or already in unscaled hull frame).
