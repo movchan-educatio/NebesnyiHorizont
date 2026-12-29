@@ -9,7 +9,7 @@ const VoltThemeScript = preload("res://GUI/mobile/VoltTheme.gd")
 
 const EN_TEXT: Dictionary = {
 	# Home and navigation
-	"НЕБЕСНИЙ ГОРИЗОНТ": "SKY HORIZON",
+	"SKY HORIZON": "SKY HORIZON",
 	"БОЙОВИЙ ТАКТИЧНИЙ СИМУЛЯТОР FPV-ДРОНА": "TACTICAL FPV DRONE SIMULATOR",
 	"ВХІД У ТАКТИЧНИЙ ТЕРМІНАЛ": "TACTICAL TERMINAL",
 	"ВИХІД З СИСТЕМИ": "EXIT SIMULATOR",
@@ -832,10 +832,14 @@ const EN_TEXT: Dictionary = {
 	"УТРИМАННЯ ВИСОТИ (ASSIST)": "ALTITUDE HOLD (ASSIST)",
 	"СИСТЕМНІ ТА ОПТИЧНІ ТУМБЛЕРИ": "SYSTEM & OPTICS SWITCHES",
 	"ВІДЕО / ПНБ / ТЕПЛОВІЗОР": "VIDEO / NVG / THERMAL",
+	"Відео / ПНБ / Тепловізор": "Video / NVG / Thermal",
 	"ШВИДКИЙ РЕСПАВН (RESPAWN)": "QUICK RESPAWN",
 	"ЗМІНА ПОГОДИ / ВІТЕР": "WEATHER / WIND",
+	"Зміна погоди / вітер": "Weather / Wind",
 	"МЕНЮ ПАУЗИ (PAUSE)": "PAUSE MENU",
 	"ПЕРЕМИКАННЯ OSD (HUD)": "TOGGLE OSD (HUD)",
+	"Перемикання OSD": "Toggle OSD",
+	"Стрільба / вогонь": "Fire weapon",
 	"РЕЙТИ ТА ЕКСПОНЕНТА (CLASSIC)": "RATES & EXPO (CLASSIC)",
 	"РЕЙТИ ТА ЕКСПОНЕНТА (BETAFLIGHT)": "RATES & EXPO (CLASSIC)",
 	"КРИВА ВІДГУКУ СТІКІВ": "STICK RESPONSE CURVE",

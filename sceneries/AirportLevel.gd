@@ -927,8 +927,11 @@ func _build_airport_world_structures() -> void:
 	_load_airport_model("RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, true, "RadarStation", 1.0, true, false, true)
 	_load_airport_model("RadarStation.glb", Vector3(-215.0, _surface_h(-215.0, -235.0), -235.0), -0.65, true, "RadarStation_West", 1.0, true, false, true)
 	_load_airport_model("FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, true, "FuelTanks", 1.0, true, false, false)
-	_load_airport_model("Crane.glb", Vector3(118.0, _surface_h(118.0, 78.0), 78.0), -0.5, true, "Crane", 1.0, true)
-	_load_airport_model("Scaffold.glb", Vector3(112.0, _surface_h(112.0, 95.0), 95.0), 0.2, true, "Scaffold_Hall", 1.0, true)
+	var crane_x := 152.0 if _uses_fictional_terminal() else 118.0
+	var scaffold_x := 146.0 if _uses_fictional_terminal() else 112.0
+	var scaffold_z := 96.0 if _uses_fictional_terminal() else 95.0
+	_load_airport_model("Crane.glb", Vector3(crane_x, _surface_h(crane_x, 78.0), 78.0), -0.5, true, "Crane", 1.0, true)
+	_load_airport_model("Scaffold.glb", Vector3(scaffold_x, _surface_h(scaffold_x, scaffold_z), scaffold_z), 0.2, true, "Scaffold_Hall", 1.0, true)
 	_load_airport_model("Scaffold.glb", Vector3(240.0, _surface_h(240.0, 30.0), 30.0), -0.3, true, "Scaffold_Tower", 1.0, true)
 	_load_airport_model("Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, true, "Substation", 1.0, true, false, true)
 	_load_airport_model("WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, true, "WaterTower", 1.0, true, false, false)
@@ -970,7 +973,7 @@ func _build_airport_world_structures() -> void:
 		Vector3(-255.0, 0.0, -355.0), Vector3(165.0, 0.0, -350.0),
 		Vector3(-255.0, 0.0, -30.0), Vector3(165.0, 0.0, -20.0),
 		Vector3(260.0, 0.0, -120.0), Vector3(-285.0, 0.0, -190.0),
-		Vector3(40.0, 0.0, -372.0), Vector3(-120.0, 0.0, 95.0),
+		Vector3(40.0, 0.0, -372.0), Vector3(-120.0, 0.0, -16.0 if _uses_fictional_terminal() else 95.0),
 		Vector3(-800.0, 0.0, -640.0), Vector3(800.0, 0.0, -640.0),
 		Vector3(-800.0, 0.0, -712.0), Vector3(800.0, 0.0, -712.0),
 		Vector3(-85.0, 0.0, -185.0), Vector3(95.0, 0.0, -165.0),
@@ -1046,8 +1049,8 @@ func _build_airport_world_structures_async() -> void:
 		["RadarStation.glb", Vector3(300.0, _surface_h(300.0, -80.0), -80.0), 0.4, "RadarStation", 1.0, true, true],
 		["RadarStation.glb", Vector3(-215.0, _surface_h(-215.0, -235.0), -235.0), -0.65, "RadarStation_West", 1.0, true, true],
 		["FuelTanks.glb", Vector3(250.0, _surface_h(250.0, -300.0), -300.0), 0.3, "FuelTanks", 1.0, true, false],
-		["Crane.glb", Vector3(118.0, _surface_h(118.0, 78.0), 78.0), -0.5, "Crane", 1.0, true, false],
-		["Scaffold.glb", Vector3(112.0, _surface_h(112.0, 95.0), 95.0), 0.2, "Scaffold_Hall", 1.0, true, false],
+		["Crane.glb", Vector3(152.0 if _uses_fictional_terminal() else 118.0, _surface_h(152.0 if _uses_fictional_terminal() else 118.0, 78.0), 78.0), -0.5, "Crane", 1.0, true, false],
+		["Scaffold.glb", Vector3(146.0 if _uses_fictional_terminal() else 112.0, _surface_h(146.0 if _uses_fictional_terminal() else 112.0, 96.0 if _uses_fictional_terminal() else 95.0), 96.0 if _uses_fictional_terminal() else 95.0), 0.2, "Scaffold_Hall", 1.0, true, false],
 		["Scaffold.glb", Vector3(240.0, _surface_h(240.0, 30.0), 30.0), -0.3, "Scaffold_Tower", 1.0, true, false],
 		["Substation.glb", Vector3(-350.0, _surface_h(-350.0, 120.0), 120.0), 0.4, "Substation", 1.0, true, true],
 		["WaterTower.glb", Vector3(320.0, _surface_h(320.0, -340.0), -340.0), 0.0, "WaterTower", 1.0, true, false],
@@ -1101,7 +1104,7 @@ func _build_airport_world_structures_async() -> void:
 		Vector3(-255.0, 0.0, -355.0), Vector3(165.0, 0.0, -350.0),
 		Vector3(-255.0, 0.0, -30.0), Vector3(165.0, 0.0, -20.0),
 		Vector3(260.0, 0.0, -120.0), Vector3(-285.0, 0.0, -190.0),
-		Vector3(40.0, 0.0, -372.0), Vector3(-120.0, 0.0, 95.0),
+		Vector3(40.0, 0.0, -372.0), Vector3(-120.0, 0.0, -16.0 if _uses_fictional_terminal() else 95.0),
 		Vector3(-800.0, 0.0, -640.0), Vector3(800.0, 0.0, -640.0),
 		Vector3(-800.0, 0.0, -712.0), Vector3(800.0, 0.0, -712.0),
 		Vector3(-85.0, 0.0, -185.0), Vector3(95.0, 0.0, -165.0),
@@ -1800,9 +1803,13 @@ func _build_airport_props_multimesh() -> void:
 		bx += 8.0
 	bx = -220.0
 	var bi := 0
+	var term_guard := FREESTYLE_TERMINAL_FOOTPRINT.grow(2.0)
 	while bx <= 160.0:
 		if bi % 3 != 2:
-			(coords_by_batch["AirportJerseyBarriers_MM"] as Array).append([bx, 2.0, 0.0, 1.0])
+			var bz := 2.0
+			if _uses_fictional_terminal() and term_guard.has_point(Vector2(bx, bz)):
+				bz = -12.0
+			(coords_by_batch["AirportJerseyBarriers_MM"] as Array).append([bx, bz, 0.0, 1.0])
 		bx += 10.0
 		bi += 1
 	for sx in range(200, 325, 16):

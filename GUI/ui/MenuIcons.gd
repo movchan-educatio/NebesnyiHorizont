@@ -1,7 +1,7 @@
 class_name MenuIcons
 extends RefCounted
 
-## Procedural anti-aliased tactical icon generator for Nebesnyi Horizont FPV Simulator.
+## Procedural anti-aliased tactical icon generator for Sky Horizon FPV Simulator.
 ## Generates crisp SDF RGBA8 ImageTextures that render cleanly on iOS, macOS, Windows, and Android
 ## without relying on emoji fonts or missing TTF glyphs.
 

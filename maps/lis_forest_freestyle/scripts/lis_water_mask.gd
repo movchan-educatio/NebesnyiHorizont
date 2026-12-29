@@ -191,7 +191,7 @@ func build(level: Node3D, map_instance: Node3D) -> void:
 	_cached_dry_east = dry_list_east.duplicate()
 	_cache_ready = true
 	if use_cache:
-		DirAccess.make_dir_recursive_absolute(CACHE_DIR)
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
 		var wf := FileAccess.open(cache_path, FileAccess.WRITE)
 		if wf != null:
 			wf.store_var({

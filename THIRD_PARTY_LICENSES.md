@@ -1,12 +1,14 @@
-# Third-Party Licenses & Assets — Sky Horizon (Nebesnyi Horizont)
+# Third-Party Licenses & Assets — Sky Horizon
 
-All third-party assets shipped in the iOS / Apple App Store build carry commercial-friendly licenses (CC0 1.0 Universal, MIT, or CC-BY 4.0 without Non-Commercial restrictions). For the full per-asset Poly Haven CC0 prop, texture and sky inventory added in the visual upgrade pass, see [ASSETS_LICENSE_CREDITS.md](ASSETS_LICENSE_CREDITS.md).
+All third-party assets shipped in the iOS / Apple App Store build carry commercial-friendly licenses (CC0 1.0 Universal, MIT, BSD-2-Clause, SIL OFL 1.1, CC BY 4.0, or Royalty-Free Commercial without Non-Commercial/copyleft restrictions). For the complete audited release registry, see [docs/appstore_release/LICENSE_REGISTRY.md](docs/appstore_release/LICENSE_REGISTRY.md) and [ASSETS_LICENSE_CREDITS.md](ASSETS_LICENSE_CREDITS.md).
 
-## Engine & Build Tooling
+## Engine, Libraries, Fonts & Build Tooling
 
 | Asset / Tool | Author | Source URL | License | Local Path |
 | :--- | :--- | :--- | :--- | :--- |
-| Godot Engine 4.6.1 | Godot Engine contributors | https://godotengine.org/license | MIT | Runtime |
+| Godot Engine 4.8 | Godot Engine contributors | https://godotengine.org/license | MIT | Runtime |
+| GD-Sync Multiplayer Plugin | GD-Sync contributors | `addons/GD-Sync/LICENSE` | BSD-2-Clause | `res://addons/GD-Sync/` |
+| UI & HUD Fonts (Unbounded, Manrope, JetBrains Mono, Noto Sans, Noto Serif, B612 Mono, Outfit) | Respective open-source type foundries / Google Fonts / JetBrains | https://openfontlicense.org/ | SIL Open Font License 1.1 | `res://GUI/mobile/fonts/`, `res://GUI/`, `res://HUD/`, `res://addons/GD-Sync/UI/Fonts/` |
 | Blender 5.2 (asset authoring) | Blender Foundation | https://www.blender.org/about/license/ | GPLv3 (tool only; exported GLBs are project-owned) | Build tooling |
 
 ## Existing PBR Textures, Skyboxes & VFX

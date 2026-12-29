@@ -13122,7 +13122,7 @@ func _update_hud() -> void:
 		return
 	# Compact three-line OSD: the old five-line block covered a large part of
 	# the left edge and duplicated information already shown top-right.
-	var short_name := str(DroneCatalog.preset(Global.drone_preset)["name"])
+	var short_name := DroneCatalog.get_drone_name(Global.drone_preset)
 	var ready_word := _txt("ГОТОВИЙ", "READY")
 	match Global.play_mode:
 		Global.PlayMode.TUTORIAL:

@@ -122,6 +122,8 @@ func _load_map_async() -> void:
 	await _yield_load_frame(63.0,
 			"OUTER FOREST PERIMETER…" if en else "РОЗШИРЕНИЙ ПЕРИМЕТР ЛІСУ…")
 	_build_lis_expanded_ring(false)
+	if _map_instance != null and _map_instance.has_method("_add_scatter_trunk_colliders"):
+		_map_instance.call("_add_scatter_trunk_colliders")
 	var t_ring := Time.get_ticks_msec() - t_l
 	t_l = Time.get_ticks_msec()
 	get_tree().paused = false
@@ -177,6 +179,8 @@ func _load_map() -> void:
 		_map_instance.call("_build")
 	_neutralize_map_extras()
 	_build_lis_expanded_ring()
+	if _map_instance != null and _map_instance.has_method("_add_scatter_trunk_colliders"):
+		_map_instance.call("_add_scatter_trunk_colliders")
 	FreestylePropsScript.populate(self, "forest", Callable(self, "_terrain_height_at"), [], Vector3.ZERO, 58, 48.0, 460.0)
 	_water_mask = LisWaterMaskScript.new()
 	_water_mask.build(self, _map_instance)

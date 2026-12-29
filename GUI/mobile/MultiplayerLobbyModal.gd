@@ -102,9 +102,13 @@ func _mk_lbl(txt: String, sz: int = 13, col: Color = VoltThemeScript.STONE) -> L
 
 
 func _selected_net_mode() -> String:
-	if _net_mode_opt == null:
-		return "online"
-	return NET_MODES[clampi(_net_mode_opt.selected, 0, NET_MODES.size() - 1)]
+	if _net_mode_opt == null or _net_mode_opt.item_count == 0:
+		return "lan"
+	var idx := clampi(_net_mode_opt.selected, 0, _net_mode_opt.item_count - 1)
+	var meta: Variant = _net_mode_opt.get_item_metadata(idx)
+	if meta is String and not String(meta).is_empty():
+		return String(meta)
+	return NET_MODES[clampi(idx, 0, NET_MODES.size() - 1)]
 
 
 func _build_ui() -> void:
@@ -139,7 +143,10 @@ func _build_ui() -> void:
 	hdr.add_theme_constant_override("separation", 10)
 	root.add_child(hdr)
 
-	var title := _mk_lbl("ONLINE MULTIPLAYER" if is_en else "ОНЛАЙН-МУЛЬТИПЛЕЄР", 18, VoltThemeScript.YELLOW)
+	var has_cloud: bool = mp != null and bool(mp.call("has_cloud_keys"))
+	var title_txt := ("ONLINE MULTIPLAYER" if is_en else "ОНЛАЙН-МУЛЬТИПЛЕЄР") if has_cloud \
+			else ("LOCAL MULTIPLAYER (WI-FI)" if is_en else "МУЛЬТИПЛЕЄР (ЛОКАЛЬНИЙ WI-FI)")
+	var title := _mk_lbl(title_txt, 18, VoltThemeScript.YELLOW)
 	title.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title)
@@ -173,10 +180,17 @@ func _build_ui() -> void:
 	_net_mode_opt = OptionButton.new()
 	_net_mode_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_net_mode_opt.custom_minimum_size = Vector2(200, 36)
-	_net_mode_opt.add_item("GLOBAL CLOUD (GD-Sync)" if is_en else "ОНЛАЙН-СЕРВЕР (GD-Sync)")
-	_net_mode_opt.add_item("LOCAL WI-FI (LAN)" if is_en else "ЛОКАЛЬНИЙ WI-FI (LAN)")
-	var cur_mode: String = str(mp.get("connection_mode")) if mp != null else "online"
-	_net_mode_opt.selected = 1 if cur_mode == "lan" else 0
+	var cur_mode: String = str(mp.get("connection_mode")) if mp != null else "lan"
+	if has_cloud:
+		_net_mode_opt.add_item("GLOBAL CLOUD" if is_en else "ОНЛАЙН-СЕРВЕР")
+		_net_mode_opt.set_item_metadata(0, "online")
+		_net_mode_opt.add_item("LOCAL WI-FI (LAN)" if is_en else "ЛОКАЛЬНИЙ WI-FI (LAN)")
+		_net_mode_opt.set_item_metadata(1, "lan")
+		_net_mode_opt.selected = 1 if cur_mode == "lan" else 0
+	else:
+		_net_mode_opt.add_item("LOCAL WI-FI (LAN)" if is_en else "ЛОКАЛЬНИЙ WI-FI (LAN)")
+		_net_mode_opt.set_item_metadata(0, "lan")
+		_net_mode_opt.selected = 0
 	row1.add_child(_net_mode_opt)
 
 	_connect_btn = _mk_btn("CONNECT" if is_en else "ПІДКЛЮЧИТИСЯ", "primary", 36)

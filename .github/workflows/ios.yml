@@ -30,7 +30,7 @@ env:
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       IOS_LFS_EXCLUDE: '*.glb.bak*'
@@ -347,13 +347,20 @@ jobs:
                   print("Patched pbxproj INFOPLIST_KEY_CFBundleDisplayName in", pb)
           ' && plutil -lint build/ios/*.xcodeproj/project.pbxproj
 
-      - name: Select newest available Xcode
+      - name: Select newest available Xcode (>= 26 for App Store 2026 SDK requirement)
         run: |
           set -e
-          NEWEST_XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
+          NEWEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
           echo "Selecting $NEWEST_XCODE"
           sudo xcode-select -s "$NEWEST_XCODE"
+          XCODE_VER=$(xcodebuild -version | head -n 1)
+          echo "$XCODE_VER"
           xcodebuild -version
+          XCODE_MAJOR=$(echo "$XCODE_VER" | awk '{print $2}' | cut -d. -f1)
+          if [ -z "$XCODE_MAJOR" ] || [ "$XCODE_MAJOR" -lt 26 ]; then
+            echo "::error::Apple App Store requires Xcode 26 / iOS 26 SDK or later (found: $XCODE_VER)"
+            exit 1
+          fi
 
       - name: Integrate StoreKit 2 in the app target
         if: env.PHONE_QA != 'true'
@@ -537,7 +544,9 @@ jobs:
           w, h, _, color_type = struct.unpack(">IIBB", icon_bytes[16:26])
           assert w == 1024 and h == 1024, f"Icon size {w}x{h} != 1024x1024"
           assert color_type == 2, f"App Store 1024 icon must be opaque RGB (color_type=2), got {color_type}"
-          print("App Store compliance checks PASSED for", app_dir, "v" + str(pl.get("CFBundleShortVersionString")), "(" + str(pl.get("CFBundleVersion")) + ")")
+          bundled_icons = glob.glob(app_dir + "/AppIcon*.png") + glob.glob(app_dir + "/Assets.car")
+          assert bundled_icons, f"No compiled AppIcon assets found inside {app_dir}!"
+          print("App Store compliance checks PASSED for", app_dir, "v" + str(pl.get("CFBundleShortVersionString")), "(" + str(pl.get("CFBundleVersion")) + ")", "icons:", len(bundled_icons))
           '
 
       - name: Upload Signed Build to TestFlight (Optional)
@@ -583,7 +592,7 @@ jobs:
         if: env.PHONE_QA != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: NebesnyiHorizont-ipa-${{ github.run_number }}
+          name: SkyHorizon-ipa-${{ github.run_number }}
           path: build/ios/*.ipa
           if-no-files-found: error
 
@@ -594,7 +603,7 @@ jobs:
           tag_name: ios-build-${{ github.run_number }}
           name: "iOS build #${{ github.run_number }} (${{ steps.sign_check.outputs.signed == 'true' && 'Signed' || 'Unsigned' }})"
           body: |
-            Automated iOS IPA build for **Nebesnyi Horizont**.
+            Automated iOS IPA build for **Sky Horizon**.
             Signed: `${{ steps.sign_check.outputs.signed }}`
 
             If unsigned, install via Sideloadly / AltStore. When `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, `IOS_MOBILEPROVISION_BASE64`, and `IOS_TEAM_ID` GitHub Secrets are configured, this workflow outputs a signed App Store Connect `.ipa`.

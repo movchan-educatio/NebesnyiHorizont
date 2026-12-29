@@ -350,7 +350,7 @@ static func build_horizon_gate_mesh(scale_r: float = 1.0, normal_up_y: bool = fa
 	st_bezel.generate_normals()
 	st_bezel.commit(out)
 
-	# Surface 1: Hot-pink panel face with crisp "НЕБЕСНИЙ ГОРИЗОНТ" header UV on BOTH sides
+	# Surface 1: Hot-pink panel face with crisp "SKY HORIZON" header UV on BOTH sides
 	var st_face := SurfaceTool.new()
 	st_face.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var u_span := 2.0 * (1.29 * s)

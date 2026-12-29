@@ -86,7 +86,7 @@ static func _flush_trimesh_disk_cache() -> void:
 	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
 		_trimesh_cache_dirty = false
 		return
-	DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://terrain_cache"))
 	var f := FileAccess.open(_trimesh_cache_path, FileAccess.WRITE)
 	if f != null:
 		f.store_buffer("LTR2".to_ascii_buffer())
@@ -127,7 +127,7 @@ static func _flush_convex_disk_cache() -> void:
 	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
 		_convex_cache_dirty = false
 		return
-	DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://terrain_cache"))
 	var f := FileAccess.open(_convex_cache_path, FileAccess.WRITE)
 	if f != null:
 		f.store_var(_convex_disk_cache)
@@ -162,20 +162,26 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	_batch_bank_rocks()
 	_apply_terrain_and_river_shaders()
 	if yield_cb.is_valid():
-		await yield_cb.call(-1.0, "")
+		await yield_cb.call(58.3, "")
 		if not is_instance_valid(self):
 			return
 	var t_b1 := Time.get_ticks_msec()
 	_fix_foliage_materials(self)
 	_tune_materials(self)
 	_ground_floating_freestyle_structures()
+	if yield_cb.is_valid():
+		await yield_cb.call(59.0, "")
+		if not is_instance_valid(self):
+			return
 	_upgrade_structure_materials(self)
 	_optimize_freestyle_lods()
 	var t_b2 := Time.get_ticks_msec()
 	var existing := _count_bodies(self)
 	var mesh_nodes := find_children("*", "MeshInstance3D", true, false)
+	var total_meshes := maxi(mesh_nodes.size(), 1)
 	var slice_us := Time.get_ticks_usec()
-	for node in mesh_nodes:
+	for idx in range(mesh_nodes.size()):
+		var node: Node = mesh_nodes[idx]
 		if not is_instance_valid(node):
 			continue
 		var child := node as MeshInstance3D
@@ -183,7 +189,8 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 			continue
 		_process_mesh_collider_node(child)
 		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_us > 36000:
-			await yield_cb.call(-1.0, "")
+			var pct := 59.1 + 3.4 * float(idx + 1) / float(total_meshes)
+			await yield_cb.call(pct, "")
 			if not is_instance_valid(self):
 				return
 			slice_us = Time.get_ticks_usec()
@@ -704,7 +711,7 @@ func _ground_floating_freestyle_structures() -> void:
 			cache_entries.append([String(mi.name), drop_y, mod_surfs])
 
 	if use_cache and not gcache_path.is_empty():
-		DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://terrain_cache"))
 		var wf := FileAccess.open(gcache_path, FileAccess.WRITE)
 		if wf != null:
 			wf.store_buffer("LGR2".to_ascii_buffer())
@@ -997,17 +1004,22 @@ func _add_scatter_trunk_colliders() -> void:
 		var nm := String(mmi.name)
 		if not nm.begins_with("mm_"):
 			continue
+		if scatter.get_node_or_null(nm + "_trunk_col") != null:
+			continue
+		var is_rich_dec := nm.begins_with("mm_rich_dec_") and "_T_" in nm
+		var is_rich := nm.begins_with("mm_rich_")
 		var proto := ""
-		for p in trunk_protos:
-			if nm.contains("_" + p + "_"):
-				proto = p
-				break
-		if proto.is_empty():
-			continue
-		# Conifer prototypes export crown (p0) and trunk (p1) meshes separately.
-		if proto != "dead_tree_trunk" and proto != "dead_tree_trunk_02" \
-				and not nm.ends_with("_p1"):
-			continue
+		if not is_rich_dec:
+			for p in trunk_protos:
+				if nm.contains("_" + p + "_"):
+					proto = p
+					break
+			if proto.is_empty():
+				continue
+			# Conifer prototypes export crown (p0) and trunk (p1) meshes separately.
+			if proto != "dead_tree_trunk" and proto != "dead_tree_trunk_02" \
+					and not nm.ends_with("_p1"):
+				continue
 		var mm := mmi.multimesh
 		if mm == null or mm.mesh == null:
 			continue
@@ -1024,10 +1036,23 @@ func _add_scatter_trunk_colliders() -> void:
 			var xf: Transform3D = cached_list[i] if i < cached_list.size() else mm.get_instance_transform(i)
 			if xf.basis.x.length_squared() < 0.0001:
 				continue
+			if is_rich:
+				var wp := mmi.position + xf.origin
+				if absf(wp.x) > 340.0 or absf(wp.z) > 340.0:
+					continue
 			indices.append(i)
 			var s := xf.basis.get_scale().y
-			var h := clampf(aabb.size.y * s, 1.2, 18.0)
-			var radius := clampf(maxf(aabb.size.x, aabb.size.z) * 0.5 * s * 0.72, 0.12, 1.1)
+			var sx := maxf(xf.basis.get_scale().x, xf.basis.get_scale().z)
+			var h: float
+			var radius: float
+			if is_rich_dec:
+				# Broadleaf oak trunk mesh includes spreading upper boughs; keep the
+				# solid collider tight to the central stem so branches don't act as invisible walls.
+				h = clampf(aabb.size.y * s * 0.62, 2.2, 8.5)
+				radius = clampf(0.28 * sx, 0.16, 0.55)
+			else:
+				h = clampf(aabb.size.y * s, 1.2, 18.0)
+				radius = clampf(maxf(aabb.size.x, aabb.size.z) * 0.5 * s * 0.72, 0.12, 1.1)
 			var rq := roundi(radius * 20.0)
 			var hq := roundi(h * 2.0)
 			var q_radius := float(rq) / 20.0
@@ -1044,13 +1069,17 @@ func _add_scatter_trunk_colliders() -> void:
 			cs.position = Vector3(xf.origin.x, xf.origin.y + q_h * 0.5, xf.origin.z)
 			body.add_child(cs)
 			added += 1
+		if is_rich and mmi.has_meta("instance_transforms"):
+			mmi.remove_meta("instance_transforms")
 		if body.get_child_count() == 0:
 			body.free()
 		else:
 			scatter.add_child(body)
-			var crown: MultiMeshInstance3D
+			var crown: MultiMeshInstance3D = null
 			if nm.ends_with("_p1"):
 				crown = scatter.get_node_or_null(nm.trim_suffix("_p1") + "_p0")
+			elif is_rich_dec:
+				crown = scatter.get_node_or_null(nm.replace("_T_", "_L_"))
 			preload("res://combat/field_breakage.gd").register(body, mmi, crown, indices)
 	print("[LIS] solid trunk colliders: %d" % added)
 

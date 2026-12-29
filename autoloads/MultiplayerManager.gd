@@ -107,7 +107,10 @@ func _expose_rpcs() -> void:
 
 
 func _load_saved_prefs() -> void:
-	var saved_mode: String = str(Global.menu_settings.get("mp_mode", MODE_ONLINE)).strip_edges().to_lower()
+	var default_mode: String = MODE_ONLINE if has_cloud_keys() else MODE_LAN
+	var saved_mode: String = str(Global.menu_settings.get("mp_mode", default_mode)).strip_edges().to_lower()
+	if saved_mode == MODE_ONLINE and not has_cloud_keys():
+		saved_mode = MODE_LAN
 	connection_mode = MODE_LAN if saved_mode == MODE_LAN else MODE_ONLINE
 	var saved_name: String = str(Global.menu_settings.get("mp_callsign", "")).strip_edges()
 	if saved_name.is_empty():
@@ -178,11 +181,11 @@ func connect_to_server(mode_override: String = "") -> void:
 		disconnect_from_server(false)
 
 	if connection_mode == MODE_ONLINE and not has_cloud_keys():
-		last_status = _tx("Потрібні API-ключі GD-Sync", "GD-Sync API keys required")
+		last_status = _tx("Онлайн недоступний", "Online unavailable")
 		connection_changed.emit(false, last_status)
 		error_received.emit(_tx(
-			"Для онлайн-режиму вставте безкоштовні ключі з gd-sync.com (Project > Tools > GD-Sync) або оберіть LAN (Wi-Fi).",
-			"For Online mode, paste your free keys from gd-sync.com (Project > Tools > GD-Sync), or switch to LAN (Wi-Fi)."
+			"Онлайн-сервери тимчасово недоступні. Скористайтеся режимом локальної мережі Wi-Fi (LAN).",
+			"Online servers are currently unavailable. Use Local Wi-Fi (LAN) mode instead."
 		))
 		return
 
@@ -410,13 +413,13 @@ func _on_gs_connection_failed(err: int) -> void:
 	var msg: String
 	match err:
 		ENUMS.CONNECTION_FAILED.INVALID_PUBLIC_KEY:
-			msg = _tx("Невірний API-ключ GD-Sync. Перевірте Project > Tools > GD-Sync.", "Invalid GD-Sync API key. Check Project > Tools > GD-Sync.")
+			msg = _tx("Онлайн-сервери тимчасово недоступні. Скористайтеся режимом LAN (Wi-Fi).", "Online servers are currently unavailable. Switch to LAN (Wi-Fi) mode.")
 		ENUMS.CONNECTION_FAILED.TIMEOUT:
-			msg = _tx("Таймаут підключення до GD-Sync. Перевірте інтернет.", "GD-Sync connection timed out. Check your internet.")
+			msg = _tx("Таймаут підключення. Перевірте мережу Wi-Fi або інтернет.", "Connection timed out. Check your Wi-Fi or internet connection.")
 		ENUMS.CONNECTION_FAILED.LOCAL_PORT_ERROR:
 			msg = _tx("Не вдалося відкрити локальний порт LAN.", "Failed to bind local LAN port.")
 		_:
-			msg = _tx("Помилка підключення GD-Sync (%d)", "GD-Sync connection error (%d)") % err
+			msg = _tx("Не вдалося підключитися до мережі (%d).", "Network connection failed (%d).") % err
 	last_status = _tx("Помилка підключення", "Connection failed")
 	connection_changed.emit(false, last_status)
 	error_received.emit(msg)

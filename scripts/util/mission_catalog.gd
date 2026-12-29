@@ -146,7 +146,7 @@ const CAMPAIGN_TABLE := [
 	 "en": "Command Sector Collapse",    "ua": "Удар по командному вузлу",
 	 "win_en": "Eliminate HQ armor, air cover & guards.",  "win_ua": "Ліквідувати штабну техніку, авіацію й охорону."},
 	{"id": 20, "arch": 3, "extra_inf": 5, "extra_veh": 2, "diff_en": "Ace",    "diff_ua": "Екстрим", "col": "d94e4e", "coins": 800, "xp": 1600,
-	 "en": "Operation Sky Horizon",      "ua": "Операція «Небесний горизонт»",
+	 "en": "Operation Sky Horizon",      "ua": "Операція «Sky Horizon»",
 	 "win_en": "Complete the final combined-arms sortie.", "win_ua": "Знищити фінальне угруповання в секторі."},
 ]
 

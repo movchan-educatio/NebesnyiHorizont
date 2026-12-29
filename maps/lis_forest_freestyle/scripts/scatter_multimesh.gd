@@ -125,7 +125,7 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	_built = true
 	_build_terrain_height_grid()
 	if yield_cb.is_valid():
-		await yield_cb.call(-1.0, "")
+		await yield_cb.call(54.3, "")
 		if not is_instance_valid(self):
 			return
 	if _s_scatter_groups.is_empty():
@@ -139,8 +139,11 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 			push_warning("[LIS] bad scatter JSON")
 			return
 		_s_scatter_groups = parsed.get("groups", {})
+	var keys := _s_scatter_groups.keys()
+	var total_keys := maxi(keys.size(), 1)
 	var slice_us := Time.get_ticks_usec()
-	for mid in _s_scatter_groups.keys():
+	for k_idx in range(keys.size()):
+		var mid = keys[k_idx]
 		var entries: Array = _s_scatter_groups[mid]
 		if entries.is_empty():
 			continue
@@ -150,7 +153,8 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 			continue
 		_build_chunks(str(mid), meshes, entries)
 		if yield_cb.is_valid() and Time.get_ticks_usec() - slice_us > 36000:
-			await yield_cb.call(-1.0, "")
+			var pct := 54.4 + 3.2 * float(k_idx + 1) / float(total_keys)
+			await yield_cb.call(pct, "")
 			if not is_instance_valid(self):
 				return
 			slice_us = Time.get_ticks_usec()
@@ -755,11 +759,17 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 				mm.transform_format = MultiMesh.TRANSFORM_3D
 				mm.mesh = meshes[pi]
 				mm.instance_count = list.size()
+				var local_xfs: Array = []
+				local_xfs.resize(list.size())
 				for i in range(list.size()):
 					var xf := list[i] as Transform3D
-					mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - ctr))
+					var lxf := Transform3D(xf.basis, xf.origin - ctr)
+					mm.set_instance_transform(i, lxf)
+					local_xfs[i] = lxf
 				mmi.multimesh = mm
 				mmi.position = ctr
+				if pi == 1:
+					mmi.set_meta("instance_transforms", local_xfs)
 				mmi.visibility_range_end = 480.0 if eco_or_low else 600.0
 				mmi.visibility_range_end_margin = 35.0
 				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
@@ -824,11 +834,17 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 					mm.transform_format = MultiMesh.TRANSFORM_3D
 					mm.mesh = pm
 					mm.instance_count = list.size()
+					var local_xfs: Array = []
+					local_xfs.resize(list.size())
 					for i in range(list.size()):
 						var xf := list[i] as Transform3D
-						mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - ctr))
+						var lxf := Transform3D(xf.basis, xf.origin - ctr)
+						mm.set_instance_transform(i, lxf)
+						local_xfs[i] = lxf
 					mmi.multimesh = mm
 					mmi.position = ctr
+					if String(pair[1]) == "T":
+						mmi.set_meta("instance_transforms", local_xfs)
 					mmi.visibility_range_end = 560.0 if eco_or_low else 760.0
 					mmi.visibility_range_end_margin = 40.0
 					mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF

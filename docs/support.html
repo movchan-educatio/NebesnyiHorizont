@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Небесний горизонт — Підтримка та ELRS Wi-Fi / App Support</title>
+  <title>Sky Horizon — Підтримка / App Support</title>
   <style>
     :root {
-      --bg: #0c110e;
-      --surface: #141c17;
-      --border: #2b382f;
-      --text: #edf2ee;
-      --muted: #a4b2a8;
-      --accent: #f3c63f;
+      --bg: #0f1217;
+      --surface: #171c24;
+      --border: #2c3442;
+      --text: #f0f3f8;
+      --muted: #9aa6b8;
+      --accent: #ffce00;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at top, #17221b 0%, var(--bg) 60%);
+      background: radial-gradient(circle at top, #1b2230 0%, var(--bg) 60%);
       color: var(--text);
       line-height: 1.65;
       padding: 32px 16px;
@@ -33,7 +33,7 @@
     }
     header { border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
     h1 { margin: 0 0 6px; font-size: 1.75rem; color: var(--accent); }
-    h2 { margin-top: 26px; color: var(--accent); font-size: 1.18rem; }
+    h2 { margin-top: 22px; color: var(--accent); font-size: 1.18rem; }
     .card {
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid var(--border);
@@ -50,26 +50,44 @@
 <body>
   <main>
     <header>
-      <h1>Небесний горизонт — Підтримка / Support (v1.20.0)</h1>
-      <div>Офлайн 3D-симулятор FPV-дронів для iPhone та iPad / Offline 3D FPV Drone Simulator for iOS</div>
+      <h1>Sky Horizon — Підтримка / Support (v1.20.0)</h1>
+      <div>3D FPV Drone Simulator for iPhone &amp; iPad / 3D-симулятор FPV-дронів для iOS</div>
     </header>
 
     <div class="card">
-      <h2>Підключення пульта ExpressLRS по Wi-Fi (UDP 11000) / ELRS Wi-Fi Setup</h2>
+      <h2>Bluetooth-контролери (Xbox, PlayStation, MFi) / Bluetooth Controller Setup</h2>
+      <ol>
+        <li>Підключіть контролер у <strong>Налаштування iOS → Bluetooth</strong> (iOS Settings → Bluetooth).</li>
+        <li>Поверніться в <strong>Sky Horizon</strong> — гра автоматично виявить геймпад і перемкне керування зі стіків на контролер.</li>
+        <li>За потреби відкрийте <strong>Налаштування → Керування → Bluetooth</strong> для калібрування осей, інверсії, мертвої зони та призначення кнопок.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2>Пульти ExpressLRS по Wi-Fi (UDP 11000) / ELRS Wi-Fi Setup</h2>
       <ol>
         <li>На пульті відкрийте <strong>ExpressLRS Lua → WiFi Connectivity → Enable WiFi</strong> (<code>10.0.0.1</code>).</li>
         <li>На iPhone/iPad підключіться до Wi-Fi мережі <strong>ExpressLRS TX</strong> (пароль: <code>expresslrs</code>).</li>
-        <li>У грі відкрийте <strong>Пульт 3D / Radio 3D</strong> і надайте дозвіл iOS <strong>Локальна мережа (Local Network)</strong>.</li>
-        <li>Гра автоматично приймає канали CRSF на порту <code>UDP 11000</code> (Mode 2: Roll CH1, Pitch CH2, Throttle CH3, Yaw CH4, ARM CH5).</li>
+        <li>У грі відкрийте <strong>Керування → ELRS Wi-Fi</strong> і надайте дозвіл iOS <strong>Локальна мережа (Local Network)</strong>.</li>
+        <li>Гра приймає канали CRSF на порту <code>UDP 11000</code> (Mode 2: Roll CH1, Pitch CH2, Throttle CH3, Yaw CH4, ARM CH5).</li>
       </ol>
+    </div>
+
+    <div class="card">
+      <h2>Повна версія та відновлення покупки / Full Version &amp; Restore Purchases</h2>
+      <ul>
+        <li><strong>Що входить у безкоштовну версію?</strong> Дрони FPV 5″ (QUAD-5) та Freestyle 3″ (BUMBLE-3), карта «Руїни», Школа пілота, Вільний політ, місії TAC-01 і TAC-02, а також Майстерня дронів із переглядом усіх 17 стилів (застосування Factory).</li>
+        <li><strong>Що відкриває Full Version?</strong> Разова постійна покупка (без підписки) відкриває весь каталог релізу 1.0: усі 16 дронів, усі 4 карти (Руїни, Аеропорт, Ліс, Нафтова платформа), 20 місій кампанії, 13 спецоперацій та всі 17 стилів і власні збірки Майстерні.</li>
+        <li><strong>Як відновити покупку на новому пристрої?</strong> У головному меню натисніть <strong>Повна версія / Full Version → Відновити покупки / Restore purchases</strong> під тим самим Apple Account.</li>
+      </ul>
     </div>
 
     <div class="card">
       <h2>Часті питання / FAQ</h2>
       <ul>
-        <li><strong>Чи потрібен фізичний пульт?</strong> Ні — усі режими (Школа пілота, Тренування, Кампанії, Спецоперації) повністю працюють через сенсорні стіки на екрані або Bluetooth/MFi геймпади.</li>
-        <li><strong>Оптимальні налаштування FPS:</strong> на старіших пристроях (iPhone 11/12/SE) рекомендується пресет <code>LOW</code> або <code>MEDIUM</code> у меню Налаштування → Графіка; динамічне масштабування автоматично тримає плавні 60 FPS.</li>
-        <li><strong>Проблема чи побажання?</strong> Повідомте про помилку на сторінці підтримки нижче, вказавши модель iPhone/iPad та назву карти.</li>
+        <li><strong>Чи потрібен фізичний пульт або інтернет?</strong> Ні — усі сольні режими повністю працюють офлайн із сенсорними стіками на екрані.</li>
+        <li><strong>Оптимальні налаштування продуктивності:</strong> на iPhone попередніх поколінь оберіть пресет <code>LOW</code> або <code>MEDIUM</code> у Налаштування → Графіка.</li>
+        <li><strong>Повідомити про помилку:</strong> вкажіть модель iPhone/iPad, версію iOS, назву карти та кроки відтворення за посиланням нижче.</li>
       </ul>
     </div>
 
