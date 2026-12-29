@@ -27,6 +27,12 @@ const MODEL_PATHS := {
 	Kind.SHAHED: "res://Assets/Drones/shahed-136.glb",
 }
 const MOBILE_HELI_MODEL := "res://Assets/vehicles/apache_hecu_half-life_mobile.glb"
+# Cage geometry shares the grounded, forward-facing hull frame in metres.
+const CAGE_MODULES := {
+	Kind.TANK: {"path": "res://Assets/vehicles/cope_cage_t72.glb", "length": 9.2},
+	Kind.BMP: {"path": "res://Assets/vehicles/cope_cage_bmp2m.glb", "length": 7.2},
+	Kind.APC: {"path": "res://Assets/vehicles/cope_cage_btr90.glb", "length": 8.2},
+}
 const MOBILE_TARGET_SCALE := 1.20
 const GLOBAL_VEHICLE_SCALE := 1.80
 const VEHICLE_GROUND_BOUND := 152.0
@@ -98,9 +104,10 @@ const VARIANTS := {
 	"recon_uav": {"kind": Kind.SHAHED, "path": "res://Assets/vehicles/enemy_recon_uav.glb",
 		"size": 5.40, "yaw": 0.0, "box": Vector3(5.4, 1.25, 3.4),
 		"hp": 70.0, "points": 360, "tint": Color(0.96, 0.98, 1.0)},
-	"ew_truck": {"kind": Kind.TRUCK, "path": "res://Assets/vehicles/ural_4320.glb",
-		"size": 9.36, "yaw": PI, "box": Vector3(3.24, 4.10, 9.36),
-		"hp": 250.0, "points": 620, "tint": Color(0.84, 0.88, 0.80)},
+	"ew_truck": {"kind": Kind.TRUCK, "path": "res://Assets/vehicles/enemy_ew_truck.glb",
+		"size": 9.36, "yaw": 0.0, "box": Vector3(3.24, 4.10, 9.36),
+		"hp": 250.0, "points": 620, "tint": Color(0.84, 0.88, 0.80),
+		"keep_authored_colors": true},
 }
 const MLRS_SALVO_INTERVAL := 9.0
 const MLRS_ROCKETS := 6
@@ -579,7 +586,7 @@ func _cyl(parent: Node3D, radius: float, height: float, pos: Vector3,
 func _build_body() -> void:
 	if _variant_has("path") and ResourceLoader.exists(String(_variant_get("path", ""))):
 		if _build_from_model(String(_variant_get("path", "")), float(_variant_get("size", 7.0))):
-			if variant == "spaag":
+			if variant in ["spaag", "ew_truck"]:
 				_radar = _vehicle_model.find_child("RadarDish", true, false) as Node3D
 			elif kind == Kind.SAM and variant != "oreshnik":
 				_attach_sam_radar_turret()
@@ -731,7 +738,9 @@ func _local_model_bounds(model: Node3D) -> AABB:
 	var first := true
 	for b in boxes:
 		var d := maxf(b.size.x, maxf(b.size.y, b.size.z))
-		if d > limit:
+		# The BMP's many small fittings make its hull exceed the median filter.
+		# Keep the complete chassis when grounding and fitting the roof module.
+		if d > limit and kind != Kind.BMP:
 			continue
 		if first:
 			result = b
@@ -759,6 +768,22 @@ func _add_collider(size: Vector3, pos: Vector3) -> void:
 
 
 # ------------------------------------------------------------------ model
+func _attach_cage(model: Node3D, target: float) -> void:
+	if not CAGE_MODULES.has(kind) or model.find_child("CopeCage", true, false) != null:
+		return
+	var module: Dictionary = CAGE_MODULES[kind]
+	var packed := _load_scene_cached(module.path)
+	if packed == null:
+		return
+	var cage := packed.instantiate() as Node3D
+	# Undo the source GLB's scale, yaw and pivot correction. Keeping the cage
+	# under Model lets suspension and LOD visibility follow the same transform.
+	var factor := target / float(module.length)
+	cage.transform = model.transform.affine_inverse() * Transform3D(
+			Basis.IDENTITY.scaled(Vector3.ONE * factor), Vector3.ZERO)
+	model.add_child(cage)
+
+
 func _build_from_model(path: String, target: float) -> bool:
 	var packed := _load_scene_cached(path)
 	if packed == null:
@@ -790,6 +815,8 @@ func _build_from_model(path: String, target: float) -> bool:
 	if size.length_squared() < 0.01:
 		size = Vector3(target * 0.45, target * 0.32, target * 0.85)
 	_vehicle_model = model
+	if path == MODEL_PATHS.get(kind, ""):
+		_attach_cage(model, target)
 	if OS.get_name() == "iOS" or OS.has_feature("mobile") \
 			or OS.has_environment("MOBILE_UI"):
 		_setup_mobile_lod_proxy(size)
@@ -1383,7 +1410,7 @@ func _add_vehicle_detail() -> void:
 
 
 func _bind_variant_turret(model: Node3D) -> void:
-	if _turret != null or _is_air() or variant == "mlrs" or variant == "oreshnik":
+	if _turret != null or _is_air() or variant in ["mlrs", "oreshnik", "ew_truck"]:
 		return
 	if model != null and is_instance_valid(model):
 		for cname in ["Turret", "turret", "TurretMount", "GunTurret"]:

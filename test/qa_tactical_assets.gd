@@ -1,0 +1,91 @@
+extends Node
+## Run with Godot --headless --path . res://test/qa_tactical_assets.tscn
+
+var failures := 0
+
+
+func _check(ok: bool, label: String) -> void:
+	if not ok:
+		failures += 1
+		push_error(label)
+
+
+func _ready() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	for kind in [Vehicle.Kind.TANK, Vehicle.Kind.BMP, Vehicle.Kind.APC]:
+		_check_cage(kind)
+	var truck := Vehicle.new()
+	truck.kind = Vehicle.Kind.TRUCK
+	truck.hostile = true
+	truck.variant = "ew_truck"
+	add_child(truck)
+	_check(truck._radar != null and truck._turret == null, "EW array binding")
+	if truck._radar != null:
+		var initial := truck._radar.rotation.y
+		truck._animate(0.2)
+		_check(not is_equal_approx(initial, truck._radar.rotation.y), "EW array rotation")
+		truck.take_damage(1.0, truck.to_global(Vector3(0.0, 3.5, -1.5)))
+		var stopped := truck._radar.rotation.y
+		truck._animate(0.2)
+		_check(is_equal_approx(stopped, truck._radar.rotation.y), "EW optics damage")
+	truck.free()
+	var reb := RebSystem.new()
+	add_child(reb)
+	reb.add_ew_dome(Vector3.ZERO, 200.0, 0.85, true, PI / 2.0)
+	var mast := reb._masts.back() as Node3D
+	_check(mast.scene_file_path.ends_with("ew_jammer_mast.glb"), "Field station GLB")
+	_check((-mast.basis.z).is_equal_approx(Vector3.RIGHT), "Panel heading")
+	reb.free()
+	for variant in ["shotgun", "ew_rifle"]:
+		var rig := DetailedSoldierRig.new()
+		add_child(rig)
+		_check(rig.setup_rig(99, variant) and rig.uses_authored_animations(), variant)
+		if rig.uses_authored_animations():
+			_check(rig.model.scene_file_path.ends_with("infantry_" + variant + ".glb"), variant + " model")
+			_check(rig.skeleton.find_bone("WeaponMount") >= 0, variant + " mount")
+			for clip in DetailedSoldierRig.AUTHORED_LOOP_ANIMS + DetailedSoldierRig.AUTHORED_ONESHOT_ANIMS:
+				_check(rig.preview_clip(clip), variant + " " + clip)
+				rig.clip_player.advance(0.1)
+				rig.skeleton.force_update_all_bone_transforms()
+				if clip == "Fire_Burst":
+					_check(rig.to_local(rig.muzzle.global_position).z < -0.4, variant + " forward")
+		rig.free()
+	print("[TacticalAssets] failures=", failures)
+	get_tree().quit(1 if failures else 0)
+
+
+func _check_cage(kind: int) -> void:
+	var vehicle := Vehicle.new()
+	vehicle.kind = kind
+	vehicle.hostile = true
+	add_child(vehicle)
+	var cage := vehicle._vehicle_model.find_child("CopeCage", true, false) as MeshInstance3D
+	_check(cage != null and vehicle._armor_hitbox.has_cope_cage, "Cage binding %d" % kind)
+	if cage != null:
+		var local := vehicle.global_transform.affine_inverse() * cage.global_transform
+		_check(local.origin.is_zero_approx() and local.basis.orthonormalized().is_equal_approx(Basis.IDENTITY),
+				"Cage ground frame %d" % kind)
+		var hull := AABB()
+		for node in vehicle._vehicle_model.find_children("*", "MeshInstance3D", true, false):
+			var part := node as MeshInstance3D
+			if part == cage:
+				continue
+			var xf := cage.global_transform.affine_inverse() * part.global_transform
+			for point in part.mesh.get_faces():
+				hull = hull.expand(xf * point)
+		print("[TacticalAssets] hull in cage frame ", kind, " ", hull)
+		_check(absf(hull.size.z - Vehicle.CAGE_MODULES[kind].length) < 0.04, "Cage fit %d" % kind)
+		var wire := cage.get_active_material(1) as StandardMaterial3D
+		_check(wire != null and wire.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR, "Cage cutout")
+		var armor := vehicle._armor_hitbox
+		_check(not armor.evaluate_hit(Vector3.UP, 1.0).cage_blocked, "Cage clearance")
+		var roof := Vector3.UP * armor.hull_box.y
+		_check(armor.evaluate_hit(roof, 1.0).cage_blocked and cage.visible, "Cage absorbs")
+		_check(armor.evaluate_hit(roof, 300.0).cage_destroyed and not cage.visible, "Cage breach")
+		vehicle._apply_visual_lod(1)
+		vehicle._apply_visual_lod(0)
+		_check(not cage.visible, "Breached cage stays hidden")
+	vehicle.free()

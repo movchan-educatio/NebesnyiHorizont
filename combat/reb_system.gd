@@ -27,6 +27,7 @@ const FHSS_BANDS: Array[String] = [
 const FHSS_BOOST_DURATION := 10.0
 const FHSS_COOLDOWN_SEC := 15.0
 const FHSS_JAM_REDUCTION := 0.65
+const JAMMER_MAST: PackedScene = preload("res://Assets/combat/ew_jammer_mast.glb")
 
 ## Pilot/home antenna position.  Set by the level after spawning.
 @export var home_position := Vector3.ZERO
@@ -128,7 +129,7 @@ func _ready() -> void:
 func _build_masts() -> void:
 	for dome in ew_domes:
 		_build_mast(dome.get("position", Vector3.ZERO),
-				bool(dome.get("directional", false)))
+				bool(dome.get("directional", false)), float(dome.get("yaw", 0.0)))
 
 
 func add_ew_dome(pos: Vector3, radius: float = 200.0, strength: float = 0.85,
@@ -141,7 +142,7 @@ func add_ew_dome(pos: Vector3, radius: float = 200.0, strength: float = 0.85,
 		"yaw": yaw_rad,
 		"fov": deg_to_rad(clampf(fov_deg, 10.0, 360.0)),
 	})
-	_build_mast(pos, directional)
+	_build_mast(pos, directional, yaw_rad)
 
 
 ## EW 2.0: Register or update a live mobile jammer (EW Truck or Anti-Drone EW Rifle).
@@ -213,29 +214,14 @@ func get_telemetry_summary() -> Dictionary:
 
 
 ## A visible antenna mast at each jammer so the player can learn to avoid it.
-func _build_mast(pos: Vector3, directional: bool) -> void:
-	var root := Node3D.new()
+func _build_mast(pos: Vector3, directional: bool, yaw_rad: float) -> void:
+	var root := JAMMER_MAST.instantiate() as Node3D
 	root.position = pos
+	# Dome yaw starts at +Z, while the panel faces local -Z.
+	if directional:
+		root.rotation.y = yaw_rad + PI
 	root.visible = limits_enabled and reb_zones_enabled
 	add_child(root)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.12, 0.13, 0.11)
-	mat.roughness = 0.9
-	var mast := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.06
-	cyl.bottom_radius = 0.11
-	cyl.height = 6.0
-	mast.mesh = cyl
-	mast.material_override = mat
-	mast.position.y = 3.0
-	root.add_child(mast)
-	var head := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(0.7, 0.5, 0.35) if directional else Vector3(0.35, 0.9, 0.35)
-	head.mesh = box
-	head.position.y = 6.2
-	root.add_child(head)
 	var lamp := OmniLight3D.new()
 	lamp.light_color = Color(1.0, 0.12, 0.08)
 	lamp.light_energy = 1.4

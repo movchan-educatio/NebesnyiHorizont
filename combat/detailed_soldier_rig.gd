@@ -13,6 +13,10 @@ const SPETSNAZ_MODEL_PATH := "res://Assets/combat/spetsnaz_soldier.glb"
 const ASSAULT_MODEL_PATH := "res://Assets/combat/infantry_assault.glb"
 const HEAVY_MODEL_PATH := "res://Assets/combat/infantry_heavy.glb"
 const SNIPER_MODEL_PATH := "res://Assets/combat/infantry_sniper.glb"
+const CUAS_MODELS := {
+	"shotgun": "res://Assets/combat/infantry_shotgun.glb",
+	"ew_rifle": "res://Assets/combat/infantry_ew_rifle.glb",
+}
 const HEIGHT := 2.26
 const EnemyMarkingsScript = preload("res://combat/enemy_markings.gd")
 const WEAPON_BONE_NAME := "Line01_028"
@@ -42,6 +46,8 @@ static func clear_static_caches() -> void:
 
 static func normalize_variant_id(raw: String) -> String:
 	var v := raw.strip_edges().to_lower()
+	if CUAS_MODELS.has(v):
+		return v
 	if v == "heavy" or v == "mg" or v == "gunner":
 		return "heavy"
 	if v == "sniper" or v == "spetsnaz" or v == "marksman":
@@ -149,16 +155,17 @@ func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 	if _ready_ok:
 		return true
 	variant = normalize_variant_id(model_variant)
-	var path := ASSAULT_MODEL_PATH
+	var path: String = CUAS_MODELS.get(variant, ASSAULT_MODEL_PATH)
 	if variant == "heavy":
 		path = HEAVY_MODEL_PATH
 	elif variant == "sniper":
 		path = SNIPER_MODEL_PATH
-	if not ResourceLoader.exists(path):
+	if CUAS_MODELS.has(variant) and not ResourceLoader.exists(path):
+		path = ASSAULT_MODEL_PATH
+	_uses_authored_anims = ResourceLoader.exists(path)
+	if not _uses_authored_anims:
 		# Legacy soldiers still work if the new authored GLBs have not been imported.
 		path = SPETSNAZ_MODEL_PATH if ResourceLoader.exists(SPETSNAZ_MODEL_PATH) else MODEL_PATH
-	_uses_authored_anims = path == ASSAULT_MODEL_PATH \
-			or path == HEAVY_MODEL_PATH or path == SNIPER_MODEL_PATH
 	_legacy_spetsnaz = path == SPETSNAZ_MODEL_PATH
 	var packed := _load_scene_cached(path)
 	if packed == null:
@@ -168,8 +175,10 @@ func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 	if model == null:
 		return false
 	model.name = "Soldier"
-	if _uses_authored_anims:
-		# The new GLBs face +Z; game forward is -Z for every combat script.
+	if path == CUAS_MODELS.get(variant, ""):
+		model.rotation = Vector3.ZERO
+	elif _uses_authored_anims:
+		# The original assault, heavy and sniper rigs face +Z.
 		model.rotation_degrees = Vector3(0.0, 180.0, 0.0)
 	elif _legacy_spetsnaz:
 		# spetsnaz_soldier.glb is baked upright facing -Z at 1.88 m in Blender.
