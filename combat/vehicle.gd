@@ -199,6 +199,10 @@ var _flight_velocity := Vector3.ZERO
 var _lod_proxy: Node3D = null
 var _lod_tick := 0.0
 var _visual_lod := 0
+var _lod0_extras: Array[Node3D] = []
+var _lod_last_cam_id := 0
+var _lod_last_fov := -1.0
+var _lod_last_cam_pos := Vector3(1e9, 1e9, 1e9)
 ## Low-end presets tick distant vehicles at half rate.
 var _ai_low := false
 var _ai_tick := 0
@@ -394,6 +398,10 @@ func _ready() -> void:
 	_half_len *= total_scale
 	_muzzle_height *= total_scale
 	_wheel_radius *= total_scale
+	if _field_level and _vehicle_model != null and is_instance_valid(_vehicle_model):
+		var hull_box: Vector3 = _variant_get("box", MODEL_BOX.get(kind, Vector3.ONE))
+		FieldVisuals.update_hull_y(_vehicle_model, 0.0 if _is_air() else hull_box.y)
+	_collect_lod0_extras()
 	_setup_engine_audio()
 	if halt_interval > 0.0:
 		_halt_cd = randf_range(halt_interval * 0.4, halt_interval)
@@ -622,8 +630,45 @@ func _build_fallback_hull(hull: StandardMaterial3D, dark: StandardMaterial3D,
 	_add_collider(Vector3(3.2, 2.4, 6.4), Vector3(0, 1.2, 0))
 
 
+func _collect_local_visual_aabbs(node: Node, parent_xf: Transform3D,
+		boxes: Array[AABB], dims: Array[float]) -> void:
+	var xf := parent_xf
+	if node is Node3D:
+		xf = parent_xf * (node as Node3D).transform
+	if node is VisualInstance3D:
+		var b: AABB = xf * (node as VisualInstance3D).get_aabb()
+		boxes.append(b)
+		dims.append(maxf(b.size.x, maxf(b.size.y, b.size.z)))
+	for child in node.get_children():
+		_collect_local_visual_aabbs(child, xf, boxes, dims)
+
+
+func _local_model_bounds(model: Node3D) -> AABB:
+	var boxes: Array[AABB] = []
+	var dims: Array[float] = []
+	_collect_local_visual_aabbs(model, Transform3D.IDENTITY, boxes, dims)
+	if boxes.is_empty():
+		return AABB()
+	var sorted := dims.duplicate()
+	sorted.sort()
+	var median: float = float(sorted[sorted.size() / 2])
+	var limit := maxf(median * 6.0, 0.0001)
+	var result := AABB()
+	var first := true
+	for b in boxes:
+		var d := maxf(b.size.x, maxf(b.size.y, b.size.z))
+		if d > limit:
+			continue
+		if first:
+			result = b
+			first = false
+		else:
+			result = result.merge(b)
+	return result
+
+
 func _normalise_model(model: Node3D, target_len: float) -> void:
-	var box := DroneCatalog.model_bounds(model)
+	var box := _local_model_bounds(model)
 	var longest := maxf(box.size.x, maxf(box.size.y, box.size.z))
 	if longest <= 0.001:
 		return
@@ -652,21 +697,21 @@ func _build_from_model(path: String, target: float) -> bool:
 	add_child(model)
 	model.rotation = Vector3(float(MODEL_PITCH.get(kind, 0.0)),
 			float(_variant_get("yaw", MODEL_YAW.get(kind, 0.0))), 0.0)
+	model.position = Vector3.ZERO
 	_normalise_model(model, target)
-	var bounds := DroneCatalog.model_bounds(model)
+	var bounds := _local_model_bounds(model)
 	var center := bounds.get_center()
-	# Center X and Z on the Vehicle node origin, and place lowest vertex (wheels/tracks) right on Y = 0.
-	model.global_position += Vector3(
-			global_position.x - center.x,
-			global_position.y - bounds.position.y,
-			global_position.z - center.z)
-	model.global_position += MODEL_OFFSET.get(kind, Vector3.ZERO)
+	# Center X and Z on the Vehicle local origin and place lowest vertex (wheels/tracks) on local Y = 0,
+	# independent of whether Vehicle.global_position / rotation is set before or after add_child().
+	model.position += Vector3(-center.x, -bounds.position.y, -center.z)
+	model.position += MODEL_OFFSET.get(kind, Vector3.ZERO)
+	model.force_update_transform()
 
 	_apply_vehicle_style(model)
 	_add_vehicle_detail()
 	_bind_variant_turret(model)
 
-	var box := DroneCatalog.model_bounds(model)
+	var box := _local_model_bounds(model)
 	var size: Vector3 = _variant_get("box", MODEL_BOX.get(kind, box.size))
 	if size.length_squared() < 0.01:
 		size = Vector3(target * 0.45, target * 0.32, target * 0.85)
@@ -765,35 +810,77 @@ func _lod_proxy_color() -> Color:
 	return Color(0.38, 0.42, 0.32)
 
 
+func _collect_lod0_extras() -> void:
+	_lod0_extras.clear()
+	for child in get_children():
+		if not (child is Node3D):
+			continue
+		if child == _vehicle_model or child == _lod_proxy or child == _front \
+				or child == _visuals or child == _dust:
+			continue
+		if child is CollisionShape3D or child is Area3D or child is RayCast3D \
+				or child is AudioStreamPlayer3D or child is VisibleOnScreenNotifier3D \
+				or child is CPUParticles3D or child is GPUParticles3D:
+			continue
+		if String(child.name) == "FriendlyConvoyBeacon":
+			continue
+		_lod0_extras.append(child as Node3D)
+
+
+func _apply_visual_lod(next_lod: int) -> void:
+	_visual_lod = next_lod
+	var show_model := (next_lod == 0)
+	if _vehicle_model != null and is_instance_valid(_vehicle_model):
+		_vehicle_model.visible = show_model
+	if _lod_proxy != null and is_instance_valid(_lod_proxy):
+		_lod_proxy.visible = (next_lod == 1)
+	for extra in _lod0_extras:
+		if not is_instance_valid(extra):
+			continue
+		var ename := String(extra.name)
+		if ename.begins_with("WeakSpot_"):
+			var spot_id := ename.substr(9)
+			extra.visible = show_model and not _weak_hits.has(spot_id) and not is_destroyed
+		else:
+			extra.visible = show_model
+	if not show_model and _dust != null and is_instance_valid(_dust):
+		_dust.emitting = false
+
+
 func _update_mobile_lod(delta: float) -> void:
 	if not (OS.has_feature("mobile") or OS.get_name() == "iOS" \
 			or OS.has_environment("MOBILE_UI")):
 		return
-	_lod_tick -= delta
-	if _lod_tick > 0.0:
-		return
-	_lod_tick = 0.25
 	if is_destroyed:
-		if _lod_proxy != null:
-			_lod_proxy.visible = false
+		if _visual_lod != 0 or (_lod_proxy != null and _lod_proxy.visible):
+			_apply_visual_lod(0)
 		return
 	var cam := get_viewport().get_camera_3d()
 	var viewer := cam.global_position if cam != null else \
 			(_drone.global_position if _drone != null and is_instance_valid(_drone) else global_position)
+	var cam_id := cam.get_instance_id() if cam != null else 0
+	var cam_fov := cam.fov if cam != null else 80.0
+	var immediate := (cam_id != _lod_last_cam_id) or absf(cam_fov - _lod_last_fov) > 0.5 \
+			or viewer.distance_squared_to(_lod_last_cam_pos) > 25.0 or _visual_lod != 0
+	_lod_tick -= delta
+	if _lod_tick > 0.0 and not immediate:
+		return
+	_lod_tick = 0.20
+	_lod_last_cam_id = cam_id
+	_lod_last_fov = cam_fov
+	_lod_last_cam_pos = viewer
 	var dist := viewer.distance_to(global_position)
 	var next_lod := 0
 	if not OS.has_environment("TRAILER_FULL_LOD"):
-		var zoom_mult := clampf(80.0 / maxf(cam.fov, 15.0), 1.0, 4.0) if cam != null else 1.0
-		var d0 := 420.0 * zoom_mult
-		var d1 := 900.0 * zoom_mult
-		next_lod = 0 if dist < d0 else (1 if dist < d1 else 2)
+		var zoom_mult := clampf(80.0 / maxf(cam_fov, 15.0), 1.0, 4.0)
+		# Keep the real 3D vehicle visible across the entire active combat view
+		# distance; only fall back to the clean LOD1 proxy beyond 1200 m (and
+		# never fully hide active combat targets within camera far range).
+		var d0 := 1200.0 * zoom_mult
+		next_lod = 0 if dist < d0 else 1
 	if next_lod == _visual_lod:
 		return
-	_visual_lod = next_lod
-	if _vehicle_model != null and is_instance_valid(_vehicle_model):
-		_vehicle_model.visible = next_lod == 0
-	if _lod_proxy != null:
-		_lod_proxy.visible = next_lod == 1
+	_apply_visual_lod(next_lod)
 
 
 ## Give every vehicle a weathered, theatre-appropriate finish.  Textured models
@@ -828,6 +915,7 @@ func _apply_vehicle_style(model: Node3D) -> void:
 		var mesh := mi as MeshInstance3D
 		if mesh == null or mesh.mesh == null:
 			continue
+		var neg_det := mesh.global_transform.basis.determinant() < 0.0
 		for s in range(mesh.mesh.get_surface_count()):
 			var source := mesh.mesh.surface_get_material(s)
 			var mat: StandardMaterial3D
@@ -835,6 +923,8 @@ func _apply_vehicle_style(model: Node3D) -> void:
 				mat = (source as StandardMaterial3D).duplicate() as StandardMaterial3D
 			else:
 				mat = StandardMaterial3D.new()
+			if neg_det or (source is StandardMaterial3D and (source as StandardMaterial3D).cull_mode == BaseMaterial3D.CULL_DISABLED):
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 			if mat.albedo_texture != null:
 				mat.albedo_color = tint
 				if variant != "":
@@ -1383,7 +1473,7 @@ func _collect_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
 		var mi := node as MeshInstance3D
 		if out.size() >= 2:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visibility_range_end = 550.0
+		mi.visibility_range_end = 0.0
 		out.append(mi)
 	for child in node.get_children():
 		_collect_meshes(child, out)
@@ -1690,10 +1780,12 @@ func _update_field_motion(delta: float, previous: Vector3) -> void:
 			or (hostile and _player_dist <= maxf(fire_range * 1.45, 110.0))
 	if aiming:
 		_aim_turret(delta)
-	if dt <= 0.0 or _visual_lod != 0:
-		if not _visuals._visible or _visual_lod != 0:
+	var model_shown := _vehicle_model != null and is_instance_valid(_vehicle_model) \
+			and _vehicle_model.is_visible_in_tree() and _visual_lod == 0
+	if dt <= 0.0 or not model_shown:
+		if not _visuals._visible or not model_shown:
 			_travel = 0.0
-		if _dust and (not _visuals._visible or _visual_lod != 0):
+		if _dust and (not _visuals._visible or not model_shown):
 			_dust.emitting = false
 		return
 	_step = _travel
@@ -2718,7 +2810,9 @@ func _animate(delta: float) -> void:
 		_yaw_vel = move_toward(_yaw_vel, 0.0, delta * 4.0)
 	_step = 0.0
 	if _dust != null:
-		var dusty := not is_destroyed and _engine_speed > 0.35
+		var model_shown := _vehicle_model != null and is_instance_valid(_vehicle_model) \
+				and _vehicle_model.is_visible_in_tree() and _visual_lod == 0
+		var dusty := not is_destroyed and model_shown and _engine_speed > 0.35
 		_dust.emitting = dusty
 		if dusty:
 			var spd_n := clampf(_engine_speed / maxf(move_speed, 1.0), 0.0, 1.2)
@@ -3476,11 +3570,7 @@ func _destroy() -> void:
 		_front.set_deferred(&"monitoring", false)
 	if is_instance_valid(_damage_fx):
 		_damage_fx.queue_free()
-	if _visuals:
-		if _vehicle_model:
-			_vehicle_model.visible = true
-		if _lod_proxy:
-			_lod_proxy.visible = false
+	_apply_visual_lod(0)
 	if _dust != null and is_instance_valid(_dust):
 		_dust.emitting = false
 	remove_from_group("combat_target")
@@ -3557,21 +3647,38 @@ func _char_hull() -> void:
 	scorch_mat.metallic = 0.08
 	# Char every mesh, preserving textured detail darkened when possible.
 	for mesh in _all_meshes():
-		if not is_instance_valid(mesh):
+		if not is_instance_valid(mesh) or mesh.mesh == null:
 			continue
 		mesh.material_overlay = null
-		var active_mat := mesh.get_active_material(0)
-		if active_mat is ShaderMaterial and active_mat.shader == FieldVisuals.SURFACE:
+		var surf_count := mesh.mesh.get_surface_count()
+		var has_surface_shader := false
+		for s in range(surf_count):
+			var mat := mesh.get_active_material(s)
+			if mat is ShaderMaterial and mat.shader == FieldVisuals.SURFACE:
+				has_surface_shader = true
+				break
+		if has_surface_shader:
 			mesh.set_instance_shader_parameter(&"scorch", 1.0)
-		elif active_mat is StandardMaterial3D:
-			var charred := (active_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-			charred.albedo_color = charred.albedo_color * Color(0.16, 0.145, 0.135, 1.0)
-			charred.roughness = clampf(maxf(charred.roughness, 0.94), 0.0, 1.0)
-			charred.metallic = clampf(minf(charred.metallic, 0.15), 0.0, 1.0)
-			charred.emission_enabled = false
-			mesh.material_override = charred
+			for s in range(surf_count):
+				var mat := mesh.get_active_material(s)
+				if mat is StandardMaterial3D:
+					var charred_s := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					charred_s.albedo_color = charred_s.albedo_color * Color(0.16, 0.145, 0.135, 1.0)
+					charred_s.roughness = clampf(maxf(charred_s.roughness, 0.94), 0.0, 1.0)
+					charred_s.metallic = clampf(minf(charred_s.metallic, 0.15), 0.0, 1.0)
+					charred_s.emission_enabled = false
+					mesh.set_surface_override_material(s, charred_s)
 		else:
-			mesh.material_override = scorch_mat
+			var active_mat := mesh.get_active_material(0)
+			if active_mat is StandardMaterial3D:
+				var charred := (active_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				charred.albedo_color = charred.albedo_color * Color(0.16, 0.145, 0.135, 1.0)
+				charred.roughness = clampf(maxf(charred.roughness, 0.94), 0.0, 1.0)
+				charred.metallic = clampf(minf(charred.metallic, 0.15), 0.0, 1.0)
+				charred.emission_enabled = false
+				mesh.material_override = charred
+			else:
+				mesh.material_override = scorch_mat
 	for marker in _weak_markers:
 		if is_instance_valid(marker):
 			marker.visible = false

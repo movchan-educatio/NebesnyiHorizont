@@ -5579,13 +5579,19 @@ func _spread_away_from_existing(pos: Vector2, min_inf_dist: float,
 func _open_vehicle_start(hint: Vector3) -> Vector3:
 	var space := get_world_3d().direct_space_state
 	var hull := CylinderShape3D.new()
-	hull.radius = 3.6
-	hull.height = 2.6
+	hull.radius = 4.2
+	hull.height = 2.8
 	var clearance := PhysicsShapeQueryParameters3D.new()
 	clearance.shape = hull
 	clearance.collision_mask = 1
 	var ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
-	for i in 64:
+	var sky_offsets := [
+		Vector3.ZERO,
+		Vector3(4.2, 0.0, 0.0), Vector3(-4.2, 0.0, 0.0),
+		Vector3(0.0, 0.0, 4.2), Vector3(0.0, 0.0, -4.2),
+		Vector3(3.4, 0.0, 3.4), Vector3(-3.4, 0.0, -3.4),
+	]
+	for i in 96:
 		var angle := i * 2.399963
 		var p := hint + Vector3(cos(angle), 0, sin(angle)) * (i * 1.6)
 		if not _is_ground_spot_clear(p.x, p.z):
@@ -5594,11 +5600,57 @@ func _open_vehicle_start(hint: Vector3) -> Vector3:
 		clearance.transform.origin = ground + Vector3.UP * 1.95
 		if not space.intersect_shape(clearance, 1).is_empty():
 			continue
-		ray.from = ground + Vector3.UP * 140.0
-		ray.to = ground + Vector3.UP * 0.65
-		if space.intersect_ray(ray).is_empty():
+		var sky_clear := true
+		for off in sky_offsets:
+			ray.from = ground + off + Vector3.UP * 140.0
+			ray.to = ground + off + Vector3.UP * 0.65
+			if not space.intersect_ray(ray).is_empty():
+				sky_clear = false
+				break
+		if sky_clear:
 			return p
 	push_warning("No clear vehicle approach near %s" % hint)
+	return hint
+
+
+func _open_aa_start(hint: Vector3) -> Vector3:
+	if frontline_map not in ["airport", "ruins", "lis_forest_freestyle"]:
+		return hint
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return hint
+	var hull := CylinderShape3D.new()
+	hull.radius = 3.2
+	hull.height = 2.6
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = hull
+	clearance.collision_mask = 1
+	var ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
+	var sky_offsets := [
+		Vector3.ZERO,
+		Vector3(3.2, 0.0, 0.0), Vector3(-3.2, 0.0, 0.0),
+		Vector3(0.0, 0.0, 3.2), Vector3(0.0, 0.0, -3.2),
+	]
+	for i in 80:
+		var angle := float(i) * 2.399963
+		var p := hint + Vector3(cos(angle), 0.0, sin(angle)) * (0.0 if i == 0 else (3.0 + float(i) * 1.2))
+		if absf(p.x) > MAP_GROUND_SAFE - 14.0 or absf(p.z) > MAP_GROUND_SAFE - 14.0:
+			continue
+		if not _is_ground_spot_clear(p.x, p.z):
+			continue
+		var ground := Vector3(p.x, _find_ground_y(p.x, p.z), p.z)
+		clearance.transform.origin = ground + Vector3.UP * 1.85
+		if not space.intersect_shape(clearance, 1).is_empty():
+			continue
+		var sky_clear := true
+		for off in sky_offsets:
+			ray.from = ground + off + Vector3.UP * 140.0
+			ray.to = ground + off + Vector3.UP * 0.65
+			if not space.intersect_ray(ray).is_empty():
+				sky_clear = false
+				break
+		if sky_clear:
+			return Vector3(p.x, ground.y, p.z)
 	return hint
 
 
@@ -5654,7 +5706,7 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 						shifted[wi] = _clamp_ground_vec3((shifted[wi] as Vector3) + delta_xz)
 			if not is_air and not frontline_map.is_empty():
 				shifted = _sanitize_ground_waypoints(shifted, true)
-		if is_mission_target and not is_air and frontline_map in ["airport", "ruins", "lis_forest_freestyle"]:
+		if not is_air and frontline_map in ["airport", "ruins", "lis_forest_freestyle"]:
 			shifted[0] = _open_vehicle_start(shifted[0])
 		waypoints = shifted
 	var vehicle := VEHICLE.new()
@@ -6257,8 +6309,8 @@ func _apply_weather() -> void:
 				_lightning_light.light_color = Color(0.62, 0.70, 0.86)
 				_thunder_timer = randf_range(12.0, 22.0)
 			3: # Night: crisp readable moonlit silver-blue lighting
-				_lightning_light.light_energy = 0.08
-				_lightning_light.light_color = Color(0.56, 0.72, 0.98)
+				_lightning_light.light_energy = 0.28
+				_lightning_light.light_color = Color(0.62, 0.78, 1.0)
 			4: # Dust: warm sunlit dust storm
 				_lightning_light.light_energy = _sun_light_energy_default * 0.74
 				_lightning_light.light_color = Color(1.0, 0.85, 0.62)
@@ -6297,20 +6349,21 @@ func _apply_weather() -> void:
 				haze_col = Color(0.32, 0.38, 0.46, 1.0)
 				night_gain_val = 1.65
 			3:
-				we.environment.tonemap_exposure = 1.18
-				we.environment.adjustment_brightness = 1.06
-				we.environment.adjustment_saturation = 0.78
-				we.environment.ambient_light_color = Color(0.28, 0.42, 0.68)
-				we.environment.ambient_light_energy = 0.62
-				we.environment.background_energy_multiplier = 0.24
-				we.environment.fog_density = 0.0013
-				we.environment.fog_light_color = Color(0.08, 0.14, 0.24)
+				we.environment.tonemap_exposure = 1.24
+				we.environment.adjustment_brightness = 1.08
+				we.environment.adjustment_saturation = 0.80
+				we.environment.ambient_light_color = Color(0.32, 0.48, 0.76)
+				we.environment.ambient_light_energy = 0.68
+				we.environment.ambient_light_sky_contribution = 0.35
+				we.environment.background_energy_multiplier = 0.28
+				we.environment.fog_density = 0.0012
+				we.environment.fog_light_color = Color(0.09, 0.16, 0.27)
 				we.environment.fog_sky_affect = 0.42
 				if fill != null:
-					fill.light_energy = 0.30
-				night_dim_val = 0.32
-				haze_col = Color(0.08, 0.13, 0.22, 1.0)
-				night_gain_val = 5.5
+					fill.light_energy = 0.36
+				night_dim_val = 0.34
+				haze_col = Color(0.09, 0.15, 0.25, 1.0)
+				night_gain_val = 4.6
 			4:
 				we.environment.tonemap_exposure = 1.04
 				we.environment.adjustment_brightness = 1.00
@@ -6417,7 +6470,7 @@ func _setup_vision_overlay() -> void:
 func _apply_vision_mode() -> void:
 	if _vision_material != null:
 		_vision_material.set_shader_parameter("vision_mode", int(_vision_mode))
-		var gain := 5.5 if _weather == 3 else (1.65 if _weather == 2 else (1.35 if (_weather == 1 or _weather == 4) else 1.0))
+		var gain := 4.6 if _weather == 3 else (1.65 if _weather == 2 else (1.35 if (_weather == 1 or _weather == 4) else 1.0))
 		_vision_material.set_shader_parameter("night_gain", gain)
 	if _vision_overlay != null:
 		_vision_overlay.visible = (_vision_mode != VisionMode.NORMAL)
@@ -7070,6 +7123,7 @@ func _add_aa_gun(pos: Vector3, count_as_primary: bool = false) -> Node3D:
 	var spread_aa := _spread_away_from_existing(safe, 12.0, 20.0, 35.0, MAP_GROUND_SAFE - 14.0)
 	pos.x = spread_aa.x
 	pos.z = spread_aa.y
+	pos = _open_aa_start(pos)
 	pos.y = _find_ground_y(pos.x, pos.z)
 	var gun: Node3D = AAGunScript.new()
 	add_child(gun)
@@ -8157,11 +8211,11 @@ func _update_dawn_defense_mission(_delta: float) -> void:
 	var time_frac := clampf(_mission_time / 90.0, 0.0, 0.25)
 	var dawn_t := clampf(kill_frac * 0.75 + time_frac, 0.0, 1.0)
 	if _lightning_light != null:
-		_lightning_light.light_energy = lerpf(0.05, maxf(_sun_light_energy_default, 1.4), dawn_t)
+		_lightning_light.light_energy = lerpf(0.28, maxf(_sun_light_energy_default, 1.4), dawn_t)
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if we != null and we.environment != null:
-		we.environment.ambient_light_energy = lerpf(0.14, 0.68, dawn_t)
-		we.environment.background_energy_multiplier = lerpf(0.08, 0.72, dawn_t)
+		we.environment.ambient_light_energy = lerpf(0.64, 0.78, dawn_t)
+		we.environment.background_energy_multiplier = lerpf(0.28, 0.76, dawn_t)
 	if _mission_targets_total > 0 and _mission_targets_destroyed >= _mission_targets_total:
 		if _weather != 0:
 			_weather = 0

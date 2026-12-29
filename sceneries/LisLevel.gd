@@ -562,9 +562,9 @@ func _tune_map_environment() -> void:
 	fill.shadow_enabled = false
 	fill.directional_shadow_max_distance = 0.0
 	fill.rotation_degrees = Vector3(-44.0, (sun.rotation_degrees.y if sun != null else 118.8) + 180.0, 0.0)
-	fill.light_color = Color(0.50, 0.72, 0.98)
-	fill.light_energy = 0.58
-	fill.light_specular = 0.12
+	fill.light_color = Color(0.50, 0.72, 0.98) if _weather != 3 else Color(0.50, 0.70, 1.0)
+	fill.light_energy = 0.58 if _weather != 3 else 0.36
+	fill.light_specular = 0.12 if _weather != 3 else 0.22
 	fill.light_volumetric_fog_energy = 0.0
 
 	if _map_instance != null:
@@ -585,10 +585,10 @@ func _apply_lis_alpine_grade(env: Environment) -> void:
 	env.tonemap_exposure = 1.04
 	env.tonemap_white = 6.2
 	env.adjustment_enabled = true
-	env.adjustment_brightness = 1.01
-	env.adjustment_contrast = 1.09
-	env.adjustment_saturation = 1.08
-	env.adjustment_color_correction = LisAaaVisualsScript.get_alpine_agx_lut()
+	env.adjustment_brightness = 1.01 if _weather != 3 else 1.08
+	env.adjustment_contrast = 1.09 if _weather != 3 else 1.02
+	env.adjustment_saturation = 1.08 if _weather != 3 else 0.84
+	env.adjustment_color_correction = LisAaaVisualsScript.get_alpine_agx_lut() if _weather != 3 else null
 	# Hard Rule 1: keep all Forward+/heavy screen-space passes strictly disabled on iOS Mobile.
 	env.volumetric_fog_enabled = false
 	env.volumetric_fog_density = 0.0
@@ -1535,7 +1535,7 @@ func _spawn_special_rear_convoy() -> void:
 	_spawn_special_guards([
 		Vector3(-165.0, 0.0, 25.0), Vector3(175.0, 0.0, -25.0),
 	], true, "spetsnaz")
-	_add_aa_gun(Vector3(-185.0, 0.0, -95.0), false)
+	_add_aa_gun(Vector3(-185.0, 0.0, -112.0), false)
 
 
 func _spawn_special_oreshnik(deep_strike: bool) -> void:

@@ -44,6 +44,25 @@ func tick(dt: float) -> float:
 	return step
 
 
+static func update_hull_y(model: Node3D, hull_height: float) -> void:
+	if model == null or not is_instance_valid(model) or hull_height <= 0.01:
+		return
+	var hull := model if model is CollisionObject3D else (model.get_parent() as Node3D)
+	if hull == null or not is_instance_valid(hull):
+		return
+	hull.force_update_transform()
+	var to_hull := hull.global_transform.affine_inverse()
+	for node in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		mi.force_update_transform()
+		var xf := to_hull * mi.global_transform
+		var hy := Vector4(xf.basis.x.y, xf.basis.y.y, xf.basis.z.y, xf.origin.y) / hull_height
+		if is_finite(hy.x) and is_finite(hy.y) and is_finite(hy.z) and is_finite(hy.w):
+			mi.set_instance_shader_parameter(&"hull_y", hy)
+
+
 static func finish_model(level: Node, model: Node3D, tint: Color, hull_height: float,
 		soldier := false) -> void:
 	# Cache by source material on the level. No texture copies or persistent GLB references.
@@ -62,31 +81,48 @@ static func finish_model(level: Node, model: Node3D, tint: Color, hull_height: f
 		level.set_meta(&"combat_finishes", {"grain": grain})
 	var cache: Dictionary = level.get_meta(&"combat_finishes")
 	var hull := model if model is CollisionObject3D else (model.get_parent() as Node3D)
-	var to_hull := hull.global_transform.affine_inverse()
+	if hull != null and is_instance_valid(hull):
+		hull.force_update_transform()
+	var to_hull := hull.global_transform.affine_inverse() if hull != null else Transform3D.IDENTITY
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		if mi.mesh == null:
 			continue
-		var xf := to_hull * mi.global_transform
-		if hull_height > 0.0:
-			mi.set_instance_shader_parameter(&"hull_y",
-					Vector4(xf.basis.x.y, xf.basis.y.y, xf.basis.z.y, xf.origin.y) / hull_height)
+		mi.force_update_transform()
+		var neg_det := mi.global_transform.basis.determinant() < 0.0
+		if hull_height > 0.01:
+			var xf := to_hull * mi.global_transform
+			var hy := Vector4(xf.basis.x.y, xf.basis.y.y, xf.basis.z.y, xf.origin.y) / hull_height
+			if is_finite(hy.x) and is_finite(hy.y) and is_finite(hy.z) and is_finite(hy.w):
+				mi.set_instance_shader_parameter(&"hull_y", hy)
 		for i in mi.mesh.get_surface_count():
 			var src := mi.get_active_material(i) as StandardMaterial3D
 			if src == null or src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
 					or src.emission_enabled or src.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+				if src != null and neg_det and src.cull_mode != BaseMaterial3D.CULL_DISABLED:
+					var ds_key := "%s/neg_ds" % src.get_instance_id()
+					if not cache.has(ds_key):
+						var dup := src.duplicate() as StandardMaterial3D
+						dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+						cache[ds_key] = dup
+					if mi.material_override != null:
+						mi.material_override = cache[ds_key]
+						break
+					mi.set_surface_override_material(i, cache[ds_key])
 				continue
-			var key := "%s/%s/%s/%s" % [src.get_instance_id(), tint, soldier, hull_height > 0.0]
+			var force_double := neg_det or src.cull_mode == BaseMaterial3D.CULL_DISABLED
+			var key := "%s/%s/%s/%s/%s" % [src.get_instance_id(), tint, soldier, hull_height > 0.0, force_double]
 			if not cache.has(key):
-				cache[key] = _finish(src, cache["grain"], tint, soldier, hull_height > 0.0)
+				cache[key] = _finish(src, cache["grain"], tint, soldier, hull_height > 0.0, force_double)
 			if mi.material_override != null:
 				mi.material_override = cache[key]
+				break
 			else:
 				mi.set_surface_override_material(i, cache[key])
 
 
 static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
-		soldier: bool, ground: bool) -> Material:
+		soldier: bool, ground: bool, force_double := false) -> Material:
 	var tag := src.resource_name.to_lower()
 	var lens := tag.contains("optic") or tag.contains("glass") or tag.contains("lamp") \
 			or tag.contains("window") or tag.contains("szyby") or tag.contains("light") \
@@ -104,6 +140,8 @@ static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
 		glass.emission_enabled = true
 		glass.emission = Color(0.15, 0.27, 0.33) if not tag.contains("lamp") else Color(1, 0.76, 0.38)
 		glass.emission_energy_multiplier = 0.32
+		if force_double:
+			glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 		return glass
 	if rubber:
 		color *= Color(0.55, 0.58, 0.61)

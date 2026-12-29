@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode diffuse_lambert, specular_schlick_ggx;
+render_mode diffuse_lambert, specular_schlick_ggx, cull_disabled;
 
 uniform sampler2D paint : source_color, hint_default_white, filter_linear_mipmap;
 uniform sampler2D relief : hint_normal, filter_linear_mipmap;
@@ -28,7 +28,9 @@ void fragment() {
 	vec2 micro = texture(grain, detail_uv * (fabric ? 26.0 : 14.0)).rg * 2.0 - 1.0;
 	vec2 macro = (texture(relief, UV).rg * 2.0 - 1.0) * normal_strength;
 	vec2 packed_rm = texture(orm, UV).gb;
-	float soil = dust * (1.0 - smoothstep(0.02, 0.52, height + micro.x * 0.045));
+	float h = clamp(height, 0.0, 4.0);
+	float sc = clamp(scorch, 0.0, 1.0);
+	float soil = dust * (1.0 - smoothstep(0.02, 0.52, h + micro.x * 0.045));
 	float wear = smoothstep(0.26, 0.73, length(macro) + 0.1 * micro.y) * (1.0 - soil);
 	float r = rough * mix(0.81, 1.0, packed_rm.x) + micro.x * 0.055;
 	if (fabric) {
@@ -40,8 +42,8 @@ void fragment() {
 		ROUGHNESS = clamp(r - 0.14 * wear + 0.22 * soil, 0.12, 0.97);
 		METALLIC = clamp((packed_rm.y * metal + 0.32 * wear) * (1.0 - soil), 0.0, 1.0);
 	}
-	ALBEDO *= mix(vec3(1.0), vec3(0.135, 0.108, 0.092), scorch);
-	ROUGHNESS = mix(ROUGHNESS, 0.98, scorch);
-	METALLIC *= 1.0 - 0.85 * scorch;
+	ALBEDO *= mix(vec3(1.0), vec3(0.135, 0.108, 0.092), sc);
+	ROUGHNESS = mix(ROUGHNESS, 0.98, sc);
+	METALLIC *= 1.0 - 0.85 * sc;
 	NORMAL_MAP = vec3(0.5 + 0.5 * (macro + micro * (fabric ? 0.14 : 0.10)), 1.0);
 }

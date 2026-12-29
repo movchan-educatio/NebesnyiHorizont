@@ -2192,7 +2192,7 @@ func _setup_special_dawn_defense() -> void:
 		Vector3(50.0, 0.0, 144.0), Vector3(50.0, 0.0, -180.0),
 	], 7.6, true, true)
 	_add_vehicle(Vehicle.Kind.APC, [
-		Vector3(-340.0, 0.0, -60.0), Vector3(50.0, 0.0, -60.0), Vector3(50.0, 0.0, -190.0),
+		Vector3(-378.0, 0.0, -52.0), Vector3(50.0, 0.0, -52.0), Vector3(50.0, 0.0, -190.0),
 	], 8.0, true, true, 0.0, true, "btr8")
 	if Global.difficulty == Global.Difficulty.ACE:
 		_add_vehicle(Vehicle.Kind.TANK, [

@@ -543,7 +543,7 @@ func play_death(variant: int = -1) -> void:
 ## Mobile-only procedural animation LOD. A rate of 0 suspends pose updates while
 ## the owner is hidden; -1 restores normal per-frame processing (desktop path).
 func set_mobile_animation_lod(distance: float) -> void:
-	var next_hz := 30.0 if distance < 95.0 else (15.0 if distance < 260.0 else 0.0)
+	var next_hz := 30.0 if distance < 105.0 else (15.0 if distance < 260.0 else 0.0)
 	if not is_equal_approx(next_hz, _mobile_animation_hz):
 		var was_suspended := is_zero_approx(_mobile_animation_hz)
 		_mobile_animation_hz = next_hz

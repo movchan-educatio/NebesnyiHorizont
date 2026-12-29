@@ -17,6 +17,9 @@ const INFANTRY_IMPOSTOR_ATLAS := "res://Assets/combat/soldier_impostor_atlas.png
 const SOLDIER_MODEL := "res://Assets/combat/rifleman.glb"
 const MOBILE_TARGET_SCALE := 1.20
 const GLOBAL_INFANTRY_SCALE := 1.80
+const LOD_NEAR_IN := 105.0
+const LOD_NEAR_OUT := 135.0
+const LOD_MAX_VISIBLE := 650.0
 const TracerScript = preload("res://combat/tracer.gd")
 const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
@@ -84,6 +87,9 @@ var _lod_proxy: Node3D = null
 var _lod_impostor: Sprite3D = null
 var _using_proxy := false
 var _lod_tick := 0.0
+var _lod_last_cam_id := 0
+var _lod_last_fov := -1.0
+var _lod_last_cam_pos := Vector3(1e9, 1e9, 1e9)
 
 ## Physics queries are reused between ticks: only from/to/exclude are rewritten.
 var _ground_query: PhysicsRayQueryParameters3D = null
@@ -503,7 +509,7 @@ func _collect_meshes(node: Node) -> void:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		else:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visibility_range_end = 360.0
+		mi.visibility_range_end = 0.0
 		_meshes.append(mi)
 	for child in node.get_children():
 		_collect_meshes(child)
@@ -560,43 +566,73 @@ func _build_lod_proxy() -> void:
 
 
 func _update_lod(delta: float) -> void:
-	_lod_tick -= delta
-	if _lod_tick > 0.0:
-		return
-	_lod_tick = 0.25
 	if _lod_proxy == null or _model == null:
+		return
+	if is_destroyed:
+		_using_proxy = false
+		_lod_proxy.visible = false
+		_model.visible = true
+		if _shadow != null and is_instance_valid(_shadow):
+			_shadow.visible = true
 		return
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
+	var cam_id := cam.get_instance_id()
+	var cam_fov := cam.fov
+	var immediate := (cam_id != _lod_last_cam_id) or absf(cam_fov - _lod_last_fov) > 0.5 \
+			or cam.global_position.distance_squared_to(_lod_last_cam_pos) > 16.0 or _using_proxy
+	_lod_tick -= delta
+	if _lod_tick > 0.0 and not immediate:
+		return
+	_lod_tick = 0.20
+	_lod_last_cam_id = cam_id
+	_lod_last_fov = cam_fov
+	_lod_last_cam_pos = cam.global_position
 	var dist := global_position.distance_to(cam.global_position)
+	var zoom_mult := clampf(75.0 / maxf(cam_fov, 15.0), 1.0, 4.0)
+	var eff_dist := dist / zoom_mult
 	if _detailed_rig != null:
-		_detailed_rig.set_mobile_animation_lod(dist)
+		_detailed_rig.set_mobile_animation_lod(eff_dist)
 	if _lod_impostor != null:
 		_update_impostor_frame(cam)
-	_apply_animation_lod(dist)
-	if dist > 260.0:
-		# Beyond 260 m a soldier is sub-pixel; stop drawing the rig/proxy.
-		_using_proxy = true # lets the hysteretic transition restore LOD on return
+	_apply_animation_lod(eff_dist)
+	if eff_dist > LOD_MAX_VISIBLE:
+		# Beyond combat engagement visibility (650 m unzoomed): stop drawing rig/proxy.
+		_using_proxy = true
 		_model.visible = false
 		_lod_proxy.visible = false
+		if _shadow != null and is_instance_valid(_shadow):
+			_shadow.visible = false
 		_pause_lod_animation()
 		return
 	if _using_proxy:
-		if dist < 95.0:
+		if eff_dist < LOD_NEAR_IN:
 			_using_proxy = false
 			_lod_proxy.visible = false
 			_model.visible = true
+			if _shadow != null and is_instance_valid(_shadow):
+				_shadow.visible = true
+			if _detailed_rig != null:
+				_detailed_rig.set_process(true)
 			_resume_lod_animation()
 		else:
 			_lod_proxy.visible = true
 			_model.visible = false
-	elif dist > 125.0:
+			if _shadow != null and is_instance_valid(_shadow):
+				_shadow.visible = false
+	elif eff_dist > LOD_NEAR_OUT:
 		_using_proxy = true
 		_lod_proxy.visible = true
 		_model.visible = false
+		if _shadow != null and is_instance_valid(_shadow):
+			_shadow.visible = false
 		_pause_lod_animation()
 	else:
+		_model.visible = true
+		_lod_proxy.visible = false
+		if _shadow != null and is_instance_valid(_shadow):
+			_shadow.visible = true
 		_resume_lod_animation()
 
 
@@ -642,7 +678,7 @@ func _apply_animation_lod(dist: float) -> void:
 	# Near LOD (0–95 m): 30 fps
 	# Mid LOD (95–260 m): 15 fps (playback speed 0.5)
 	# Far LOD (>260 m): paused (speed 0.0)
-	if dist < 95.0:
+	if dist < LOD_NEAR_IN:
 		_anim.speed_scale = 1.0
 	elif dist < 260.0:
 		_anim.speed_scale = 0.5
@@ -1420,7 +1456,7 @@ static func open_spawn(level: Node, space: PhysicsDirectSpaceState3D, hint: Vect
 	var is_ruins_ground: bool = surface == "ruinsstructuralcollision" \
 			and str(level.get("frontline_map")) == "ruins" and ground.y <= 0.65
 	if not is_ruins_ground:
-		for token in ["roof", "foundation", "concrete", "building", "block", "bunker", "wall", "structuralcollision", "hangar", "warehouse"]:
+		for token in ["roof", "foundation", "concrete", "building", "block", "bunker", "wall", "structuralcollision", "hangar", "warehouse", "section", "ruins_stone", "bridge", "trestle", "overpass"]:
 			if surface.contains(token):
 				return Vector3.INF
 	if absf(ground.y - expected) > 0.32:
@@ -1966,15 +2002,22 @@ func _destroy() -> void:
 	if _visuals:
 		_fall_on_surface()
 	elif _detailed_rig != null and is_instance_valid(_detailed_rig):
-		if _using_proxy and _distance < 150.0 and _lod_proxy != null and is_instance_valid(_lod_proxy) and _model != null and is_instance_valid(_model):
-			_using_proxy = false
+		if _lod_proxy != null and is_instance_valid(_lod_proxy):
 			_lod_proxy.visible = false
+		_using_proxy = false
+		if _model != null and is_instance_valid(_model):
 			_model.visible = true
+		if _shadow != null and is_instance_valid(_shadow):
+			_shadow.visible = true
+		_detailed_rig.set_mobile_animation_lod(0.0)
+		_detailed_rig.set_process(true)
 		_detailed_rig.play_death()
-		if _lod_proxy != null:
-			_lod_proxy.rotation.x = deg_to_rad(82.0)
-			_lod_proxy.position.y = -0.12
 	else:
+		if _lod_proxy != null and is_instance_valid(_lod_proxy):
+			_lod_proxy.visible = false
+		_using_proxy = false
+		if _model != null and is_instance_valid(_model):
+			_model.visible = true
 		var tween := create_tween()
 		tween.set_parallel(true)
 		tween.tween_property(self, "rotation:x", deg_to_rad(82.0), 0.42)
@@ -1988,6 +2031,8 @@ func _fall_on_surface() -> void:
 		_lod_proxy.hide()
 	_using_proxy = false
 	_model.show()
+	if _shadow != null and is_instance_valid(_shadow):
+		_shadow.show()
 	var ray := FieldVisuals.sweep(self)
 	var up := Vector3.UP
 	var ground := global_position

@@ -125,9 +125,21 @@ func _run() -> void:
 	camera.global_position = Vector3(0, 1.5, 300)
 	soldier.call("_update_lod", 0.3)
 	_check(float(rig.get("_mobile_animation_hz")) == 0.0,
-			"hidden far LOD suspends pose updates")
+			"mid-far impostor suspends 3D skeleton pose updates")
+	_check(not bool(soldier.get("_model").visible) and bool(soldier.get("_lod_proxy").visible),
+			"mid-far LOD (300 m) keeps impostor visible on combat distances")
+
+	camera.global_position = Vector3(0, 1.5, 550)
+	soldier.call("_update_lod", 0.3)
+	_check(not bool(soldier.get("_model").visible) and bool(soldier.get("_lod_proxy").visible),
+			"combat-range LOD (550 m) keeps impostor visible")
+
+	camera.global_position = Vector3(0, 1.5, 700)
+	soldier.call("_update_lod", 0.3)
+	_check(float(rig.get("_mobile_animation_hz")) == 0.0,
+			"hidden far LOD (>650 m) suspends pose updates")
 	_check(not bool(soldier.get("_model").visible) and not bool(soldier.get("_lod_proxy").visible),
-			"far LOD hides model and proxy")
+			"far LOD (>650 m) hides model and proxy")
 
 	camera.global_position = Vector3(0, 1.5, 50)
 	soldier.call("_update_lod", 0.3)
@@ -137,10 +149,11 @@ func _run() -> void:
 			"near LOD restores rig and animation after far culling")
 	# No Drone is present in this test scene; visual LOD must still follow the
 	# camera instead of freezing behind the AI's no-drone early return.
-	camera.global_position = Vector3(0, 1.5, 300)
+	camera.global_position = Vector3(0, 1.5, 700)
 	soldier.call("_physics_process", 0.3)
 	_check(float(rig.get("_mobile_animation_hz")) == 0.0
-			and not bool(soldier.get("_model").visible),
+			and not bool(soldier.get("_model").visible)
+			and not bool(soldier.get("_lod_proxy").visible),
 			"camera-based far LOD updates even without a Drone")
 	camera.global_position = Vector3(0, 1.5, 50)
 	soldier.call("_physics_process", 0.3)

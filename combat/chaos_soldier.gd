@@ -64,9 +64,10 @@ func _physics_process(delta: float) -> void:
 	if _detailed_rig != null:
 		_detailed_rig.set_firing(_chaos_burst > 0 and _reload_timer <= 0.0
 				and target != null and is_instance_valid(target))
+	if _mobile_visual_lod_enabled():
+		_update_lod(delta)
 	if battle == null or not is_instance_valid(battle):
 		return
-	_update_lod(delta)
 	if _reload_timer > 0.0:
 		_reload_timer = maxf(0.0, _reload_timer - delta)
 	if _callout_cd > 0.0:
