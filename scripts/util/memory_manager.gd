@@ -16,7 +16,6 @@ const ALL_MAP_IDS: Array[String] = [
 	"ruins",
 	"oilrig",
 	"lis_forest_freestyle",
-	"mountain_dam",
 ]
 
 
@@ -80,9 +79,6 @@ static func _purge_map_caches(map_id: String) -> void:
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/scatter_multimesh.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_water_mask.gd", "clear_static_caches")
 			_call_if_cached("res://maps/lis_forest_freestyle/scripts/lis_freestyle_rings.gd", "clear_static_caches")
-		"mountain_dam":
-			_call_if_cached("res://sceneries/MountainDamLevel.gd", "clear_static_caches")
-			_call_if_cached("res://maps/mountain_dam/scripts/mountain_dam_builder.gd", "clear_static_caches")
 
 
 static func _purge_shared_caches(include_diorama: bool = true) -> void:

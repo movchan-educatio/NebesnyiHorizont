@@ -7,10 +7,8 @@ extends Node3D
 ##  3. C-UAS Infantry (shotgun & anti-drone EW rifle) + Mobile EW Truck
 ##  4. EW 2.0: Dynamic moving jammers, FriendlyRelayDrone dual-path LOS & FHSS frequency hopping
 ##  5. Career 2.0 (15 ranks, 24 medals), Procedural Daily Contracts & Recon -> Strike chain
-##  6. Map #5 Mountain Hydro Dam ("mountain_dam"): live scene load, 3 hollow spillway tunnels
-##     physics clearance, 12 Dam Dive gates, canyon wind shear & RAM <= 450 MB budget
-##  7. DayNightCycle (Dawn/Day/Dusk/Night) + Physical FLIR thermal pass through smoke & darkness
-##  8. Clean teardown & 0 orphan nodes
+##  6. DayNightCycle (Dawn/Day/Dusk/Night) + Physical FLIR thermal pass through smoke & darkness
+##  7. Clean teardown & 0 orphan nodes
 
 const ArmorHitboxScript := preload("res://combat/armor_hitbox.gd")
 const BattlefieldDirectorScript := preload("res://combat/battlefield_director.gd")
@@ -19,13 +17,8 @@ const RebScript := preload("res://combat/reb_system.gd")
 const ReconStrikeChainScript := preload("res://combat/recon_strike_chain.gd")
 const CareerScript := preload("res://scripts/career/career_progression.gd")
 const ContractScript := preload("res://scripts/career/contract_manager.gd")
-const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
-const TerrainQueryScript := preload("res://scripts/util/terrain_height_query.gd")
-const WindFieldScript := preload("res://scripts/level/wind_field_system.gd")
 const DayNightCycleScript := preload("res://scripts/level/day_night_cycle.gd")
 const ThermalVisionScript := preload("res://scripts/level/thermal_vision_system.gd")
-const DamBuilderScript := preload("res://maps/mountain_dam/scripts/mountain_dam_builder.gd")
-const VehicleScript := preload("res://combat/vehicle.gd")
 const InfantryScript := preload("res://combat/enemy_infantry.gd")
 
 var _pass_count: int = 0
@@ -54,7 +47,6 @@ func _run_all() -> void:
 	await _test_recon_strike_chain()
 	_test_day_night_cycle()
 	await _test_physical_flir_and_cuas()
-	await _test_mountain_dam_live_and_ram()
 
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -457,89 +449,4 @@ func _test_physical_flir_and_cuas() -> void:
 	inf_dummy.queue_free()
 	tv.queue_free()
 	dir.queue_free()
-	await get_tree().process_frame
-
-
-func _test_mountain_dam_live_and_ram() -> void:
-	# Registry, terrain height, and canyon wind shear checks
-	_check(MapRegistryScript.normalize_id("dam") == "mountain_dam" and MapRegistryScript.normalize_id("ges") == "mountain_dam",
-			"MapRegistry aliases 'dam'/'ges' -> 'mountain_dam'")
-	_check(MapRegistryScript.supports_combat("mountain_dam") and ResourceLoader.exists(MapRegistryScript.get_scene_path("mountain_dam")),
-			"MapRegistry registers MountainDamLevel.tscn with full combat + freestyle")
-	_check(is_equal_approx(TerrainQueryScript.height_at("mountain_dam", 0.0, 0.0), DamBuilderScript.DAM_CREST_Y),
-			"TerrainHeightQuery resolves Dam Crest = 124.0 m")
-	_check(TerrainQueryScript.height_at("mountain_dam", -120.0, -220.0) >= 5.0,
-			"TerrainHeightQuery resolves lower combat terrace >= 5 m")
-
-	var wf := WindFieldScript.new()
-	var dam_wind := wf.sample_wind(Vector3(0.0, 80.0, -18.0), 6.0, 0, "mountain_dam", 1.0, 0.25)
-	_check(dam_wind.length() > 1.0 and dam_wind.y < -0.2,
-			"WindFieldSystem 'canyon_dam' produces Dam Dive downdraft (vy=%.2f)" % dam_wind.y)
-
-	# Load live MountainDamLevel.tscn, verify RAM <= 450 MB, hollow spillway tunnels & gates!
-	var before_mb := float(OS.get_static_memory_usage()) / 1048576.0
-	var packed := load("res://sceneries/MountainDamLevel.tscn") as PackedScene
-	_check(packed != null, "MountainDamLevel.tscn loads cleanly")
-	if packed == null:
-		return
-	var prev_mode := Global.play_mode
-	Global.play_mode = Global.PlayMode.TRAINING
-	Global.combat_training = false
-	var lvl := packed.instantiate() as Node3D
-	lvl.name = "MountainDamLiveProbe"
-	add_child(lvl)
-	var t0 := Time.get_ticks_msec()
-	while lvl.get_node_or_null("ThermalVisionSystem") == null and Time.get_ticks_msec() - t0 < 15000:
-		await get_tree().process_frame
-	for _i in range(6):
-		await get_tree().physics_frame
-
-	var loaded_mb := float(OS.get_static_memory_usage()) / 1048576.0
-	print("[MOUNTAIN_DAM_RAM] before=%.1fMB loaded=%.1fMB load_ms=%d" % [
-		before_mb, loaded_mb, Time.get_ticks_msec() - t0
-	])
-	_check(loaded_mb <= 450.0, "MountainDamLevel live static RAM <= 450 MB budget (got %.1f MB)" % loaded_mb)
-	_check(lvl.has_method("get_dam_gate_count") and int(lvl.call("get_dam_gate_count")) == 12,
-			"MountainDamLevel spawned all 12 Dam Dive & Spillway gates")
-	_check(lvl.get_node_or_null("BattlefieldDirector") != null and lvl.get_node_or_null("DayNightCycle") != null and lvl.get_node_or_null("ThermalVisionSystem") != null,
-			"MountainDamLevel initialized BattlefieldDirector, DayNightCycle & ThermalVisionSystem")
-
-	# Physics raycast verification: all 3 spillway tunnels MUST be genuinely hollow fly-through passages!
-	var space := get_world_3d().direct_space_state
-	var all_tunnels_open := true
-	for tun in DamBuilderScript.SPILLWAY_TUNNELS:
-		var tx := float(tun["x"])
-		var mid_y := float(tun["floor_y"]) + float(tun["height"]) * 0.5
-		var p_start := Vector3(tx, mid_y, float(tun["z_min"]) - 2.0)
-		var p_end := Vector3(tx, mid_y, float(tun["z_max"]) + 2.0)
-		var q := PhysicsRayQueryParameters3D.create(p_start, p_end)
-		q.collision_mask = 1
-		var hit := space.intersect_ray(q)
-		if not hit.is_empty():
-			all_tunnels_open = false
-			printerr("[QA_V21] Spillway tunnel '%s' blocked at %s" % [str(tun["id"]), str(hit.get("position"))])
-	_check(all_tunnels_open, "All 3 Mountain Dam spillway tunnels (west/center/east) are 100% hollow & fly-through")
-
-	# Verify solid concrete dam pier between tunnels IS solid!
-	var q_pier := PhysicsRayQueryParameters3D.create(Vector3(-25.0, 50.0, -45.0), Vector3(-25.0, 50.0, 30.0))
-	q_pier.collision_mask = 1
-	var hit_pier := space.intersect_ray(q_pier)
-	_check(not hit_pier.is_empty(), "Solid concrete dam piers have accurate collision blocking")
-
-	# Verify Dam Crest roadway has solid collision for takeoff!
-	var q_crest := PhysicsRayQueryParameters3D.create(Vector3(0.0, 128.0, -4.0), Vector3(0.0, 120.0, -4.0))
-	q_crest.collision_mask = 1
-	var hit_crest := space.intersect_ray(q_crest)
-	_check(not hit_crest.is_empty() and absf((hit_crest["position"] as Vector3).y - 124.0) < 0.6,
-			"Dam Crest launch pad solid at Y=124.0 m")
-
-	# Cleanup
-	Global.play_mode = prev_mode
-	lvl.queue_free()
-	await get_tree().process_frame
-	await get_tree().process_frame
-	await get_tree().process_frame
-	var mem_mgr := load("res://scripts/util/memory_manager.gd")
-	if mem_mgr != null:
-		mem_mgr.call("prepare_for_map_switch", "menu", true)
 	await get_tree().process_frame

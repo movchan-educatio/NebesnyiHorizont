@@ -9599,11 +9599,6 @@ func _setup_reb() -> void:
 				{"p": Vector2(-35, -30), "r": 185.0, "s": 0.84, "dir": false, "yaw": 0.0, "fov": 75.0},
 				{"p": Vector2(115, 72), "r": 205.0, "s": 0.88, "dir": true, "yaw": -145.0, "fov": 80.0},
 			]
-		"mountain_dam":
-			domes = [
-				{"p": Vector2(-115, -140), "r": 210.0, "s": 0.86, "dir": false, "yaw": 0.0, "fov": 75.0},
-				{"p": Vector2(125, -210), "r": 225.0, "s": 0.88, "dir": true, "yaw": -125.0, "fov": 85.0},
-			]
 		"village":
 			domes = [
 				{"p": Vector2(-52, -68), "r": 120.0, "s": 0.80, "dir": false, "yaw": 0.0, "fov": 70.0},
@@ -9671,14 +9666,12 @@ func _setup_tactical_ops_v21() -> void:
 		_thermal_vision = ThermalVisionSystemScript.new()
 		_thermal_vision.name = "ThermalVisionSystem"
 		add_child(_thermal_vision)
-	# Deploy Friendly High-Altitude Relay UAV in Combat mode (especially critical in Mountain Dam canyon!)
+	# Deploy Friendly High-Altitude Relay UAV in Combat mode
 	if Global.play_mode == Global.PlayMode.COMBAT and (_relay_drone == null or not is_instance_valid(_relay_drone)):
 		_relay_drone = FriendlyRelayDroneScript.new()
 		_relay_drone.name = "FriendlyRelayDrone"
 		add_child(_relay_drone)
-		var relay_center := Vector3(0.0, 0.0, -140.0) if frontline_map == "mountain_dam" else Vector3.ZERO
-		var relay_alt := 175.0 if frontline_map == "mountain_dam" else 115.0
-		_relay_drone.configure_orbit(relay_center, 95.0, relay_alt, 0.20, 820.0)
+		_relay_drone.configure_orbit(Vector3.ZERO, 95.0, 115.0, 0.20, 820.0)
 		if _reb != null and is_instance_valid(_reb):
 			_reb.relay_node = _relay_drone
 			if not _reb.relay_state_changed.is_connected(_on_relay_state_changed):
@@ -9686,8 +9679,6 @@ func _setup_tactical_ops_v21() -> void:
 	# Spawn a Mobile EW Jamming Truck in mid/high combat sorties or EW Breach ops
 	if Global.play_mode == Global.PlayMode.COMBAT and (Global.combat_mission >= 2 or Global.special_mission in [6, 9, 14]):
 		var ew_pts: Array = [
-			Vector3(96.0, 0.0, -160.0), Vector3(138.0, 0.0, -245.0),
-		] if frontline_map == "mountain_dam" else [
 			Vector3(-92.0, 0.0, -45.0), Vector3(88.0, 0.0, -58.0),
 		]
 		_add_vehicle(Vehicle.Kind.TRUCK, ew_pts, 5.8, true, false, 0.0, true, "ew_truck")
@@ -9695,19 +9686,15 @@ func _setup_tactical_ops_v21() -> void:
 
 func _setup_special_recon_strike() -> void:
 	var hvts: Array[Node3D] = []
-	var is_dam := (frontline_map == "mountain_dam")
-	var tank_pts: Array = [Vector3(-110.0, 0.0, -135.0), Vector3(-148.0, 0.0, -210.0)] if is_dam \
-			else [Vector3(-96.0, 0.0, 28.0), Vector3(-35.0, 0.0, -28.0)]
-	var sam_pts: Array = [Vector3(108.0, 0.0, -155.0), Vector3(145.0, 0.0, -230.0)] if is_dam \
-			else [Vector3(82.0, 0.0, 42.0), Vector3(45.0, 0.0, -48.0)]
-	var ew_pts: Array = [Vector3(92.0, 0.0, -110.0), Vector3(122.0, 0.0, -190.0)] if is_dam \
-			else [Vector3(-18.0, 0.0, -68.0), Vector3(62.0, 0.0, -68.0)]
+	var tank_pts: Array = [Vector3(-96.0, 0.0, 28.0), Vector3(-35.0, 0.0, -28.0)]
+	var sam_pts: Array = [Vector3(82.0, 0.0, 42.0), Vector3(45.0, 0.0, -48.0)]
+	var ew_pts: Array = [Vector3(-18.0, 0.0, -68.0), Vector3(62.0, 0.0, -68.0)]
 	_add_vehicle(Vehicle.Kind.TANK, tank_pts, 5.2, true, true)
 	_add_vehicle(Vehicle.Kind.SAM, sam_pts, 5.5, true, true)
 	_add_vehicle(Vehicle.Kind.TRUCK, ew_pts, 5.5, true, true, 0.0, true, "ew_truck")
 	# Add C-UAS anti-drone guards (shotgunner + EW rifle operator)
-	var g1 := Vector3(-102.0, 0.0, -150.0) if is_dam else Vector3(-62.0, 0.0, 18.0)
-	var g2 := Vector3(102.0, 0.0, -170.0) if is_dam else Vector3(58.0, 0.0, 16.0)
+	var g1 := Vector3(-62.0, 0.0, 18.0)
+	var g2 := Vector3(58.0, 0.0, 16.0)
 	_add_mission_infantry(g1, Vector3(1.0, 0.0, 0.0), 10.0, 1.3, false, "shotgun")
 	_add_mission_infantry(g2, Vector3(-1.0, 0.0, 0.0), 10.0, 1.2, false, "ew_rifle")
 
@@ -9761,6 +9748,7 @@ func _on_radar_link_severed(_src: String) -> void:
 func _on_relay_state_changed(active: bool) -> void:
 	if active:
 		CareerProgressionScript.increment_stat("relay_sorties", 1, true)
+		ContractManagerScript.report_event("relay_active", 1)
 		_set_flash(_txt("РЕТРАНСЛЯТОР LOS АКТИВНИЙ — ЗВ'ЯЗОК СТАБІЛЬНИЙ", "FRIENDLY RELAY LOS ACTIVE — LINK BRIDGED"))
 
 

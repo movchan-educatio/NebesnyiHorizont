@@ -12,12 +12,11 @@ const FRONTLINE_LEVELS := {
 	"oilrig": "res://sceneries/OilRigLevel.tscn",
 	"lis_forest_freestyle": "res://sceneries/LisLevel.tscn",
 	"ruins": "res://sceneries/RuinsLevel.tscn",
-	"mountain_dam": "res://sceneries/MountainDamLevel.tscn",
 }
 ## Steppe і Village видалені з гри. Нафтова платформа замінила Умань як
-## фрістайл-карту; Ліс, Руїни та Гірська ГЕС — повноцінні карти з усіма місіями.
+## фрістайл-карту; Ліс і Руїни — повноцінні карти з усіма місіями.
 const FREESTYLE_ONLY_MAPS := ["oilrig"]
-const SELECTABLE_MAPS := ["oilrig", "lis_forest_freestyle", "airport", "ruins", "mountain_dam"]
+const SELECTABLE_MAPS := ["oilrig", "lis_forest_freestyle", "airport", "ruins"]
 
 static func _is_freestyle_map(id: String) -> bool:
 	return FREESTYLE_ONLY_MAPS.has(id)
@@ -684,7 +683,6 @@ func _build() -> void:
 		{"id": "lis_forest_freestyle", "uk": "Ліс", "en": "Forest"},
 		{"id": "airport", "uk": "Аеропорт", "en": "Airport"},
 		{"id": "ruins", "uk": "Руїни", "en": "Ruins"},
-		{"id": "mountain_dam", "uk": "Гірська ГЕС", "en": "Mountain Dam"},
 	]
 	_map_buttons.clear()
 	for md in map_defs:

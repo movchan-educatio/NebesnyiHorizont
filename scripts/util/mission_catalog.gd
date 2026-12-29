@@ -22,9 +22,6 @@ static func get_map_brief(map_id: String, is_en: bool) -> String:
 		"oilrig":
 			return "Offshore Archipelago (3× 3.3 km): central rig 30-gate course, 4 satellite platforms & 3 sea tankers." \
 					if is_en else "Нафтова платформа (3× 3.3 км): траса 30 воріт, 4 супутні вишки й 3 танкери у відкритому морі."
-		"mountain_dam":
-			return "Mountain Hydro Dam & Canyon: 124 m vertical Dam Dive, 3 fly-through spillway tunnels, reservoir & tactical canyon plateaus." \
-					if is_en else "Гірська ГЕС / Каньйон: 124 м вертикальний Dam Dive, 3 наскрізні тунелі водоскидів, водосховище й бойові тераси."
 	return "Open tactical sector." if is_en else "Тактичний сектор."
 
 

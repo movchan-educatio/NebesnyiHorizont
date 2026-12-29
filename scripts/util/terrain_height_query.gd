@@ -9,7 +9,6 @@ extends RefCounted
 ## lazy-load frontline_terrain.gd on demand only if actually running.
 
 const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
-const MountainDamBuilderScript := preload("res://maps/mountain_dam/scripts/mountain_dam_builder.gd")
 const FRONTLINE_SCRIPT_PATH := "res://scripts/util/frontline_terrain.gd"
 
 const FOREST_WATER_Y := -12.0
@@ -68,8 +67,6 @@ static func water_level(map_name: String) -> float:
 			return FOREST_WATER_Y
 		"oilrig":
 			return 0.0
-		"mountain_dam":
-			return MountainDamBuilderScript.TAILRACE_WATER_Y
 		"airport", "ruins":
 			return -999.0
 		"village":
@@ -81,8 +78,6 @@ static func water_level(map_name: String) -> float:
 
 static func height_at(map_name: String, x: float, z: float) -> float:
 	var cid := MapRegistryScript.normalize_id(map_name)
-	if cid == "mountain_dam":
-		return MountainDamBuilderScript.terrain_height_at(x, z)
 	if cid.is_empty() or MapRegistryScript.is_authored_map(cid):
 		# Authored GLB maps resolve surface elevation via scene physics / terrain grid;
 		# analytic height_at fallback is 0.0 (or 0.12 for Airport tarmac).

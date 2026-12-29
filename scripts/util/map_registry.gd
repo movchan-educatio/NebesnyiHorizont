@@ -10,7 +10,6 @@ const ACTIVE_MAP_IDS: Array[String] = [
 	"airport",
 	"lis_forest_freestyle",
 	"oilrig",
-	"mountain_dam",
 ]
 
 const ALIASES: Dictionary = {
@@ -21,10 +20,6 @@ const ALIASES: Dictionary = {
 	"oilrig_freestyle": "oilrig",
 	"airport_new": "airport",
 	"dap": "airport",
-	"dam": "mountain_dam",
-	"ges": "mountain_dam",
-	"hydro_dam": "mountain_dam",
-	"canyon": "mountain_dam",
 }
 
 const MAPS: Dictionary = {
@@ -67,16 +62,6 @@ const MAPS: Dictionary = {
 		"freestyle": true,
 		"is_authored_glb": true,
 		"wind_profile": "offshore_gusts",
-	},
-	"mountain_dam": {
-		"id": "mountain_dam",
-		"scene": "res://sceneries/MountainDamLevel.tscn",
-		"name_ua": "ГІРСЬКА ГЕС",
-		"name_en": "MOUNTAIN DAM",
-		"combat": true,
-		"freestyle": true,
-		"is_authored_glb": true,
-		"wind_profile": "canyon_dam",
 	},
 }
 
@@ -141,6 +126,4 @@ static func map_id_from_scene_path(scene_path: String) -> String:
 		return "airport"
 	if low.contains("ruins"):
 		return "ruins"
-	if low.contains("mountaindam") or low.contains("mountain_dam"):
-		return "mountain_dam"
 	return ""

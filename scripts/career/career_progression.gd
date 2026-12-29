@@ -2,7 +2,7 @@
 ##
 ## Tracks extended battlefield telemetry (BDA weak spots, cope-cage breaches,
 ## Mobile EW neutralizations, FHSS hops, Relay sorties, FLIR/night strikes,
-## Dam Dives, Recon->Strike chains, and completed daily contracts) with atomic
+## Recon->Strike chains, and completed daily contracts) with atomic
 ## ConfigFile persistence and `.bak` recovery.
 class_name CareerProgression
 extends RefCounted
@@ -50,7 +50,7 @@ const MEDALS: Array[Dictionary] = [
 	{"id": "smoke_piercer",      "stat": "smoke_flir_kills",    "req": 3,   "tier": "gold",      "coins": 165, "ua": "Крізь дим",               "en": "Through The Smoke",     "desc_ua": "Уразити 3 цілі у FLIR крізь димову завісу",        "desc_en": "Hit 3 targets in FLIR through smoke screens"},
 	{"id": "cuas_evader",        "stat": "cuas_kills",          "req": 6,   "tier": "silver",    "coins": 115, "ua": "Анти-антидрон",           "en": "Counter-C-UAS Ace",     "desc_ua": "Знищити 6 ворожих операторів дробовиків / РЕБ-рушниць", "desc_en": "Eliminate 6 C-UAS shotgun or EW-rifle troops"},
 	{"id": "recon_strike_pro",   "stat": "recon_strike_chains", "req": 3,   "tier": "gold",      "coins": 190, "ua": "Майстер «Розвідка→Удар»", "en": "Recon-Strike Tactician","desc_ua": "Завершити 3 ланцюжки «Розвідка → Удар»",           "desc_en": "Complete 3 Recon -> Strike tactical chains"},
-	{"id": "dam_diver",          "stat": "dam_dives",           "req": 3,   "tier": "silver",    "coins": 140, "ua": "Підкорювач ГЕС",          "en": "Mountain Dam Diver",    "desc_ua": "Виконати 3 вертикальні Dam Dive та тунелі ГЕС",    "desc_en": "Complete 3 Mountain Dam dives & spillway runs"},
+	{"id": "all_weather_ace",    "stat": "total_kills",         "req": 75,  "tier": "gold",      "coins": 210, "ua": "Всепогодний ас",          "en": "All-Weather Ace",       "desc_ua": "Знищити 75 бойових цілей у будь-яких умовах",      "desc_en": "Neutralize 75 hostile targets across operations"},
 	{"id": "contract_broker",    "stat": "contracts_completed", "req": 5,   "tier": "silver",    "coins": 130, "ua": "Виконавець контрактів",   "en": "Contract Specialist",   "desc_ua": "Виконати 5 щоденних бойових контрактів",           "desc_en": "Complete 5 procedural daily contracts"},
 	{"id": "contract_legend",    "stat": "contracts_completed", "req": 20,  "tier": "legendary", "coins": 320, "ua": "Легенда контрактів",      "en": "Contract Legend",       "desc_ua": "Виконати 20 щоденних контрактів",                  "desc_en": "Complete 20 procedural daily contracts"},
 	{"id": "iron_streak",        "stat": "daily_streak",        "req": 7,   "tier": "gold",      "coins": 220, "ua": "Залізна серія (7 днів)",  "en": "Iron 7-Day Streak",     "desc_ua": "Утримати серію щоденних завдань 7 днів поспіль",   "desc_en": "Maintain a 7-day daily challenge streak"},

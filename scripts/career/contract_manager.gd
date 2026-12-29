@@ -2,7 +2,7 @@
 ##
 ## Deterministically generates 3 daily tactical contracts per calendar date
 ## covering BDA weak-spot strikes, Mobile EW hunting, FLIR/Night sorties,
-## Mountain Dam dives, FHSS breaches, and Recon -> Strike chains.
+## Relay LOS operations, FHSS breaches, and Recon -> Strike chains.
 class_name ContractManager
 extends RefCounted
 
@@ -52,7 +52,7 @@ const CONTRACT_POOL: Array[Dictionary] = [
 		"tpl": "night_flir_ops",
 		"event": "flir_kill",
 		"target": 3,
-		"map": "mountain_dam",
+		"map": "ruins",
 		"coins": 180,
 		"xp": 320,
 		"ua": "Тепловізійне полювання (FLIR)",
@@ -61,16 +61,16 @@ const CONTRACT_POOL: Array[Dictionary] = [
 		"desc_en": "Destroy 3 hostile targets while using Physical FLIR",
 	},
 	{
-		"tpl": "dam_dive_master",
-		"event": "dam_dive_run",
+		"tpl": "relay_ops_sortie",
+		"event": "relay_active",
 		"target": 1,
-		"map": "mountain_dam",
+		"map": "lis_forest_freestyle",
 		"coins": 170,
 		"xp": 300,
-		"ua": "Гірська ГЕС · Dam Dive",
-		"en": "Mountain Dam Dive Run",
-		"desc_ua": "Виконати вертикальний Dam Dive і пройти тунель водоскиду ГЕС",
-		"desc_en": "Complete a vertical Dam Dive and spillway tunnel pass",
+		"ua": "Робота через ретранслятор LOS",
+		"en": "Relay LOS Corridor",
+		"desc_ua": "Виконати бойовий виліт із підключенням дружнього дрона-ретранслятора",
+		"desc_en": "Operate in combat while bridged by the Friendly Relay UAV",
 	},
 	{
 		"tpl": "cope_cage_breach",
@@ -112,7 +112,7 @@ const CONTRACT_POOL: Array[Dictionary] = [
 		"tpl": "sead_optics",
 		"event": "optics_disable",
 		"target": 2,
-		"map": "mountain_dam",
+		"map": "airport",
 		"coins": 185,
 		"xp": 330,
 		"ua": "Осліплення вузлів ППО",

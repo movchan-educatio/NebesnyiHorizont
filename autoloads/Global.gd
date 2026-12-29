@@ -802,17 +802,6 @@ func get_daily_challenge() -> Dictionary:
 			"desc_ua": "Зачистка вузла ППО та бронегрупи на аеродромі",
 			"desc_en": "Clear air defense and armor around the abandoned airport",
 		},
-		{
-			"id": "daily_mountain_dam_dive",
-			"map": "mountain_dam",
-			"mode": PlayMode.TRAINING,
-			"mission": 1,
-			"bonus_score": 550,
-			"title_ua": "ГІРСЬКА ГЕС · DAM DIVE",
-			"title_en": "MOUNTAIN DAM DIVE",
-			"desc_ua": "Виконайте Dam Dive зі стіни ГЕС та пройдіть тунелі водоскидів",
-			"desc_en": "Execute a vertical Dam Dive and fly through the spillway tunnels",
-		},
 	]
 	var tpl: Dictionary = pool[seed_idx % pool.size()].duplicate(true)
 	var rec: Dictionary = campaign_records.get("daily_challenge", {})
@@ -930,7 +919,7 @@ func get_leaderboard_summary(is_en: bool = false) -> String:
 	var stars := campaign_stars_total()
 	for m_id in range(1, 5):
 		best_score = maxi(best_score, int(get_mission_record(m_id).get("best_score", 0)))
-	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle", "mountain_dam"]:
+	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle"]:
 		best_score = maxi(best_score, int(get_training_record(map_id).get("best_score", 0)))
 	var daily_streak := int(campaign_records.get("daily_challenge", {}).get("streak", 0))
 	if is_en:
@@ -994,9 +983,8 @@ func get_records_report(is_en: bool = false) -> String:
 	var course_names := {
 		"airport": "Airport" if is_en else "Аеропорт", "ruins": "Ruins" if is_en else "Руїни",
 		"oilrig": "Oil Rig" if is_en else "Нафтова платформа", "lis_forest_freestyle": "Forest" if is_en else "Ліс",
-		"mountain_dam": "Mountain Dam" if is_en else "Гірська ГЕС",
 	}
-	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle", "mountain_dam"]:
+	for map_id in ["course", "oilrig", "uman", "promzona_plavni", "industrial", "wetlands", "airport", "ruins", "lis_forest_freestyle"]:
 		var trec := get_training_record(map_id)
 		if bool(trec.get("completed", false)):
 			var finishes := int(trec.get("finishes", 0))

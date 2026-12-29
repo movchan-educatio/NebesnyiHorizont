@@ -43,7 +43,6 @@ const MAP_META := [
 	{"id": "lis_forest_freestyle", "name": "ЛІС", "name_en": "FOREST", "tag": "ВСІ МІСІЇ", "tag_en": "ALL MISSIONS", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "79a58a"},
 	{"id": "airport", "name": "АЕРОПОРТ", "name_en": "AIRPORT", "tag": "ВСІ МІСІЇ", "tag_en": "ALL MISSIONS", "diff": "СЕРЕДНЯ", "diff_en": "MEDIUM", "col": "e2c276"},
 	{"id": "ruins", "name": "РУЇНИ", "name_en": "RUINS", "tag": "ФРІСТАЙЛ + БОЙОВІ", "tag_en": "FREESTYLE + COMBAT", "diff": "СКЛАДНА", "diff_en": "HARD", "col": "e29a52"},
-	{"id": "mountain_dam", "name": "ГІРСЬКА ГЕС", "name_en": "MOUNTAIN DAM", "tag": "DAM DIVE + БОЙОВІ", "tag_en": "DAM DIVE + COMBAT", "diff": "СКЛАДНА", "diff_en": "HARD", "col": "58b4d1"},
 ]
 const FREESTYLE_ONLY_MAPS := ["oilrig"]
 
@@ -5011,7 +5010,6 @@ func _launch(combat_training: bool = false) -> void:
 		"oilrig": "res://sceneries/OilRigLevel.tscn",
 		"lis_forest_freestyle": "res://sceneries/LisLevel.tscn",
 		"ruins": "res://sceneries/RuinsLevel.tscn",
-		"mountain_dam": "res://sceneries/MountainDamLevel.tscn",
 	}
 	var launch_map := "ruins" if (_selected_mode == Global.PlayMode.TUTORIAL and not _is_freestyle_map(_selected_map) and _selected_map != "airport" and _selected_map != "ruins") else _selected_map
 	var path: String = scenes.get(launch_map, "res://sceneries/LisLevel.tscn")
