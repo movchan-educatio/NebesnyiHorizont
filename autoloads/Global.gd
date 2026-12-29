@@ -127,11 +127,6 @@ var calibration_return_scene := ""
 var workshop_return_scene := ""
 var workshop_initial_preset: int = -1
 
-## Pending Update 3 Creator Hub / Editor / Pro Acro Academy launch payload consumed by BigLevel.
-var pending_creator_content: Dictionary = {}
-var pending_creator_editor: bool = false
-var pending_acro_academy: bool = false
-
 
 func get_difficulty_name() -> String:
 	var is_en := _is_english()

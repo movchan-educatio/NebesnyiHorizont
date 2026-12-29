@@ -96,6 +96,8 @@ var _rc_status_lbl: Label = null
 var _top_palette_btn: Button = null
 var _lang_btn: Button = null
 var _gc_btn: Button = null
+var _mp_top_btn: Button = null
+var _workshop_top_btn: Button = null
 var _daily_lbl: Label = null
 var _quick_tut_btn: Button = null
 var _quick_ct_btn: Button = null
@@ -795,7 +797,7 @@ func _build() -> void:
 	help_btn.pressed.connect(_go.bind(HELP_SCREEN))
 	bottom_bar.add_child(help_btn)
 
-	if OS.get_name() != "iOS":
+	if not MenuUI.is_mobile_ui() and OS.get_name() != "iOS" and not OS.has_feature("ios"):
 		var quit_btn := MenuUI.feel_button("✕  Вихід", 34, false)
 		quit_btn.custom_minimum_size.x = 120
 		quit_btn.pressed.connect(_on_quit_pressed)
@@ -1532,6 +1534,10 @@ func _update_selection_ui() -> void:
 		_gc_btn.modulate = Color.WHITE if gc_ready else Color(0.82, 0.90, 0.85, 0.85)
 	if _lang_btn != null and is_instance_valid(_lang_btn):
 		_lang_btn.text = "🌐 EN → UA" if is_en else "🌐 UA → EN"
+	if _mp_top_btn != null and is_instance_valid(_mp_top_btn):
+		_mp_top_btn.text = "🌐 Multiplayer" if is_en else "🌐 Мультиплеєр"
+	if _workshop_top_btn != null and is_instance_valid(_workshop_top_btn):
+		_workshop_top_btn.text = "🔧 Workshop" if is_en else "🔧 Майстерня"
 	if _top_title_lbl != null and is_instance_valid(_top_title_lbl):
 		_top_title_lbl.text = "SORTIE SETUP" if is_en else "Підготовка до вильоту"
 	if _foot_status_lbl != null and is_instance_valid(_foot_status_lbl):
@@ -2780,11 +2786,17 @@ func _build_top_telemetry_bar() -> Control:
 	_lang_btn.pressed.connect(_on_toggle_language)
 	hbox.add_child(_lang_btn)
 
-	var workshop_top_btn := MenuUI.feel_button(_ui_text("🔧 Майстерня", "🔧 Workshop"), 34, false)
-	workshop_top_btn.name = "MainMenuWorkshopButton"
-	workshop_top_btn.custom_minimum_size.x = 122
-	workshop_top_btn.pressed.connect(_open_workshop)
-	hbox.add_child(workshop_top_btn)
+	_mp_top_btn = MenuUI.feel_button(_ui_text("🌐 Мультиплеєр", "🌐 Multiplayer"), 34, false)
+	_mp_top_btn.name = "MainMenuMultiplayerButton"
+	_mp_top_btn.custom_minimum_size.x = 136
+	_mp_top_btn.pressed.connect(_open_multiplayer_lobby)
+	hbox.add_child(_mp_top_btn)
+
+	_workshop_top_btn = MenuUI.feel_button(_ui_text("🔧 Майстерня", "🔧 Workshop"), 34, false)
+	_workshop_top_btn.name = "MainMenuWorkshopButton"
+	_workshop_top_btn.custom_minimum_size.x = 128
+	_workshop_top_btn.pressed.connect(_open_workshop)
+	hbox.add_child(_workshop_top_btn)
 
 	var hud_btn := MenuUI.feel_button(_ui_text("🎛 HUD", "🎛 HUD"), 34, false)
 	hud_btn.name = "MainMenuHudEditorButton"
@@ -2805,17 +2817,6 @@ func _open_workshop() -> void:
 	_go(WORKSHOP_SCREEN)
 
 
-func _open_creator_hub() -> void:
-	if get_node_or_null("CreatorHubModal") != null:
-		return
-	var script_res = load("res://scripts/creator/creator_hub.gd")
-	if script_res != null:
-		var hub: Control = script_res.new() as Control
-		if hub != null:
-			hub.name = "CreatorHubModal"
-			add_child(hub)
-
-
 func _open_multiplayer_lobby() -> void:
 	if get_node_or_null("MultiplayerLobbyModal") != null:
 		return
@@ -2825,22 +2826,6 @@ func _open_multiplayer_lobby() -> void:
 		if modal != null:
 			modal.name = "MultiplayerLobbyModal"
 			add_child(modal)
-
-
-func _launch_acro_academy() -> void:
-	Global.pending_acro_academy = true
-	Global.pending_creator_content = {}
-	Global.pending_creator_editor = false
-	Global.play_mode = Global.PlayMode.TRAINING
-	Global.combat_training = false
-	Global.special_mission = 0
-	var mid := str(Global.menu_settings.get("selected_map", "ruins"))
-	var reg = load("res://scripts/util/map_registry.gd")
-	var canonical: String = str(reg.call("normalize_id", mid)) if reg != null else "ruins"
-	if not FullVersion.allows(str(reg.call("get_unlock_id", canonical)) if reg != null else "map_ruins"):
-		canonical = "ruins"
-	var scene_path: String = str(reg.call("get_scene_path", canonical)) if reg != null else "res://sceneries/RuinsLevel.tscn"
-	_go(scene_path)
 
 
 func _open_hud_editor() -> void:
@@ -2901,9 +2886,7 @@ func _build_ufds_ribbon() -> Control:
 		{"key": Global.PlayMode.TUTORIAL, "icon": "🎓", "title": "Туторіал", "en": "Tutorial", "action": func(): _select_mode(Global.PlayMode.TUTORIAL)},
 		{"key": Global.PlayMode.TRAINING, "icon": "🌲", "title": "Фрістайл", "en": "Freestyle", "action": func(): _select_mode(Global.PlayMode.TRAINING)},
 		{"key": Global.PlayMode.COMBAT, "icon": "⚔️", "title": "Бойовий", "en": "Combat", "action": func(): _select_mode(Global.PlayMode.COMBAT)},
-		{"key": "acro", "icon": "🎯", "title": "Pro Acro", "en": "Pro Acro", "action": func(): _launch_acro_academy()},
-		{"key": "creator", "icon": "🛠️", "title": "Creator Hub", "en": "Creator Hub", "action": func(): _open_creator_hub()},
-		{"key": "multiplayer", "icon": "🌐", "title": "MP 2.0", "en": "MP 2.0", "action": func(): _open_multiplayer_lobby()},
+		{"key": "multiplayer", "icon": "🌐", "title": "Мультиплеєр", "en": "Multiplayer", "action": func(): _open_multiplayer_lobby()},
 		{"key": "hangar", "icon": "🛸", "title": "Ангар", "en": "Fleet Hangar", "action": func(): _go(DRONE_SCREEN)},
 		{"key": "workshop", "icon": "🔧", "title": "Майстерня", "en": "Workshop", "action": func(): _open_workshop()},
 		{"key": "calibration", "icon": "🕹️", "title": "Калібрування", "en": "RC Calibration", "action": func(): _go(CALIBRATION_SCREEN)},

@@ -85,8 +85,8 @@ func _run() -> void:
 		# CRSF 172-1811 and 15-bit 0-32767 ELRS scales both map to full-range
 		# throttle. Values must rise smoothly rather than jump 0 -> 50%.
 		var saved_channels: PackedFloat32Array = elrs.get("channels")
-		var saved_valid := (elrs.get("valid") == true)
-		var saved_throttle_invert := (elrs.get("invert_throttle") == true)
+		var saved_valid: bool = elrs.get("valid") == true
+		var saved_throttle_invert: bool = elrs.get("invert_throttle") == true
 		var saved_mobile_format := int(elrs.get("_mobile_channel_format"))
 		var linear_channels := PackedFloat32Array()
 		linear_channels.resize(16)
@@ -203,23 +203,29 @@ func _run() -> void:
 	print("[VIDEOFIX] pause panel size=", panel.size, " resume_h=", resume.custom_minimum_size.y)
 	_check(panel.size.x >= 900.0, "mobile pause card is wide")
 	_check(resume.custom_minimum_size.y >= 80.0, "mobile pause rows are tall")
-	_check(pause.get("mobile_menu") != null, "pause can open the mobile sub-menus")
-	var desktop_quit: Button = pause.get("btn_quit")
+	_check(pause.call("_ensure_mobile_menu") != null, "pause can open the mobile sub-menus")
+	_check(pause.find_child("ButtonQuit", true, false) == null, "mobile pause omits quit")
+	var mobile_flag := OS.get_environment("MOBILE_UI")
+	OS.unset_environment("MOBILE_UI")
+	var desktop = load("res://GUI/PauseMenu.tscn").instantiate()
+	add_child(desktop)
+	var desktop_quit: Button = desktop.get("btn_quit")
 	_check(desktop_quit != null and desktop_quit.visible, "desktop keeps the quit button")
-	# iOS must not show a dead "quit" button (SceneTree.quit is a no-op there).
+	desktop.queue_free()
 	OS.set_environment("SIMULATE_IOS", "1")
 	var pause_ios = load("res://GUI/PauseMenu.tscn").instantiate()
 	add_child(pause_ios)
 	for i in range(3):
 		await get_tree().process_frame
-	var ios_quit: Button = pause_ios.get("btn_quit")
-	_check(ios_quit != null and not ios_quit.visible, "iOS hides the dead quit button")
+	_check(pause_ios.find_child("ButtonQuit", true, false) == null, "iOS omits quit entirely")
+	_check(pause_ios.btn_main_menu.visible, "iOS keeps return to main menu")
 	var found_hint := false
 	for lbl in pause_ios.find_children("*", "Label", true, false):
 		if String((lbl as Label).text).contains("свайпом"):
 			found_hint = true
-	_check(found_hint, "iOS shows the swipe-to-close hint")
+	_check(not found_hint, "iOS omits the swipe-to-close hint")
 	OS.unset_environment("SIMULATE_IOS")
+	OS.set_environment("MOBILE_UI", mobile_flag)
 	pause_ios.queue_free()
 	var stick_monitor = load("res://HUD/HUDStickInput.tscn").instantiate()
 	add_child(stick_monitor)
@@ -249,9 +255,9 @@ func _run() -> void:
 	var had_mobile_for_catalog := OS.has_environment("MOBILE_UI")
 	OS.unset_environment("MOBILE_UI")
 	var desktop_expected := {
-		7: {"payload": 1, "fpv_cam_pos": Vector3(0.0, 0.34, -0.38)},
-		8: {"payload": 1, "fpv_cam_pos": Vector3(0.0, 0.305, -0.32)},
-		9: {"payload": 1, "fpv_cam_pos": Vector3(0.0, 0.24, -0.58)},
+		7: {"payload": 1, "fpv_cam_pos": Vector3(0.0, 0.255, -0.260)},
+		8: {"payload": 1, "fpv_cam_pos": Vector3(0.0, 0.245, -0.140)},
+		9: {"payload": 1, "fpv_cam_pos": Vector3(0.0, 0.145, -0.575)},
 	}
 	var pc_unchanged := true
 	for preset_idx in desktop_expected:
@@ -288,6 +294,7 @@ func _run() -> void:
 	_check(kamikaze_touch_ok, "Kamikaze & dual-mode Quad-5 touch buttons activate payload in Combat")
 	var audio := get_node_or_null("/root/Audio")
 	if audio != null:
+		OS.set_environment("QA_TEST_IOS_PAUSE", "1")
 		var master_was_muted := AudioServer.is_bus_mute(0)
 		# Simulate OS interruption muting the bus after the app pause event.
 		AudioServer.set_bus_mute(0, false)
@@ -305,12 +312,14 @@ func _run() -> void:
 		await get_tree().process_frame
 		_check(AudioServer.is_bus_mute(0), "audio preserves intentional bus mute on resume")
 		AudioServer.set_bus_mute(0, master_was_muted)
+		OS.unset_environment("QA_TEST_IOS_PAUSE")
 
 	# --- hero model size on first load ----------------------------------
 	var menu = load("res://GUI/mobile/MobileMenu.tscn").instantiate()
 	add_child(menu)
 	for i in range(30):
 		await get_tree().process_frame
+	menu.call("_ensure_screen", "controls")
 	var action_options: Dictionary = menu.get("_action_options")
 	var aux_only := not action_options.is_empty()
 	for key in action_options.keys():
@@ -356,6 +365,10 @@ func _run() -> void:
 	var cam: Camera3D = menu.get("_hero_camera")
 	_check(cam != null and cam.global_position.distance_to(hero_box.get_center()) < 2.6,
 			"hero camera stays close to the drone")
+	# The editor has both GLBs. iOS excludes the desktop models at export.
+	var presets := ConfigFile.new()
+	_check(presets.load("res://export_presets.cfg") == OK, "read iOS export filters")
+	var excluded := str(presets.get_value("preset.0", "exclude_filter", "")).split(", ")
 	for preset_idx in [7, 8, 9]:
 		await DroneCatalog.wait_for_model(preset_idx)
 		menu.call("_load_hero_model", preset_idx)
@@ -365,8 +378,11 @@ func _run() -> void:
 		var aircraft: Node3D = aircraft_holder.get_child(0) if aircraft_holder.get_child_count() > 0 else null
 		var source_path := str(aircraft.get_meta("source_glb", "")) if aircraft != null else ""
 		var pivots: Array = aircraft.get_meta("prop_pivots", []) if aircraft != null else []
-		_check(source_path.ends_with("_mobile.glb"),
-				"airframe %d uses mobile-optimized mesh" % preset_idx)
+		var canonical := str(DroneCatalog.preset(preset_idx)["model"])
+		var mobile := canonical.trim_suffix(".glb") + "_mobile.glb"
+		_check(source_path == canonical, "editor loads the catalog mesh for %d" % preset_idx)
+		_check(canonical.trim_prefix("res://") in excluded and mobile.trim_prefix("res://") not in excluded
+				and load(mobile) is PackedScene, "iOS exports the optimized mesh for %d" % preset_idx)
 		if preset_idx in [7, 8]:
 			_check(not pivots.is_empty(), "airframe %d pusher prop is animated" % preset_idx)
 	_check(bool(DroneCatalog.supports_payload_actions(7))

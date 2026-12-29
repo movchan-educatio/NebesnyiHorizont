@@ -61,10 +61,7 @@ const ArmorHitboxScript := preload("res://combat/armor_hitbox.gd")
 const CareerProgressionScript := preload("res://scripts/career/career_progression.gd")
 const ContractManagerScript := preload("res://scripts/career/contract_manager.gd")
 const MultiplayerBridgeScript := preload("res://scripts/util/multiplayer_session_bridge.gd")
-const FreestyleTrickEngineScript := preload("res://scripts/freestyle/freestyle_trick_engine.gd")
-const ProAcroAcademyScript := preload("res://scripts/freestyle/acro_academy.gd")
 const GhostRacingManagerScript := preload("res://scripts/replay/ghost_racing_manager.gd")
-const TrackMissionEditorScript := preload("res://scripts/creator/track_mission_editor.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -415,6 +412,10 @@ var _fiber_pts_buf := PackedVector3Array()
 var _fiber_verts_buf := PackedVector3Array()
 var _last_telem_left_text := ""
 var _last_telem_right_text := ""
+var _last_telem_left_lines := -1
+var _last_telem_right_lines := -1
+var _last_hud_label_lines := -1
+var _hud_reflow_queued := false
 var _last_telem_warn_state := -1
 var _diag_accum := 0.0
 var _last_diag_text := ""
@@ -932,6 +933,10 @@ func _ready() -> void:
 	_setup_update3_systems()
 	_update_hud()
 	_setup_weather()
+	# Weather initializes the environment, so apply saved light settings afterwards.
+	var saved_tod := clampi(int(GameSettings.hud_config.get("time_of_day_preset", 0)), 0, 3)
+	if saved_tod > 0 and Global.special_mission not in [5, 12] and _weather != 3:
+		_day_night_cycle.set_preset(saved_tod)
 	_setup_vision_overlay()
 	_apply_osd_colors()
 	var t_hud_ms := Time.get_ticks_msec() - t_step
@@ -9361,7 +9366,7 @@ func _setup_hud() -> void:
 	var hud_card := PanelContainer.new()
 	hud_card.name = "MissionBadgeRow"
 	hud_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_card.position = Vector2(22 + safe_l, 86 + safe_t)
+	hud_card.position = Vector2(22 + safe_l, 114 + safe_t)
 	hud_card.custom_minimum_size = Vector2(316, 76)
 	var badge_sb := StyleBoxFlat.new()
 	badge_sb.bg_color = Color(0.055, 0.058, 0.064, 0.84)
@@ -9902,7 +9907,9 @@ func _setup_telemetry() -> void:
 	left_row.add_theme_constant_override("separation", 8)
 	left_row.position = Vector2(22 + safe_l, 22 + safe_t)
 	_hud.add_child(left_row)
-	left_row.add_child(_make_hud_icon("icon_drone_topdown", Vector2(18, 18), Color(0.91, 0.96, 0.98, 0.92)))
+	var left_ico := _make_hud_icon("icon_drone_topdown", Vector2(18, 18), Color(0.91, 0.96, 0.98, 0.92))
+	left_ico.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	left_row.add_child(left_ico)
 	_telem_left = Label.new()
 	_telem_left.add_theme_font_size_override("font_size", 16)
 	_telem_left.add_theme_color_override("font_color", Color(1, 1, 1, 0.96))
@@ -9927,7 +9934,9 @@ func _setup_telemetry() -> void:
 	_telem_right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_telem_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_row.add_child(_telem_right)
-	right_row.add_child(_make_hud_icon("icon_battery_pack", Vector2(18, 18), Color(0.22, 0.91, 1.0, 0.92)))
+	var right_ico := _make_hud_icon("icon_battery_pack", Vector2(18, 18), Color(0.22, 0.91, 1.0, 0.92))
+	right_ico.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	right_row.add_child(right_ico)
 
 	# Small field-wind cue in the lower-left corner.  It is hidden in Arcade
 	# (wind_sim off) and shows both the relative direction and the gust speed.
@@ -9965,7 +9974,7 @@ func _on_viewport_size_changed() -> void:
 		left_row.position = Vector2(22.0 + safe_l, 22.0 + safe_t)
 	var badge_row := _hud.get_node_or_null("MissionBadgeRow") as Control
 	if badge_row != null:
-		badge_row.position = Vector2(22.0 + safe_l, 96.0 + safe_t)
+		badge_row.position = Vector2(22.0 + safe_l, 114.0 + safe_t)
 	var right_row := _hud.get_node_or_null("TelemetryRightRow") as Control
 	if right_row != null:
 		right_row.offset_left = -(290.0 + safe_r)
@@ -10012,10 +10021,13 @@ func apply_hud_customization() -> void:
 	var vp := _hud_viewport_size()
 	var safe := _hud_safe_rect(vp)
 
+	var left_row_ctrl := _hud.get_node_or_null("TelemetryLeftRow") as Control
+	var badge_row_ctrl := _hud.get_node_or_null("MissionBadgeRow") as Control
+	var right_row_ctrl := _hud.get_node_or_null("TelemetryRightRow") as Control
 	var items: Array = [
-		["fpv_telem_left", _hud.get_node_or_null("TelemetryLeftRow") as Control],
-		["fpv_mission", _hud.get_node_or_null("MissionBadgeRow") as Control],
-		["fpv_telem_right", _hud.get_node_or_null("TelemetryRightRow") as Control],
+		["fpv_telem_left", left_row_ctrl],
+		["fpv_mission", badge_row_ctrl],
+		["fpv_telem_right", right_row_ctrl],
 		["fpv_top_banner", _top_banner_stack],
 		["fpv_wind", _wind_row],
 	]
@@ -10031,6 +10043,16 @@ func apply_hud_customization() -> void:
 				spec.get("pivot", Vector2.ZERO) as Vector2
 			)
 
+	# Guarantee non-overlapping vertical stacking on top-left (TelemetryLeftRow -> MissionBadgeRow)
+	if left_row_ctrl != null and is_instance_valid(left_row_ctrl) and left_row_ctrl.visible \
+			and badge_row_ctrl != null and is_instance_valid(badge_row_ctrl) and badge_row_ctrl.visible \
+			and not HudLayoutManagerScript.has_custom_pos("fpv_mission"):
+		var left_h := maxf(left_row_ctrl.size.y, left_row_ctrl.get_combined_minimum_size().y) * left_row_ctrl.scale.y
+		var badge_h := maxf(badge_row_ctrl.size.y, badge_row_ctrl.get_combined_minimum_size().y) * badge_row_ctrl.scale.y
+		var min_badge_y := left_row_ctrl.position.y + left_h + 10.0
+		var max_badge_y := maxf(safe.y + 4.0, vp.y - safe.w - badge_h - 4.0)
+		badge_row_ctrl.position.y = clampf(maxf(badge_row_ctrl.position.y, min_badge_y), safe.y + 4.0, max_badge_y)
+
 	var combat_hud := get_node_or_null("CombatHUD")
 	if combat_hud != null and combat_hud.has_method("apply_hud_customization"):
 		combat_hud.call("apply_hud_customization")
@@ -10041,8 +10063,45 @@ func apply_hud_customization() -> void:
 		if dhud != null and dhud.has_method("apply_hud_customization"):
 			dhud.call("apply_hud_customization")
 
+	# Guarantee non-overlapping vertical stacking on top-right (TelemetryRightRow -> CombatStats / FlightMode)
+	if right_row_ctrl != null and is_instance_valid(right_row_ctrl) and right_row_ctrl.visible:
+		var right_h := maxf(right_row_ctrl.size.y, right_row_ctrl.get_combined_minimum_size().y) * right_row_ctrl.scale.y
+		var right_bottom := right_row_ctrl.position.y + right_h + 10.0
+		if combat_hud is CanvasLayer and (combat_hud as CanvasLayer).visible \
+				and not HudLayoutManagerScript.has_custom_pos("fpv_combat_stats"):
+			var c_tr := combat_hud.get_node_or_null("Root/TopRight") as Control
+			if c_tr != null and is_instance_valid(c_tr) and c_tr.visible:
+				var c_h := maxf(c_tr.size.y, c_tr.get_combined_minimum_size().y) * c_tr.scale.y
+				var max_cy := maxf(safe.y + 4.0, vp.y - safe.w - c_h - 4.0)
+				c_tr.position.y = clampf(maxf(c_tr.position.y, right_bottom), safe.y + 4.0, max_cy)
+				right_bottom = c_tr.position.y + c_h + 8.0
+		if drone != null and not HudLayoutManagerScript.has_custom_pos("fpv_flight_mode"):
+			var dhud_r = drone.get("hud")
+			if dhud_r is Control and (dhud_r as Control).visible:
+				var fm_ctrl := (dhud_r as Control).get_node_or_null("MarginContainer") as Control
+				if fm_ctrl != null and is_instance_valid(fm_ctrl) and fm_ctrl.visible:
+					var fm_h := maxf(fm_ctrl.size.y, fm_ctrl.get_combined_minimum_size().y) * fm_ctrl.scale.y
+					var max_fy := maxf(safe.y + 4.0, vp.y - safe.w - fm_h - 4.0)
+					fm_ctrl.position.y = clampf(maxf(fm_ctrl.position.y, right_bottom), safe.y + 4.0, max_fy)
+
 	if _stick_overlay != null and is_instance_valid(_stick_overlay) and _stick_overlay.has_method("apply_hud_customization"):
 		_stick_overlay.call("apply_hud_customization")
+
+
+func _queue_hud_reflow() -> void:
+	if _hud_reflow_queued or not is_inside_tree():
+		return
+	_hud_reflow_queued = true
+	call_deferred("_do_hud_reflow")
+
+
+func _do_hud_reflow() -> void:
+	_hud_reflow_queued = false
+	if not is_inside_tree():
+		return
+	apply_hud_customization()
+	if TouchControls != null and TouchControls.has_method("reapply_layout") and (TouchControls.get("enabled") == true):
+		TouchControls.call("reapply_layout")
 
 
 func set_hud_edit_preview(active: bool) -> void:
@@ -10337,6 +10396,10 @@ func _update_telemetry(delta: float) -> void:
 	if next_left != _last_telem_left_text:
 		_last_telem_left_text = next_left
 		_telem_left.text = next_left
+		var left_lines := next_left.count("\n") + 1
+		if left_lines != _last_telem_left_lines:
+			_last_telem_left_lines = left_lines
+			_queue_hud_reflow()
 	var fiber_warn := fiber_mode and (_fiber_snapped or (FIBER_SPOOL_LIMIT_M - _fiber_spool_used_m) <= 250.0)
 	var warning := low_voltage or jamming or fiber_warn \
 			or (_reb != null and (_reb.failsafe or _reb.link_quality < 0.32))
@@ -10379,6 +10442,10 @@ func _update_telemetry(delta: float) -> void:
 	if next_right != _last_telem_right_text:
 		_last_telem_right_text = next_right
 		_telem_right.text = next_right
+		var right_lines := next_right.count("\n") + 1
+		if right_lines != _last_telem_right_lines:
+			_last_telem_right_lines = right_lines
+			_queue_hud_reflow()
 
 
 func _update_wind_indicator() -> void:
@@ -13360,6 +13427,10 @@ func _stick_channel(channel: String, positive_action: String, negative_action: S
 func _set_hud_label_text(next_text: String) -> void:
 	if _hud_label != null and _hud_label.text != next_text:
 		_hud_label.text = next_text
+		var hud_lines := next_text.count("\n") + 1
+		if hud_lines != _last_hud_label_lines:
+			_last_hud_label_lines = hud_lines
+			_queue_hud_reflow()
 
 
 func _update_hud() -> void:
@@ -14209,21 +14280,12 @@ var _current_wind_vector: Vector3 = Vector3.ZERO
 var _dvr_recorder: Node = null
 var _dvr_studio: CanvasLayer = null
 var _mp_bridge: Node = null
-var _trick_engine: Node = null
-var _acro_academy: Node = null
 var _ghost_racing: Node = null
-var _track_editor: Node = null
 
 
 func _setup_update3_systems() -> void:
 	_mp_bridge = MultiplayerBridgeScript.attach_if_active(self)
-	var d := _get_perf_drone()
 	if Global.play_mode == Global.PlayMode.TRAINING and not Global.combat_training:
-		if _trick_engine == null or not is_instance_valid(_trick_engine):
-			_trick_engine = FreestyleTrickEngineScript.new()
-			_trick_engine.name = "FreestyleTrickEngine"
-			add_child(_trick_engine)
-			_trick_engine.call("initialize", self, d, _ground_y, true)
 		if _ghost_racing == null or not is_instance_valid(_ghost_racing):
 			_ghost_racing = GhostRacingManagerScript.new()
 			_ghost_racing.name = "GhostRacingManager"
@@ -14231,48 +14293,6 @@ func _setup_update3_systems() -> void:
 			_ghost_racing.call("setup", self, _get_current_map_id(), true)
 			if int(_ghost_racing.call("get_active_ghost_count")) > 0:
 				_ghost_racing.call("start_race")
-	if Global.pending_acro_academy:
-		Global.pending_acro_academy = false
-		call_deferred("open_acro_academy")
-	if Global.pending_creator_editor or not Global.pending_creator_content.is_empty():
-		var payload := Global.pending_creator_content.duplicate(true)
-		var open_ed := Global.pending_creator_editor
-		Global.pending_creator_content = {}
-		Global.pending_creator_editor = false
-		call_deferred("_apply_pending_creator_payload", payload, open_ed)
-
-
-func _apply_pending_creator_payload(payload: Dictionary, open_ed: bool) -> void:
-	if _track_editor == null or not is_instance_valid(_track_editor):
-		_track_editor = TrackMissionEditorScript.new()
-		_track_editor.name = "TrackMissionEditor"
-		add_child(_track_editor)
-	if open_ed:
-		_track_editor.call("open_editor", self, _get_current_map_id(), payload, true)
-	elif not payload.is_empty():
-		_track_editor.call("start_playtest", payload)
-
-
-func open_acro_academy() -> void:
-	var d := _get_perf_drone()
-	if _trick_engine == null or not is_instance_valid(_trick_engine):
-		_trick_engine = FreestyleTrickEngineScript.new()
-		_trick_engine.name = "FreestyleTrickEngine"
-		add_child(_trick_engine)
-		_trick_engine.call("initialize", self, d, _ground_y, true)
-	if _acro_academy == null or not is_instance_valid(_acro_academy):
-		_acro_academy = ProAcroAcademyScript.new()
-		_acro_academy.name = "ProAcroAcademy"
-		add_child(_acro_academy)
-	_acro_academy.call("start_academy", d, _trick_engine, 0, true)
-
-
-func open_track_editor() -> void:
-	if _track_editor == null or not is_instance_valid(_track_editor):
-		_track_editor = TrackMissionEditorScript.new()
-		_track_editor.name = "TrackMissionEditor"
-		add_child(_track_editor)
-	_track_editor.call("open_editor", self, _get_current_map_id(), {}, true)
 
 
 func _setup_dvr_recorder() -> void:

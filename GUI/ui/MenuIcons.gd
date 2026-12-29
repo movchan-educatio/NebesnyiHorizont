@@ -551,3 +551,47 @@ static func icon_camera(color: Color = Color(0.95, 0.94, 0.92, 1.0), size: int =
 	_aa_ring(img, Vector2(s * 0.40, s * 0.50), s * 0.10, t * 0.85, color)
 	_aa_triangle(img, Vector2(s * 0.68, s * 0.50), Vector2(s * 0.86, s * 0.34), Vector2(s * 0.86, s * 0.66), color)
 	return _finish(key, img)
+
+
+static func icon_wrench(color: Color = Color(0.95, 0.94, 0.92, 1.0), size: int = 32) -> ImageTexture:
+	var key := "wrench_%s_%d" % [color.to_html(), size]
+	if _cache.has(key):
+		return _cache[key]
+	var img := _new_img(size)
+	var s := float(size)
+	var t := maxf(1.6, s * 0.078)
+	# Diagonal spanner shaft + open jaw at upper-right + ring eye at lower-left
+	_aa_line(img, Vector2(s * 0.28, s * 0.72), Vector2(s * 0.60, s * 0.40), t * 1.45, color)
+	_aa_ring(img, Vector2(s * 0.23, s * 0.77), s * 0.095, t * 0.9, color)
+	# Open-end jaw (C-arc facing top-right)
+	_aa_arc(img, Vector2(s * 0.71, s * 0.29), s * 0.155, PI * 0.05, PI * 1.45, t * 1.1, color, 20)
+	return _finish(key, img)
+
+
+static func icon_multiplayer(color: Color = Color(0.95, 0.94, 0.92, 1.0), size: int = 32) -> ImageTexture:
+	var key := "mp_%s_%d" % [color.to_html(), size]
+	if _cache.has(key):
+		return _cache[key]
+	var img := _new_img(size)
+	var s := float(size)
+	var ctr := Vector2(s * 0.50, s * 0.50)
+	var r := s * 0.34
+	var t := maxf(1.5, s * 0.064)
+	# Clean tactical globe: outer circle + equator + vertical axis + curved meridians
+	_aa_ring(img, ctr, r, t, color)
+	_aa_line(img, Vector2(ctr.x - r, ctr.y), Vector2(ctr.x + r, ctr.y), t * 0.85, color)
+	_aa_line(img, Vector2(ctr.x, ctr.y - r), Vector2(ctr.x, ctr.y + r), t * 0.85, color)
+	var steps := 16
+	var prev_l := Vector2(ctr.x, ctr.y - r)
+	var prev_r := Vector2(ctr.x, ctr.y - r)
+	for i in range(1, steps + 1):
+		var a := -PI * 0.5 + PI * (float(i) / float(steps))
+		var py := ctr.y + sin(a) * r
+		var dx := cos(a) * r * 0.52
+		var cur_l := Vector2(ctr.x - dx, py)
+		var cur_r := Vector2(ctr.x + dx, py)
+		_aa_line(img, prev_l, cur_l, t * 0.78, color)
+		_aa_line(img, prev_r, cur_r, t * 0.78, color)
+		prev_l = cur_l
+		prev_r = cur_r
+	return _finish(key, img)

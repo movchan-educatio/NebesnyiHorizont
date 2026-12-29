@@ -31,6 +31,7 @@ func _ready() -> void:
 var hud_config := {"fps": 20, "crosshair": false, "ladder": false,
 		"speed": true, "altitude": true, "heading": true, "sticks": true, "rpm": false,
 		"osd": true, "fpv_rig": true, "fpv_props": true, "weather": 0, "rain_lens_fx": true,
+		"time_of_day_preset": 0,
 		"sim_thrust": true,
 		"infinite_battery": true,
 		"auto_refill_ammo": true,
@@ -99,6 +100,8 @@ func load_hud_config() -> void:
 					elif key == "weather" and (value is int or value is float):
 						# 0 Clear, 1 Rain, 2 Storm, 3 Night, 4 Dust.
 						hud_config[key] = clampi(int(value), 0, 4)
+					elif key == "time_of_day_preset" and (value is int or value is float):
+						hud_config[key] = clampi(int(value), 0, 3)
 					elif key == "realism_profile" and value is String:
 						var profile_text := String(value).to_lower()
 						if profile_text in [REALISM_ARCADE, REALISM_COMBAT, REALISM_CUSTOM]:

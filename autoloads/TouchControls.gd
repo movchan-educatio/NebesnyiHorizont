@@ -1423,7 +1423,17 @@ func _layout() -> void:
 	var more_w := base_top_w * opt_scale
 	var more_h := base_sub_h * opt_scale
 	var stick_clearance_y := _left_anchor.y - _left_radius - menu_h - more_h - 14.0
-	var min_side_y := notch.y + ((188.0 if compact_h else 196.0) * scale)
+	var top_left_hud_bottom := 0.0
+	var cur_lvl := get_tree().current_scene if get_tree() != null else null
+	if cur_lvl != null:
+		var lvl_hud = cur_lvl.get("_hud")
+		if lvl_hud is CanvasLayer:
+			for hud_name in ["TelemetryLeftRow", "MissionBadgeRow"]:
+				var hctrl := (lvl_hud as CanvasLayer).get_node_or_null(hud_name) as Control
+				if hctrl != null and is_instance_valid(hctrl) and hctrl.visible:
+					var hh := maxf(hctrl.size.y, hctrl.get_combined_minimum_size().y) * hctrl.scale.y
+					top_left_hud_bottom = maxf(top_left_hud_bottom, hctrl.position.y + hh + 12.0)
+	var min_side_y := maxf(notch.y + ((204.0 if compact_h else 212.0) * scale), top_left_hud_bottom)
 	var safe_top_y := notch.y + 8.0
 	var max_side_y := maxf(safe_top_y, stick_clearance_y)
 	var side_y := clampf(min_side_y, safe_top_y, max_side_y)
@@ -1725,9 +1735,24 @@ func _apply_arm_button_layout_and_style(is_armed: bool) -> void:
 	var disarm_size := Vector2(104.0, 34.0) * clampf(arm_scale, 0.70, 1.65)
 	var right_x := vs.x - notch.z - disarm_size.x - 14.0
 	var right_anchor_y := _right_anchor.y if _right_anchor != Vector2.ZERO else (vs.y - _right_radius - notch.w - 16.0)
-	var min_y := notch.y + 132.0 * scale
+	var top_right_hud_bottom := 0.0
+	var cur_lvl_r := get_tree().current_scene if get_tree() != null else null
+	if cur_lvl_r != null:
+		var lvl_hud_r = cur_lvl_r.get("_hud")
+		if lvl_hud_r is CanvasLayer:
+			var rctrl := (lvl_hud_r as CanvasLayer).get_node_or_null("TelemetryRightRow") as Control
+			if rctrl != null and is_instance_valid(rctrl) and rctrl.visible:
+				var rh := maxf(rctrl.size.y, rctrl.get_combined_minimum_size().y) * rctrl.scale.y
+				top_right_hud_bottom = maxf(top_right_hud_bottom, rctrl.position.y + rh + 12.0)
+		var chud_r := cur_lvl_r.get_node_or_null("CombatHUD") as CanvasLayer
+		if chud_r != null and chud_r.visible:
+			var cctrl := chud_r.get_node_or_null("Root/TopRight") as Control
+			if cctrl != null and is_instance_valid(cctrl) and cctrl.visible:
+				var ch := maxf(cctrl.size.y, cctrl.get_combined_minimum_size().y) * cctrl.scale.y
+				top_right_hud_bottom = maxf(top_right_hud_bottom, cctrl.position.y + ch + 10.0)
+	var min_y := maxf(notch.y + 154.0 * scale, top_right_hud_bottom)
 	var max_y := maxf(notch.y + 8.0, right_anchor_y - _right_radius - disarm_size.y - 12.0)
-	var side_y := clampf(notch.y + 180.0 * scale, minf(min_y, max_y), max_y)
+	var side_y := clampf(maxf(notch.y + 184.0 * scale, top_right_hud_bottom), minf(min_y, max_y), max_y)
 	_arm_button.size = disarm_size
 	if HudLayoutManagerScript.has_custom_pos("arm"):
 		var arm_default_c := Vector2(maxf(notch.x + 8.0, right_x), side_y) + disarm_size * 0.5

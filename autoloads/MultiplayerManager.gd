@@ -1,6 +1,6 @@
 extends Node
 
-## Multiplayer 2.0 manager for Sky Horizon (iOS + PC).
+## Multiplayer manager for Sky Horizon (iOS + PC).
 ## Supports 3 transports:
 ##   - GD-Sync Global Cloud (`online`, when API keys are configured)
 ##   - Dedicated `wss://` WebSocket Relay (`relay`, compatible with `server/mp_relay/server.js`)

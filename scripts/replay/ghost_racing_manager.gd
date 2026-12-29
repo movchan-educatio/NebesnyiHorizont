@@ -291,8 +291,8 @@ func _ensure_hud() -> void:
 	_delta_lbl.anchor_bottom = 0.0
 	_delta_lbl.offset_left = -120.0
 	_delta_lbl.offset_right = 120.0
-	_delta_lbl.offset_top = 48.0
-	_delta_lbl.offset_bottom = 84.0
+	_delta_lbl.offset_top = 114.0
+	_delta_lbl.offset_bottom = 148.0
 	_delta_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_delta_lbl.add_theme_font_override("font", VoltThemeScript.font_display())
 	_delta_lbl.add_theme_font_size_override("font_size", 24)
@@ -309,8 +309,9 @@ func _ensure_hud() -> void:
 	_legend_lbl.anchor_bottom = 0.0
 	_legend_lbl.offset_left = -220.0
 	_legend_lbl.offset_right = 220.0
-	_legend_lbl.offset_top = 84.0
-	_legend_lbl.offset_bottom = 106.0
+	_legend_lbl.offset_top = 148.0
+	_legend_lbl.offset_bottom = 170.0
+	_legend_lbl.visible = false
 	_legend_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_legend_lbl.add_theme_font_override("font", VoltThemeScript.font_mono())
 	_legend_lbl.add_theme_font_size_override("font_size", 11)
@@ -336,9 +337,11 @@ func _refresh_legend() -> void:
 		return
 	if _ghosts.is_empty():
 		_legend_lbl.text = ""
+		_legend_lbl.visible = false
 		return
 	var tags: PackedStringArray = []
 	for s in SLOT_ORDER:
 		if _ghosts.has(s):
 			tags.append("%s %.1fs" % [s.to_upper(), float(_ghost_times.get(s, 0.0))])
 	_legend_lbl.text = ("GHOSTS: " if _is_en() else "ПРИВИДИ: ") + "  ·  ".join(tags)
+	_legend_lbl.visible = true

@@ -19,11 +19,7 @@ var btn_switch_drone: Button
 var btn_controls: Button
 var btn_touch_sticks: Button
 var btn_hud_layout: Button
-var btn_weather: Button
-var btn_time_of_day: Button
 var btn_dvr_replay: Button
-var btn_acro_academy: Button
-var btn_track_editor: Button
 var btn_quit: Button
 
 var quad_settings: Control = null
@@ -50,11 +46,7 @@ func _ready() -> void:
 	_bind_button(btn_controls, Callable(self, "_on_controls_pressed"))
 	_bind_button(btn_touch_sticks, Callable(self, "_on_touch_sticks_toggled"))
 	_bind_button(btn_hud_layout, Callable(self, "_on_hud_layout_pressed"))
-	_bind_button(btn_weather, Callable(self, "_on_weather_cycle_pressed"))
-	_bind_button(btn_time_of_day, Callable(self, "_on_time_of_day_pressed"))
 	_bind_button(btn_dvr_replay, Callable(self, "_on_dvr_replay_pressed"))
-	_bind_button(btn_acro_academy, Callable(self, "_on_acro_academy_pressed"))
-	_bind_button(btn_track_editor, Callable(self, "_on_track_editor_pressed"))
 	_bind_button(btn_quad, Callable(self, "_on_quad_pressed"))
 	if btn_help != null:
 		btn_help.visible = false
@@ -89,7 +81,8 @@ func _apply_military_styling() -> void:
 	for side in ["left", "right", "top", "bottom"]:
 		add_theme_constant_override("margin_%s" % side, 0)
 
-	var mobile_ui := MenuUI.is_mobile_ui()
+	var mobile_ui := MenuUI.is_mobile_ui() or OS.has_feature("ios") or OS.get_name() == "iOS" \
+			or OS.has_environment("SIMULATE_IOS") or OS.has_environment("QA_SIMULATE_IOS")
 	_bg = MenuUI.background(VoltThemeScript.BG if mobile_ui else MenuUI.FPV_BG, false)
 	add_child(_bg)
 	move_child(_bg, 0)
@@ -104,21 +97,18 @@ func _apply_military_styling() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var pause_vp := get_viewport_rect().size
 	var pause_safe := MenuUI.mobile_safe_margin(pause_vp) if mobile_ui else 20.0
-	# On a phone the old 640-unit card was only ~27% of the 1280-wide capture
-	# and the 54-unit rows were hard to hit.  An 1180-unit card with 84-unit
-	# rows doubles the text size while still fitting 1080 units of canvas
-	# height with the safe areas.
+	# Reserve room for two columns of touch actions inside the safe area.
 	panel.custom_minimum_size = Vector2(
-			minf(1180.0 if mobile_ui else 540.0,
+			minf(1020.0 if mobile_ui else 520.0,
 					pause_vp.x - pause_safe * 2.0), 0)
 	if mobile_ui:
 		panel.add_theme_stylebox_override("panel", VoltThemeScript.panel_box(
-				Color(0.039, 0.039, 0.045, 0.96), VoltThemeScript.YELLOW_BORDER, 2, 22, 40, 34, 16))
+				Color(0.039, 0.039, 0.045, 0.96), VoltThemeScript.YELLOW_BORDER, 2, 22, 34, 26, 16))
 	else:
 		panel.add_theme_stylebox_override("panel", MenuUI._style(
-				MenuUI.PANEL, MenuUI.BORDER_HIGHLIGHT, 2, 4, 32, 28, 6))
+				MenuUI.PANEL, MenuUI.BORDER_HIGHLIGHT, 2, 4, 30, 24, 6))
 	vbox.mouse_filter = Control.MOUSE_FILTER_PASS
-	vbox.add_theme_constant_override("separation", 16 if mobile_ui else 12)
+	vbox.add_theme_constant_override("separation", 12 if mobile_ui else 10)
 
 	var header := MenuUI.section("БОЙОВИЙ FPV СИМУЛЯТОР // ПАУЗА", "ESC")
 	vbox.add_child(header)
@@ -127,13 +117,13 @@ func _apply_military_styling() -> void:
 		for lbl in header.find_children("*", "Label", true, false):
 			var hl := lbl as Label
 			hl.add_theme_font_override("font", VoltThemeScript.font_mono())
-			hl.add_theme_font_size_override("font_size", 18)
+			hl.add_theme_font_size_override("font_size", 17)
 			hl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
 
 	var title_lbl := vbox.get_node_or_null("Title") as Label
 	if title_lbl != null:
 		title_lbl.text = "РЕЖИМ ПАУЗИ"
-		title_lbl.add_theme_font_size_override("font_size", 34 if mobile_ui else 24)
+		title_lbl.add_theme_font_size_override("font_size", 32 if mobile_ui else 24)
 		if mobile_ui:
 			title_lbl.add_theme_font_override("font", VoltThemeScript.font_display())
 			title_lbl.add_theme_color_override("font_color", VoltThemeScript.YELLOW)
@@ -145,6 +135,10 @@ func _apply_military_styling() -> void:
 	btn_switch_drone = Button.new()
 	btn_switch_drone.name = "ButtonSwitchDrone"
 	vbox.add_child(btn_switch_drone)
+
+	btn_dvr_replay = Button.new()
+	btn_dvr_replay.name = "ButtonDvrReplay"
+	vbox.add_child(btn_dvr_replay)
 
 	btn_controls = Button.new()
 	btn_controls.name = "ButtonControls"
@@ -158,122 +152,96 @@ func _apply_military_styling() -> void:
 	btn_hud_layout.name = "ButtonHudLayout"
 	vbox.add_child(btn_hud_layout)
 
-	btn_weather = Button.new()
-	btn_weather.name = "ButtonWeather"
-	vbox.add_child(btn_weather)
+	var sec_buttons := [btn_switch_drone, btn_dvr_replay, btn_controls, btn_quad, btn_hud_layout, btn_options]
+	if mobile_ui:
+		# Compact 2-column grid for secondary actions so the pause menu fits comfortably
+		# inside any phone screen with generous margins and zero clipping.
+		var action_grid := GridContainer.new()
+		action_grid.name = "PauseActionGrid"
+		action_grid.columns = 2
+		action_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		action_grid.add_theme_constant_override("h_separation", 12)
+		action_grid.add_theme_constant_override("v_separation", 10)
+		vbox.add_child(action_grid)
+		for sb in sec_buttons:
+			if sb != null:
+				if sb.get_parent() != null:
+					sb.get_parent().remove_child(sb)
+				sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				sb.clip_text = true
+				sb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				action_grid.add_child(sb)
+		var mobile_order := [header, title_lbl, btn_resume, action_grid, btn_touch_sticks, btn_main_menu]
+		var order_idx := 0
+		for el in mobile_order:
+			if el != null and el.get_parent() == vbox:
+				vbox.move_child(el, order_idx)
+				order_idx += 1
+	else:
+		btn_quit = Button.new()
+		btn_quit.name = "ButtonQuit"
+		btn_quit.text = "  ВИЙТИ З СИМУЛЯТОРА"
+		btn_quit.icon = MenuIcons.icon_close(Color(0.95, 0.45, 0.45), 18)
+		btn_quit.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		vbox.add_child(btn_quit)
+		var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu, btn_quit]
+		var order_idx := 0
+		for el in desired_order:
+			if el != null and el.get_parent() == vbox:
+				vbox.move_child(el, order_idx)
+				order_idx += 1
 
-	btn_time_of_day = Button.new()
-	btn_time_of_day.name = "ButtonTimeOfDay"
-	vbox.add_child(btn_time_of_day)
-
-	btn_dvr_replay = Button.new()
-	btn_dvr_replay.name = "ButtonDvrReplay"
-	vbox.add_child(btn_dvr_replay)
-
-	btn_acro_academy = Button.new()
-	btn_acro_academy.name = "ButtonAcroAcademy"
-	vbox.add_child(btn_acro_academy)
-
-	btn_track_editor = Button.new()
-	btn_track_editor.name = "ButtonTrackEditor"
-	vbox.add_child(btn_track_editor)
-
-	btn_quit = Button.new()
-	btn_quit.name = "ButtonQuit"
-	vbox.add_child(btn_quit)
-
-	# Ensure clean order: header -> title -> resume -> switch_drone -> dvr_replay -> acro_academy -> track_editor -> controls -> touch_sticks -> hud_layout -> weather -> time_of_day -> quad -> options -> main_menu -> quit
-	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_dvr_replay, btn_acro_academy, btn_track_editor, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu, btn_quit]
-	var order_idx := 0
-	for el in desired_order:
-		if el != null and el.get_parent() == vbox:
-			vbox.move_child(el, order_idx)
-			order_idx += 1
-
-	var pause_btn_height := 64.0 if mobile_ui else 42.0
-	var btn_list := [btn_resume, btn_switch_drone, btn_dvr_replay, btn_acro_academy, btn_track_editor, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu, btn_quit]
+	var pause_btn_height := 58.0 if mobile_ui else 42.0
+	var btn_list := [btn_resume, btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu, btn_quit]
 
 	for b in btn_list:
 		if b != null:
-			b.custom_minimum_size = Vector2(0, pause_btn_height)
+			b.custom_minimum_size = Vector2(0, 84.0 if (mobile_ui and b == btn_resume) else pause_btn_height)
 			b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 			b.mouse_filter = Control.MOUSE_FILTER_STOP
 			b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-			b.add_theme_font_size_override("font_size", 24 if mobile_ui else 16)
+			b.add_theme_font_size_override("font_size", (24 if b == btn_resume else 20) if mobile_ui else 16)
 
 	btn_resume.text = "  ПРОДОВЖИТИ ПОЛІТ"
 	btn_resume.icon = MenuIcons.icon_play(VoltThemeScript.TEXT_DARK if mobile_ui else Color(0.06, 0.09, 0.07), 24 if mobile_ui else 18)
 	btn_resume.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	var sec_icon_col := VoltThemeScript.YELLOW if mobile_ui else Color(0.85, 0.95, 0.88)
-	btn_switch_drone.text = "  ЗМІНИТИ ДРОН (МІСІЯ)"
-	btn_switch_drone.icon = MenuIcons.icon_hangar(VoltThemeScript.YELLOW if mobile_ui else Color(0.75, 0.96, 0.72), 22 if mobile_ui else 18)
+	btn_switch_drone.text = "  ЗМІНИТИ ДРОН"
+	btn_switch_drone.icon = MenuIcons.icon_hangar(VoltThemeScript.YELLOW if mobile_ui else Color(0.75, 0.96, 0.72), 20 if mobile_ui else 18)
 	btn_switch_drone.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	btn_controls.text = "  ПУЛЬТ ТА КАЛІБРУВАННЯ"
-	btn_controls.icon = MenuIcons.icon_radio(sec_icon_col, 22 if mobile_ui else 18)
+	btn_controls.icon = MenuIcons.icon_radio(sec_icon_col, 20 if mobile_ui else 18)
 	btn_controls.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	_sync_touch_sticks_button()
 
-	btn_hud_layout.text = "  CUSTOMIZE HUD (POS / SIZE)" if MenuUI.is_english() else "  НАЛАШТУВАТИ HUD (ПОЗИЦІЯ / РОЗМІР)"
-	btn_hud_layout.icon = MenuIcons.icon_sliders(sec_icon_col, 22 if mobile_ui else 18)
+	btn_hud_layout.text = "  CUSTOMIZE HUD" if MenuUI.is_english() else "  НАЛАШТУВАТИ HUD"
+	btn_hud_layout.icon = MenuIcons.icon_sliders(sec_icon_col, 20 if mobile_ui else 18)
 	btn_hud_layout.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
-	_sync_weather_button()
-	btn_weather.icon = MenuIcons.icon_camera(sec_icon_col, 22 if mobile_ui else 18)
-	btn_weather.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-
-	_sync_time_of_day_button()
-	btn_time_of_day.icon = MenuIcons.icon_camera(sec_icon_col, 22 if mobile_ui else 18)
-	btn_time_of_day.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-
-	btn_dvr_replay.text = "  DVR REPLAY & BLACKBOX" if MenuUI.is_english() else "  DVR РЕПЛЕЙ ТА BLACKBOX"
-	btn_dvr_replay.icon = MenuIcons.icon_camera(VoltThemeScript.YELLOW if mobile_ui else Color(0.36, 0.85, 1.0), 22 if mobile_ui else 18)
+	btn_dvr_replay.text = "  DVR & BLACKBOX" if MenuUI.is_english() else "  DVR ТА BLACKBOX"
+	btn_dvr_replay.icon = MenuIcons.icon_camera(VoltThemeScript.YELLOW if mobile_ui else Color(0.36, 0.85, 1.0), 20 if mobile_ui else 18)
 	btn_dvr_replay.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
-	btn_acro_academy.text = "  PRO ACRO ACADEMY (10 LESSONS)" if MenuUI.is_english() else "  АКАДЕМІЯ PRO ACRO (10 УРОКІВ)"
-	btn_acro_academy.icon = MenuIcons.icon_rates(VoltThemeScript.YELLOW if mobile_ui else Color(0.32, 0.92, 1.0), 22 if mobile_ui else 18)
-	btn_acro_academy.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_acro_academy.visible = (Global.play_mode != Global.PlayMode.COMBAT)
-
-	btn_track_editor.text = "  3D TRACK & MISSION EDITOR" if MenuUI.is_english() else "  3D-РЕДАКТОР ТРАС І МІСІЙ"
-	btn_track_editor.icon = MenuIcons.icon_sliders(VoltThemeScript.YELLOW if mobile_ui else Color(0.95, 0.85, 0.25), 22 if mobile_ui else 18)
-	btn_track_editor.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-
 	btn_quad.text = "  РЕЙТИ ТА ЕКСПО БОРТУ"
-	btn_quad.icon = MenuIcons.icon_rates(sec_icon_col, 22 if mobile_ui else 18)
+	btn_quad.icon = MenuIcons.icon_rates(sec_icon_col, 20 if mobile_ui else 18)
 	btn_quad.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	btn_options.text = "  НАЛАШТУВАННЯ ГРИ ТА РЕБ"
-	btn_options.icon = MenuIcons.icon_settings(sec_icon_col, 22 if mobile_ui else 18)
+	btn_options.icon = MenuIcons.icon_settings(sec_icon_col, 20 if mobile_ui else 18)
 	btn_options.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	btn_main_menu.text = "  ДО ГОЛОВНОГО МЕНЮ"
-	btn_main_menu.icon = MenuIcons.icon_home(VoltThemeScript.STONE if mobile_ui else Color(0.85, 0.95, 0.88), 22 if mobile_ui else 18)
+	btn_main_menu.icon = MenuIcons.icon_home(VoltThemeScript.STONE if mobile_ui else Color(0.85, 0.95, 0.88), 20 if mobile_ui else 18)
 	btn_main_menu.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-
-	btn_quit.text = "  ВИЙТИ З СИМУЛЯТОРА"
-	btn_quit.icon = MenuIcons.icon_close(VoltThemeScript.DANGER if mobile_ui else Color(0.95, 0.45, 0.45), 22 if mobile_ui else 18)
-	btn_quit.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	# SceneTree.quit() is a no-op on iOS (Apple manages app lifetime).  Hide the
-	# dead control instead of leaving a button that appears broken.
-	if OS.get_name() == "iOS" or OS.has_feature("ios") \
-			or OS.has_environment("SIMULATE_IOS"):
-		btn_quit.visible = false
-		var ios_hint := Label.new()
-		ios_hint.text = "iOS: закрий гру свайпом догори"
-		ios_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		ios_hint.add_theme_font_size_override("font_size", 15)
-		ios_hint.add_theme_color_override("font_color", VoltThemeScript.STONE_DIM if mobile_ui else MenuUI.MUTED)
-		vbox.add_child(ios_hint)
 
 	if mobile_ui:
 		VoltThemeScript.apply_button_variant(btn_resume, "primary", 14)
 		btn_resume.add_theme_font_override("font", VoltThemeScript.font_display())
-		for b in [btn_switch_drone, btn_dvr_replay, btn_acro_academy, btn_track_editor, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu]:
 			VoltThemeScript.apply_button_variant(b, "secondary", 12)
-		VoltThemeScript.apply_button_variant(btn_quit, "danger", 12)
 	else:
 		var primary := MenuUI.feel_style(Color(0.62, 0.74, 0.55, 1.0),
 				MenuUI.FPV_GREEN, 2, 12, 16, 8)
@@ -292,7 +260,7 @@ func _apply_military_styling() -> void:
 				Color(0.32, 0.48, 0.38, 0.6), 1, 12, 16, 8)
 		var def_hover := MenuUI.feel_style(Color(0.08, 0.15, 0.11, 0.96),
 				Color(0.45, 0.65, 0.50, 0.85), 1, 12, 16, 8)
-		for b in [btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_time_of_day, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_quad, btn_options, btn_main_menu]:
 			b.add_theme_stylebox_override("normal", def_style)
 			b.add_theme_stylebox_override("hover", def_hover)
 			b.add_theme_stylebox_override("focus", def_hover)
@@ -316,9 +284,6 @@ func _on_visibility_changed() -> void:
 		if btn_dvr_replay != null:
 			btn_dvr_replay.visible = cur_scene != null and cur_scene.has_method("has_dvr_replay") \
 					and bool(cur_scene.call("has_dvr_replay"))
-		if btn_time_of_day != null:
-			btn_time_of_day.visible = cur_scene != null and cur_scene.has_method("cycle_time_of_day")
-			_sync_time_of_day_button()
 		MenuUI.localize_tree(self)
 	if visible or (quad_settings != null and quad_settings.visible) or (options_menu != null and options_menu.visible) or (mobile_menu != null and mobile_menu.visible):
 		_set_flight_hud_suppressed(true)
@@ -482,7 +447,6 @@ func show_menu(show_flag: bool) -> void:
 	if visible:
 		Graphics.set_power_state(Graphics.PowerState.PAUSE)
 		_sync_touch_sticks_button()
-		_sync_weather_button()
 		_set_flight_hud_suppressed(true)
 		btn_resume.grab_focus()
 		if MenuUI.is_mobile_ui() and panel != null:
@@ -514,8 +478,10 @@ func _sync_touch_sticks_button() -> void:
 		return
 	var tc := get_node_or_null("/root/TouchControls")
 	var sticks_on := _is_touch_sticks_effectively_on(tc)
-	btn_touch_sticks.text = "  СЕНСОРНІ СТІКИ: УВІМК (НАТИСНИ ЩОБ ВИМК.)" if sticks_on \
-			else "  СЕНСОРНІ СТІКИ: ВИМК (РЕЖИМ ПУЛЬТА)"
+	if MenuUI.is_english():
+		btn_touch_sticks.text = "  TOUCH STICKS: ON" if sticks_on else "  TOUCH STICKS: OFF (RC)"
+	else:
+		btn_touch_sticks.text = "  СЕНСОРНІ СТІКИ: УВІМК" if sticks_on else "  СЕНСОРНІ СТІКИ: ВИМК (ПУЛЬТ)"
 	var radio_col := (VoltThemeScript.YELLOW if sticks_on else VoltThemeScript.STONE_DIM) \
 			if MenuUI.is_mobile_ui() else (Color(0.95, 0.82, 0.45) if sticks_on else Color(0.55, 0.95, 0.68))
 	btn_touch_sticks.icon = MenuIcons.icon_radio(radio_col, 22 if MenuUI.is_mobile_ui() else 18)
@@ -589,42 +555,6 @@ func _set_drone_frozen(frozen: bool) -> void:
 				drone.flight_controller.input = [0.0, 0.0, 0.0, 0.0]
 
 
-func _sync_weather_button() -> void:
-	if btn_weather == null:
-		return
-	var w := clampi(int(GameSettings.hud_config.get("weather", 0)), 0, 4)
-	var names_en := ["CLEAR", "RAIN", "STORM", "NIGHT", "DUST"]
-	var names_ua := ["ЯСНО", "ДОЩ", "ГРОЗА", "НІЧ", "ПИЛ"]
-	btn_weather.text = ("  WEATHER: %s" % names_en[w]) if MenuUI.is_english() else ("  ПОГОДА: %s" % names_ua[w])
-
-
-func _on_weather_cycle_pressed() -> void:
-	var next_w := (int(GameSettings.hud_config.get("weather", 0)) + 1) % 5
-	GameSettings.hud_config["weather"] = next_w
-	if next_w == 1 or next_w == 2:
-		GameSettings.hud_config["rain_lens_fx"] = true
-	GameSettings.save_hud_config()
-	_sync_weather_button()
-
-
-func _sync_time_of_day_button() -> void:
-	if btn_time_of_day == null:
-		return
-	var scene := get_tree().current_scene if get_tree() != null else null
-	var is_en := MenuUI.is_english()
-	var lbl := "DAY (13:00)" if is_en else "ДЕНЬ (13:00)"
-	if scene != null and scene.has_method("get_time_of_day_label"):
-		lbl = str(scene.call("get_time_of_day_label", is_en))
-	btn_time_of_day.text = ("  TIME: %s" % lbl) if is_en else ("  ЧАС ДОБИ: %s" % lbl)
-
-
-func _on_time_of_day_pressed() -> void:
-	var scene := get_tree().current_scene if get_tree() != null else null
-	if scene != null and scene.has_method("cycle_time_of_day"):
-		scene.call("cycle_time_of_day")
-	_sync_time_of_day_button()
-
-
 func _on_controls_pressed() -> void:
 	show_menu(false)
 	_set_flight_hud_suppressed(true)
@@ -646,22 +576,6 @@ func _on_dvr_replay_pressed() -> void:
 	var opened := bool(scene.call("open_dvr_replay_studio", Callable(self, "_on_sub_menu_closed")))
 	if not opened:
 		show_menu(true)
-
-
-func _on_acro_academy_pressed() -> void:
-	var scene := get_tree().current_scene if get_tree() != null else null
-	if scene == null or not scene.has_method("open_acro_academy"):
-		return
-	_on_resume_pressed()
-	scene.call("open_acro_academy")
-
-
-func _on_track_editor_pressed() -> void:
-	var scene := get_tree().current_scene if get_tree() != null else null
-	if scene == null or not scene.has_method("open_track_editor"):
-		return
-	_on_resume_pressed()
-	scene.call("open_track_editor")
 
 
 func _on_switch_drone_pressed() -> void:

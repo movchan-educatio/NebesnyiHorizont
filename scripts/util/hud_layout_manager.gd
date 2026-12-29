@@ -427,17 +427,19 @@ static func get_default_osd_spec(id: String, vp: Vector2, safe: Vector4) -> Dict
 	match id:
 		"fpv_telem_left":
 			return {
-				"rect": Rect2(safe.x + 18.0, safe.y + 14.0, 250.0, 52.0),
+				"rect": Rect2(safe.x + 18.0, safe.y + 14.0, 268.0, 82.0),
 				"pivot": Vector2(0.0, 0.0),
 			}
 		"fpv_mission":
+			var left_s := get_effective_scale("fpv_telem_left")
+			var mission_y := safe.y + 14.0 + 88.0 * left_s + 12.0
 			return {
-				"rect": Rect2(safe.x + 18.0, safe.y + 96.0, clampf(safe_w * 0.25, 224.0, 316.0), 82.0),
+				"rect": Rect2(safe.x + 18.0, mission_y, clampf(safe_w * 0.25, 224.0, 316.0), 82.0),
 				"pivot": Vector2(0.0, 0.0),
 			}
 		"fpv_telem_right":
 			return {
-				"rect": Rect2(vp.x - safe.z - 262.0, safe.y + 14.0, 244.0, 52.0),
+				"rect": Rect2(vp.x - safe.z - 284.0, safe.y + 14.0, 266.0, 124.0),
 				"pivot": Vector2(1.0, 0.0),
 			}
 		"fpv_top_banner":
@@ -447,8 +449,10 @@ static func get_default_osd_spec(id: String, vp: Vector2, safe: Vector4) -> Dict
 				"pivot": Vector2(0.5, 0.0),
 			}
 		"fpv_combat_stats":
+			var right_s := get_effective_scale("fpv_telem_right")
+			var stats_y := safe.y + 14.0 + 132.0 * right_s + 12.0
 			return {
-				"rect": Rect2(vp.x - safe.z - 246.0, safe.y + 126.0, 228.0, 98.0),
+				"rect": Rect2(vp.x - safe.z - 246.0, stats_y, 228.0, 98.0),
 				"pivot": Vector2(1.0, 0.0),
 			}
 		"fpv_wind":
@@ -463,8 +467,10 @@ static func get_default_osd_spec(id: String, vp: Vector2, safe: Vector4) -> Dict
 				"pivot": Vector2(0.5, 0.0),
 			}
 		"fpv_flight_mode":
+			var right_fm_s := get_effective_scale("fpv_telem_right")
+			var fm_y := safe.y + 14.0 + 132.0 * right_fm_s + 10.0
 			return {
-				"rect": Rect2(vp.x - safe.z - 154.0, safe.y + 72.0, 136.0, 28.0),
+				"rect": Rect2(vp.x - safe.z - 154.0, fm_y, 136.0, 28.0),
 				"pivot": Vector2(1.0, 0.0),
 			}
 		"fpv_rpm":

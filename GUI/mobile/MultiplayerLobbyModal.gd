@@ -1,7 +1,7 @@
 class_name MultiplayerLobbyModal
 extends Control
 
-## Self-contained VoltTheme Multiplayer 2.0 lobby modal (iOS + PC).
+## Self-contained VoltTheme Multiplayer lobby modal (iOS + PC).
 ## Supports GD-Sync Global Cloud, dedicated `wss://` Relay, and Local Wi-Fi LAN,
 ## 4 competitive/co-op modes, and Drone Workshop `DW1-...` design sync preview.
 
@@ -148,7 +148,7 @@ func _build_ui() -> void:
 	hdr.add_theme_constant_override("separation", 10)
 	root.add_child(hdr)
 
-	var title := _mk_lbl("MULTIPLAYER 2.0 (CLOUD / WSS / LAN)" if is_en else "МУЛЬТИПЛЕЄР 2.0 (CLOUD / WSS / LAN)", 18, VoltThemeScript.YELLOW)
+	var title := _mk_lbl("MULTIPLAYER" if is_en else "МУЛЬТИПЛЕЄР", 18, VoltThemeScript.YELLOW)
 	title.add_theme_font_override("font", VoltThemeScript.font_ui_bold())
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title)

@@ -1,7 +1,7 @@
 class_name MultiplayerSessionBridge
 extends Node
 
-## Multiplayer 2.0 runtime bridge attached to active flight levels when in an online/LAN/WSS room.
+## Multiplayer runtime bridge attached to active flight levels when in an online/LAN/WSS room.
 ## Features:
 ##   - 20 Hz drone telemetry with smooth dead-reckoning interpolation
 ##   - Live Drone Workshop `DW1-...` design sync applied onto remote peer 3D models
@@ -353,7 +353,7 @@ func _refresh_scoreboard() -> void:
 	_scoreboard_label.text = "\n".join(lines)
 
 
-## Public match-event broadcasters called by BigLevel / FreestyleTrickEngine / Vehicle kills.
+## Public match-event broadcasters called by BigLevel / Vehicle kills.
 func report_race_gate(gate_index: int, lap: int, elapsed_sec: float) -> void:
 	var local := _ensure_score_entry("local", _local_callsign())
 	local["gates"] = maxi(int(local.get("gates", 0)), gate_index)
@@ -376,15 +376,6 @@ func report_coop_kill(target_label: String, points: int) -> void:
 	var mp: Node = get_node_or_null("/root/MultiplayerManager")
 	if mp != null and bool(mp.call("is_in_room")):
 		mp.call("send_match_event", {"t": "coop_kill", "target": target_label.left(28), "pts": points})
-
-
-func report_freestyle_trick(trick_name: String, points: int) -> void:
-	var local := _ensure_score_entry("local", _local_callsign())
-	local["score"] = int(local.get("score", 0)) + points
-	_refresh_scoreboard()
-	var mp: Node = get_node_or_null("/root/MultiplayerManager")
-	if mp != null and bool(mp.call("is_in_room")):
-		mp.call("send_match_event", {"t": "trick", "name": trick_name.left(28), "pts": points})
 
 
 func _local_callsign() -> String:

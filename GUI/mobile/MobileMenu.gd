@@ -129,6 +129,7 @@ const Paint := preload("res://scripts/util/FreestylePaint.gd")
 const DroneCustomizationScript := preload("res://workshop/scripts/drone_customization.gd")
 var _hero_workshop_btn: Button = null
 var _hangar_workshop_btn: Button = null
+var _hero_multiplayer_btn: Button = null
 var _paint_btn: Button
 var _paint_panel: Control
 var _paint_specs: Control
@@ -1329,16 +1330,6 @@ func _build_root() -> void:
 	gc_top_btn.pressed.connect(_open_mobile_records)
 	chips.add_child(gc_top_btn)
 
-	var mp_top_btn := _button("ONLINE", 42, false, "ghost")
-	mp_top_btn.name = "MpTopButton"
-	mp_top_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
-	mp_top_btn.add_theme_font_size_override("font_size", _fs_small(13))
-	mp_top_btn.custom_minimum_size = Vector2(_ui_sz(88), _ui_sz(42))
-	VoltThemeScript.apply_button_variant(mp_top_btn, "ghost", 999, _gap(12), _gap(4))
-	mp_top_btn.pressed.connect(_open_multiplayer_lobby)
-	mp_top_btn.visible = false  # Hidden until online multiplayer testing is enabled
-	chips.add_child(mp_top_btn)
-
 	_lang_top_btn = _button("EN" if MenuUI.is_english() else "UA", 42, false, "ghost")
 	var lang_top_btn := _lang_top_btn
 	lang_top_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
@@ -1417,15 +1408,17 @@ func _build_nav_capsule(parent: HBoxContainer) -> void:
 	parent.add_child(_nav_capsule)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", _gap(8))
+	vb.add_theme_constant_override("separation", _gap(6))
 	_nav_capsule.add_child(vb)
 
 	var items := [
 		{"id": "main", "ico": "home", "ua": "Головна", "en": "Home"},
 		{"id": "play", "ico": "sortie", "ua": "Виліт", "en": "Sortie"},
+		{"id": "multiplayer", "ico": "multiplayer", "ua": "Мультиплеєр", "en": "Multiplayer"},
+		{"id": "drone", "ico": "hangar", "ua": "Ангар", "en": "Hangar"},
+		{"id": "workshop", "ico": "workshop", "ua": "Майстерня", "en": "Workshop"},
 		{"id": "controls", "ico": "radio", "ua": "Пульт 3D", "en": "Radio 3D"},
 		{"id": "rates", "ico": "rates", "ua": "Рейти", "en": "Rates"},
-		{"id": "drone", "ico": "hangar", "ua": "Ангар", "en": "Hangar"},
 		{"id": "settings", "ico": "settings", "ua": "Налаштування", "en": "Settings"},
 	]
 	for it in items:
@@ -1434,7 +1427,7 @@ func _build_nav_capsule(parent: HBoxContainer) -> void:
 		var btn := Button.new()
 		btn.name = "CapsuleNav_" + sid
 		btn.focus_mode = Control.FOCUS_NONE
-		btn.custom_minimum_size = Vector2(_ui_sz(66), _ui_sz(66))
+		btn.custom_minimum_size = Vector2(_ui_sz(56), _ui_sz(56))
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
 		btn.expand_icon = false
@@ -1443,7 +1436,12 @@ func _build_nav_capsule(parent: HBoxContainer) -> void:
 		btn.set_meta("ico_kind", ico_kind)
 		btn.set_meta("ua", str(it["ua"]))
 		btn.set_meta("en", str(it["en"]))
-		btn.pressed.connect(func(): _show(sid))
+		if sid == "multiplayer":
+			btn.pressed.connect(_open_multiplayer_lobby)
+		elif sid == "workshop":
+			btn.pressed.connect(func(): _open_drone_workshop(Global.drone_preset))
+		else:
+			btn.pressed.connect(func(): _show(sid))
 		vb.add_child(btn)
 		_nav_buttons[sid] = btn
 	_update_nav_capsule()
@@ -1455,12 +1453,16 @@ func _capsule_icon(kind: String, col: Color, icon_px: int = 30) -> Texture2D:
 			return MenuIcons.icon_home(col, icon_px)
 		"sortie":
 			return MenuIcons.icon_sortie(col, icon_px)
+		"multiplayer":
+			return MenuIcons.icon_multiplayer(col, icon_px)
 		"radio":
 			return MenuIcons.icon_radio(col, icon_px)
 		"rates":
 			return MenuIcons.icon_rates(col, icon_px)
 		"hangar":
 			return MenuIcons.icon_hangar(col, icon_px)
+		"workshop":
+			return MenuIcons.icon_wrench(col, icon_px)
 		_:
 			return MenuIcons.icon_settings(col, icon_px)
 
@@ -1470,8 +1472,8 @@ func _update_nav_capsule() -> void:
 		return
 	var compact := _vsize().x < 700.0
 	_nav_capsule.visible = not is_pause_mode
-	var cap_px := 54 if compact else 66
-	var ico_px := 30 if compact else 36
+	var cap_px := 46 if compact else 56
+	var ico_px := 24 if compact else 30
 	var cap_sz := Vector2(_ui_sz(cap_px), _ui_sz(cap_px))
 	for sid in _nav_buttons.keys():
 		var btn: Button = _nav_buttons[sid] as Button
@@ -2107,6 +2109,18 @@ func _build_3d_hero() -> Control:
 	)
 	quick_row.add_child(tut_btn)
 
+	if not is_pause_mode:
+		var mp_hero_btn := _button("MULTIPLAYER" if is_en else "МУЛЬТИПЛЕЄР", 56, false, "secondary")
+		mp_hero_btn.name = "HeroMultiplayerButton"
+		_hero_multiplayer_btn = mp_hero_btn
+		mp_hero_btn.icon = MenuIcons.icon_multiplayer(VoltThemeScript.YELLOW, 20)
+		mp_hero_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		mp_hero_btn.expand_icon = false
+		mp_hero_btn.add_theme_constant_override("h_separation", _gap(7))
+		mp_hero_btn.add_theme_font_size_override("font_size", _fs_small(14))
+		mp_hero_btn.pressed.connect(_open_multiplayer_lobby)
+		quick_row.add_child(mp_hero_btn)
+
 	_start_hint = StartHint.new()
 	_start_hint.custom_minimum_size.x = _ui_sz(286)
 	_start_hint.add_theme_font_size_override("font_size", _fs(16))
@@ -2168,11 +2182,16 @@ func _build_3d_hero() -> Control:
 	bottom_selector.add_child(_spacer(0, Control.SIZE_EXPAND_FILL))
 
 	if not is_pause_mode:
-		var hero_ws_btn := _button("WORKSHOP" if MenuUI.is_english() else "МАЙСТЕРНЯ", 48, false, "secondary")
+		var hero_ws_btn := _button("WORKSHOP" if is_en else "МАЙСТЕРНЯ", 54, false, "secondary")
 		hero_ws_btn.name = "HeroWorkshopButton"
 		_hero_workshop_btn = hero_ws_btn
-		hero_ws_btn.add_theme_font_size_override("font_size", _fs(14))
-		hero_ws_btn.custom_minimum_size = Vector2(_ui_sz(146), maxf(46, _ui_sz(54)))
+		hero_ws_btn.icon = MenuIcons.icon_wrench(VoltThemeScript.YELLOW, 22)
+		hero_ws_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		hero_ws_btn.expand_icon = false
+		hero_ws_btn.add_theme_constant_override("h_separation", _gap(8))
+		hero_ws_btn.add_theme_font_override("font", VoltThemeScript.font_display())
+		hero_ws_btn.add_theme_font_size_override("font_size", _fs(16))
+		hero_ws_btn.custom_minimum_size = Vector2(_ui_sz(216), maxf(52, _ui_sz(66)))
 		hero_ws_btn.size_flags_vertical = Control.SIZE_SHRINK_END
 		hero_ws_btn.pressed.connect(func(): _open_drone_workshop(Global.drone_preset))
 		bottom_selector.add_child(hero_ws_btn)
@@ -4070,6 +4089,15 @@ func _build_play() -> void:
 		)
 		btn.set_meta("mode_id", int(m["id"]))
 		modes_row.add_child(btn)
+
+	var play_mp_btn := _button("MULTIPLAYER" if is_en else "МУЛЬТИПЛЕЄР", 46, false, "secondary")
+	play_mp_btn.name = "PlayMultiplayerButton"
+	play_mp_btn.icon = MenuIcons.icon_multiplayer(VoltThemeScript.YELLOW, 18)
+	play_mp_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	play_mp_btn.expand_icon = false
+	play_mp_btn.add_theme_constant_override("h_separation", _gap(7))
+	play_mp_btn.pressed.connect(_open_multiplayer_lobby)
+	modes_row.add_child(play_mp_btn)
 	_update_play_modes(modes_row)
 
 	var modes_spacer := Control.new()
@@ -4113,33 +4141,6 @@ func _build_play() -> void:
 			12, VoltThemeScript.YELLOW, VoltThemeScript.font_mono())
 	_play_daily_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	daily_row.add_child(_play_daily_lbl)
-
-	var creator_btn := _button("CREATOR HUB" if is_en else "CREATOR HUB", 34, false, "ghost")
-	creator_btn.name = "PlayCreatorHubButton"
-	creator_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
-	creator_btn.add_theme_font_size_override("font_size", _fs_small(11))
-	creator_btn.custom_minimum_size = Vector2(_ui_sz(116), _ui_sz(34))
-	VoltThemeScript.apply_button_variant(creator_btn, "ghost", 999, _gap(10), _gap(3))
-	creator_btn.pressed.connect(_open_creator_hub)
-	daily_row.add_child(creator_btn)
-
-	var acro_btn := _button("PRO ACRO" if is_en else "PRO ACRO", 34, false, "ghost")
-	acro_btn.name = "PlayAcroAcademyButton"
-	acro_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
-	acro_btn.add_theme_font_size_override("font_size", _fs_small(11))
-	acro_btn.custom_minimum_size = Vector2(_ui_sz(96), _ui_sz(34))
-	VoltThemeScript.apply_button_variant(acro_btn, "ghost", 999, _gap(10), _gap(3))
-	acro_btn.pressed.connect(_launch_acro_academy)
-	daily_row.add_child(acro_btn)
-
-	var mp2_btn := _button("MP 2.0", 34, false, "ghost")
-	mp2_btn.name = "PlayMultiplayer2Button"
-	mp2_btn.add_theme_font_override("font", VoltThemeScript.font_mono())
-	mp2_btn.add_theme_font_size_override("font_size", _fs_small(11))
-	mp2_btn.custom_minimum_size = Vector2(_ui_sz(76), _ui_sz(34))
-	VoltThemeScript.apply_button_variant(mp2_btn, "ghost", 999, _gap(10), _gap(3))
-	mp2_btn.pressed.connect(_open_multiplayer_lobby)
-	daily_row.add_child(mp2_btn)
 
 	_build_mobile_mission_strip(v, is_en)
 
@@ -4739,38 +4740,6 @@ func _open_multiplayer_lobby() -> void:
 	if modal != null:
 		modal.name = "MultiplayerLobbyModal"
 		add_child(modal)
-
-
-func _open_creator_hub() -> void:
-	if get_node_or_null("CreatorHubModal") != null:
-		return
-	var hub_script = load("res://scripts/creator/creator_hub.gd")
-	if hub_script == null:
-		return
-	var hub: Control = hub_script.new() as Control
-	if hub != null:
-		hub.name = "CreatorHubModal"
-		add_child(hub)
-
-
-func _launch_acro_academy() -> void:
-	Global.pending_acro_academy = true
-	Global.pending_creator_content = {}
-	Global.pending_creator_editor = false
-	Global.play_mode = Global.PlayMode.TRAINING
-	Global.combat_training = false
-	Global.special_mission = 0
-	var reg = load("res://scripts/util/map_registry.gd")
-	var canonical: String = str(reg.call("normalize_id", _selected_map)) if reg != null else "ruins"
-	if not FullVersion.allows(str(reg.call("get_unlock_id", canonical)) if reg != null else "map_ruins"):
-		canonical = "ruins"
-	var scene_path: String = str(reg.call("get_scene_path", canonical)) if reg != null else "res://sceneries/RuinsLevel.tscn"
-	var sl := get_node_or_null("/root/SceneLoader")
-	if sl != null and sl.has_method("start_level_load"):
-		sl.call("start_level_load", scene_path, canonical, Global.play_mode,
-				Global.combat_mission, Global.get_difficulty_name(), false)
-	elif get_tree() != null:
-		get_tree().call_deferred("change_scene_to_file", scene_path)
 
 
 func _open_mobile_records() -> void:
@@ -5442,8 +5411,12 @@ func _build_drone() -> void:
 	var hangar_ws_btn := _button("WORKSHOP" if is_en else "МАЙСТЕРНЯ", 48, false, "secondary")
 	hangar_ws_btn.name = "HangarWorkshopButton"
 	_hangar_workshop_btn = hangar_ws_btn
-	hangar_ws_btn.add_theme_font_size_override("font_size", _fs(13))
-	hangar_ws_btn.custom_minimum_size = Vector2(_ui_sz(120), _fs(48))
+	hangar_ws_btn.icon = MenuIcons.icon_wrench(VoltThemeScript.YELLOW, 18)
+	hangar_ws_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	hangar_ws_btn.expand_icon = false
+	hangar_ws_btn.add_theme_constant_override("h_separation", _gap(6))
+	hangar_ws_btn.add_theme_font_size_override("font_size", _fs(14))
+	hangar_ws_btn.custom_minimum_size = Vector2(_ui_sz(164), _fs(48))
 	hangar_ws_btn.pressed.connect(func(): _open_drone_workshop(_hangar_preview_idx))
 	sel_bar.add_child(hangar_ws_btn)
 
@@ -7244,6 +7217,41 @@ func _build_settings_tab_gfx() -> void:
 	weather_row.add_child(weather_opt)
 	grid.add_child(weather_row)
 
+	# Time of day preset (Day / Dusk / Night / Dawn)
+	var tod_row := HBoxContainer.new()
+	tod_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tod_row.add_child(_label(("TIME:" if is_en else "ЧАС ДОБИ:") if compact \
+			else ("Time of day:" if is_en else "Час доби:"),
+			16 if compact else 17, VoltThemeScript.TEXT))
+	var tod_opt := OptionButton.new()
+	tod_opt.custom_minimum_size = Vector2(_fs(110 if compact else 190), _fs(40))
+	_style_option_button(tod_opt)
+	var tod_items := ["Day (13:00)", "Dusk (17:40)", "Night (23:15)", "Dawn (06:15)"] if is_en \
+			else ["День (13:00)", "Сутінки (17:40)", "Ніч (23:15)", "Світанок (06:15)"]
+	for item in tod_items:
+		tod_opt.add_item(item)
+	var cur_tod := clampi(int(GameSettings.hud_config.get("time_of_day_preset", 0)), 0, 3)
+	var cur_scene := get_tree().current_scene if get_tree() != null else null
+	if cur_scene != null:
+		var dnc: Variant = cur_scene.get("_day_night_cycle")
+		if dnc != null and is_instance_valid(dnc) and dnc.get("current_preset") != null:
+			cur_tod = clampi(int(dnc.get("current_preset")), 0, 3)
+	tod_opt.selected = cur_tod
+	tod_opt.item_selected.connect(func(idx: int):
+		GameSettings.hud_config["time_of_day_preset"] = idx
+		GameSettings.save_hud_config()
+		var sc := get_tree().current_scene if get_tree() != null else null
+		if sc != null:
+			var dnc_live: Variant = sc.get("_day_night_cycle")
+			if dnc_live != null and is_instance_valid(dnc_live) and dnc_live.has_method("set_preset"):
+				dnc_live.call("set_preset", idx)
+				var vm: Variant = sc.get("_vision_material")
+				if vm != null and dnc_live.get("computed_night_gain") != null:
+					vm.set_shader_parameter("night_gain", float(dnc_live.get("computed_night_gain")))
+	)
+	tod_row.add_child(tod_opt)
+	grid.add_child(tod_row)
+
 	# Rain-on-lens FX: hidden and GPU-free outside Rain/Storm or when off.
 	var lens_row := HBoxContainer.new()
 	lens_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7920,6 +7928,8 @@ func _apply_language_in_place() -> void:
 					else ("START SORTIE" if is_en else "ПОЧАТИ ВИЛІТ")
 		if _hero_workshop_btn != null and is_instance_valid(_hero_workshop_btn):
 			_hero_workshop_btn.text = "WORKSHOP" if is_en else "МАЙСТЕРНЯ"
+		if _hero_multiplayer_btn != null and is_instance_valid(_hero_multiplayer_btn):
+			_hero_multiplayer_btn.text = "MULTIPLAYER" if is_en else "МУЛЬТИПЛЕЄР"
 		if _hangar_workshop_btn != null and is_instance_valid(_hangar_workshop_btn):
 			_hangar_workshop_btn.text = "WORKSHOP" if is_en else "МАЙСТЕРНЯ"
 		_update_hero_drone_info(Global.drone_preset)
@@ -8007,6 +8017,7 @@ func _reset_screen_refs() -> void:
 	_hero_play_btn = null
 	_hero_workshop_btn = null
 	_hangar_workshop_btn = null
+	_hero_multiplayer_btn = null
 	_ctrl_dead_lbl = null
 	_ctrl_smooth_lbl = null
 	_hangar_filter_btns.clear()

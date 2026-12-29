@@ -29,6 +29,7 @@ func _run() -> void:
 		"crosshair": true, "status": true,
 		"speed": true, "altitude": true, "heading": true,
 		"sticks": false, "osd": false,
+		"time_of_day_preset": 2,
 	}
 	for key in expected:
 		config.set_value("hud_config", key, expected[key])

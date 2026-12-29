@@ -7,17 +7,23 @@ func _ready() -> void:
 	await get_tree().process_frame
 	Global.play_mode = Global.PlayMode.COMBAT
 	Global.chain_briefing_pending = false
-	Global.drone_preset = 2
-	var packed := load("res://sceneries/VillageLevel.tscn") as PackedScene
+	Global.combat_mission = 3
+	Global.special_mission = 0
+	Global.menu_settings["operator_first_person_launch"] = false
+	Global.drone_preset = 0
+	DroneCatalog.apply(0, false)
+	const Layout := preload("res://scripts/util/hud_layout_manager.gd")
+	Layout.reset_all(false)
+	Layout.set_safe_area_frame_enabled(true, false)
+	Layout.set_global_scale(1.30, false)
+	var packed := load("res://sceneries/RuinsLevel.tscn") as PackedScene
 	var level: Variant = packed.instantiate()
 	get_tree().root.add_child(level)
 	get_tree().current_scene = level
 	await get_tree().create_timer(3.0).timeout
 	get_tree().paused = false
 
-	var pause_canvas: Node = level.get_node_or_null("PauseCanvasLayer")
-	var pause_menu = pause_canvas.get_child(0) if pause_canvas != null \
-			and pause_canvas.get_child_count() > 0 else null
+	var pause_menu = level.get("pause_menu")
 	var ok := true
 	if pause_menu == null:
 		printerr("[PAUSEHUD] FAIL pause menu missing")
@@ -32,6 +38,20 @@ func _ready() -> void:
 	if drone_hud is CanvasItem and not (drone_hud as CanvasItem).visible:
 		printerr("[PAUSEHUD] FAIL drone HUD not visible before pause")
 		ok = false
+
+	var left := level_hud.get_node("TelemetryLeftRow") as Control
+	var badge := level_hud.get_node("MissionBadgeRow") as Control
+	var right := level_hud.get_node("TelemetryRightRow") as Control
+	if left.get_global_rect().intersects(badge.get_global_rect()):
+		printerr("[PAUSEHUD] FAIL telemetry overlaps mission at 130%")
+		ok = false
+	if TouchControls.enabled:
+		var menu := TouchControls.get("_pause_button") as Control
+		var arm := TouchControls.get("_arm_button") as Control
+		if menu == null or arm == null or badge.get_global_rect().intersects(menu.get_global_rect()) \
+				or right.get_global_rect().intersects(arm.get_global_rect()):
+			printerr("[PAUSEHUD] FAIL touch controls missing or overlapping HUD at 130%")
+			ok = false
 
 	# This path triggers suppression twice: once from show_menu(), once from
 	# visibility_changed().  The old implementation saved the hidden state.
