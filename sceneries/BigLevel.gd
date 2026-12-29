@@ -49,6 +49,9 @@ const LivingWorldScript = preload("res://scripts/util/living_world.gd")
 const OperatorLaunchControllerScript := preload("res://scripts/util/operator_launch_controller.gd")
 const FixedWingCatapultScript := preload("res://scripts/util/fixed_wing_catapult.gd")
 const ReflectionProbeStaggerScript := preload("res://scripts/util/reflection_probe_stagger.gd")
+const WindFieldSystemScript := preload("res://scripts/level/wind_field_system.gd")
+const DvrRecorderScript := preload("res://scripts/replay/dvr_flight_recorder.gd")
+const DvrStudioScript := preload("res://scripts/replay/dvr_replay_studio.gd")
 const MAIN_MENU := "res://GUI/MainMenu.tscn"
 const MOBILE_MENU := "res://GUI/mobile/MobileMenu.tscn"
 
@@ -906,6 +909,7 @@ func _ready() -> void:
 	if _has_bomb_sight():
 		call_deferred("_setup_bomber_systems")
 	_setup_reb()
+	_setup_dvr_recorder()
 	_update_hud()
 	_setup_weather()
 	_setup_vision_overlay()
@@ -14004,8 +14008,54 @@ func _on_training_auto_restart() -> void:
 	_respawn_and_rearm()
 
 
-var _wind_accum: float = 0.0
+var _wind_field = WindFieldSystemScript.new()
 var _current_wind_vector: Vector3 = Vector3.ZERO
+var _dvr_recorder: Node = null
+var _dvr_studio: CanvasLayer = null
+
+
+func _setup_dvr_recorder() -> void:
+	if _dvr_recorder != null and is_instance_valid(_dvr_recorder):
+		_dvr_recorder.queue_free()
+	_dvr_recorder = DvrRecorderScript.new()
+	_dvr_recorder.name = "DvrFlightRecorder"
+	add_child(_dvr_recorder)
+	var d := _get_perf_drone()
+	var reb := get_node_or_null("RebSystem")
+	_dvr_recorder.start_session(d, _get_current_map_id(), Global.drone_preset, reb)
+
+
+func has_dvr_replay() -> bool:
+	if _dvr_recorder != null and is_instance_valid(_dvr_recorder) and _dvr_recorder.get_frame_count() > 2:
+		return true
+	return not DvrRecorderScript.latest_clip.is_empty()
+
+
+func open_dvr_replay_studio(on_closed: Callable = Callable()) -> bool:
+	if _dvr_studio != null and is_instance_valid(_dvr_studio):
+		return true
+	var clip: Dictionary = {}
+	if _dvr_recorder != null and is_instance_valid(_dvr_recorder) and _dvr_recorder.get_frame_count() > 2:
+		clip = _dvr_recorder.export_clip_dict()
+		if not clip.is_empty():
+			DvrRecorderScript.latest_clip = clip
+	elif not DvrRecorderScript.latest_clip.is_empty():
+		clip = DvrRecorderScript.latest_clip
+	if clip.is_empty():
+		return false
+	_dvr_studio = DvrStudioScript.new()
+	_dvr_studio.name = "DvrReplayStudio"
+	add_child(_dvr_studio)
+	if not _dvr_studio.open_with_clip(self, clip):
+		_dvr_studio.queue_free()
+		_dvr_studio = null
+		return false
+	_dvr_studio.closed.connect(func():
+		_dvr_studio = null
+		if on_closed.is_valid():
+			on_closed.call()
+	)
+	return true
 
 
 func _update_wind_simulation(delta: float) -> void:
@@ -14013,56 +14063,16 @@ func _update_wind_simulation(delta: float) -> void:
 	if drone_body == null:
 		return
 	if not bool(GameSettings.hud_config.get("wind_sim", true)):
-		_wind_accum = 0.0
+		_wind_field.reset()
 		if _current_wind_vector != Vector3.ZERO:
 			_current_wind_vector = Vector3.ZERO
 			drone_body.set_wind(Vector3.ZERO)
 		return
-	_wind_accum += delta
-	var base_dir := Vector3(0.8, 0.0, 0.6).normalized()
-	var base_speed := 2.0
-	var gust_speed := 1.0
-	var turbulence := 0.2
-	
-	match _weather:
-		1: # Rain
-			base_speed = 7.5
-			gust_speed = 3.5
-			turbulence = 0.8
-		2: # Storm
-			base_speed = 13.0
-			gust_speed = 5.5
-			turbulence = 1.6
-		3: # Night
-			base_speed = 1.6
-			gust_speed = 0.8
-			turbulence = 0.15
-		4: # Dust
-			base_speed = 10.5
-			gust_speed = 4.8
-			turbulence = 1.2
-		_: # Clear
-			base_speed = 2.2
-			gust_speed = 1.0
-			turbulence = 0.2
-	
-	# Altitude boundary layer: wind slows near ground
-	var alt := maxf(drone_body.global_position.y - _ground_y, 0.5)
-	var alt_factor := clampf(log(alt + 1.0) / log(20.0), 0.35, 1.6)
-	
-	# Harmonic gust modulation
-	var gust := sin(_wind_accum * 0.4) * 0.5 + sin(_wind_accum * 1.1) * 0.3 + sin(_wind_accum * 2.7) * 0.2
-	var turb_x := sin(_wind_accum * 3.3 + 1.2) * turbulence
-	var turb_y := cos(_wind_accum * 2.1 + 0.5) * turbulence * 0.4
-	var turb_z := sin(_wind_accum * 4.1 + 2.5) * turbulence
-	
-	# Field wind was reduced after playtests: it should be readable and
-	# physical, not constantly push the aircraft off the line.
-	const WIND_EFFECT_SCALE := 0.65
 	var diff_wind_scale: float = Global.get_difficulty_wind_scale() if Global.play_mode == Global.PlayMode.COMBAT else 1.0
-	var total_speed := (base_speed + gust * gust_speed) * alt_factor * diff_wind_scale * WIND_EFFECT_SCALE
-	_current_wind_vector = base_dir * total_speed \
-			+ Vector3(turb_x, turb_y, turb_z) * diff_wind_scale * WIND_EFFECT_SCALE
+	_current_wind_vector = _wind_field.sample_wind(
+		drone_body.global_position, _ground_y, _weather,
+		_get_current_map_id(), diff_wind_scale, delta
+	)
 	drone_body.set_wind(_current_wind_vector)
 
 

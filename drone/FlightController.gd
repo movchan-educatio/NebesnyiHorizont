@@ -91,6 +91,11 @@ var _bf_base_ki: Array[float] = []
 var _bf_base_kd: Array[float] = []
 var _bf_prev_setpoint: Array[float] = []
 var _bf_prev_throttle := 0.0
+var _last_inertia := Vector3(0.004, 0.007, 0.004)
+var _last_mass := 0.65
+## Latest commanded angular rate setpoints in deg/s (x=pitch, y=yaw, z=roll)
+## for Blackbox DVR telemetry overlay.
+var last_setpoint_deg := Vector3.ZERO
 var _level_inertia_scale := 1.0
 var _is_fixed_wing := false
 ## Slow attitude trim for LEVEL/HORIZON.  Heavy combat airframes carry the
@@ -281,6 +286,8 @@ func throttle_to_motor_pwm(throttle: float) -> float:
 ## Heavier / higher-inertia drones (e.g. 4 kg combat bomber) need
 ## disproportionately stronger P and D to achieve the same rate response.
 func update_pid_for_inertia(drone_inertia: Vector3, drone_mass: float) -> void:
+	_last_inertia = drone_inertia
+	_last_mass = drone_mass
 	# Per-axis inertia scaling relative to the reference 5" quad keeps heavy
 	# airframes damped without causing giant integral windup.
 	var eff_mass := maxf(drone_mass, 0.15)
@@ -292,18 +299,57 @@ func update_pid_for_inertia(drone_inertia: Vector3, drone_mass: float) -> void:
 	var i_boost := clampf(pow(eff_mass / 0.65, 0.24), 1.0, 2.2)
 	_level_inertia_scale = clampf(sqrt(clampf(arm_inertia / 0.005, 0.8, 25.0)) * 0.45 + 0.55, 0.95, 2.6)
 
-	var kp_rp := pid_scale_p * pid_roll_p * scale_rp
-	var ki_rp := pid_scale_i * pid_roll_i * scale_rp * i_boost
-	var kd_rp := pid_scale_d * pid_roll_d * scale_rp
+	var kp_r := pid_scale_p * pid_roll_p * scale_rp
+	var ki_r := pid_scale_i * pid_roll_i * scale_rp * i_boost
+	var kd_r := pid_scale_d * pid_roll_d * scale_rp
+	var kp_p := pid_scale_p * pid_pitch_p * scale_rp
+	var ki_p := pid_scale_i * pid_pitch_i * scale_rp * i_boost
+	var kd_p := pid_scale_d * pid_pitch_d * scale_rp
 	var kp_y := pid_scale_p * pid_yaw_p * scale_y
 	var ki_y := pid_scale_i * pid_yaw_i * scale_y * i_boost
 	var kd_y := pid_scale_d * pid_yaw_d * scale_y
 
 	if pid_controllers.size() > Controller.PITCH_SPEED:
-		pid_controllers[Controller.ROLL_SPEED].set_coefficients(kp_rp, ki_rp, kd_rp)
-		pid_controllers[Controller.PITCH_SPEED].set_coefficients(kp_rp, ki_rp, kd_rp)
+		pid_controllers[Controller.ROLL_SPEED].set_coefficients(kp_r, ki_r, kd_r)
+		pid_controllers[Controller.PITCH_SPEED].set_coefficients(kp_p, ki_p, kd_p)
 		pid_controllers[Controller.YAW_SPEED].set_coefficients(kp_y, ki_y, kd_y)
 	_capture_bf_base()
+
+
+## Applies a BetaflightTuning profile dictionary to all live 960 Hz rate/PID parameters.
+func apply_betaflight_tuning(profile: Dictionary) -> void:
+	if profile.is_empty():
+		return
+	var pr: Variant = profile.get("pid_roll", null)
+	if pr is Array and (pr as Array).size() >= 3:
+		pid_roll_p = clampf(float((pr as Array)[0]), 20.0, 160.0)
+		pid_roll_i = clampf(float((pr as Array)[1]), 5.0, 120.0)
+		pid_roll_d = clampf(float((pr as Array)[2]), 10.0, 110.0)
+	var pp: Variant = profile.get("pid_pitch", null)
+	if pp is Array and (pp as Array).size() >= 3:
+		pid_pitch_p = clampf(float((pp as Array)[0]), 20.0, 160.0)
+		pid_pitch_i = clampf(float((pp as Array)[1]), 5.0, 120.0)
+		pid_pitch_d = clampf(float((pp as Array)[2]), 10.0, 110.0)
+	var py: Variant = profile.get("pid_yaw", null)
+	if py is Array and (py as Array).size() >= 3:
+		pid_yaw_p = clampf(float((py as Array)[0]), 20.0, 160.0)
+		pid_yaw_i = clampf(float((py as Array)[1]), 10.0, 160.0)
+		pid_yaw_d = clampf(float((py as Array)[2]), 5.0, 100.0)
+	if profile.has("tpa_breakpoint"):
+		tpa_breakpoint = clampf(float(profile["tpa_breakpoint"]), 0.40, 0.95)
+	if profile.has("tpa_rate"):
+		tpa_rate = clampf(float(profile["tpa_rate"]), 0.0, 0.85)
+	if profile.has("d_min_ratio"):
+		d_min_ratio = clampf(float(profile["d_min_ratio"]), 0.15, 1.0)
+	if profile.has("anti_gravity_gain"):
+		anti_gravity_gain = clampf(float(profile["anti_gravity_gain"]), 0.0, 5.0)
+	if profile.has("ff_gain"):
+		ff_gain = clampf(float(profile["ff_gain"]), 0.0, 0.025)
+	if profile.has("horizon_threshold"):
+		horizon_threshold = clampf(float(profile["horizon_threshold"]), 0.45, 0.95)
+	if profile.has("horizon_bank_deg"):
+		horizon_bank_deg = clampf(float(profile["horizon_bank_deg"]), 25.0, 75.0)
+	update_pid_for_inertia(_last_inertia, _last_mass)
 
 
 ## Store the current PID gains as the "full" Betaflight values.  D-Min and
@@ -368,6 +414,12 @@ func _betaflight_pid(index: int, setpoint: float, measurement: float,
 	# The PID loop must track the commanded angular rate while the stick is
 	# held.  Without this assignment, only feedforward reacts to stick changes
 	# and the drone stops responding as soon as the stick settles.
+	if index == Controller.PITCH_SPEED:
+		last_setpoint_deg.x = rad_to_deg(setpoint)
+	elif index == Controller.YAW_SPEED:
+		last_setpoint_deg.y = rad_to_deg(setpoint)
+	elif index == Controller.ROLL_SPEED:
+		last_setpoint_deg.z = rad_to_deg(setpoint)
 	pid.set_target(setpoint)
 	var out := pid.get_output(measurement, delta, false)
 

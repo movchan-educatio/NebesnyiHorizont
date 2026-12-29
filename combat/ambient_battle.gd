@@ -7,7 +7,7 @@ extends Node3D
 
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
-const TerrainScript = preload("res://scripts/util/frontline_terrain.gd")
+const TerrainScript = preload("res://scripts/util/terrain_height_query.gd")
 
 var map_name := ""
 var drone: Node3D = null

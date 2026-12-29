@@ -26,7 +26,7 @@ const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
 const HitFxScript = preload("res://combat/hit_fx.gd")
 const DestructionFxScript = preload("res://combat/destruction_fx.gd")
-const FrontlineTerrainScript = preload("res://scripts/util/frontline_terrain.gd")
+const TerrainQueryScript = preload("res://scripts/util/terrain_height_query.gd")
 
 @export var max_health := 55.0
 @export var points := 150
@@ -925,17 +925,17 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 	if scene != null and scene.get("frontline_map") != null:
 		var map := String(scene.get("frontline_map"))
 		if map == "lis_forest_freestyle":
-			var river_ground := FrontlineTerrainScript.FOREST_WATER_Y
+			var river_ground := TerrainQueryScript.FOREST_WATER_Y
 			if scene.has_method("_find_ground_y"):
 				river_ground = float(scene.call("_find_ground_y", to.x, to.z))
-			if FrontlineTerrainScript.forest_is_water(to.x, to.z, river_ground):
+			if TerrainQueryScript.forest_is_water(to.x, to.z, river_ground):
 				return false
 		if map == "ruins":
 			if to.x >= -480.0 and to.x <= 84.0 and absf(to.z - 224.0) < 13.0:
 				return false
 		if not map.is_empty() and map != "airport" and map != "lis_forest_freestyle" and map != "oilrig" and map != "ruins":
-			var cur_h := FrontlineTerrainScript.height_at(map, global_position.x, global_position.z)
-			var next_h := FrontlineTerrainScript.height_at(map, to.x, to.z)
+			var cur_h := TerrainQueryScript.height_at(map, global_position.x, global_position.z)
+			var next_h := TerrainQueryScript.height_at(map, to.x, to.z)
 			var on_bridge := false
 			if map == "industrial":
 				on_bridge = absf(to.x) < 16.5 and absf(to.z + 170.0) < 22.0
@@ -951,11 +951,11 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 				var canal_z := 10.0 + 12.0 * sin(to.x * 0.012)
 				on_bridge = (absf(to.x + 110.0) < 10.5 or absf(to.x - 110.0) < 10.5) \
 						and absf(to.z - canal_z) < 25.0
-				var canal_wl := FrontlineTerrainScript.water_level(map)
+				var canal_wl := TerrainQueryScript.water_level(map)
 				if not on_bridge and canal_wl > -100.0 \
 						and next_h < canal_wl + 0.35 and next_h <= cur_h:
 					return false
-			var wl := FrontlineTerrainScript.water_level(map)
+			var wl := TerrainQueryScript.water_level(map)
 			if not on_bridge and wl > -100.0:
 				if next_h < wl + 0.34 and next_h <= cur_h:
 					return false
@@ -1505,10 +1505,10 @@ func _snap_to_ground() -> void:
 						or absf(global_position.x - 110.0) < 10.5) \
 						and absf(global_position.z - canal_z) < 25.0
 				if on_bridge:
-					global_position.y = maxf(1.15, FrontlineTerrainScript.height_at(
+					global_position.y = maxf(1.15, TerrainQueryScript.height_at(
 							map, global_position.x, global_position.z))
 					return
-			global_position.y = FrontlineTerrainScript.height_at(map,
+			global_position.y = TerrainQueryScript.height_at(map,
 					global_position.x, global_position.z)
 			return
 	if (Engine.get_physics_frames() + abs(get_instance_id())) % 3 != 0:

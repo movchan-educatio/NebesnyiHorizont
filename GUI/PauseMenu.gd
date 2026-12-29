@@ -20,6 +20,7 @@ var btn_controls: Button
 var btn_touch_sticks: Button
 var btn_hud_layout: Button
 var btn_weather: Button
+var btn_dvr_replay: Button
 var btn_quit: Button
 
 var quad_settings: Control = null
@@ -47,6 +48,7 @@ func _ready() -> void:
 	_bind_button(btn_touch_sticks, Callable(self, "_on_touch_sticks_toggled"))
 	_bind_button(btn_hud_layout, Callable(self, "_on_hud_layout_pressed"))
 	_bind_button(btn_weather, Callable(self, "_on_weather_cycle_pressed"))
+	_bind_button(btn_dvr_replay, Callable(self, "_on_dvr_replay_pressed"))
 	_bind_button(btn_quad, Callable(self, "_on_quad_pressed"))
 	if btn_help != null:
 		btn_help.visible = false
@@ -154,20 +156,24 @@ func _apply_military_styling() -> void:
 	btn_weather.name = "ButtonWeather"
 	vbox.add_child(btn_weather)
 
+	btn_dvr_replay = Button.new()
+	btn_dvr_replay.name = "ButtonDvrReplay"
+	vbox.add_child(btn_dvr_replay)
+
 	btn_quit = Button.new()
 	btn_quit.name = "ButtonQuit"
 	vbox.add_child(btn_quit)
 
-	# Ensure clean order: header -> title -> resume -> switch_drone -> controls -> touch_sticks -> hud_layout -> weather -> quad -> options -> main_menu -> quit
-	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu, btn_quit]
+	# Ensure clean order: header -> title -> resume -> switch_drone -> dvr_replay -> controls -> touch_sticks -> hud_layout -> weather -> quad -> options -> main_menu -> quit
+	var desired_order := [header, title_lbl, btn_resume, btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu, btn_quit]
 	var order_idx := 0
 	for el in desired_order:
 		if el != null and el.get_parent() == vbox:
 			vbox.move_child(el, order_idx)
 			order_idx += 1
 
-	var pause_btn_height := 84.0 if mobile_ui else 46.0
-	var btn_list := [btn_resume, btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu, btn_quit]
+	var pause_btn_height := 72.0 if mobile_ui else 44.0
+	var btn_list := [btn_resume, btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu, btn_quit]
 
 	for b in btn_list:
 		if b != null:
@@ -200,6 +206,10 @@ func _apply_military_styling() -> void:
 	btn_weather.icon = MenuIcons.icon_camera(sec_icon_col, 22 if mobile_ui else 18)
 	btn_weather.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
+	btn_dvr_replay.text = "  DVR REPLAY & BLACKBOX" if MenuUI.is_english() else "  DVR РЕПЛЕЙ ТА BLACKBOX"
+	btn_dvr_replay.icon = MenuIcons.icon_camera(VoltThemeScript.YELLOW if mobile_ui else Color(0.36, 0.85, 1.0), 22 if mobile_ui else 18)
+	btn_dvr_replay.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
 	btn_quad.text = "  РЕЙТИ ТА ЕКСПО БОРТУ"
 	btn_quad.icon = MenuIcons.icon_rates(sec_icon_col, 22 if mobile_ui else 18)
 	btn_quad.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -230,7 +240,7 @@ func _apply_military_styling() -> void:
 	if mobile_ui:
 		VoltThemeScript.apply_button_variant(btn_resume, "primary", 14)
 		btn_resume.add_theme_font_override("font", VoltThemeScript.font_display())
-		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu]:
 			VoltThemeScript.apply_button_variant(b, "secondary", 12)
 		VoltThemeScript.apply_button_variant(btn_quit, "danger", 12)
 	else:
@@ -251,7 +261,7 @@ func _apply_military_styling() -> void:
 				Color(0.32, 0.48, 0.38, 0.6), 1, 12, 16, 8)
 		var def_hover := MenuUI.feel_style(Color(0.08, 0.15, 0.11, 0.96),
 				Color(0.45, 0.65, 0.50, 0.85), 1, 12, 16, 8)
-		for b in [btn_switch_drone, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu]:
+		for b in [btn_switch_drone, btn_dvr_replay, btn_controls, btn_touch_sticks, btn_hud_layout, btn_weather, btn_quad, btn_options, btn_main_menu]:
 			b.add_theme_stylebox_override("normal", def_style)
 			b.add_theme_stylebox_override("hover", def_hover)
 			b.add_theme_stylebox_override("focus", def_hover)
@@ -269,9 +279,12 @@ func _apply_military_styling() -> void:
 
 func _on_visibility_changed() -> void:
 	if visible:
+		var cur_scene := get_tree().current_scene
 		if btn_switch_drone != null:
-			var cur_scene := get_tree().current_scene
 			btn_switch_drone.visible = cur_scene != null and cur_scene.has_method("open_drone_switcher")
+		if btn_dvr_replay != null:
+			btn_dvr_replay.visible = cur_scene != null and cur_scene.has_method("has_dvr_replay") \
+					and bool(cur_scene.call("has_dvr_replay"))
 		MenuUI.localize_tree(self)
 	if visible or (quad_settings != null and quad_settings.visible) or (options_menu != null and options_menu.visible) or (mobile_menu != null and mobile_menu.visible):
 		_set_flight_hud_suppressed(true)
@@ -570,6 +583,17 @@ func _on_controls_pressed() -> void:
 		var opts := _ensure_options_menu()
 		if opts != null:
 			opts.visible = true
+
+
+func _on_dvr_replay_pressed() -> void:
+	var scene := get_tree().current_scene if get_tree() != null else null
+	if scene == null or not scene.has_method("open_dvr_replay_studio"):
+		return
+	show_menu(false)
+	_set_flight_hud_suppressed(true)
+	var opened := bool(scene.call("open_dvr_replay_studio", Callable(self, "_on_sub_menu_closed")))
+	if not opened:
+		show_menu(true)
 
 
 func _on_switch_drone_pressed() -> void:

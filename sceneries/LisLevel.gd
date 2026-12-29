@@ -153,6 +153,10 @@ func _load_map_async() -> void:
 			_weather,
 			QualityManager.get_active_level(),
 			QualityManager.is_eco_mode())
+	if _map_instance != null:
+		var scatter_done := _map_instance.get_node_or_null("ScatterMultiMesh")
+		if scatter_done != null and scatter_done.has_method("release_transient_build_caches"):
+			scatter_done.call("release_transient_build_caches")
 	var t_aaa := Time.get_ticks_msec() - t_l
 	print("[LOAD_TIMING] Lis total=%dms super_load=%dms build=%dms ring=%dms cc0=%dms water=%dms aaa=%dms" % [
 		Time.get_ticks_msec() - t_l0, t_sup, t_bld, t_ring, t_cc0, t_wat, t_aaa
@@ -196,6 +200,10 @@ func _load_map() -> void:
 			_weather,
 			QualityManager.get_active_level(),
 			QualityManager.is_eco_mode())
+	if _map_instance != null:
+		var scatter_done := _map_instance.get_node_or_null("ScatterMultiMesh")
+		if scatter_done != null and scatter_done.has_method("release_transient_build_caches"):
+			scatter_done.call("release_transient_build_caches")
 
 
 func _prepare_outer_ground() -> void:

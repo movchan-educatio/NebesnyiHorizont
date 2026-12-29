@@ -110,7 +110,7 @@ const CombatSfxScript = preload("res://combat/sfx.gd")
 const EnemyMarkingsScript = preload("res://combat/enemy_markings.gd")
 const HitFxScript = preload("res://combat/hit_fx.gd")
 const DestructionFxScript = preload("res://combat/destruction_fx.gd")
-const FrontlineTerrainScript = preload("res://scripts/util/frontline_terrain.gd")
+const TerrainQueryScript = preload("res://scripts/util/terrain_height_query.gd")
 
 @export var fire_range := 78.0
 @export var tracer_damage := 6.0
@@ -2474,7 +2474,7 @@ func _avoid_structures(pos: Vector3, pad: float = 3.0) -> Vector3:
 	# create new dead ends, so these zones are air-only.
 	if not _is_air():
 		return pos
-	var exclusions: Array[Dictionary] = FrontlineTerrainScript.structure_exclusions()
+	var exclusions: Array[Dictionary] = TerrainQueryScript.structure_exclusions()
 	if exclusions.is_empty():
 		return pos
 	var out := pos
@@ -2526,7 +2526,7 @@ func _structure_ceiling(pos: Vector3) -> float:
 	if not _is_air():
 		return 0.0
 	var best := 0.0
-	for zone in FrontlineTerrainScript.structure_exclusions():
+	for zone in TerrainQueryScript.structure_exclusions():
 		var c: Vector2 = zone.get("center", Vector2.ZERO)
 		var h: Vector2 = zone.get("half", Vector2.ZERO)
 		if absf(pos.x - c.x) < h.x + 10.0 and absf(pos.z - c.y) < h.y + 10.0:
@@ -2648,7 +2648,7 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 	# Hero Hall bounding box hard avoidance: vehicles must NEVER drive through or clip factory hall walls
 	var map := _frontline_map()
 	if map != "":
-		var site: Dictionary = FrontlineTerrainScript.HALL_SITES.get(map, {})
+		var site: Dictionary = TerrainQueryScript.hall_site(map)
 		if not site.is_empty():
 			var hc: Vector2 = site["center"]
 			var hh: Vector2 = site["half"]
@@ -2660,7 +2660,7 @@ func _is_path_blocked(forward: Vector3, dist: float) -> bool:
 	# Registered large structures (forge workshops, plant, etc.).  Look ahead
 	# by the same bumper margin so the existing whisker steering detours around
 	# them early instead of the vehicle ending up stuck against a wall.
-	for zone in FrontlineTerrainScript.structure_exclusions():
+	for zone in TerrainQueryScript.structure_exclusions():
 		var test_pos := global_position + forward * probe_dist
 		var zc: Vector2 = zone.get("center", Vector2.ZERO)
 		var zh: Vector2 = zone.get("half", Vector2.ZERO)
@@ -3296,22 +3296,22 @@ func _is_water_hazard(x: float, z: float) -> bool:
 	if fmap.is_empty() or fmap == "airport" or fmap == "ruins":
 		return false
 	if fmap == "lis_forest_freestyle":
-		return FrontlineTerrainScript.forest_is_water(x, z, _ground_y(x, z))
-	var h := FrontlineTerrainScript.height_at(fmap, x, z)
+		return TerrainQueryScript.forest_is_water(x, z, _ground_y(x, z))
+	var h := TerrainQueryScript.height_at(fmap, x, z)
 	if fmap == "promzona_plavni":
 		var canal_z := 10.0 + 12.0 * sin(x * 0.012)
 		var on_canal_bridge := (absf(x + 110.0) < 10.5 or absf(x - 110.0) < 10.5) \
 				and absf(z - canal_z) < 25.0
 		if on_canal_bridge:
 			return false
-		var canal_wl := FrontlineTerrainScript.water_level(fmap)
+		var canal_wl := TerrainQueryScript.water_level(fmap)
 		return canal_wl > -100.0 and h < canal_wl + 0.35
 	if fmap == "industrial":
 		var on_bridge := absf(x) < 18.0
 		var riv_z := -170.0 + 10.0 * sin(x * 0.015)
 		if not on_bridge and absf(z - riv_z) < 15.0 and h < -1.85:
 			return true
-	var wl := FrontlineTerrainScript.water_level(fmap)
+	var wl := TerrainQueryScript.water_level(fmap)
 	if wl < -100.0:
 		return false
 	var depth_pad := 0.38
@@ -3368,11 +3368,11 @@ func _terrain_ground(x: float, z: float) -> Dictionary:
 				and absf(z - canal_z) < 25.0
 		if on_canal_bridge:
 			return {"y": 1.15, "normal": Vector3.UP}
-	var y := FrontlineTerrainScript.height_at(map, x, z)
-	var dx := FrontlineTerrainScript.height_at(map, x + 1.5, z) \
-			- FrontlineTerrainScript.height_at(map, x - 1.5, z)
-	var dz := FrontlineTerrainScript.height_at(map, x, z + 1.5) \
-			- FrontlineTerrainScript.height_at(map, x, z - 1.5)
+	var y := TerrainQueryScript.height_at(map, x, z)
+	var dx := TerrainQueryScript.height_at(map, x + 1.5, z) \
+			- TerrainQueryScript.height_at(map, x - 1.5, z)
+	var dz := TerrainQueryScript.height_at(map, x, z + 1.5) \
+			- TerrainQueryScript.height_at(map, x, z - 1.5)
 	var n := Vector3(-dx, 3.0, -dz).normalized()
 	return {"y": y, "normal": n}
 

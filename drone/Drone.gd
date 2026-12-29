@@ -7,6 +7,8 @@ signal transform_updated(transform)
 
 const DOWNWASH_RIPPLE_SHADER: Shader = preload("res://shaders/downwash_ripple.gdshader")
 const ExplosionScript = preload("res://combat/explosion.gd")
+const EngineeringSpecScript = preload("res://workshop/scripts/drone_engineering_spec.gd")
+const BetaflightTuningScript = preload("res://workshop/scripts/betaflight_tuning.gd")
 const DOWNWASH_MAX_ALT := 4.0
 const DOWNWASH_RIPPLE_POOL_SIZE := 4
 
@@ -224,6 +226,15 @@ const PHYSICS_PROFILES := {
 }
 var physics_class := "5inch"
 var propwash_gain := 1.0
+## Aerodynamics 2.0: live Vortex Ring State intensity (0..1) on rapid vertical descent.
+var vrs_intensity: float = 0.0
+var _vrs_phase: float = 0.0
+## Workshop Pro active custom engineering telemetry flags.
+var engineering_custom_active: bool = false
+var engineering_ew_immune: bool = false
+var engineering_thermal_capable: bool = false
+var engineering_vtx_range_m: float = 680.0
+var _engineering_drag_mult: float = 1.0
 
 ## World-space force collected from outside the flight model (rotor wash,
 ## explosions). The custom integrator consumes and clears it every step, so
@@ -1183,6 +1194,29 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			var ang_local: Vector3 = basis.inverse() * ang_vel
 			_step_torque += basis * (micro * wash_env * wash_scale * 0.035 \
 					- ang_local * wash_env * 0.004) * mass
+
+		# 5b. Aerodynamics 2.0 — Vortex Ring State (VRS): descending rapidly
+		# straight through own downwash with low horizontal airspeed causes
+		# unsteady thrust loss and roll/pitch buffet; pitching horizontally exits it.
+		var vrs_target := 0.0
+		if not is_fixed_wing and not is_jet and not on_ground and flight_controller.state_armed:
+			var rel_air := lin_vel - wind_velocity
+			var sink_rate := -rel_air.y
+			var horiz_air := Vector2(rel_air.x, rel_air.z).length()
+			if sink_rate > 3.6 and horiz_air < 3.8 and throttle_cmd > 0.14:
+				var sink_k := clampf((sink_rate - 3.6) / 5.5, 0.0, 1.0)
+				var horiz_escape := clampf(1.0 - (horiz_air / 3.8), 0.0, 1.0)
+				vrs_target = sink_k * horiz_escape * clampf(throttle_cmd / 0.35, 0.0, 1.0)
+		vrs_intensity = lerpf(vrs_intensity, vrs_target, clampf(dt * 8.0, 0.0, 1.0))
+		if vrs_intensity > 0.02:
+			_vrs_phase += dt
+			var vrs_lift_loss := vrs_intensity * 0.22 * weight * clampf(throttle_cmd, 0.15, 1.0)
+			_step_force -= basis.y * vrs_lift_loss
+			var vrs_buffet := Vector3(
+				sin(_vrs_phase * 29.0) + 0.45 * cos(_vrs_phase * 47.0),
+				0.28 * sin(_vrs_phase * 19.0 + 1.1),
+				cos(_vrs_phase * 33.0) + 0.45 * sin(_vrs_phase * 53.0))
+			_step_torque += basis * (vrs_buffet * vrs_intensity * propwash_gain * mass * 0.14)
 		
 		# Integrate forces and velocities
 		var a := _step_force * state.inverse_mass + Vector3(0, -9.81, 0)
@@ -1881,6 +1915,53 @@ func apply_preset_physics(p: Dictionary) -> void:
 		flight_controller.set("_is_fixed_wing", is_fixed_wing)
 		flight_controller.set_hover_thrust(mass / 4.0 * 9.81)
 	repair_propellers()
+	apply_engineering_and_betaflight(current_preset_index)
+
+
+## Applies saved Workshop Pro functional hardware spec & Betaflight 4.5 PID profile.
+func apply_engineering_and_betaflight(preset_index: int) -> void:
+	engineering_custom_active = false
+	engineering_ew_immune = false
+	engineering_thermal_capable = false
+	engineering_vtx_range_m = 680.0
+	_engineering_drag_mult = 1.0
+
+	var patch := EngineeringSpecScript.get_active_flight_patch(preset_index)
+	if not patch.is_empty():
+		engineering_custom_active = true
+		dry_mass = float(patch.get("dry_g", dry_mass * 1000.0)) / 1000.0
+		battery_mass = float(patch.get("battery_g", battery_mass * 1000.0)) / 1000.0
+		target_max_twr = float(patch.get("twr", target_max_twr))
+		battery_cells = int(patch.get("battery_cells", battery_cells))
+		battery_capacity_mah = float(patch.get("battery_mah", battery_capacity_mah))
+		battery_chemistry = int(patch.get("battery_chemistry", battery_chemistry))
+		battery_internal_resistance = float(patch.get("battery_resistance", battery_internal_resistance))
+		battery_max_current = float(patch.get("battery_max_current", battery_max_current))
+		battery_voltage = battery_cell_voltage_rest * float(battery_cells)
+		battery_cell_voltage = battery_cell_voltage_rest
+		base_cog_offset = Vector3(0.0, float(patch.get("cog_y_mm", 0.0)) / 1000.0, 0.0)
+		_engineering_drag_mult = float(patch.get("drag_mult", 1.0))
+		projected_area *= _engineering_drag_mult
+		propwash_gain *= float(patch.get("propwash_mult", 1.0))
+		engineering_ew_immune = bool(patch.get("ew_immune", false))
+		engineering_thermal_capable = bool(patch.get("thermal_capable", false))
+		engineering_vtx_range_m = float(patch.get("vtx_range_m", 680.0))
+		var rpm_mult := float(patch.get("rpm_accel_mult", 1.0))
+		var brake_mult := float(patch.get("esc_brake_mult", 1.0))
+		for motor in motors:
+			if motor == null:
+				continue
+			motor.RPM_ACCELERATION *= rpm_mult
+			motor.ESC_BRAKING *= brake_mult
+			motor.max_rpm_change = motor.MAX_TORQUE * motor.RPM_ACCELERATION
+		recalculate_mass_and_inertia()
+		thrust_scale = clampf((mass / THRUST_REFERENCE_MASS) * float(patch.get("thrust_mult", 1.0)), 0.35, 5.2)
+		if flight_controller != null:
+			flight_controller.set_hover_thrust(mass / 4.0 * 9.81)
+
+	if flight_controller != null and flight_controller.has_method("apply_betaflight_tuning"):
+		if BetaflightTuningScript.has_profile(preset_index):
+			flight_controller.call("apply_betaflight_tuning", BetaflightTuningScript.get_profile(preset_index))
 
 
 ## Measure the installed propeller set's static thrust at full RPM and keep it

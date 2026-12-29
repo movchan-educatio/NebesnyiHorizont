@@ -60,6 +60,13 @@ const FIBER_SPOOL_LIMIT_M := 2500.0
 var fiber_optic_active := false
 var fiber_snapped := false
 var fiber_remaining_m := FIBER_SPOOL_LIMIT_M
+var fiber_deployed_m := 0.0
+var fiber_tension := 0.0
+var fiber_snag_count := 0
+var _fiber_prev_pos := Vector3.ZERO
+var _fiber_has_prev := false
+var _fiber_anchor_pos := Vector3.ZERO
+var _fiber_snag_timer := 0.0
 
 var _drone: Node3D = null
 var _radio: Node = null
@@ -204,14 +211,22 @@ func _physics_process(delta: float) -> void:
 			emit_signal("link_updated", 0.0)
 			return
 		fiber_optic_active = true
+		_update_fiber_tether_physics(delta, drone_pos)
+		if fiber_snapped:
+			return
 		if not _unlimited_applied:
 			_apply_unlimited_link()
 		return
 	fiber_optic_active = false
 	_unlimited_applied = false
 
-	# 1. Free-space distance loss.
-	var distance_lq := clampf(1.0 - distance_m / maxf(base_range_m, 1.0), 0.0, 1.0)
+	# 1. Free-space distance loss (respects Workshop Pro VTX link upgrades).
+	var eff_range := base_range_m
+	if _drone != null and is_instance_valid(_drone) and _drone.get("engineering_vtx_range_m") != null:
+		var custom_r := float(_drone.get("engineering_vtx_range_m"))
+		if custom_r > 100.0:
+			eff_range = custom_r
+	var distance_lq := clampf(1.0 - distance_m / maxf(eff_range, 1.0), 0.0, 1.0)
 
 	# 2. Terrain / tree-line occlusion.  The ray goes from the pilot antenna
 	# to the drone; a hit means the picture is behind a hill or a tree line.
@@ -307,12 +322,56 @@ func _read_reb_zones_enabled() -> bool:
 
 
 func is_fiber_optic_enabled() -> bool:
+	if _drone != null and is_instance_valid(_drone):
+		var ew_val: Variant = _drone.get("engineering_ew_immune")
+		if ew_val is bool and bool(ew_val):
+			return true
 	var global_node := _global_node if _global_node != null else get_node_or_null("/root/Global")
 	if global_node == null:
 		return false
 	_global_node = global_node
 	var ms = global_node.get("menu_settings")
 	return ms is Dictionary and bool((ms as Dictionary).get("fiber_optic_mode", false))
+
+
+## Physical fiber-optic tether model: tracks real accumulated flight path from
+## spool, checks periodic snag/wrap bends against obstacles, raises tension
+## under high-speed sharp turns around cover, and snaps if spool depletes or
+## tension exceeds breaking limit.
+func _update_fiber_tether_physics(delta: float, drone_pos: Vector3) -> void:
+	if not _fiber_has_prev:
+		_fiber_prev_pos = drone_pos
+		_fiber_anchor_pos = home_position + Vector3.UP * antenna_height
+		_fiber_has_prev = true
+		return
+	var step_vec := drone_pos - _fiber_prev_pos
+	var step_dist := step_vec.length()
+	_fiber_prev_pos = drone_pos
+	if step_dist > 0.02 and step_dist < 40.0:
+		fiber_deployed_m += step_dist
+		fiber_remaining_m = maxf(FIBER_SPOOL_LIMIT_M - fiber_deployed_m, 0.0)
+	if fiber_remaining_m <= 0.0:
+		fiber_tension = 1.0
+		trigger_fiber_snap("spool_depleted")
+		return
+
+	var speed := step_dist / maxf(delta, 0.001)
+	var target_tension := clampf(speed / 55.0, 0.0, 0.35)
+	_fiber_snag_timer -= delta
+	if _fiber_snag_timer <= 0.0:
+		_fiber_snag_timer = 0.25
+		if _fiber_anchor_pos.distance_to(drone_pos) > 8.0:
+			var clear := _line_of_sight(_fiber_anchor_pos, drone_pos)
+			if not clear:
+				fiber_snag_count += 1
+				# Record approximate bend anchor midway toward obstacle
+				_fiber_anchor_pos = _fiber_anchor_pos.lerp(drone_pos, 0.45)
+	if fiber_snag_count > 0:
+		var bend_factor := clampf(float(fiber_snag_count) * 0.16, 0.0, 0.65)
+		target_tension = clampf(target_tension + bend_factor * clampf(speed / 24.0, 0.2, 1.4), 0.0, 1.0)
+	fiber_tension = lerpf(fiber_tension, target_tension, clampf(delta * 4.0, 0.0, 1.0))
+	if fiber_tension >= 0.98 and speed > 28.0:
+		trigger_fiber_snap("tether_snag_break")
 
 
 func trigger_fiber_snap(_reason: String = "") -> void:
@@ -339,6 +398,11 @@ func trigger_fiber_snap(_reason: String = "") -> void:
 func reset_fiber_state() -> void:
 	fiber_snapped = false
 	fiber_remaining_m = FIBER_SPOOL_LIMIT_M
+	fiber_deployed_m = 0.0
+	fiber_tension = 0.0
+	fiber_snag_count = 0
+	_fiber_has_prev = false
+	_fiber_anchor_pos = home_position + Vector3.UP * antenna_height
 	_unlimited_applied = false
 	if is_fiber_optic_enabled():
 		fiber_optic_active = true

@@ -72,6 +72,14 @@ static func clear_static_caches() -> void:
 	_s_terr_heights = PackedFloat32Array()
 
 
+## Releases transient build data (parsed scatter JSON + proto lookup) once
+## ScatterMultiMesh and LisAaaVisuals have finished instantiating their MultiMeshes.
+static func release_transient_build_caches() -> void:
+	_s_scatter_groups.clear()
+	_s_mesh_cache.clear()
+	_s_crown_offsets.clear()
+
+
 static func _mesh_tri_metric(m: Mesh) -> int:
 	if m == null:
 		return 0
@@ -170,7 +178,7 @@ func _meshes_for(mid: String) -> Array[Mesh]:
 	if not ResourceLoader.exists(path):
 		_s_mesh_cache[mid] = out
 		return out
-	var packed: PackedScene = load(path)
+	var packed: PackedScene = ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
 	if packed == null:
 		_s_mesh_cache[mid] = out
 		return out

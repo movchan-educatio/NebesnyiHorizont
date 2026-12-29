@@ -5,6 +5,8 @@ extends RefCounted
 ## mission retries, and menu transitions.
 ## Uses ResourceLoader.has_cached() so we never force-load unused map scripts.
 
+const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
+
 static var _active_map_id: String = ""
 static var _switch_count: int = 0
 
@@ -100,9 +102,10 @@ static func release_flight_visuals() -> void:
 
 
 static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = false) -> void:
-	var same_map_reload := (not force_purge_all) and (not next_map_id.is_empty()) and (next_map_id == _active_map_id)
+	var canonical_next := next_map_id if (next_map_id.is_empty() or next_map_id == "menu") else MapRegistryScript.normalize_id(next_map_id)
+	var same_map_reload := (not force_purge_all) and (not canonical_next.is_empty()) and (canonical_next == _active_map_id)
 	on_level_exit(_active_map_id, not same_map_reload)
-	var entering_flight := not next_map_id.is_empty() and next_map_id != "menu"
+	var entering_flight := not canonical_next.is_empty() and canonical_next != "menu"
 	if entering_flight:
 		_call_if_cached("res://scripts/util/MenuDioramaStage.gd", "clear_caches")
 		var ml := Engine.get_main_loop()
@@ -111,7 +114,7 @@ static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = 
 			if dc != null and dc.has_method("trim_model_cache"):
 				dc.call("trim_model_cache", 2)
 	if force_purge_all:
-		if next_map_id == "menu" and (OS.has_feature("mobile") or OS.get_environment("MOBILE_UI") == "1" or OS.get_environment("QA_SIMULATE_IOS") == "1"):
+		if canonical_next == "menu" and (OS.has_feature("mobile") or OS.get_environment("MOBILE_UI") == "1" or OS.get_environment("QA_SIMULATE_IOS") == "1"):
 			release_flight_visuals()
 		for m in ALL_MAP_IDS:
 			_purge_map_caches(m)
@@ -121,12 +124,12 @@ static func prepare_for_map_switch(next_map_id: String, force_purge_all: bool = 
 		# geometry/texture caches so restarts complete cleanly without rebuilding.
 		_purge_map_caches(_active_map_id)
 		_purge_shared_caches(false)
-	_active_map_id = next_map_id
+	_active_map_id = canonical_next
 	_switch_count += 1
 
 
 static func set_active_map_id(map_id: String) -> void:
-	_active_map_id = map_id
+	_active_map_id = map_id if (map_id.is_empty() or map_id == "menu") else MapRegistryScript.normalize_id(map_id)
 
 
 static func get_active_map_id() -> String:

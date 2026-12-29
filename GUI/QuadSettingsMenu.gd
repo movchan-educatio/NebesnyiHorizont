@@ -53,6 +53,11 @@ var _dz_slider: HSlider = null
 var _dz_val: Label = null
 var _sm_slider: HSlider = null
 var _sm_val: Label = null
+const BetaflightTuningScript := preload("res://workshop/scripts/betaflight_tuning.gd")
+var _bf_profile: Dictionary = {}
+var _bf_preset_btns: Dictionary = {}
+var _bf_sliders: Dictionary = {}
+var _bf_code_edit: LineEdit = null
 
 
 func _ui_text(uk: String, en: String) -> String:
@@ -81,6 +86,7 @@ func _ready() -> void:
 	_build_flight_preset_strip()
 	_build_left_telemetry_card()
 	_build_stick_tuning_section()
+	_build_betaflight_lab_section()
 	if not Controls.settings_updated.is_connected(_sync_stick_tuning_ui):
 		Controls.settings_updated.connect(_sync_stick_tuning_ui)
 
@@ -332,6 +338,120 @@ func _build_stick_tuning_section() -> void:
 	quad_grid.add_child(_sm_val)
 	_sm_slider.value_changed.connect(_on_sm_changed)
 	_sync_stick_tuning_ui()
+
+
+func _build_betaflight_lab_section() -> void:
+	if quad_grid == null:
+		return
+	_bf_profile = BetaflightTuningScript.get_profile(Global.drone_preset)
+	quad_grid.add_child(MenuUI.body(
+			_ui_text("BETAFLIGHT 4.5 PRO LAB", "BETAFLIGHT 4.5 PRO LAB"),
+			13, MenuUI.WARN_AMBER))
+	quad_grid.add_child(MenuUI.body("", 13, MenuUI.TEXT))
+	quad_grid.add_child(MenuUI.body("", 13, MenuUI.TEXT))
+
+	quad_grid.add_child(MenuUI.body(_ui_text("Профіль PID:", "PID Profile:"), 13, MenuUI.TEXT))
+	var preset_row := HBoxContainer.new()
+	preset_row.add_theme_constant_override("separation", 6)
+	quad_grid.add_child(preset_row)
+	_bf_preset_btns.clear()
+	for row in BetaflightTuningScript.PRESETS:
+		var pid := str(row["id"])
+		var btn := Button.new()
+		btn.text = str(row["en" if MenuUI.is_english() else "ua"]).split(" ")[0]
+		btn.custom_minimum_size = Vector2(0, 30)
+		btn.pressed.connect(func(): _apply_bf_preset(pid))
+		preset_row.add_child(btn)
+		_bf_preset_btns[pid] = btn
+	quad_grid.add_child(MenuUI.body("BF4.5", 12, MenuUI.FPV_CYAN))
+
+	_bf_sliders.clear()
+	_add_bf_grid_slider("tpa_rate", _ui_text("TPA зниження:", "TPA Rate:"), 0.0, 0.85, 0.01, "%.2f")
+	_add_bf_grid_slider("d_min_ratio", _ui_text("D-Min:", "D-Min Ratio:"), 0.15, 1.0, 0.01, "%.2f")
+	_add_bf_grid_slider("anti_gravity_gain", _ui_text("Anti-Gravity:", "Anti-Gravity:"), 0.0, 5.0, 0.1, "%.1f")
+	_add_bf_grid_slider("ff_gain", _ui_text("Feedforward:", "Feedforward:"), 0.0, 0.025, 0.001, "%.3f")
+
+	quad_grid.add_child(MenuUI.body(_ui_text("Код BF1:", "BF1 Code:"), 13, MenuUI.TEXT))
+	_bf_code_edit = LineEdit.new()
+	_bf_code_edit.text = BetaflightTuningScript.encode_code(_bf_profile)
+	_bf_code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quad_grid.add_child(_bf_code_edit)
+	var imp_btn := Button.new()
+	imp_btn.text = _ui_text("Імп.", "Load")
+	imp_btn.pressed.connect(_on_bf_import_pressed)
+	quad_grid.add_child(imp_btn)
+
+
+func _add_bf_grid_slider(key: String, label_txt: String, min_v: float, max_v: float, step_v: float, fmt: String) -> void:
+	quad_grid.add_child(MenuUI.body(label_txt, 13, MenuUI.TEXT))
+	var sl := HSlider.new()
+	sl.min_value = min_v
+	sl.max_value = max_v
+	sl.step = step_v
+	sl.value = float(_bf_profile.get(key, min_v))
+	sl.custom_minimum_size = Vector2(180, 0)
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quad_grid.add_child(sl)
+	var vl := MenuUI.body(fmt % sl.value, 13, MenuUI.FPV_CYAN)
+	vl.custom_minimum_size = Vector2(70, 0)
+	quad_grid.add_child(vl)
+	sl.value_changed.connect(func(v: float):
+		if _syncing_ui:
+			return
+		vl.text = fmt % v
+		_bf_profile[key] = v
+		_bf_profile["preset_id"] = "custom"
+		_commit_bf_profile_live()
+	)
+	_bf_sliders[key] = [sl, vl, fmt]
+
+
+func _apply_bf_preset(preset_id: String) -> void:
+	_bf_profile = BetaflightTuningScript.get_preset_profile(preset_id)
+	_syncing_ui = true
+	for k in _bf_sliders.keys():
+		var pair: Array = _bf_sliders[k]
+		var val := float(_bf_profile.get(k, 0.0))
+		(pair[0] as HSlider).set_value_no_signal(val)
+		(pair[1] as Label).text = str(pair[2]) % val
+	_syncing_ui = false
+	_commit_bf_profile_live()
+	BetaflightTuningScript.sync_rates_to_quad_settings(_bf_profile)
+	update_RatesGUI()
+	rate_graph.set_rates(Vector3(pitch_slider.value, roll_slider.value, yaw_slider.value),
+			Vector3(pitch_expo_slider.value, roll_expo_slider.value, yaw_expo_slider.value))
+
+
+func _on_bf_import_pressed() -> void:
+	if _bf_code_edit == null:
+		return
+	var res := BetaflightTuningScript.decode_code(_bf_code_edit.text)
+	if not bool(res.get("ok", false)):
+		return
+	_bf_profile = res["profile"] as Dictionary
+	_syncing_ui = true
+	for k in _bf_sliders.keys():
+		var pair: Array = _bf_sliders[k]
+		var val := float(_bf_profile.get(k, 0.0))
+		(pair[0] as HSlider).set_value_no_signal(val)
+		(pair[1] as Label).text = str(pair[2]) % val
+	_syncing_ui = false
+	_commit_bf_profile_live()
+	BetaflightTuningScript.sync_rates_to_quad_settings(_bf_profile)
+	update_RatesGUI()
+
+
+func _commit_bf_profile_live() -> void:
+	BetaflightTuningScript.save_profile(Global.drone_preset, _bf_profile)
+	if _bf_code_edit != null and is_instance_valid(_bf_code_edit):
+		_bf_code_edit.text = BetaflightTuningScript.encode_code(_bf_profile)
+	var tree := get_tree()
+	if tree != null:
+		var d := tree.get_first_node_in_group("player_drone")
+		if d != null and d.get("flight_controller") != null:
+			var fc: Node = d.get("flight_controller")
+			if fc != null and fc.has_method("apply_betaflight_tuning"):
+				fc.call("apply_betaflight_tuning", _bf_profile)
 
 
 func _sync_stick_tuning_ui() -> void:

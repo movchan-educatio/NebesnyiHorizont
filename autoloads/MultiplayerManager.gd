@@ -15,6 +15,7 @@ signal error_received(message: String)
 
 const MenuUI := preload("res://GUI/ui/MenuUI.gd")
 const KeyStoreScript := preload("res://addons/GD-Sync/Scripts/KeyStore.gd")
+const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
 
 const MODE_ONLINE := "online"
 const MODE_LAN := "lan"
@@ -23,15 +24,19 @@ const MAX_ROOM_PLAYERS := 8
 
 const MAP_SCENES := {
 	"airport": "res://sceneries/AirportLevel.tscn",
+	"lis_forest_freestyle": "res://sceneries/LisLevel.tscn",
 	"lis": "res://sceneries/LisLevel.tscn",
 	"ruins": "res://sceneries/RuinsLevel.tscn",
+	"oilrig": "res://sceneries/OilRigLevel.tscn",
 	"oil_rig": "res://sceneries/OilRigLevel.tscn",
 }
 
 const MAP_LABELS := {
 	"airport": ["АЕРОПОРТ", "AIRPORT"],
+	"lis_forest_freestyle": ["ЛІС (ФРІСТАЙЛ)", "FOREST FREESTYLE"],
 	"lis": ["ЛІС (ФРІСТАЙЛ)", "FOREST FREESTYLE"],
 	"ruins": ["РУЇНИ", "RUINS"],
+	"oilrig": ["НАФТОВА ПЛАТФОРМА", "OIL RIG"],
 	"oil_rig": ["НАФТОВА ПЛАТФОРМА", "OIL RIG"],
 }
 
@@ -237,19 +242,20 @@ func _generate_room_code() -> String:
 
 
 func create_room(map_id: String = "airport", mode_id: String = "freestyle", is_public: bool = true) -> void:
-	if not FullVersion.allows("map_" + map_id):
+	var canonical_map: String = MapRegistryScript.normalize_id(map_id)
+	if not FullVersion.allows(MapRegistryScript.get_unlock_id(canonical_map)):
 		FullVersion.show_offer()
 		return
 	var gs: Node = _gdsync()
 	if gs == null or not is_connected_to_server():
 		error_received.emit(_tx("Спочатку підключіться до сервера", "Connect to the server first"))
 		return
-	_pending_map_id = map_id
+	_pending_map_id = canonical_map
 	_pending_mode_id = mode_id
 	_push_local_player_meta()
 	var code: String = _generate_room_code()
 	var meta: Dictionary = {
-		"map_id": map_id,
+		"map_id": canonical_map,
 		"mode_id": mode_id,
 	}
 	gs.call("lobby_create", code, "", is_public, MAX_ROOM_PLAYERS, meta, meta)
@@ -280,15 +286,16 @@ func leave_room() -> void:
 
 
 func start_match(map_id: String, mode_id: String) -> void:
-	if not FullVersion.allows("map_" + map_id):
+	var canonical_map: String = MapRegistryScript.normalize_id(map_id)
+	if not FullVersion.allows(MapRegistryScript.get_unlock_id(canonical_map)):
 		FullVersion.show_offer()
 		return
 	var gs: Node = _gdsync()
 	if gs == null or not is_room_host():
 		return
-	gs.call("lobby_set_data", "map_id", map_id)
+	gs.call("lobby_set_data", "map_id", canonical_map)
 	gs.call("lobby_set_data", "mode_id", mode_id)
-	gs.call("call_func_all", Callable(self, "_rpc_start_match"), map_id, mode_id)
+	gs.call("call_func_all", Callable(self, "_rpc_start_match"), canonical_map, mode_id)
 
 
 func send_drone_state(state: Dictionary) -> void:
@@ -322,19 +329,21 @@ func _rpc_match_event(sender_id: int, sender_name: String, ev: Dictionary) -> vo
 
 
 func _rpc_start_match(map_id: String, mode_id: String) -> void:
-	if not FullVersion.allows("map_" + map_id):
+	var canonical_map: String = MapRegistryScript.normalize_id(map_id)
+	if not FullVersion.allows(MapRegistryScript.get_unlock_id(canonical_map)):
 		FullVersion.show_offer()
 		return
-	match_started.emit(map_id, mode_id)
-	launch_scene_for_match(map_id, mode_id)
+	match_started.emit(canonical_map, mode_id)
+	launch_scene_for_match(canonical_map, mode_id)
 
 
 func launch_scene_for_match(map_id: String, mode_id: String) -> void:
-	if not FullVersion.allows("map_" + map_id):
+	var canonical_map: String = MapRegistryScript.normalize_id(map_id)
+	if not FullVersion.allows(MapRegistryScript.get_unlock_id(canonical_map)):
 		FullVersion.show_offer()
 		return
-	var scene_path: String = str(MAP_SCENES.get(map_id, "res://sceneries/AirportLevel.tscn"))
-	if mode_id == "combat":
+	var scene_path: String = MapRegistryScript.get_scene_path(canonical_map)
+	if mode_id == "combat" and MapRegistryScript.supports_combat(canonical_map):
 		Global.play_mode = Global.PlayMode.COMBAT
 		Global.combat_mission = 1
 	elif mode_id == "race":
@@ -348,7 +357,7 @@ func launch_scene_for_match(map_id: String, mode_id: String) -> void:
 		tree.paused = false
 		var sl := get_node_or_null("/root/SceneLoader")
 		if sl != null and sl.has_method("start_level_load"):
-			sl.call("start_level_load", scene_path, map_id, Global.play_mode,
+			sl.call("start_level_load", scene_path, canonical_map, Global.play_mode,
 					Global.combat_mission, Global.get_difficulty_name(), false)
 		else:
 			tree.call_deferred("change_scene_to_file", scene_path)

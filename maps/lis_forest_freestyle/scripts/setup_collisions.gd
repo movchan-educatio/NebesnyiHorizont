@@ -45,10 +45,12 @@ static func _clear_disk_buffers() -> void:
 
 func _finish_collision_build() -> void:
 	# Shape resources now own the collision data. Retaining the serialized
-	# triangles as well costs about 39 MiB on every flight.
+	# triangles and shape lookup dictionaries costs 40+ MiB peak RAM on mobile.
 	_flush_convex_disk_cache()
 	_flush_trimesh_disk_cache()
 	_clear_disk_buffers()
+	_shape_cache.clear()
+	_trunk_cyl_cache.clear()
 	if DisplayServer.get_name() != "headless":
 		for batch in get_node("ScatterMultiMesh").get_children():
 			if batch.has_meta("instance_transforms"):
@@ -195,6 +197,11 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 				return
 			slice_us = Time.get_ticks_usec()
 	var t_walk := Time.get_ticks_msec() - t_b2
+	# Flush & release serialized trimesh/convex buffers BEFORE building trunk colliders
+	# so both peak allocations do not overlap on 4 GB iPhones.
+	_flush_convex_disk_cache()
+	_flush_trimesh_disk_cache()
+	_clear_disk_buffers()
 	var t_t0 := Time.get_ticks_msec()
 	_add_scatter_trunk_colliders()
 	var t_trunks := Time.get_ticks_msec() - t_t0
@@ -256,6 +263,11 @@ func _build() -> void:
 	var existing := _count_bodies(self)
 	_walk(self)
 	var t_walk := Time.get_ticks_msec() - t_b2
+	# Flush & release serialized trimesh/convex buffers BEFORE building trunk colliders
+	# so both peak allocations do not overlap on 4 GB iPhones.
+	_flush_convex_disk_cache()
+	_flush_trimesh_disk_cache()
+	_clear_disk_buffers()
 	var t_t0 := Time.get_ticks_msec()
 	_add_scatter_trunk_colliders()
 	var t_trunks := Time.get_ticks_msec() - t_t0

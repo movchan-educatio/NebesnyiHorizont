@@ -9,7 +9,7 @@ extends RefCounted
 
 const G := 9.81
 const COMBAT_COLLISION_MASK := 0xFFFFFFFF
-const FRONTLINE_TERRAIN := preload("res://scripts/util/frontline_terrain.gd")
+const TERRAIN_QUERY := preload("res://scripts/util/terrain_height_query.gd")
 
 
 static func _is_combat_area(area: Area3D) -> bool:
@@ -158,7 +158,7 @@ static func ground_at(level: Node, map_name: String, x: float, z: float) -> floa
 			return float(level.call("_find_ground_y", x, z))
 		return 0.12 if map_name == "airport" else 0.0
 	if not map_name.is_empty():
-		return FRONTLINE_TERRAIN.height_at(map_name, x, z)
+		return TERRAIN_QUERY.height_at(map_name, x, z)
 	if level.has_method("_find_ground_y"):
 		return float(level.call("_find_ground_y", x, z))
 	return float(level.get("_ground_y")) if level.get("_ground_y") != null else -100.0

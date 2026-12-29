@@ -12,7 +12,7 @@ const ChaosSoldierScript = preload("res://combat/chaos_soldier.gd")
 const VehicleScript = preload("res://combat/vehicle.gd")
 const DestructibleBuildingScript = preload("res://combat/destructible_building.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
-const FT = preload("res://scripts/util/frontline_terrain.gd")
+const FT = preload("res://scripts/util/terrain_height_query.gd")
 
 var BATTLE_CENTER := Vector2(30.0, -28.0)
 var _battle_map := "promzona_plavni"
@@ -65,7 +65,7 @@ func _detect_frontline_map(level: Node3D) -> String:
 					and not String(meta_value).is_empty():
 				return String(meta_value)
 	# The terrain builder's active map is the final reliable signal.
-	var terrain_map := String(FT._current_map)
+	var terrain_map := FT.current_legacy_map()
 	if terrain_map == "promzona_plavni":
 		return terrain_map
 	return "industrial"

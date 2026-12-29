@@ -5,6 +5,7 @@ extends Control
 ## Powered by GD-Sync (Global Cloud relays + Local LAN Wi-Fi mode).
 
 const VoltThemeScript := preload("res://GUI/mobile/VoltTheme.gd")
+const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
 
 var _status_lbl: Label = null
 var _err_lbl: Label = null
@@ -23,7 +24,7 @@ var _room_code_lbl: Label = null
 var _room_players_lbl: Label = null
 var _start_match_btn: Button = null
 
-const MAP_IDS: Array[String] = ["airport", "lis", "ruins", "oil_rig"]
+const MAP_IDS: Array[String] = ["ruins", "airport", "lis_forest_freestyle", "oilrig"]
 const MODE_IDS: Array[String] = ["freestyle", "race", "combat"]
 const NET_MODES: Array[String] = ["online", "lan"]
 
@@ -223,13 +224,12 @@ func _build_ui() -> void:
 	_map_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_map_opt.custom_minimum_size = Vector2(0, 36)
 	for mid in MAP_IDS:
-		var lbls: Array = MultiplayerManager.MAP_LABELS.get(mid, [mid, mid]) as Array
-		_map_opt.add_item(str(lbls[1] if is_en else lbls[0]))
+		_map_opt.add_item(MapRegistryScript.get_label(mid, is_en))
 	opt_row.add_child(_map_opt)
 	if FullVersion.enabled:
 		_map_opt.select(MAP_IDS.find("ruins"))
 		_map_opt.item_selected.connect(func(i: int):
-			if not FullVersion.allows("map_" + MAP_IDS[i]):
+			if not FullVersion.allows(MapRegistryScript.get_unlock_id(MAP_IDS[i])):
 				_map_opt.select(MAP_IDS.find("ruins"))
 				FullVersion.show_offer()
 		)

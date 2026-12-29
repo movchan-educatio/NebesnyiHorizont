@@ -55,6 +55,7 @@ const DesignCodeScript = preload("res://workshop/scripts/workshop_design_code.gd
 const ExplodedOverlayWidget = preload("res://workshop/scripts/workshop_exploded_overlay.gd")
 const PhotoModeWidget = preload("res://workshop/scripts/workshop_photo_mode.gd")
 const QuickEditorWidget = preload("res://workshop/scripts/workshop_quick_editor.gd")
+const TuningEditorWidget = preload("res://workshop/scripts/workshop_tuning_editor.gd")
 
 const MODULAR_PART_CATEGORIES: Array[String] = [
 	"frame", "propellers", "motors", "battery", "camera", "antenna", "accessories"
@@ -62,6 +63,7 @@ const MODULAR_PART_CATEGORIES: Array[String] = [
 
 const CATEGORIES := [
 	{"id": "drones", "icon_id": "cat_drones", "ua": "МОЇ ДРОНИ", "en": "MY DRONES"},
+	{"id": "tuning", "icon_id": "cat_motors", "ua": "ТЮНІНГ PRO", "en": "TUNING PRO"},
 	{"id": "quick", "icon_id": "cat_quick", "ua": "ШВИДКИЙ", "en": "QUICK"},
 	{"id": "presets", "icon_id": "cat_presets", "ua": "ПРЕСЕТИ", "en": "PRESETS"},
 	{"id": "paint", "icon_id": "cat_paint", "ua": "ФАРБУВАННЯ", "en": "PAINT"},
@@ -1300,7 +1302,9 @@ func _rebuild_inspector() -> void:
 	for ch in _inspector_vbox.get_children():
 		ch.queue_free()
 
-	if _active_category == "quick":
+	if _active_category == "tuning":
+		_populate_tuning_inspector()
+	elif _active_category == "quick":
 		_populate_quick_inspector()
 	elif _active_category == "presets":
 		_populate_presets_inspector()
@@ -1331,6 +1335,16 @@ func _rebuild_inspector() -> void:
 		_inspector_tween.tween_property(_inspector_vbox, "modulate:a", 1.0, 0.18)
 	else:
 		_inspector_vbox.modulate.a = 1.0
+
+
+func _populate_tuning_inspector() -> void:
+	var ed := TuningEditorWidget.new()
+	ed.name = "WorkshopTuningEditor"
+	ed.setup(_preview_preset)
+	ed.status_message.connect(func(msg: String, col: Color):
+		_show_toast(msg, col)
+	)
+	_inspector_vbox.add_child(ed)
 
 
 func _populate_drone_specs_inspector() -> void:
