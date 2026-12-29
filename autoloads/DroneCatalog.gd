@@ -2217,7 +2217,12 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 				# so it never blocks the central FPV sightline; keep outer left/right front props.
 				if heavy_bomber and absf(pv_pos.x) < 0.25:
 					is_front = false
-				if pid == "wraith" or pid == "sokil_vtol" or bool(p.get("fixed_wing", false)):
+				if pid == "wraith":
+					# Keep the nose tractor propeller ahead of the FPV lens so it
+					# stays visible and spins at the delta tip; wing fans and rear
+					# pusher sit behind the camera.
+					is_front = pv_pos.z < minf(cam_local_pos.z - 0.02, z_mid - 0.05)
+				elif pid == "sokil_vtol" or bool(p.get("fixed_wing", false)):
 					is_front = false
 				pv.visible = is_front and show_fpv_props
 				if pv.visible:
@@ -2333,6 +2338,15 @@ func apply_ufds_fpv_visibility(model: Node3D, preset_idx: int,
 			continue
 
 		if bool(p.get("fixed_wing", false)) or pid == "sokil_vtol" or pid == "wraith":
+			if pid == "wraith":
+				if lname == "frontmotor":
+					m.visible = show_fpv_props
+					continue
+				if lname == "frontspinner":
+					var front_intact := not front_pivots.is_empty() \
+							and int(front_pivots[0].get_meta("prop_damage_state", 0)) < 2
+					m.visible = show_fpv_props and front_intact
+					continue
 			# Keep clean forward nose / wing silhouette visible without camera lenses or front prop clutter.
 			if lname.contains("prop") or lname.contains("rotor") or lname.contains("blade") \
 					or lname.contains("spinner") or (lname.contains("nose") and pid == "wraith"):

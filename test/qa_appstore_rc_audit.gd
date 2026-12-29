@@ -349,25 +349,48 @@ func _run() -> void:
 		_check(restored_ok, "%s exterior restores authored warhead positions" % p_cfg["id"])
 		holder.queue_free()
 
-	# Verify 5 fixed-wing/VTOL aircraft presets keep visible forward fuselage/wing silhouette in FPV
+	# Verify fixed-wing/VTOL aircraft presets keep visible forward fuselage/wing silhouette in FPV
+	# (wraith keeps its spinning nose tractor propeller visible while hiding rear/wing fans and lenses)
 	for ac_idx in [4, 7, 8, 9, 13]:
 		var ac_holder := Node3D.new()
 		get_tree().root.add_child(ac_holder)
 		var ac_root := DroneCatalog.attach_model(ac_holder, ac_idx)
 		var ac_cfg := DroneCatalog.preset(ac_idx)
+		GameSettings.hud_config["fpv_props"] = true
 		DroneCatalog.apply_ufds_fpv_visibility(ac_root, ac_idx, ac_cfg.get("fpv_cam_pos", Vector3.ZERO), false, true, false)
 		var airframe_vis := 0
 		var clutter_vis := 0
+		var wraith_front_prop_vis := 0
 		for n_ac in ac_root.find_children("*", "MeshInstance3D", true, false):
 			var mi_a := n_ac as MeshInstance3D
 			var ln := String(mi_a.name).to_lower()
-			if mi_a.visible:
-				if ln.contains("cam") or ln.contains("lens") or ln.contains("prop") or ln.contains("blade"):
+			if mi_a.is_visible_in_tree():
+				if ac_idx == 13 and (ln.begins_with("frontprop_") or ln == "frontmotor" or ln == "frontspinner"):
+					wraith_front_prop_vis += 1
+				elif ln.contains("cam") or ln.contains("lens") or ln.contains("prop") or ln.contains("blade"):
 					clutter_vis += 1
 				else:
 					airframe_vis += 1
-		_check(airframe_vis > 0 and clutter_vis == 0,
-				"%s FPV shows forward airframe silhouette (%d meshes) with 0 lens/prop clutter (%d)" % [ac_cfg["id"], airframe_vis, clutter_vis])
+		if ac_idx == 13:
+			var fp := ac_root.find_child("NativeProp_FrontProp", true, false) as Node3D
+			var rot_before := fp.rotation.y if fp != null else 0.0
+			var spin_rpms := [15000.0, 15000.0, 15000.0, 15000.0]
+			DroneCatalog.animate_propellers(ac_root, 0.05, spin_rpms)
+			PropSysScript.update_fpv_prop_blur(ac_root, spin_rpms, true)
+			var rot_after := fp.rotation.y if fp != null else 0.0
+			var blur_disk := fp.get_node_or_null("FpvPropBlurDisk") as MeshInstance3D if fp != null else null
+			var blur_on := blur_disk != null and blur_disk.is_visible_in_tree()
+			GameSettings.hud_config["fpv_props"] = false
+			DroneCatalog.apply_ufds_fpv_visibility(ac_root, ac_idx, ac_cfg.get("fpv_cam_pos", Vector3.ZERO), false, true, false)
+			var front_off := fp == null or not fp.visible
+			GameSettings.hud_config["fpv_props"] = true
+			_check(airframe_vis > 0 and clutter_vis == 0 and wraith_front_prop_vis > 0 \
+					and absf(rot_after - rot_before) > 0.1 and blur_on and front_off,
+					"%s FPV shows nose wing (%d) + spinning front prop (%d, blur=%s, off=%s) with 0 lens/rear-prop clutter (%d)" % [
+						ac_cfg["id"], airframe_vis, wraith_front_prop_vis, str(blur_on), str(front_off), clutter_vis])
+		else:
+			_check(airframe_vis > 0 and clutter_vis == 0,
+					"%s FPV shows forward airframe silhouette (%d meshes) with 0 lens/prop clutter (%d)" % [ac_cfg["id"], airframe_vis, clutter_vis])
 		ac_holder.queue_free()
 
 	# Verify all 5 aircraft-type craft + 3 Uman freestyle craft disallow weapons even when drone_weapon is set
