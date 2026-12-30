@@ -374,6 +374,15 @@ func is_spot_valid(x: float, gz: float, for_vehicle: bool = false, check_structu
 	return true
 
 
+## Ignore the launch assembly only for this synchronous spawn search.
+## Unit placement and patrol routing must still see the occupied pad.
+func nearest_dry_spawn(x: float, gz: float, exclusions: Array[RID]) -> Vector3:
+	_overlap_query.exclude = _terrain_only_exclude + exclusions
+	var spot := nearest_dry_spot(x, gz, false, true)
+	_overlap_query.exclude = _terrain_only_exclude
+	return spot
+
+
 func nearest_dry_spot(x: float, gz: float, for_vehicle: bool = false, same_bank: bool = true) -> Vector3:
 	var target_bank := bank_side(x, gz)
 	var cx := clampf(x, -ARENA_SAFE, ARENA_SAFE)

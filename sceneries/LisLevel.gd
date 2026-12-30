@@ -1117,14 +1117,15 @@ func _find_lis_spawn() -> Dictionary:
 		raw_xz = Vector2(-176.0, 205.0)
 		yaw = deg_to_rad(-28.0)
 
+	var exclusions := _spawn_exclusions()
 	if _water_mask != null and _water_mask.ready_ok:
-		var dry := _water_mask.nearest_dry_spot(raw_xz.x, raw_xz.y, false, true)
+		var dry := _water_mask.nearest_dry_spawn(raw_xz.x, raw_xz.y, exclusions)
 		raw_xz = Vector2(dry.x, dry.z)
 	var resolved := _resolve_spawn_position(raw_xz)
 	var pos2: Vector2 = resolved["pos"]
 	var gy := float(resolved["ground"])
 	if LisWaterMaskScript.is_wet_point(pos2.x, pos2.y, gy, false) and _water_mask != null and _water_mask.ready_ok:
-		var fallback := _water_mask.nearest_dry_spot(pos2.x, pos2.y, false, true)
+		var fallback := _water_mask.nearest_dry_spawn(pos2.x, pos2.y, exclusions)
 		pos2 = Vector2(fallback.x, fallback.z)
 		gy = fallback.y
 	return {"xz": pos2, "ground": gy, "yaw": yaw}

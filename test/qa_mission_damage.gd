@@ -1,6 +1,7 @@
 extends Node
 ## Run in a fresh, isolated APPDATA under qa_shots (Windows).
 ## QA_LEVEL=Lis|Ruins|Airport|OilRig, QA_CASES=1-33 (21..33 are OPs).
+## QA_LIS_SPAWN=1 checks repeated placement on the forest launch pad.
 ## DRONE_KILLCAM_TEST=1 checks playback. QA_VEHICLE_ROUNDS=1 tests enemy fire.
 ## QA_NET_CAPTURE=1 checks capture and respawn, with or without playback.
 ## QA_REPLAY_FRAMES=1 with a renderer flies one contact strike per run.
@@ -96,6 +97,9 @@ func _series(packed: PackedScene, cases: PackedStringArray) -> void:
 		drone.freeze = true
 		origin = level.get_node("Respawn").global_position
 		level._start_mission()
+		if OS.has_environment("QA_LIS_SPAWN"):
+			await _check_lis_spawn()
+			return
 		if OS.has_environment("QA_NET_CAPTURE"):
 			await _check_net_capture()
 			return
@@ -148,6 +152,34 @@ func _reset_sortie() -> void:
 	level._low_bonus_infantry_count = 0
 	drone.global_position = origin
 	level._spawn_special_or_campaign()
+
+
+func _check_lis_spawn() -> void:
+	if scene_name != "Lis":
+		check(false, "QA_LIS_SPAWN requires QA_LEVEL=Lis")
+		return
+	var marker := level.get_node("Respawn") as Node3D
+	var initial := marker.global_transform
+	# Probe both cases: drone away from the pad and already reset onto it.
+	drone.global_position = origin + Vector3.UP * 25.0
+	for i in 4:
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		level._place_drone_over_ground()
+		check(marker.global_transform.is_equal_approx(initial), "launch marker drift %d" % i)
+		check(drone.global_transform.is_equal_approx(initial), "drone drift %d" % i)
+	var blocker := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	blocker.add_child(shape)
+	level.add_child(blocker)
+	blocker.global_position = origin + Vector3.UP * 0.5
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var fallback: Vector2 = level._find_lis_spawn()["xz"]
+	check(fallback.distance_to(Vector2(origin.x, origin.z)) > 1.0, "obstacle still blocks launch")
+	blocker.queue_free()
+	print("[SPAWN] initial=", origin, " final=", marker.global_position, " blocked fallback=", fallback)
 
 
 func _check_small_arms() -> void:

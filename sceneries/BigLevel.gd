@@ -2892,15 +2892,7 @@ func _spawn_ground_height(x: float, z: float) -> float:
 	var query := PhysicsRayQueryParameters3D.create(
 			Vector3(x, surface + 90.0, z), Vector3(x, surface - 40.0, z))
 	query.collision_mask = 1
-	var drone := get_node_or_null("Drone") as CollisionObject3D
-	var exclusions: Array[RID] = []
-	if drone != null:
-		exclusions.append(drone.get_rid())
-	# On a respawn the previous launch cradle is still in the tree; do not
-	# treat its top as rising terrain (that would step the spawn up each time).
-	if _launch_barrel != null and is_instance_valid(_launch_barrel):
-		exclusions.append(_launch_barrel.get_rid())
-	query.exclude = exclusions
+	query.exclude = _spawn_exclusions()
 	var hit := space.intersect_ray(query)
 	if not hit.is_empty():
 		var hy: float = (hit["position"] as Vector3).y
@@ -2916,6 +2908,21 @@ func _spawn_ground_height(x: float, z: float) -> float:
 	return surface
 
 
+## The drone may already be at the marker when its respawn signal arrives.
+## Neither it nor the launch hardware is terrain or a spawn obstruction.
+func _spawn_exclusions() -> Array[RID]:
+	var exclusions: Array[RID] = []
+	var drone := get_node_or_null("Drone") as CollisionObject3D
+	if is_instance_valid(drone):
+		exclusions.append(drone.get_rid())
+	if is_instance_valid(_launch_barrel):
+		exclusions.append(_launch_barrel.get_rid())
+	var pad := get_node_or_null("SpawnPad/SpawnPadCol") as CollisionObject3D
+	if is_instance_valid(pad):
+		exclusions.append(pad.get_rid())
+	return exclusions
+
+
 ## True when a drone-sized capsule at (x, z, ground + safe offset) intersects
 ## any static collider (building, fence, tree trunk, vehicle wreck, ...).
 func _spawn_overlaps_geometry(x: float, z: float, ground: float) -> bool:
@@ -2929,13 +2936,7 @@ func _spawn_overlaps_geometry(x: float, z: float, ground: float) -> bool:
 	query.shape = capsule
 	query.collision_mask = 1
 	query.collide_with_areas = false
-	var exclusions: Array[RID] = []
-	var drone := get_node_or_null("Drone") as CollisionObject3D
-	if drone != null:
-		exclusions.append(drone.get_rid())
-	if _launch_barrel != null and is_instance_valid(_launch_barrel):
-		exclusions.append(_launch_barrel.get_rid())
-	query.exclude = exclusions
+	query.exclude = _spawn_exclusions()
 	# Capsule spans roughly 0.25-1.6 m above the surface, covering the skids
 	# and airframe without touching flat ground under the spawn.
 	query.transform = Transform3D(Basis.IDENTITY,
