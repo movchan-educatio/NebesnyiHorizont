@@ -260,8 +260,8 @@ func _fire() -> void:
 			randf_range(-1.0, 1.0)) * spread).normalized()
 	var tracer_parent := get_parent()
 	if tracer_parent != null:
-		TracerScript.acquire(tracer_parent, muzzle_pos, dir, tracer_speed, tracer_damage, self,
-				Color(1.0, 0.58, 0.16), 1.85, false, ["aa_tracer"])
+		TracerScript.fire_enemy(tracer_parent, muzzle_pos, dir, tracer_speed, tracer_damage, self,
+				AATracer.Round.AUTOCANNON)
 	CombatSfxScript.play_autocannon(get_parent(), muzzle_pos, -4.0)
 	WeaponFxScript.spawn_world_muzzle_flash(get_parent(), muzzle_pos, dir, 2.35, Color(1.0, 0.68, 0.18), true, 0.11)
 

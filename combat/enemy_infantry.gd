@@ -20,6 +20,7 @@ const GLOBAL_INFANTRY_SCALE := 1.80
 const LOD_NEAR_IN := 105.0
 const LOD_NEAR_OUT := 135.0
 const LOD_MAX_VISIBLE := 650.0
+const PELLETS := 7
 const TracerScript = preload("res://combat/tracer.gd")
 const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const ExplosionScript = preload("res://combat/explosion.gd")
@@ -207,33 +208,24 @@ func _resolve_infantry_class() -> void:
 		else:
 			variant = "ew_rifle"
 	else:
-		var raw := variant.strip_edges().to_lower()
-		if raw == "spetsnaz":
-			variant = "sniper"
-		elif raw == "rifleman":
-			variant = "assault"
+		variant = DetailedSoldierRig.normalize_variant_id(variant)
 	match variant:
 		"heavy":
 			max_health = maxf(max_health, 76.0)
-			burst_shots = maxi(burst_shots, 6)
+			tracer_speed = 170.0
 			shot_interval = minf(shot_interval, 0.11)
 			points = maxi(points, 190)
 		"sniper":
 			max_health = maxf(max_health, 62.0)
-			detect_range = maxf(detect_range, 150.0)
-			tracer_damage = maxf(tracer_damage, 34.0)
-			burst_shots = 2
-			shot_interval = 0.34
+			tracer_speed = 255.0
+			shot_interval = 1.35
 			burst_pause_min = 1.6
 			burst_pause_max = 2.4
 			points = maxi(points, 220)
 		"shotgun":
 			# Anti-drone C-UAS shotgunner: deadly close-range buckshot spread
 			max_health = maxf(max_health, 65.0)
-			detect_range = minf(detect_range, 62.0)
-			tracer_damage = 11.5
-			tracer_speed = 115.0
-			burst_shots = 2
+			tracer_speed = 100.0
 			shot_interval = 0.52
 			burst_pause_min = 1.15
 			burst_pause_max = 1.75
@@ -308,11 +300,16 @@ func _ready() -> void:
 			tracer_damage = 24.0
 			detect_range = 120.0
 			burst_shots = 4
-	if variant == "sniper":
-		tracer_damage = maxf(tracer_damage * 1.25, 32.0)
+	if variant == "heavy":
+		burst_shots += 2
+	elif variant == "sniper":
+		detect_range *= 1.25
+		tracer_damage *= 1.8
+		burst_shots = 1
 	elif variant == "shotgun":
 		detect_range = minf(detect_range, 62.0)
-		tracer_damage = 11.5
+		# Seven pellets retain the old five-pellet maximum damage per shell.
+		tracer_damage = 57.5 / PELLETS
 		burst_shots = 2
 	elif variant == "ew_rifle":
 		detect_range = maxf(detect_range, 108.0)
@@ -323,12 +320,14 @@ func _ready() -> void:
 			and Global.combat_mission == 1:
 		max_health = 38.0
 		health = max_health
-		tracer_damage = maxf(tracer_damage * 0.85, 16.0)
+		if variant != "shotgun":
+			tracer_damage = maxf(tracer_damage * 0.85, 16.0)
 		detect_range *= 0.82
-		burst_shots = maxi(3, burst_shots - 1)
+		if variant not in ["sniper", "shotgun"]:
+			burst_shots = maxi(3, burst_shots - 1)
+			shot_interval = 0.16
 		burst_pause_min = 1.6
 		burst_pause_max = 2.4
-		shot_interval = 0.16
 
 
 func _ensure_ray_queries() -> void:
@@ -900,7 +899,7 @@ func _physics_process(delta: float) -> void:
 			_burst_left -= 1
 			# Suppressive fire occasionally doubles into a rapid 4-round burst.
 			# Consume the extra round up front so the magazine never underflows.
-			var heavy_burst := _mag_rounds >= 4 and _suppress_timer > 0.0 \
+			var heavy_burst := variant not in ["sniper", "shotgun"] and _mag_rounds >= 4 and _suppress_timer > 0.0 \
 					and _distance <= 140.0 and _muzzle != null and randf() < 0.25
 			_mag_rounds -= 1
 			if heavy_burst:
@@ -1982,6 +1981,28 @@ func _aim_at_drone(delta: float) -> bool:
 	return absf(angle_difference(rotation.y, desired_yaw)) < 0.28
 
 
+func _small_arm() -> AATracer.Round:
+	match variant:
+		"heavy": return AATracer.Round.MACHINE_GUN
+		"sniper": return AATracer.Round.SNIPER
+		"shotgun": return AATracer.Round.BUCKSHOT
+		_: return AATracer.Round.RIFLE
+
+
+func _fire_buckshot(origin: Vector3, dir: Vector3, acc_scale: float, amount: float) -> void:
+	# A jittered disk perpendicular to the barrel gives the same cone at any elevation.
+	var axis := Vector3.FORWARD if absf(dir.y) > 0.98 else Vector3.UP
+	var right := dir.cross(axis).normalized()
+	var up := right.cross(dir)
+	var phase := randf() * TAU
+	for i in PELLETS:
+		var angle := phase + float(i) * 2.4 + randf_range(-0.24, 0.24)
+		var radius := sqrt((float(i) + randf()) / PELLETS) * 0.055 / acc_scale
+		var pellet_dir := (dir + (right * cos(angle) + up * sin(angle)) * radius).normalized()
+		TracerScript.fire_enemy(get_parent(), origin, pellet_dir, tracer_speed, amount, self,
+				AATracer.Round.BUCKSHOT, null, ["aa_tracer", "shotgun_pellet"])
+
+
 func _fire() -> void:
 	if _muzzle == null:
 		return
@@ -2007,45 +2028,23 @@ func _fire() -> void:
 	if shooting_convoy:
 		target = _convoy_target.global_position + Vector3.UP * 1.1
 	elif _drone != null and is_instance_valid(_drone):
-		var lead := (_distance / tracer_speed) * 0.7
+		var lead := (_distance / tracer_speed) * (0.94 if variant == "sniper" else 0.7)
 		target = _drone.global_position + _drone.linear_velocity * lead
 	if _demo_miss:
 		target += global_transform.basis.x.normalized() * 1.15
 	var dir := (target - muzzle_pos).normalized()
 	var acc_scale := maxf(Global.get_difficulty_enemy_accuracy_scale(), 0.25)
+	var amount := 0.0 if shooting_convoy else tracer_damage
 	if variant == "shotgun":
-		# Anti-drone 12-gauge buckshot spread (5 fast pellets)
-		var tracer_parent_sg := get_parent()
-		var base_spread := 0.055 / acc_scale
-		for _p in range(5):
-			var pdir := (dir + Vector3(
-				randf_range(-1.0, 1.0),
-				randf_range(-1.0, 1.0),
-				randf_range(-1.0, 1.0)) * base_spread).normalized()
-			if tracer_parent_sg != null:
-				AATracer.acquire(tracer_parent_sg, muzzle_pos, pdir, tracer_speed,
-						0.0 if shooting_convoy else tracer_damage, self,
-						Color(1.0, 0.74, 0.28), 0.72, false, ["aa_tracer", "shotgun_pellet"],
-						Vector3.ZERO, true, true)
-		CombatSfxScript.play_rifle(get_parent(), muzzle_pos, -3.0)
-		_muzzle_flash_dir(muzzle_pos, dir)
-		_recoil = 0.20
-		return
-	var spread := (0.012 + _distance * 0.00045) / acc_scale
-	dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
-			randf_range(-1.0, 1.0)) * spread).normalized()
-	var speed := tracer_speed
-	var width := 1.15 if variant == "heavy" else (1.05 if variant == "sniper" else 0.95)
-	var color := Color(1.0, 0.36, 0.12) if variant == "heavy" else (Color(1.0, 0.92, 0.42) if variant == "sniper" else Color(1.0, 0.62, 0.14))
-	if _demo_visual:
-		speed = 55.0
-		width = 1.0
-		color = Color(1.0, 0.88, 0.45)
-	var tracer_parent := get_parent()
-	if tracer_parent != null:
-		TracerScript.acquire(tracer_parent, muzzle_pos, dir, speed,
-				0.0 if shooting_convoy else tracer_damage, self, color, width, false,
-				["aa_tracer"])
+		_fire_buckshot(muzzle_pos, dir, acc_scale, amount)
+	else:
+		var spread := (0.012 + _distance * 0.00045) / acc_scale
+		if variant == "sniper":
+			spread = (0.004 + _distance * 0.000045) / acc_scale
+		dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
+				randf_range(-1.0, 1.0)) * spread).normalized()
+		TracerScript.fire_enemy(get_parent(), muzzle_pos, dir, 55.0 if _demo_visual else tracer_speed,
+				amount, self, _small_arm())
 	if shooting_convoy:
 		var world := get_world_3d()
 		if world != null:
@@ -2058,9 +2057,9 @@ func _fire() -> void:
 				if not hit.is_empty() and hit.get("collider") == _convoy_target \
 						and _convoy_target.has_method("take_damage"):
 					_convoy_target.call("take_damage", tracer_damage * 0.40, hit.get("position"))
-	CombatSfxScript.play_rifle(get_parent(), muzzle_pos, -6.5)
+	CombatSfxScript.play_small_arm(get_parent(), muzzle_pos, variant)
 	_muzzle_flash_dir(muzzle_pos, dir)
-	_recoil = 0.115
+	_recoil = 0.20 if variant in ["sniper", "shotgun"] else 0.115
 
 
 func _apply_recoil(delta: float) -> void:
@@ -2072,7 +2071,7 @@ func _apply_recoil(delta: float) -> void:
 
 
 func _muzzle_flash_dir(pos: Vector3, dir: Vector3) -> void:
-	var scale_m := 1.45 if variant == "heavy" else (1.30 if variant == "sniper" else 1.10)
+	var scale_m := 1.45 if variant == "heavy" else (1.7 if variant in ["sniper", "shotgun"] else 1.10)
 	if _demo_visual:
 		scale_m *= 1.35
 	var col := Color(1.0, 0.56, 0.18) if variant == "heavy" else Color(1.0, 0.82, 0.34)

@@ -1,5 +1,4 @@
-## Fast enemy AA tracer. Uses a segment raycast every physics frame so it
-## cannot tunnel through the small drone at 130 m/s.
+## Pooled projectile with a swept collision ray from the previous to the next nose position.
 class_name AATracer
 extends Node3D
 
@@ -8,6 +7,29 @@ const CombatSfxScript = preload("res://combat/sfx.gd")
 const WeaponFxScript = preload("res://combat/weapon_fx.gd")
 const COMBAT_COLLISION_MASK := 0xFFFFFFFF
 
+enum Round { DEFAULT, RIFLE, MACHINE_GUN, SNIPER, BUCKSHOT, AUTOCANNON, SHELL, ROCKET, MISSILE }
+
+# Visual sizes are exaggerated for FPV readability. They never expand the hit ray.
+# Radius, body length, luminous tail length in world units.
+const ROUND_SIZE := {
+	Round.RIFLE: Vector3(0.024, 0.105, 0.55),
+	Round.MACHINE_GUN: Vector3(0.035, 0.15, 0.83),
+	Round.SNIPER: Vector3(0.055, 0.24, 1.3),
+	Round.BUCKSHOT: Vector3(0.032, 0.064, 0.0),
+	Round.AUTOCANNON: Vector3(0.066, 0.31, 1.12),
+	Round.SHELL: Vector3(0.115, 0.65, 1.45),
+	Round.ROCKET: Vector3(0.135, 1.55, 0.94),
+	Round.MISSILE: Vector3(0.17, 2.1, 1.26),
+}
+const ROUND_COLOR := {
+	Round.RIFLE: Color("ffab43"), Round.MACHINE_GUN: Color("ff702a"),
+	Round.SNIPER: Color("fff2b0"), Round.BUCKSHOT: Color("ffc171"),
+	Round.AUTOCANNON: Color("ff892b"), Round.SHELL: Color("ff621c"),
+	Round.ROCKET: Color("ff731d"), Round.MISSILE: Color("ffae4b"),
+}
+
+var round_type := Round.DEFAULT
+var _blast_target: Drone
 var velocity := Vector3.ZERO
 var damage := 8.5
 var life := 3.0
@@ -93,6 +115,27 @@ static func acquire(parent: Node, origin: Vector3, direction: Vector3, speed: fl
 	return tracer
 
 
+static func fire_enemy(parent: Node, origin: Vector3, direction: Vector3, speed: float,
+		hit_damage: float, source: CollisionObject3D, ammo: Round, target: Drone = null,
+		groups: Array = ["aa_tracer"], tint: Color = Color.TRANSPARENT) -> AATracer:
+	var size: Vector3 = ROUND_SIZE[ammo]
+	var color: Color = ROUND_COLOR[ammo] if tint == Color.TRANSPARENT else tint
+	var tracer := acquire(parent, origin, direction, speed, hit_damage, source, color,
+			clampf(size.x * 30.0, 0.75, 1.85), false, groups, Vector3.ZERO, true, ammo == Round.BUCKSHOT)
+	if tracer == null or tracer._pooled:
+		return null
+	tracer.round_type = ammo
+	var powered := ammo == Round.ROCKET or ammo == Round.MISSILE
+	tracer._heavy = powered or ammo == Round.SHELL
+	if powered:
+		tracer._whiz_played = true
+		tracer._blast_target = target
+	elif ammo == Round.BUCKSHOT:
+		tracer.life = 68.0 / speed
+	tracer._fit_round(size, powered)
+	return tracer
+
+
 static func get_active_tracers() -> Array:
 	return _active_tracers
 
@@ -152,6 +195,8 @@ func release_to_pool() -> void:
 	visible_tracer = true
 	is_pellet = false
 	_heavy = false
+	round_type = Round.DEFAULT
+	_blast_target = null
 	if _round_body:
 		_round_body.hide()
 	if _exhaust:
@@ -257,13 +302,10 @@ static func _collect_shooter_exclude_rids(root: Node) -> Array[RID]:
 	var rids: Array[RID] = []
 	if root == null or not is_instance_valid(root):
 		return rids
-	var stack: Array[Node] = [root]
-	while not stack.is_empty():
-		var cur: Node = stack.pop_back()
-		if cur is CollisionObject3D:
-			rids.append((cur as CollisionObject3D).get_rid())
-		for ch in cur.get_children():
-			stack.append(ch)
+	if root is CollisionObject3D:
+		rids.append((root as CollisionObject3D).get_rid())
+	for child: CollisionObject3D in root.find_children("*", "CollisionObject3D", true, false):
+		rids.append(child.get_rid())
 	return rids
 
 
@@ -325,36 +367,81 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 	reset_physics_interpolation()
 
 
-## Use the same swept collision and pool as ordinary tracers. The nose is
-## the simulated position; the incandescent tail follows behind the body.
-func set_heavy_round(rocket: bool) -> void:
-	_heavy = true
-	if DisplayServer.get_name() == "headless":
+## A normalized jacket or finned rocket, shared across calibres. Local +Z
+## runs from the nose (the collision point) back to the base.
+static func _body_mesh(powered: bool) -> Mesh:
+	var key := "missile" if powered else "jacket"
+	if _shared_visuals.has(key):
+		return _shared_visuals[key]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var jacket := Color("b3b6a4") if powered else Color("db9351")
+	var dark := Color("414642")
+	var band := Color("ffb62e")
+	var rings := [Vector2(0, 0), Vector2(1, 0.22), Vector2(1, 0.29),
+			Vector2(1, 0.34), Vector2(1, 0.92), Vector2(0.84, 1), Vector2(0, 1)]
+	var colors := [dark if powered else jacket, jacket, band, jacket, dark, dark]
+	for i in 8:
+		var radial := Vector3.RIGHT.rotated(Vector3.BACK, i * TAU / 8.0)
+		var next := radial.rotated(Vector3.BACK, TAU / 8.0)
+		for j in colors.size():
+			var a: Vector2 = rings[j]
+			var b: Vector2 = rings[j + 1]
+			var front := Vector3.BACK * a.y
+			var rear := Vector3.BACK * b.y
+			st.set_color(colors[j])
+			if a.x > 0:
+				st.add_vertex(front + radial * a.x)
+				st.add_vertex(rear + radial * b.x)
+				st.add_vertex(front + next * a.x)
+			if b.x > 0:
+				st.add_vertex(rear + radial * b.x)
+				st.add_vertex(rear + next * b.x)
+				st.add_vertex(front + next * a.x)
+		if powered and i % 2 == 0:
+			st.set_color(dark)
+			st.add_vertex(radial * 0.9 + Vector3.BACK * 0.65)
+			st.add_vertex(radial * 2.25 + Vector3.BACK)
+			st.add_vertex(radial * 0.9 + Vector3.BACK)
+	st.generate_normals()
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.metallic = 0.32
+	material.roughness = 0.46
+	st.set_material(material)
+	var mesh := st.commit()
+	_shared_visuals[key] = mesh
+	return mesh
+
+
+func _fit_round(size: Vector3, powered: bool) -> void:
+	if is_pellet:
+		# One small bright bead per pellet. No long streak or second glow pass.
+		if not _shared_visuals.has("buckshot"):
+			var bead := SphereMesh.new()
+			bead.radial_segments = 6
+			bead.rings = 3
+			_shared_visuals["buckshot"] = bead
+		_core.mesh = _shared_visuals["buckshot"]
+		_core.scale = Vector3.ONE * size.y
+		_core.position.z = size.x
+		_glow.hide()
 		return
 	if _round_body == null:
 		_round_body = MeshInstance3D.new()
-		var shell := CapsuleMesh.new()
-		shell.radial_segments = 8
-		shell.rings = 3
-		shell.radius = 0.105
-		shell.height = 0.65
-		var metal := StandardMaterial3D.new()
-		metal.albedo_color = Color("817258")
-		metal.metallic = 0.55
-		shell.material = metal
-		_round_body.mesh = shell
-		_round_body.rotation.x = PI * 0.5
 		_round_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_round_body)
+	_round_body.mesh = _body_mesh(powered)
+	_round_body.scale = Vector3(size.x, size.x, size.y)
 	_round_body.show()
-	_round_body.scale = Vector3(1.25, 2.0, 1.25) if rocket else Vector3.ONE
-	var length := 1.3 if rocket else 0.65
-	_round_body.position.z = length * 0.5
-	_core.position.z = length + _core.mesh.get_aabb().size.z * 0.5
-	_glow.position.z = length + _glow.mesh.get_aabb().size.z * 0.5
-	_core.scale = Vector3(2.1, 2.1, 1.0)
-	_glow.scale = Vector3(2.6, 2.6, 1.0)
-	if not rocket:
+	var width := 1.85 if powered else (1.1 if _heavy else 0.78)
+	_core.scale = Vector3(width, width, size.z / _core.mesh.get_aabb().size.z)
+	_glow.scale = Vector3(width, width, size.z * 1.25 / _glow.mesh.get_aabb().size.z)
+	_core.position.z = size.y + size.z * 0.5
+	_glow.position.z = size.y + size.z * 0.625
+	if not powered or DisplayServer.get_name() == "headless":
 		return
 	if _exhaust == null:
 		_exhaust = CPUParticles3D.new()
@@ -365,12 +452,12 @@ func set_heavy_round(rocket: bool) -> void:
 		_exhaust.gravity = Vector3.UP * 0.35
 		_exhaust.scale_amount_min = 1.2
 		_exhaust.scale_amount_max = 2.1
-		_exhaust.position.z = length
 		_exhaust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var fade := Gradient.new()
 		fade.colors = PackedColorArray([Color(0.97, 0.86, 0.65, 0.7), Color(0.53, 0.54, 0.52, 0)])
 		_exhaust.color_ramp = fade
 		add_child(_exhaust)
+	_exhaust.position.z = size.y
 	_exhaust.show()
 	_exhaust.restart()
 	_exhaust.emitting = true
@@ -392,6 +479,34 @@ func _ready() -> void:
 	_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_glow.visible = visible_tracer
 	add_child(_glow)
+
+
+func _hit_drone(drone: Drone, point: Vector3, amount: float) -> void:
+	if amount <= 0.0 or not drone.is_inside_tree():
+		return
+	var combat := drone.get_parent().get_node_or_null("CombatSystem")
+	if combat != null and combat.has_method("damage_drone") \
+			and (not combat.has_method("can_take_damage") or combat.can_take_damage()):
+		var source := shooter.global_position if is_instance_valid(shooter) else Vector3.ZERO
+		combat.call("damage_drone", amount, point, source)
+
+
+# Heavy impacts use a visual explosion only. Resolve drone splash here so it
+# respects cover and spawn protection without damaging the shooter's allies.
+func _blast(point: Vector3, normal: Vector3, space: PhysicsDirectSpaceState3D) -> void:
+	if not is_instance_valid(_blast_target) or not _blast_target.is_inside_tree():
+		return
+	var dest := _blast_target.global_position
+	var radius := 3.2 if round_type == Round.MISSILE else 2.4
+	var distance := point.distance_to(dest)
+	if distance >= radius:
+		return
+	var sight := PhysicsRayQueryParameters3D.create(point + normal * 0.02, dest, 1)
+	sight.hit_from_inside = true
+	var obstruction := space.intersect_ray(sight)
+	if not obstruction.is_empty() and obstruction.collider != _blast_target:
+		return
+	_hit_drone(_blast_target, point, damage * (1.0 - distance / radius))
 
 
 func _physics_process(delta: float) -> void:
@@ -438,6 +553,15 @@ func _physics_process(delta: float) -> void:
 			continue
 		hit = cand
 		break
+	# Wait until closest approach so the fuse cannot preempt a direct hit.
+	if hit.is_empty() and round_type == Round.MISSILE and is_instance_valid(_blast_target) \
+			and _blast_target.is_inside_tree() and (to - _blast_target.global_position).dot(velocity) >= 0.0:
+		var nearest := Geometry3D.get_closest_point_to_segment(_blast_target.global_position, from, to)
+		if nearest.distance_squared_to(_blast_target.global_position) <= 1.0:
+			_blast(nearest, Vector3.ZERO, w3d.direct_space_state)
+			ExplosionScript.spawn(get_parent(), nearest, 0.0, 0.0)
+			release_to_pool()
+			return
 	if not hit.is_empty():
 		var collider = hit.get("collider")
 		if damage > 0.0:
@@ -467,20 +591,14 @@ func _physics_process(delta: float) -> void:
 				ExplosionScript.spark_burst(scene, point, hit_normal)
 				WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, result != ExplosionScript.DamageResult.MISS)
 		elif collider is Drone:
-			var level := (collider as Drone).get_parent()
-			if is_instance_valid(level):
-				var combat := level.get_node_or_null("CombatSystem")
-				if combat != null and combat.has_method("damage_drone") \
-						and (not combat.has_method("can_take_damage") or combat.can_take_damage()):
-					var source_pos := Vector3.ZERO
-					if shooter != null and is_instance_valid(shooter) and shooter is Node3D:
-						source_pos = (shooter as Node3D).global_position
-					combat.call("damage_drone", damage, point, source_pos)
+			_hit_drone(collider, point, damage)
+		elif _heavy:
+			_blast(point, hit_normal, w3d.direct_space_state)
 		elif scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 			ExplosionScript.spark_burst(scene, point, hit_normal)
-			WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, false)
+			if not is_pellet:
+				WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, false)
 		if _heavy and is_instance_valid(get_parent()):
-			# Impact is visual only. The swept hit above owns all HP changes.
 			ExplosionScript.spawn(get_parent(), point, 0.0, 0.0)
 		release_to_pool()
 		return

@@ -518,6 +518,20 @@ static func rifle_stream() -> AudioStreamWAV:
 	return _rifle_stream
 
 
+static func play_small_arm(parent: Node, world_position: Vector3, weapon: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	match weapon:
+		"shotgun":
+			_play_3d(parent, player_shotgun_stream(randi() % 2), world_position, -3.0, 16.0, 210.0, randf_range(0.94, 1.06))
+		"sniper":
+			_play_3d(parent, player_rifle_stream(randi() % 3), world_position, -2.5, 22.0, 360.0, randf_range(0.72, 0.78))
+		"heavy":
+			_play_3d(parent, player_mg_stream(randi() % 3), world_position, -6.5, 16.0, 280.0, randf_range(0.9, 1.0))
+		_:
+			play_rifle(parent, world_position)
+
+
 static func play_rifle(parent: Node, world_position: Vector3, volume_db: float = -6.5) -> void:
 	if DisplayServer.get_name() == "headless":
 		return

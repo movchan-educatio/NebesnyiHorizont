@@ -150,6 +150,115 @@ func _reset_sortie() -> void:
 	level._spawn_special_or_campaign()
 
 
+func _check_small_arms() -> void:
+	var rifle_speed := 0.0
+	var rifle_damage := 0.0
+	var rifle_burst := 0
+	var variants := {"assault": AATracer.Round.RIFLE, "heavy": AATracer.Round.MACHINE_GUN,
+			"sniper": AATracer.Round.SNIPER, "shotgun": AATracer.Round.BUCKSHOT}
+	for weapon in variants:
+		var unit := EnemyRifleman.new()
+		unit.variant = weapon
+		level.add_child(unit)
+		unit.set_physics_process(false)
+		unit.global_position = drone.global_position + Vector3.BACK * 24.0
+		unit._distance = 24.0
+		unit._drone = drone
+		var first := AATracer.get_active_tracers().size()
+		unit._fire()
+		var fired := AATracer.get_active_tracers().slice(first)
+		check(fired.size() == (7 if weapon == "shotgun" else 1), weapon + " projectile count")
+		if weapon == "assault":
+			rifle_speed = unit.tracer_speed
+			rifle_damage = unit.tracer_damage
+			rifle_burst = unit.burst_shots
+		elif weapon == "heavy":
+			check(unit.burst_shots > rifle_burst, "longer machine gun burst")
+		elif weapon == "sniper":
+			check(unit.burst_shots == 1 and unit.tracer_speed > rifle_speed
+					and unit.tracer_damage > rifle_damage, "single high-calibre round")
+		var directions := {}
+		for shot: AATracer in fired:
+			check(shot.round_type == variants[weapon] and not shot._heavy, weapon + " ammo")
+			check(shot.global_position.is_equal_approx(unit._muzzle.global_position), weapon + " origin")
+			if weapon == "shotgun":
+				check(shot.is_pellet and not shot._glow.visible and shot.life < 1.0, "short range pellet")
+				directions[shot.velocity] = true
+			else:
+				check(shot._round_body.visible and shot._glow.visible, weapon + " visible jacket and tail")
+			shot.release_to_pool()
+		if weapon == "shotgun":
+			check(directions.size() == 7, "independent pellet paths")
+		unit.queue_free()
+
+
+func _check_launchers(combat: CombatSystem) -> void:
+	var heli := Vehicle.new()
+	heli.kind = Vehicle.Kind.HELI
+	heli.hostile = true
+	level.add_child(heli)
+	heli.set_physics_process(false)
+	heli.global_position = drone.global_position + Vector3.BACK * 45.0
+	heli._drone = drone
+	var left := heli._muzzle_world()
+	heli._fire_cd = 0.0
+	heli._combat_engage(0.016)
+	var launched := get_tree().get_nodes_in_group("aa_tracer").filter(func(n): return n.shooter == heli)
+	check(launched.size() == 1, "single helicopter launch")
+	for rocket: AATracer in launched:
+		check(rocket.round_type == AATracer.Round.ROCKET and rocket._heavy, "helicopter rocket")
+		check(rocket.velocity.normalized().dot(rocket.global_position.direction_to(drone.global_position)) > 0.99,
+				"helicopter rocket heading")
+		check(heli.to_local(left).x * heli.to_local(heli._muzzle_world()).x < 0, "alternate pylons")
+		rocket.release_to_pool()
+	heli.queue_free()
+	var launcher := Vehicle.new()
+	launcher.kind = Vehicle.Kind.SAM
+	check(launcher._ammo() == AATracer.Round.MISSILE, "SAM missile")
+	launcher.variant = "spaag"
+	check(launcher._ammo() == AATracer.Round.AUTOCANNON, "gun AA")
+	level.add_child(launcher)
+	launcher.set_physics_process(false)
+	launcher.global_position = drone.global_position + Vector3.BACK * 80.0
+	var total := 0.0
+	for i in 3:
+		var first := AATracer.get_active_tracers().size()
+		launcher._fire_at(drone.global_position)
+		var fired := AATracer.get_active_tracers().slice(first)
+		check(fired.size() == 1 and launcher._fire_cd > 0, "staggered autocannon shot")
+		for shot: AATracer in fired:
+			total += shot.damage
+			shot.release_to_pool()
+	check(is_equal_approx(total, launcher.tracer_damage), "autocannon damage per burst")
+	launcher.queue_free()
+
+	# Test impact cover independently from the launcher's line-of-sight gate.
+	var cover := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	cover.add_child(shape)
+	level.add_child(cover)
+	cover.global_position = drone.global_position + Vector3.BACK * 1.35
+	await get_tree().physics_frame
+	var hp_before := combat.drone_health
+	var blocked := AATracer.fire_enemy(level, drone.global_position + Vector3.BACK * 4.0,
+			Vector3.FORWARD, 100, 10, null, AATracer.Round.ROCKET, drone)
+	for i in 10:
+		await get_tree().physics_frame
+		if blocked._pooled:
+			break
+	check(blocked._pooled and combat.drone_health == hp_before, "cover stops rocket splash")
+	cover.queue_free()
+	var flyby := AATracer.fire_enemy(level, drone.global_position + Vector3(0.85, 0, 4),
+			Vector3.FORWARD, 96, 10, null, AATracer.Round.MISSILE, drone)
+	for i in 15:
+		await get_tree().physics_frame
+		if flyby._pooled:
+			break
+	check(flyby._pooled and combat.drone_health < hp_before and combat.drone_health > hp_before - 10.0,
+			"SAM proximity damage falls off")
+
+
 func _check_vehicle_rounds() -> void:
 	var combat := level.get_node("CombatSystem") as CombatSystem
 	var camera: Camera3D
@@ -234,11 +343,20 @@ func _check_vehicle_rounds() -> void:
 				break
 			await get_tree().physics_frame
 		check(is_equal_approx(before - combat.drone_health, launcher.tracer_damage), "one rocket damage event")
+	_check_small_arms()
+	await _check_launchers(combat)
 	drone.flight_controller.state_armed = false
 	launcher._combat_engage(0.3)
 	check(launcher._mlrs_remaining == 0, "salvo stops on disarm")
-	var bullet := AATracer.acquire(level, launcher.global_position, Vector3.UP, 100, 1, launcher)
-	check(not bullet._heavy and (not bullet._round_body or not bullet._round_body.visible), "pool resets round")
+	var bullet := AATracer.acquire(level, drone.global_position, Vector3.UP, 100, 1, drone,
+			Color.WHITE, 1.0, true)
+	check(bullet.round_type == AATracer.Round.DEFAULT and not bullet._heavy
+			and not bullet.is_pellet and bullet._blast_target == null
+			and (not bullet._round_body or not bullet._round_body.visible), "pool resets round")
+	bullet.release_to_pool()
+	launcher.queue_free()
+	if camera:
+		camera.queue_free()
 	print("[ROUNDS] drone HP ", before, " -> ", combat.drone_health)
 
 

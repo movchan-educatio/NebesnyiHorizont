@@ -296,6 +296,8 @@ var _crash_trail_cd := 0.0
 var _crash_smoke: GPUParticles3D = null
 var _crash_fire: GPUParticles3D = null
 var _fire_cd := 1.0
+var _burst_index := 0
+var _launch_side := -1.0
 var _cookoff_smoke: GPUParticles3D = null
 var _armor_hitbox: ArmorHitboxScript = null
 var _smoke_charges: int = 2
@@ -485,21 +487,18 @@ func _configure_stats_by_kind() -> void:
 			max_health = 320.0
 			points = 550
 			fire_range = 150.0
-			fire_interval = 0.65
-			tracer_damage = 9.0
-			tracer_speed = 160.0
+			fire_interval = 2.0
+			tracer_damage = 18.0
+			tracer_speed = 96.0
 			_turn_rate = 1.5
 		Kind.HELI:
 			max_health = 360.0
 			points = 600
 			fire_range = 140.0
-			# The helicopter is a target, not a gunship boss.  Its old
-			# 0.45 s / 6.5 HP burst killed a 100 HP strike quad during the
-			# intercept run; a slower, lighter burst keeps the attack run
-			# survivable while the target still shoots back.
-			fire_interval = 0.70
-			tracer_damage = 4.2
-			tracer_speed = 140.0
+			# Keep the former ~6 HP/s ceiling, with time to dodge between launches.
+			fire_interval = 2.4
+			tracer_damage = 14.0
+			tracer_speed = 72.0
 			_turn_rate = 1.9
 		Kind.SHAHED:
 			max_health = 90.0
@@ -514,8 +513,9 @@ func _configure_stats_by_kind() -> void:
 			tracer_damage = 2.5
 		elif variant == "oreshnik":
 			fire_range = 135.0
-			fire_interval = 1.1
-			tracer_damage = 11.0
+			fire_interval = 2.6
+			tracer_damage = 24.0
+			tracer_speed = 86.0
 			_turn_rate = 1.0
 		elif variant == "mlrs":
 			fire_range = 225.0
@@ -2752,7 +2752,7 @@ func _update_mlrs_salvo(delta: float) -> void:
 	_mlrs_cd -= delta
 	if _mlrs_cd > 0.0:
 		return
-	var origin := _mlrs_muzzle.global_position if is_instance_valid(_mlrs_muzzle) else _muzzle_world()
+	var origin := _muzzle_world()
 	var offset := _drone.global_position - origin
 	var distance := offset.length()
 	if distance > fire_range or distance < 3.0:
@@ -2773,13 +2773,9 @@ func _update_mlrs_salvo(delta: float) -> void:
 		direction = (direction + Vector3(randf_range(-spread, spread),
 				randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
 	var parent := get_parent()
-	var rocket := TracerScript.acquire(parent, origin, direction, tracer_speed, tracer_damage, self,
-			Color(1.0, 0.46, 0.12), 1.65, false, ["aa_tracer", "mlrs_rocket"])
-	if rocket != null:
-		rocket.set_heavy_round(true)
-	WeaponFxScript.spawn_world_muzzle_flash(parent, origin, direction, 2.8, Color(1.0, 0.62, 0.22), true, 0.12)
-	CombatSfxScript.play_rocket_launch(parent, origin, -6.0)
-	_route_last_sfx_bus(parent, &"Combat")
+	TracerScript.fire_enemy(parent, origin, direction, tracer_speed, tracer_damage, self,
+			AATracer.Round.ROCKET, player, ["aa_tracer", "mlrs_rocket"])
+	_weapon_report(origin, direction)
 	_mlrs_remaining -= 1
 	_mlrs_cd = 0.22 if _mlrs_remaining > 0 else MLRS_SALVO_INTERVAL
 
@@ -3626,6 +3622,9 @@ func _combat_engage(delta: float) -> void:
 			rotation.x = lerpf(rotation.x, 0.0, clampf(delta * 3.0, 0.0, 1.0))
 			rotation.z = lerpf(rotation.z, 0.0, clampf(delta * 3.0, 0.0, 1.0))
 	var aim_ready := true
+	if kind == Kind.HELI:
+		var flat_to := Vector3(to.x, 0.0, to.z)
+		aim_ready = flat_to.length_squared() > 0.25 and -global_basis.z.normalized().dot(flat_to.normalized()) > 0.82
 	if kind == Kind.SAM or kind == Kind.TANK or kind == Kind.BMP or kind == Kind.APC:
 		var flat_aim := Vector3(to.x, 0.0, to.z)
 		if flat_aim.length_squared() > 0.01:
@@ -3638,12 +3637,10 @@ func _combat_engage(delta: float) -> void:
 					rotation.y = lerp_angle(rotation.y, world_aim, clampf(delta * _turn_rate, 0.0, 1.0))
 				aim_ready = absf(angle_difference(rotation.y, world_aim)) <= 0.55
 	if aim_ready and _fire_cd <= 0.0:
-		var cadence_mult := 1.85 if optics_dead else 1.0
-		_fire_cd = fire_interval * cadence_mult + randf_range(-0.12, 0.20)
 		var lead := Vector3.ZERO
 		if _drone is RigidBody3D:
 			lead = (_drone as RigidBody3D).linear_velocity * (dist / tracer_speed) * 0.8
-		_fire_at(_drone.global_position + lead)
+		_fire_at(_drone.global_position + lead, 1.85 if optics_dead else 1.0)
 
 
 func _chaos_engage(delta: float) -> void:
@@ -3726,11 +3723,7 @@ func _fire_at_unit(target: Node3D, dmg_scale: float = 1.0) -> void:
 	dir = (dir + Vector3(randf_range(-0.018, 0.018), randf_range(-0.018, 0.018),
 			randf_range(-0.018, 0.018))).normalized()
 	# Visual tracer (damage handled directly so AI-vs-AI works for every unit).
-	var tracer_parent := get_parent()
-	if tracer_parent != null:
-		TracerScript.acquire(tracer_parent, muzzle, dir, tracer_speed, 0.0, self,
-				Color(1.0, 0.55, 0.25) if kind == Kind.TANK else Color(1.0, 0.86, 0.4),
-				1.15 if kind == Kind.TANK else 0.8)
+	TracerScript.fire_enemy(get_parent(), muzzle, dir, tracer_speed, 0.0, self, _ammo(), null, [])
 	# Damage with the same falloff/aim model, applied directly.
 	var q := PhysicsRayQueryParameters3D.create(muzzle, aim)
 	q.collision_mask = 1
@@ -3742,24 +3735,32 @@ func _fire_at_unit(target: Node3D, dmg_scale: float = 1.0) -> void:
 			target.call("take_damage", tracer_damage * dmg_scale, hit.get("position"))
 	_barrel_recoil = 1.0
 	_susp_pitch = clampf(_susp_pitch + (0.045 if kind == Kind.TANK else 0.018), -0.08, 0.08)
-	_spawn_muzzle_flash(muzzle)
-	match kind:
-		Kind.TANK:
-			CombatSfxScript.play_cannon(get_parent(), muzzle, -3.0)
-		Kind.SAM:
-			if variant == "spaag":
-				CombatSfxScript.play_autocannon(get_parent(), muzzle, -5.0)
-			else:
-				CombatSfxScript.play_rocket_launch(get_parent(), muzzle, -3.5)
-		Kind.BMP, Kind.APC:
-			CombatSfxScript.play_autocannon(get_parent(), muzzle, -5.5)
-		Kind.HELI:
-			CombatSfxScript.play_autocannon(get_parent(), muzzle, -7.5)
-		_:
-			CombatSfxScript.play_shot(get_parent(), muzzle, -7.0)
+	_weapon_report(muzzle, dir)
+
+
+func _ammo() -> AATracer.Round:
+	if variant == "spaag":
+		return AATracer.Round.AUTOCANNON
+	if variant == "mlrs" or kind == Kind.HELI:
+		return AATracer.Round.ROCKET
+	if kind == Kind.SAM:
+		return AATracer.Round.MISSILE
+	if kind == Kind.TANK:
+		return AATracer.Round.SHELL
+	if kind == Kind.TRUCK or variant == "mtsm":
+		return AATracer.Round.MACHINE_GUN
+	return AATracer.Round.AUTOCANNON
 
 
 func _muzzle_world() -> Vector3:
+	if kind == Kind.HELI:
+		return to_global(Vector3(_launch_side * 2.85, 1.52, -2.3))
+	if variant == "mlrs" and is_instance_valid(_mlrs_muzzle):
+		return _mlrs_muzzle.global_position
+	if kind == Kind.SAM and variant == "" and is_instance_valid(_turret):
+		# Front end of an upper tube on the rotating launcher.
+		return _turret.to_global(Vector3(_launch_side * 0.55, 1.12, -0.35)
+				+ Vector3.DOWN.rotated(Vector3.RIGHT, deg_to_rad(62.0)) * 1.2)
 	if variant == "btr8":
 		# This single-piece carrier already includes the gun and its mount.
 		return to_global(Vector3(-0.06, 2.92, -2.86))
@@ -3778,63 +3779,64 @@ func _muzzle_world() -> Vector3:
 	return global_position + Vector3.UP * _muzzle_height + forward * (_half_len * 0.6)
 
 
-func _spawn_muzzle_flash(pos: Vector3) -> void:
+func _weapon_report(pos: Vector3, fwd: Vector3) -> void:
+	var ammo := _ammo()
+	match ammo:
+		AATracer.Round.ROCKET, AATracer.Round.MISSILE:
+			_launch_side *= -1.0
+			CombatSfxScript.play_rocket_launch(get_parent(), pos, -4.5)
+		AATracer.Round.SHELL:
+			CombatSfxScript.play_cannon(get_parent(), pos, -3.0)
+		AATracer.Round.AUTOCANNON:
+			CombatSfxScript.play_autocannon(get_parent(), pos, -5.5)
+		_:
+			CombatSfxScript.play_shot(get_parent(), pos, -7.0)
+	_route_last_sfx_bus(get_parent(), &"Combat")
 	if DisplayServer.get_name() == "headless":
 		return
 	var parent := get_parent()
 	if parent == null:
 		return
-	var fwd := (-_barrel.global_transform.basis.z) if (_barrel != null and is_instance_valid(_barrel)) else (-global_transform.basis.z)
-	if kind == Kind.TANK:
+	if ammo == AATracer.Round.ROCKET or ammo == AATracer.Round.MISSILE:
+		WeaponFxScript.spawn_world_muzzle_flash(parent, pos, fwd, 2.8, Color(1.0, 0.62, 0.22), true, 0.12)
+	elif kind == Kind.TANK:
 		ExplosionScript.spark_burst(parent, pos)
 		WeaponFxScript.spawn_world_muzzle_flash(parent, pos, fwd, 3.6, Color(1.0, 0.68, 0.18), true, 0.14)
-	elif kind in [Kind.BMP, Kind.APC, Kind.SAM]:
+	elif ammo == AATracer.Round.AUTOCANNON:
 		WeaponFxScript.spawn_world_muzzle_flash(parent, pos, fwd, 2.05, Color(1.0, 0.76, 0.26), true, 0.10)
 	else:
 		WeaponFxScript.spawn_world_muzzle_flash(parent, pos, fwd, 1.45, Color(1.0, 0.80, 0.30), true, 0.09)
 
 
-func _fire_at(target: Vector3) -> void:
+func _fire_at(target: Vector3, cadence_mult: float = 1.0) -> void:
 	var muzzle := _muzzle_world()
 	var base_dir := (target - muzzle).normalized()
 	var acc_scale := maxf(Global.get_difficulty_enemy_accuracy_scale(), 0.25)
-	var sp := 0.032 / acc_scale
+	var ammo := _ammo()
+	var powered := ammo == AATracer.Round.ROCKET or ammo == AATracer.Round.MISSILE
+	var sp := (0.012 if powered else 0.032) / acc_scale
 	var burst_cnt := 1
 	if variant == "spaag":
 		burst_cnt = 3
-	elif kind in [Kind.BMP, Kind.APC, Kind.TRUCK, Kind.HELI]:
+	elif ammo == AATracer.Round.AUTOCANNON or ammo == AATracer.Round.MACHINE_GUN:
 		burst_cnt = 2
-	var per_dmg := tracer_damage / float(burst_cnt)
-	var t_color := Color(1.0, 0.48, 0.14) if kind == Kind.TANK else (Color(1.0, 0.78, 0.22) if kind == Kind.TRUCK else Color(1.0, 0.66, 0.18))
-	var t_width := 1.25 if kind == Kind.TANK else 1.05
-	var tracer_parent := get_parent()
-	for i in range(burst_cnt):
-		var dir := (base_dir + Vector3(randf_range(-sp, sp), randf_range(-sp, sp),
-				randf_range(-sp, sp))).normalized()
-		if tracer_parent != null:
-			var round_node := TracerScript.acquire(tracer_parent, muzzle, dir, tracer_speed, per_dmg, self,
-					t_color, t_width, false, ["aa_tracer"])
-			if round_node != null and kind == Kind.TANK:
-				round_node.set_heavy_round(false)
+	# Fire just one round per tick. Each follow-up passes through the regular
+	# armed, aim and cover checks again. Preserve damage and period per burst.
+	var spacing := 0.055 if variant == "spaag" else 0.095
+	_burst_index = (_burst_index + 1) % burst_cnt
+	if _burst_index != 0:
+		_fire_cd = spacing
+		_los_cache_timer = 0.0
+	else:
+		var period := fire_interval * cadence_mult + randf_range(-0.12, 0.20)
+		_fire_cd = maxf(spacing, period - spacing * (burst_cnt - 1))
+	var dir := (base_dir + Vector3(randf_range(-sp, sp), randf_range(-sp, sp),
+			randf_range(-sp, sp))).normalized()
+	TracerScript.fire_enemy(get_parent(), muzzle, dir, tracer_speed, tracer_damage / burst_cnt,
+			self, ammo, _drone as Drone)
 	_barrel_recoil = 1.0
 	_susp_pitch = clampf(_susp_pitch + (0.075 if kind == Kind.TANK else 0.025), -0.10, 0.10)
-	_spawn_muzzle_flash(muzzle)
-	# Each weapon class gets its own report: a 125 mm cannon is not a rifle.
-	match kind:
-		Kind.TANK:
-			CombatSfxScript.play_cannon(get_parent(), muzzle, -3.0)
-		Kind.SAM:
-			if variant == "spaag":
-				CombatSfxScript.play_autocannon(get_parent(), muzzle, -5.0)
-			else:
-				CombatSfxScript.play_rocket_launch(get_parent(), muzzle, -3.5)
-		Kind.BMP, Kind.APC:
-			CombatSfxScript.play_autocannon(get_parent(), muzzle, -5.5)
-		Kind.HELI:
-			CombatSfxScript.play_autocannon(get_parent(), muzzle, -7.5)
-		_:
-			CombatSfxScript.play_shot(get_parent(), muzzle, -7.0)
-	_route_last_sfx_bus(get_parent(), &"Combat")
+	_weapon_report(muzzle, dir)
 
 
 func _spawn_fire_grace_active() -> bool:

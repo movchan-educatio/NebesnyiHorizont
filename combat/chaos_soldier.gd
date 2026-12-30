@@ -247,15 +247,15 @@ func _fire_at_target(t: Node3D) -> void:
 	var spread := 0.022 + global_position.distance_to(t.global_position) * 0.0009
 	dir = (dir + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
 			randf_range(-1.0, 1.0)) * spread).normalized()
-	TracerScript.acquire(p, muzzle_pos, dir, tracer_speed, 0.0, self,
-			Color(0.55, 0.82, 1.0) if team == 0 else Color(1.0, 0.58, 0.34), 0.65)
+	TracerScript.fire_enemy(p, muzzle_pos, dir, tracer_speed, 0.0, self, _small_arm(), null, [],
+			Color(0.55, 0.82, 1.0) if team == 0 else Color(1.0, 0.58, 0.34))
 	# Direct damage: the stock AATracer only routes damage to the player drone.
 	_chaos_fire_query.from = muzzle_pos
 	_chaos_fire_query.to = muzzle_pos + dir * 90.0
 	var hit := w3d.direct_space_state.intersect_ray(_chaos_fire_query)
 	if not hit.is_empty() and hit.get("collider") == t and t.has_method("take_damage"):
 		t.call("take_damage", damage, hit.get("position"))
-	CombatSfxScript.play_rifle(p, muzzle_pos, -7.0)
+	CombatSfxScript.play_small_arm(p, muzzle_pos, variant)
 	_muzzle_flash(muzzle_pos)
 	_recoil = 0.065
 
