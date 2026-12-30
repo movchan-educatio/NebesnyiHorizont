@@ -2,6 +2,7 @@ extends Node
 ## Run in a fresh, isolated APPDATA under qa_shots (Windows).
 ## QA_LEVEL=Lis|Ruins|Airport|OilRig, QA_CASES=1-33 (21..33 are OPs).
 ## DRONE_KILLCAM_TEST=1 checks playback. QA_VEHICLE_ROUNDS=1 tests enemy fire.
+## QA_NET_CAPTURE=1 checks capture and respawn, with or without playback.
 ## QA_REPLAY_FRAMES=1 with a renderer flies one contact strike per run.
 ## Select a truck in mission 2 with QA_TRUCK=1 or a helicopter in mission 3.
 ## Exercises real spawners, physics space, damage, goals, debrief and saves.
@@ -95,6 +96,9 @@ func _series(packed: PackedScene, cases: PackedStringArray) -> void:
 		drone.freeze = true
 		origin = level.get_node("Respawn").global_position
 		level._start_mission()
+		if OS.has_environment("QA_NET_CAPTURE"):
+			await _check_net_capture()
+			return
 		if OS.has_environment("QA_VEHICLE_ROUNDS"):
 			await _check_vehicle_rounds()
 			return
@@ -571,6 +575,46 @@ func _check_fragments() -> void:
 	stage.queue_free()
 
 
+func _check_net_capture() -> void:
+	var cs: CombatSystem = level.get_node("CombatSystem")
+	var replay: ReconKillCamDirector = level._kill_cam
+	var reserve: int = level._sortie_airframes_left
+	var source := StaticBody3D.new()
+	level.add_child(source)
+	drone.global_position = origin + Vector3.UP * 25.0
+	drone.reset_motion_history()
+	drone.reset_physics_interpolation()
+	drone.flight_controller.state_armed = true
+	drone.freeze = true
+	level._mission_time = 6.0
+	cs._grace_was_armed = true
+	cs._grace_timer = 0.0
+	replay.reset_history()
+	var start := drone.global_position - drone.global_basis.z * 22.0
+	check(preload("res://combat/capture_net.gd").launch(source, drone, start, cs), "net launch")
+	# Hold a steady hover until the net is close, then let the drone fall.
+	await get_tree().create_timer(0.6, false, true).timeout
+	drone.freeze = false
+	await get_tree().create_timer(0.45, false, true).timeout
+	check(cs._lost and cs.drone_health == 0.0 and not drone.flight_controller.state_armed, "capture at full HP")
+	check(drone.has_node("CaptureNet"), "net attached")
+	check(level._sortie_airframes_left == reserve - 1, "one airframe lost")
+	if replay.is_processing():
+		check(replay.is_net_capture() and replay._hit_time > 0.0, "replay includes approach")
+		if replay.is_net_capture():
+			replay.trigger(true, source)
+			check(replay.is_net_capture(), "late hit cannot replace capture")
+			await _verify_playback(replay)
+	var deadline := Time.get_ticks_msec() + 5000
+	while cs._lost and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	await get_tree().process_frame
+	check(not cs._lost and cs.drone_health == cs.drone_max_health, "health restored")
+	check(not drone.has_node("CaptureNet") and drone.global_position.distance_to(origin) < 5.0, "clean respawn")
+	check(level._sortie_airframes_left == reserve - 1, "no duplicate loss")
+	print("[NET] ", label, " errors=", errors)
+
+
 func _capture_frames() -> bool:
 	return OS.has_environment("QA_REPLAY_FRAMES") and DisplayServer.get_name() != "headless"
 
@@ -701,11 +745,17 @@ func _verify_playback(replay: ReconKillCamDirector) -> void:
 		samples = [0.35, 0.87, 1.25, 2.35, 3.14, 3.85]
 	if not replay.has_destruction():
 		samples = [0.7, 0.76, 2.35, 2.68, 3.25, 3.88]
+	if replay.is_net_capture():
+		samples = [0.88, 1.55, 1.95, 2.3, 2.85, 3.7]
+		var net := drone.get_node_or_null("CaptureNet") as MeshInstance3D
+		check(net != null and net.get_blend_shape_count() == 2 and
+				is_equal_approx(net.get_blend_shape_value(1), 1.0), "net fully closed before playback")
 	var index := 0
 	while replay.is_active() and Time.get_ticks_msec() < deadline:
 		if _capture_frames() and index < samples.size() and replay._elapsed > samples[index]:
 			await RenderingServer.frame_post_draw
-			_save_frame("contact%d_%d" % [Global.combat_mission, index])
+			var prefix := "net_capture" if replay.is_net_capture() else "contact"
+			_save_frame("%s%d_%d" % [prefix, Global.combat_mission, index])
 			index += 1
 		await get_tree().process_frame
 	var duration := int(ended[0]) - start

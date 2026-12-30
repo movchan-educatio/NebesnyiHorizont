@@ -4,6 +4,7 @@ extends Node
 const CaptureNet := preload("res://combat/capture_net.gd")
 
 class TestDrone extends RigidBody3D:
+	signal respawned
 	var flight_controller := {"state_armed": true}
 
 class TestCombat extends Node:
@@ -12,8 +13,9 @@ class TestCombat extends Node:
 	func can_take_damage() -> bool:
 		return true
 
-	func damage_drone(_amount: float, _pos: Vector3, _origin: Vector3) -> void:
+	func capture_drone(_target: RigidBody3D) -> bool:
 		hits += 1
+		return true
 
 var failures := 0
 
@@ -129,11 +131,16 @@ func _test_net() -> void:
 		var net := get_node("CaptureNet")
 		net.set_physics_process(false)
 		if scenario == "dodge":
-			drone.position.x = 5.0
+			# Inside the old radius, just outside the smaller deployed net.
+			drone.position.x = 1.3
 		for i in 120:
 			net._physics_process(1.0 / 60.0)
-			if net.is_queued_for_deletion():
+			if net.is_queued_for_deletion() or net.get_parent() == drone:
 				break
+		if scenario == "hit":
+			_check(net.get_parent() == drone and net.visible, "Net stays on captured drone")
+			_check_wrap(net)
+			drone.respawned.emit()
 		_check(net.is_queued_for_deletion(), "Net expires " + scenario)
 		_check(combat.hits == (1 if scenario == "hit" else 0), "Net contact " + scenario)
 		if scenario == "blocked":
@@ -142,3 +149,18 @@ func _test_net() -> void:
 	drone.free()
 	source.free()
 	combat.free()
+
+
+func _check_wrap(net: CaptureNet) -> void:
+	var samples := PackedVector3Array([
+		Vector3.ZERO, Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN,
+		Vector3(0.5, 0, 0), Vector3(-0.5, 0, 0), Vector3(0, 0.5, 0), Vector3(0, -0.5, 0)
+	])
+	var closed: PackedVector3Array = net._wrap_shape(samples, 1.0, 1.0)[Mesh.ARRAY_VERTEX]
+	for i in range(2, 5):
+		_check(closed[1].is_equal_approx(closed[i]), "All four edges gather behind the drone")
+	for point in closed:
+		_check(is_equal_approx(point.distance_to(net.wrap_center), net.wrap_radius), "Spherical wrap")
+	for pair in [[0, 1], [5, 6], [7, 8]]:
+		_check(is_equal_approx(closed[pair[0]].distance_to(closed[pair[1]]), 2.0 * net.wrap_radius),
+				"Net covers opposite sides")

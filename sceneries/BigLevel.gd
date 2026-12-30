@@ -3512,7 +3512,7 @@ func _on_respawned() -> void:
 ## R / respawn in this arcade level also re-arms, matching the on-screen
 ## "respawn / rearm" hint: the pilot is back in the air with one key press.
 func request_respawn() -> void:
-	if is_operator_launch_active():
+	if is_operator_launch_active() or (is_instance_valid(_kill_cam) and _kill_cam.is_net_capture()):
 		return
 	_respawn_and_rearm()
 
@@ -14169,7 +14169,7 @@ func _try_kamikaze_impact(impact_speed: float, body: Node = null) -> void:
 		combat.set("_lost", true)
 
 
-func _activate_crash_camera(_reason: String = "") -> void:
+func _activate_crash_camera(reason: String = "") -> void:
 	if _crash_cam_active or not is_inside_tree():
 		return
 	var d := get_node_or_null("Drone") as Drone
@@ -14180,7 +14180,7 @@ func _activate_crash_camera(_reason: String = "") -> void:
 	if full_model != null and is_instance_valid(full_model):
 		DroneCatalog.apply_ufds_fpv_visibility(full_model, Global.drone_preset,
 				Vector3.ZERO, true, false, _has_mounted_weapon())
-	if _crash_smoke_trail == null or not is_instance_valid(_crash_smoke_trail):
+	if reason != "NET_CAPTURE" and not is_instance_valid(_crash_smoke_trail):
 		_crash_smoke_trail = DestructionFxScript.attach_drone_damage_trail(d)
 	if _crash_cam == null or not is_instance_valid(_crash_cam):
 		_crash_cam = Camera3D.new()
@@ -14273,6 +14273,8 @@ func _on_drone_crashed(reason: String) -> void:
 	var msg := _txt("« АВАРІЯ! ЗНИЩЕНО: %s » [НАТИСНІТЬ R ДЛЯ ВІДНОВЛЕННЯ]",
 			"« CRASH: %s » [PRESS R TO RESPAWN]") % reason
 	match reason:
+		"NET_CAPTURE":
+			msg = _txt("ДРОН СПІЙМАНО В СІТКУ", "DRONE CAUGHT IN NET")
 		"SHOT_DOWN":
 			msg = _txt("« КРАШ: ДРОН ЗБИТО ВОГНЕМ » [АВТОРЕСПАВН...]",
 					"« CRASH: DRONE SHOT DOWN » [AUTO-RESPAWN...]")
@@ -14298,16 +14300,21 @@ func _on_drone_crashed(reason: String) -> void:
 	if crash_drone != null:
 		CombatSfxScript.play_drone_impact(self, crash_drone.global_position, 0.0)
 		_route_last_sfx_bus(&"Combat")
-		CombatSfxScript.play_boom(self, crash_drone.global_position, -7.0)
-		_route_last_sfx_bus(&"Combat")
+		if reason != "NET_CAPTURE":
+			CombatSfxScript.play_boom(self, crash_drone.global_position, -7.0)
+			_route_last_sfx_bus(&"Combat")
 	_activate_crash_camera(reason)
 	var has_next := consume_sortie_airframe(reason)
+	var replay_capture := reason == "NET_CAPTURE" and _maybe_trigger_kill_cam(false, crash_node)
 	if not has_next:
 		msg = _txt("« ОСТАННІЙ БОРТ ВТРАЧЕНО (0/%d) »", "« FINAL AIRFRAME LOST (0/%d) »") % _sortie_airframes_total
 	elif not _mission_finished:
 		if _airframes_limited():
 			msg += " [%s %d/%d]" % [_txt("БОРТ", "CRAFT"), _sortie_airframes_left, _sortie_airframes_total]
-		_schedule_auto_respawn(2.1, reason)
+		if replay_capture:
+			_pending_kamikaze_respawn = true
+		else:
+			_schedule_auto_respawn(2.1, reason)
 	_set_flash(msg)
 
 

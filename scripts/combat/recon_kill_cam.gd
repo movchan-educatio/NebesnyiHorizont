@@ -14,6 +14,7 @@ const CAPACITY := 4 * FPS
 const GRID := Vector2i(3, 2)
 const PAGE_SIZE := GRID.x * GRID.y
 const EXTERIOR_LAYER := 1 << 19
+const CaptureNet := preload("res://combat/capture_net.gd")
 const FONT := preload("res://GUI/mobile/fonts/JetBrainsMono-Bold.ttf")
 
 var _pages: Array[SubViewport] = []
@@ -121,10 +122,16 @@ func has_destruction() -> bool:
 	return _active and _destroyed
 
 
+func is_net_capture() -> bool:
+	return _active and _target is Drone
+
+
 func trigger(destroyed: bool, target: Node3D = null) -> void:
-	# A burst or a splash can produce several HP transitions in one clip.
+	# A net ending the player's flight takes priority over pending splash hits.
 	if _active:
-		if _playing or _destroyed or not destroyed:
+		if _playing or is_net_capture():
+			return
+		if not (target is Drone) and (_destroyed or not destroyed):
 			return
 	_active = true
 	_destroyed = destroyed
@@ -237,7 +244,10 @@ func _setup_detail(target: Node3D) -> void:
 	var distance := 8.0
 	var view_angle := target.global_rotation.y + 1.12
 	_aim_height = 1.45
-	if target is EnemyRifleman:
+	if target is Drone:
+		distance = 3.5
+		_aim_height = 0.0
+	elif target is EnemyRifleman:
 		distance = 7.4
 		_aim_height = 1.88
 	elif target is Vehicle:
@@ -292,7 +302,16 @@ func _update_detail() -> void:
 			var descent := clampf((_fall_start_y - _target.global_position.y) / _fall_height, 0.0, 1.0)
 			var travel := minf(_fall_height * 0.8, _camera_offset.length() * 0.25)
 			aim.y += (descent - 0.5) * travel
-		_camera.global_position = aim + _camera_offset
+		var offset := _camera_offset
+		if is_net_capture():
+			var net := _target.get_node_or_null("CaptureNet") as CaptureNet
+			if net != null:
+				var pose := _target.get_global_transform_interpolated()
+				var zoom := smoothstep(0.0, 0.53, _clock - _hit_time)
+				aim = pose * (net.wrap_center * zoom)
+				var distance := maxf(0.42, net.wrap_radius * 3.8)
+				offset = offset.normalized() * lerpf(offset.length(), distance, zoom)
+		_camera.global_position = aim + offset
 		_camera.look_at(aim)
 	_detail.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -436,6 +455,8 @@ func _draw_frame() -> void:
 	var en := MenuUI.is_english()
 	var title := "REPLAY" if en else "ПОВТОР"
 	var status := ("DESTROYED" if en else "ЗНИЩЕНО") if _destroyed else ("HIT" if en else "ВРАЖЕНО")
+	if is_net_capture():
+		status = "CAUGHT IN NET" if en else "СПІЙМАНО В СІТКУ"
 	var text := "%s   /   %s" % [title, status]
 	var font_size := clampi(roundi(size.y * 0.031), 18, 36)
 	var origin := Vector2(safe.x + 24, safe.y + 24)

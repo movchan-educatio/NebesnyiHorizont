@@ -865,6 +865,18 @@ func is_range_cleared() -> bool:
 	return _range_cleared
 
 
+func capture_drone(target: RigidBody3D) -> bool:
+	if not can_take_damage() or target != _drone or not _drone.visible or _drone._crash_emitted:
+		return false
+	_lost = true
+	drone_health = 0.0
+	_drone.linear_velocity *= 0.15
+	_drone.angular_velocity *= 0.15
+	_drone._trigger_crash("NET_CAPTURE")
+	_update_hud()
+	return true
+
+
 func damage_drone(amount: float, _hit_position: Vector3 = Vector3.ZERO,
 		source_position: Vector3 = Vector3.ZERO) -> void:
 	if _lost or _range_cleared or amount <= 0.0 or _results_shown:
