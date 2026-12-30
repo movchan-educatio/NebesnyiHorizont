@@ -40,6 +40,8 @@ const PRESET_ORDER: Array[String] = [
 	"abyss",
 	"violet_storm",
 	"crystal",
+	"liquid_mercury",
+	"aurora_opal",
 	"factory",
 ]
 
@@ -210,6 +212,18 @@ static func _ensure_registry() -> void:
 		"primary": "#909EAE", "secondary": "#404958", "accent": "#E8EEFF",
 	})
 	_reg({
+		"id": "liquid_mercury", "cat": "mythic", "ua": "РІДКА РТУТЬ", "en": "LIQUID MERCURY",
+		"desc_ua": "Хвилі дзеркального хрому й тонкі крижані розряди на рамі та лопатях.",
+		"desc_en": "Rippling mirror chrome with ice-blue veins across the frame and blades.",
+		"primary": "#DCE6F1", "secondary": "#354258", "accent": "#6EC8FF",
+	})
+	_reg({
+		"id": "aurora_opal", "cat": "mythic", "ua": "ПОЛЯРНЕ СЯЙВО", "en": "AURORA OPAL",
+		"desc_ua": "Бірюзові й фіолетові стрічки під зоряним опалом, перламутровий титан.",
+		"desc_en": "Turquoise and violet curtains under starlit opal with pearlescent titanium.",
+		"primary": "#0D1230", "secondary": "#9D4EDD", "accent": "#2EFFB5",
+	})
+	_reg({
 		"id": "factory", "cat": "factory",
 		"ua": "FACTORY", "en": "FACTORY",
 		"desc_ua": "Оригінальний заводський вигляд, матеріали та комплектація обраної моделі дрона.",
@@ -251,6 +265,27 @@ static func build_configuration(preset_id: String, drone_preset_idx: int, drone_
 	var swap_rotors := is_rotary and not has_sculpted_rotors
 
 	match pid:
+		"liquid_mercury", "aurora_opal":
+			# Keep native blades, bells and aerials, including non-quad airframes.
+			var opal := pid == "aurora_opal"
+			var shell := [pdef.primary_hex, "gloss_paint" if opal else "brushed_metal"]
+			var blade := ["#101633" if opal else "#939FAA", "gloss_paint" if opal else "brushed_metal"]
+			_set_zones(cfg, {
+				"frame": shell, "battery": shell, "body_primary": shell, "body_secondary": shell,
+				"prop_guards": shell, "antenna": shell, "accent": shell,
+				"camera_housing": shell,
+				"motors": ["#888BA6" if opal else "#414D5D", "anodized_aluminum"],
+				"hardware": ["#9BA8C8" if opal else "#BECAD8", "brushed_metal"],
+				"propellers_front": blade, "propellers_rear": blade,
+				"propellers_tips": blade,
+				"battery_strap": ["#111318", "fabric"], "landing_gear": ["#151823", "tpu_rubber"],
+			})
+			led["customized"] = true
+			led["enabled"] = true
+			led["mode"] = "static"
+			led["primary_color"] = pdef.accent_hex
+			led["secondary_color"] = pdef.secondary_hex if opal else "#CFEFFF"
+			_set_led_zones(led, {"motors": false, "underglow": false})
 		"galaxy", "abyss", "violet_storm", "crystal":
 			var silver := pid == "crystal"
 			var blade := "#DCE4EC" if silver else ("#0E5B68" if pid == "abyss" else ("#1C122E" if pid == "violet_storm" else "#162048"))

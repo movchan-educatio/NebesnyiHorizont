@@ -1,9 +1,9 @@
 extends Node
 
 ## Automated QA & Visual Verification Suite for Drone Workshop Stage 6:
-##   1. 17 Curated Design Presets (Ice, Stealth, Cyberpunk, Racing Red, Arctic, Forest, Desert,
+##   1. 19 Curated Design Presets (Ice, Stealth, Cyberpunk, Racing Red, Arctic, Forest, Desert,
 ##      Toxic, Royal Gold, Electric Blue, Lava, Ukraine, Galaxy, Abyss, Violet Storm, Crystal,
-##      Factory) across Quad/Whoop/Hex/Jet,
+##      Liquid Mercury, Aurora Opal, Factory) across Quad/Whoop/Hex/Jet,
 ##      zero flag/military decals, protected optics/copper verified, real 3D studio thumbnails
 ##   2. Single-SubViewport 3D Thumbnail Renderer + Disk/RAM Caching + Rebuild after Cache Wipe
 ##   3. Smart Design Generator (RANDOM DESIGN): all 9 harmony modes, 60/30/10 palette balance,
@@ -77,6 +77,54 @@ func _count_subviewports(root: Node) -> int:
 	if root == null:
 		return 0
 	return root.find_children("*", "SubViewport", true, false).size()
+
+
+func _check_mythic(ws: DroneWorkshopScript, dir: String) -> void:
+	var preview := ws._preview
+	var model := preview.get_current_model()
+	var battery := model.find_child("Uman_Freestyle_5_battery", true, false) as MeshInstance3D
+	var coil := model.find_child("Uman_Freestyle_5_copper", true, false) as MeshInstance3D
+	var wire := model.find_child("Uman_Freestyle_5_wire", true, false) as MeshInstance3D
+	_check(battery != null and coil != null and wire != null, "stock Freestyle finish anchors")
+	if not battery or not coil or not wire:
+		return
+	var original := coil.get_active_material(0)
+	for pid in ["liquid_mercury", "aurora_opal"]:
+		var btn := ws._active_presets_editor.find_child("PreviewBtn_" + pid, true, false) as Button
+		_check(btn != null, "thumbnail action " + pid)
+		if not btn:
+			continue
+		btn.pressed.emit()
+		await _wait_frames(3)
+		var mat := battery.get_active_material(0) as ShaderMaterial
+		_check(ws._working_config.finish_id == pid and mat != null and mat.shader.resource_path.ends_with(pid + ".gdshader"), "shell " + pid)
+		var harness := wire.get_active_material(0) as ShaderMaterial
+		_check(harness != null and harness.get_shader_parameter("finish_zone") == 2 and coil.get_active_material(0) != original, "black XT60 and live coils " + pid)
+		var prop := model.find_child("propeller_FL_blades", true, false) as MeshInstance3D
+		var blade := prop.get_active_material(0) as ShaderMaterial if prop else null
+		_check(blade != null and blade.shader.resource_path.ends_with("mythic_rotor.gdshader")
+				and not blade.shader.code.contains("ALPHA") and blade.get_shader_parameter("opal") == (pid == "aurora_opal"),
+				"opaque matching blades " + pid)
+		var decoded := Code.decode(Code.encode(ws._working_config), 11, true)
+		_check(decoded.ok and decoded.config.finish_id == pid, "DW1 " + pid)
+		preview.apply_configuration(ws._working_config)
+		_check(battery.get_active_material(0) == mat, "cached material " + pid)
+		ws.set_exploded_view(true, true)
+		await _wait_frames(3)
+		_check(ws.is_exploded_view() and battery.get_active_material(0) == mat, "exploded " + pid)
+		ws.set_exploded_view(false, true)
+		ws.set_photo_mode_active(true)
+		await _wait_frames(4)
+		_check(ws.is_photo_mode_active() and battery.get_active_material(0) == mat, "photo " + pid)
+		if DisplayServer.get_name() != "headless" and not dir.is_empty():
+			_check(ws._photo_mode.capture_snapshot(dir.path_join(pid)).ok, "capture " + pid)
+		ws.set_photo_mode_active(false)
+		await _wait_frames(3)
+	ws._on_design_preset_selected("stealth")
+	await _wait_frames(3)
+	_check(coil.get_active_material(0) == original, "restore native copper when leaving mythic")
+	ws._on_design_preset_selected("factory")
+	await _wait_frames(3)
 
 
 func _gallery_controls(ws: DroneWorkshopScript, dir: String) -> void:
@@ -180,18 +228,19 @@ func _run() -> void:
 	ThumbRendererScript.clear_disk_cache()
 
 	# ==================================================================
-	# 1. 17 CURATED DESIGN PRESETS AUDIT
+	# 1. 19 CURATED DESIGN PRESETS AUDIT
 	# ==================================================================
 	var all_presets := PresetDefScript.get_all_presets()
-	_check(all_presets.size() == 17, "exact 17 curated design presets registered")
 	var expected_ids := [
 		"ice", "stealth", "cyberpunk", "racing_red", "arctic", "forest", "desert",
-		"toxic", "royal_gold", "electric_blue", "lava", "ukraine", "galaxy", "abyss", "violet_storm", "crystal", "factory"
+		"toxic", "royal_gold", "electric_blue", "lava", "ukraine", "galaxy", "abyss", "violet_storm",
+		"crystal", "liquid_mercury", "aurora_opal", "factory"
 	]
+	_check(all_presets.size() == expected_ids.size(), "exact preset count")
 	var registered := {}
 	for preset in all_presets:
 		registered[preset.id] = true
-	_check(registered.size() == 17 and registered.has_all(expected_ids), "17 distinct IDs, including last card")
+	_check(registered.size() == expected_ids.size() and registered.has_all(expected_ids), "distinct IDs, including last card")
 	var all_ids_match := true
 	var presets_clean_freestyle := true
 	for eid in expected_ids:
@@ -209,8 +258,8 @@ func _run() -> void:
 			var sid := str((raw_s as Dictionary).get("sticker_id", "")).to_lower()
 			if sid.begins_with("flag_") or sid.contains("trident") or sid.begins_with("tac_"):
 				presets_clean_freestyle = false
-	_check(all_ids_match, "all 17 expected preset IDs present & construct valid configs")
-	_check(presets_clean_freestyle, "all 17 presets use clean freestyle decals (zero flags/military emblems)")
+	_check(all_ids_match, "all 19 expected preset IDs present & construct valid configs")
+	_check(presets_clean_freestyle, "all 19 presets use clean freestyle decals (zero flags/military emblems)")
 
 	# Validate each current catalog entry, including wings and VTOL.
 	var cross_preset_ok := true
@@ -227,7 +276,7 @@ func _run() -> void:
 				var pt := c.get_parts()
 				if str(pt["frame"]) != "frame_stock" or str(pt["propellers"]) != "prop_stock" or str(pt["motors"]) != "motor_stock":
 					cross_preset_ok = false
-	_check(cross_preset_ok, "all 17 presets respect airframe compatibility across quad/whoop/hex/jet")
+	_check(cross_preset_ok, "all 19 presets respect airframe compatibility across quad/whoop/hex/jet")
 
 	# ==================================================================
 	# 2. SMART DESIGN GENERATOR (9 MODES, 60/30/10, 6 LOCKS)
@@ -406,7 +455,7 @@ func _run() -> void:
 	await _wait_frames(6)
 	_check(ws._active_presets_editor != null, "WorkshopPresetsEditor mounts on PRESETS tab")
 
-	# Wait for single-SubViewport 3D thumbnail renderer to finish all 17 preset thumbnails!
+	# Wait for single-SubViewport 3D thumbnail renderer to finish all 19 preset thumbnails!
 	if render_shots and ws._thumb_renderer != null:
 		var guard := 0
 		while ws._thumb_renderer.is_busy() and guard < 180:
@@ -435,6 +484,7 @@ func _run() -> void:
 		_check(rebuilt_any, "3D studio thumbnail cache rebuilds automatically after deletion")
 		await _check_exhibit(ws,shot_dir)
 
+	await _check_mythic(ws, shot_dir)
 	var model := preview.get_current_model()
 	var signature := {}
 	for step in 48:
@@ -469,7 +519,7 @@ func _run() -> void:
 	await _capture(shot_dir,"00_ice_gallery.png")
 	if render_shots:
 		await _gallery_controls(ws,shot_dir)
-	# Shot 1: Presets Gallery UI with all 17 real 3D studio thumbnails + Royal Gold applied
+	# Shot 1: Presets Gallery UI with all 19 real 3D studio thumbnails + Royal Gold applied
 	ws._on_design_preset_selected("royal_gold")
 	if render_shots and ws._thumb_renderer != null:
 		var g1 := 0

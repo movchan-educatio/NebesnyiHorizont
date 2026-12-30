@@ -5,7 +5,7 @@ extends RefCounted
 ## Guarantees:
 ##   - Zero shared ArrayMesh mutation: all changes apply via instance-local overrides only.
 ##   - Zero muddy multiply / double gamma: calibrated linear shaders + neutral detail extraction.
-##   - Strict protection of `protected_lens`, `protected_copper`, and `protected_tech`.
+##   - Protected optics and payloads. Only curated finishes may style specific electronics.
 ##   - Unified Normalized Drone Space for seamless multi-mesh Liveries & pre-composited Stickers.
 ##   - O(1) single-pass sticker evaluation in flight + 60 FPS live preview slot in Workshop.
 ##   - Seamless support across all 16 drone models (including 0-UV meshes) and LOW/MEDIUM/HIGH tiers.
@@ -17,6 +17,7 @@ const LENS_OPTICS_SHADER: Shader = preload("res://workshop/shaders/workshop_lens
 
 const Parts = preload("res://workshop/scripts/drone_parts_manager.gd")
 const Fittings = preload("res://workshop/scripts/collection_fittings.gd")
+const Mythic = preload("res://workshop/scripts/mythic_finish.gd")
 const PaletteScript = preload("res://workshop/resources/workshop_palette.gd")
 const MaterialDefScript = preload("res://workshop/resources/drone_material_definition.gd")
 const ConfigScript = preload("res://workshop/resources/drone_configuration.gd")
@@ -408,6 +409,7 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 		"dirt_color": PaletteScript.parse_hex(str(wear_cfg.get("dirt_tint", "#74624E")), Color("74624E")),
 	}
 
+	var mythic := config.finish_id in Mythic.IDS
 	for raw_mi in mesh_to_zone.keys():
 		var mi := raw_mi as MeshInstance3D
 		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
@@ -416,6 +418,12 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 
 		# Protected zones NEVER accept paint, liveries, or stickers!
 		if PartClassifier.is_protected_zone(zone_id):
+			var original: Dictionary = snapshot.get(mi.get_instance_id(), {})
+			if mythic and Mythic.bind_electronics(mi, zone_id, config.finish_id, live_mats):
+				original["mythic_trim"] = true
+				continue
+			if original.erase("mythic_trim"):
+				_restore_mesh_factory(mi, original)
 			# These separate GLB meshes contain insulation or accent-borrowed XT60 plugs only.
 			# Never recolour combined harnesses, boards or motor windings.
 			if zone_id == "protected_tech" and String(mi.name) in [
@@ -499,6 +507,9 @@ static func apply_configuration(model: Node3D, classification: Dictionary,
 				var surface_style := style
 				if surface_zone != zone_id and not config.finish_id.is_empty() and not config.mesh_overrides.has(mkey) and config.has_zone_style(surface_zone):
 					surface_style = config.get_zone_style(surface_zone)
+				if mythic and not mesh_livery and not mesh_needs_stickers and is_custom:
+					Mythic.bind_surface(mi, slot, surface_zone, surface_style, config.finish_id, snap, live_mats)
+					continue
 				_apply_surface(mi, slot, config.drone_preset_index, surface_zone, surface_style,
 					is_custom, snap, live_mats, q_tier, mesh_livery, livery_pack,
 					mesh_stk_eligible, atlas_data, live_params, wear_pack, config.finish_id, prop_root_col)

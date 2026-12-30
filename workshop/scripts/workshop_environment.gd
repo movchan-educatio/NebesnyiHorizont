@@ -388,6 +388,7 @@ var _podium: MeshInstance3D
 var _design := ""
 var _freestyle := false
 const STUDIO_PRINTS := ["galaxy","abyss","violet_storm","crystal"]
+const MYTHIC := preload("res://workshop/scripts/mythic_finish.gd").IDS
 var _ring_tint := Color("718397")
 var _floor_mat: ShaderMaterial = null
 var _stage_props: Node3D = null
@@ -681,7 +682,8 @@ func set_design(config: Resource, model: Node3D = null) -> void:
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_design = config.finish_id
 	_ring_tint = Color.from_string(config.scheme_colors.get("accent","#718397"),Color("718397"))
-	if was_freestyle != _freestyle or (previous != _design and (previous in STUDIO_PRINTS or _design in STUDIO_PRINTS)):
+	if was_freestyle != _freestyle or (previous != _design and (
+			previous in STUDIO_PRINTS or _design in STUDIO_PRINTS or previous in MYTHIC or _design in MYTHIC)):
 		_apply_combined_stage_visuals()
 	# The deck on a suspended-payload model is much higher than on a freestyle
 	# quad. Blur the projected arm shadows as the distance to the floor grows.
@@ -723,7 +725,7 @@ func _update_turntable() -> void:
 	var power := 1.07 if _design in ["toxic","lava","arctic"] else 0.41
 	if _design in STUDIO_PRINTS:
 		power = .76
-	if _design in ["stealth","forest","desert",""]:
+	if _design in ["stealth","forest","desert",""] or _design in MYTHIC:
 		power = 0.0
 	mat.set_shader_parameter("accent",tint)
 	mat.set_shader_parameter("power",power)
@@ -880,6 +882,27 @@ func _apply_quality_dependent_flags(cfg: Dictionary) -> void:
 	_key_light.shadow_blur = (3.5 if high else 2.4) if _freestyle else (2.2 if high else 1.4)
 	_key_light.directional_shadow_max_distance = 3.2 if _freestyle else 5.5
 	_key_light.shadow_opacity = 0.48 if _freestyle else 0.55
+	if _design in MYTHIC and _current_mode == "STUDIO" and _current_env_style == "studio":
+		# Dark flags and a narrow overhead reflection reveal the curvature of
+		# polished surfaces. Reuse the existing rig, including the two-light LOW tier.
+		_env.tonemap_exposure = 0.84
+		_key_light.shadow_blur = 1.2
+		_key_light.light_angular_distance = 0.0
+		_env.ambient_light_energy = 0.30 if not low else 0.38
+		_key_light.rotation_degrees = Vector3(-46, -32, 0)
+		_key_light.light_energy = 1.14
+		_fill_light.light_energy = 0.28
+		_rim_light.rotation_degrees = Vector3(-19, 144, 0)
+		_rim_light.light_energy = 1.28
+		_under_light.light_energy = 0.12
+		_sky_mat.set_shader_parameter("key_panel_intensity", 1.34)
+		_sky_mat.set_shader_parameter("rim_panel_intensity", 1.55)
+		_sky_mat.set_shader_parameter("overhead_strip_intensity", 0.78)
+		if _photo_backdrop == "env":
+			_sky_mat.set_shader_parameter("top_color", Color("1d232a"))
+			_sky_mat.set_shader_parameter("horizon_color", Color("111519"))
+			_sky_mat.set_shader_parameter("bottom_color", Color("080a0d"))
+		return
 	if _freestyle and _current_mode == "STUDIO" and _current_env_style == "studio":
 		if high and RenderingServer.get_current_rendering_method() == "forward_plus":
 			_env.ssao_enabled = true

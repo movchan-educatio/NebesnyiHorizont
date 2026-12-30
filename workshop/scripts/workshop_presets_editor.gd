@@ -146,7 +146,7 @@ func _exit_tree() -> void:
 	_gallery_launch_btn = null
 
 
-## Fast in-place selection update on the Presets subtab without destroying 17 cards
+## Fast in-place selection update on the Presets subtab without destroying cards
 ## or canceling pending 3D studio thumbnail renders.
 func update_selection(active_preset_id: String, working_config: ConfigScript) -> bool:
 	if _active_subtab != "presets" or _preset_cards.is_empty():
@@ -377,11 +377,17 @@ func _build_presets_tab() -> void:
 		var apply_b := Button.new()
 		apply_b.name = "PresetBtn_" + pdef.id
 		apply_b.text = pdef.get_label(en)
+		if pdef.category == "mythic":
+			# Leave room for the lock/check icon and the adjacent favourite on phones.
+			apply_b.text = apply_b.text.replace(" ", "\n")
 		apply_b.tooltip_text = pdef.get_description(en)
 		apply_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		apply_b.custom_minimum_size = Vector2(0, pbtn_h)
 		apply_b.clip_text = true
 		apply_b.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
+		if pdef.category == "mythic":
+			apply_b.add_theme_font_size_override("font_size", ThemeTokens.fs(11))
+			apply_b.custom_minimum_size.y = maxi(pbtn_h, ThemeTokens.btn_h(48))
 		ThemeTokens.apply_button(apply_b, "selected" if selected else "default", 8, ThemeTokens.gap(7), ThemeTokens.gap(4))
 		if not FullVersion.style_allowed(pdef.id == "factory"):
 			ThemeTokens.set_button_icon(apply_b, "lock", 16, false)
