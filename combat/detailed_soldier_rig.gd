@@ -41,6 +41,7 @@ static func _load_scene_cached(path: String) -> PackedScene:
 
 
 static func clear_static_caches() -> void:
+	preload("res://combat/infantry_fragments.gd").clear_cache()
 	_scene_cache.clear()
 	_shared_anim_library = null
 

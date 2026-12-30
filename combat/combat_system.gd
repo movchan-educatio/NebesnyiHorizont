@@ -17,14 +17,6 @@ const CombatSfxScript = preload("res://combat/sfx.gd")
 @export var crash_speed := 15.0
 @export var drone_max_health := 100.0
 
-## Airframes are much larger than their origin point, and a crossing intercept
-## closes fast.  The old 4.8 m / 3.2 m spheres demanded a pixel-perfect hit on
-## a 16.5 m helicopter and a 3.8 m Shahed, so campaign 3/4 were unwinnable in
-## practice.  These envelopes cover the airframe silhouette and the rotor disc.
-const KAMIKAZE_RADIUS_HELI := 12.6
-const KAMIKAZE_RADIUS_SHAHED := 9.0
-const KAMIKAZE_RADIUS_VEHICLE := 6.3
-
 const SPAWN_FIRE_GRACE := 4.0
 const SPAWN_GRACE_QA_ENVS: Array[String] = [
 	"DRONE_AUTOTEST", "DRONE_AUTOTEST_COMBAT", "DRONE_AUTOTEST_INFANTRY",
@@ -58,8 +50,8 @@ var _timer_started := false
 var _timer_running := false
 var _hud_accum := 0.0
 var _near_miss_accum := 0.0
-var _kamikaze_target_cache: Array[Node3D] = []
-var _kamikaze_target_cache_ms := -1000
+var _previous_strike_position := Vector3.INF
+var _strike_ray: PhysicsRayQueryParameters3D
 var _results_shown := false
 var _critical_warned := false
 var _near_miss_tracers: Dictionary = {}
@@ -500,7 +492,9 @@ func _physics_process(delta: float) -> void:
 			_grace_timer = SPAWN_FIRE_GRACE
 		_grace_was_armed = armed_now
 		_last_speed = _drone.linear_velocity.length()
-		_check_aerial_and_moving_kamikaze()
+		if armed_now and _previous_strike_position.is_finite():
+			_check_strike_contact(_previous_strike_position, delta)
+		_previous_strike_position = _drone.global_position if armed_now and not _lost else Vector3.INF
 		_near_miss_accum += delta
 		if _near_miss_accum >= 0.05:
 			_near_miss_accum = 0.0
@@ -760,28 +754,7 @@ func add_bonus_score(points: int, label: String = "TARGET DOWN") -> void:
 	_update_hud()
 
 
-## Proximity envelope for a kinetic intercept.  One source of truth for the
-## live detector, the campaign tuning and the regression test.
-static func kamikaze_hit_radius(node: Node) -> float:
-	if node == null or not is_instance_valid(node):
-		return 0.0
-	if node is Vehicle:
-		var v := node as Vehicle
-		match v.kind:
-			Vehicle.Kind.HELI:
-				return KAMIKAZE_RADIUS_HELI
-			Vehicle.Kind.SHAHED:
-				return KAMIKAZE_RADIUS_SHAHED
-			_:
-				return KAMIKAZE_RADIUS_VEHICLE
-	if node.is_in_group("enemy_infantry"):
-		return 2.16
-	if node.is_in_group("enemy_kamikaze"):
-		return 2.6
-	return 0.0
-
-
-func _check_aerial_and_moving_kamikaze() -> void:
+func _check_strike_contact(previous: Vector3, delta: float) -> void:
 	if _is_operator_launch_active():
 		return
 	if _lost or _range_cleared or _drone == null or not is_instance_valid(_drone):
@@ -798,38 +771,34 @@ func _check_aerial_and_moving_kamikaze() -> void:
 	var speed := maxf(_last_speed, _drone.linear_velocity.length())
 	if speed < kamikaze_min_speed:
 		return
-	var d_pos := _drone.global_position
-	var tree := get_tree()
-	if tree == null:
+	# Sweep the actual travelled segment against solid bodies only. One ray
+	# covers every vehicle and infantry type, including thin surfaces at
+	# high speed. Ignore spawn/reset jumps and non-solid damage volumes.
+	var current := _drone.global_position
+	var distance := current.distance_to(previous)
+	if distance < 0.001 or distance > maxf(2.0, speed * delta * 3.0):
 		return
-	var now_ms := Time.get_ticks_msec()
-	if now_ms - _kamikaze_target_cache_ms >= 100:
-		_kamikaze_target_cache_ms = now_ms
-		_kamikaze_target_cache.clear()
-		for g_node in tree.get_nodes_in_group("air_target"):
-			if g_node is Node3D and is_instance_valid(g_node) and g_node.has_method("take_damage"):
-				_kamikaze_target_cache.append(g_node as Node3D)
-	for node in _kamikaze_target_cache:
-		if node == null or not is_instance_valid(node) or not node.is_inside_tree() or not node.has_method("take_damage"):
-			continue
-		var n3 := node as Node3D
-		if not n3.is_in_group("air_target") or ExplosionScript._is_target_dead(node):
-			continue
-		var hit_radius := kamikaze_hit_radius(node)
-		if hit_radius <= 0.0:
-			# Static buildings and landmarks use physical contact (_on_drone_body_entered)
-			continue
-		if d_pos.distance_to(n3.global_position + Vector3.UP * 1.0) <= hit_radius:
-			# A proximity fuse is not a direct hit. Resolve actual splash only.
-			if lvl_w != null and lvl_w.has_method("try_strike_warhead_contact"):
-				lvl_w.call("try_strike_warhead_contact", null, speed)
-				return
-			_legacy_strike(node)
-			return
+	if _strike_ray == null:
+		_strike_ray = PhysicsRayQueryParameters3D.new()
+		_strike_ray.collision_mask = 1
+		_strike_ray.hit_from_inside = true
+		_strike_ray.exclude = [_drone.get_rid()]
+	_strike_ray.from = previous
+	_strike_ray.to = current
+	var hit := _drone.get_world_3d().direct_space_state.intersect_ray(_strike_ray)
+	if hit.is_empty():
+		return
+	var target := ExplosionScript.damage_owner(hit.collider)
+	if target == null or not target.is_in_group("combat_target") or ExplosionScript._is_target_dead(target):
+		return
+	if lvl_w != null and lvl_w.has_method("try_strike_warhead_contact"):
+		lvl_w.call("try_strike_warhead_contact", target, speed)
+	else:
+		_legacy_strike(target)
 
 
 func _legacy_strike(body: Node3D) -> void:
-	var result := ExplosionScript.apply_hit(body, kamikaze_damage, _drone.global_position)
+	var result := ExplosionScript.apply_hit(body, kamikaze_damage, _drone.global_position, get_parent())
 	if result == ExplosionScript.DamageResult.MISS:
 		return
 	preload("res://combat/vtx_loss.gd").show_hit(get_parent(), result == ExplosionScript.DamageResult.DESTROYED)

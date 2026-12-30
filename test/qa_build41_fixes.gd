@@ -166,21 +166,18 @@ func _run() -> void:
 		TouchControls.call("_handle_touch", 0, left_c, false)
 		TouchControls.call("set_menu_preview", false)
 
-		# Bug #1: KillCam triggers reliably on consecutive primary targets (e.g. BMP then TRUCK).
+		# Bug #1: Two consecutive non-primary vehicle hits, including a kill.
 		var kc: Variant = lvl.get("_kill_cam")
-		var v_bmp: Variant = (lvl.get("_vehicles") as Array)[0] if (lvl.get("_vehicles") as Array).size() > 0 else null
-		lvl.call("_on_vehicle_destroyed", 150, Vehicle.Kind.BMP, v_bmp)
-		_check(kc != null and bool(kc.call("is_active")),
-				"KillCam triggers on first non-tank primary vehicle destruction")
-		if kc != null and bool(kc.call("is_active")):
-			kc.call("cancel")
-		lvl.set("_kill_cam_last_ms", -10000)
-		var v_truck: Variant = (lvl.get("_vehicles") as Array)[1] if (lvl.get("_vehicles") as Array).size() > 1 else null
-		lvl.call("_on_vehicle_destroyed", 100, Vehicle.Kind.TRUCK, v_truck)
-		_check(kc != null and bool(kc.call("is_active")),
-				"KillCam triggers again on subsequent target destruction")
-		if kc != null and bool(kc.call("is_active")):
-			kc.call("cancel")
+		for kind in [Vehicle.Kind.BMP, Vehicle.Kind.TRUCK]:
+			var vehicle := Vehicle.new()
+			vehicle.kind = kind
+			lvl.add_child(vehicle)
+			Explosion.apply_hit(vehicle, 1.0, Vector3.ZERO, lvl)
+			_check(kc.is_active() and not kc.has_destruction(), "Vehicle hit starts replay")
+			Explosion.apply_hit(vehicle, 99999.0, Vector3.ZERO, lvl)
+			_check(kc.has_destruction(), "Vehicle destruction upgrades replay")
+			kc.cancel()
+			vehicle.queue_free()
 
 		# Bug #8: Destroying all remaining targets finishes mission directly with zero exit marker.
 		var total_t := int(lvl.get("_mission_targets_total"))

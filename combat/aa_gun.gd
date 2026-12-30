@@ -1,4 +1,4 @@
-## Destructible enemy AA nest: a procedurally built twin-gun turret that tracks
+## Destructible enemy AA nest: a procedurally built single-gun turret that tracks
 ## the armed player drone, fires visible tracers in bursts and damages its hull.
 ## Not part of the 10-target ground roster; it is a bonus threat worth extra score.
 class_name AAGun
@@ -399,7 +399,6 @@ func _destroy() -> void:
 	if _visuals:
 		if is_instance_valid(_light_smoke):
 			_light_smoke.queue_free()
-		FieldEffect.spawn(parent, global_position + Vector3.UP * 1.35, FieldEffect.Mode.BLAST)
 		FieldEffect.spawn(parent, global_position + Vector3.UP * 1.65, FieldEffect.Mode.WRECK)
 	elif parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		ExplosionScript.spawn(parent, global_position + Vector3.UP * 1.35, 7.0, 0.0)
@@ -407,6 +406,10 @@ func _destroy() -> void:
 		ExplosionScript.fire_column(parent, global_position + Vector3.UP * 0.8, 9.0)
 	if _flash_node != null and is_instance_valid(_flash_node):
 		_flash_node.visible = false
+	DestructionFx.detach(self, _barrels, global_position.y, Vector3(-5, 7, 3), 0.16, Vector3.FORWARD * 1.45)
+	DestructionFx.detach(self, _turret, global_position.y, Vector3(4, 8, -2), 0.45)
+	if DisplayServer.get_name() != "headless":
+		DestructionFx.spawn_multiphase_explosion(parent, global_position + Vector3.UP * 1.8, 0.9, global_position.y)
 	set_process(false)
 	set_physics_process(false)
 	destroyed.emit(points)
@@ -450,16 +453,14 @@ func _build() -> void:
 	_barrels.name = "Barrels"
 	_barrels.position = Vector3(0, 0.55, 0)
 	_turret.add_child(_barrels)
-	for x in [-0.30, 0.30]:
-		_add_cylinder(_barrels, 0.075, 2.9, Vector3(x, 0, -1.45), Vector3(90, 0, 0), dark)
-		_add_cylinder(_barrels, 0.115, 0.52, Vector3(x, 0, -2.45), Vector3(90, 0, 0),
-				olive.darkened(0.20))
-		_add_cylinder(_barrels, 0.105, 0.22, Vector3(x, 0, -2.86), Vector3(90, 0, 0), rust)
-		var marker := Marker3D.new()
-		marker.name = "Muzzle"
-		marker.position = Vector3(x, 0, -2.98)
-		_barrels.add_child(marker)
-		_muzzles.append(marker)
+	_add_cylinder(_barrels, 0.075, 2.9, Vector3(0, 0, -1.45), Vector3(90, 0, 0), dark)
+	_add_cylinder(_barrels, 0.115, 0.52, Vector3(0, 0, -2.45), Vector3(90, 0, 0), olive.darkened(0.20))
+	_add_cylinder(_barrels, 0.105, 0.22, Vector3(0, 0, -2.86), Vector3(90, 0, 0), rust)
+	var marker := Marker3D.new()
+	marker.name = "Muzzle"
+	marker.position = Vector3(0, 0, -2.98)
+	_barrels.add_child(marker)
+	_muzzles.append(marker)
 	_add_box(_barrels, Vector3(0.86, 0.18, 0.34), Vector3(0, 0, -0.82), dark)
 	_add_box(_turret, Vector3(0.38, 0.28, 0.44), Vector3(0.62, 0.62, 0.18), rust)
 	_add_cylinder(_turret, 0.04, 0.42, Vector3(0.0, 0.85, -0.45), Vector3(0, 0, 0), dark)
@@ -477,12 +478,14 @@ func _build() -> void:
 	_label.visible = false
 	add_child(_label)
 
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(3.6, 2.7, 3.6)
-	var collision := CollisionShape3D.new()
-	collision.shape = shape
-	collision.position = Vector3(0, 1.35, 0)
-	add_child(collision)
+	for bounds in [Vector4(3.6, 0.55, 3.4, 0.28), Vector4(1.04, 0.9, 1.04, 1.0),
+			Vector4(1.94, 0.88, 1.56, 1.89)]:
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(bounds.x, bounds.y, bounds.z)
+		var collision := CollisionShape3D.new()
+		collision.shape = shape
+		collision.position = Vector3(0, bounds.w, 0)
+		add_child(collision)
 
 
 func _add_box(parent: Node3D, size: Vector3, position: Vector3, color: Color,

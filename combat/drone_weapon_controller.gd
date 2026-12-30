@@ -810,6 +810,7 @@ func _step_rockets(delta: float) -> void:
 					float(spec.get("damage", 360.0)))
 			if blast != null:
 				blast.direct_target = ExplosionScript.damage_owner(hit.get("collider"))
+				blast.rocket_strike = true
 			node.queue_free()
 			_rockets.remove_at(i)
 			continue

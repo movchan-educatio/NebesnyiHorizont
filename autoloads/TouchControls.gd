@@ -573,14 +573,14 @@ func _any_modal_menu_open() -> bool:
 		if results is CanvasItem and (results as CanvasItem).visible:
 			return true
 		var kc = scene.get("_kill_cam")
-		if kc != null and is_instance_valid(kc) and kc.has_method("is_active") and bool(kc.call("is_active")):
+		if kc != null and is_instance_valid(kc) and kc.has_method("is_playing") and bool(kc.call("is_playing")):
 			return true
 		var sw = scene.get("_drone_switcher")
 		if sw != null and is_instance_valid(sw) and sw.has_method("is_open") and bool(sw.call("is_open")):
 			return true
 	if tree != null:
 		for kc_node in tree.get_nodes_in_group("recon_kill_cam"):
-			if kc_node != null and is_instance_valid(kc_node) and kc_node.has_method("is_active") and bool(kc_node.call("is_active")):
+			if kc_node != null and is_instance_valid(kc_node) and kc_node.has_method("is_playing") and bool(kc_node.call("is_playing")):
 				return true
 		for sw_node in tree.get_nodes_in_group("mission_drone_switcher"):
 			if sw_node != null and is_instance_valid(sw_node) and sw_node.has_method("is_open") and bool(sw_node.call("is_open")):

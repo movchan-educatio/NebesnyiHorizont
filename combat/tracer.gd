@@ -16,6 +16,9 @@ var tracer_color := Color(1.0, 0.94, 0.55)
 var tracer_width := 1.0
 var _core: MeshInstance3D
 var _glow: MeshInstance3D
+var _round_body: MeshInstance3D
+var _exhaust: CPUParticles3D
+var _heavy := false
 var _whiz_played: bool = false
 var _ray_query := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO)
 ## One whiz per listener per short window, even with dozens of tracers in flight.
@@ -148,6 +151,12 @@ func release_to_pool() -> void:
 	player_friendly = false
 	visible_tracer = true
 	is_pellet = false
+	_heavy = false
+	if _round_body:
+		_round_body.hide()
+	if _exhaust:
+		_exhaust.emitting = false
+		_exhaust.hide()
 	set_physics_process(false)
 	visible = false
 	var root: Node = null
@@ -313,6 +322,58 @@ func setup(origin: Vector3, direction: Vector3, speed: float, hit_damage: float,
 		_glow.visible = visible_tracer
 		_glow.scale = Vector3(1.0, 1.0, len_scale)
 		_glow.position = Vector3(0.0, 0.0, -0.5 * glow_len)
+	reset_physics_interpolation()
+
+
+## Use the same swept collision and pool as ordinary tracers. The nose is
+## the simulated position; the incandescent tail follows behind the body.
+func set_heavy_round(rocket: bool) -> void:
+	_heavy = true
+	if DisplayServer.get_name() == "headless":
+		return
+	if _round_body == null:
+		_round_body = MeshInstance3D.new()
+		var shell := CapsuleMesh.new()
+		shell.radial_segments = 8
+		shell.rings = 3
+		shell.radius = 0.105
+		shell.height = 0.65
+		var metal := StandardMaterial3D.new()
+		metal.albedo_color = Color("817258")
+		metal.metallic = 0.55
+		shell.material = metal
+		_round_body.mesh = shell
+		_round_body.rotation.x = PI * 0.5
+		_round_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_round_body)
+	_round_body.show()
+	_round_body.scale = Vector3(1.25, 2.0, 1.25) if rocket else Vector3.ONE
+	var length := 1.3 if rocket else 0.65
+	_round_body.position.z = length * 0.5
+	_core.position.z = length + _core.mesh.get_aabb().size.z * 0.5
+	_glow.position.z = length + _glow.mesh.get_aabb().size.z * 0.5
+	_core.scale = Vector3(2.1, 2.1, 1.0)
+	_glow.scale = Vector3(2.6, 2.6, 1.0)
+	if not rocket:
+		return
+	if _exhaust == null:
+		_exhaust = CPUParticles3D.new()
+		_exhaust.mesh = WeaponFxScript._get_smoke_quad()
+		_exhaust.local_coords = false
+		_exhaust.amount = 32
+		_exhaust.lifetime = 0.45
+		_exhaust.gravity = Vector3.UP * 0.35
+		_exhaust.scale_amount_min = 1.2
+		_exhaust.scale_amount_max = 2.1
+		_exhaust.position.z = length
+		_exhaust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var fade := Gradient.new()
+		fade.colors = PackedColorArray([Color(0.97, 0.86, 0.65, 0.7), Color(0.53, 0.54, 0.52, 0)])
+		_exhaust.color_ramp = fade
+		add_child(_exhaust)
+	_exhaust.show()
+	_exhaust.restart()
+	_exhaust.emitting = true
 
 
 func _ready() -> void:
@@ -391,7 +452,8 @@ func _physics_process(delta: float) -> void:
 			var target := ExplosionScript.damage_owner(collider)
 			var result := ExplosionScript.DamageResult.MISS
 			if target != null and target != shooter:
-				result = ExplosionScript.apply_hit(target, damage, point)
+				var level := get_parent() if get_parent().has_method("notify_player_impact") else scene
+				result = ExplosionScript.apply_hit(target, damage, point, level)
 				if result != ExplosionScript.DamageResult.MISS:
 					var killed := result == ExplosionScript.DamageResult.DESTROYED
 					var sfx_parent: Node = scene if (scene != null and is_instance_valid(scene) and scene.is_inside_tree()) else get_parent()
@@ -405,9 +467,11 @@ func _physics_process(delta: float) -> void:
 				ExplosionScript.spark_burst(scene, point, hit_normal)
 				WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, result != ExplosionScript.DamageResult.MISS)
 		elif collider is Drone:
-			if scene != null and is_instance_valid(scene) and scene.is_inside_tree():
-				var combat := scene.get_node_or_null("CombatSystem")
-				if combat != null and combat.has_method("damage_drone"):
+			var level := (collider as Drone).get_parent()
+			if is_instance_valid(level):
+				var combat := level.get_node_or_null("CombatSystem")
+				if combat != null and combat.has_method("damage_drone") \
+						and (not combat.has_method("can_take_damage") or combat.can_take_damage()):
 					var source_pos := Vector3.ZERO
 					if shooter != null and is_instance_valid(shooter) and shooter is Node3D:
 						source_pos = (shooter as Node3D).global_position
@@ -415,6 +479,9 @@ func _physics_process(delta: float) -> void:
 		elif scene != null and is_instance_valid(scene) and scene.is_inside_tree():
 			ExplosionScript.spark_burst(scene, point, hit_normal)
 			WeaponFxScript.spawn_impact_fx(scene, point, hit_normal, false)
+		if _heavy and is_instance_valid(get_parent()):
+			# Impact is visual only. The swept hit above owns all HP changes.
+			ExplosionScript.spawn(get_parent(), point, 0.0, 0.0)
 		release_to_pool()
 		return
 	global_position = to

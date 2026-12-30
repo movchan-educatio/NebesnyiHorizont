@@ -1,559 +1,482 @@
-## Recon UAV Kill-Cam Director (ported from ReconKillCamDirector.ts & KillCamViewport.tsx).
-## Activates on key/final combat target destruction: positions an orbital recon drone
-## camera at 85-115 m altitude / 120-150 m stand-off with physical speed-of-sound
-## shockwave delay, optical zoom, RF scanlines, bilingual telemetry & 1-tap skip.
+## One small GPU view mirrors the flight camera without touch controls, then
+## tracks the actual impact in the same world, clear of the FPV blast.
 class_name ReconKillCamDirector
 extends Node
 
-const FpvIconsScript = preload("res://scripts/util/fpv_icons.gd")
-
 signal kill_cam_finished()
+signal playback_started()
 
-const SPEED_OF_SOUND := 343.0
-const SIGNAL_LOSS_SEC := 0.15
-const RADIO_CONFIRM_SEC := 0.35
-const AUTO_CLOSE_SEC := 3.8
-const ORBIT_RAD_PER_SEC := 0.072
-const FOV_START := 32.0
-const FOV_END := 15.0
+const DURATION := 4.0
+const AFTER_HIT := 1.65
+const FPS := 24
+const CAPACITY := 4 * FPS
+# Small pages limit tile load/store traffic on mobile GPUs.
+const GRID := Vector2i(3, 2)
+const PAGE_SIZE := GRID.x * GRID.y
+const EXTERIOR_LAYER := 1 << 19
+const FONT := preload("res://GUI/mobile/fonts/JetBrainsMono-Bold.ttf")
 
-static var _rf_shader: Shader = null
-static var _signal_loss_shader: Shader = null
-
-
-static func _get_rf_shader() -> Shader:
-	if _rf_shader != null:
-		return _rf_shader
-	var sh := Shader.new()
-	sh.code = """
-shader_type canvas_item;
-uniform float time_sec = 0.0;
-uniform float jolt = 0.0;
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-void fragment() {
-	vec2 uv = UV;
-	float scan = sin(uv.y * 540.0 + time_sec * 18.0) * 0.5 + 0.5;
-	float noise = hash21(floor(uv * vec2(260.0, 140.0)) + fract(time_sec * 17.3));
-	vec2 d = uv - vec2(0.5);
-	float vig = smoothstep(0.32, 0.78, dot(d, d) * 1.45);
-	float band = smoothstep(0.92, 1.0, sin(uv.y * 14.0 - time_sec * 4.5));
-	float alpha = vig * 0.42 + scan * 0.06 + (noise - 0.5) * (0.08 + jolt * 0.14) + band * (0.04 + jolt * 0.08);
-	vec3 col = mix(vec3(0.05, 0.11, 0.10), vec3(0.70, 0.92, 0.85), clamp(noise * 0.45 + band, 0.0, 1.0));
-	COLOR = vec4(col, clamp(alpha, 0.0, 0.65));
-}
-"""
-	_rf_shader = sh
-	return _rf_shader
-
-
-static func _get_signal_loss_shader() -> Shader:
-	if _signal_loss_shader != null:
-		return _signal_loss_shader
-	var static_sh := Shader.new()
-	static_sh.code = """
-shader_type canvas_item;
-uniform float time_sec = 0.0;
-float hash21(vec2 p) {
-	p = fract(p * vec2(234.34, 435.345));
-	p += dot(p, p + 34.23);
-	return fract(p.x * p.y);
-}
-void fragment() {
-	vec2 grid = floor(UV * vec2(220.0, 128.0));
-	float n = hash21(grid + fract(time_sec * 47.0));
-	float bar = smoothstep(0.65, 1.0, sin(UV.y * 42.0 + time_sec * 65.0));
-	float v = clamp(n * 0.85 + bar * 0.25, 0.06, 0.96);
-	COLOR = vec4(v * 0.92, v, v * 0.94, 1.0);
-}
-"""
-	_signal_loss_shader = static_sh
-	return _signal_loss_shader
-
-
-static func prewarm() -> void:
-	_get_rf_shader()
-	_get_signal_loss_shader()
-
-var _active: bool = false
-var _elapsed: float = 0.0
-var _shockwave_delay: float = 0.42
-var _shockwave_fired: bool = false
-var _static_active: bool = false
-var _radio_confirm_fired: bool = false
-var _jolt_age: float = -1.0
-
-var _impact_pos: Vector3 = Vector3.ZERO
-var _orbit_radius: float = 135.0
-var _altitude_offset: float = 98.0
-var _orbit_angle: float = 0.0
-
-var _level_root: Node3D = null
-var _prev_cam: Camera3D = null
-var _cam: Camera3D = null
-var _env: Environment = null
-var _orig_exposure: float = 1.0
-var _on_finished: Callable = Callable()
-
-var _hud_layer: CanvasLayer = null
-var _flash_rect: ColorRect = null
-var _rf_rect: ColorRect = null
-var _rf_mat: ShaderMaterial = null
-var _signal_loss_box: Control = null
-var _signal_loss_rect: ColorRect = null
-var _signal_loss_mat: ShaderMaterial = null
-var _telemetry_lbl: Label = null
-var _status_lbl: Label = null
-var _acoustic_lbl: Label = null
-var _skip_btn: Button = null
+var _pages: Array[SubViewport] = []
+var _copies: Array[TextureRect] = []
+var _frame_size: Vector2i
+var _timestamps := PackedFloat64Array()
+var _next := 0
+var _count := 0
+var _clock := 0.0
+var _until_sample := 0.0
+var _skip_previous := true
+var _active := false
+var _destroyed := false
+var _hit_time := 0.0
+var _playing := false
+var _started_usec := 0
+var _cursor := 0
+var _overlay: CanvasLayer
+var _live_view: TextureRect
+var _screen: Control
+var _elapsed := 0.0
+var _owns_pause := false
+var _target: Node3D
+var _detail: SubViewport
+var _camera: Camera3D
+var _camera_offset := Vector3.ZERO
+var _aim_height := 0.0
+var _detail_ready := false
+var _tracking := false
+var _tail := AFTER_HIT
+var _following_fall := false
+var _fall_age := 0.0
+var _fall_start_y := 0.0
+var _fall_height := 0.0
+var _fall_seconds := 0.0
+var _suspended_at := 0
+var _exterior: Dictionary[MeshInstance3D, MeshInstance3D] = {}
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	add_to_group("recon_kill_cam")
+	_timestamps.resize(CAPACITY)
+	set_process(false)
+
+
+func start_recording() -> void:
+	var size := get_viewport().get_visible_rect().size
+	var width := 576 if OS.has_feature("mobile") or MenuUI.is_mobile_ui() else 640
+	_frame_size = Vector2i(width, clampi(roundi(width * size.y / maxf(size.x, 1.0)), 160, 360))
+	set_process(true)
+
+
+func reset_history() -> void:
+	if _active:
+		return
+	_count = 0
+	_next = 0
+	_clock = 0.0
+	_until_sample = 0.0
+	_skip_previous = true
+	_detail_ready = false
+	_tracking = false
 
 
 func is_active() -> bool:
 	return _active
 
 
-func trigger(level_root: Node3D, impact_pos: Vector3, drone_pos: Vector3 = Vector3.ZERO,
-		prev_cam: Camera3D = null, on_finished: Callable = Callable()) -> bool:
+func is_playing() -> bool:
+	return _playing
+
+
+## The FPV rig hides the chassis and rear rotors. Share only the missing
+## exterior meshes on a separate camera layer. Never duplicate the drone's
+## physics, scripts, lights or sound sources.
+func set_exterior(parts: Array[MeshInstance3D]) -> void:
+	for copy in _exterior.values():
+		copy.queue_free()
+	_exterior.clear()
+	for part in parts:
+		if part.mesh == null or part.is_visible_in_tree():
+			continue
+		var copy := MeshInstance3D.new()
+		copy.layers = EXTERIOR_LAYER
+		copy.mesh = part.mesh
+		copy.material_override = part.material_override
+		for i in part.get_surface_override_material_count():
+			copy.set_surface_override_material(i, part.get_surface_override_material(i))
+		copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		copy.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		add_child(copy)
+		_exterior[part] = copy
+
+
+func _sync_exterior() -> void:
+	for part in _exterior:
+		var copy := _exterior[part]
+		copy.visible = is_instance_valid(part) and part.is_inside_tree() and not part.is_visible_in_tree()
+		if copy.visible:
+			copy.global_transform = part.get_global_transform_interpolated()
+
+
+func has_destruction() -> bool:
+	return _active and _destroyed
+
+
+func trigger(destroyed: bool, target: Node3D = null) -> void:
+	# A burst or a splash can produce several HP transitions in one clip.
 	if _active:
-		cancel()
-	if level_root == null or not is_instance_valid(level_root):
-		return false
-
-	_level_root = level_root
-	_impact_pos = impact_pos
-	_on_finished = on_finished
-	_prev_cam = prev_cam if (prev_cam != null and is_instance_valid(prev_cam)) else get_viewport().get_camera_3d()
-
-	_orbit_radius = randf_range(120.0, 150.0)
-	_altitude_offset = randf_range(85.0, 115.0)
-	var base_dir := Vector2(drone_pos.x - impact_pos.x, drone_pos.z - impact_pos.z)
-	if base_dir.length_squared() < 1.0:
-		base_dir = Vector2(0.4, 0.9)
-	_orbit_angle = _pick_unobstructed_azimuth(atan2(base_dir.y, base_dir.x))
-
-	_cam = Camera3D.new()
-	_cam.name = "ReconKillCam"
-	_cam.fov = FOV_START
-	_cam.near = 1.0
-	_cam.far = 1600.0
-	_level_root.add_child(_cam)
-	_update_camera_pose(0.0)
-	if DisplayServer.get_name() != "headless":
-		_cam.current = true
-
-	var slant := _cam.global_position.distance_to(_impact_pos)
-	_shockwave_delay = clampf(slant / SPEED_OF_SOUND, 0.25, 0.72)
-	_shockwave_fired = false
-	_static_active = true
-	_radio_confirm_fired = false
-	_jolt_age = -1.0
-	_elapsed = 0.0
-	_active = true
-
-	# Temporary optical impact flash exposure boost on WorldEnvironment
-	var world_env := _level_root.get_node_or_null("WorldEnvironment") as WorldEnvironment
-	if world_env != null and world_env.environment != null:
-		_env = world_env.environment
-		_orig_exposure = _env.tonemap_exposure
-		_env.tonemap_exposure = _orig_exposure
-
-	if DisplayServer.get_name() != "headless":
-		_build_hud()
-		var audio := get_node_or_null("/root/Audio")
-		if audio != null and audio.has_method("play_signal_loss_static"):
-			audio.call("play_signal_loss_static", 0.16, -5.0)
-	return true
-
-
-func _pick_unobstructed_azimuth(preferred: float) -> float:
-	if _level_root == null or not _level_root.is_inside_tree():
-		return preferred
-	var space := _level_root.get_world_3d().direct_space_state if _level_root.get_world_3d() != null else null
-	if space == null:
-		return preferred
-	var target := _impact_pos + Vector3.UP * 2.0
-	for step in range(6):
-		var ang := preferred + float(step) * (TAU / 6.0)
-		var cand := Vector3(
-			_impact_pos.x + cos(ang) * _orbit_radius,
-			_impact_pos.y + _altitude_offset,
-			_impact_pos.z + sin(ang) * _orbit_radius
-		)
-		var query := PhysicsRayQueryParameters3D.create(cand, target)
-		query.collide_with_areas = false
-		var hit := space.intersect_ray(query)
-		if hit.is_empty():
-			return ang
-	return preferred
-
-
-func _build_hud() -> void:
-	_hud_layer = CanvasLayer.new()
-	_hud_layer.name = "ReconKillCamHUD"
-	_hud_layer.layer = 96
-	_hud_layer.process_mode = Node.PROCESS_MODE_ALWAYS
-	add_child(_hud_layer)
-
-	var root := Control.new()
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_STOP
-	root.gui_input.connect(func(ev: InputEvent) -> void:
-		if _elapsed < 0.20:
+		if _playing or _destroyed or not destroyed:
 			return
-		if (ev is InputEventMouseButton and ev.pressed) or (ev is InputEventScreenTouch and ev.pressed):
-			cancel()
-	)
-	_hud_layer.add_child(root)
-
-	# Lightweight tactical RF static + scanlines + vignette shader
-	_rf_rect = ColorRect.new()
-	_rf_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_rf_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_rf_mat = ShaderMaterial.new()
-	_rf_mat.shader = _get_rf_shader()
-	_rf_rect.material = _rf_mat
-	root.add_child(_rf_rect)
-
-	# Optical impact flash overlay
-	_flash_rect = ColorRect.new()
-	_flash_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_flash_rect.color = Color(1.0, 0.94, 0.80, 0.36)
-	root.add_child(_flash_rect)
-
-	var safe_pad := _safe_margins()
-	var is_en := Loc.get_language() == Loc.Language.EN
-
-	# Top banner & coordinates telemetry
-	var top_bar := HBoxContainer.new()
-	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_bar.offset_left = safe_pad.x + 24.0
-	top_bar.offset_right = -(safe_pad.z + 24.0)
-	top_bar.offset_top = safe_pad.y + 18.0
-	top_bar.offset_bottom = safe_pad.y + 84.0
-	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(top_bar)
-
-	_status_lbl = Label.new()
-	_status_lbl.text = "● REC  UAV-RECON // OPTICAL FEED" if is_en else "● ЗАПИС  БПЛА РОЗВІДКИ // КАМЕРА"
-	_status_lbl.add_theme_font_size_override("font_size", 18)
-	_status_lbl.add_theme_color_override("font_color", Color(0.98, 0.35, 0.30, 0.96))
-	_status_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
-	_status_lbl.add_theme_constant_override("outline_size", 4)
-	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_bar.add_child(_status_lbl)
-
-	_telemetry_lbl = Label.new()
-	_telemetry_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_telemetry_lbl.add_theme_font_size_override("font_size", 16)
-	_telemetry_lbl.add_theme_color_override("font_color", Color(0.84, 0.97, 0.90, 0.96))
-	_telemetry_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
-	_telemetry_lbl.add_theme_constant_override("outline_size", 4)
-	top_bar.add_child(_telemetry_lbl)
-
-	# Center reticle overlay (FpvIcons crosshair SVG + corner brackets)
-	var center_box := CenterContainer.new()
-	center_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(center_box)
-
-	var reticle_tex := FpvIconsScript.get_icon("icon_crosshair", Color(0.75, 0.98, 0.86, 0.85))
-	if reticle_tex != null:
-		var reticle := TextureRect.new()
-		reticle.texture = reticle_tex
-		reticle.custom_minimum_size = Vector2(96, 96)
-		reticle.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		center_box.add_child(reticle)
-
-	# Bottom telemetry + prominent skip button
-	var bottom_vb := VBoxContainer.new()
-	bottom_vb.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom_vb.offset_left = safe_pad.x + 24.0
-	bottom_vb.offset_right = -(safe_pad.z + 24.0)
-	bottom_vb.offset_top = -(safe_pad.w + 132.0)
-	bottom_vb.offset_bottom = -(safe_pad.w + 22.0)
-	bottom_vb.alignment = BoxContainer.ALIGNMENT_END
-	bottom_vb.add_theme_constant_override("separation", 10)
-	bottom_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(bottom_vb)
-
-	_acoustic_lbl = Label.new()
-	_acoustic_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_acoustic_lbl.text = "ACOUSTIC WAVE: INBOUND..." if is_en else "УДАРНА ХВИЛЯ: НАБЛИЖЕННЯ..."
-	_acoustic_lbl.add_theme_font_size_override("font_size", 16)
-	_acoustic_lbl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.35, 0.96))
-	_acoustic_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
-	_acoustic_lbl.add_theme_constant_override("outline_size", 4)
-	bottom_vb.add_child(_acoustic_lbl)
-
-	var btn_center := CenterContainer.new()
-	btn_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom_vb.add_child(btn_center)
-
-	_skip_btn = Button.new()
-	_skip_btn.text = "SKIP [ SPACE / TAP ]" if is_en else "ПРОПУСТИТИ [ ПРОБІЛ / ТАП ]"
-	_skip_btn.custom_minimum_size = Vector2(290, 48)
-	_skip_btn.focus_mode = Control.FOCUS_NONE
-	_skip_btn.add_theme_font_size_override("font_size", 17)
-	_skip_btn.add_theme_color_override("font_color", Color(0.96, 0.98, 0.95))
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.12, 0.10, 0.86)
-	sb.border_color = Color(0.95, 0.72, 0.22, 0.95)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(6)
-	_skip_btn.add_theme_stylebox_override("normal", sb)
-	_skip_btn.add_theme_stylebox_override("hover", sb)
-	_skip_btn.add_theme_stylebox_override("pressed", sb)
-	_skip_btn.pressed.connect(cancel)
-	btn_center.add_child(_skip_btn)
-
-	# 150 ms white-noise RF signal-loss freeze frame before orbital recon snap.
-	_signal_loss_box = Control.new()
-	_signal_loss_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_signal_loss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_signal_loss_box)
-
-	_signal_loss_rect = ColorRect.new()
-	_signal_loss_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_signal_loss_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_signal_loss_mat = ShaderMaterial.new()
-	_signal_loss_mat.shader = _get_signal_loss_shader()
-	_signal_loss_rect.material = _signal_loss_mat
-	_signal_loss_box.add_child(_signal_loss_rect)
-
-	var loss_center := CenterContainer.new()
-	loss_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	loss_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_signal_loss_box.add_child(loss_center)
-
-	var loss_panel := PanelContainer.new()
-	loss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var lsb := StyleBoxFlat.new()
-	lsb.bg_color = Color(0.03, 0.04, 0.05, 0.88)
-	lsb.border_color = Color(0.95, 0.28, 0.22, 0.95)
-	lsb.set_border_width_all(2)
-	lsb.set_corner_radius_all(6)
-	lsb.content_margin_left = 26
-	lsb.content_margin_right = 26
-	lsb.content_margin_top = 12
-	lsb.content_margin_bottom = 12
-	loss_panel.add_theme_stylebox_override("panel", lsb)
-	loss_center.add_child(loss_panel)
-
-	var loss_lbl := Label.new()
-	loss_lbl.text = "VIDEO SIGNAL LOST" if is_en else "ВТРАТА ВІДЕОСИГНАЛУ"
-	loss_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	loss_lbl.add_theme_font_size_override("font_size", 24)
-	loss_lbl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.92))
-	loss_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
-	loss_lbl.add_theme_constant_override("outline_size", 5)
-	loss_panel.add_child(loss_lbl)
-	_refresh_telemetry_label()
+	_active = true
+	_destroyed = destroyed
+	_hit_time = _clock
+	_elapsed = 0.0
+	_target = target
+	_tracking = is_instance_valid(target) and DisplayServer.get_name() != "headless"
+	_tail = AFTER_HIT if destroyed else 1.4
+	_following_fall = destroyed and _is_falling()
+	_fall_age = 0.0
+	_fall_height = 0.0
+	if _following_fall and target is Vehicle:
+		_fall_start_y = target.global_position.y
+		_fall_height = maxf(1.0, _fall_start_y - target._crash_ground_y)
+		var speed: float = -target._crash_vel.y
+		var gravity := 9.81 if target._visuals else 21.0
+		_fall_seconds = (sqrt(speed * speed + 2.0 * gravity * _fall_height) - speed) / gravity
+	if _tracking:
+		_setup_detail(target)
+		_until_sample = 0.0
+		# The consumed airframe's camera is at the collision surface. Show
+		# the live exterior view while recording the blast and the fall.
+		var live := get_viewport().get_camera_3d()
+		if _live_view == null and is_instance_valid(live) and live.get_parent() is Drone \
+				and not live.get_parent().visible:
+			_overlay = CanvasLayer.new()
+			_overlay.layer = 125
+			add_child(_overlay)
+			_live_view = TextureRect.new()
+			_live_view.texture = _detail.get_texture()
+			_live_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			_live_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_overlay.add_child(_live_view)
+			_live_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
-func _safe_margins() -> Vector4:
-	# Returns Vector4(left, top, right, bottom) inset margins from DisplayServer safe area.
-	var vs := Vector2(1280, 720)
-	if get_viewport() != null:
-		vs = get_viewport().get_visible_rect().size
-	var win_size := Vector2(DisplayServer.window_get_size())
-	if win_size.x < 2.0 or win_size.y < 2.0:
-		return Vector4.ZERO
-	var safe := DisplayServer.get_display_safe_area()
-	if safe.size.x <= 0 or safe.size.y <= 0:
-		return Vector4.ZERO
-	var sx := vs.x / win_size.x
-	var sy := vs.y / win_size.y
-	return Vector4(
-		maxf(0.0, float(safe.position.x) * sx),
-		maxf(0.0, float(safe.position.y) * sy),
-		maxf(0.0, (win_size.x - float(safe.end.x)) * sx),
-		maxf(0.0, (win_size.y - float(safe.end.y)) * sy)
-	)
+func _is_falling() -> bool:
+	if not is_instance_valid(_target):
+		return false
+	return (_target is Vehicle and _target._crash_falling) or \
+			(_target is EnemyKamikazeDrone and _target.phase == EnemyKamikazeDrone.Phase.FALLING)
+
+
+func _ensure_camera() -> void:
+	if _detail == null:
+		_detail = SubViewport.new()
+		_detail.size = _frame_size
+		_detail.gui_disable_input = true
+		_detail.positional_shadow_atlas_size = 0
+		_detail.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		add_child(_detail)
+		_camera = Camera3D.new()
+		_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		_detail.add_child(_camera)
+
+
+func _sample_flight() -> void:
+	var live := get_viewport().get_camera_3d()
+	if not is_instance_valid(live):
+		_detail_ready = false
+		return
+	_ensure_camera()
+	var pose := live.get_camera_transform()
+	var fov := live.fov
+	var near_plane := live.near
+	_camera.cull_mask = live.cull_mask
+	if live.name == &"FPVCamera" and live.get_parent() is Drone:
+		var drone := live.get_parent() as Drone
+		var origin := drone.get_global_transform_interpolated().origin
+		var forward := -pose.basis.z.normalized()
+		# Camera-local up is continuous even in a vertical dive. Projecting
+		# world up onto the view plane flips the boom at the vertical.
+		var up := pose.basis.y.normalized()
+		var boom := up * 0.36 - forward * 0.69
+		var preset := DroneCatalog.preset(Global.drone_preset)
+		if preset.get("heavy_bomber", false):
+			boom *= 7.0
+		elif preset.get("fixed_wing", false):
+			boom *= 5.0
+		var clearance := boom.length() * 0.6
+		var ray := PhysicsRayQueryParameters3D.create(origin, origin + boom, 1)
+		ray.exclude = [drone.get_rid()]
+		var wall := live.get_world_3d().direct_space_state.intersect_ray(ray)
+		if not wall.is_empty():
+			boom = boom.limit_length(maxf(0.0, origin.distance_to(wall.position) - 0.3))
+		if boom.length() > clearance and drone.visible:
+			pose.origin = origin + boom
+			pose = pose.looking_at(origin + forward * boom.length() * 1.8, up)
+			fov = 82.0
+			near_plane = 0.08
+			_camera.cull_mask |= EXTERIOR_LAYER
+			_sync_exterior()
+		else:
+			near_plane = 0.75
+	_camera.global_transform = pose
+	_camera.set_perspective(fov, near_plane, minf(live.far, 1200.0))
+	_camera.keep_aspect = live.keep_aspect
+	_detail.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_detail_ready = true
+
+
+func _setup_detail(target: Node3D) -> void:
+	_ensure_camera()
+	_camera.set_perspective(46.0, 0.1, 180.0)
+	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	_camera.cull_mask = 1 | EXTERIOR_LAYER
+	# Local model dimensions exclude the level's target scale and mobile boost.
+	var unit_scale := target.global_basis.get_scale().abs()
+	var factor := unit_scale[unit_scale.max_axis_index()]
+	var distance := 8.0
+	var view_angle := target.global_rotation.y + 1.12
+	_aim_height = 1.45
+	if target is EnemyRifleman:
+		distance = 7.4
+		_aim_height = 1.88
+	elif target is Vehicle:
+		var length := float(target._variant_get("size", Vehicle.MODEL_SIZE[target.kind]))
+		distance = maxf(10.0, length * 1.15)
+		_aim_height = 1.85
+		if target.kind == Vehicle.Kind.TANK and is_instance_valid(target._barrel):
+			# Frame the long moving tube across the image, clear of the lens.
+			var axis: Vector3 = target._barrel.global_basis.z
+			view_angle = atan2(axis.x, axis.z) + 1.35
+			distance *= 1.08
+		if target.kind in [Vehicle.Kind.HELI, Vehicle.Kind.SHAHED]:
+			_aim_height = 0.0
+			if target.kind == Vehicle.Kind.HELI:
+				distance *= 1.45 if _following_fall else 1.25
+				_aim_height = 2.0
+		elif _destroyed:
+			# Leave room for the separated gun, cage, wheels and blast.
+			distance *= 1.28
+			_aim_height += 0.4
+	elif target is EnemyKamikazeDrone:
+		_aim_height = 0.0
+	elif target is CombatTarget:
+		distance = float(CombatTarget.MODEL_SIZE.get(target.kind, 8.0)) * 1.4
+	distance *= factor
+	_aim_height *= factor
+	var aim := target.global_position + Vector3.UP * _aim_height
+	var space := target.get_world_3d().direct_space_state
+	var exclude: Array[RID] = []
+	if target is CollisionObject3D:
+		exclude.append(target.get_rid())
+	# Prefer a three-quarter view. Try higher angles in streets and trenches.
+	for i in 9:
+		var elevation := 0.45 if i < 4 else (0.95 if i < 8 else 1.5)
+		var angle := view_angle + i * PI * 0.5
+		_camera_offset = Vector3(sin(angle) * cos(elevation), sin(elevation), cos(angle) * cos(elevation)) * distance
+		var ray := PhysicsRayQueryParameters3D.create(aim, aim + _camera_offset, 1, exclude)
+		if space.intersect_ray(ray).is_empty():
+			break
+
+
+func _update_detail() -> void:
+	_sync_exterior()
+	if is_instance_valid(_target) and _target.is_inside_tree():
+		var height := _aim_height
+		if _destroyed and _target is EnemyRifleman:
+			height *= lerpf(1.0, 0.30, smoothstep(0.12, 0.95, _clock - _hit_time))
+		var aim := _target.global_position + Vector3.UP * height
+		if _fall_height > 0.0:
+			# Let the wreck travel from the upper to the lower third of the
+			# shot against a stable horizon, without losing it on a high fall.
+			var descent := clampf((_fall_start_y - _target.global_position.y) / _fall_height, 0.0, 1.0)
+			var travel := minf(_fall_height * 0.8, _camera_offset.length() * 0.25)
+			aim.y += (descent - 0.5) * travel
+		_camera.global_position = aim + _camera_offset
+		_camera.look_at(aim)
+	_detail.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _add_page() -> void:
+	var page := SubViewport.new()
+	page.disable_3d = true
+	page.gui_disable_input = true
+	page.size = _frame_size * GRID
+	page.render_target_clear_mode = SubViewport.CLEAR_MODE_NEVER
+	page.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(page)
+	var copy := TextureRect.new()
+	copy.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	copy.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	copy.texture = get_viewport().get_texture()
+	copy.size = _frame_size
+	page.add_child(copy)
+	_pages.append(page)
+	_copies.append(copy)
+
+
+func _offset(slot: int) -> Vector2i:
+	@warning_ignore("integer_division")
+	return Vector2i(slot % GRID.x, (slot % PAGE_SIZE) / GRID.x) * _frame_size
+
+
+func _capture() -> void:
+	# Child viewports draw before their parent, sampling its last completed frame.
+	if DisplayServer.get_name() != "headless":
+		@warning_ignore("integer_division")
+		var page := _next / PAGE_SIZE
+		if page == _pages.size():
+			_add_page()
+		_copies[page].texture = _detail.get_texture() if _detail_ready else get_viewport().get_texture()
+		_copies[page].position = _offset(_next)
+		_pages[page].render_target_update_mode = SubViewport.UPDATE_ONCE
+	_timestamps[_next] = _clock
+	_next = (_next + 1) % CAPACITY
+	_count = mini(_count + 1, CAPACITY)
 
 
 func _process(delta: float) -> void:
-	if not _active:
+	if _suspended_at != 0:
 		return
-	_elapsed += delta
-	if _elapsed >= AUTO_CLOSE_SEC:
-		cancel()
-		return
-
-	if _elapsed < SIGNAL_LOSS_SEC:
-		if _signal_loss_mat != null:
-			_signal_loss_mat.set_shader_parameter("time_sec", _elapsed)
-		if _flash_rect != null:
-			_flash_rect.color.a = 0.0
-		return
-
-	if _static_active:
-		_static_active = false
-		if _signal_loss_box != null and is_instance_valid(_signal_loss_box):
-			_signal_loss_box.visible = false
-		if _flash_rect != null:
-			_flash_rect.color.a = 0.36
-		if _env != null and is_instance_valid(_env):
-			_env.tonemap_exposure = _orig_exposure + 0.42
-
-	var optical_age := maxf(_elapsed - SIGNAL_LOSS_SEC, 0.0)
-	_update_camera_pose(delta)
-
-	if not _radio_confirm_fired and _elapsed >= RADIO_CONFIRM_SEC:
-		_radio_confirm_fired = true
-		var audio_node := get_node_or_null("/root/Audio")
-		if audio_node != null and audio_node.has_method("play_radio_confirm_beep"):
-			audio_node.call("play_radio_confirm_beep", -7.0)
-
-	if not _shockwave_fired and _elapsed >= SIGNAL_LOSS_SEC + _shockwave_delay:
-		_shockwave_fired = true
-		_jolt_age = 0.0
-		var audio := get_node_or_null("/root/Audio")
-		if audio != null and audio.has_method("play_recon_shockwave"):
-			audio.call("play_recon_shockwave", -3.5)
-		if _acoustic_lbl != null:
-			var is_en := Loc.get_language() == Loc.Language.EN
-			_acoustic_lbl.text = ("SHOCKWAVE IMPACT (+%.2fs)" % _shockwave_delay) if is_en else ("ЗВУК ВИБУХУ (+%.2f с)" % _shockwave_delay)
-			_acoustic_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.65, 0.96))
-
-	if _jolt_age >= 0.0:
-		_jolt_age += delta
-
-	if _env != null and is_instance_valid(_env):
-		var flash_decay := exp(-optical_age * 4.5)
-		_env.tonemap_exposure = _orig_exposure + 0.42 * flash_decay
-
-	if _flash_rect != null:
-		_flash_rect.color.a = 0.36 * exp(-optical_age * 5.2)
-
-	if _rf_mat != null:
-		_rf_mat.set_shader_parameter("time_sec", _elapsed)
-		var jolt_amt := exp(-_jolt_age * 5.0) if (_jolt_age >= 0.0 and _jolt_age < 0.7) else 0.0
-		_rf_mat.set_shader_parameter("jolt", jolt_amt)
-
-	_telem_accum += delta
-	if _telem_accum >= 0.066:
-		_telem_accum = 0.0
-		_refresh_telemetry_label()
-
-
-var _telem_accum := 0.0
-var _last_telem_txt := ""
-
-
-func _update_camera_pose(delta: float) -> void:
-	if _cam == null or not is_instance_valid(_cam):
-		return
-	_orbit_angle += ORBIT_RAD_PER_SEC * delta
-	var drift_y := sin(_elapsed * 1.1) * 1.4
-	var pos := Vector3(
-		_impact_pos.x + cos(_orbit_angle) * _orbit_radius,
-		_impact_pos.y + _altitude_offset + drift_y,
-		_impact_pos.z + sin(_orbit_angle) * _orbit_radius
-	)
-	_cam.global_position = pos
-	var aim := _impact_pos + Vector3.UP * 1.4
-	_cam.look_at(aim, Vector3.UP)
-
-	# Smooth optical zoom: 32 deg -> 15 deg
-	var zt := clampf(_elapsed / 2.4, 0.0, 1.0)
-	var ease_z := 1.0 - pow(1.0 - zt, 2.2)
-	_cam.fov = lerpf(FOV_START, FOV_END, ease_z)
-
-	# Subtle gimbal jitter + damped acoustic shockwave tremor
-	var gx := sin(_elapsed * 7.3) * 0.0022 + cos(_elapsed * 11.7) * 0.0014
-	var gy := cos(_elapsed * 6.1) * 0.0025 + sin(_elapsed * 13.1) * 0.0012
-	if _jolt_age >= 0.0 and _jolt_age < 0.75:
-		var tremor := exp(-_jolt_age * 5.8) * sin(_jolt_age * 38.0)
-		gx += tremor * 0.022
-		gy += exp(-_jolt_age * 6.4) * cos(_jolt_age * 31.0) * 0.016
-	_cam.rotate_object_local(Vector3.RIGHT, gx)
-	_cam.rotate_object_local(Vector3.UP, gy)
-
-
-func _refresh_telemetry_label() -> void:
-	if _telemetry_lbl == null or _cam == null:
-		return
-	var slant := _cam.global_position.distance_to(_impact_pos)
-	var zoom_x := FOV_START / maxf(_cam.fov, 1.0)
-	var alt := maxf(_cam.global_position.y - _impact_pos.y, 0.0)
-	var gx := int(round(500.0 + _impact_pos.x))
-	var gz := int(round(500.0 + _impact_pos.z))
-	var is_en := Loc.get_language() == Loc.Language.EN
-	var next_t: String
-	if is_en:
-		next_t = "GRID %04dE %04dN\nALT %dm  DIST %dm  ZOOM %.1fx" % [
-			gx, gz, int(round(alt)), int(round(slant)), zoom_x
-		]
-	else:
-		next_t = "СІТКА %04dE %04dN\nВИС %dм  ВІДСТ %dм  ЗУМ %.1fx" % [
-			gx, gz, int(round(alt)), int(round(slant)), zoom_x
-		]
-	if next_t != _last_telem_txt:
-		_last_telem_txt = next_t
-		_telemetry_lbl.text = next_t
-
-
-func _input(event: InputEvent) -> void:
-	if not _active or _elapsed < 0.18:
-		return
-	if event is InputEventKey and event.pressed and not event.echo:
-		var kc := (event as InputEventKey).keycode
-		if kc == KEY_SPACE or kc == KEY_ENTER or kc == KEY_KP_ENTER or kc == KEY_ESCAPE:
-			get_viewport().set_input_as_handled()
+	if _playing:
+		_elapsed = (Time.get_ticks_usec() - _started_usec) / 1000000.0
+		if _elapsed >= DURATION:
 			cancel()
+		else:
+			_seek(_elapsed / DURATION)
+		return
+	if get_tree().paused:
+		_skip_previous = true
+		return
+	if _skip_previous:
+		_skip_previous = false
+		return
+	if not _active:
+		var live := get_viewport().get_camera_3d()
+		if is_instance_valid(live) and live.get_parent() is Drone and not live.get_parent().visible:
+			# The impact resolver runs deferred. Never record a frame from
+			# the vanished aircraft or a respawn between contact and blast.
+			return
+	var dt := delta / maxf(Engine.time_scale, 0.01)
+	if _following_fall:
+		if _is_falling() and _fall_age < 12.0:
+			var previous := _fall_age
+			_fall_age += delta
+			if _fall_height > 0.0:
+				# Reserve about two seconds for the descent and a full second
+				# for impact. Only playback timing changes, never live gravity.
+				dt = delta * 2.05 / maxf(_fall_seconds, 0.65)
+				if _clock - _hit_time >= 2.1:
+					dt = delta * 0.05
+			else:
+				dt = log(1.0 + _fall_age) - log(1.0 + previous)
+		else:
+			_following_fall = false
+			_tail = maxf(AFTER_HIT, _clock - _hit_time + 1.0)
+	_clock += dt
+	_until_sample -= dt
+	if _until_sample <= 0.0:
+		if _tracking:
+			_update_detail()
+			_detail_ready = true
+		elif DisplayServer.get_name() != "headless":
+			_sample_flight()
+		_capture()
+		_until_sample = 1.0 / FPS - fposmod(-_until_sample, 1.0 / FPS)
+	if _active and not _following_fall and _clock - _hit_time >= _tail and _count >= 2:
+		_begin_playback()
+
+
+func _begin_playback() -> void:
+	_playing = true
+	_started_usec = Time.get_ticks_usec()
+	_cursor = (_next - _count + CAPACITY) % CAPACITY
+	# Pause physics, mission time and AI together. Flight velocities stay intact.
+	_owns_pause = not get_tree().paused
+	if _owns_pause:
+		get_tree().paused = true
+	playback_started.emit()
+	if DisplayServer.get_name() == "headless":
+		return
+	if _live_view != null:
+		_live_view.queue_free()
+		_live_view = null
+	else:
+		_overlay = CanvasLayer.new()
+		_overlay.layer = 125
+		add_child(_overlay)
+	_screen = Control.new()
+	_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_screen.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_screen.draw.connect(_draw_frame)
+	_overlay.add_child(_screen)
+	_seek(0.0)
+
+
+func _seek(progress: float) -> void:
+	# Stretch a short first flight to four seconds without inventing frames.
+	var oldest := (_next - _count + CAPACITY) % CAPACITY
+	var latest := (_next + CAPACITY - 1) % CAPACITY
+	var end := _timestamps[latest]
+	var start := maxf(_timestamps[oldest], end - DURATION)
+	var t := lerpf(start, end + 1.0 / FPS, progress)
+	while _cursor != latest and _timestamps[(_cursor + 1) % CAPACITY] <= t:
+		_cursor = (_cursor + 1) % CAPACITY
+	if _screen != null:
+		_screen.queue_redraw()
+
+
+func _draw_frame() -> void:
+	var size := _screen.size
+	@warning_ignore("integer_division")
+	var texture := _pages[_cursor / PAGE_SIZE].get_texture()
+	var source := Rect2(_offset(_cursor), _frame_size).grow(-0.5)
+	_screen.draw_texture_rect_region(texture, Rect2(Vector2.ZERO, size), source)
+	var safe := MenuUI.mobile_notch_insets(size)
+	var en := MenuUI.is_english()
+	var title := "REPLAY" if en else "ПОВТОР"
+	var status := ("DESTROYED" if en else "ЗНИЩЕНО") if _destroyed else ("HIT" if en else "ВРАЖЕНО")
+	var text := "%s   /   %s" % [title, status]
+	var font_size := clampi(roundi(size.y * 0.031), 18, 36)
+	var origin := Vector2(safe.x + 24, safe.y + 24)
+	var box := Vector2(FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + 44, font_size * 2)
+	_screen.draw_rect(Rect2(origin, box), Color("071119e8"))
+	_screen.draw_string(FONT, origin + Vector2(22, font_size * 1.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+	_screen.draw_rect(Rect2(origin + Vector2(0, box.y), Vector2(box.x * _elapsed / DURATION, 4)), Color("ffba48"))
 
 
 func cancel() -> void:
 	if not _active:
 		return
-	_active = false
-	_cleanup_resources()
-	var cb := _on_finished
-	_on_finished = Callable()
+	_cleanup()
 	kill_cam_finished.emit()
-	if cb.is_valid():
-		cb.call()
 
 
-func _cleanup_resources() -> void:
-	if _env != null and is_instance_valid(_env):
-		_env.tonemap_exposure = _orig_exposure
-	_env = null
+func _cleanup() -> void:
+	_active = false
+	_playing = false
+	_detail_ready = false
+	_following_fall = false
+	_target = null
+	reset_history()
+	if _overlay != null:
+		_overlay.queue_free()
+		_overlay = null
+		_live_view = null
+		_screen = null
+	if _owns_pause:
+		_owns_pause = false
+		get_tree().paused = false
 
-	if _prev_cam != null and is_instance_valid(_prev_cam) and DisplayServer.get_name() != "headless":
-		_prev_cam.current = true
-	_prev_cam = null
 
-	if _cam != null and is_instance_valid(_cam):
-		_cam.queue_free()
-	_cam = null
-
-	if _hud_layer != null and is_instance_valid(_hud_layer):
-		_hud_layer.queue_free()
-	_hud_layer = null
-	_rf_rect = null
-	_rf_mat = null
-	_signal_loss_box = null
-	_signal_loss_rect = null
-	_signal_loss_mat = null
-	_flash_rect = null
-	_telemetry_lbl = null
-	_status_lbl = null
-	_acoustic_lbl = null
-	_skip_btn = null
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and _suspended_at == 0:
+		_suspended_at = Time.get_ticks_usec()
+	elif what == NOTIFICATION_APPLICATION_RESUMED and _suspended_at != 0:
+		if _playing:
+			_started_usec += Time.get_ticks_usec() - _suspended_at
+		_suspended_at = 0
 
 
 func _exit_tree() -> void:
-	_active = false
-	_on_finished = Callable()
-	_cleanup_resources()
+	_cleanup()

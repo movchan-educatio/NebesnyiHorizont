@@ -324,15 +324,12 @@ var _rain: GPUParticles3D = null
 var _dust: GPUParticles3D = null
 var _kill_cam: ReconKillCamScript = null
 var _weapon_controller: Node = null
-var _kill_cam_triggered := false
-var _kill_cam_last_ms := -10000
 var _pending_combat_complete := false
 var _defer_loading_dismiss := false
 var _pending_unmanaged_overlay_dismiss := false
 var _defer_training_rings := false
 var _active_dropped_payloads := 0
 var _pending_post_drop_rearm := false
-var _kill_cam_paused_drone := false
 var _drone_switcher: Node = null
 var _operator_launch: Node = null
 var _catapult_launch: Node = null
@@ -913,6 +910,8 @@ func _ready() -> void:
 	_kill_cam = ReconKillCamScript.new()
 	_kill_cam.name = "ReconKillCamDirector"
 	add_child(_kill_cam)
+	_kill_cam.kill_cam_finished.connect(_on_kill_cam_finished)
+	_kill_cam.playback_started.connect(_on_playback_started)
 	_setup_training_ghost()
 	if Global.play_mode == Global.PlayMode.COMBAT \
 			or (Global.play_mode == Global.PlayMode.TRAINING and Global.combat_training):
@@ -1025,6 +1024,9 @@ func _ready() -> void:
 			"ГОТОВО ДО ВИЛЬОТУ" if not MenuUI.is_english() else "READY FOR TAKEOFF")
 	_set_loading_render_suspended(false)
 	is_level_ready = true
+	if _impact_replay_enabled():
+		_kill_cam.start_recording()
+		_refresh_model_visibility()
 	level_load_completed.emit()
 	if _pending_unmanaged_overlay_dismiss:
 		_pending_unmanaged_overlay_dismiss = false
@@ -3443,8 +3445,8 @@ func _on_respawned() -> void:
 			and (is_operator_launch_active() or (_operator_launch.has_method("is_closed") \
 			and not bool(_operator_launch.call("is_closed")))):
 		force_close_operator_launch(true)
-	_kill_cam_triggered = false
-	_kill_cam_paused_drone = false
+	if is_instance_valid(_kill_cam):
+		_kill_cam.reset_history()
 	_pending_kamikaze_respawn = false
 	_pending_airframe_fail = false
 	_crash_handled_sortie = false
@@ -3946,6 +3948,10 @@ func _finish_mission(reason: String, failed: bool = false) -> void:
 	_pending_kamikaze_respawn = false
 	if _special_extract_beacon != null and is_instance_valid(_special_extract_beacon):
 		_special_extract_beacon.visible = false
+	if is_instance_valid(_kill_cam) and _kill_cam.is_active():
+		await _kill_cam.kill_cam_finished
+		if not is_inside_tree():
+			return
 	var loss := get_node_or_null("VtxLoss")
 	if loss != null and loss.visible:
 		await loss.finished
@@ -5823,69 +5829,47 @@ func _add_vehicle(kind: int, waypoints: Array, speed: float, hostile: bool,
 	return vehicle
 
 
-func _can_trigger_kill_cam() -> bool:
-	# Kill-cam hit replay disabled.
-	return false
-	if _kill_cam == null or not is_instance_valid(_kill_cam) or _kill_cam.is_active():
+func _impact_replay_enabled() -> bool:
+	if Global.play_mode != Global.PlayMode.COMBAT:
 		return false
-	if (OS.has_environment("DRONE_FULLTEST") or OS.has_environment("DRONE_AUTOTEST") \
-			or OS.has_environment("DRONE_RETRY_TEST")) and not OS.has_environment("DRONE_KILLCAM_TEST"):
+	if OS.has_environment("DRONE_KILLCAM_TEST"):
+		return true
+	return DisplayServer.get_name() != "headless" and not (OS.has_environment("DRONE_FULLTEST") \
+			or OS.has_environment("DRONE_AUTOTEST") or OS.has_environment("DRONE_RETRY_TEST"))
+
+
+func notify_player_impact(target: Node3D, destroyed: bool) -> void:
+	if not is_instance_valid(target):
+		return
+	if target is Vehicle or target is EnemyRifleman or target is AAGun or target is EnemyKamikazeDrone \
+			or (target is CombatTarget and target.kind != CombatTarget.Kind.BUNKER):
+		_maybe_trigger_kill_cam(destroyed, target)
+
+
+func _maybe_trigger_kill_cam(destroyed: bool, target: Node3D = null) -> bool:
+	if _mission_finished or not is_instance_valid(_kill_cam) or not _kill_cam.is_processing():
 		return false
-	if DisplayServer.get_name() == "headless" and not OS.has_environment("DRONE_KILLCAM_TEST"):
-		return false
+	var already_active := _kill_cam.is_active()
+	_kill_cam.trigger(destroyed, target)
+	if already_active:
+		return true
+	if is_instance_valid(_kamikaze_respawn_timer) and not _kamikaze_respawn_timer.is_stopped():
+		_kamikaze_respawn_timer.stop()
+		_pending_kamikaze_respawn = true
+	if is_instance_valid(_airframe_fail_timer) and not _airframe_fail_timer.is_stopped():
+		_airframe_fail_timer.stop()
+		_pending_airframe_fail = true
 	return true
 
 
-func _maybe_trigger_kill_cam(impact_pos: Vector3, is_key_target: bool) -> bool:
-	# Kill-cam hit replay disabled.
-	return false
-	if not is_key_target or _kill_cam == null or not is_instance_valid(_kill_cam):
-		return false
-	if _kill_cam.is_active():
-		return false
-	var now_ms := Time.get_ticks_msec()
-	if _kill_cam_triggered and (now_ms - _kill_cam_last_ms) < 450:
-		return false
-	if (OS.has_environment("DRONE_FULLTEST") or OS.has_environment("DRONE_AUTOTEST") \
-			or OS.has_environment("DRONE_RETRY_TEST")) and not OS.has_environment("DRONE_KILLCAM_TEST"):
-		return false
-	if DisplayServer.get_name() == "headless" and not OS.has_environment("DRONE_KILLCAM_TEST"):
-		return false
-	var drone := get_node_or_null("Drone") as Node3D
-	var drone_pos := drone.global_position if drone != null else impact_pos + Vector3(0.0, 20.0, 45.0)
-	var prev_cam := camera if camera != null else get_node_or_null("Drone/FPVCamera") as Camera3D
-	_kill_cam_triggered = true
-	_kill_cam_last_ms = now_ms
-	var ok: bool = _kill_cam.trigger(self, impact_pos, drone_pos, prev_cam, Callable(self, "_on_kill_cam_finished"))
-	if not ok:
-		_kill_cam_triggered = false
-	else:
-		if _kamikaze_respawn_timer != null and is_instance_valid(_kamikaze_respawn_timer) \
-				and not _kamikaze_respawn_timer.is_stopped():
-			_kamikaze_respawn_timer.stop()
-			_pending_kamikaze_respawn = true
-		if _airframe_fail_timer != null and is_instance_valid(_airframe_fail_timer) \
-				and not _airframe_fail_timer.is_stopped():
-			_airframe_fail_timer.stop()
-			_pending_airframe_fail = true
-		var live_drone := get_node_or_null("Drone") as Drone
-		if live_drone != null and is_instance_valid(live_drone) and live_drone.visible and not live_drone.freeze:
-			live_drone.linear_velocity = Vector3.ZERO
-			live_drone.angular_velocity = Vector3.ZERO
-			live_drone.set_deferred("freeze", true)
-			_kill_cam_paused_drone = true
-		if _touch_controls != null and is_instance_valid(_touch_controls) \
-				and _touch_controls.has_method("_reset_sticks"):
-			_touch_controls.call("_reset_sticks")
-	return ok
+func _on_playback_started() -> void:
+	if is_instance_valid(_touch_controls) and _touch_controls.has_method("_reset_sticks"):
+		_touch_controls.call("_reset_sticks")
 
 
 func _on_kill_cam_finished() -> void:
-	_kill_cam_triggered = false
 	if not is_inside_tree():
 		return
-	var had_paused_drone := _kill_cam_paused_drone
-	_kill_cam_paused_drone = false
 	if _pending_combat_complete:
 		_pending_combat_complete = false
 		_pending_airframe_fail = false
@@ -5920,14 +5904,6 @@ func _on_kill_cam_finished() -> void:
 		return
 	_pending_kamikaze_respawn = false
 	_pending_post_drop_rearm = false
-	if had_paused_drone and not _mission_finished and not _victory_scheduled:
-		var drone := get_node_or_null("Drone") as Drone
-		if drone != null and is_instance_valid(drone) and drone.visible:
-			drone.linear_velocity = Vector3.ZERO
-			drone.angular_velocity = Vector3.ZERO
-			if drone.has_method("reset_motion_history"):
-				drone.reset_motion_history()
-			drone.freeze = false
 
 
 func _register_objective(unit: Node, primary: bool, reserved: bool = false) -> void:
@@ -6004,14 +5980,6 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 		var impact_pos := vehicle.global_position if (vehicle != null and is_instance_valid(vehicle)) \
 				else (drone.global_position if drone != null else Vector3.ZERO)
 		_last_strike_pos = impact_pos
-		var last_ordnance_spent := _ammo_count() <= 0 and _active_dropped_payloads <= 0
-		var is_key: bool = is_primary_target \
-				or kind in [Vehicle.Kind.TANK, Vehicle.Kind.BMP, Vehicle.Kind.APC, Vehicle.Kind.HELI, Vehicle.Kind.SHAHED, Vehicle.Kind.SAM] \
-				or last_ordnance_spent
-		var will_kc := is_key and (not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total) and _can_trigger_kill_cam()
-		if is_key and (not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total):
-			call_deferred("_maybe_trigger_kill_cam", impact_pos, true)
-		var kc_active := will_kc or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
 		if is_primary_target and not _radio_beat_03_sent:
 			_radio_beat_03_sent = true
 			_play_radio_callout(
@@ -6024,7 +5992,7 @@ func _on_vehicle_destroyed(points: int, kind: int, vehicle: Vehicle = null) -> v
 				_set_flash(_txt("★ ДЕТОНАЦІЯ БК! УРАЗЛИВА ЗОНА +200 ОЧОК", "★ AMMO COOK-OFF! WEAK SPOT +200 PTS"))
 			_play_radio_callout("%s — %s" % [_txt("ЦІЛЬ ЗНИЩЕНО", "TARGET DESTROYED"), _kind_name(kind)])
 		CombatSfxScript.play_hitmarker(self, true)
-		_advance_phase_after_kill(is_primary_target, kc_active and _mission_targets_destroyed >= _mission_targets_total)
+		_advance_phase_after_kill(is_primary_target)
 	else:
 		CombatSfxScript.play_hitmarker(self, true)
 		_set_flash("%s +%d" % [_kind_name(kind), points])
@@ -6146,17 +6114,6 @@ func _on_infantry_unit_destroyed(points: int, is_primary: bool, unit: Node3D = n
 	if combat != null and combat.has_method("add_bonus_score"):
 		combat.call("add_bonus_score", points, flash_msg)
 	_set_flash(flash_msg)
-	var trigger_inf_kc := is_primary or (Global.play_mode == Global.PlayMode.COMBAT \
-			and _ammo_count() <= 0 and _active_dropped_payloads <= 0)
-	if _has_mounted_weapon() and _mission_targets_destroyed < _mission_targets_total:
-		trigger_inf_kc = false
-	var will_kc := trigger_inf_kc and _can_trigger_kill_cam()
-	if trigger_inf_kc:
-		var drone := get_node_or_null("Drone") as Node3D
-		var impact_pos := unit.global_position if (unit != null and is_instance_valid(unit)) \
-				else (drone.global_position if drone != null else Vector3.ZERO)
-		call_deferred("_maybe_trigger_kill_cam", impact_pos, true)
-	var kc_active := will_kc or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
 	if is_primary:
 		if not _radio_beat_03_sent and _mission_targets_destroyed >= _mission_targets_total:
 			_radio_beat_03_sent = true
@@ -6167,19 +6124,19 @@ func _on_infantry_unit_destroyed(points: int, is_primary: bool, unit: Node3D = n
 		else:
 			_play_radio_callout(_txt("ЦІЛЬ ЗНИЩЕНО — ПІХОТА", "TARGET DESTROYED — INFANTRY"))
 	CombatSfxScript.play_hitmarker(self, true)
-	_advance_phase_after_kill(is_primary, kc_active and _mission_targets_destroyed >= _mission_targets_total)
+	_advance_phase_after_kill(is_primary)
 	_try_auto_refill_ammo()
 	_register_kill_streak()
 
 
-func _advance_phase_after_kill(is_primary: bool, defer_for_kill_cam: bool) -> void:
+func _advance_phase_after_kill(is_primary: bool) -> void:
 	if is_primary and _mission_phase_active and _mission_phase == 0 \
 			and not _mission_finished and _mission_targets_destroyed < _mission_targets_total:
 		_enter_strike_phase()
-	if defer_for_kill_cam:
-		_pending_combat_complete = true
-	else:
-		_check_combat_mission_complete()
+	# Destruction signals run inside take_damage. Let the hit resolver confirm
+	# HP loss and start a single replay before committing the mission result.
+	if _strike_objectives_done():
+		_check_combat_mission_complete.call_deferred()
 
 
 func _strike_objectives_done() -> bool:
@@ -7068,8 +7025,7 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 	if hit_player:
 		_set_flash(_txt("ВОРОЖИЙ ПЕРЕХОПЛЮВАЧ АТАКУВАВ!", "ENEMY INTERCEPTOR IMPACT!"))
 		if is_primary:
-			var kc_hit := _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active()
-			_advance_phase_after_kill(true, kc_hit and _mission_targets_destroyed >= _mission_targets_total)
+			_advance_phase_after_kill(true)
 		return
 	_score += points
 	_kills["INTERCEPTOR"] = int(_kills.get("INTERCEPTOR", 0)) + 1
@@ -7090,11 +7046,7 @@ func _on_kamikaze_destroyed(points: int, unit: Node = null) -> void:
 			_mission_targets_destroyed, _mission_targets_total])
 	_try_auto_refill_ammo()
 	_register_kill_streak()
-	var want_kc := valid_unit and (not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total)
-	if want_kc:
-		call_deferred("_maybe_trigger_kill_cam", strike_pos, true)
-	var kc_active := (want_kc and _can_trigger_kill_cam()) or (_kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active())
-	_advance_phase_after_kill(true, kc_active and _mission_targets_destroyed >= _mission_targets_total)
+	_advance_phase_after_kill(true)
 
 
 func _special_ground_point(x: float, z: float) -> Vector3:
@@ -7270,14 +7222,12 @@ func _on_aa_gun_destroyed(points: int, gun: Node3D = null) -> void:
 		var impact_pos := gun.global_position if (gun != null and is_instance_valid(gun)) \
 				else (drone.global_position if drone != null else Vector3.ZERO)
 		_last_strike_pos = impact_pos
-		if not _has_mounted_weapon() or _mission_targets_destroyed >= _mission_targets_total:
-			call_deferred("_maybe_trigger_kill_cam", impact_pos, true)
 	CombatSfxScript.play_hitmarker(self, true)
 	_set_flash("%s +%d" % [_txt("Зенітка", "AA Gun"), points])
 	_try_auto_refill_ammo()
 	_register_kill_streak()
 	if gun.get_meta("is_primary_target", false):
-		_advance_phase_after_kill(true, false)
+		_advance_phase_after_kill(true)
 
 
 func _on_vehicle_mobility_kill(_vehicle: Node3D) -> void:
@@ -11335,7 +11285,6 @@ func _prewarm_scene_rendering() -> void:
 	if _is_mobile_prewarm_os():
 		if not _session_combat_fx_warmed:
 			_session_combat_fx_warmed = true
-			ReconKillCamScript.prewarm()
 			KamikazeDroneScript.prewarm()
 		_session_prewarmed_keys[cache_key] = true
 		_set_load_progress(96.5,
@@ -11362,7 +11311,6 @@ func _prewarm_scene_rendering() -> void:
 		return
 	if not _session_combat_fx_warmed:
 		_session_combat_fx_warmed = true
-		ReconKillCamScript.prewarm()
 		KamikazeDroneScript.prewarm()
 	var sweep_steps := 2
 	for i in range(sweep_steps):
@@ -12093,7 +12041,7 @@ func _activate_fpv_payload(contact: Node = null) -> void:
 
 
 func _show_strike_feedback(hit: bool, destroyed: bool) -> void:
-	if hit:
+	if hit and not (is_instance_valid(_kill_cam) and _kill_cam.is_active()):
 		preload("res://combat/vtx_loss.gd").show_hit(self, destroyed)
 
 
@@ -12155,8 +12103,7 @@ func _resolve_payload_explosion_after_damage() -> void:
 	var rem := _bomb_nodes.size() if _heavy_bomber else _ammo_count()
 	if rem > 0 or _active_dropped_payloads > 0:
 		return
-	var kc_active := _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active()
-	if kc_active:
+	if is_instance_valid(_kill_cam) and _kill_cam.has_destruction():
 		# Target was destroyed and automatic recon replay is playing:
 		# auto-reset cleanly the moment the replay finishes (never mid-replay, never on a miss).
 		_pending_post_drop_rearm = true
@@ -12169,7 +12116,6 @@ func _resolve_payload_explosion_after_damage() -> void:
 
 func _execute_drop_rearm() -> void:
 	_pending_post_drop_rearm = false
-	_kill_cam_paused_drone = false
 	if _mission_finished or _victory_scheduled:
 		return
 	var drone := get_node_or_null("Drone") as Drone
@@ -12400,7 +12346,8 @@ func switch_drone_in_mission(new_preset: int) -> bool:
 	_active_dropped_payloads = 0
 	_pending_post_drop_rearm = false
 	_pending_kamikaze_respawn = false
-	_kill_cam_paused_drone = false
+	if is_instance_valid(_kill_cam):
+		_kill_cam.reset_history()
 	DroneCatalog.apply_to_drone(drone, new_preset)
 	_sync_fpv_drone_model(true, true, false)
 	_setup_drone_weapon()
@@ -13100,7 +13047,8 @@ func _process(delta: float) -> void:
 			_weapon_reticle.queue_redraw()
 	if _bomb_cooldown > 0.0:
 		_bomb_cooldown = maxf(_bomb_cooldown - delta, 0.0)
-	if _mission_started and not _mission_finished and not _victory_scheduled and not is_operator_launch_active():
+	if _mission_started and not _mission_finished and not _victory_scheduled \
+			and not _pending_combat_complete and not is_operator_launch_active():
 		_mission_time += delta
 		if Global.play_mode == Global.PlayMode.COMBAT and not _kamikaze_wave_triggered:
 			_maybe_trigger_kamikaze_wave()
@@ -13634,7 +13582,7 @@ func _handle_cycle_video_mode() -> void:
 func _input(event: InputEvent) -> void:
 	if BluetoothControllerInput != null and BluetoothControllerInput.consumes_raw_event(event):
 		return
-	if _kill_cam != null and is_instance_valid(_kill_cam) and _kill_cam.is_active():
+	if is_instance_valid(_kill_cam) and _kill_cam.is_playing():
 		return
 	if _chain_brief != null and _chain_brief.visible:
 		# The chain briefing is a modal UI; do not arm, pause, drop or change
@@ -14422,6 +14370,16 @@ func _refresh_model_visibility() -> void:
 	if fpv_cam != null and fpv_cam.current and not _bomb_cam_active:
 		third_person = false
 	var show_wh := (not _has_mounted_weapon()) and _has_hanging_warhead()
+	var replay_parts: Array[MeshInstance3D] = []
+	var record_exterior := is_instance_valid(_kill_cam) and _kill_cam.is_processing() \
+			and DisplayServer.get_name() != "headless"
+	if record_exterior and not third_person and not _bomb_cam_active and _model_root.get_parent().is_visible_in_tree():
+		_model_root.visible = true
+		DroneCatalog.apply_ufds_fpv_visibility(_model_root, Global.drone_preset, Vector3.ZERO,
+				true, show_wh, _has_mounted_weapon())
+		for part in _model_root.find_children("*", "MeshInstance3D", true, false):
+			if part.is_visible_in_tree() and part.name not in [&"FpvPropBlurDisk", &"VolumetricMuzzleFlash", &"MuzzleFlashCore"]:
+				replay_parts.append(part)
 	if _bomb_cam_active:
 		# Downward belly bomb sight must never be blocked by the drone body or belly weapon barrels.
 		_model_root.visible = false
@@ -14444,6 +14402,8 @@ func _refresh_model_visibility() -> void:
 				true, _has_hanging_warhead(), _has_mounted_weapon())
 		_apply_quad_ufds_weapon_framing(p, false)
 		DronePropellerSystemScript.update_fpv_prop_blur(_model_root, [], false)
+	if record_exterior:
+		_kill_cam.set_exterior(replay_parts)
 	# Legacy Drone1.tscn propellers outside DroneModel stay hidden so only DroneModel renders.
 	var drone_node := get_node_or_null("Drone")
 	if drone_node != null:

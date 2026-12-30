@@ -8,6 +8,8 @@ signal damaged(health_left: float)
 
 const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
+const Fragments = preload("res://combat/infantry_fragments.gd")
+const VehicleWreck = preload("res://combat/vehicle_wreck.gd")
 
 enum Kind {TANK, TRUCK, BUNKER, INFANTRY}
 
@@ -104,6 +106,12 @@ func _destroy() -> void:
 		if is_instance_valid(mesh):
 			mesh.material_overlay = null
 			mesh.material_override = _burnt_material
+	var model := get_node_or_null("Model") as Node3D
+	if is_instance_valid(model):
+		if kind == Kind.INFANTRY:
+			Fragments.scatter(self, model)
+		elif kind in [Kind.TANK, Kind.TRUCK]:
+			VehicleWreck.break_apart(self, model, global_position.y)
 	var parent := get_parent()
 	if parent != null:
 		ExplosionScript.spawn(parent, global_position + Vector3.UP * 1.1, 6.5, 140.0)
@@ -152,14 +160,23 @@ func _build_from_glb(path: String, target_len: float, yaw: float) -> bool:
 			global_position.y - after.position.y,
 			global_position.z - center.z)
 	_collect_meshes(model)
-	var csize := after.size
-	if kind == Kind.TANK:
-		csize = Vector3(3.6, 2.4, 7.4) * TARGET_SIZE_BOOST
-	elif kind == Kind.TRUCK:
-		csize = Vector3(2.4, 2.4, 5.4) * TARGET_SIZE_BOOST
-	elif kind == Kind.INFANTRY:
-		csize = Vector3(0.75, 1.9, 0.75) * TARGET_SIZE_BOOST
-	_add_collision(csize, Vector3(0.0, csize.y * 0.5, 0.0))
+	if kind == Kind.INFANTRY:
+		Fragments.prepare(model)
+		var csize := Vector3(0.75, 1.9, 0.75) * TARGET_SIZE_BOOST
+		_add_collision(csize, Vector3(0.0, csize.y * 0.5, 0.0))
+	else:
+		# The range uses the same GLBs at different sizes from the moving units.
+		model.set_meta("source_glb", path + "#range")
+		VehicleWreck.prepare(model, after.size)
+		if kind == Kind.TANK:
+			var factor := target_len / 11.04
+			_add_collision(Vector3(3.82, 1.46, 7.94) * factor, Vector3(0, 0.79, 1.49) * factor)
+			_add_collision(Vector3(2.95, 0.82, 3.7) * factor, Vector3(0, 1.93, 1.2) * factor)
+			_add_collision(Vector3(0.24, 0.24, 4.86) * factor, Vector3(0, 2.05, -3.08) * factor)
+		else:
+			var factor := target_len / 6.72
+			_add_collision(Vector3(2.78, 1.71, 6.65) * factor, Vector3(0, 0.955, -0.035) * factor)
+			_add_collision(Vector3(2.68, 0.8, 4.61) * factor, Vector3(0, 2.21, 0.675) * factor)
 	return true
 
 

@@ -1,6 +1,9 @@
 extends Node
 ## Run in a fresh, isolated APPDATA under qa_shots (Windows).
 ## QA_LEVEL=Lis|Ruins|Airport|OilRig, QA_CASES=1-33 (21..33 are OPs).
+## DRONE_KILLCAM_TEST=1 checks playback. QA_VEHICLE_ROUNDS=1 tests enemy fire.
+## QA_REPLAY_FRAMES=1 with a renderer flies one contact strike per run.
+## Select a truck in mission 2 with QA_TRUCK=1 or a helicopter in mission 3.
 ## Exercises real spawners, physics space, damage, goals, debrief and saves.
 ## The pilot is scripted. This is not a flight-controller or device benchmark.
 
@@ -31,6 +34,11 @@ func _run() -> void:
 	if not OS.get_user_data_dir().replace("\\", "/").contains("/qa_shots/") or not MAPS.has(scene_name):
 		printerr("QA requires QA_LEVEL and an isolated profile in qa_shots")
 		get_tree().quit(2)
+		return
+	if OS.has_environment("QA_FRAGMENTS"):
+		await _check_fragments()
+		print("[END] errors=", errors)
+		get_tree().quit(0 if errors == 0 else 1)
 		return
 	var difficulties := OS.get_environment("QA_DIFFICULTY").split(",")
 	Global.drone_preset = 3
@@ -87,6 +95,12 @@ func _series(packed: PackedScene, cases: PackedStringArray) -> void:
 		drone.freeze = true
 		origin = level.get_node("Respawn").global_position
 		level._start_mission()
+		if OS.has_environment("QA_VEHICLE_ROUNDS"):
+			await _check_vehicle_rounds()
+			return
+		if _capture_frames() or OS.has_environment("QA_CONTACT"):
+			await _contact_flight()
+			return
 		var coins := Progress.coins
 		if scene_name == "OilRig":
 			_oilrig()
@@ -130,6 +144,98 @@ func _reset_sortie() -> void:
 	level._low_bonus_infantry_count = 0
 	drone.global_position = origin
 	level._spawn_special_or_campaign()
+
+
+func _check_vehicle_rounds() -> void:
+	var combat := level.get_node("CombatSystem") as CombatSystem
+	var camera: Camera3D
+	if _capture_frames():
+		camera = Camera3D.new()
+		camera.fov = 46
+		level.add_child(camera)
+		camera.current = true
+		level._hud.hide()
+		TouchControls.hide()
+	var tank := Vehicle.new()
+	tank.kind = Vehicle.Kind.TANK
+	level.add_child(tank)
+	tank.set_physics_process(false)
+	tank.global_position = origin + Vector3.UP * 35.0
+	var hull := tank._vehicle_model.find_child("Object_53", true, false) as MeshInstance3D
+	check(hull != null and hull.mesh in Vehicle._hull_meshes.values() and not Vehicle._hull_meshes.has(hull.mesh),
+			"T-72 fixed barrel removed")
+	check(tank._barrel != null and tank._muzzle_world().is_equal_approx(
+			tank._barrel.to_global(Vector3.FORWARD * Vehicle.TANK_BARREL_LENGTH)), "single moving muzzle")
+	tank._fire_at(tank._muzzle_world() + Vector3.FORWARD * 60.0)
+	var shell := AATracer.get_active_tracers().back() as AATracer
+	check(shell._heavy and shell.global_position.is_equal_approx(tank._muzzle_world()), "cannon shell origin")
+	if camera:
+		camera.global_position = tank.global_position + Vector3(24, 10, -8)
+		camera.look_at(tank.global_position + Vector3(0, 4, -4))
+		await get_tree().physics_frame
+		await RenderingServer.frame_post_draw
+		_save_frame("shell")
+	shell.release_to_pool()
+	tank.queue_free()
+	await get_tree().process_frame
+	var launcher := Vehicle.new()
+	launcher.variant = "mlrs"
+	launcher.kind = Vehicle.Kind.TRUCK
+	launcher.hostile = true
+	level.add_child(launcher)
+	launcher.set_physics_process(false)
+	launcher.global_position = origin + Vector3.UP * 35.0
+	check(is_instance_valid(launcher._mlrs_muzzle), "launcher muzzle marker")
+	drone.freeze = true
+	drone.reset_motion_history()
+	drone.global_position = launcher.global_position + Vector3(0, 14, -40)
+	drone.linear_velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	drone.flight_controller.state_armed = true
+	# The armed signal releases the rigid body. Hold the target at a fixed
+	# point for the direct-hit check rather than letting it drop under gravity.
+	drone.freeze = true
+	combat._grace_was_armed = true
+	level._mission_time = 20.0
+	combat._grace_timer = 0.0
+	launcher._mlrs_cd = 0.0
+	var before := combat.drone_health
+	var cover := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	cover.add_child(shape)
+	level.add_child(cover)
+	cover.global_position = launcher._mlrs_muzzle.global_position.lerp(drone.global_position, 0.5)
+	await get_tree().physics_frame
+	launcher._combat_engage(0.02)
+	check(launcher._mlrs_remaining == 0, "cover blocks rocket launch")
+	cover.free()
+	launcher._combat_engage(0.02)
+	launcher._combat_engage(0.18)
+	var rockets := get_tree().get_nodes_in_group("mlrs_rocket")
+	check(rockets.size() == 1, "single first rocket")
+	if not rockets.is_empty():
+		var rocket := rockets[0] as AATracer
+		check(rocket.velocity.normalized().dot(rocket.global_position.direction_to(drone.global_position)) > 0.999,
+				"rocket heading toward current drone")
+		if camera:
+			camera.global_position = launcher.global_position + Vector3(23, 13, -9)
+			camera.look_at(launcher.global_position + Vector3(0, 7, -8))
+			await get_tree().create_timer(0.16).timeout
+			await RenderingServer.frame_post_draw
+			_save_frame("rocket")
+		for i in 120:
+			if rocket._pooled:
+				break
+			await get_tree().physics_frame
+		check(is_equal_approx(before - combat.drone_health, launcher.tracer_damage), "one rocket damage event")
+	drone.flight_controller.state_armed = false
+	launcher._combat_engage(0.3)
+	check(launcher._mlrs_remaining == 0, "salvo stops on disarm")
+	var bullet := AATracer.acquire(level, launcher.global_position, Vector3.UP, 100, 1, launcher)
+	check(not bullet._heavy and (not bullet._round_body or not bullet._round_body.visible), "pool resets round")
+	print("[ROUNDS] drone HP ", before, " -> ", combat.drone_health)
 
 
 func _mechanics() -> void:
@@ -361,6 +467,8 @@ func _check_intercept_window(launch: float) -> void:
 
 
 func _strike_all() -> void:
+	var replay: ReconKillCamDirector = level._kill_cam
+	var test_replay := OS.has_environment("DRONE_KILLCAM_TEST")
 	for target in get_tree().get_nodes_in_group("primary_combat_target"):
 		if not level.is_ancestor_of(target) or target.is_destroyed:
 			continue
@@ -381,14 +489,21 @@ func _strike_all() -> void:
 		check(target.health == before, "invalid damage")
 		if count == 0:
 			var miss := Explosion.spawn(level, p + Vector3.UP * 200.0, 0.5, 50.0)
+			miss.rocket_strike = true
 			var outcome: Array = await miss.damage_resolved
 			check(not outcome[0] and not outcome[1] and not level._hit_status.visible, "miss")
+			check(not replay.is_active(), "no replay on miss")
 			var wound := Explosion.spawn(level, p + Vector3.UP * 0.8, 2.0, 1.0)
+			wound.rocket_strike = true
 			wound.direct_target = target
 			outcome = await wound.damage_resolved
 			check(outcome[0] and not outcome[1] and level._hit_status.text in ["ВРАЖЕНО", "HIT"], "wound HUD")
+			if test_replay:
+				check(replay.is_active() and not replay.has_destruction(), "rocket wound replay")
+				await _verify_playback(replay)
 		else:
 			check(Explosion.apply_hit(target, 1.0, Vector3.ZERO) == Explosion.DamageResult.HIT, "wound result")
+			check(not replay.is_active(), "no replay for background damage")
 		check(target.health > 0 and target.health < before and not target.is_destroyed and level._mission_targets_destroyed == count, "wound")
 		# Isolate the direct component so a nearby second kill cannot
 		# remove the next test subject before its hitbox is checked.
@@ -397,6 +512,12 @@ func _strike_all() -> void:
 		blast.payload_strike = true
 		blast.direct_target = target
 		await blast.damage_resolved
+		if test_replay:
+			check(replay.has_destruction(), "payload destruction replay")
+			if level._mission_targets_destroyed == level._mission_targets_total:
+				await _verify_playback(replay)
+			else:
+				replay.cancel()
 		count += 1
 		check(level._payload_hits == count, "accuracy")
 		check(level._hit_status.text.contains("ЗНИЩЕНО") or level._hit_status.text.contains("DESTROYED"), "HUD")
@@ -404,3 +525,192 @@ func _strike_all() -> void:
 			seconds += origin.distance_to(p) / 15.0 + 12.0
 		target.take_damage(level.WARHEAD_DAMAGE)
 		check(target.health == 0.0 and target.is_destroyed and level._mission_targets_destroyed == count, "credit %s" % target.name)
+
+
+## Run with a renderer, without a live mission, player, camera or weapon.
+func _check_fragments() -> void:
+	check(DisplayServer.get_name() != "headless", "requires rendered meshes")
+	var stage := Node3D.new()
+	add_child(stage)
+	for variant in ["assault", "sniper", "heavy", "shotgun", "ew_rifle"]:
+		label = variant
+		var soldier := EnemyRifleman.new()
+		soldier.variant = variant
+		stage.add_child(soldier)
+		soldier.take_damage(1.0)
+		check(soldier._model.visible and not soldier.is_destroyed, "nonlethal hit keeps the model")
+		soldier.take_damage(soldier.health)
+		check(not soldier._model.visible and soldier.find_children("UniformSection*", "MeshInstance3D", true, false).size() == 7,
+				"seven detached sections")
+		print("[PARTS] ", variant, " infantry sections=", soldier.find_children("UniformSection*", "MeshInstance3D", true, false).size())
+		soldier.queue_free()
+		await get_tree().process_frame
+	var configs := {}
+	for kind in Vehicle.MODEL_PATHS:
+		configs[Vehicle.Kind.keys()[kind]] = kind
+	for variant in Vehicle.VARIANTS:
+		configs[variant] = Vehicle.VARIANTS[variant].kind
+	for key in configs:
+		label = key
+		var vehicle := Vehicle.new()
+		vehicle.kind = configs[key]
+		if Vehicle.VARIANTS.has(key):
+			vehicle.variant = key
+		stage.add_child(vehicle)
+		vehicle.set_physics_process(false)
+		await get_tree().process_frame
+		check(vehicle.get_shape_owners().size() >= 2, "compound collision")
+		vehicle._detach_wreck_parts(0.0)
+		var pieces := vehicle.find_children("WreckSection*", "MeshInstance3D", true, false)
+		check(pieces.size() >= 3, "hull split into %d sections" % pieces.size())
+		for piece in pieces:
+			check(piece.global_transform.is_finite() and piece.is_visible_in_tree(), "visible section")
+		print("[PARTS] ", key, " sections=", pieces.size())
+		vehicle.queue_free()
+		await get_tree().process_frame
+	stage.queue_free()
+
+
+func _capture_frames() -> bool:
+	return OS.has_environment("QA_REPLAY_FRAMES") and DisplayServer.get_name() != "headless"
+
+
+func _save_frame(stem: String) -> void:
+	var folder := "res://qa_shots/impact_probe/"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))
+	check(get_viewport().get_texture().get_image().save_jpg(folder + stem + ".jpg", 0.94) == OK, "frame export")
+
+
+## One continuous flight. Only the game's own contact sensor / swept test
+## can detonate the charge. Never spawn a blast or reposition a flying pilot.
+func _contact_flight() -> void:
+	var target: Node3D
+	for node in get_tree().get_nodes_in_group("primary_combat_target"):
+		if OS.has_environment("QA_TRUCK") and not (node is Vehicle and node.kind == Vehicle.Kind.TRUCK):
+			continue
+		target = node
+		break
+	check(is_instance_valid(target), "contact target")
+	if not target:
+		return
+	var heli: bool = target is Vehicle and target.kind == Vehicle.Kind.HELI
+	var height := 5.5 if heli else (3.2 if target is Vehicle else 1.55)
+	var camera := drone.get_node("FPVCamera") as Camera3D
+	camera.current = true
+	var aim := target.global_position + Vector3.UP * height
+	var side := target.global_basis.x.normalized()
+	var offset := (side + Vector3.UP * (0.04 if heli else 0.30)).normalized() * 56.0
+	drone.global_position = aim + offset
+	drone.look_at(aim)
+	drone.reset_motion_history()
+	drone.reset_physics_interpolation()
+	level._kill_cam.reset_history()
+	var sensor := drone.get_node("WarheadSensor") as Area3D
+	var contacts: Array[Node] = []
+	sensor.body_entered.connect(func(body: Node): contacts.append(body))
+	drone.body_entered.connect(func(body: Node): contacts.append(body))
+	# The physics sweep can stop the nose just outside the hull before
+	# either entered signal. Independently probe the final swept step.
+	var probe := PhysicsShapeQueryParameters3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.45
+	probe.shape = sphere
+	probe.collision_mask = 1
+	probe.exclude = [drone.get_rid()]
+	await get_tree().physics_frame
+	drone.flight_controller.state_armed = true
+	drone.freeze = false
+	var pivots: Array = drone.get_node("DroneModel").get_meta("prop_pivots", [])
+	var turned := false
+	var previous_basis := Basis.IDENTITY
+	var previous := target.global_position
+	var largest_step := 0.0
+	var max_target_speed := 0.0
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	var had_exterior := false
+	var pilot_step := 0.0
+	for frame in range(Engine.physics_ticks_per_second * 9):
+		if level._payload_dropped or target.get("is_destroyed") == true:
+			break
+		var step := target.global_position.distance_to(previous)
+		largest_step = maxf(largest_step, step)
+		max_target_speed = maxf(max_target_speed, step / dt)
+		previous = target.global_position
+		aim = target.global_position + Vector3.UP * height
+		var direction := drone.global_position.direction_to(aim)
+		var velocity := direction * 21.0
+		drone._was_airborne = true
+		drone.linear_velocity = velocity
+		level._drone_last_speed = velocity.length()
+		drone.look_at(aim)
+		var before := drone.global_position
+		probe.transform = Transform3D(drone.global_basis, before + velocity * dt)
+		for hit in drone.get_world_3d().direct_space_state.intersect_shape(probe):
+			if hit.collider == target and not contacts.has(target):
+				contacts.append(target)
+				break
+		for motor in drone.motors:
+			motor.rpm = 8000.0
+		if not pivots.is_empty():
+			var pivot := pivots[0] as Node3D
+			if previous_basis != Basis.IDENTITY and not pivot.basis.is_equal_approx(previous_basis):
+				turned = true
+			previous_basis = pivot.basis
+		had_exterior = had_exterior or not level._kill_cam._exterior.is_empty()
+		await get_tree().physics_frame
+		pilot_step = maxf(pilot_step, before.distance_to(drone.global_position))
+	print("[CONTACT] ", target.name, " bodies=", contacts, " max step=", largest_step,
+			" max speed=", max_target_speed, " max pilot step=", pilot_step,
+			" separation=", drone.global_position.distance_to(aim))
+	check(pilot_step < 21.0 * dt * 2.1, "no pilot teleportation")
+	if _capture_frames():
+		check(turned and had_exterior, "rotating complete drone")
+	if target is Vehicle:
+		check(max_target_speed <= maxf(8.0, target.move_speed * 1.5) + 0.3, "no close-range jumps")
+	check(level._payload_dropped and contacts.has(target), "target contact precedes blast")
+	for frame in 10:
+		if level._kill_cam.is_active():
+			break
+		await get_tree().process_frame
+	check(level._kill_cam.has_destruction(), "contact starts destruction replay")
+	if level._kill_cam.is_active():
+		await _verify_playback(level._kill_cam)
+		if _capture_frames() and target is Vehicle and target.kind == Vehicle.Kind.TRUCK:
+			check(target.has_node("WreckSection0"), "truck separates into frame and upper panels")
+
+
+func _verify_playback(replay: ReconKillCamDirector) -> void:
+	var deadline := Time.get_ticks_msec() + 19000
+	var falling := replay._following_fall
+	var subject := replay._target
+	var start_y := subject.global_position.y if is_instance_valid(subject) else 0.0
+	while replay.is_active() and not replay._playing and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	check(replay._playing and get_tree().paused, "playback pauses world")
+	if falling and is_instance_valid(subject) and subject is Vehicle:
+		print("[FALL] ", start_y, " -> ", subject.global_position.y, " ground=", subject._crash_ground_y)
+		check(not subject._crash_falling and subject.global_position.y < start_y, "complete descent before replay")
+	var mission_time: float = level._mission_time
+	var score: int = level._score
+	var hits: int = level._payload_hits
+	var start := Time.get_ticks_msec()
+	var ended := [0]
+	replay.kill_cam_finished.connect(func(): ended[0] = Time.get_ticks_msec(), CONNECT_ONE_SHOT)
+	var samples := [0.7, 2.2, 2.55, 3.15, 3.55, 3.88]
+	if falling:
+		samples = [0.35, 0.87, 1.25, 2.35, 3.14, 3.85]
+	if not replay.has_destruction():
+		samples = [0.7, 0.76, 2.35, 2.68, 3.25, 3.88]
+	var index := 0
+	while replay.is_active() and Time.get_ticks_msec() < deadline:
+		if _capture_frames() and index < samples.size() and replay._elapsed > samples[index]:
+			await RenderingServer.frame_post_draw
+			_save_frame("contact%d_%d" % [Global.combat_mission, index])
+			index += 1
+		await get_tree().process_frame
+	var duration := int(ended[0]) - start
+	check(absi(duration - 4000) < 200, "playback duration %d ms" % duration)
+	check(not get_tree().paused and not replay.is_active(), "automatic resume")
+	check(is_equal_approx(level._mission_time, mission_time) and not level._mission_finished, "mission waits")
+	check(level._score == score and level._payload_hits == hits, "no duplicate score or accuracy")
+	print("[PLAYBACK] ", label, " duration=", duration, "ms score=", score, " hits=", hits)

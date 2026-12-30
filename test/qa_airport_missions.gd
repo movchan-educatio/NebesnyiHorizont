@@ -126,11 +126,11 @@ func _test_campaign(mission_id: int) -> void:
 		var kc = level.get("_kill_cam")
 		if kc != null and is_instance_valid(kc) and kc.has_method("trigger") and kc.has_method("cancel"):
 			level.call("_start_mission")
-			var drone_kc := level.get_node_or_null("Drone") as Node3D
-			var d_pos := drone_kc.global_position if drone_kc != null else Vector3(0.0, 12.0, 20.0)
-			kc.call("trigger", level, Vector3.ZERO, d_pos, null, Callable(level, "_on_kill_cam_finished"))
+			kc.call("start_recording")
+			kc.call("trigger", true)
 			level.set("_mission_targets_destroyed", total)
-			level.call("_advance_phase_after_kill", true, true)
+			level.call("_advance_phase_after_kill", true)
+			await get_tree().process_frame
 			_check((level.get("_pending_combat_complete") == true) and not (level.get("_mission_finished") == true),
 					"campaign 1: kill-cam defers completion while active")
 			kc.call("cancel")
@@ -160,8 +160,8 @@ func _finish_by_targets(level: Node, label: String) -> void:
 		return
 	# Read the result immediately afterwards: a finished mission may queue the
 	# level free on the next frame (results screen).
-	var finished := (level.get("_mission_finished") == true)
-	var failed := (level.get("_mission_failed") == true)
+	var finished: bool = level.get("_mission_finished") == true
+	var failed: bool = level.get("_mission_failed") == true
 	if not finished and (level.get("_special_extract_active") == true):
 		var drone_rtb := level.get_node_or_null("Drone") as Node3D
 		var ep: Vector3 = level.get("_special_extract_point")

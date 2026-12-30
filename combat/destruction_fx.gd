@@ -611,6 +611,7 @@ static func spawn_multiphase_explosion(parent: Node, pos: Vector3, scale_factor:
 	var chunk_count := 10 if low else 16
 	var debris_mmi := MultiMeshInstance3D.new()
 	debris_mmi.name = "DebrisChunks"
+	debris_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	debris_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -1652,6 +1653,88 @@ static func _get_debris_mats() -> Array[StandardMaterial3D]:
 		rust.roughness = 0.9
 		_debris_mats = [olive, dark, rust]
 	return _debris_mats
+
+
+## Carry actual vehicle parts away from the wreck. No physics bodies or
+## damage callbacks: these fragments can never knock the pilot off course.
+class WreckPart extends Node3D:
+	var velocity: Vector3
+	var spin: Vector3
+	var floor_y: float
+	var age := 0.0
+
+	func _physics_process(delta: float) -> void:
+		age += delta
+		velocity.y -= 21.0 * delta
+		global_position += velocity * delta
+		rotation += spin * delta
+		if velocity.y < 0.0 and global_position.y < floor_y + 2.5:
+			var settle := clampf(delta * 14.0, 0.0, 1.0)
+			rotation.x = lerp_angle(rotation.x, 0.0, settle)
+			rotation.z = lerp_angle(rotation.z, 0.0, settle)
+			spin.x *= 1.0 - settle
+			spin.z *= 1.0 - settle
+		if global_position.y <= floor_y and velocity.y < 0.0:
+			global_position.y = floor_y
+			velocity *= Vector3(0.42, -0.24, 0.42)
+			spin *= 0.45
+			if velocity.y < 1.2:
+				set_physics_process(false)
+		if age > 3.0:
+			set_physics_process(false)
+
+
+static func fragment_mesh(vertices: PackedVector3Array, color: Color) -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	var normals := PackedVector3Array()
+	normals.resize(vertices.size())
+	for i in range(0, vertices.size(), 3):
+		var normal := Plane(vertices[i], vertices[i + 1], vertices[i + 2]).normal
+		normals[i] = normal
+		normals[i + 1] = normal
+		normals[i + 2] = normal
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var material := StandardMaterial3D.new()
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.roughness = 0.87
+	material.albedo_color = color
+	mesh.surface_set_material(0, material)
+	return mesh
+
+
+static func has_fragment_room(unit: Node3D, count: int) -> bool:
+	var limit := 14 if _low_quality() else 30
+	return unit.get_tree().get_node_count_in_group(&"wreck_component") + count <= limit
+
+
+static func detach(unit: Node3D, part: Node3D, ground: float, impulse: Vector3,
+		pad := 0.3, center := Vector3.ZERO) -> void:
+	if not is_instance_valid(part) or not part.is_inside_tree() or DisplayServer.get_name() == "headless":
+		return
+	var tree := unit.get_tree()
+	if not has_fragment_room(unit, 1):
+		return
+	var pivot := WreckPart.new()
+	pivot.top_level = true
+	unit.add_child(pivot)
+	pivot.add_to_group(&"wreck_component")
+	pivot.global_position = part.to_global(center)
+	if part is MeshInstance3D:
+		pivot.global_position = part.to_global(part.get_aabb().get_center())
+	pivot.floor_y = ground + pad
+	pivot.velocity = impulse.rotated(Vector3.UP, unit.global_rotation.y)
+	pivot.spin = Vector3(randf_range(-3.8, 3.8), randf_range(2.5, 5.0), randf_range(-4.5, 4.5))
+	if center != Vector3.ZERO:
+		pivot.global_rotation = part.global_rotation
+		pivot.spin = Vector3(0.6, 3.2, 0.3)
+	part.reparent(pivot, true)
+	pivot.reset_physics_interpolation()
+	var timer := tree.create_timer(6.0, false)
+	timer.timeout.connect(pivot.queue_free)
 
 
 static func _spawn_debris(parent: Node, pos: Vector3, kind: String) -> void:

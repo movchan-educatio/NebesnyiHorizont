@@ -339,23 +339,17 @@ func _run() -> void:
 	apc.queue_free()
 	sam.queue_free()
 
-	# #19: ReconKillCamDirector initial 150ms static signal loss phase
-	var cam_host := Node3D.new()
-	add_child(cam_host)
+	# #19: A burst upgrades the same replay from hit to destruction.
 	var kcam := RECON_KILL_CAM.new()
-	cam_host.add_child(kcam)
-	kcam.call("trigger", cam_host, Vector3(10, 2, 10), Vector3(0, 15, 0))
-	kcam.call("_build_hud")
-	kcam.call("_process", 0.05)
-	var loss_box: Control = kcam.get("_signal_loss_box")
-	var entered_static := (kcam.get("_static_active") == true) and loss_box != null and loss_box.visible
-	kcam.call("_process", 0.14)
-	var exited_static := not (kcam.get("_static_active") == true) and not loss_box.visible
-	_check(entered_static and exited_static,
-			"#19 Kill-cam enters 0.15s white-noise VIDEO SIGNAL LOST phase then snaps live")
-	kcam.call("cancel")
+	add_child(kcam)
+	kcam.start_recording()
+	kcam.trigger(false)
+	var started := kcam.is_active() and not kcam.has_destruction()
+	kcam.trigger(true)
+	_check(started and kcam.has_destruction() and kcam.DURATION == 4.0,
+			"#19 A hit and follow-up kill share a four-second replay")
+	kcam.cancel()
 	kcam.queue_free()
-	cam_host.queue_free()
 
 	# #8, #9, #14, #20: BigLevel Combat Mission 1 primary infantry, radio respawn reset,
 	# ObjectiveMarkers clamp, top radio subtitles & Results debriefing XP/Rank
@@ -386,7 +380,7 @@ func _run() -> void:
 	lvl.set("_radio_beat_02_sent", true)
 	lvl.set("_radio_cooldown", 12.0)
 	lvl.call("_on_respawned")
-	var clean_reset := not (lvl.get("_radio_beat_01_sent") == true) \
+	var clean_reset: bool = not (lvl.get("_radio_beat_01_sent") == true) \
 			and not (lvl.get("_radio_beat_02_sent") == true) \
 			and float(lvl.get("_radio_cooldown")) <= 0.0
 	lvl.set("_mission_started", true)
@@ -426,7 +420,7 @@ func _run() -> void:
 		if kz.has_method("take_damage"):
 			kz.call("take_damage", 999.0, (kz as Node3D).global_position)
 	await get_tree().process_frame
-	var extract_cleared := not (lvl.get("_mission_phase_active") == true)
+	var extract_cleared: bool = not (lvl.get("_mission_phase_active") == true)
 	await get_tree().create_timer(1.0).timeout
 	get_tree().paused = false
 	var pinfo_done: Dictionary = lvl.call("get_mission_phase_info")

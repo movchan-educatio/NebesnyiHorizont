@@ -330,7 +330,9 @@ static func _setup_blade_pivots(model: Node3D, pivots: Array[Node3D]) -> void:
 ## on a 60 Hz display.  The visual layer therefore drives the pivots at a
 ## readable rate while the flight model keeps the physical RPM: the blades stay
 ## clearly in motion instead of appearing stopped.
-const MAX_VISUAL_RPM := 780.0
+## Below 4 revolutions/second so three blades stay distinguishable at
+## 24 recorded frames/second and 30 Hz on lower-power phones.
+const MAX_VISUAL_RPM := 218.0
 
 ## Spins all 4 propellers by delta according to motor RPM.
 ## If rpms is empty, an idle spin is applied (useful for menus & preview).
@@ -361,10 +363,10 @@ static func animate_propellers(model: Node3D, delta: float, rpms: Array = []) ->
 		var dir: float = float(pivot.get_meta("spin_dir", 1.0))
 		# Preserve direction and the zero-RPM stop, but squeeze the enormous
 		# physical RPM into a range the eye can actually resolve.
-		var visual_rpm: float = signf(rpm) * minf(absf(rpm), MAX_VISUAL_RPM)
-		# Any armed motor still turns: never freeze a live propeller.
-		if absf(rpm) > 50.0 and absf(visual_rpm) < 180.0:
-			visual_rpm = signf(rpm) * 180.0
+		var visual_rpm := rpm
+		if has_rpms:
+			var speed := absf(rpm)
+			visual_rpm = signf(rpm) * minf(speed, lerpf(102.0, MAX_VISUAL_RPM, clampf(speed / 11000.0, 0.0, 1.0)))
 		var rad_step: float = visual_rpm * (TAU / 60.0) * delta * dir
 		var axis: Vector3 = pivot.get_meta("spin_axis", Vector3.UP)
 		pivot.rotate_object_local(axis, rad_step)
@@ -690,7 +692,6 @@ static func tint_from_p(p: Dictionary, preset_index: int) -> Color:
 
 static var _fpv_blur_tex_cache: Dictionary = {}
 static var _prop_blur_plane_cache: Dictionary = {}
-static var _prop_spin_phase := 0.0
 
 
 static func _get_fpv_blur_texture(tint: Color) -> GradientTexture2D:
@@ -915,10 +916,9 @@ static func _set_pivot_blades_visible(pivot: Node3D, show_blades: bool) -> void:
 static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool,
 		sun_dir: Vector3 = Vector3(0.45, 0.72, 0.52),
 		sun_color: Color = Color(1.0, 0.95, 0.86),
-		delta: float = 0.016) -> void:
+		_delta: float = 0.016) -> void:
 	if model == null or not is_instance_valid(model):
 		return
-	_prop_spin_phase = fmod(_prop_spin_phase + maxf(delta, 0.0) * 34.0, TAU * 10.0)
 	var sun_n := sun_dir.normalized() if sun_dir.length_squared() > 0.0001 else Vector3(0.45, 0.72, 0.52)
 	var sun_v := Vector3(sun_color.r, sun_color.g, sun_color.b)
 	var pivots = model.get_meta("prop_pivots", [])
@@ -955,9 +955,10 @@ static func update_fpv_prop_blur(model: Node3D, rpms: Array, is_fpv: bool,
 			disk.material_override = smat
 			disk.set_meta("shared_blur_mat", false)
 		var rpm_t := clampf((rpm - 1200.0) / 10000.0, 0.0, 1.0)
-		var spin_dir := float(pv.get_meta("spin_dir", 1.0))
 		smat.set_shader_parameter("rpm_norm", rpm_t)
-		smat.set_shader_parameter("spin_phase", _prop_spin_phase * spin_dir + float(slot) * 1.37)
+		# The disc already rotates with its pivot. A second phase can cancel
+		# that rotation or reverse it at the replay sampling rate.
+		smat.set_shader_parameter("spin_phase", float(slot) * 1.37)
 		smat.set_shader_parameter("sun_dir", sun_n)
 		smat.set_shader_parameter("sun_color", sun_v)
 		smat.set_shader_parameter("fpv_sweep", is_fpv)

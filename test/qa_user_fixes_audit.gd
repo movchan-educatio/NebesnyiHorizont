@@ -535,7 +535,7 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 				str(cs.get("ammo")), respawn_counts[0]
 			])
 
-		# 2) Drop & KILL with remaining ammo (baba_yaga 4->3): Kill-Cam freezes airborne drone, no reset after replay
+		# 2) Drop & kill with remaining ammo: pause the simulation, then resume in place.
 		lvl.call("switch_drone_in_mission", 6)
 		for _f2 in range(10):
 			await get_tree().physics_frame
@@ -550,14 +550,14 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 			bomb_nodes.pop_back()
 		cs.set("ammo", int(bomb_nodes.size()))
 		lvl.set("_active_dropped_payloads", 1)
-		lvl.set("_kill_cam_last_ms", -10000)
-		var kc_rem_ok := bool(lvl.call("_maybe_trigger_kill_cam", drone.global_position + Vector3(50, -25, 50), true))
+		var kc_rem_ok := bool(lvl.call("_maybe_trigger_kill_cam", true))
 		lvl.call("notify_payload_exploded")
-		for _p2 in range(4):
-			await get_tree().physics_frame
+		for _p2 in range(240):
+			if kc.call("is_playing"):
+				break
+			await get_tree().process_frame
 		var modal_during_kc := TouchControls != null and bool(TouchControls.call("_any_modal_menu_open"))
-		if kc_rem_ok and bool(kc.call("is_active")) and drone.freeze \
-				and (lvl.get("_kill_cam_paused_drone") == true) and not (lvl.get("_pending_post_drop_rearm") == true) \
+		if kc_rem_ok and bool(kc.call("is_playing")) and get_tree().paused and not (lvl.get("_pending_post_drop_rearm") == true) \
 				and modal_during_kc:
 			kc.call("cancel")
 			for _p2b in range(6):
@@ -590,8 +590,7 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 		cs.set("ammo", 0)
 		lvl.set("_payload_ammo_left", 0)
 		lvl.set("_active_dropped_payloads", 1)
-		lvl.set("_kill_cam_last_ms", -10000)
-		var kc_last_ok := bool(lvl.call("_maybe_trigger_kill_cam", drone.global_position + Vector3(55, -25, 55), true))
+		var kc_last_ok := bool(lvl.call("_maybe_trigger_kill_cam", true))
 		lvl.call("notify_payload_exploded")
 		for _p3 in range(4):
 			await get_tree().physics_frame
@@ -621,13 +620,12 @@ func _audit_industrial_arches_switcher_and_reset() -> void:
 			await get_tree().physics_frame
 		await _wait_frames(6)
 		respawn_counts[0] = 0
-		lvl.set("_kill_cam_last_ms", -10000)
 		var kam_timer := Timer.new()
 		kam_timer.one_shot = true
 		lvl.add_child(kam_timer)
 		kam_timer.start(2.4)
 		lvl.set("_kamikaze_respawn_timer", kam_timer)
-		var kc_kam_ok := bool(lvl.call("_maybe_trigger_kill_cam", drone.global_position + Vector3(40, 0, 40), true))
+		var kc_kam_ok := bool(lvl.call("_maybe_trigger_kill_cam", true))
 		if kc_kam_ok and kam_timer.is_stopped() and (lvl.get("_pending_kamikaze_respawn") == true):
 			kc.call("cancel")
 			for _p4b in range(10):
@@ -707,7 +705,6 @@ func _audit_units_scale_and_prewarm() -> void:
 	HitFx.prewarm()
 	Explosion.prewarm()
 	CombatSfx.prewarm()
-	ReconKillCamDirector.prewarm()
 	var prewarm_ms := float(Time.get_ticks_usec() - t0) / 1000.0
 	_pass("VFX/SFX/Shader prewarm completed in %.1f ms" % prewarm_ms)
 
@@ -786,10 +783,10 @@ func _audit_units_scale_and_prewarm() -> void:
 			bad_scale += 1
 			_fail("%s scale=%.3f < expected %.2f" % [pair[0], n.scale.x, expected])
 	if float(CombatTarget.MODEL_SIZE[CombatTarget.Kind.TANK]) < 10.5 \
-			or CombatSystem.kamikaze_hit_radius(v_tank) < 4.1 \
-			or CombatSystem.kamikaze_hit_radius(rifleman) < 2.1:
+			or v_tank.get_shape_owners().size() < 2 \
+			or rifleman.get_shape_owners().is_empty():
 		bad_scale += 1
-		_fail("CombatTarget / Kamikaze hit radius not scaled +20%")
+		_fail("Expected scaled combat model and solid hull / infantry shapes")
 
 	if bad_scale == 0:
 		_pass("All units & hitboxes scaled +20%% cleanly (infantry=%.2f tank=%.2f aa=%.2f)" % [

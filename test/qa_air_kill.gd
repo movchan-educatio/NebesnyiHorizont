@@ -6,8 +6,7 @@ extends Node
 ## shoot down.  Root causes covered here:
 ##   * targets cruised above the practical climb/dive envelope (30-54 m),
 ##   * the Shahed crossed at 23-28 m/s,
-##   * the kamikaze proximity spheres (4.8 m / 3.2 m) were smaller than the
-##     airframes,
+##   * solid outlines separate near misses from actual contacts,
 ##   * the helicopter's hold-position servo was uncapped and outran the player,
 ##   * blast damage ignored nearby airborne targets,
 ##   * free-fall payloads had no proximity fuzing against aircraft.
@@ -46,7 +45,7 @@ func _check(ok: bool, label: String) -> void:
 func _run() -> void:
 	OS.set_environment("DRONE_NO_RECORD", "1")
 	_check_constants()
-	_check_kamikaze_envelopes()
+	await _check_kamikaze_envelopes()
 	await _check_blast_envelope()
 	await _check_payload_fuse()
 	await _check_spawned_missions()
@@ -74,39 +73,28 @@ func _check_constants() -> void:
 
 
 func _check_kamikaze_envelopes() -> void:
-	var heli := VehicleScript.new()
-	heli.kind = VehicleScript.Kind.HELI
-	var shahed := VehicleScript.new()
-	shahed.kind = VehicleScript.Kind.SHAHED
-	var truck := VehicleScript.new()
-	truck.kind = VehicleScript.Kind.TRUCK
-	var soldier := Node3D.new()
-	soldier.add_to_group("enemy_infantry")
-
-	_check(CombatSystem.kamikaze_hit_radius(heli) >= 6.5,
-			"helicopter kamikaze envelope covers the rotor disc (%.1f m)" %
-					CombatSystem.kamikaze_hit_radius(heli))
-	_check(CombatSystem.kamikaze_hit_radius(shahed) >= 4.5,
-			"Shahed kamikaze envelope covers the airframe (%.1f m)" %
-					CombatSystem.kamikaze_hit_radius(shahed))
-	_check(CombatSystem.kamikaze_hit_radius(truck) > 0.0,
-			"ground vehicles keep a finite kamikaze envelope")
-	_check(CombatSystem.kamikaze_hit_radius(soldier) > 0.0,
-			"infantry keep their kamikaze envelope")
-
-	# The envelopes must resolve the old near-miss geometry as a hit.
-	_check(6.5 <= CombatSystem.kamikaze_hit_radius(heli),
-			"a 6.5 m pass on the helicopter registers as a kill")
-	_check(4.5 <= CombatSystem.kamikaze_hit_radius(shahed),
-			"a 4.5 m pass on the Shahed registers as a kill")
-	var wall := StaticBody3D.new()
-	_check(CombatSystem.kamikaze_hit_radius(wall) == 0.0,
-			"static geometry is not treated as a proximity target")
-	heli.free()
-	shahed.free()
-	truck.free()
-	soldier.free()
-	wall.free()
+	# Probe the production shapes, in model coordinates before mobile scaling.
+	for row in [
+		[Vehicle.Kind.HELI, 2.7, 0.0, 1.66],
+		[Vehicle.Kind.SHAHED, 0.6, -2.0, 0.375],
+		[Vehicle.Kind.TRUCK, 1.1, 0.0, 1.39],
+		[Vehicle.Kind.TANK, 1.0, 0.0, 1.91],
+	]:
+		var unit := Vehicle.new()
+		unit.kind = row[0]
+		add_child(unit)
+		unit.set_physics_process(false)
+		await get_tree().physics_frame
+		var space := unit.get_world_3d().direct_space_state
+		var from := unit.to_global(Vector3(6, row[1], row[2]))
+		var to := unit.to_global(Vector3(row[3] + 0.1, row[1], row[2]))
+		var ray := PhysicsRayQueryParameters3D.create(from, to, 1)
+		_check(space.intersect_ray(ray).is_empty(), "clear air outside hull %d" % unit.kind)
+		ray.to = unit.to_global(Vector3(0, row[1], row[2]))
+		var hit := space.intersect_ray(ray)
+		_check(hit.get("collider") == unit and absf(unit.to_local(hit.position).x - row[3]) < 0.06,
+				"first contact on hull surface %d" % unit.kind)
+		unit.free()
 
 
 func _check_blast_envelope() -> void:

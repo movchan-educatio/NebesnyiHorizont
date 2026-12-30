@@ -19,6 +19,7 @@ enum DamageResult { MISS, HIT, DESTROYED }
 
 var direct_target: Node3D
 var payload_strike := false
+var rocket_strike := false
 
 var radius := 8.0
 var damage := 450.0
@@ -144,6 +145,7 @@ static func spawn(parent: Node, world_position: Vector3, blast_radius: float = 8
 		explosion._damage_pending = true
 		explosion.direct_target = null
 		explosion.payload_strike = false
+		explosion.rocket_strike = false
 		explosion.visible = true
 		explosion.set_meta("_pending_world_pos", world_position)
 		if in_phys:
@@ -264,14 +266,17 @@ static func _is_target_dead(obj: Object) -> bool:
 
 ## Only an actual HP transition produces a hit. Armor, immunity and proxies
 ## are resolved by the same entity that emits the destruction signal.
-static func apply_hit(target: Node3D, amount: float, point: Vector3) -> DamageResult:
+static func apply_hit(target: Node3D, amount: float, point: Vector3, player_level: Node = null) -> DamageResult:
 	if amount <= 0.0 or not is_finite(amount) or _is_target_dead(target):
 		return DamageResult.MISS
 	var before: float = target.health
 	target.take_damage(amount, point)
 	if target.health >= before:
 		return DamageResult.MISS
-	return DamageResult.DESTROYED if target.health <= 0.0 else DamageResult.HIT
+	var destroyed: bool = target.health <= 0.0
+	if is_instance_valid(player_level) and player_level.has_method("notify_player_impact"):
+		player_level.call("notify_player_impact", target, destroyed)
+	return DamageResult.DESTROYED if destroyed else DamageResult.HIT
 
 
 func _apply_damage() -> void:
@@ -285,6 +290,10 @@ func _apply_damage() -> void:
 	var any_hit := false
 	var any_killed := false
 	var any_wounded := false
+	var receiver := get_parent()
+	if not receiver.has_method("notify_weapon_hit"):
+		receiver = tree.current_scene
+	var player_level := receiver if payload_strike or rocket_strike else null
 	# The combat group contains HP owners and collider proxies. Iterate owners
 	# once, independent of the number of overlapping physics shapes.
 	for target in tree.get_nodes_in_group("combat_target"):
@@ -300,7 +309,7 @@ func _apply_damage() -> void:
 			if radius <= 0.0 or distance >= reach:
 				continue
 			amount *= 1.0 - distance / reach
-		var result := apply_hit(target, amount, global_position)
+		var result := apply_hit(target, amount, global_position, player_level)
 		any_hit = any_hit or result != DamageResult.MISS
 		any_killed = any_killed or result == DamageResult.DESTROYED
 		any_wounded = any_wounded or result == DamageResult.HIT
@@ -312,9 +321,6 @@ func _apply_damage() -> void:
 			if (soldier as Node3D).global_position.distance_to(global_position) <= alert_dist:
 				if soldier.has_method("notify_blast"):
 					soldier.call("notify_blast", global_position, alert_dist)
-	var receiver := get_parent()
-	if not receiver.has_method("notify_weapon_hit"):
-		receiver = tree.current_scene
 	if any_hit:
 		CombatSfxScript.play_target_hit(get_parent(), global_position, any_killed, true)
 		if is_instance_valid(receiver) and receiver.has_method("notify_weapon_hit"):

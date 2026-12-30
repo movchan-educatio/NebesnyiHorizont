@@ -108,8 +108,7 @@ func _ready() -> void:
 	_obs_ray_q.collide_with_areas = false
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
-	# Hitbox stays smaller than PROXIMITY_FUSE (1.65 m) so proximity detonation
-	# resolves cleanly before rigidbody ramming/physics-flush collisions.
+	# Body contact also defines when the interceptor reaches the player.
 	sphere.radius = 0.75
 	shape.shape = sphere
 	add_child(shape)
@@ -638,12 +637,16 @@ func _try_impact(closing: bool) -> bool:
 	if not is_inside_tree():
 		return false
 	var dist := global_position.distance_to(_target.global_position)
-	if dist > PROXIMITY_FUSE or not closing:
+	if dist > 0.75 + _target_contact_radius() or not closing:
 		return false
 	# Sphere touch / genuine proximity only, and only while closing on the
 	# impact. There is deliberately no bomb-style trigger in this interceptor.
 	_impact()
 	return true
+
+
+func _target_contact_radius() -> float:
+	return clampf(float(DroneCatalog.preset(Global.drone_preset).get("model_size", 0.4)) * 0.5, 0.12, 0.8)
 
 
 func _enter_dive() -> void:
@@ -1040,6 +1043,12 @@ func _explode_deferred(at_pos: Vector3) -> void:
 				DestructionFx.detach_and_fade_trail(_damage_trail, parent)
 				DestructionFx.spawn_multiphase_explosion(parent, at_pos, 0.56, at_pos.y, true)
 				Explosion.spark_burst(parent, at_pos)
+			# The interceptor is freed immediately. Let the rotors finish
+			# their arcs under the level instead of deleting them with it.
+			if parent is Node3D:
+				for i in mini(_props.size(), 4):
+					var side := -1.0 if i % 2 == 0 else 1.0
+					DestructionFx.detach(parent, _props[i], at_pos.y, Vector3(side * 3.5, 5.0, 3.0 if i < 2 else -3.0), 0.05)
 			CombatSfx.play_enemy_drone_destroy(parent, at_pos, -1.0)
 			if _target != null and is_instance_valid(_target):
 				var tdist := at_pos.distance_to(_target.global_position)

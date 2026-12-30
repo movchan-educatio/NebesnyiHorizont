@@ -91,6 +91,8 @@ func _check_cage(kind: int) -> void:
 			var xf := cage.global_transform.affine_inverse() * part.global_transform
 			for point in part.mesh.get_faces():
 				hull = hull.expand(xf * point)
+		# The authored span includes the gun. It is now mounted outside Model.
+		hull = hull.expand(cage.to_local(vehicle._muzzle_world()))
 		print("[TacticalAssets] hull in cage frame ", kind, " ", hull)
 		_check(absf(hull.size.z - Vehicle.CAGE_MODULES[kind].length) < 0.04, "Cage fit %d" % kind)
 		var wire := cage.get_active_material(1) as StandardMaterial3D

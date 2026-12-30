@@ -26,6 +26,7 @@ const ExplosionScript = preload("res://combat/explosion.gd")
 const CombatSfxScript = preload("res://combat/sfx.gd")
 const HitFxScript = preload("res://combat/hit_fx.gd")
 const DestructionFxScript = preload("res://combat/destruction_fx.gd")
+const Fragments = preload("res://combat/infantry_fragments.gd")
 const TerrainQueryScript = preload("res://scripts/util/terrain_height_query.gd")
 const BattlefieldDirectorScript = preload("res://combat/battlefield_director.gd")
 
@@ -397,6 +398,7 @@ func _build() -> void:
 	if rig.setup_rig(team_id, variant):
 		_model = rig
 		_detailed_rig = rig
+		Fragments.prepare(rig)
 		_muzzle = rig.muzzle
 		if _muzzle == null:
 			var marker := Marker3D.new()
@@ -2278,7 +2280,12 @@ func _destroy() -> void:
 			ExplosionScript.smoke_column(parent, global_position + Vector3.UP * 0.3, 8.0)
 		CombatSfxScript.play_soldier_death(parent,
 				global_position + Vector3.UP * 1.0, -3.5)
-	if _visuals:
+	if Fragments.scatter(self, _model):
+		if is_instance_valid(_lod_proxy):
+			_lod_proxy.hide()
+		if is_instance_valid(_shadow):
+			_shadow.hide()
+	elif _visuals:
 		_fall_on_surface()
 	elif _detailed_rig != null and is_instance_valid(_detailed_rig):
 		if _lod_proxy != null and is_instance_valid(_lod_proxy):

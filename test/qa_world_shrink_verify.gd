@@ -430,7 +430,7 @@ func _verify_block6_assets_and_systems() -> void:
 	_check(buses_ok, "AudioServer exposes Engine, Wind, Combat, Radio, Warning buses")
 
 	var kill_cam := ReconKillCamScript.new()
-	_check(kill_cam != null and is_equal_approx(ReconKillCamScript.SPEED_OF_SOUND, 343.0),
+	_check(kill_cam != null and is_equal_approx(ReconKillCamScript.DURATION, 4.0),
 			"ReconKillCamDirector instantiates cleanly")
 	if kill_cam != null:
 		kill_cam.free()

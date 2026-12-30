@@ -54,10 +54,11 @@ func _run() -> void:
 	sam.move_speed = 8.0
 	sam._drone = drone
 	sam.global_position = Vector3(0, 0, 0)
-	drone.global_position = Vector3(0, 0, 40)
+	drone.global_position = sam._muzzle_world() + Vector3.FORWARD * sam.fire_range * 0.34
+	var start_distance := sam.global_position.distance_to(drone.global_position)
 	sam.call("_combat_engage", 0.1)
 	_check((sam.get("_retreating") == true), "SAM retreats under 35% of its fire range")
-	_check(sam.global_position.distance_to(drone.global_position) > 40.0,
+	_check(sam.global_position.distance_to(drone.global_position) > start_distance,
 			"SAM increases distance while retreating")
 
 	var bmp := Vehicle.new()
@@ -121,7 +122,7 @@ func _run() -> void:
 	apc.move_speed = 9.0
 	apc._drone = drone
 	apc.global_position = Vector3(0, 0, 0)
-	drone.global_position = Vector3(0, 0, 40)
+	drone.global_position = apc._muzzle_world() + Vector3.FORWARD * apc.fire_range * 0.44
 	apc.call("_combat_engage", 0.1)
 	_check((apc.get("_retreating") == true), "APC retreats under 45% of its fire range")
 
