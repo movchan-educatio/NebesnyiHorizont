@@ -265,6 +265,9 @@ func _refresh_badge() -> void:
 
 
 func _on_room_updated(room: Dictionary) -> void:
+	if room.is_empty():
+		for pid in _avatars.keys():
+			_on_peer_left(str(pid))
 	var mp: Node = get_node_or_null("/root/MultiplayerManager")
 	if mp != null and mp.has_method("room_mode"):
 		_mode_id = str(mp.call("room_mode"))
@@ -494,7 +497,7 @@ func _process(delta: float) -> void:
 	if in_room:
 		_send_accum += delta
 		if _send_accum >= SEND_INTERVAL and _drone != null and is_instance_valid(_drone):
-			_send_accum = 0.0
+			_send_accum = fmod(_send_accum, SEND_INTERVAL)
 			_packet_seq += 1
 			var pos: Vector3 = _drone.global_position
 			var rot: Vector3 = _drone.global_rotation
@@ -508,6 +511,7 @@ func _process(delta: float) -> void:
 			elif _drone.get("is_armed") == true:
 				armed = true
 			var pkt: Dictionary = {
+				"seq": Time.get_ticks_msec(),
 				"p": [snappedf(pos.x, 0.01), snappedf(pos.y, 0.01), snappedf(pos.z, 0.01)],
 				"r": [snappedf(rot.x, 0.005), snappedf(rot.y, 0.005), snappedf(rot.z, 0.005)],
 				"v": [snappedf(vel.x, 0.05), snappedf(vel.y, 0.05), snappedf(vel.z, 0.05)],
@@ -541,7 +545,10 @@ func _process(delta: float) -> void:
 		var dt_since: float = clampf(now - last_seen, 0.0, 0.12)
 		var predicted_pos: Vector3 = target_pos + vel_v * dt_since
 		var alpha: float = clampf(delta * 14.0, 0.0, 1.0)
-		root.global_position = root.global_position.lerp(predicted_pos, alpha)
+		if root.global_position.distance_squared_to(predicted_pos) > 25.0 * 25.0:
+			root.global_position = predicted_pos
+		else:
+			root.global_position = root.global_position.lerp(predicted_pos, alpha)
 		var cur_q: Quaternion = Quaternion.from_euler(root.global_rotation)
 		var tgt_q: Quaternion = Quaternion.from_euler(target_rot)
 		root.global_rotation = cur_q.slerp(tgt_q, alpha).get_euler()
@@ -609,10 +616,22 @@ func _apply_peer_design_if_needed(pid: String, design_code: String) -> bool:
 	return false
 
 
+func _attach_peer_model(root: Node3D, preset_idx: int) -> Node3D:
+	# The pilot's own saved parts must never replace the remote drone's stock meshes.
+	var previous := DroneCustomizationScript.suppress_auto_apply
+	DroneCustomizationScript.suppress_auto_apply = true
+	var model := DroneCatalog.attach_model(root, preset_idx, false)
+	DroneCustomizationScript.suppress_auto_apply = previous
+	return model
+
+
 func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 	if _avatars_root == null or not is_instance_valid(_avatars_root):
 		return
-	var p_arr: Variant = state.get("p", [0.0, 2.0, 0.0])
+	var seq := int(state.get("seq", -1))
+	if seq >= 0 and _avatars.has(pid) and seq <= int(_avatars[pid].get("seq", -1)):
+		return
+	var p_arr: Variant = state.get("p", [])
 	var r_arr: Variant = state.get("r", [0.0, 0.0, 0.0])
 	var v_arr: Variant = state.get("v", [0.0, 0.0, 0.0])
 	if not (p_arr is Array) or (p_arr as Array).size() < 3:
@@ -623,10 +642,12 @@ func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 	var pos := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
 	var rot := Vector3(float(ra[0]), float(ra[1]), float(ra[2]))
 	var vel := Vector3(float(va[0]), float(va[1]), float(va[2]))
+	if not pos.is_finite() or not rot.is_finite() or not vel.is_finite():
+		return
 	var preset_idx: int = clampi(int(state.get("pr", 0)), 0, maxi(0, DroneCatalog.PRESETS.size() - 1))
 	var armed: bool = int(state.get("a", 0)) == 1
 	var dc: String = str(state.get("dc", "")).strip_edges()
-	if dc.is_empty():
+	if dc.is_empty() and not _avatars.has(pid):
 		var mp: Node = get_node_or_null("/root/MultiplayerManager")
 		if mp != null and mp.has_method("get_peer_design_code"):
 			dc = str(mp.call("get_peer_design_code", pid))
@@ -639,7 +660,7 @@ func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 		_avatars_root.add_child(root)
 		root.global_position = pos
 		root.global_rotation = rot
-		var model: Node3D = DroneCatalog.attach_model(root, preset_idx, false)
+		var model := _attach_peer_model(root, preset_idx)
 		var lbl := Label3D.new()
 		lbl.text = pname
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -653,6 +674,7 @@ func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 		lbl.position = Vector3(0.0, 0.55, 0.0)
 		root.add_child(lbl)
 		_avatars[pid] = {
+			"seq": seq,
 			"root": root,
 			"model": model,
 			"label": lbl,
@@ -670,6 +692,7 @@ func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 			_apply_peer_design_if_needed(pid, dc)
 	else:
 		var entry: Dictionary = _avatars[pid] as Dictionary
+		entry["seq"] = seq
 		entry["name"] = pname
 		entry["target_pos"] = pos
 		entry["target_rot"] = rot
@@ -687,7 +710,7 @@ func _on_peer_state(pid: String, pname: String, state: Dictionary) -> void:
 				old_model.queue_free()
 			var root2: Node3D = entry.get("root", null) as Node3D
 			if root2 != null and is_instance_valid(root2):
-				entry["model"] = DroneCatalog.attach_model(root2, preset_idx, false)
+				entry["model"] = _attach_peer_model(root2, preset_idx)
 		if not dc.is_empty():
 			_apply_peer_design_if_needed(pid, dc)
 

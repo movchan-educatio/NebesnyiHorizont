@@ -9,6 +9,8 @@ extends VBoxContainer
 ##     and compact CRC-validated "BF1-..." code copy/import).
 
 signal status_message(text: String, color: Color)
+signal hardware_preview(spec: Dictionary, category: String)
+signal readout_changed(text: String)
 
 const ThemeTokens = preload("res://workshop/scripts/workshop_theme.gd")
 const EngineeringSpec = preload("res://workshop/scripts/drone_engineering_spec.gd")
@@ -22,10 +24,16 @@ var _subtab: String = "hardware" # "hardware" | "betaflight"
 var _subtab_btns: Dictionary = {}
 var _body_box: VBoxContainer = null
 var _code_edit: LineEdit = null
+var _preset_buttons: Dictionary = {}
+var _bf_summary: Label
+var _mounted_preview := true
+var _dragging_slider := false
+var _pending_save := false
 
 
-func setup(preset_index: int) -> void:
+func setup(preset_index: int, mounted_preview := true) -> void:
 	_preset_idx = preset_index
+	_mounted_preview = mounted_preview
 	_eng_spec = EngineeringSpec.get_spec(preset_index)
 	_bf_profile = BetaflightTuning.get_profile(preset_index)
 	_build_ui()
@@ -33,7 +41,11 @@ func setup(preset_index: int) -> void:
 
 func _build_ui() -> void:
 	for ch in get_children():
+		ch.hide()
 		ch.queue_free()
+	_preset_buttons.clear()
+	_code_edit = null
+	_bf_summary = null
 	add_theme_constant_override("separation", ThemeTokens.gap(8))
 
 	var en := ThemeTokens.is_en()
@@ -76,9 +88,18 @@ func _build_ui() -> void:
 	add_child(_body_box)
 
 	if _subtab == "hardware":
+		if not _mounted_preview:
+			var info := ThemeTokens.make_label(ThemeTokens.tx(
+					"Для цієї рами доступний розрахунок ТТХ. Для 3D-перегляду деталей виберіть сумісний коптер.",
+					"Performance estimates only for this frame. Select a compatible multicopter to preview parts in 3D."),
+					ThemeTokens.fs(12), ThemeTokens.warning(), "ui")
+			info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_body_box.add_child(info)
 		_build_hardware_section()
+		_update_hardware_readout()
 	else:
 		_build_betaflight_section()
+		_update_bf_readout()
 
 
 func _build_hardware_section() -> void:
@@ -171,9 +192,6 @@ func _build_hardware_section() -> void:
 		_eng_spec = EngineeringSpec.make_default_spec()
 		_persist_engineering()
 		_build_ui()
-		status_message.emit(
-				"Hardware reset to Stock" if en else "Залізо скинуто на заводський сток",
-				ThemeTokens.text_secondary())
 	)
 	_body_box.add_child(reset_btn)
 
@@ -181,7 +199,7 @@ func _build_hardware_section() -> void:
 func _add_tier_selector(slot_key: String, title_txt: String, table: Array[Dictionary]) -> void:
 	var en := ThemeTokens.is_en()
 	_body_box.add_child(ThemeTokens.make_section_header(title_txt))
-	var current_id := str(_eng_spec.get(slot_key, "stock"))
+	var current_id := str(_eng_spec.get(slot_key, "stock")) if _eng_spec.enabled else "stock"
 	var active_desc := ""
 	for row in table:
 		var tid := str(row["id"])
@@ -189,7 +207,8 @@ func _add_tier_selector(slot_key: String, title_txt: String, table: Array[Dictio
 		if is_sel:
 			active_desc = str(row["desc_en" if en else "desc_ua"])
 		var b := Button.new()
-		b.text = str(row["en" if en else "ua"])
+		b.name = slot_key + "_" + tid
+		b.text = ("✓  " if is_sel else "") + str(row["en" if en else "ua"])
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(34))
 		b.add_theme_font_size_override("font_size", ThemeTokens.fs(12))
@@ -197,7 +216,7 @@ func _add_tier_selector(slot_key: String, title_txt: String, table: Array[Dictio
 		b.pressed.connect(func():
 			_eng_spec["enabled"] = true
 			_eng_spec[slot_key] = tid
-			_persist_engineering()
+			_persist_engineering(slot_key, str(row["en" if en else "ua"]))
 			_build_ui()
 		)
 		_body_box.add_child(b)
@@ -225,8 +244,21 @@ func _add_delta_row(parent: VBoxContainer, label_txt: String, val_txt: String,
 		row.add_child(dl)
 
 
-func _persist_engineering() -> void:
+func _update_hardware_readout() -> void:
+	var metrics := EngineeringSpec.compute_metrics(_preset_idx, _eng_spec)
+	var label := "CUSTOM" if _eng_spec.enabled else "STOCK"
+	readout_changed.emit("%s  ·  %.0f g  ·  TWR %.2f  ·  %.1f %s" % [
+		label, metrics.total_g, metrics.twr, metrics.flight_time_min, "min" if ThemeTokens.is_en() else "хв"])
+
+
+func _persist_engineering(slot: String = "", title: String = "") -> void:
 	var en := ThemeTokens.is_en()
+	var category := slot
+	if slot == "props":
+		category = "propellers"
+	elif slot == "vtx_link":
+		category = "camera" if _eng_spec.vtx_link == "thermal_flir" else "antenna"
+	hardware_preview.emit(_eng_spec, category)
 	var err := EngineeringSpec.save_spec(_preset_idx, _eng_spec)
 	if err == ERR_UNAUTHORIZED:
 		FullVersion.show_offer()
@@ -235,8 +267,13 @@ func _persist_engineering() -> void:
 						else "Збереження кастомного заліза доступне в Повній версії",
 				ThemeTokens.warning())
 		return
+	if err != OK:
+		status_message.emit("Preview only · save failed" if en else "Лише перегляд · помилка збереження", ThemeTokens.error())
+		return
+	if title.is_empty():
+		title = "CUSTOM" if _eng_spec.enabled else "STOCK"
 	status_message.emit(
-			"Hardware spec applied to airframe" if en else "Інженерну конфігурацію збережено для дрона",
+			title + (" · Saved" if en else " · Збережено"),
 			ThemeTokens.success())
 
 
@@ -255,6 +292,8 @@ func _build_betaflight_section() -> void:
 	for row in BetaflightTuning.PRESETS:
 		var pid := str(row["id"])
 		var b := Button.new()
+		b.name = "Preset_" + pid
+		_preset_buttons[pid] = b
 		b.text = str(row["en" if en else "ua"])
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(34))
@@ -266,6 +305,9 @@ func _build_betaflight_section() -> void:
 			_build_ui()
 		)
 		grid.add_child(b)
+	_bf_summary = ThemeTokens.make_label("", ThemeTokens.fs(12), ThemeTokens.accent(), "mono")
+	_bf_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_body_box.add_child(_bf_summary)
 
 	# Rate Curve Model selector
 	_body_box.add_child(ThemeTokens.make_section_header(
@@ -299,8 +341,11 @@ func _build_betaflight_section() -> void:
 	_add_bf_slider("Roll I", float(pr[1]), 5.0, 120.0, 1.0, "%.0f", func(v: float): _set_pid("pid_roll", 1, v))
 	_add_bf_slider("Roll D", float(pr[2]), 10.0, 110.0, 1.0, "%.0f", func(v: float): _set_pid("pid_roll", 2, v))
 	_add_bf_slider("Pitch P", float(pp[0]), 20.0, 160.0, 1.0, "%.0f", func(v: float): _set_pid("pid_pitch", 0, v))
+	_add_bf_slider("Pitch I", float(pp[1]), 5.0, 120.0, 1.0, "%.0f", func(v: float): _set_pid("pid_pitch", 1, v))
 	_add_bf_slider("Pitch D", float(pp[2]), 10.0, 110.0, 1.0, "%.0f", func(v: float): _set_pid("pid_pitch", 2, v))
 	_add_bf_slider("Yaw P", float(py[0]), 20.0, 160.0, 1.0, "%.0f", func(v: float): _set_pid("pid_yaw", 0, v))
+	_add_bf_slider("Yaw I", float(py[1]), 10.0, 160.0, 1.0, "%.0f", func(v: float): _set_pid("pid_yaw", 1, v))
+	_add_bf_slider("Yaw D", float(py[2]), 5.0, 100.0, 1.0, "%.0f", func(v: float): _set_pid("pid_yaw", 2, v))
 
 	# Betaflight 4.5 Extras
 	_body_box.add_child(ThemeTokens.make_section_header("TPA · D-MIN · ANTI-GRAVITY · FF"))
@@ -345,9 +390,10 @@ func _build_betaflight_section() -> void:
 		var res := BetaflightTuning.decode_code(_code_edit.text)
 		if bool(res.get("ok", false)):
 			_bf_profile = res["profile"] as Dictionary
-			_persist_betaflight()
+			var saved := _persist_betaflight()
 			_build_ui()
-			status_message.emit("BF1 tune imported!" if en else "Тюнінг BF1 імпортовано!", ThemeTokens.success())
+			if saved:
+				status_message.emit("BF1 tune imported!" if en else "Тюнінг BF1 імпортовано!", ThemeTokens.success())
 		else:
 			status_message.emit("Invalid BF1 code" if en else "Невірний код BF1", ThemeTokens.error())
 	)
@@ -358,8 +404,11 @@ func _build_betaflight_section() -> void:
 	rst_btn.custom_minimum_size = Vector2(0, ThemeTokens.btn_h(34))
 	ThemeTokens.apply_button(rst_btn, "ghost", 7, 8, 4)
 	rst_btn.pressed.connect(func():
-		BetaflightTuning.reset_profile(_preset_idx)
+		if BetaflightTuning.reset_profile(_preset_idx) != OK:
+			status_message.emit("Reset failed" if en else "Помилка скидання", ThemeTokens.error())
+			return
 		_bf_profile = BetaflightTuning.make_default_profile()
+		BetaflightTuning.sync_rates_to_quad_settings(_bf_profile)
 		_build_ui()
 		status_message.emit("PID profile reset" if en else "PID профіль скинуто", ThemeTokens.text_secondary())
 	)
@@ -379,13 +428,17 @@ func _add_bf_slider(label_txt: String, cur_val: float, min_v: float, max_v: floa
 	var vl := ThemeTokens.make_label(fmt % cur_val, ThemeTokens.fs(12), ThemeTokens.accent(), "mono")
 	hdr.add_child(vl)
 	var sl := HSlider.new()
+	sl.custom_minimum_size.y = ThemeTokens.btn_h(32)
 	sl.min_value = min_v
 	sl.max_value = max_v
 	sl.step = step_v
 	sl.value = cur_val
+	sl.drag_started.connect(func(): _dragging_slider = true)
+	sl.drag_ended.connect(func(_changed: bool): _flush_slider())
 	sl.value_changed.connect(func(nv: float):
 		vl.text = fmt % nv
 		on_change.call(nv)
+		readout_changed.emit("BF 4.5  ·  %s  %s" % [label_txt, vl.text])
 	)
 	box.add_child(sl)
 
@@ -404,8 +457,48 @@ func _set_bf_scalar(key: String, val: float) -> void:
 	_persist_betaflight()
 
 
-func _persist_betaflight() -> void:
-	BetaflightTuning.save_profile(_preset_idx, _bf_profile)
-	BetaflightTuning.sync_rates_to_quad_settings(_bf_profile)
+func _update_bf_readout() -> void:
+	var en := ThemeTokens.is_en()
+	var profile_name := str(_bf_profile.preset_id).to_upper()
+	for row in BetaflightTuning.PRESETS:
+		if row.id == _bf_profile.preset_id:
+			profile_name = str(row["en" if en else "ua"])
+	var model: String = ["ACTUAL", "BETAFLIGHT", "QUICK"][int(_bf_profile.rate_type)]
+	var rates: Array = _bf_profile.rates
+	_bf_summary.text = "%s · %s\nRoll / Pitch / Yaw   %.0f / %.0f / %.0f °/s" % [
+		profile_name, model, rates[0], rates[1], rates[2]]
+	readout_changed.emit("%s  ·  %s  ·  %.0f °/s" % [profile_name, model, rates[0]])
+
+
+func _exit_tree() -> void:
+	_flush_slider()
+
+
+func _flush_slider() -> void:
+	_dragging_slider = false
+	if _pending_save:
+		_save_betaflight()
+
+
+func _persist_betaflight() -> bool:
+	if _bf_profile.preset_id == "custom" and not _preset_buttons.is_empty():
+		for button in _preset_buttons.values():
+			ThemeTokens.apply_button(button, "default", 7, 8, 4)
+		_preset_buttons.clear()
+	_update_bf_readout()
 	if _code_edit != null and is_instance_valid(_code_edit):
 		_code_edit.text = BetaflightTuning.encode_code(_bf_profile)
+	# Keep touch feedback live without rewriting two files for every drag event.
+	if _dragging_slider:
+		_pending_save = true
+		return true
+	return _save_betaflight()
+
+
+func _save_betaflight() -> bool:
+	_pending_save = false
+	if BetaflightTuning.save_profile(_preset_idx, _bf_profile) != OK:
+		status_message.emit(ThemeTokens.tx("Помилка збереження PID", "PID save failed"), ThemeTokens.error())
+		return false
+	BetaflightTuning.sync_rates_to_quad_settings(_bf_profile)
+	return true

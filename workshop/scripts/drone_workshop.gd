@@ -143,6 +143,7 @@ var _active_sticker_editor: StickerEditorWidget = null
 var _active_parts_editor: PartsEditorWidget = null
 var _active_lighting_editor: LightingEditorWidget = null
 var _active_stats_panel: StatsPanelWidget = null
+var _tuning_readout := ""
 var _menu_frame_overlay: Control = null
 
 # Stage 6 Design Presets, Smart Design Generator, My Builds & 3D Studio Thumbnail Renderer
@@ -1290,6 +1291,9 @@ func _rebuild_inspector() -> void:
 		_thumb_renderer.cancel_pending()
 	if _inspector_vbox == null:
 		return
+	if _active_category != "tuning" and not _tuning_readout.is_empty():
+		_tuning_readout = ""
+		_preview.preview_tuning({})
 	_active_color_picker = null
 	_active_material_selector = null
 	_active_livery_editor = null
@@ -1340,7 +1344,19 @@ func _rebuild_inspector() -> void:
 func _populate_tuning_inspector() -> void:
 	var ed := TuningEditorWidget.new()
 	ed.name = "WorkshopTuningEditor"
-	ed.setup(_preview_preset)
+	var mounted_preview := bool(_preview.get_hardpoints().get("conventional", false))
+	ed.hardware_preview.connect(func(spec: Dictionary, category: String):
+		if mounted_preview:
+			_preview.preview_tuning(spec)
+			_preview.focus_category(category if not category.is_empty() else "drones")
+	)
+	ed.readout_changed.connect(func(value: String):
+		_tuning_readout = value
+		_update_focus_pill()
+	)
+	ed.setup(_preview_preset, mounted_preview)
+	if mounted_preview:
+		_preview.preview_tuning(ed._eng_spec)
 	ed.status_message.connect(func(msg: String, col: Color):
 		_show_toast(msg, col)
 	)
@@ -4373,6 +4389,9 @@ func _update_focus_pill() -> void:
 		var has_unsaved := (_working_config != null and _saved_config != null and not _working_config.equals_config(_saved_config))
 		_focus_pill_lbl.text = ("BEFORE (%s)" % ("SAVED" if has_unsaved else "FACTORY")) if en \
 				else ("ДО ЗМІН (%s)" % ("ЗБЕРЕЖЕНО" if has_unsaved else "ЗАВОД"))
+		return
+	if _active_category == "tuning" and not _tuning_readout.is_empty():
+		_focus_pill_lbl.text = _tuning_readout
 		return
 	var view_id := "ISOMETRIC"
 	var light_id := "STUDIO"

@@ -62,6 +62,7 @@ var events : Array[Dictionary] = []
 const _CLOCK_SYNC_INTERVAL_MSEC : int = 30000
 
 var current_scene : Node
+var _waiting_for_scene : bool = false
 var active_scene_change : String = ""
 var scene_ready_list : Array[int] = []
 var _scene_change_elapsed : float = 0.0
@@ -97,8 +98,7 @@ func _ready() -> void:
 	GDSync.host_changed.connect(host_changed)
 	
 	get_tree().scene_changed.connect(_on_scene_change)
-	current_scene = get_tree().current_scene
-	current_scene.tree_exiting.connect(_on_old_scene_exiting)
+	_on_scene_change()
 	
 	randomize()
 	_set_synced_time(randf_range(0, 1000))
@@ -115,6 +115,10 @@ func get_synced_time() -> float:
 	return synced_time
 
 func _process(delta):
+	# SceneLoader assigns current_scene manually, without SceneTree.scene_changed.
+	# Resume queued lobby messages and RPCs as soon as that scene is ready.
+	if _waiting_for_scene and get_tree().current_scene != null and get_tree().current_scene.is_node_ready():
+		_on_scene_change()
 	_process_scene_change(delta)
 	if !GDSync.is_active(): return
 	handle_events()
@@ -665,13 +669,15 @@ func disconnect_gdsync_owner_changed(node : Node, callable : Callable) -> void:
 	node.disconnect("gdsync_owner_changed", callable)
 
 func _on_scene_change() -> void:
-	request_processor.end_scene_swap()
+	_waiting_for_scene = false
 	current_scene = get_tree().current_scene
 	if current_scene != null and is_instance_valid(current_scene):
 		if not current_scene.tree_exiting.is_connected(_on_old_scene_exiting):
 			current_scene.tree_exiting.connect(_on_old_scene_exiting)
+	request_processor.end_scene_swap()
 
 func _on_old_scene_exiting() -> void:
+	_waiting_for_scene = true
 	if current_scene != null and is_instance_valid(current_scene):
 		if current_scene.tree_exiting.is_connected(_on_old_scene_exiting):
 			current_scene.tree_exiting.disconnect(_on_old_scene_exiting)

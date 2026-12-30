@@ -17,8 +17,9 @@ signal peer_event_received(peer_id: String, peer_name: String, ev: Dictionary)
 signal peer_left(peer_id: String)
 signal error_received(message: String)
 
-const DEFAULT_RELAY_URL := "wss://sky-horizon-relay.onrender.com"
-const CONNECT_TIMEOUT_SEC := 10.0
+const DEFAULT_RELAY_URL := "wss://sky-horizon-mp-relay.onrender.com"
+const LEGACY_RELAY_URL := "wss://sky-horizon-relay.onrender.com"
+const CONNECT_TIMEOUT_SEC := 90.0
 const HEARTBEAT_INTERVAL_SEC := 12.0
 const MAX_PACKET_BYTES := 65536
 const MAX_RECONNECT_ATTEMPTS := 3
@@ -29,10 +30,12 @@ var current_room: Dictionary = {}
 var auto_reconnect: bool = false
 
 var _ws: WebSocketPeer = null
-var _state: int = WebSocketPeer.STATE_CLOSED
 var _connecting: bool = false
 var _connected: bool = false
-var _connect_timer: float = 0.0
+var _connect_deadline_ms := 0
+var _retry_after_ms := 0
+var _warmup: HTTPRequest
+var _hello_sent := false
 var _heartbeat_timer: float = 0.0
 var _reconnect_timer: float = 0.0
 var _reconnect_attempts: int = 0
@@ -62,7 +65,7 @@ func is_room_host() -> bool:
 
 static func normalize_relay_url(raw_url: String) -> String:
 	var clean := raw_url.strip_edges()
-	if clean.is_empty():
+	if clean.is_empty() or clean.trim_suffix("/") == LEGACY_RELAY_URL:
 		return DEFAULT_RELAY_URL
 	if clean.begins_with("https://"):
 		clean = "wss://" + clean.substr(8)
@@ -109,6 +112,34 @@ func connect_to_relay(url: String, callsign: String, preset: int, design_code: S
 		"preset": maxi(0, preset),
 		"design_code": design_code.strip_edges().left(320),
 	}
+	_connect_deadline_ms = Time.get_ticks_msec() + int(CONNECT_TIMEOUT_SEC * 1000)
+	# Wake the hosted service with a regular HTTPS request. An upgrade made
+	# while the free instance is asleep can hang or return a proxy error.
+	if relay_url == DEFAULT_RELAY_URL and is_inside_tree():
+		_warmup = HTTPRequest.new()
+		add_child(_warmup)
+		_warmup.timeout = 65.0
+		_warmup.body_size_limit = 8192
+		_warmup.request_completed.connect(_on_warmup_finished.bind(_warmup), CONNECT_ONE_SHOT)
+		if _warmup.request(relay_url.replace("wss://", "https://") + "/health") == OK:
+			_connecting = true
+			return OK
+		_warmup.queue_free()
+		_warmup = null
+	return _open_socket()
+
+
+func _on_warmup_finished(_result: int, _status: int, _headers: PackedStringArray,
+		_body: PackedByteArray, request: HTTPRequest) -> void:
+	if _warmup != request:
+		return
+	request.queue_free()
+	_warmup = null
+	_open_socket()
+
+
+func _open_socket() -> Error:
+	_retry_after_ms = 0
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = MAX_PACKET_BYTES
 	_ws.outbound_buffer_size = MAX_PACKET_BYTES
@@ -121,13 +152,17 @@ func connect_to_relay(url: String, callsign: String, preset: int, design_code: S
 		return err
 	_connecting = true
 	_connected = false
-	_connect_timer = 0.0
+	_hello_sent = false
 	_heartbeat_timer = 0.0
-	_state = WebSocketPeer.STATE_CONNECTING
 	return OK
 
 
 func disconnect_from_relay(emit_sig: bool = true) -> void:
+	_retry_after_ms = 0
+	if _warmup != null:
+		_warmup.cancel_request()
+		_warmup.queue_free()
+		_warmup = null
 	auto_reconnect = false
 	_reconnect_timer = 0.0
 	_reconnect_attempts = 0
@@ -140,7 +175,6 @@ func disconnect_from_relay(emit_sig: bool = true) -> void:
 	var was_live := _connected or _connecting
 	_connected = false
 	_connecting = false
-	_state = WebSocketPeer.STATE_CLOSED
 	peer_id = ""
 	current_room = {}
 	if emit_sig and was_live:
@@ -231,6 +265,16 @@ func send_event(ev: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
+	# A sleeping relay can reject an upgrade before its service is ready.
+	# All handshake attempts share one deadline, including the welcome frame.
+	if _connecting and Time.get_ticks_msec() >= _connect_deadline_ms:
+		disconnect_from_relay(false)
+		connection_failed.emit("Connection timed out")
+		return
+	if _retry_after_ms > 0:
+		if Time.get_ticks_msec() >= _retry_after_ms:
+			_open_socket()
+		return
 	if _ws == null:
 		if auto_reconnect and _reconnect_timer > 0.0:
 			_reconnect_timer -= delta
@@ -241,23 +285,9 @@ func _process(delta: float) -> void:
 	_ws.poll()
 	var st := _ws.get_ready_state()
 
-	if st == WebSocketPeer.STATE_CONNECTING:
-		_connect_timer += delta
-		if _connect_timer >= CONNECT_TIMEOUT_SEC:
-			_ws.close(1000, "timeout")
-			_ws = null
-			_connecting = false
-			_connected = false
-			_state = WebSocketPeer.STATE_CLOSED
-			connection_failed.emit("Connection timed out")
-			return
-		return
-
 	if st == WebSocketPeer.STATE_OPEN:
-		if _connecting:
-			_connecting = false
-			_connected = true
-			_reconnect_attempts = 0
+		if not _hello_sent:
+			_hello_sent = true
 			_heartbeat_timer = 0.0
 			if not _last_hello.is_empty():
 				send_hello(
@@ -285,9 +315,12 @@ func _process(delta: float) -> void:
 		var was_connected := _connected
 		var close_reason := _ws.get_close_reason()
 		_ws = null
+		if was_connecting and not _hello_sent and relay_url == DEFAULT_RELAY_URL:
+			_reconnect_attempts += 1
+			_retry_after_ms = Time.get_ticks_msec() + mini(10000, 2000 * _reconnect_attempts)
+			return
 		_connecting = false
 		_connected = false
-		_state = WebSocketPeer.STATE_CLOSED
 		if was_connecting:
 			connection_failed.emit(close_reason if not close_reason.is_empty() else "Relay closed during handshake")
 		elif was_connected:
@@ -315,9 +348,12 @@ func handle_incoming_message(msg: Dictionary) -> void:
 	var t := str(msg.get("t", ""))
 	match t:
 		"welcome":
+			if _connected or str(msg.get("peer_id", "")).is_empty():
+				return
 			peer_id = str(msg.get("peer_id", ""))
 			_connected = true
 			_connecting = false
+			_reconnect_attempts = 0
 			connected.emit(peer_id)
 			if not _pending_room_code.is_empty():
 				join_room(

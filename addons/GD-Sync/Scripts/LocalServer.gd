@@ -194,11 +194,14 @@ func create_local_lobby(name : String, password : String = "", public : bool = t
 		return
 	
 	_creating_local_lobby = true
+	var creator_id: int = GDSync.get_client_id()
 	_ingest_local_broadcasts()
 	if !_network_name_taken(name):
 		await get_tree().create_timer(0.6).timeout
 		_ingest_local_broadcasts()
 	_creating_local_lobby = false
+	if not connection_controller.is_local() or creator_id != GDSync.get_client_id():
+		return
 	if _network_name_taken(name) or local_lobby_name != "":
 		GDSync.lobby_creation_failed.emit.call_deferred(name, ENUMS.LOBBY_CREATION_ERROR.LOBBY_ALREADY_EXISTS)
 		return
@@ -228,6 +231,7 @@ func create_local_lobby(name : String, password : String = "", public : bool = t
 	session_controller.lobby_created()
 	
 	set_process(true)
+	perform_local_scan()
 	GDSync.lobby_created.emit.call_deferred(name)
 
 func join_lobby(name : String, password : String) -> void:
@@ -238,22 +242,30 @@ func join_lobby(name : String, password : String) -> void:
 		logger.write_error("Local lobby not found. <"+name+">", "[LocalServer]")
 		tries += 1
 		await get_tree().create_timer(1.0).timeout
+		if !connection_controller.is_local() or session_controller.lobby_name != name:
+			return
 	
 	if found_lobbies.has(name):
 		var lobby_data : Dictionary = found_lobbies[name]
 		var lobby_port : int = lobby_data.get("Port", min_game_port)
-		var connect_err : int = connection_controller.connect_to_local_server(lobby_data["IP"], lobby_port)
-		
-		if connect_err == OK:
-			logger.write_log("Connected to local lobby host.", "[LocalServer]")
-			request_processor.send_client_id()
-			session_controller.broadcast_player_data()
-			request_processor.create_join_lobby_request(name, password)
+		connect_lobby(name, password, lobby_data["IP"], lobby_port)
+	else:
+		GDSync.lobby_join_failed.emit.call_deferred(name, ENUMS.LOBBY_JOIN_ERROR.LOBBY_DOES_NOT_EXIST)
+
+func connect_lobby(code: String, password: String, address: String, port: int) -> void:
+	var err: int = connection_controller.connect_to_local_server(address, port)
+	if err == OK:
+		var pending = connection_controller.client
+		request_processor.send_client_id()
+		session_controller.broadcast_player_data()
+		request_processor.create_join_lobby_request(code, password)
+		# A low-end host can be busy loading its map during a late join.
+		await get_tree().create_timer(30.0).timeout
+		if connection_controller.client != pending or connection_controller.in_local_lobby or !connection_controller.is_local():
 			return
-		else:
-			logger.write_error("Unable to connect to discovered lobby. <"+str(lobby_data["IP"])+">", "[LocalServer]")
-	
-	GDSync.lobby_join_failed.emit.call_deferred(name, ENUMS.LOBBY_JOIN_ERROR.LOBBY_DOES_NOT_EXIST)
+		connection_controller.leave_local_lobby_client()
+		request_processor.clear_for_server_switch()
+	GDSync.lobby_join_failed.emit.call_deferred(code, ENUMS.LOBBY_JOIN_ERROR.LOBBY_DOES_NOT_EXIST)
 
 func get_public_lobbies() -> void:
 	var lobbies : Array = []
@@ -286,9 +298,9 @@ func _is_local_address(ip : String) -> bool:
 
 func _ingest_local_broadcasts() -> void:
 	while local_peer.get_available_packet_count() > 0:
+		var bytes : PackedByteArray = local_peer.get_packet()
 		var server_ip : String = local_peer.get_packet_ip()
 		var port : int = local_peer.get_packet_port()
-		var bytes : PackedByteArray = local_peer.get_packet()
 		
 		if server_ip == '' or port <= 0:
 			continue
@@ -328,10 +340,12 @@ func perform_local_scan() -> void:
 			lobby_dict["IP"] = found_lobbies[local_lobby_name].get("IP", "127.0.0.1")
 			lobby_dict["DetectionTime"] = Time.get_unix_time_from_system()
 			found_lobbies[local_lobby_name] = lobby_dict
-		for port in range(min_port_range, max_port_range):
-			var bind_error : int = local_peer.set_dest_address("255.255.255.255", port)
-			if bind_error == OK:
-				local_peer.put_packet(var_to_bytes(get_lobby_dictionary()))
+		var announcement := var_to_bytes(get_lobby_dictionary())
+		# Windows may not route a broadcast back to a second local instance.
+		for address in ["255.255.255.255", "127.0.0.1"]:
+			for port in range(min_port_range, max_port_range):
+				if local_peer.set_dest_address(address, port) == OK:
+					local_peer.put_packet(announcement)
 
 func is_local_server() -> bool:
 	return local_lobby_name != ""
@@ -518,6 +532,9 @@ func put_request(request : Array, client : Client, reliable : bool) -> void:
 
 func join_lobby_request(from : Client, request : Array) -> void:
 	if local_lobby_name == "": return
+	if request[ENUMS.LOBBY_DATA.NAME] != local_lobby_name:
+		send_message(ENUMS.MESSAGE_TYPE.LOBBY_JOIN_FAILED, from, request[ENUMS.LOBBY_DATA.NAME], ENUMS.LOBBY_JOIN_ERROR.LOBBY_DOES_NOT_EXIST)
+		return
 	
 	if !local_lobby_open:
 		send_message(ENUMS.MESSAGE_TYPE.LOBBY_JOIN_FAILED, from, local_lobby_name, ENUMS.LOBBY_JOIN_ERROR.LOBBY_IS_CLOSED)

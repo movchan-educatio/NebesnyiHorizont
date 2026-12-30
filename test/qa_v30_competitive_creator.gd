@@ -57,13 +57,17 @@ func _test_multiplayer_20() -> void:
 	# 1. WSS Relay URL normalization, framing, and incoming protocol handling
 	_check(WsRelayClientScript.normalize_relay_url("https://relay.example.com") == "wss://relay.example.com",
 			"WsRelayClient normalizes https:// -> wss://")
-	_check(WsRelayClientScript.is_valid_relay_url("wss://sky-horizon-relay.onrender.com"),
-			"WsRelayClient accepts valid wss:// URL")
+	_check(WsRelayClientScript.normalize_relay_url("wss://sky-horizon-relay.onrender.com/") == WsRelayClientScript.DEFAULT_RELAY_URL,
+			"WsRelayClient migrates the retired endpoint")
 	_check(not WsRelayClientScript.is_valid_relay_url("wss://bad url"),
 			"WsRelayClient rejects malformed URL with spaces")
 
 	var ws := WsRelayClientScript.new()
 	add_child(ws)
+	ws._connecting = true
+	ws._retry_after_ms = Time.get_ticks_msec() + 10000
+	ws.disconnect_from_relay(false)
+	_check(not ws.is_ws_connecting() and ws._retry_after_ms == 0, "Cancel stops a pending relay retry")
 	var got_welcome := {"pid": ""}
 	var got_room := {"code": "", "mode": ""}
 	var got_event := {"t": ""}
@@ -137,6 +141,7 @@ func _test_multiplayer_20() -> void:
 	_check(dw_code.begins_with("DW1-"), "WorkshopDesignCode encodes custom DW1-... design code")
 
 	bridge._on_peer_state("peer_alpha", "VIPER_UA", {
+		"seq": 120,
 		"p": [12.0, 8.0, -20.0],
 		"r": [0.0, 0.4, 0.0],
 		"v": [6.0, 0.0, -10.0],
@@ -146,6 +151,8 @@ func _test_multiplayer_20() -> void:
 	})
 	await get_tree().process_frame
 	var entry: Dictionary = bridge._avatars.get("peer_alpha", {}) as Dictionary
+	bridge._on_peer_state("peer_alpha", "VIPER_UA", {"seq": 90, "p": [1, 2, 3]})
+	_check(entry.get("target_pos") == Vector3(12, 8, -20), "Late packet cannot rewind the remote drone")
 	_check(not entry.is_empty() and entry.get("design_applied") == true,
 			"MultiplayerSessionBridge decoded & applied remote peer DW1-... Workshop design")
 	var remote_model: Node3D = entry.get("model", null) as Node3D

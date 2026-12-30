@@ -61,6 +61,7 @@ var _model_bounds: AABB = AABB()
 var _active_config: ConfigScript = null
 var _live_sticker_uid: String = ""
 var _applied_parts_sig: String = ""
+var _tuning_spec: Dictionary = {}
 var _applied_led_sig: String = ""
 var _quality_level: int = -1
 var _surface_pick_no_focus: bool = false
@@ -322,6 +323,7 @@ func apply_quality_settings(level_override: int = -1) -> void:
 
 
 func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
+	_tuning_spec = {}
 	_ensure_scene_rig()
 	var idx := clampi(preset_index, 0, maxi(DroneCatalog.count() - 1, 0))
 	_exploded_view.clear()
@@ -391,6 +393,15 @@ func load_drone(preset_index: int, snap_camera: bool = true) -> bool:
 	return true
 
 
+## Keep the engineering overlay separate from cosmetic edits and undo history.
+func preview_tuning(spec: Dictionary) -> void:
+	var active := spec if spec.get("enabled", false) else {}
+	if _tuning_spec == active:
+		return
+	_tuning_spec = active.duplicate()
+	apply_configuration(_active_config, _live_sticker_uid)
+
+
 ## Applies a live DroneConfiguration (modular parts, LEDs, paint, PBR materials,
 ## liveries & stickers) to the previewed drone.
 func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") -> void:
@@ -402,18 +413,18 @@ func apply_configuration(config: ConfigScript, live_sticker_uid: String = "") ->
 	var q_tier := QualityManager.level() if _quality_level < 0 else _quality_level
 	var parts_dict := config.get_parts()
 	var led_dict := config.get_lighting()
-	var parts_sig := JSON.stringify(parts_dict)
+	var parts_sig := JSON.stringify([parts_dict, _tuning_spec])
 	var led_sig := JSON.stringify(led_dict)
 
 	var need_parts_rebuild := (parts_sig != _applied_parts_sig or (config.has_custom_lighting() and not get_hardpoints().has("mounts"))) and (
-		not _applied_parts_sig.is_empty() or config.has_custom_parts() or config.has_custom_lighting()
+		not _applied_parts_sig.is_empty() or not _tuning_spec.is_empty() or config.has_custom_parts() or config.has_custom_lighting()
 	)
 	var restore_explosion := need_parts_rebuild and _exploded_view.is_enabled()
 	if need_parts_rebuild:
 		var saved_hl := _active_highlight_zones.duplicate()
 		_exploded_view.restore_rest_pose()
 		clear_highlight()
-		var res := PartsManager.apply_parts(_current_model, _preset_index, parts_dict, led_dict, q_tier)
+		var res := PartsManager.apply_parts(_current_model, _preset_index, parts_dict, led_dict, q_tier, _tuning_spec)
 		PartsManager.update_camera_tilt(_current_model, float(GameSettings.get_camera_tilt(_preset_index)))
 		# Move the studio floor, preserving the airframe's fixed scale and rotation center.
 		var current_scale := _current_model.scale

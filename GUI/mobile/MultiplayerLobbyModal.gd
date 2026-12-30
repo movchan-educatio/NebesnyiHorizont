@@ -7,6 +7,7 @@ extends Control
 
 const VoltThemeScript := preload("res://GUI/mobile/VoltTheme.gd")
 const MapRegistryScript := preload("res://scripts/util/map_registry.gd")
+const WsRelayClientScript := preload("res://scripts/multiplayer/ws_relay_client.gd")
 
 # The landscape canvas is at least 1920 x 1080. At 375 pt high, 128 units give a 44 pt tap target.
 const TOUCH_HEIGHT := 128
@@ -44,6 +45,16 @@ func _ready() -> void:
 	_build_ui()
 	_connect_signals()
 	_refresh_state()
+	if not MultiplayerManager.public_rooms.is_empty():
+		_on_rooms_listed(MultiplayerManager.public_rooms)
+	var discovery := Timer.new()
+	discovery.wait_time = 1.5
+	discovery.timeout.connect(func():
+		if is_visible_in_tree() and MultiplayerManager.connection_mode == "lan" and not MultiplayerManager.is_in_room():
+			MultiplayerManager.request_room_list()
+	)
+	add_child(discovery)
+	discovery.start()
 
 
 func _exit_tree() -> void:
@@ -241,7 +252,7 @@ func _build_ui() -> void:
 	_relay_row.add_child(rlbl)
 	_relay_url_edit = _field()
 	_relay_url_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_relay_url_edit.text = str(mp.get("relay_url")) if mp != null else "wss://sky-horizon-relay.onrender.com"
+	_relay_url_edit.text = str(mp.get("relay_url")) if mp != null else WsRelayClientScript.DEFAULT_RELAY_URL
 	_relay_url_edit.placeholder_text = "wss://your-relay.example.com"
 	_relay_row.add_child(_relay_url_edit)
 	_sync_relay_row_vis()
@@ -303,9 +314,10 @@ func _build_ui() -> void:
 
 	_code_edit = _field()
 	_code_edit.placeholder_text = "ROOM CODE (e.g. K7P2)" if is_en else "КОД КІМНАТИ (напр. K7P2)"
-	_code_edit.max_length = 6
+	_code_edit.max_length = 26
 	_code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	join_row.add_child(_code_edit)
+	_sync_relay_row_vis()
 
 	var join_btn := _mk_btn("JOIN BY CODE" if is_en else "УВІЙТИ ЗА КОДОМ", "secondary", 380)
 	join_btn.pressed.connect(_on_join_pressed)
@@ -364,6 +376,9 @@ func _build_ui() -> void:
 func _sync_relay_row_vis() -> void:
 	if _relay_row != null:
 		_relay_row.visible = (_selected_net_mode() == "relay")
+	if _code_edit != null:
+		_code_edit.placeholder_text = ("CODE or K7P2@192.168.1.5" if _is_en() else "КОД або K7P2@192.168.1.5") \
+				if _selected_net_mode() == "lan" else ("ROOM CODE" if _is_en() else "КОД КІМНАТИ")
 
 
 func _refresh_design_badge() -> void:
@@ -396,7 +411,7 @@ func _on_connect_pressed() -> void:
 	var mode: String = _selected_net_mode()
 	var rurl: String = _relay_url_edit.text if _relay_url_edit != null else ""
 	mp.call("save_prefs", _callsign_edit.text, mode, rurl)
-	mp.call("connect_to_server", mode, rurl)
+	mp.call("connect_to_server")
 
 
 func _on_create_pressed() -> void:
@@ -425,12 +440,14 @@ func _on_start_match_pressed() -> void:
 	var mp: Node = get_node_or_null("/root/MultiplayerManager")
 	if mp == null:
 		return
-	var mid: String = MAP_IDS[clampi(_map_opt.selected, 0, MAP_IDS.size() - 1)]
-	var mode: String = MODE_IDS[clampi(_mode_opt.selected, 0, MODE_IDS.size() - 1)]
-	mp.call("start_match", mid, mode)
+	var room: Dictionary = mp.get("current_room")
+	mp.call("start_match", room.get("map_id", "ruins"), room.get("mode_id", "freestyle"))
 
 
 func _on_connection_changed(_connected: bool, _status_text: String) -> void:
+	if not _connected:
+		for child in _rooms_list_box.get_children():
+			child.queue_free()
 	_refresh_state()
 
 
@@ -528,7 +545,13 @@ func _refresh_state() -> void:
 		var code: String = str(room.get("code", "----"))
 		var rmode := str(room.get("mode_id", "freestyle"))
 		var mode_lbl: String = str(mp.call("get_mode_label", rmode, is_en)) if mp.has_method("get_mode_label") else rmode
-		_room_code_lbl.text = ("ROOM %s  ·  %s" if is_en else "КІМНАТА %s  ·  %s") % [code, mode_lbl]
+		var map_label := MapRegistryScript.get_label(str(room.get("map_id", "ruins")), is_en)
+		_room_code_lbl.text = ("ROOM %s  ·  %s  ·  %s" if is_en else "КІМНАТА %s  ·  %s  ·  %s") % [code, map_label, mode_lbl]
+		if net_mode == "lan" and is_host:
+			var port := GDSync.local_lobby_port()
+			for ip in IP.get_local_addresses():
+				if ip.begins_with("192.168.") or ip.begins_with("10.") or (ip.begins_with("172.") and int(ip.get_slice(".", 1)) in range(16, 32)):
+					_room_code_lbl.text += "\nLAN  %s@%s%s" % [code, ip, "" if port == 42400 else ":" + str(port)]
 		var lines: Array[String] = []
 		var players: Variant = room.get("players", [])
 		if players is Array:
@@ -541,4 +564,4 @@ func _refresh_state() -> void:
 		_room_players_lbl.text = "\n".join(lines)
 		_start_match_btn.disabled = not is_host
 		_start_match_btn.text = ("START FLIGHT" if is_en else "ПОЧАТИ ВИЛІТ") if is_host \
-				else ("WAITING FOR HOST..." if is_en else "ОЧІКУВАННЯ ХОСТА...")
+				else ("HOST STARTS THE FLIGHT" if is_en else "ВИЛІТ ЗАПУСКАЄ ХОСТ")

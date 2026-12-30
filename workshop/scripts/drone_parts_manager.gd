@@ -29,6 +29,18 @@ const LENS_OPTICS_SHADER: Shader = preload("res://workshop/shaders/workshop_lens
 const MOD_ROOT_NAME := "WorkshopModularParts"
 const MOD_MOTOR_ROTOR_NAME := "WorkshopModMotorRotor"
 const MOD_PROP_ROTOR_NAME := "WorkshopModPropRotor"
+const TuningMeshes := preload("res://workshop/scripts/tuning_meshes.gd")
+
+# Engineering tiers reuse the workshop's existing, airframe-aware mounting points.
+const TUNING_PARTS := {
+	"race_high_kv": ["motors", "motor_freestyle_2207"],
+	"freestyle_2306": ["motors", "motor_race_2306"],
+	"longrange_2807": ["motors", "motor_heavy_2807"],
+	"bi_blade_eco": ["propellers", "prop_2blade_speed"],
+	"tri_blade_race": ["propellers", "prop_3blade_acro"],
+	"quad_blade_grip": ["propellers", "prop_4blade_grip"],
+	"five_blade_cine": ["propellers", "prop_5blade_whoop"],
+}
 
 static var _shared_copper_mat: StandardMaterial3D = null
 static var _shared_steel_mat: StandardMaterial3D = null
@@ -85,6 +97,7 @@ static func _make_lens_mat_for_mesh(mi: MeshInstance3D) -> ShaderMaterial:
 
 
 static func clear_shared_materials() -> void:
+	TuningMeshes.clear_cache()
 	_shared_copper_mat = null
 	_shared_steel_mat = null
 	_shared_xt60_mat = null
@@ -541,12 +554,16 @@ static func measure_hardpoints(model: Node3D, preset_idx: int) -> Dictionary:
 # APPLY FULL MODULAR PARTS + LEDS TO A DRONE MODEL
 # ==============================================================================
 static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
-		led_raw: Dictionary, quality_level: int = 1) -> Dictionary:
+		led_raw: Dictionary, quality_level: int = 1, tuning: Dictionary = {}) -> Dictionary:
 	if model == null or not is_instance_valid(model):
 		return {}
 
 	var hp := measure_hardpoints(model, preset_idx)
 	var parts := sanitize_parts_config(parts_raw)
+	for tier in tuning.values():
+		if TUNING_PARTS.has(tier):
+			var part: Array = TUNING_PARTS[tier]
+			parts[part[0]] = part[1]
 	var af_class := str(hp.get("airframe_class", "quad"))
 
 	# Clear previous modular assembly nodes cleanly
@@ -572,7 +589,11 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 	hp["led_sig"] = str(hp.frame_sig) + "/" + motor_id
 	var motor_def := PartDefScript.get_part(motor_id) as PartDefScript
 	var use_custom_motor := (motor_def != null and motor_def.part_style != "stock" and (af_class == "quad" or af_class == "hex"))
-	_apply_motors_module(mod_root, hp, motor_def if use_custom_motor else null, parts, quality_level)
+	var tuned_motor := str(tuning.get("motors", "stock"))
+	if tuned_motor != "stock":
+		parts.motor_bell_color = "#343C48"
+		parts.motor_band_color = {"race_high_kv":"#FF5336", "freestyle_2306":"#47C5BE", "longrange_2807":"#E4AD50"}[tuned_motor]
+	_apply_motors_module(mod_root, hp, motor_def if use_custom_motor else null, parts, quality_level, tuned_motor != "stock")
 
 	# 3. PROPELLERS (2/3/4/5-blade CW/CCW + 7 materials + All/Front-Rear/Individual/Hub/Tips + Blur Disks!)
 	var prop_id := str(parts["propellers"])
@@ -585,7 +606,7 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 	var batt_def := PartDefScript.get_part(batt_id) as PartDefScript
 	var use_custom_batt: bool = (batt_def != null and batt_def.part_style != "stock" and hp.conventional == true)
 	if hp.conventional:
-		_apply_battery_module(mod_root, hp, batt_def if use_custom_batt else null, parts, quality_level)
+		_apply_battery_module(mod_root, hp, batt_def if use_custom_batt else null, parts, quality_level, str(tuning.get("battery", "")))
 
 	# 5. CAMERA (housing + bezel + guard + real visual tilt + protected optical lens!)
 	var cam_id := str(parts["camera"])
@@ -594,13 +615,23 @@ static func apply_parts(model: Node3D, preset_idx: int, parts_raw: Dictionary,
 	# If custom frame hid a merged whole-drone `_dark` mesh (e.g. Uman_Freestyle_5), seat a clean
 	# stock-styled micro FPV camera automatically inside the new carbon camera plates!
 	var force_frame_cam := use_custom_frame and not (hp.get("native_dark_merged", []) as Array).is_empty()
-	_apply_camera_module(mod_root, hp, preset_idx, cam_def if use_custom_cam else null, parts, quality_level, force_frame_cam)
+	var link := str(tuning.get("vtx_link", "stock"))
+	if link == "thermal_flir" and hp.conventional:
+		_apply_link_module(mod_root, hp, link)
+	else:
+		_apply_camera_module(mod_root, hp, preset_idx, cam_def if use_custom_cam else null, parts, quality_level, force_frame_cam)
 
 	# 6. ANTENNA (mount + mast + cap + decorative band)
 	var ant_id := str(parts["antenna"])
 	var ant_def := PartDefScript.get_part(ant_id) as PartDefScript
 	var use_custom_ant := (ant_def != null and ant_def.part_style != "stock" and af_class != "jet")
-	_apply_antenna_module(mod_root, hp, ant_def if use_custom_ant else null, parts, quality_level)
+	if link in ["analog_lr", "digital_o3", "fiber_spool"] and hp.conventional:
+		_apply_link_module(mod_root, hp, link)
+	else:
+		_apply_antenna_module(mod_root, hp, ant_def if use_custom_ant else null, parts, quality_level)
+	if hp.conventional and preset_idx in [10, 11, 12]:
+		_sync_freestyle_trim(model, hp, link in ["analog_lr", "digital_o3", "fiber_spool"],
+				tuning.get("battery", "stock") != "stock")
 
 	# 7. ACCESSORIES (8 toggleable freestyle add-ons)
 	if hp.conventional:
@@ -933,7 +964,7 @@ static func _apply_frame_module(mod_root: Node3D, hp: Dictionary, frame_def: Par
 
 
 static func _apply_motors_module(mod_root: Node3D, hp: Dictionary, motor_def: PartDefScript,
-		parts: Dictionary, quality_level: int) -> void:
+		parts: Dictionary, quality_level: int, tuned := false) -> void:
 	var motors: Array = hp.get("motors", [])
 	var motor_custom := bool(parts.get("motor_customized", false))
 	if motor_def == null and not motor_custom:
@@ -969,7 +1000,8 @@ static func _apply_motors_module(mod_root: Node3D, hp: Dictionary, motor_def: Pa
 				hmi.visible = false
 				hmi.set_meta("workshop_replaced_hidden", true)
 
-	var m_meshes := PartMeshes.get_motor_meshes(motor_def.part_style if motor_def != null else "2207_open")
+	var style := motor_def.part_style if motor_def != null else "2207_open"
+	var m_meshes := TuningMeshes.motor(style) if tuned else PartMeshes.get_motor_meshes(style)
 	var bell_mat := _make_pbr_shader_mat(bell_col, bell_mat_id, quality_level)
 	var crown_mat := _make_pbr_shader_mat(crown_col, "anodized_aluminum", quality_level)
 	var nut_mat := _make_pbr_shader_mat(nut_col, "brushed_metal", quality_level)
@@ -1186,9 +1218,10 @@ static func _resolve_prop_corner_color(parts: Dictionary, corner: String, is_fro
 
 
 static func _apply_battery_module(mod_root: Node3D, hp: Dictionary, batt_def: PartDefScript,
-		parts: Dictionary, quality_level: int) -> void:
+		parts: Dictionary, quality_level: int, tier: String = "") -> void:
 	var batt_custom := bool(parts.get("batt_customized", false))
-	if batt_def == null and not batt_custom:
+	var tuned := tier != "" and tier != "stock"
+	if batt_def == null and not batt_custom and not tuned:
 		return
 
 	var base_sz: Vector3 = hp.get("batt_size", Vector3(0.042, 0.034, 0.082))
@@ -1219,6 +1252,24 @@ static func _apply_battery_module(mod_root: Node3D, hp: Dictionary, batt_def: Pa
 		title_line = "FPV PACK"
 		spec_line = "%dS %dmAh" % [cells, mah]
 
+	match tier:
+		"lipo_4s_1500":
+			pack_sz = base_sz * Vector3(.94,.82,.92)
+			title_line = "AGILE 4S"
+			spec_line = "4S 1500mAh LiPo"
+		"lipo_6s_1300":
+			pack_sz = base_sz * Vector3(1.02,1.04,1.02)
+			title_line = "RACE 6S"
+			spec_line = "6S 1300mAh 130C"
+		"lipo_6s_2200":
+			pack_sz = base_sz * Vector3(1.08, 1.16, 1.15)
+			title_line = "FREESTYLE+"
+			spec_line = "6S 2200mAh LiPo"
+		"liion_6s2p_8400":
+			pack_sz = base_sz * Vector3(1.3,1.25,1.32)
+			title_line = "ENDURANCE"
+			spec_line = "6S2P 8400mAh Li-Ion"
+
 	# Hide native battery & straps to prevent z-fighting
 	for raw_mi in hp.get("native_battery", []):
 		if raw_mi is MeshInstance3D and is_instance_valid(raw_mi):
@@ -1226,7 +1277,7 @@ static func _apply_battery_module(mod_root: Node3D, hp: Dictionary, batt_def: Pa
 			hmi.visible = false
 			hmi.set_meta("workshop_replaced_hidden", true)
 
-	var b_meshes := PartMeshes.build_battery_meshes(pack_sz)
+	var b_meshes := TuningMeshes.battery(pack_sz, tier) if tuned else PartMeshes.build_battery_meshes(pack_sz)
 	var holder := Node3D.new()
 	holder.name = "ModBatteryAssembly"
 	# Seat bottom of pack cleanly on top of deck_top_y (zero floating!)
@@ -1286,6 +1337,11 @@ static func _apply_battery_module(mod_root: Node3D, hp: Dictionary, batt_def: Pa
 	var xt_mi := _spawn_mesh(holder, "ModBattery_xt60", b_meshes["xt60"] as ArrayMesh, Vector3.ZERO)
 	xt_mi.material_override = _get_xt60_mat()
 	xt_mi.set_meta("workshop_protected_zone", "protected_tech")
+	if tuned:
+		for key in ["positive", "negative"]:
+			var lead := _spawn_mesh(holder, "ModBattery_" + key, b_meshes[key], Vector3.ZERO)
+			lead.material_override = _make_pbr_shader_mat(Color("C52D23") if key == "positive" else Color("1B2025"), "tpu_rubber", quality_level)
+			lead.set_meta("workshop_preserve_material", true)
 
 
 static func _apply_camera_module(mod_root: Node3D, hp: Dictionary, preset_idx: int,
@@ -1338,6 +1394,93 @@ static func _apply_camera_module(mod_root: Node3D, hp: Dictionary, preset_idx: i
 	var l_mi := _spawn_mesh(cam_pivot, "ModCam_lens", c_meshes["lens"] as ArrayMesh, Vector3.ZERO)
 	l_mi.material_override = _make_lens_mat_for_mesh(l_mi)
 	l_mi.set_meta("workshop_protected_zone", "protected_lens")
+
+
+## The Freestyle GLBs batch the stock buckles and radome rings with chassis
+## hardware, and the receiver crossbar with the video masts. Swap only the
+## index buffers for these two meshes. Never edit the shared imported resource.
+static func _sync_freestyle_trim(model: Node3D, hp: Dictionary, video: bool, pack: bool) -> void:
+	if not video and not pack and not hp.has("trim_nodes"):
+		return
+	if not hp.has("trim_nodes"):
+		hp.trim_nodes = []
+		for node in model.find_children("Uman_Freestyle_*", "MeshInstance3D", true, false):
+			var mi := node as MeshInstance3D
+			var mast := str(mi.name).ends_with("_antenna_mast")
+			if not mast and not str(mi.name).ends_with("_metal"):
+				continue
+			if mi.mesh != null and mi.mesh.get_surface_count() == 1:
+				hp.trim_nodes.append({"node": mi, "mast": mast, "variants": {0: mi.mesh}})
+	for part in hp.trim_nodes:
+		var mi := part.node as MeshInstance3D
+		var key := int(video) + (2 if pack and not part.mast else 0)
+		if not part.variants.has(key):
+			var source := part.variants[0] as Mesh
+			var arrays := source.surface_get_arrays(0)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			var keep := PackedInt32Array()
+			var xf := _rel_xf(mi, model, Transform3D.IDENTITY)
+			var top: float = hp.batt_center.y + hp.batt_size.y * .5
+			for i in range(0, indices.size(), 3):
+				var p := xf * ((verts[indices[i]] + verts[indices[i+1]] + verts[indices[i+2]]) / 3.0)
+				if part.mast:
+					# Retain the low receiver bar and the GPS base on the 7-inch frame.
+					if p.y > hp.frame_mid_y * .85 and not (hp.preset_index == 12 and p.z < hp.rear_z * .79):
+						continue
+				elif video and p.y > top and p.z > hp.batt_size.z * .55:
+					continue
+				elif pack and p.y > hp.deck_top_y + .001 and p.y < top and absf(p.z - hp.batt_center.z) < hp.batt_size.z * .45:
+					continue
+				keep.append(indices[i])
+				keep.append(indices[i+1])
+				keep.append(indices[i+2])
+			if keep.is_empty():
+				continue
+			arrays[Mesh.ARRAY_INDEX] = keep
+			var trim := ArrayMesh.new()
+			trim.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			trim.surface_set_material(0, source.surface_get_material(0))
+			part.variants[key] = trim
+		mi.mesh = part.variants[key]
+		if part.mast and video:
+			mi.visible = true
+			mi.remove_meta("workshop_replaced_hidden")
+
+
+static func _apply_link_module(mod_root: Node3D, hp: Dictionary, link: String) -> void:
+	var thermal := link == "thermal_flir"
+	for mi in hp.native_camera if thermal else hp.native_antenna:
+		if is_instance_valid(mi):
+			mi.visible = false
+			mi.set_meta("workshop_replaced_hidden", true)
+	var holder := Node3D.new()
+	var scale_factor := clampf(float(hp.span) / .302, .6, 1.8)
+	if thermal:
+		holder.name = "ModCameraTiltPivot"
+		holder.position = hp.cam_pos
+		holder.position.y = float(hp.frame_mid_y)
+		holder.rotation_degrees.x = GameSettings.get_camera_tilt(int(hp.preset_index))
+	else:
+		holder.name = "ModFiberSpool" if link == "fiber_spool" else "ModAntennaAssembly"
+		holder.position = hp.ant_pos
+		holder.position.y = hp.frame_mid_y
+		if link == "fiber_spool":
+			holder.position.z += .006 * scale_factor
+	holder.scale = Vector3.ONE * scale_factor * .001
+	mod_root.add_child(holder)
+	var meshes := TuningMeshes.link(link)
+	var colors := {"graphite":"222B36", "alloy":"8593A5", "fiber":"D49239", "brass":"E2A858",
+			"accent":"54DECF" if link == "digital_o3" else "FF702C", "glass":"272039"}
+	for key in meshes:
+		var mi := _spawn_mesh(holder, ("ModCam_" if thermal else "ModAnt_") + key, meshes[key], Vector3.ZERO)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(colors[key])
+		mat.metallic = .8 if key in ["alloy", "brass"] else .38
+		mat.roughness = .44 if key == "graphite" else .26
+		mi.material_override = _make_lens_mat_for_mesh(mi) if key == "glass" else mat
+		mi.set_meta("workshop_protected_zone", "protected_lens" if key == "glass" else ("camera_housing" if thermal else "antenna"))
+		mi.set_meta("workshop_preserve_material", true)
 
 
 static func _apply_antenna_module(mod_root: Node3D, hp: Dictionary, ant_def: PartDefScript,

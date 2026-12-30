@@ -98,6 +98,7 @@ var chain_briefing_pending: bool = false
 const COMBAT_TIME_LIMIT := 1200.0
 ## Small set of menu-only preferences (haptics, defaults, ...).
 var menu_settings := {"haptics_enabled": true, "drone_preset": 10,
+		"mp_callsign": "", "mp_mode": "", "mp_relay_url": "",
 		"stock_fleet_order_v4": false,
 		"freestyle_paint": {},
 		"selected_mode": PlayMode.TUTORIAL, "selected_mission": 1, "selected_special": 0,

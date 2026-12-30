@@ -69,6 +69,7 @@ var _connecting: bool = false
 var _gdsync_bound: bool = false
 var _rpc_exposed: bool = false
 var _host_client_id: int = -1
+var _started_room := ""
 var _pending_map_id: String = "airport"
 var _pending_mode_id: String = GAME_MODE_FREESTYLE
 
@@ -214,7 +215,7 @@ func _load_saved_prefs() -> void:
 	if saved_mode in [MODE_ONLINE, MODE_RELAY, MODE_LAN]:
 		connection_mode = saved_mode
 	else:
-		connection_mode = MODE_LAN
+		connection_mode = default_mode
 	var saved_url := str(Global.menu_settings.get("mp_relay_url", WsRelayClientScript.DEFAULT_RELAY_URL)).strip_edges()
 	relay_url = WsRelayClientScript.normalize_relay_url(saved_url)
 	var saved_name: String = str(Global.menu_settings.get("mp_callsign", "")).strip_edges()
@@ -305,16 +306,16 @@ func get_peer_design_code(target_peer_id: String) -> String:
 
 
 func connect_to_server(mode_override: String = "", relay_url_override: String = "") -> void:
+	if _connected or _connecting:
+		disconnect_from_server(false)
 	if not mode_override.strip_edges().is_empty() or not relay_url_override.strip_edges().is_empty():
 		save_prefs(callsign, mode_override, relay_url_override)
-	if is_connected_to_server() or _connecting:
-		disconnect_from_server(false)
 
 	if connection_mode == MODE_RELAY:
 		var ws := _ensure_ws_relay()
 		_connecting = true
 		_connected = false
-		last_status = _tx("Підключення до WSS релея...", "Connecting to WSS Relay...")
+		last_status = _tx("Запуск релея (до 90 с)…", "Starting relay (up to 90 s)…")
 		connection_changed.emit(false, last_status)
 		ws.call("connect_to_relay", relay_url, callsign, Global.drone_preset, get_local_design_code(Global.drone_preset))
 		return
@@ -347,6 +348,7 @@ func connect_to_server(mode_override: String = "", relay_url_override: String = 
 
 
 func disconnect_from_server(emit_sig: bool = true) -> void:
+	_started_room = ""
 	if _ws_relay != null and is_instance_valid(_ws_relay):
 		_ws_relay.call("disconnect_from_relay", false)
 	var gs: Node = _gdsync()
@@ -422,7 +424,15 @@ func join_room(code: String) -> void:
 		error_received.emit(_tx("Спочатку підключіться до сервера", "Connect to the server first"))
 		return
 	var clean_code: String = code.strip_edges().to_upper()
-	if clean_code.length() < 3:
+	var address := ""
+	if connection_mode == MODE_LAN and clean_code.contains("@"):
+		address = clean_code.get_slice("@", 1).strip_edges()
+		clean_code = clean_code.get_slice("@", 0).strip_edges()
+		if not address.get_slice(":", 0).is_valid_ip_address() or address.count(":") > 1 \
+				or (address.contains(":") and not address.get_slice(":", 1).is_valid_int()):
+			error_received.emit(_tx("Формат: K7P2@192.168.1.5", "Format: K7P2@192.168.1.5"))
+			return
+	if clean_code.length() != 4:
 		error_received.emit(_tx("Введіть 4-значний код кімнати", "Enter a 4-character room code"))
 		return
 	if connection_mode == MODE_RELAY:
@@ -433,10 +443,18 @@ func join_room(code: String) -> void:
 	if gs == null:
 		return
 	_push_local_player_meta()
+	if not address.is_empty():
+		var port := int(address.get_slice(":", 1)) if address.contains(":") else 42400
+		if port < 42400 or port >= 42420:
+			error_received.emit(_tx("Порт LAN: 42400–42419", "LAN port: 42400–42419"))
+			return
+		gs.call("lobby_join_address", clean_code, address.get_slice(":", 0), port)
+		return
 	gs.call("lobby_join", clean_code, "")
 
 
 func leave_room() -> void:
+	_started_room = ""
 	if connection_mode == MODE_RELAY:
 		if _ws_relay != null and is_connected_to_server():
 			_ws_relay.call("leave_room")
@@ -457,9 +475,11 @@ func start_match(map_id: String, mode_id: String) -> void:
 	if not FullVersion.allows(MapRegistryScript.get_unlock_id(canonical_map)):
 		FullVersion.show_offer()
 		return
-	if not is_room_host():
+	if not is_room_host() or _started_room == room_code():
 		return
 	active_match_mode = canonical_mode
+	_pending_map_id = canonical_map
+	_pending_mode_id = canonical_mode
 	if connection_mode == MODE_RELAY:
 		if _ws_relay != null:
 			_ws_relay.call("start_match", canonical_map, canonical_mode)
@@ -469,7 +489,9 @@ func start_match(map_id: String, mode_id: String) -> void:
 		return
 	gs.call("lobby_set_data", "map_id", canonical_map)
 	gs.call("lobby_set_data", "mode_id", canonical_mode)
-	gs.call("call_func_all", Callable(self, "_rpc_start_match"), canonical_map, canonical_mode)
+	# Queue the remote start before the host begins loading a large level.
+	gs.call("call_func", Callable(self, "_rpc_start_match"), canonical_map, canonical_mode)
+	_rpc_start_match(canonical_map, canonical_mode)
 
 
 func send_drone_state(state: Dictionary) -> void:
@@ -483,7 +505,9 @@ func send_drone_state(state: Dictionary) -> void:
 	if gs == null:
 		return
 	var my_id: int = int(gs.call("get_client_id"))
-	gs.call("call_func_unreliable", Callable(self, "_rpc_drone_state"), my_id, callsign, state)
+	# GD-Sync's unreliable channel requires a cloud key, absent in LAN-only builds.
+	var method := "call_func" if connection_mode == MODE_LAN else "call_func_unreliable"
+	gs.call(method, Callable(self, "_rpc_drone_state"), my_id, callsign, state)
 
 
 func send_match_event(ev: Dictionary) -> void:
@@ -515,11 +539,15 @@ func _rpc_match_event(sender_id: int, sender_name: String, ev: Dictionary) -> vo
 
 
 func _rpc_start_match(map_id: String, mode_id: String) -> void:
+	if not is_in_room() or _started_room == room_code():
+		return
 	var canonical_map: String = MapRegistryScript.normalize_id(map_id)
 	var canonical_mode: String = normalize_mode_id(mode_id)
 	if not FullVersion.allows(MapRegistryScript.get_unlock_id(canonical_map)):
+		leave_room()
 		FullVersion.show_offer()
 		return
+	_started_room = room_code()
 	active_match_mode = canonical_mode
 	match_started.emit(canonical_map, canonical_mode)
 	launch_scene_for_match(canonical_map, canonical_mode)
@@ -549,8 +577,10 @@ func launch_scene_for_match(map_id: String, mode_id: String) -> void:
 		tree.paused = false
 		var sl := get_node_or_null("/root/SceneLoader")
 		if sl != null and sl.has_method("start_level_load"):
-			sl.call("start_level_load", scene_path, canonical_map, Global.play_mode,
-					Global.combat_mission, Global.get_difficulty_name(), false)
+			if not sl.call("start_level_load", scene_path, canonical_map, Global.play_mode,
+					Global.combat_mission, Global.get_difficulty_name(), false):
+				leave_room()
+				error_received.emit(_tx("Не вдалося завантажити мапу", "Could not load map"))
 		else:
 			tree.call_deferred("change_scene_to_file", scene_path)
 
@@ -566,6 +596,7 @@ func _on_ws_connected(assigned_peer_id: String) -> void:
 
 
 func _on_ws_disconnected(_reason: String) -> void:
+	_started_room = ""
 	var was_active := _connected or _connecting
 	_connecting = false
 	_connected = false
@@ -603,7 +634,8 @@ func _on_ws_left_room() -> void:
 
 
 func _on_ws_match_started(map_id: String, mode_id: String, _code: String) -> void:
-	_rpc_start_match(map_id, mode_id)
+	if _code == room_code():
+		_rpc_start_match(map_id, mode_id)
 
 
 func _on_ws_peer_state(pid: String, pname: String, state: Dictionary) -> void:
@@ -698,6 +730,7 @@ func _on_gs_connection_failed(err: int) -> void:
 
 
 func _on_gs_disconnected() -> void:
+	_started_room = ""
 	var was_active: bool = _connected or _connecting
 	_connected = false
 	_connecting = false
@@ -756,8 +789,10 @@ func _on_gs_lobby_join_failed(_lobby_name: String, err: int) -> void:
 	error_received.emit(msg)
 
 
-func _on_gs_client_joined(_cid: int) -> void:
+func _on_gs_client_joined(cid: int) -> void:
 	_rebuild_current_room()
+	if is_room_host() and _started_room == room_code() and str(cid) != peer_id:
+		_gdsync().call("call_func_on", cid, Callable(self, "_rpc_start_match"), _pending_map_id, _pending_mode_id)
 
 
 func _on_gs_client_left(cid: int) -> void:
@@ -781,6 +816,7 @@ func _on_gs_lobby_data_changed(_key: String, _value: Variant) -> void:
 
 
 func _on_gs_kicked(reason: String) -> void:
+	_started_room = ""
 	current_room = {}
 	_host_client_id = -1
 	room_updated.emit({})
@@ -788,6 +824,8 @@ func _on_gs_kicked(reason: String) -> void:
 
 
 func _on_gs_lobbies_received(lobbies: Array) -> void:
+	if not _connected or connection_mode == MODE_RELAY:
+		return
 	var normalized: Array = []
 	for raw in lobbies:
 		if not (raw is Dictionary):
@@ -805,5 +843,7 @@ func _on_gs_lobbies_received(lobbies: Array) -> void:
 			"player_count": cnt,
 			"max_players": limit,
 		})
+	if not normalized.is_empty() and normalized == public_rooms:
+		return
 	public_rooms = normalized
 	rooms_listed.emit(public_rooms)

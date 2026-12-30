@@ -1076,6 +1076,15 @@ func lobby_join(name : String, password : String = "") -> void:
 	else:
 		_request_processor.create_join_lobby_request(name, password)
 
+## Direct LAN fallback for networks that filter UDP discovery broadcasts.
+func lobby_join_address(code: String, address: String, port: int) -> void:
+	if not _connection_controller.is_local(): return
+	_session_controller.set_lobby_data(code, "")
+	_local_server.connect_lobby(code, "", address, port)
+
+func local_lobby_port() -> int:
+	return _local_server.local_lobby_port
+
 ## Closes the lobby you are currently in, blocking any new players from joining. The lobby will still be visible when using [method get_public_lobbies].
 func lobby_close() -> void:
 	if !_connection_controller.valid_connection(): return
