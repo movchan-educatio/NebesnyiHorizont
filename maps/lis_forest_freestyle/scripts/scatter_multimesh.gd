@@ -8,6 +8,9 @@ const SCATTER_JSON := "res://maps/lis_forest_freestyle/scatter_transforms.json"
 const PROTO_DIR := "res://maps/lis_forest_freestyle/meshes/"
 const VegAssetsScript := preload("res://scripts/util/vegetation_assets.gd")
 const CHUNK_SIZE: float = 85.0
+# Each boulder has ~26k triangles. Keep its batch bounds tight so that one
+# visible rock doesn't submit a whole hillside to the GPU.
+const BOULDER_CHUNK_SIZE := 40.0
 const CONIFERS := ["pine_tall", "pine_mid", "pine_slim", "fir_dense"]
 
 const VIS_RANGE := {
@@ -262,6 +265,8 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 	# Tree crowns and trunks span several hundred metres. A larger cell
 	# amortizes both draws while preserving small cells for the undergrowth.
 	var cell_size := 160.0 if CONIFERS.has(mid) else CHUNK_SIZE
+	if mid == "boulder_01":
+		cell_size = BOULDER_CHUNK_SIZE
 	var buckets: Dictionary = {}
 	for e in entries:
 		if e.size() < 5:
@@ -533,7 +538,7 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 		if wy <= -11.2:
 			continue
 		var s := rng.randf_range(0.7, 1.8)
-		var key := Vector2i(floori(wx / 240.0), floori(wz / 240.0))
+		var key := Vector2i(floori(wx / BOULDER_CHUNK_SIZE), floori(wz / BOULDER_CHUNK_SIZE))
 		if not rock_buckets.has(key):
 			rock_buckets[key] = []
 		rock_buckets[key].push_back(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * 0.78, s)), Vector3(wx, wy - 0.18, wz)))
@@ -605,14 +610,14 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 	spawn_bucket_mm.call("fir", tree_meshes, tree_buckets, 1000.0 if eco_or_low_ext else 1250.0)
 	spawn_bucket_mm.call("grass", grass_meshes, grass_buckets, 120.0 if eco_or_low_ext else 155.0)
 	spawn_bucket_mm.call("boulders", rock_meshes, rock_buckets, 220.0 if eco_or_low_ext else 280.0)
-	_build_forest_enrichment(exclusions, height_fn, river_x_fn, river_hw_fn, eco_or_low_ext)
+	_build_forest_enrichment(exclusions, height_fn, river_x_fn, river_hw_fn, eco_or_low_ext, tree_meshes[0])
 
 
 ## Enriches Lis with lush mixed-species density: extra inner conifers, broadleaf deciduous
 ## oaks/birches along clearings & river slopes, dense woodland ferns, shrubs, and mossy boulders.
 ## Uses mm_rich_* naming so QA's mm_ext_fir_* (1440) invariant stays 100% intact.
 func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
-		river_x_fn: Callable, river_hw_fn: Callable, eco_or_low: bool) -> void:
+		river_x_fn: Callable, river_hw_fn: Callable, eco_or_low: bool, ridge_mesh: Mesh) -> void:
 	var map_root := get_parent()
 	if map_root == null:
 		return
@@ -696,7 +701,6 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 
 	# 1B. Dense outer mountain-ridge spruce stands (uses mm_rich_ridge_* so QA's mm_ext_fir_* == 1440 stays exact!)
 	var extra_ridge_n: int = 960 if eco_or_low else 1400
-	var ridge_mesh: ArrayMesh = _ridge_fir()
 	var ridge_buckets: Dictionary = {}
 	var placed_r := 0
 	var tries_r := 0
@@ -792,12 +796,12 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 	for vt: Dictionary in veg_trees:
 		if String(vt.get("name", "")).begins_with("oak"):
 			broadleaf.append(vt)
+	var placed_d := 0
 	if not broadleaf.is_empty():
 		var dec_target: int = 440 if eco_or_low else 620
 		var dec_buckets: Array[Dictionary] = []
 		for _bi in range(broadleaf.size()):
 			dec_buckets.append({})
-		var placed_d := 0
 		var tries_d := 0
 		while placed_d < dec_target and tries_d < dec_target * 9:
 			tries_d += 1
@@ -879,6 +883,7 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 		var sc_hi := float(uspec[3])
 		var vrange := float(uspec[4])
 		var sink := float(uspec[5])
+		var cell_size := BOULDER_CHUNK_SIZE if uid == "boulder_01" else 140.0
 		var ubuckets: Dictionary = {}
 		var u_placed := 0
 		var u_tries := 0
@@ -894,7 +899,7 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 			var sc := rng.randf_range(sc_lo, sc_hi)
 			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.82, 1.18), sc)),
 					Vector3(wx, wy - sink, wz))
-			var cell := Vector2i(floori(wx / 140.0), floori(wz / 140.0))
+			var cell := Vector2i(floori(wx / cell_size), floori(wz / cell_size))
 			if not ubuckets.has(cell):
 				ubuckets[cell] = []
 			(ubuckets[cell] as Array).append(xf)
@@ -924,5 +929,5 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 			chunk_count += 1
 			instance_count += list.size()
 	print("[LIS] forest enrichment: +%d conifers, +%d broadleaf trees, plus lush undergrowth & mossy boulders" % [
-		placed_c, 0 if broadleaf.is_empty() else (240 if eco_or_low else 380)
+		placed_c, placed_d
 	])

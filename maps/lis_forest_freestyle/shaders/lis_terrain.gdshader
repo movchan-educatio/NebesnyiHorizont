@@ -56,6 +56,14 @@ vec2 rot_uv(vec2 p) {
 	return vec2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80);
 }
 
+vec3 cliff_layer(sampler2D tex, vec3 p, vec3 dx, vec3 dy, vec3 weights, float scale) {
+	float side = 0.078 * scale;
+	float top = 0.072 * scale;
+	return textureGrad(tex, p.zy * side, dx.zy * side, dy.zy * side).rgb * weights.x
+			+ textureGrad(tex, p.xz * top, dx.xz * top, dy.xz * top).rgb * weights.y
+			+ textureGrad(tex, p.xy * side, dx.xy * side, dy.xy * side).rgb * weights.z;
+}
+
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -74,16 +82,6 @@ void fragment() {
 	vec3 col_floor = mix(texture(tex_floor, wuv).rgb, texture(tex_floor, wuv_far).rgb, blend_far) * floor_tint;
 	vec3 col_moss = mix(texture(tex_moss, wuv * 0.74).rgb, texture(tex_moss, wuv_far * 0.82).rgb, blend_far) * moss_tint;
 
-	// True 3D triplanar rock projection eliminates stretched triangular textures on cliffs & banks.
-	vec3 bw = pow(abs(wn), vec3(4.0));
-	bw /= max(bw.x + bw.y + bw.z, 0.0001);
-	vec2 cuv_x = vec2(v_world.z, v_world.y) * 0.078;
-	vec2 cuv_y = v_world.xz * 0.072;
-	vec2 cuv_z = vec2(v_world.x, v_world.y) * 0.078;
-	vec3 col_cliff = (texture(tex_cliff, cuv_x).rgb * bw.x
-			+ texture(tex_cliff, cuv_y).rgb * bw.y
-			+ texture(tex_cliff, cuv_z).rgb * bw.z) * cliff_tint;
-
 	// Organic multi-octave FBM biome variation (eliminates geometric sine bands & sharp polygon seams).
 	float f_broad = fbm3(v_world.xz * 0.014 + vec2(3.7, -5.1));
 	float f_med = fbm3(v_world.xz * 0.055 + vec2(-18.4, 12.6));
@@ -97,11 +95,15 @@ void fragment() {
 	float slope = clamp(wn.y, 0.0, 1.0);
 	float dirt_n = f_med * 0.62 + (1.0 - f_broad) * 0.38;
 	float dirt_mask = smoothstep(0.52, 0.78, dirt_n) * smoothstep(0.82, 0.94, slope);
-	if (has_dirt_tex) {
-		vec3 col_dirt = mix(texture(tex_dirt, v_world.xz * 0.13).rgb,
-				texture(tex_dirt, wuv_far * 1.6).rgb, 0.35) * dirt_tint;
+	// Take derivatives before branching to preserve mip selection at mask edges.
+	vec3 dx = dFdx(v_world);
+	vec3 dy = dFdy(v_world);
+	if (has_dirt_tex && dirt_mask > 0.0) {
+		float far_scale = 0.031 * 1.6;
+		vec3 col_dirt = mix(textureGrad(tex_dirt, v_world.xz * 0.13, dx.xz * 0.13, dy.xz * 0.13).rgb,
+				textureGrad(tex_dirt, wuv_far * 1.6, rot_uv(dx.xz) * far_scale, rot_uv(dy.xz) * far_scale).rgb, 0.35) * dirt_tint;
 		ground = mix(ground, col_dirt, dirt_mask * 0.52);
-	} else {
+	} else if (!has_dirt_tex) {
 		ground = mix(ground, ground * vec3(1.10, 0.94, 0.76), dirt_mask * 0.34);
 	}
 
@@ -116,9 +118,26 @@ void fragment() {
 	ground = mix(ground, dirt_tint * 0.68, bank_earth * 0.45);
 
 	float rock_w = clamp(max(rock_slope, shore_rock * 0.78), 0.0, 1.0);
-	// Subtle moss ledges clinging to upward-angled cracks in cliff faces.
-	vec3 mossy_cliff = mix(col_cliff, col_moss * 0.82, smoothstep(0.55, 0.82, f_med) * smoothstep(0.35, 0.72, slope) * 0.48);
-	vec3 col = mix(ground, mossy_cliff, rock_w);
+	float nrm_fade = 1.0 - smoothstep(50.0, 230.0, dist);
+	vec3 col = ground;
+	vec3 n_blend = vec3(0.5, 0.5, 1.0);
+	if (nrm_fade > 0.0 && rock_w < 1.0) {
+		float floor_scale = 0.092 * 1.4;
+		n_blend = textureGrad(tex_floor_nor, wuv * 1.4, dx.xz * floor_scale, dy.xz * floor_scale).rgb;
+	}
+	// Skip all six triplanar samples where the rock layer has zero weight.
+	if (rock_w > 0.0) {
+		vec3 bw = wn * wn;
+		bw *= bw;
+		bw /= max(bw.x + bw.y + bw.z, 0.0001);
+		vec3 col_cliff = cliff_layer(tex_cliff, v_world, dx, dy, bw, 1.0) * cliff_tint;
+		vec3 mossy_cliff = mix(col_cliff, col_moss * 0.82, smoothstep(0.55, 0.82, f_med) * smoothstep(0.35, 0.72, slope) * 0.48);
+		col = mix(ground, mossy_cliff, rock_w);
+		if (nrm_fade > 0.0) {
+			vec3 n_cliff = cliff_layer(tex_cliff_nor, v_world, dx, dy, bw, 1.2);
+			n_blend = mix(n_blend, n_cliff, rock_w);
+		}
+	}
 
 	// Subtle macro tonal variation across hillsides so large ridges look lush and organic.
 	col *= mix(0.86, 1.14, f_broad * 0.65 + f_med * 0.35);
@@ -142,12 +161,6 @@ void fragment() {
 	col = mix(col, haze_col, clamp(ridge_t * ridge_haze_strength, 0.0, 0.42));
 
 	// Distance-faded triplanar rock + ground micro-normals.
-	float nrm_fade = 1.0 - smoothstep(50.0, 230.0, dist);
-	vec3 n_floor = texture(tex_floor_nor, wuv * 1.4).rgb;
-	vec3 n_cliff = texture(tex_cliff_nor, cuv_x * 1.2).rgb * bw.x
-			+ texture(tex_cliff_nor, cuv_y * 1.2).rgb * bw.y
-			+ texture(tex_cliff_nor, cuv_z * 1.2).rgb * bw.z;
-	vec3 n_blend = mix(n_floor, n_cliff, rock_w);
 	float nrm_keep = clamp(nrm_fade * (1.0 - max(wet_shore, puddle_w) * 0.60), 0.0, 1.0);
 	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), n_blend, nrm_keep);
 	NORMAL_MAP_DEPTH = 0.82;
