@@ -358,8 +358,8 @@ var _last_hit_fx_ms := 0
 var _dust: CPUParticles3D = null
 static var _dust_quad: QuadMesh = null
 var _track_mats: Array[StandardMaterial3D] = []
-static var _track_texture: ImageTexture = null
-static var _wheel_texture: ImageTexture = null
+const TRACK_TEXTURE := preload("res://Assets/vehicles/field_track.png")
+const WHEEL_TEXTURE := preload("res://Assets/vehicles/field_wheel.png")
 static var _vehicle_normal: NoiseTexture2D = null
 static var _vehicle_camo: NoiseTexture2D = null
 static var _scene_cache: Dictionary = {}
@@ -927,7 +927,7 @@ func _build_from_model(path: String, target: float) -> bool:
 			or OS.has_environment("MOBILE_UI"):
 		_setup_mobile_lod_proxy(size)
 	if variant == "" and (kind == Kind.APC or kind == Kind.TRUCK or kind == Kind.SAM):
-		_setup_running_gear(size)
+		_setup_running_gear()
 	_muzzle_height = clampf(size.y * 0.82, 1.4, 3.0)
 	_half_len = maxf(size.z * 0.5, 2.0)
 
@@ -1094,11 +1094,8 @@ func _update_mobile_lod(delta: float) -> void:
 	_apply_visual_lod(next_lod)
 
 
-## Give every vehicle a weathered, theatre-appropriate finish.  Textured models
-## keep their detail but get a green/olive tint; untextured low-poly meshes get
-## a matte camo base.  A triplanar noise normal adds rivets/paint relief without
-## requiring UVs (the BMP/BTR have none), which is what made them look like
-## plastic toys.
+## Keep authored UVs and normal maps together. Only plain fallback surfaces
+## need a generated triplanar material.
 func _apply_vehicle_style(model: Node3D) -> void:
 	# Authored variants with a deliberate high-contrast paint scheme (the
 	# cruise missile must read against green terrain) keep their GLB materials.
@@ -1136,27 +1133,23 @@ func _apply_vehicle_style(model: Node3D) -> void:
 				mat = StandardMaterial3D.new()
 			if neg_det or (source is StandardMaterial3D and (source as StandardMaterial3D).cull_mode == BaseMaterial3D.CULL_DISABLED):
 				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-			if mat.albedo_texture != null:
-				mat.albedo_color = tint
-				if variant != "":
-					# Authored UV-textured variants keep their own UVs (no triplanar).
-					mat.roughness = clampf(maxf(mat.roughness, 0.55), 0.55, 0.92)
-					mat.metallic = minf(mat.metallic, 0.35)
-					mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-					mesh.set_surface_override_material(s, mat)
-					continue
+			if source != null and source.resource_name.begins_with("FieldArmor_"):
+				mat.albedo_texture = FieldVisuals.ARMOR_PAINT
+			if mat.albedo_texture != null or mat.vertex_color_use_as_albedo or kind == Kind.BMP:
+				if mat.albedo_texture != FieldVisuals.ARMOR_PAINT:
+					mat.albedo_color *= Color.WHITE.lerp(tint, 0.25)
+				if mat.roughness >= 0.1:
+					mat.roughness = clampf(mat.roughness, 0.48, 0.91)
+					mat.metallic = minf(mat.metallic, 0.65 if mat.metallic_texture else 0.28)
+				mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				mesh.set_surface_override_material(s, mat)
+				continue
+			if mat.albedo_color.v < 0.13:
+				# Tracks, tyres, grilles and vision blocks stay dark.
+				mat.albedo_color = Color(0.055, 0.06, 0.055)
 			else:
-				var base := Color(0.3, 0.3, 0.3)
-				if source is StandardMaterial3D:
-					base = (source as StandardMaterial3D).albedo_color
-				if base.v < 0.13:
-					# Tracks, tyres, grilles and vision blocks stay dark.
-					mat.albedo_color = Color(0.055, 0.06, 0.055)
-				else:
-					mat.albedo_texture = _vehicle_camo_texture()
-					mat.albedo_color = tint
-					mat.uv1_triplanar = true
-					mat.uv1_scale = Vector3(0.32, 0.32, 0.32)
+				mat.albedo_texture = _vehicle_camo_texture()
+				mat.albedo_color = tint
 			mat.roughness = clampf(maxf(mat.roughness, 0.62), 0.62, 0.94)
 			mat.metallic = maxf(mat.metallic, 0.08)
 			mat.normal_enabled = true
@@ -1212,27 +1205,25 @@ static func _vehicle_camo_texture() -> NoiseTexture2D:
 
 
 func _setup_track_belts() -> void:
-	if _track_texture == null:
-		_track_texture = _make_track_texture()
 	# The T-72 GLB is centered on the muzzle-to-rear span, not the contact patch.
-	# Measured local bounds of the bottom 25 cm of each imported chassis.
-	var length := 5.28 if kind == Kind.TANK else 5.78
-	var center := Vector3(0.01, 0.15, 1.32) if kind == Kind.TANK else Vector3(0.156, 0.15, -0.055)
-	var half_span := 1.58 if kind == Kind.TANK else 1.74
-	var width := 0.56 if kind == Kind.TANK else 0.47
+	# Keep the animated belt inside the straight section of each track.
+	var length := 4.94 if kind == Kind.TANK else 4.65
+	var center := Vector3(0.01, 0.08, 1.32) if kind == Kind.TANK else Vector3(0.10, 0.08, 0.26)
+	var half_span := 1.58 if kind == Kind.TANK else 1.65
+	var width := 0.56 if kind == Kind.TANK else 0.38
 	for side in [-1.0, 1.0]:
 		var belt := MeshInstance3D.new()
 		belt.name = "TrackBelt_%s" % ("L" if side < 0 else "R")
 		var mesh := BoxMesh.new()
-		mesh.size = Vector3(width, 0.28, length)
+		mesh.size = Vector3(width, 0.155, length)
 		belt.mesh = mesh
 		belt.position = center + Vector3.RIGHT * side * half_span
 		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = _track_texture
-		mat.albedo_color = Color(0.62, 0.64, 0.58)
+		mat.albedo_texture = TRACK_TEXTURE
+		mat.albedo_color = Color(0.84, 0.83, 0.81)
 		mat.roughness = 0.92
 		mat.metallic = 0.35
-		mat.uv1_scale = Vector3(maxf(1.0, length * 1.1), 5.0, 1.0)
+		mat.uv1_scale = Vector3(length * 2.1, 1.0, 1.0)
 		mat.uv1_offset = Vector3(0, 0, 0)
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		belt.material_override = mat
@@ -1242,42 +1233,14 @@ func _setup_track_belts() -> void:
 		_flash_mesh.append(belt)
 
 
-static func _make_track_texture() -> ImageTexture:
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.035, 0.038, 0.034, 1.0))
-	for y in range(64):
-		if y % 8 < 2:
-			for x in range(64):
-				img.set_pixel(x, y, Color(0.13, 0.14, 0.12, 1.0))
-		elif y % 8 == 4:
-			for x in range(0, 64, 8):
-				img.set_pixel(x, y, Color(0.20, 0.21, 0.18, 1.0))
-				img.set_pixel(x + 1, y, Color(0.16, 0.17, 0.15, 1.0))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
-
-
-## Wheeled running gear for BTR-90 / Tigr.  The source GLBs merge all wheels
-## into the hull mesh, so a slightly larger animated tyre + spoked rim is laid
-## over each axle.  The tyre bottom sits exactly on Y=0, the same contact plane
-## the GLB was normalised to.
-
-
-func _setup_running_gear(size: Vector3) -> void:
-	if _wheel_texture == null:
-		_wheel_texture = _make_wheel_texture()
-	var radius := 0.56
-	var width := 0.34
-	var axles: Array[float] = []
-	var half_x := size.x * 0.37
-	if kind == Kind.TRUCK:
-		radius = 0.49
-		width = 0.30
-		axles = [-size.z * 0.29, size.z * 0.29]
-	else:
-		# BTR-90: four axles per side.
-		axles = [-size.z * 0.31, -size.z * 0.10,
-				size.z * 0.10, size.z * 0.31]
+func _setup_running_gear() -> void:
+	# Axle centres in the normalized GLB frame. Both cylinder caps use the
+	# lower half of the atlas. Keep each cap just outside the static tyre.
+	var truck := kind == Kind.TRUCK
+	var radius := 0.73 if truck else 0.82
+	var width := 0.47 if truck else 0.50
+	var half_x := 1.20 if truck else 1.81
+	var axles := [-2.34, 1.73] if truck else [-2.64, -0.88, 1.42, 3.19]
 	_wheel_radius = radius
 	for side in [-1.0, 1.0]:
 		for axle in axles:
@@ -1300,8 +1263,8 @@ func _add_wheel(pos: Vector3, radius: float, width: float, is_front: bool = fals
 	# Cylinder axis is +Y; rotate it onto the axle (+X).
 	mesh.rotation.z = PI * 0.5
 	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = _wheel_texture
-	mat.albedo_color = Color(0.55, 0.56, 0.52)
+	mat.albedo_texture = WHEEL_TEXTURE
+	mat.albedo_color = Color.WHITE
 	mat.roughness = 0.86
 	mat.metallic = 0.16
 	mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
@@ -1313,36 +1276,6 @@ func _add_wheel(pos: Vector3, radius: float, width: float, is_front: bool = fals
 	if is_front:
 		_front_wheels.append(pivot)
 	_flash_mesh.append(mesh)
-
-
-static func _make_wheel_texture() -> ImageTexture:
-	var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.045, 0.047, 0.042, 1.0))
-	var center := Vector2(64.0, 64.0)
-	for y in range(128):
-		for x in range(128):
-			var d := Vector2(x - center.x, y - center.y).length()
-			if d > 63.0:
-				continue
-			# Tyre wall and tread.
-			if d > 46.0:
-				var tread := 0.055 if int((atan2(y - 64, x - 64) + PI) * 14.0) % 2 == 0 else 0.10
-				img.set_pixel(x, y, Color(tread, tread + 0.006, tread - 0.004, 1.0))
-			elif d > 31.0:
-				# Steel rim with a dark recess.
-				var rim := 0.24 + 0.10 * (1.0 - (d - 31.0) / 15.0)
-				img.set_pixel(x, y, Color(rim, rim * 1.02, rim * 0.96, 1.0))
-			else:
-				# Eight bright spokes and a dark hub.
-				var ang := atan2(y - 64, x - 64)
-				var spoke := absf(sin(ang * 4.0))
-				if spoke > 0.72:
-					img.set_pixel(x, y, Color(0.48, 0.50, 0.45, 1.0))
-				elif d < 9.0:
-					img.set_pixel(x, y, Color(0.30, 0.31, 0.28, 1.0))
-				else:
-					img.set_pixel(x, y, Color(0.10, 0.105, 0.095, 1.0))
-	return ImageTexture.create_from_image(img)
 
 
 func _setup_dust() -> void:
@@ -3342,6 +3275,7 @@ func _animate(delta: float) -> void:
 			var side_sign := -1.0 if i == 0 else 1.0
 			var track_v := belt_speed + side_sign * _yaw_vel * 1.35
 			var off: Vector3 = mat.uv1_offset
+			off.x = fposmod(off.x - track_v * delta * 0.7, 1.0)
 			off.y = fposmod(off.y - track_v * delta * 0.9, 1.0)
 			mat.uv1_offset = off
 	if _barrel != null:

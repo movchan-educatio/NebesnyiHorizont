@@ -32,6 +32,7 @@ func _ready() -> void:
 
 func _run() -> void:
 	await _test_net()
+	_check_unit_finishes()
 	for kind in [Vehicle.Kind.TANK, Vehicle.Kind.BMP, Vehicle.Kind.APC]:
 		_check_cage(kind)
 	var truck := Vehicle.new()
@@ -72,6 +73,47 @@ func _run() -> void:
 		rig.free()
 	print("[TacticalAssets] failures=", failures)
 	get_tree().quit(1 if failures else 0)
+
+
+func _check_unit_finishes() -> void:
+	for variant in ["assault", "heavy", "sniper", "shotgun", "ew_rifle"]:
+		var rig := DetailedSoldierRig.new()
+		add_child(rig)
+		_check(rig.setup_rig(0, variant), variant + " rig")
+		_check(rig.find_child("TeamPatch", true, false) == null, variant + " neutral vest")
+		var cover := false
+		var panel := false
+		for part: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
+			for i in part.mesh.get_surface_count():
+				var mat := part.get_active_material(i) as StandardMaterial3D
+				if mat == null:
+					continue
+				if mat.resource_name == "KnitFaceCover":
+					cover = mat.vertex_color_use_as_albedo and mat.albedo_texture != null
+				elif mat.resource_name == "StitchedLoopPanel":
+					panel = mat.albedo_texture != null
+		_check(cover, variant + " baked knit shading")
+		_check(panel or variant == "sniper", variant + " neutral stitched panel")
+		rig.free()
+	for kind in [Vehicle.Kind.TANK, Vehicle.Kind.BMP, Vehicle.Kind.APC, Vehicle.Kind.TRUCK]:
+		var vehicle := Vehicle.new()
+		vehicle.kind = kind
+		vehicle.hostile = true
+		add_child(vehicle)
+		var painted := false
+		for part: MeshInstance3D in vehicle._vehicle_model.find_children("*", "MeshInstance3D", true, false):
+			if part.name == &"CopeCage":
+				continue
+			for i in part.mesh.get_surface_count():
+				var mat := part.get_active_material(i) as StandardMaterial3D
+				if mat == null or mat.albedo_texture == null or not mat.vertex_color_use_as_albedo:
+					continue
+				if kind == Vehicle.Kind.BMP and mat.albedo_texture != Vehicle.FieldVisuals.ARMOR_PAINT:
+					continue
+				if not mat.uv1_triplanar:
+					painted = true
+		_check(painted, "Baked hull UVs %d" % kind)
+		vehicle.free()
 
 
 func _check_cage(kind: int) -> void:

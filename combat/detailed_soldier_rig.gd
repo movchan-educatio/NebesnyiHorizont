@@ -18,7 +18,6 @@ const CUAS_MODELS := {
 	"ew_rifle": "res://Assets/combat/infantry_ew_rifle.glb",
 }
 const HEIGHT := 2.26
-const EnemyMarkingsScript = preload("res://combat/enemy_markings.gd")
 const WEAPON_BONE_NAME := "Line01_028"
 ## Authored infantry clips (baked into the new GLBs). The procedural clips below
 ## remain as a fallback for the legacy merged/spetsnaz soldiers.
@@ -152,7 +151,7 @@ const RIFLE_UP := Vector3(-0.495606, 0.859139, -0.127496)
 const RIFLE_MUZZLE_OFFSET := 0.4867
 
 
-func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
+func setup_rig(_team_id: int = -1, model_variant: String = "") -> bool:
 	if _ready_ok:
 		return true
 	variant = normalize_variant_id(model_variant)
@@ -240,13 +239,6 @@ func setup_rig(team_id: int = -1, model_variant: String = "") -> bool:
 		_apply_base_pose()
 		_build_rifle_prop()
 	_capture_rest_heights()
-	if team_id == 0:
-		_build_team_patch(team_id)
-	elif not _legacy_spetsnaz and QualityManager.get_active_level() != QualityManager.Level.LOW:
-		# The shoulder marking is a separate one-draw mesh per soldier.  On the
-		# 60 FPS profiles the squad is seen from 20+ m, so skip it and keep the
-		# draw budget for the body mesh.  Spetsnaz carries authored shoulder patches.
-		EnemyMarkingsScript.mark_infantry(self)
 	scale = Vector3.ONE * 1.8
 	_ready_ok = true
 	if (OS.get_name() == "iOS" or OS.has_feature("mobile") \
@@ -450,27 +442,6 @@ func _build_procedural_rifle() -> void:
 	muzzle.name = "Muzzle"
 	muzzle.position = Vector3(0.0, 0.0, -0.60)
 	rifle_pivot.add_child(muzzle)
-
-
-func _build_team_patch(team_id: int) -> void:
-	var color := Color(0.95, 0.56, 0.12)
-	if team_id == 0:
-		color = Color(0.25, 0.55, 1.0)
-	elif team_id == 1:
-		color = Color(1.0, 0.28, 0.20)
-	var patch := MeshInstance3D.new()
-	patch.name = "TeamPatch"
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.075, 0.040, 0.008)
-	patch.mesh = mesh
-	patch.position = Vector3(0.02, 1.34, -0.088)
-	patch.rotation_degrees = Vector3(-6.0, 180.0, 0.0)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = 0.8
-	patch.material_override = mat
-	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(patch)
 
 
 func set_walk(phase: float, stride: float) -> void:

@@ -1,6 +1,7 @@
 extends VisibleOnScreenNotifier3D
 ## Presentation only. Never gate simulation, target visibility to AI or scoring.
 const SURFACE := preload("res://shaders/combat_surface.gdshader")
+const ARMOR_PAINT := preload("res://Assets/vehicles/field_armor.png")
 const LEVELS := ["res://sceneries/LisLevel.tscn", "res://sceneries/AirportLevel.tscn",
 		"res://sceneries/RuinsLevel.tscn"]
 
@@ -124,12 +125,13 @@ static func finish_model(level: Node, model: Node3D, tint: Color, hull_height: f
 static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
 		soldier: bool, ground: bool, force_double := false) -> Material:
 	var tag := src.resource_name.to_lower()
+	var armor := tag.begins_with("fieldarmor_")
 	var lens := tag.contains("optic") or tag.contains("glass") or tag.contains("lamp") \
 			or tag.contains("window") or tag.contains("szyby") or tag.contains("light") \
-			or src.roughness < 0.1
+			or (not soldier and src.roughness < 0.1)
 	var rubber := tag.contains("rubber") or tag.contains("track") or tag.contains("tire_") \
 			or (tag == "tire" and not src.resource_path.contains("btr8_carrier"))
-	var fabric := soldier and src.metallic < 0.1 and src.roughness >= 0.85 and not tag.contains("helmet")
+	var fabric := soldier and src.metallic < 0.1 and src.roughness >= 0.85
 	var metal := tag.contains("steel") or tag.contains("gunmetal") \
 			or (src.metallic > 0.25 and src.metallic_texture == null)
 	var color := src.albedo_color
@@ -143,13 +145,19 @@ static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
 		if force_double:
 			glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 		return glass
-	if rubber:
-		color *= Color(0.55, 0.58, 0.61)
+	if armor:
+		color = Color.WHITE
+	elif rubber:
+		color *= Color(0.76, 0.74, 0.70)
+	elif ground and src.albedo_texture != null:
+		# Preserve the value range of the baked paint and the neutral tyre sidewalls.
+		color *= Color.WHITE.lerp(tint, 0.38)
 	elif color.v > 0.15:
 		color *= tint
 	var mat := ShaderMaterial.new()
 	mat.shader = SURFACE
-	mat.set_shader_parameter(&"paint", src.albedo_texture)
+	mat.set_shader_parameter(&"paint", ARMOR_PAINT if armor else src.albedo_texture)
+	mat.set_shader_parameter(&"paint_scale", Vector2(src.uv1_scale.x, src.uv1_scale.y))
 	mat.set_shader_parameter(&"use_vertex_color", src.vertex_color_use_as_albedo)
 	mat.set_shader_parameter(&"grain", grain)
 	mat.set_shader_parameter(&"relief", src.normal_texture)
@@ -157,10 +165,15 @@ static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
 	mat.set_shader_parameter(&"orm", src.roughness_texture)
 	mat.set_shader_parameter(&"tint", color)
 	mat.set_shader_parameter(&"fabric", fabric)
-	mat.set_shader_parameter(&"projected", not soldier and src.albedo_texture == null)
-	mat.set_shader_parameter(&"dust", 0.33 if ground else 0.0)
-	mat.set_shader_parameter(&"rough", 0.91 if fabric or rubber else (0.61 if metal else 0.77))
-	mat.set_shader_parameter(&"metal", 0.0 if rubber else (0.61 if metal else 0.12))
+	mat.set_shader_parameter(&"projected", not soldier and not armor and src.albedo_texture == null)
+	mat.set_shader_parameter(&"dust", 0.24 if ground else 0.0)
+	var rough := clampf(src.roughness, 0.24, 0.86)
+	if rubber:
+		rough = 0.91
+	elif metal:
+		rough = clampf(rough, 0.38, 0.63)
+	mat.set_shader_parameter(&"rough", rough)
+	mat.set_shader_parameter(&"metal", 0.0 if rubber else minf(src.metallic, 0.76))
 	return mat
 
 
