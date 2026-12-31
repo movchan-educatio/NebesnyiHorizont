@@ -673,9 +673,11 @@ func _ground_floating_freestyle_structures() -> void:
 			seated_count += 1
 
 		# Step 2: Check actual mesh bottom vertices against exact ground directly underneath each vertex.
-		# If any leg / abutment hangs >0.14m above the slope, pull that foot straight into the terrain!
+		# Only the bottom 1.25 m can be extended. UV and normal seams share
+		# positions, so sample each footprint once per structure.
 		var xf_inv: Transform3D = xf.affine_inverse()
 		var foot_band_y: float = wb.position.y + clampf(wb.size.y * 0.24, 0.65, 1.85)
+		var foot_heights: Dictionary[Vector2, float] = {}
 		var mesh_changed: bool = false
 		var surf_count := arr_mesh.get_surface_count()
 		var surf_arrays: Array = []
@@ -684,26 +686,29 @@ func _ground_floating_freestyle_structures() -> void:
 		for s: int in range(surf_count):
 			var arrays: Array = arr_mesh.surface_get_arrays(s)
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var world_verts := xf * verts
 			var surf_changed: bool = false
 			var mod_idxs := PackedInt32Array()
 			var mod_pos := PackedVector3Array()
 			for vi: int in range(verts.size()):
-				var wp: Vector3 = xf * verts[vi]
-				if wp.y <= foot_band_y:
-					var vg: float = _sample_ground_for_structure(scatter_node, wp.x, wp.z)
-					if vg > -900.0 and vg > -10.8:
-						var v_gap: float = wp.y - vg
-						if v_gap > 0.12 and v_gap < 14.0:
-							var rel_above_min: float = maxf(wp.y - wb.position.y, 0.0)
-							if rel_above_min <= 1.25:
-								wp.y = vg - 0.65
-								var local_p := xf_inv * wp
-								verts[vi] = local_p
-								if use_cache:
-									mod_idxs.append(vi)
-									mod_pos.append(local_p)
-								surf_changed = true
-								extended_verts += 1
+				var wp := world_verts[vi]
+				if wp.y > foot_band_y or wp.y - wb.position.y > 1.25:
+					continue
+				var xz := Vector2(wp.x, wp.z)
+				if not foot_heights.has(xz):
+					foot_heights[xz] = _sample_ground_for_structure(scatter_node, wp.x, wp.z)
+				var vg := foot_heights[xz]
+				var v_gap := wp.y - vg
+				if vg <= -10.8 or v_gap <= 0.12 or v_gap >= 14.0:
+					continue
+				wp.y = vg - 0.65
+				var local_p := xf_inv * wp
+				verts[vi] = local_p
+				if use_cache:
+					mod_idxs.append(vi)
+					mod_pos.append(local_p)
+				surf_changed = true
+				extended_verts += 1
 			if surf_changed:
 				arrays[Mesh.ARRAY_VERTEX] = verts
 				if use_cache:

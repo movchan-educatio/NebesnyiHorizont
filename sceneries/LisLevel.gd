@@ -789,9 +789,11 @@ var _ground_y_cache: Dictionary = {}
 ## answers (deck for spawn markers, river bank for the guard).
 func _find_ground_y(x: float, z: float, overhead_y: float = 1.0e20) -> float:
 	var use_cache := overhead_y >= 1.0e20
-	var cell := Vector2i(int(round(x * 0.5)), int(round(z * 0.5)))
-	if use_cache and _ground_y_cache.has(cell):
-		return float(_ground_y_cache[cell])
+	var cell := Vector2i.ZERO
+	if use_cache:
+		cell = Vector2i(roundi(x * 0.5), roundi(z * 0.5))
+		if _ground_y_cache.has(cell):
+			return float(_ground_y_cache[cell])
 	var space := get_world_3d().direct_space_state
 	if space == null:
 		return DEFAULT_SPAWN.y
@@ -800,55 +802,44 @@ func _find_ground_y(x: float, z: float, overhead_y: float = 1.0e20) -> float:
 		ground_root = _map_instance.get_node_or_null("Terrain")
 	if ground_root == null:
 		ground_root = get_node_or_null("MapRoot")
-	var exclude: Array[RID] = []
-	var drone := get_node_or_null("Drone")
-	if drone is CollisionObject3D:
-		exclude.append((drone as CollisionObject3D).get_rid())
-	var tree := get_tree()
-	if tree != null:
-		for grp in ["drone", "combat_target", "enemy_infantry", "enemy_vehicle", "kamikaze_drone"]:
-			for n in tree.get_nodes_in_group(grp):
-				if n is CollisionObject3D:
-					var rid := (n as CollisionObject3D).get_rid()
-					if not exclude.has(rid):
-						exclude.append(rid)
 	var query := PhysicsRayQueryParameters3D.create(
-			Vector3(x, 400.0, z), Vector3(x, -200.0, z))
-	query.collision_mask = 1
-	query.exclude = exclude
-	for _i in range(16):
+			Vector3(x, 400.0, z), Vector3(x, -200.0, z), 1)
+	# The ray already skips every non-terrain hit below. Exclude the drone
+	# up front because guard probes run directly above it. Other actors only
+	# matter when they actually intersect this ray.
+	var exclude: Array[RID] = []
+	var drone := get_node_or_null("Drone") as CollisionObject3D
+	if drone != null:
+		exclude.append(drone.get_rid())
+		query.exclude = exclude
+	var remaining := 16
+	while remaining > 0:
 		var hit := space.intersect_ray(query)
 		if hit.is_empty():
 			if use_cache:
 				_ground_y_cache[cell] = DEFAULT_SPAWN.y
 			return DEFAULT_SPAWN.y
 		var collider: Object = hit.get("collider")
-		var is_map_hit := ground_root == null
-		if ground_root != null and collider is Node:
-			var col_node := collider as Node
-			is_map_hit = col_node == ground_root or ground_root.is_ancestor_of(col_node)
-		if is_map_hit:
+		var body := collider as CollisionObject3D
+		var actor := body != null and (body.is_in_group("drone") or body.is_in_group("combat_target") \
+				or body.is_in_group("enemy_infantry") or body.is_in_group("enemy_vehicle") \
+				or body.is_in_group("kamikaze_drone"))
+		var is_map_hit := ground_root == null or (body != null and \
+				(body == ground_root or ground_root.is_ancestor_of(body)))
+		if is_map_hit and not actor:
 			var y_hit := (hit["position"] as Vector3).y
-			if y_hit > overhead_y and _is_overhead_structure(collider):
-				# Bridge deck / trestle above the drone: keep the ray going so
-				# the aircraft is not teleported up onto the roadway.
-				if collider is CollisionObject3D:
-					var deck_rid := (collider as CollisionObject3D).get_rid()
-					if not exclude.has(deck_rid):
-						exclude.append(deck_rid)
-						query.exclude = exclude
-						continue
-				break
-			if use_cache:
-				_ground_y_cache[cell] = y_hit
-			return y_hit
-		if collider is CollisionObject3D:
-			var hit_rid := (collider as CollisionObject3D).get_rid()
-			if not exclude.has(hit_rid):
-				exclude.append(hit_rid)
-				query.exclude = exclude
-				continue
-		break
+			# Continue below overhead decks so the drone can fly under bridges.
+			if y_hit <= overhead_y or not _is_overhead_structure(collider):
+				if use_cache:
+					_ground_y_cache[cell] = y_hit
+				return y_hit
+		if body == null or exclude.has(body.get_rid()):
+			break
+		exclude.append(body.get_rid())
+		query.exclude = exclude
+		# Actors must not consume the retry budget for stacked structures.
+		if not actor:
+			remaining -= 1
 	return DEFAULT_SPAWN.y
 
 

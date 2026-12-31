@@ -201,21 +201,25 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 		clear_radius: float = 8.5) -> int:
 	if scatter_node == null or gates_node == null:
 		return 0
+	const HALF_LENGTH := 12.0
+	const CORRIDOR_RADIUS := 5.5
 	var gate_list: Array[Dictionary] = []
 	for ch in gates_node.get_children():
 		if ch is Marker3D:
 			var m := ch as Marker3D
 			var r := float(m.get_meta("radius", 4.6))
 			var fwd := -m.global_transform.basis.z.normalized()
-			var p_a := m.global_position - fwd * 12.0
-			var p_b := m.global_position + fwd * 12.0
+			var p_a := m.global_position - fwd * HALF_LENGTH
+			var p_b := m.global_position + fwd * HALF_LENGTH
 			var seg_a := Vector2(p_a.x, p_a.z)
 			var seg_b := Vector2(p_b.x, p_b.z)
+			var center_radius := maxf(clear_radius, r + 3.8)
+			var reach := maxf(center_radius, HALF_LENGTH + CORRIDOR_RADIUS)
 			gate_list.append({
 				"pos": m.global_position,
 				"xz": Vector2(m.global_position.x, m.global_position.z),
-				"r_clear": maxf(clear_radius, r + 3.8),
-				"r_clear_sq": maxf(clear_radius, r + 3.8) * maxf(clear_radius, r + 3.8),
+				"r_clear_sq": center_radius * center_radius,
+				"reach_sq": reach * reach,
 				"r_gate": r,
 				"p_a": p_a,
 				"p_b": p_b,
@@ -246,10 +250,14 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 			var wpos := mmi_xf * inst_xf.origin
 			var wxz := Vector2(wpos.x, wpos.z)
 			for g in gate_list:
+				# Reject distant gates before projecting onto their approach segments.
+				var dist_sq := wxz.distance_squared_to(g["xz"] as Vector2)
+				if dist_sq > float(g["reach_sq"]):
+					continue
 				var gpos: Vector3 = g["pos"]
 				var gr: float = float(g["r_gate"])
 				var hit_center := false
-				if wxz.distance_squared_to(g["xz"] as Vector2) < float(g["r_clear_sq"]):
+				if dist_sq < float(g["r_clear_sq"]):
 					# Clear ground props near gate and conifers whose trunk/crown overlaps gate elevation
 					if gpos.y - gr - 3.8 <= wpos.y + tree_h and wpos.y <= gpos.y + gr + 2.5:
 						hit_center = true
@@ -260,7 +268,7 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 					var ab_len_sq := seg_ab.length_squared()
 					var t := clampf((wxz - seg_a).dot(seg_ab) / ab_len_sq, 0.0, 1.0) if ab_len_sq > 0.001 else 0.5
 					var c3: Vector3 = (g["p_a"] as Vector3).lerp(g["p_b"] as Vector3, t)
-					if wxz.distance_to(Vector2(c3.x, c3.z)) < 5.5:
+					if wxz.distance_to(Vector2(c3.x, c3.z)) < CORRIDOR_RADIUS:
 						if c3.y - 3.8 <= wpos.y + tree_h and wpos.y <= c3.y + 3.8:
 							hit_corridor = true
 				if hit_center or hit_corridor:

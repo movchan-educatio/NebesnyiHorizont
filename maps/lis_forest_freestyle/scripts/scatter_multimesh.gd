@@ -646,6 +646,20 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 				var c := wb.get_center()
 				avoid_pts.append(Vector3(c.x, c.z, maxf(wb.size.x, wb.size.z) * 0.35 + 6.0))
 
+	# Only test nearby structures. Include the largest clearance used below
+	# when indexing circles so candidates on cell boundaries see both sides.
+	const CELL := 48.0
+	const RIDGE_PAD := 5.0
+	var obstacles := {}
+	for ap in avoid_pts:
+		var r := ap.z + RIDGE_PAD
+		for ix in range(floori((ap.x - r) / CELL), floori((ap.x + r) / CELL) + 1):
+			for iz in range(floori((ap.y - r) / CELL), floori((ap.y + r) / CELL) + 1):
+				var key := Vector2i(ix, iz)
+				if not obstacles.has(key):
+					obstacles[key] = []
+				obstacles[key].append(ap)
+
 	var sample_y := func(wx: float, wz: float) -> float:
 		if absf(wx) <= 296.0 and absf(wz) <= 296.0:
 			var gy := _sample_terrain_grid(wx, wz)
@@ -661,7 +675,10 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 		for r_val in exclusions:
 			if (r_val as Rect2).grow(pad).has_point(Vector2(wx, wz)):
 				return false
-		for ap: Vector3 in avoid_pts:
+		var key := Vector2i(floori(wx / CELL), floori(wz / CELL))
+		if not obstacles.has(key):
+			return true
+		for ap: Vector3 in obstacles[key]:
 			var dx := wx - ap.x
 			var dz := wz - ap.y
 			var rr := ap.z + pad
@@ -710,7 +727,7 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 		var wz := rng.randf_range(-875.0, 875.0)
 		if maxf(absf(wx), absf(wz)) < 306.0:
 			continue
-		if not spot_clear.call(wx, wz, 5.0, false):
+		if not spot_clear.call(wx, wz, RIDGE_PAD, false):
 			continue
 		var wy := float(height_fn.call(wx, wz))
 		if wy <= -10.8:
