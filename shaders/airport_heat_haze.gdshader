@@ -24,7 +24,7 @@ void fragment() {
 
 	// Subtle rising thermal shimmer waves hugging the horizon.
 	float w1 = sin(UV.x * 75.3982 + TIME * shimmer_speed * 0.9) * 0.5 + 0.5;
-	float w2 = sin(UV.x * 138.2301 - UV.y * 16.0 + TIME * shimmer_speed * 1.45) * 0.5 + 0.5;
+	float w2 = sin(UV.x * 138.2301 - UV.y * (14.0 + 4.0 * w1) + TIME * shimmer_speed * 1.45) * 0.5 + 0.5;
 	float shimmer = mix(1.0, 0.76 + 0.30 * w1 + 0.14 * w2, shimmer_strength * h_band);
 
 	vec3 view_dir = normalize(v_world - CAMERA_POSITION_WORLD);

@@ -454,7 +454,10 @@ func _fit_round(size: Vector3, powered: bool) -> void:
 		_exhaust.scale_amount_max = 2.1
 		_exhaust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var fade := Gradient.new()
-		fade.colors = PackedColorArray([Color(0.97, 0.86, 0.65, 0.7), Color(0.53, 0.54, 0.52, 0)])
+		fade.offsets = PackedFloat32Array([0.0, 0.16, 0.62, 1.0])
+		fade.colors = PackedColorArray([Color(1, 0.91, 0.68, 0.75), Color(0.72, 0.66, 0.56, 0.54),
+				Color(0.60, 0.61, 0.61, 0.16), Color(0.53, 0.54, 0.52, 0)])
+		_exhaust.scale_amount_curve = preload("res://scripts/util/particle_profiles.gd").expansion().curve
 		_exhaust.color_ramp = fade
 		add_child(_exhaust)
 	_exhaust.position.z = size.y

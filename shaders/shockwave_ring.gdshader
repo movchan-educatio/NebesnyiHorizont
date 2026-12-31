@@ -13,7 +13,8 @@ uniform vec4 dust_color : source_color = vec4(0.62, 0.54, 0.43, 1.0);
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
-	if (r >= 0.98) {
+	float ring_r = mix(0.22, 0.88, progress);
+	if (r >= 0.98 || r < ring_r - 0.46 || r > ring_r + 0.36) {
 		discard;
 	}
 
@@ -22,7 +23,6 @@ void fragment() {
 			+ 0.018 * cos(ang * 13.0 - seed * 1.3);
 	float rw = r + wobble;
 
-	float ring_r = mix(0.22, 0.88, progress);
 	float delta_r = rw - ring_r;
 
 	// Crisp hot leading lip fading rapidly in the first 45% of expansion.
@@ -37,11 +37,11 @@ void fragment() {
 	float d_skirt = (rw - skirt_center) / skirt_width;
 	float dust_band = exp(-(d_skirt * d_skirt));
 	float ang_noise = 0.78 + 0.22 * sin(ang * 9.0 + seed * 1.7 + rw * 12.0);
-	float dust_term = dust_band * ang_noise * 0.68;
+	float dust_term = dust_band * ang_noise * (0.54 + 0.28 * smoothstep(0.1, 0.55, progress));
 
 	float edge_mask = (1.0 - smoothstep(0.84, 0.98, r)) * smoothstep(0.05, 0.16, r);
 	float env_in = smoothstep(0.0, 0.08, progress);
-	float env_out = pow(max(1.0 - progress, 0.0001), 1.6);
+	float env_out = pow(max(1.0 - progress, 0.0001), 1.32);
 	float envelope = env_in * env_out;
 
 	float color_mix = clamp(hot_term * 1.35, 0.0, 1.0);

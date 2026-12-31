@@ -995,6 +995,9 @@ static func _burning_barrel(root: Node3D, p: Vector2) -> void:
 	light.light_color = Color(1.0, 0.55, 0.24)
 	light.shadow_enabled = false
 	root.add_child(light)
+	var tongues := DestructionFx._plume(root, "BarrelFire", 0.68, 1.15)
+	tongues.position = light.position
+	tongues.visibility_range_end = 140.0
 	# Smoke: low particles, only one emitter per yard.
 	var smoke := GPUParticles3D.new()
 	smoke.amount = 28
@@ -1013,7 +1016,8 @@ static func _burning_barrel(root: Node3D, p: Vector2) -> void:
 	pm.gravity = Vector3(0.15, 0.1, 0.05)
 	pm.scale_min = 0.4
 	pm.scale_max = 1.5
-	pm.color = Color(0.18, 0.16, 0.14, 0.22)
+	pm.color_ramp = preload("res://scripts/util/particle_profiles.gd").smoke()
+	pm.scale_curve = preload("res://scripts/util/particle_profiles.gd").expansion()
 	smoke.process_material = pm
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2.4, 2.4)
@@ -1025,7 +1029,8 @@ static func _burning_barrel(root: Node3D, p: Vector2) -> void:
 	sm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	sm.albedo_texture = FT._soft_smoke_texture()
-	sm.albedo_color = Color(0.20, 0.18, 0.16, 0.20)
+	sm.vertex_color_use_as_albedo = true
+	sm.albedo_color = Color(0.92, 0.88, 0.86, 0.35)
 	quad.material = sm
 	smoke.draw_pass_1 = quad
 	root.add_child(smoke)

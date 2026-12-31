@@ -304,7 +304,9 @@ func _apply_airport_grade() -> void:
 		if not _airport_materials_upgraded:
 			_airport_materials_upgraded = true
 			MaterialUpgrader.upgrade(self, "airport")
-		preload("res://scripts/util/map_ambience_player.gd").attach(self, "airport", -11.0, Callable(self, "_surface_h"))
+		var ambience := preload("res://scripts/util/map_ambience_player.gd").attach(self, "airport", -11.0, Callable(self, "_surface_h"))
+		if ambience != null:
+			ambience.set_hangars(HANGAR_CORRIDORS)
 		WinterSnowSystem.attach(self, Callable(self, "_surface_h"), 1.15)
 
 	if sun != null:

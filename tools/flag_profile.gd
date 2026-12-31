@@ -10,9 +10,9 @@ func _ready() -> void:
 		parent.add_child(model)
 		await get_tree().process_frame
 		var t0 := Time.get_ticks_msec()
-		var data := DroneCatalog._collect_mark_surfaces(model)
+		var data: Dictionary = DroneCatalog._collect_mark_surfaces(model)
 		var t1 := Time.get_ticks_msec()
-		var anchor := DroneCatalog._pick_mark_anchor(data["tris"], data["box"])
+		var anchor: Variant = DroneCatalog._pick_mark_anchor(data["tris"], data["box"])
 		var t2 := Time.get_ticks_msec()
 		var tris: Dictionary = data["tris"]
 		print("[PROF] preset=", idx, " collect_ms=", t1 - t0, " pick_ms=", t2 - t1,

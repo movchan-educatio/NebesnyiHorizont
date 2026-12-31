@@ -199,6 +199,7 @@ func _build_smoke_cluster(center: Vector3, radius: float) -> Node3D:
 		pm.angular_velocity_min = -32.0
 		pm.angular_velocity_max = 32.0
 		var scale_curve := Curve.new()
+		scale_curve.max_value = 1.75
 		scale_curve.add_point(Vector2(0.0, 0.42))
 		scale_curve.add_point(Vector2(0.28, 1.10))
 		scale_curve.add_point(Vector2(1.0, 1.75))
@@ -255,7 +256,8 @@ func _build_smoke_cluster(center: Vector3, radius: float) -> Node3D:
 		gp.local_coords = false
 		gp.fixed_fps = 30
 		gp.randomness = 0.28
-		gp.visibility_aabb = AABB(Vector3(-radius, -4.0, -radius), Vector3(radius * 2.0, radius * 2.2, radius * 2.0))
+		var extent := maxf(radius, puff_size + 12.0)
+		gp.visibility_aabb = AABB(Vector3(-extent, -10.0, -extent), Vector3(extent * 2.0, 44.0, extent * 2.0))
 		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		gp.process_material = _smoke_process_mat
 		gp.draw_pass_1 = quad

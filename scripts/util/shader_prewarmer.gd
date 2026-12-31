@@ -21,6 +21,9 @@ const _SHARED_SHADER_PATHS := {
 }
 
 const _MAP_SHADER_PATHS := {
+	"plume": "res://shaders/ruins_plume_fx.gdshader",
+	"barrel_fire": "res://shaders/ruins_barrel_fire.gdshader",
+	"flare": "res://maps/oil_rig/shaders/flame.gdshader",
 	"ruins_wall_weathering": "res://shaders/ruins_wall_weathering.gdshader",
 	"airport_surface_pbr": "res://shaders/airport_surface_pbr.gdshader",
 	"airport_heat_haze": "res://shaders/airport_heat_haze.gdshader",
@@ -55,6 +58,9 @@ static func _shader_specs_for_map(map_id: String) -> Array:
 		[_SHARED_SHADER_PATHS["prop_blur_disc"], {"rpm_norm": 0.5, "base_alpha": 0.05, "fpv_sweep": true}],
 		[_SHARED_SHADER_PATHS["light_shaft_additive"], {"intensity": 0.02, "depth_fade_distance": 2.4}],
 	]
+	if key in ["ruins", "oilrig"]:
+		raw_specs.append([_MAP_SHADER_PATHS["plume"], {"alpha_max": 0.02}])
+		raw_specs.append([_MAP_SHADER_PATHS["barrel_fire" if key == "ruins" else "flare"], {}])
 	match key:
 		"ruins":
 			raw_specs.append([_MAP_SHADER_PATHS["ruins_wall_weathering"], {"has_albedo_tex": false, "has_normal_tex": false, "has_rough_tex": false, "grime_height": 1.2}])

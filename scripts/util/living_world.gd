@@ -201,6 +201,7 @@ func _build_downwash() -> void:
 	_downwash.name = "RotorDownwashDust"
 	_downwash.amount = 24 if _quality == 0 else (40 if _quality == 1 else 56)
 	_downwash.lifetime = 0.85
+	_downwash.visibility_aabb = AABB(Vector3(-8, -3, -8), Vector3(16, 10, 16))
 	_downwash.local_coords = false
 	_downwash.emitting = false
 	_downwash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -228,6 +229,7 @@ func _build_downwash() -> void:
 	var rtex := GradientTexture1D.new()
 	rtex.gradient = ramp
 	pm.color_ramp = rtex
+	pm.scale_curve = preload("res://scripts/util/particle_profiles.gd").expansion()
 	_downwash.process_material = pm
 
 	if _downwash_quad_cache == null:
@@ -247,6 +249,7 @@ func _build_dust_motes() -> void:
 	_dust_motes.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_dust_motes.amount = 36
 	_dust_motes.lifetime = 2.8
+	_dust_motes.visibility_aabb = AABB(Vector3(-18, -8, -18), Vector3(36, 16, 36))
 	_dust_motes.local_coords = false
 	_dust_motes.emitting = false
 	_dust_motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -472,7 +475,8 @@ func _build_ambient_props() -> void:
 	spm.initial_velocity_max = 3.2
 	spm.scale_min = 3.0
 	spm.scale_max = 6.8
-	spm.color = Color(0.55, 0.56, 0.58, 0.30)
+	spm.color_ramp = preload("res://scripts/util/particle_profiles.gd").smoke()
+	spm.scale_curve = preload("res://scripts/util/particle_profiles.gd").expansion()
 	smoke.process_material = spm
 	if _smoke_quad_cache == null:
 		var squad := QuadMesh.new()
@@ -484,7 +488,8 @@ func _build_ambient_props() -> void:
 		smat.billboard_keep_scale = true
 		smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		smat.vertex_color_use_as_albedo = true
-		smat.albedo_color = Color(0.65, 0.66, 0.68, 0.28)
+		smat.albedo_texture = DestructionFx.create_cloud_puff_texture()
+		smat.albedo_color = Color(0.9, 0.92, 0.94, 0.48)
 		squad.material = smat
 		_smoke_quad_cache = squad
 	smoke.draw_pass_1 = _smoke_quad_cache

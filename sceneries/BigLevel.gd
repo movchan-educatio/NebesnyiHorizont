@@ -6604,12 +6604,14 @@ func _setup_audio() -> void:
 	_wind_player.bus = "Wind"
 	add_child(_wind_player)
 	_wind_player.play()
-	_ambient_env_player = AudioStreamPlayer.new()
-	_ambient_env_player.stream = CombatSfxScript.ambient_outdoor_stream()
-	_ambient_env_player.volume_db = -28.0
-	_ambient_env_player.bus = "Ambience" if AudioServer.get_bus_index("Ambience") >= 0 else "Wind"
-	add_child(_ambient_env_player)
-	_ambient_env_player.play()
+	# Never double the mission's stereo bed with the generic outdoor loop.
+	if not has_node("MapAmbiencePlayer") and not OS.has_environment("QA_NO_AMBIENT"):
+		_ambient_env_player = AudioStreamPlayer.new()
+		_ambient_env_player.stream = CombatSfxScript.ambient_outdoor_stream()
+		_ambient_env_player.volume_db = -28.0
+		_ambient_env_player.bus = "Ambience" if AudioServer.get_bus_index("Ambience") >= 0 else "Wind"
+		add_child(_ambient_env_player)
+		_ambient_env_player.play()
 	_beeper_player = AudioStreamPlayer.new()
 	_beeper_player.stream = CombatSfxScript.beeper_stream()
 	_beeper_player.volume_db = -14.0

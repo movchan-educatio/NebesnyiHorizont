@@ -1394,6 +1394,9 @@ func _setup_dust() -> void:
 	_dust.scale_amount_max = 1.65
 	_dust.emitting = false
 	_dust.mesh = _dust_quad
+	_dust.color_ramp = preload("res://scripts/util/particle_profiles.gd").fade().gradient
+	_dust.scale_amount_curve = preload("res://scripts/util/particle_profiles.gd").expansion().curve
+	_dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_dust)
 
 
@@ -4368,6 +4371,7 @@ func _spawn_cookoff_smoke() -> void:
 	var low := QualityManager.get_active_level() == QualityManager.Level.LOW
 	var plume := GPUParticles3D.new()
 	plume.name = "CookoffSmokePlume"
+	plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	plume.position = Vector3(0.0, 1.1, 0.0)
 	plume.emitting = true
 	plume.amount = 10 if low else 16
@@ -4397,6 +4401,7 @@ func _spawn_cookoff_smoke() -> void:
 	var ramp := GradientTexture1D.new()
 	ramp.gradient = grad
 	pmat.color_ramp = ramp
+	pmat.scale_curve = preload("res://scripts/util/particle_profiles.gd").expansion()
 	plume.process_material = pmat
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1.4, 1.4)

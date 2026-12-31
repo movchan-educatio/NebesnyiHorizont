@@ -388,10 +388,13 @@ static func _get_blast_proc_material() -> ParticleProcessMaterial:
 	bproc.gravity = Vector3(0.0, 1.35, 0.0)
 	bproc.damping_min = 4.5
 	bproc.damping_max = 7.5
-	bproc.lifetime_randomness = 0.22
+	bproc.lifetime_randomness = 0.32
+	bproc.angular_velocity_min = -64.0
+	bproc.angular_velocity_max = 64.0
 	bproc.scale_min = 0.45
 	bproc.scale_max = 1.10
 	var sc_curve := Curve.new()
+	sc_curve.max_value = 1.8
 	sc_curve.add_point(Vector2(0.0, 0.38))
 	sc_curve.add_point(Vector2(0.35, 0.95))
 	sc_curve.add_point(Vector2(1.0, 1.48))
@@ -430,6 +433,7 @@ static func _get_heat_proc_material() -> ParticleProcessMaterial:
 	hproc.scale_min = 0.35
 	hproc.scale_max = 0.72
 	var sc_curve := Curve.new()
+	sc_curve.max_value = 1.8
 	sc_curve.add_point(Vector2(0.0, 0.28))
 	sc_curve.add_point(Vector2(0.35, 0.95))
 	sc_curve.add_point(Vector2(1.0, 1.78))

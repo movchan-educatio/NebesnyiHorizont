@@ -32,7 +32,7 @@ func _ready() -> void:
 				continue
 			if not mi.is_visible_in_tree():
 				continue
-			var xf := DroneCatalog._model_relative_xf(model, mi)
+			var xf: Transform3D = DroneCatalog._model_relative_xf(model, mi)
 			var lb: AABB = xf * mi.mesh.get_aabb()
 			var count := 0
 			for s in range(mi.mesh.get_surface_count()):
@@ -68,7 +68,7 @@ func _ready() -> void:
 			var top_n := Vector3.ZERO
 			var top_src := ""
 			for t in all_tris:
-				var d := DroneCatalog._ray_tri(Vector3(ox, box.end.y + 1.0, oz),
+				var d: float = DroneCatalog._ray_tri(Vector3(ox, box.end.y + 1.0, oz),
 						Vector3.DOWN, t[0], t[1], t[2])
 				if d < 0.0:
 					continue

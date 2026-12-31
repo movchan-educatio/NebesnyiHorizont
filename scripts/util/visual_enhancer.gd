@@ -298,7 +298,8 @@ static func _spawn_air_dust(cam: Camera3D) -> void:
 	process.gravity = Vector3(0.0, -0.012, 0.0)
 	process.scale_min = 0.014
 	process.scale_max = 0.036
-	process.color = Color(1.0, 0.93, 0.78, 0.14)
+	process.color = Color(1.0, 0.98, 0.94, 0.44)
+	process.lifetime_randomness = 0.35
 	var ramp := Gradient.new()
 	ramp.offsets = PackedFloat32Array([0.0, 0.2, 0.8, 1.0])
 	ramp.colors = PackedColorArray([

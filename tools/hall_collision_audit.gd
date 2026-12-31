@@ -9,7 +9,7 @@ const ASSETS := ["industrial_hall.glb", "village_hall.glb", "steppe_hall.glb",
 
 func _ready() -> void:
 	for asset in ASSETS:
-		var path := "res://Assets/frontline/" + asset
+		var path: String = "res://Assets/frontline/" + asset
 		if not ResourceLoader.exists(path):
 			print("[HALLCOL] ", asset, " missing")
 			continue

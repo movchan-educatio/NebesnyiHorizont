@@ -7,6 +7,9 @@ func _ready() -> void:
 	var checked: int = 0
 	var queue: Array[String] = ["res://"]
 	var skip_dirs: Array[String] = [".git", ".godot", "addons", "test", "tools", "qa_shots", "docs", "build"]
+	if "--all-scripts" in OS.get_cmdline_user_args():
+		for folder in ["addons", "test", "tools"]:
+			skip_dirs.erase(folder)
 	var gd_files: Array[String] = []
 
 	while not queue.is_empty():

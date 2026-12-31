@@ -572,6 +572,7 @@ static func build_railway_loop_and_train(scene_root: Node3D, base_y: float = 0.0
 	var boxcar2 := _spawn_boxcar(train_node, 0.40 - 0.0660, boxcar_red, loco_dark, base_y, true)
 
 	train_node.loco = loco_node
+	loco_node.add_to_group(&"ambient_train")
 	var car_list: Array[Node3D] = [gondola1, gondola2, boxcar1, boxcar2]
 	train_node.cars = car_list
 
@@ -858,7 +859,13 @@ static func _spawn_locomotive(parent: Node3D, t: float, yellow: Material,
 	smoke.gravity = Vector3(0.0, 2.5, 0.0)
 	smoke.initial_velocity_min = 2.5
 	smoke.initial_velocity_max = 5.0
-	smoke.color = Color(0.22, 0.22, 0.22, 0.45)
+	smoke.local_coords = false
+	smoke.mesh = preload("res://combat/weapon_fx.gd")._get_smoke_quad()
+	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	smoke.scale_amount_min = 0.8
+	smoke.scale_amount_max = 1.65
+	smoke.scale_amount_curve = preload("res://scripts/util/particle_profiles.gd").expansion().curve
+	smoke.color_ramp = preload("res://scripts/util/particle_profiles.gd").smoke().gradient
 	loco.add_child(smoke)
 
 	return loco

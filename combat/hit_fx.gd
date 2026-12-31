@@ -363,7 +363,8 @@ static func _particle_burst(parent: Node3D, amount: int, lifetime: float,
 	particles.amount = amount
 	particles.lifetime = lifetime
 	particles.one_shot = true
-	particles.explosiveness = 1.0
+	particles.explosiveness = 0.94
+	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	particles.randomness = 0.45
 	particles.fixed_fps = 30
 	particles.local_coords = false
@@ -385,12 +386,17 @@ static func _particle_burst(parent: Node3D, amount: int, lifetime: float,
 		process.damping_min = 1.0
 		process.damping_max = 3.5
 		process.angle_min = 0.0
-		process.angle_max = TAU
+		process.angle_max = 360.0
+		process.lifetime_randomness = 0.24
+		process.color_ramp = preload("res://scripts/util/particle_profiles.gd").embers() if additive else preload("res://scripts/util/particle_profiles.gd").fade()
+		if not additive:
+			process.scale_curve = preload("res://scripts/util/particle_profiles.gd").expansion()
 		process.angular_velocity_min = -180.0
 		process.angular_velocity_max = 180.0
 		_process_cache[process_key] = process
 	particles.process_material = process
 	particles.draw_pass_1 = _cached_burst_quad(tex, additive)
-	particles.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
+	var reach := 0.4 + speed_max * lifetime + 0.5 * gravity.length() * lifetime * lifetime + size_max
+	particles.visibility_aabb = AABB(-Vector3.ONE * reach, Vector3.ONE * (2.0 * reach))
 	parent.add_child(particles)
 	particles.emitting = true

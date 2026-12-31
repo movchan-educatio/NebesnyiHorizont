@@ -1183,7 +1183,6 @@ func _upgrade_ruins_material(mat: StandardMaterial3D, mname: String, qlevel: int
 
 func _setup_ruins_atmosphere_fx(fx_root: Node3D) -> void:
 	_fire_lights.clear()
-	var lowspec := QualityManager.get_active_level() == QualityManager.Level.LOW
 	for i in range(BARREL_FIRES_GODOT.size()):
 		var pos: Vector3 = BARREL_FIRES_GODOT[i]
 		var fl := OmniLight3D.new()
@@ -1198,11 +1197,13 @@ func _setup_ruins_atmosphere_fx(fx_root: Node3D) -> void:
 		fl.distance_fade_begin = 140.0
 		fl.distance_fade_length = 35.0
 		fx_root.add_child(fl)
+		fl.add_to_group(&"ambient_fire")
 		_fire_lights.append(fl)
-		if not lowspec:
-			_spawn_barrel_embers(fx_root, pos, i)
+		_spawn_barrel_embers(fx_root, pos, i)
 
 	var loco := _map_instance.find_child("Train_SteamLoco", true, false) as Node3D if _map_instance != null else null
+	if loco != null:
+		loco.add_to_group(&"ambient_train")
 	if loco != null and loco.get_node_or_null("TrainHeadlampLight") == null:
 		var hl := OmniLight3D.new()
 		hl.name = "TrainHeadlampLight"
@@ -1251,7 +1252,8 @@ func _spawn_barrel_embers(parent: Node3D, pos: Vector3, idx: int) -> void:
 	var gp := GPUParticles3D.new()
 	gp.name = "BarrelEmbers_%d" % idx
 	gp.position = pos + Vector3(0.0, 0.1, 0.0)
-	gp.amount = 18
+	gp.amount = 8 if QualityManager.get_active_level() == QualityManager.Level.LOW else 18
+	gp.fixed_fps = 24
 	gp.lifetime = 2.2
 	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gp.visibility_aabb = AABB(Vector3(-4.0, -0.5, -4.0), Vector3(8.0, 10.0, 8.0))
@@ -1263,8 +1265,9 @@ func _spawn_barrel_embers(parent: Node3D, pos: Vector3, idx: int) -> void:
 		pm.initial_velocity_min = 1.4
 		pm.initial_velocity_max = 3.2
 		pm.gravity = Vector3(0.0, 0.35, 0.0)
-		pm.scale_min = 0.05
-		pm.scale_max = 0.11
+		pm.scale_min = 0.24
+		pm.scale_max = 0.64
+		pm.color_ramp = preload("res://scripts/util/particle_profiles.gd").embers()
 		_ember_pm_cache = pm
 	if _ember_quad_cache == null:
 		var em_mat := StandardMaterial3D.new()
@@ -1283,14 +1286,15 @@ func _spawn_barrel_embers(parent: Node3D, pos: Vector3, idx: int) -> void:
 		etex.fill_to = Vector2(0.95, 0.5)
 		etex.gradient = eg
 		em_mat.albedo_texture = etex
-		em_mat.albedo_color = Color(1.0, 0.62, 0.18, 0.92)
+		em_mat.vertex_color_use_as_albedo = true
+		em_mat.albedo_color = Color(1.0, 0.92, 0.72, 0.92)
 		em_mat.emission_enabled = true
 		em_mat.emission = Color(1.0, 0.56, 0.14)
 		em_mat.emission_energy_multiplier = 4.2
 		em_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		em_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		var qm := QuadMesh.new()
-		qm.size = Vector2(0.08, 0.08)
+		qm.size = Vector2(0.08, 0.13)
 		qm.material = em_mat
 		_ember_quad_cache = qm
 	gp.process_material = _ember_pm_cache

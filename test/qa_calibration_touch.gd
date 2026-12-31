@@ -56,7 +56,7 @@ func _run() -> void:
 	# 1.4 s before returning to the menu.
 	await get_tree().create_timer(0.8).timeout
 	if is_instance_valid(_cal):
-		var finished := (_cal.get("calibration_finished") == true)
+		var finished: bool = (_cal.get("calibration_finished") == true)
 		var step := int(_cal.get("calibration_step"))
 		print("[CALQA] RESULT step=", step, " finished=", finished)
 		print("[CALQA] ", "PASS" if finished else "FAIL")

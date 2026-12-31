@@ -1,7 +1,7 @@
 extends Node
 
 const MobileMenuScene := preload("res://GUI/mobile/MobileMenu.tscn")
-const PromzonaScene := preload("res://sceneries/PromzonaPlavniLevel.tscn")
+const CombatScene := preload("res://sceneries/RuinsLevel.tscn")
 const LisScene := preload("res://sceneries/LisLevel.tscn")
 const DroneWeaponControllerScript := preload("res://combat/drone_weapon_controller.gd")
 
@@ -188,7 +188,7 @@ func _run_assertions() -> void:
 	Global.menu_settings["drone_weapon"] = "shotgun"
 	Global.menu_settings["hud_scale"] = 1.0
 	HudLayoutManager.reset_all(false)
-	var prom := PromzonaScene.instantiate()
+	var prom := CombatScene.instantiate()
 	get_tree().root.add_child(prom)
 	get_tree().current_scene = prom
 	await _wait_physics(10)
@@ -326,7 +326,7 @@ func _run_captures(dir_path: String) -> void:
 	Global.special_mission = 0
 	Global.menu_settings["drone_weapon"] = "shotgun"
 	HudLayoutManager.reset_all(false)
-	var prom := PromzonaScene.instantiate()
+	var prom := CombatScene.instantiate()
 	get_tree().root.add_child(prom)
 	get_tree().current_scene = prom
 	await _wait_physics(10)

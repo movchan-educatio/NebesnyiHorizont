@@ -62,7 +62,7 @@ func _run() -> void:
 		return
 	var terrain := level.get_node_or_null("FrontlineTerrain") as Node3D
 	var follow_grass := level.get_node_or_null("FollowGrass") as MultiMeshInstance3D
-	var grass_ready := follow_grass != null and follow_grass.multimesh != null \
+	var grass_ready: bool = follow_grass != null and follow_grass.multimesh != null \
 			and follow_grass.multimesh.instance_count > 0 \
 			and not (follow_grass.get("_building") == true)
 	if not grass_ready:

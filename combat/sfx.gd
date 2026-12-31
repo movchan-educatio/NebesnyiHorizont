@@ -1287,16 +1287,31 @@ static func start_burning(parent: Node, world_position: Vector3,
 		duration: float = 26.0) -> void:
 	if DisplayServer.get_name() == "headless" or parent == null or not parent.is_inside_tree():
 		return
-	if not _can_spawn_3d_voice(false):
-		return
-	var fire := AudioStreamPlayer3D.new()
-	fire.stream = fire_stream()
-	fire.bus = "Combat"
-	_configure_3d_player(fire, -13.0, 11.0, 220.0, true)
-	_track_3d_voice(fire)
-	parent.add_child(fire)
+	# Mission ambience owns the loop on the actual flame, including moving wrecks.
+	# Keep the independent cook-off timer and legacy preview playback.
+	var fire: Node3D
+	var level := parent
+	while level and not level.has_node("MapAmbiencePlayer"):
+		level = level.get_parent()
+	if level != null:
+		if QualityManager.get_active_level() == QualityManager.Level.LOW:
+			return
+		fire = Node3D.new()
+		fire.name = "CookoffAnchor"
+		parent.add_child(fire)
+	else:
+		if not _can_spawn_3d_voice(false):
+			return
+		var voice := AudioStreamPlayer3D.new()
+		voice.stream = fire_stream()
+		voice.bus = "Combat"
+		_configure_3d_player(voice, -13.0, 11.0, 220.0, true)
+		_track_3d_voice(voice)
+		parent.add_child(voice)
+		voice.global_position = world_position
+		voice.play()
+		fire = voice
 	fire.global_position = world_position
-	fire.play()
 	var timer := Timer.new()
 	timer.wait_time = duration
 	timer.one_shot = true

@@ -12,7 +12,8 @@ uniform vec4 ripple_color : source_color = vec4(0.76, 0.86, 0.92, 1.0);
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
-	if (r >= 0.98) {
+	float r1 = mix(0.24, 0.90, progress);
+	if (r >= 0.98 || r < 0.10 || r > r1 + 0.15 || r < r1 - 0.46) {
 		discard;
 	}
 
@@ -22,9 +23,8 @@ void fragment() {
 			+ 0.005 * cos(ang * 9.0 - seed * 1.7 + TIME * 2.1);
 	float rw = r + wobble;
 
-	float r1 = mix(0.24, 0.90, progress);
-	float r2 = r1 - 0.16;
-	float r3 = r1 - 0.31;
+	float r2 = r1 - mix(0.12, 0.18, progress);
+	float r3 = r1 - mix(0.24, 0.34, progress);
 
 	float d1 = (rw - r1) / 0.036;
 	float d2 = (rw - r2) / 0.032;

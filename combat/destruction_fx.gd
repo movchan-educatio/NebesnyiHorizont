@@ -15,6 +15,7 @@ extends RefCounted
 ##   aerial     the same, but the target spins down and impacts the ground
 ##              instead of freezing at the hit altitude.
 
+const ParticleProfiles := preload("res://scripts/util/particle_profiles.gd")
 const CHAR_COLOR := Color(0.11, 0.10, 0.09)
 const FIRE_COLOR := Color(1.0, 0.48, 0.10, 1.0)
 const SMOKE_COLOR := Color(0.20, 0.19, 0.18, 0.55)
@@ -171,7 +172,7 @@ static func _wire_cache_cleanup() -> void:
 			_fx_cleanup_wired = true
 
 
-## Procedural 64x64 radial noise-dithered puff texture (cached once), matching
+## Procedural 48x48 radial noise-dithered puff texture (cached once), matching
 ## ExplosionSystem.ts::createCloudPuffTexture() within LOW-preset GPU memory.
 static func create_cloud_puff_texture() -> ImageTexture:
 	_wire_cache_cleanup()
@@ -191,7 +192,7 @@ static func create_cloud_puff_texture() -> ImageTexture:
 			var lobe := 0.86 + 0.14 * sin(ang * 3.0 + 0.7) * cos(ang * 2.0 - 0.4)
 			var n := rng.randf_range(-0.08, 0.08)
 			var d := clampf(r / lobe + n, 0.0, 1.0)
-			var alpha := clampf(pow(1.0 - d, 1.75), 0.0, 1.0)
+			var alpha := (1.0 - smoothstep(0.06, 1.0, d)) * (0.80 - 0.25 * d) * (1.0 - smoothstep(0.83, 0.99, r))
 			# Soft radial shading (bright core -> cooler rim) so additive & alpha puffs read cleanly
 			var shade := clampf(1.0 - d * 0.25, 0.65, 1.0)
 			img.set_pixel(x, y, Color(shade, shade, shade, alpha))
@@ -305,9 +306,9 @@ void fragment() {
 	return _shock_dome_shader
 
 
-## An 8-frame flipbook of organic flame tongues, generated once at 48px/frame.
+## An 8-frame flipbook of organic flame tongues, generated once at 32px/frame.
 ## Gaussian blobs along a swaying centreline read as fire; a static cone or a
-## per-pixel noise field never did. Total texture: 384x48 RGBA (~72 KB).
+## per-pixel noise field never did. Total texture: 256x32 RGBA (32 KiB).
 static func flame_atlas() -> ImageTexture:
 	_wire_cache_cleanup()
 	if _flame_atlas != null:
@@ -329,14 +330,16 @@ static func flame_atlas() -> ImageTexture:
 			var phase := rng.randf_range(0.0, TAU)
 			tongues.append([tx, th, tw, sway, phase])
 		for py in range(size):
-			# v = 0 at image bottom = hot base. The shader flips UV.y.
+			# v = 0 at the bottom of the atlas frame (hot base).
 			var v := 1.0 - float(py) / float(size - 1)
 			for px in range(size):
 				var u := float(px) / float(size - 1)
-				var ar := 0.0
-				var ag := 0.0
-				var ab := 0.0
-				var aa := 0.0
+				# Fuse the roots of the six tongues into one rounded incandescent core.
+				var foot := Vector2((u - 0.5) * 2.2, (v - 0.16) * 3.8)
+				var aa := 1.0 - smoothstep(0.18, 1.0, foot.length())
+				var ar := aa
+				var ag := aa * 0.96
+				var ab := aa * 0.66
 				for t in tongues:
 					var tx: float = t[0]
 					var th: float = t[1]
@@ -364,7 +367,7 @@ static func flame_atlas() -> ImageTexture:
 				if aa > 0.0001:
 					# Feather all four edges: no quad rectangle can ever show.
 					var edge := smoothstep(0.0, 0.09, u) * (1.0 - smoothstep(0.91, 1.0, u))
-					edge *= smoothstep(0.0, 0.03, v) * (1.0 - smoothstep(0.88, 1.0, v))
+					edge *= smoothstep(0.0, 0.10 + absf(u - 0.5) * 0.12, v) * (1.0 - smoothstep(0.88, 1.0, v))
 					img.set_pixel(f * size + px, py, Color(ar / aa, ag / aa,
 							ab / aa, clampf(aa * 0.92, 0.0, 1.0) * edge))
 				else:
@@ -384,27 +387,31 @@ static func _get_flame_shader() -> Shader:
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
 
-uniform sampler2D flame_atlas : source_color;
+uniform sampler2D flame_atlas : source_color, filter_linear, repeat_disable;
 uniform float fps : hint_range(1.0, 60.0) = 18.0;
 uniform float frames : hint_range(2.0, 32.0) = 8.0;
 uniform float seed_offset : hint_range(0.0, 64.0) = 0.0;
 
 void vertex() {
 	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
-		INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+		INV_VIEW_MATRIX[0] * length(MODEL_MATRIX[0].xyz), INV_VIEW_MATRIX[1] * length(MODEL_MATRIX[1].xyz), INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
 }
 
 void fragment() {
-	float idx = floor(mod(TIME * fps + seed_offset * frames, frames));
-	// The atlas is authored so UV.y=0 is the hot base; keep this orientation.
-	vec2 uv = vec2((clamp(UV.x, 0.02, 0.98) + idx) / frames, UV.y);
-	vec4 fire = texture(flame_atlas, uv);
+	float clock_phase = mod(TIME * fps + seed_offset * frames, frames);
+	float idx = floor(clock_phase);
+	float u = clamp(UV.x, 0.016, 0.984);
+	vec4 current = texture(flame_atlas, vec2((u + idx) / frames, UV.y));
+	vec4 next_frame = texture(flame_atlas, vec2((u + mod(idx + 1.0, frames)) / frames, UV.y));
+	vec4 fire = mix(current, next_frame, smoothstep(0.12, 0.88, fract(clock_phase)));
 	// Extra feather as a safety net - guarantees no square silhouette even if
 	// a future atlas is generated with harder edges.
 	float edge = smoothstep(0.0, 0.06, UV.x) * (1.0 - smoothstep(0.94, 1.0, UV.x))
 			* smoothstep(0.0, 0.04, UV.y) * (1.0 - smoothstep(0.96, 1.0, UV.y));
-	ALBEDO = fire.rgb;
-	ALPHA = fire.a * edge;
+	float core = smoothstep(0.53, 0.91, UV.y) * smoothstep(0.42, 0.85, fire.a);
+	ALBEDO = mix(fire.rgb, vec3(1.0, 0.88, 0.48), core);
+	EMISSION = ALBEDO * (0.34 + 1.1 * core);
+	ALPHA = fire.a * edge * smoothstep(0.13, 0.56, -VERTEX.z);
 }
 """
 	_flame_shader = s
@@ -549,6 +556,7 @@ static func spawn_multiphase_explosion(parent: Node, pos: Vector3, scale_factor:
 	if _can_spawn_particles(1):
 		var plume := GPUParticles3D.new()
 		plume.name = "FireballSmokePlume"
+		plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		plume.emitting = true
 		plume.one_shot = true
 		plume.explosiveness = 0.72
@@ -568,14 +576,16 @@ static func spawn_multiphase_explosion(parent: Node, pos: Vector3, scale_factor:
 		pmat.damping_min = 2.4
 		pmat.damping_max = 3.6
 		pmat.scale_min = 2.2 * s
-		pmat.scale_max = 5.4 * s
+		pmat.scale_max = 4.7 * s
+		pmat.scale_curve = preload("res://scripts/util/particle_profiles.gd").expansion()
+		pmat.lifetime_randomness = 0.23
 		var grad := Gradient.new()
 		grad.offsets = PackedFloat32Array([0.0, 0.14, 0.40, 1.0])
 		grad.colors = PackedColorArray([
 			Color(1.0, 0.92, 0.65, 0.92),
 			Color(1.0, 0.45, 0.10, 0.84),
 			Color(0.24, 0.22, 0.21, 0.68),
-			Color(0.14, 0.14, 0.14, 0.0),
+			Color(0.46, 0.45, 0.44, 0.0),
 		])
 		var ramp := GradientTexture1D.new()
 		ramp.gradient = grad
@@ -670,7 +680,8 @@ static func spawn_multiphase_explosion(parent: Node, pos: Vector3, scale_factor:
 		sparks.explosiveness = 0.95
 		sparks.amount = 14 if low else 24
 		sparks.lifetime = 0.85
-		sparks.visibility_aabb = AABB(Vector3(-16, -4, -16), Vector3(32, 24, 32))
+		sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sparks.visibility_aabb = AABB(-Vector3.ONE, Vector3.ONE * 2.0).grow(26.0 * s + 6.0)
 		var smat := ParticleProcessMaterial.new()
 		smat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 		smat.emission_sphere_radius = 0.5 * s
@@ -682,6 +693,7 @@ static func spawn_multiphase_explosion(parent: Node, pos: Vector3, scale_factor:
 		smat.damping_min = 0.8
 		smat.damping_max = 1.6
 		smat.particle_flag_align_y = true
+		smat.lifetime_randomness = 0.30
 		var sgrad := Gradient.new()
 		sgrad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
 		sgrad.colors = PackedColorArray([
@@ -854,6 +866,7 @@ class _MultiphaseDriver extends Node:
 								vel.y = absf(vel.y) * 0.25
 								vel.x *= 0.55
 								vel.z *= 0.55
+								chunk_spin[i] *= 0.44
 					chunk_pos[i] = p
 					chunk_vel[i] = vel
 					if chunk_spin[i] != Vector3.ZERO:
@@ -1173,6 +1186,7 @@ static func _plume(parent: Node3D, name: String, width: float, height: float) ->
 	fire.mesh = fquad
 	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(fire)
+	fire.add_to_group(&"ambient_fire")
 	return fire
 
 
@@ -1403,16 +1417,21 @@ static func burn(unit: Node3D, pos: Vector3, kind: String, duration: float,
 	var embers := _emitter(anchor, "WreckEmbers", 6 if _low_quality() else 12, 1.6,
 			Color(1.0, 0.46, 0.10, 1.0), _texture("spark"), 1.8, 4.5,
 			Vector3(0, -1.6, 0), 0.04, 0.11, true)
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.48, 0.12)
-	light.light_energy = 1.6 * s
-	light.omni_range = 9.0 * s
-	light.shadow_enabled = false
-	light.position = Vector3(0, 1.0, 0)
-	anchor.add_child(light)
-	var flick := anchor.create_tween().set_loops(int(maxf(1.0, duration / 0.18)))
-	flick.tween_property(light, "light_energy", 0.75 * s, 0.09)
-	flick.tween_property(light, "light_energy", 1.55 * s, 0.09)
+	if anchor.get_tree().get_node_count_in_group(&"wreck_lights") < 3:
+		var light := OmniLight3D.new()
+		light.light_color = Color(1.0, 0.48, 0.12)
+		light.light_energy = 1.6 * s
+		light.omni_range = 9.0 * s
+		light.shadow_enabled = false
+		light.position = Vector3(0, 1.0, 0)
+		light.add_to_group(&"wreck_lights")
+		light.distance_fade_enabled = true
+		light.distance_fade_begin = 80.0
+		light.distance_fade_length = 30.0
+		anchor.add_child(light)
+		var flick := anchor.create_tween().set_loops(int(maxf(1.0, duration / 0.18)))
+		flick.tween_property(light, "light_energy", 0.75 * s, 0.09)
+		flick.tween_property(light, "light_energy", 1.55 * s, 0.09)
 	var timer := Timer.new()
 	timer.one_shot = true
 	timer.wait_time = maxf(1.0, duration)
@@ -1436,6 +1455,7 @@ static func _emitter(parent: Node3D, name: String, amount: int, lifetime: float,
 		return null
 	var p := GPUParticles3D.new()
 	p.name = name
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.amount = amount
 	p.lifetime = lifetime
 	p.randomness = 0.45
@@ -1470,28 +1490,19 @@ static func _emitter(parent: Node3D, name: String, amount: int, lifetime: float,
 		mat.angular_velocity_max = 14.0
 	else:
 		mat.angle_min = 0.0
-		mat.angle_max = TAU
-		mat.angular_velocity_min = -120.0
-		mat.angular_velocity_max = 120.0
-	# Fade each particle out and shrink it near the end of its life instead of
-	# popping it out at full size; this is what separates fire from balloons.
-	var curve := Curve.new()
-	curve.add_point(Vector2(0.0, 1.0))
-	curve.add_point(Vector2(0.45, 0.85))
-	curve.add_point(Vector2(1.0, 0.10))
-	var curve_tex := CurveTexture.new()
-	curve_tex.curve = curve
-	mat.scale_curve = curve_tex
-	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
-	ramp.colors = PackedColorArray([
-		Color(color.r, color.g, color.b, color.a),
-		Color(color.r * 0.8, color.g * 0.6, color.b * 0.45, color.a * 0.55),
-		Color(color.r * 0.4, color.g * 0.35, color.b * 0.3, 0.0),
-	])
-	var ramp_tex := GradientTexture1D.new()
-	ramp_tex.gradient = ramp
-	mat.color_ramp = ramp_tex
+		mat.angle_max = 360.0
+		mat.angular_velocity_min = -55.0
+		mat.angular_velocity_max = 55.0
+	mat.lifetime_randomness = 0.23
+	if apply_wind:
+		mat.scale_curve = ParticleProfiles.expansion()
+		mat.color = Color.WHITE if name.contains("Smoke") else color
+		mat.color_ramp = ParticleProfiles.smoke() if name.contains("Smoke") else ParticleProfiles.fade()
+	else:
+		mat.scale_curve = ParticleProfiles.contraction()
+		if tex == _texture("spark"):
+			mat.color = Color.WHITE
+		mat.color_ramp = ParticleProfiles.embers()
 	p.process_material = mat
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
@@ -1510,7 +1521,7 @@ static func _emitter(parent: Node3D, name: String, amount: int, lifetime: float,
 		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 		m.billboard_keep_scale = true
 		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		m.albedo_texture = tex
+		m.albedo_texture = create_cloud_puff_texture() if apply_wind else tex
 		m.albedo_color = Color.WHITE
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		m.vertex_color_use_as_albedo = true
@@ -1524,7 +1535,7 @@ static func _emitter(parent: Node3D, name: String, amount: int, lifetime: float,
 
 static func _sparks(parent: Node, pos: Vector3, amount: int) -> void:
 	_burst(parent, pos, mini(amount, 6), 0.28, Color(1.0, 0.66, 0.20, 1.0),
-			_texture("spark"), 3.0, 7.0, Vector3(0, -9.0, 0), 0.012, 0.032, false)
+			_texture("spark"), 3.0, 7.0, Vector3(0, -9.0, 0), 0.032, 0.075, true)
 
 
 ## A compact fireball built from three independent billboard bursts: hot core,
@@ -1574,7 +1585,10 @@ static func _burst(parent: Node, pos: Vector3, amount: int, lifetime: float,
 
 
 static func _flash(parent: Node, pos: Vector3, radius: float, color: Color) -> void:
+	if parent.get_tree().get_node_count_in_group(&"destruction_flashes") >= 3:
+		return
 	var light := OmniLight3D.new()
+	light.add_to_group(&"destruction_flashes")
 	light.light_color = color
 	light.light_energy = 4.0
 	light.omni_range = radius * 3.2
@@ -1582,7 +1596,7 @@ static func _flash(parent: Node, pos: Vector3, radius: float, color: Color) -> v
 	parent.add_child(light)
 	light.global_position = pos
 	var tw := light.create_tween()
-	tw.tween_property(light, "light_energy", 0.0, 0.28)
+	tw.tween_property(light, "light_energy", 0.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.tween_callback(light.queue_free)
 
 

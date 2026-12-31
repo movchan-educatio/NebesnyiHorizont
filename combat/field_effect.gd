@@ -32,11 +32,13 @@ static func spawn(host: Node3D, at: Vector3, mode: Mode, size := 1.0) -> Node3D:
 	var fx := new()
 	fx.name = "FieldEffect"
 	fx._mode = mode
-	fx.aabb = AABB(Vector3(-12, -6, -12), Vector3(24, 32, 24))
+	fx.aabb = AABB(Vector3(-18, -15, -18), Vector3(36, 52, 36))
 	host.add_child(fx)
 	fx.add_to_group(key)
 	fx.global_transform = Transform3D(Basis.IDENTITY, at)
 	fx._build(size)
+	if mode in [Mode.WRECK, Mode.TRAIL]:
+		fx.add_to_group(&"ambient_fire")
 	return fx
 
 
@@ -120,7 +122,7 @@ static func _resources(layer: int, size: float, burst: bool, soot: Texture2D) ->
 	quad.material = mat
 	var start := Color(0.065, 0.057, 0.051, 0.92)
 	var mid := Color(0.19, 0.18, 0.17, 0.78)
-	var widths := Vector3(0.49, 0.86, 1.0)
+	var widths := Vector3(0.32, 0.75, 1.0)
 	var diameter := 7.5
 	match layer:
 		Layer.SMOKE, Layer.DUST:
@@ -128,7 +130,7 @@ static func _resources(layer: int, size: float, burst: bool, soot: Texture2D) ->
 			process.angular_velocity_min = -68.0
 			process.angular_velocity_max = 68.0
 			if layer == Layer.SMOKE:
-				start.a = 0.54
+				start.a = 0.65
 				mat.albedo_texture = soot
 				process.gravity = Vector3(0.74, 2.25, -0.38)
 				process.initial_velocity_min = 1.7
@@ -142,7 +144,7 @@ static func _resources(layer: int, size: float, burst: bool, soot: Texture2D) ->
 		Layer.CORE, Layer.FLAME, Layer.FLASH:
 			mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 			mat.render_priority = 1
-			start = Color(2.4, 1.65, 0.49, 1.0)
+			start = Color(2.4, 1.91, 0.95, 1.0)
 			mid = Color(1.65, 0.29, 0.025, 0.89)
 			widths = Vector3(0.62, 1.0, 0.06)
 			diameter = 3.65
@@ -167,6 +169,7 @@ static func _resources(layer: int, size: float, burst: bool, soot: Texture2D) ->
 				charred.albedo_color = Color(0.18, 0.16, 0.14)
 				charred.roughness = 0.93
 				draw.surface_set_material(0, charred)
+				process.angular_velocity_min = -485.0
 				process.angular_velocity_max = 680.0
 				process.particle_flag_rotate_y = true
 				widths = Vector3(1, 1, 0)
@@ -176,10 +179,12 @@ static func _resources(layer: int, size: float, burst: bool, soot: Texture2D) ->
 			else:
 				mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 				mat.albedo_texture = DestructionFx._texture("spark")
+				quad.size = Vector2(0.70, 1.85)
 				start = Color(2.7, 1.4, 0.38)
 				mid = Color(1.7, 0.45, 0.07)
 				widths = Vector3(1, 0.85, 0.12)
 				diameter = 0.16
+	process.lifetime_randomness = 0.24 if layer != Layer.FLASH else 0.08
 	process.scale_min = size * diameter * 0.62
 	process.scale_max = size * diameter
 	var curve := Curve.new()
@@ -195,6 +200,11 @@ static func _resources(layer: int, size: float, burst: bool, soot: Texture2D) ->
 	var ramp := GradientTexture1D.new()
 	ramp.gradient = colors
 	process.color_ramp = ramp
+	if layer == Layer.SMOKE:
+		process.color_ramp = preload("res://scripts/util/particle_profiles.gd").smoke()
+	elif layer in [Layer.CORE, Layer.FLAME, Layer.SPARKS]:
+		colors.offsets = PackedFloat32Array([0.0, 0.32, 0.72, 1.0])
+		colors.colors = PackedColorArray([start, mid, Color(0.68, 0.085, 0.012, 0.38), Color(0.28, 0.02, 0.005, 0.0)])
 	return [process, draw]
 
 
@@ -211,6 +221,8 @@ func _process(delta: float) -> void:
 	var active := (_headless or cam == null or is_on_screen()) and d2 < 360000.0
 	var far := d2 > 32400.0
 	var fade := 1.0 - smoothstep(17.0, 25.0, _age)
+	if _mode == Mode.WRECK and fade <= 0.01 and is_in_group(&"ambient_fire"):
+		remove_from_group(&"ambient_fire")
 	for i in _sources.size():
 		var p := _sources[i]
 		var layer: int = LAYERS[_mode][i]

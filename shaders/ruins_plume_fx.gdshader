@@ -16,7 +16,6 @@ uniform vec3 warm_color : source_color = vec3(1.0, 0.44, 0.10);
 
 varying float v_h;
 varying vec2 v_uv;
-varying vec3 v_world_nrm;
 
 float hash21(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -24,13 +23,15 @@ float hash21(vec2 p) {
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-float vnoise(vec2 p) {
+float vnoise(vec2 p, float period) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
+	i.x = mod(i.x, period);
+	float next_x = mod(i.x + 1.0, period);
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+		mix(hash21(i), hash21(vec2(next_x, i.y)), u.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(vec2(next_x, i.y + 1.0)), u.x),
 		u.y
 	);
 }
@@ -39,20 +40,19 @@ void vertex() {
 	v_h = clamp(UV.y, 0.0, 1.0);
 	v_uv = UV;
 	// Smooth wind bend anchored strictly at v_h = 0 (zero displacement inside chimney/barrel).
-	float bend = pow(v_h, 1.50);
+	float bend = v_h * sqrt(v_h);
 	float t = TIME * 0.9 + phase_seed;
 	float sway_x = sin(t + v_h * 4.2) * sway_amp * bend;
 	float sway_z = cos(t * 0.83 + v_h * 3.7) * sway_amp * 0.8 * bend;
 	// Billowing radial vertex displacement breaks up any geometric cone silhouette.
 	float puff_t = TIME * scroll_speed * 1.15;
-	float p_a = vnoise(vec2(mod(UV.x * 4.0, 4.0), v_h * 3.4 - puff_t + phase_seed));
-	float p_b = vnoise(vec2(mod(UV.x * 8.0 + 2.3, 8.0), v_h * 6.8 - puff_t * 1.4 - phase_seed));
+	float p_a = vnoise(vec2(UV.x * 4.0, v_h * 3.4 - puff_t + phase_seed), 4.0);
+	float p_b = vnoise(vec2(UV.x * 8.0 + 2.3, v_h * 6.8 - puff_t * 1.4 - phase_seed), 8.0);
 	float rad_puff = ((p_a * 0.65 + p_b * 0.35) - 0.45) * (0.55 + sway_amp * 0.65) * smoothstep(0.02, 0.35, v_h);
 	vec3 radial_n = normalize(vec3(NORMAL.x, 0.0, NORMAL.z) + vec3(0.0001, 0.0, 0.0));
 	VERTEX += radial_n * rad_puff;
 	VERTEX.x += wind_drift.x * bend + sway_x;
 	VERTEX.z += wind_drift.y * bend + sway_z;
-	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
 void fragment() {
@@ -61,9 +61,9 @@ void fragment() {
 	vec2 p1 = vec2(v_uv.x * 4.0, v_h * 3.6 - t + phase_seed * 0.37);
 	vec2 p2 = vec2(v_uv.x * 8.0 + 3.1, v_h * 7.4 - t * 1.48 - phase_seed * 0.21);
 	vec2 p3 = vec2(v_uv.x * 12.0 + 5.7, v_h * 11.2 - t * 1.95 + phase_seed * 0.13);
-	float n1 = vnoise(vec2(mod(p1.x, 4.0), p1.y));
-	float n2 = vnoise(vec2(mod(p2.x, 8.0), p2.y));
-	float n3 = vnoise(vec2(mod(p3.x, 12.0), p3.y));
+	float n1 = vnoise(p1, 4.0);
+	float n2 = vnoise(p2, 8.0);
+	float n3 = vnoise(p3, 12.0);
 	float billow = n1 * 0.50 + n2 * 0.33 + n3 * 0.17;
 
 	// Strong view-facing Fresnel fade completely erases hard cone silhouette borders.
@@ -88,5 +88,5 @@ void fragment() {
 
 	float alpha = clamp(base_in * top_out * edge_soft * ragged * alpha_max, 0.0, 0.88);
 	ALBEDO = col;
-	ALPHA = alpha;
+	ALPHA = alpha * smoothstep(0.35, 2.0, -VERTEX.z);
 }

@@ -274,7 +274,7 @@ func _test_infantry_rig_and_crouch() -> void:
 	add_child(rig)
 	await get_tree().process_frame
 	var rig_ok := rig.setup_rig(0)
-	var authored := (rig.get("_uses_authored_anims") == true)
+	var authored: bool = (rig.get("_uses_authored_anims") == true)
 	_check(rig_ok and rig.rifle_pivot != null \
 			and rig.find_child("RiflePivot", true, false) != null,
 			"DetailedSoldierRig creates RiflePivot")

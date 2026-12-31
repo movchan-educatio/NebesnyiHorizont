@@ -331,6 +331,8 @@ func _build_dust_vfx() -> void:
 		return
 	var gp := GPUParticles3D.new()
 	gp.name = "CatapultLaunchDust"
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_aabb = AABB(Vector3(-6, -3, -6), Vector3(12, 9, 12))
 	gp.amount = 18
 	gp.one_shot = true
 	gp.explosiveness = 0.88
@@ -358,6 +360,7 @@ func _build_dust_vfx() -> void:
 	var gtex := GradientTexture1D.new()
 	gtex.gradient = grad
 	proc.color_ramp = gtex
+	proc.scale_curve = preload("res://scripts/util/particle_profiles.gd").expansion()
 	gp.process_material = proc
 
 	var quad := QuadMesh.new()

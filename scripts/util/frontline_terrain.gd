@@ -4043,6 +4043,10 @@ static func _add_mobile_flare_stack(root: Node3D, map_name: String, p: Vector2) 
 	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	flame.set_meta("no_batch", true)
 	node.add_child(flame)
+	var halo := DestructionFx._plume(node, "StackFire", 1.8, 2.5)
+	halo.position = flame.position + Vector3.UP * 0.33
+	halo.remove_from_group(&"ambient_fire")
+	halo.add_to_group(&"ambient_flare")
 	_keep_poi_detail(node, 1200.0)
 
 
@@ -7369,6 +7373,7 @@ static func _add_hall_lighting(root: Node3D, hall: Node3D, site: Dictionary,
 	pm.scale_min = 0.62
 	pm.scale_max = 2.2
 	pm.color = Color(1.0, 0.9, 0.72, 0.55)
+	pm.color_ramp = preload("res://scripts/util/particle_profiles.gd").fade()
 	dust.process_material = pm
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.075, 0.075)
@@ -10688,6 +10693,7 @@ static func _add_smoke_plumes(root: Node3D, map_name: String, _base_y: float) ->
 		ember.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ember.set_meta("no_batch", true)
 		plume.add_child(ember)
+		ember.add_to_group(&"ambient_fire")
 		plume.register_quad(ember, 0.55, 0.0, 0.0)
 
 

@@ -19,10 +19,10 @@ extents = Vector3( 100, 0.5, 100 )
 
 [sub_resource type="ShaderMaterial" id=2]
 shader = ExtResource( 4 )
-shader_param/CellsX = 300.0
-shader_param/CellsY = 200.0
-shader_param/Color1 = Color( 0.784314, 0.784314, 0.784314, 1 )
-shader_param/Color2 = Color( 0.392157, 0.392157, 0.392157, 1 )
+shader_parameter/CellsX = 300.0
+shader_parameter/CellsY = 200.0
+shader_parameter/Color1 = Color( 0.784314, 0.784314, 0.784314, 1 )
+shader_parameter/Color2 = Color( 0.392157, 0.392157, 0.392157, 1 )
 
 [sub_resource type="BoxMesh" id=3]
 material = SubResource( 2 )
@@ -45,10 +45,10 @@ extents = Vector3( 2.5, 0.5, 2.5 )
 
 [sub_resource type="ShaderMaterial" id=9]
 shader = ExtResource( 4 )
-shader_param/CellsX = 4.0
-shader_param/CellsY = 4.0
-shader_param/Color1 = Color( 0.784314, 0.784314, 0.784314, 1 )
-shader_param/Color2 = Color( 0.392157, 0.392157, 0.392157, 1 )
+shader_parameter/CellsX = 4.0
+shader_parameter/CellsY = 4.0
+shader_parameter/Color1 = Color( 0.784314, 0.784314, 0.784314, 1 )
+shader_parameter/Color2 = Color( 0.392157, 0.392157, 0.392157, 1 )
 
 [sub_resource type="BoxMesh" id=10]
 material = SubResource( 9 )
@@ -355,7 +355,7 @@ transform = Transform3D( 0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107,
 [node name="Gate25" parent="Objects/Course" instance=ExtResource( 7 )]
 transform = Transform3D( 1, 0, 0, 0, 1, 0, 0, 0, 1, 42, 5, 60 )
 
-[node name="DebugGeometry" type="ImmediateMesh" parent="."]
+[node name="DebugGeometry" type="MeshInstance3D" parent="."]
 
 [node name="HUD" parent="." instance=ExtResource( 1 )]
 

@@ -26,7 +26,7 @@ func _run() -> void:
 	_dispatch("cycle_video_mode")
 	await get_tree().create_timer(0.3).timeout
 	var after_mode := int(get_node("/root/Graphics").get("fpv_video_mode"))
-	var overlay_visible := overlay != null and (overlay.get("visible") == true)
+	var overlay_visible: bool = overlay != null and (overlay.get("visible") == true)
 	print("[CTRLQA] video_before=", before_mode, " video_after=", after_mode,
 			" overlay_visible=", overlay_visible)
 	if touch != null:
@@ -35,7 +35,7 @@ func _run() -> void:
 				" visible=", drop.visible if drop != null else false,
 				" size=", drop.size if drop != null else Vector2.ZERO,
 				" pos=", drop.position if drop != null else Vector2.ZERO)
-	var ok := after_mode != before_mode and overlay_visible
+	var ok: bool = after_mode != before_mode and overlay_visible
 	print("[CTRLQA] ", "PASS" if ok else "FAIL")
 	get_tree().quit(0 if ok else 1)
 

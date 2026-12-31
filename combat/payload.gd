@@ -16,7 +16,6 @@ static var _payload_pool: Array = []
 static var _active_payloads: Array = []
 static var _shared_meshes: Dictionary = {}
 static var _shared_mats: Dictionary = {}
-static var _shared_trail_quad: QuadMesh = null
 static var _shared_trail_ramp: GradientTexture1D = null
 
 var damage := 480.0
@@ -115,7 +114,6 @@ static func clear_caches() -> void:
 	clear_level_pools()
 	_shared_meshes.clear()
 	_shared_mats.clear()
-	_shared_trail_quad = null
 	_shared_trail_ramp = null
 
 
@@ -393,37 +391,14 @@ static func _ensure_trail_resources() -> void:
 	if _shared_trail_ramp == null:
 		var gradient := Gradient.new()
 		gradient.colors = PackedColorArray([
-			Color(0.55, 0.55, 0.55, 0.35),
-			Color(0.35, 0.35, 0.35, 0.15),
-			Color(0.25, 0.25, 0.25, 0.0),
+			Color(0.92, 0.84, 0.71, 0.22),
+			Color(0.64, 0.61, 0.57, 0.35),
+			Color(0.53, 0.54, 0.56, 0.14),
+			Color(0.65, 0.67, 0.70, 0.0),
 		])
-		gradient.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+		gradient.offsets = PackedFloat32Array([0.0, 0.09, 0.54, 1.0])
 		_shared_trail_ramp = GradientTexture1D.new()
 		_shared_trail_ramp.gradient = gradient
-	if _shared_trail_quad == null:
-		var quad := QuadMesh.new()
-		quad.size = Vector2(0.45, 0.45)
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		material.billboard_keep_scale = true
-		material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		material.vertex_color_use_as_albedo = true
-		var pg := Gradient.new()
-		pg.offsets = PackedFloat32Array([0.0, 0.45, 0.90, 1.0])
-		pg.colors = PackedColorArray([Color(1, 1, 1, 0.85), Color(1, 1, 1, 0.35), Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
-		var ptex := GradientTexture2D.new()
-		ptex.width = 32
-		ptex.height = 32
-		ptex.fill = GradientTexture2D.FILL_RADIAL
-		ptex.fill_from = Vector2(0.5, 0.5)
-		ptex.fill_to = Vector2(0.95, 0.5)
-		ptex.gradient = pg
-		material.albedo_texture = ptex
-		material.albedo_color = Color(0.6, 0.6, 0.6)
-		quad.material = material
-		_shared_trail_quad = quad
 
 
 func _build_trail() -> void:
@@ -441,21 +416,10 @@ func _build_trail() -> void:
 	if _shared_trail_ramp != null and _shared_trail_ramp.gradient != null:
 		trail.color_gradient = _shared_trail_ramp.gradient
 	var curve := Curve.new()
-	curve.add_point(Vector2(0.0, 1.0))
-	curve.add_point(Vector2(1.0, 0.15))
+	curve.add_point(Vector2(0.0, 0.32))
+	curve.add_point(Vector2(0.19, 0.74))
+	curve.add_point(Vector2(0.68, 1.0))
+	curve.add_point(Vector2(1.0, 0.82))
 	trail.width_curve = curve
 	add_child(trail)
 	_trail = trail
-
-
-func _ramp() -> GradientTexture1D:
-	var gradient := Gradient.new()
-	gradient.colors = PackedColorArray([
-		Color(0.55, 0.55, 0.55, 0.35),
-		Color(0.35, 0.35, 0.35, 0.15),
-		Color(0.25, 0.25, 0.25, 0.0),
-	])
-	gradient.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-	var texture := GradientTexture1D.new()
-	texture.gradient = gradient
-	return texture

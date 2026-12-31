@@ -538,22 +538,20 @@ static func _smoke_puff_texture() -> ImageTexture:
 	var size := 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var half := float(size) * 0.5
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 64137
+	var noise := FastNoiseLite.new()
+	noise.seed = 64137
+	noise.frequency = 0.093
+	noise.fractal_octaves = 3
 	for y in range(size):
 		for x in range(size):
-			var dx := (float(x) + 0.5 - half) / half
-			var dy := (float(y) + 0.5 - half) / half
-			var r := sqrt(dx * dx + dy * dy)
-			var ang := atan2(dy, dx)
-			var lobe := 0.78 + 0.14 * sin(ang * 3.0 + 0.65) \
-					+ 0.09 * cos(ang * 5.0 - 0.8) \
-					+ 0.05 * sin(ang * 8.0 + 1.4)
-			var n := rng.randf_range(-0.06, 0.06)
-			var d := clampf(r / maxf(lobe, 0.45) + n, 0.0, 1.0)
-			var alpha := clampf(pow(1.0 - d, 1.65), 0.0, 1.0)
-			var shade := clampf(1.0 - d * 0.28, 0.60, 1.0)
+			var uv := (Vector2(x, y) + Vector2(0.5, 0.5)) / half - Vector2.ONE
+			var r := uv.length()
+			var n := noise.get_noise_2d(x, y)
+			var density := 1.0 - smoothstep(0.08, 0.96, r + n * 0.24)
+			var alpha := density * (0.78 + n * 0.22) * (1.0 - smoothstep(0.78, 0.98, r))
+			var shade := 0.85 + 0.12 * n - 0.09 * uv.y
 			img.set_pixel(x, y, Color(shade, shade, shade, alpha))
+	img.generate_mipmaps()
 	_smoke_puff_tex_cache = ImageTexture.create_from_image(img)
 	return _smoke_puff_tex_cache
 
@@ -674,7 +672,7 @@ static func _smoke_puff_quad() -> QuadMesh:
 		mat.vertex_color_use_as_albedo = true
 		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		mat.albedo_texture = _smoke_puff_texture()
-		mat.albedo_color = Color(0.5, 0.5, 0.5)
+		mat.albedo_color = Color(0.85, 0.84, 0.82)
 		quad.material = mat
 		_smoke_puff_quad_cache = quad
 	return _smoke_puff_quad_cache
@@ -966,8 +964,9 @@ func _ensure_fire_node() -> void:
 		return
 	var fire := GPUParticles3D.new()
 	fire.name = "BlastFire"
-	fire.amount = 22 if _is_low_or_eco() else 38
+	fire.amount = 18 if _is_low_or_eco() else 32
 	fire.lifetime = 0.72
+	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fire.one_shot = true
 	fire.explosiveness = 0.94
 	fire.emitting = false
@@ -985,6 +984,7 @@ func _ensure_fire_node() -> void:
 	process.scale_min = 0.85
 	process.scale_max = 2.15
 	var f_curve := Curve.new()
+	f_curve.max_value = 1.9
 	f_curve.add_point(Vector2(0.0, 0.45))
 	f_curve.add_point(Vector2(0.28, 1.15))
 	f_curve.add_point(Vector2(1.0, 1.85))
@@ -993,6 +993,8 @@ func _ensure_fire_node() -> void:
 	process.scale_curve = f_curve_tex
 	process.angle_min = -180.0
 	process.angle_max = 180.0
+	process.angular_velocity_min = -34.0
+	process.angular_velocity_max = 34.0
 	var fgrad := Gradient.new()
 	fgrad.offsets = PackedFloat32Array([0.0, 0.22, 0.58, 1.0])
 	fgrad.colors = PackedColorArray([
@@ -1024,11 +1026,12 @@ func _ensure_smoke_node() -> void:
 		return
 	var smoke := GPUParticles3D.new()
 	smoke.name = "BlastSmoke"
-	smoke.amount = 20 if _is_low_or_eco() else 34
+	smoke.amount = 16 if _is_low_or_eco() else 30
 	smoke.lifetime = 2.6
 	smoke.one_shot = true
 	smoke.explosiveness = 0.84
 	smoke.emitting = false
+	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smoke.visibility_aabb = AABB(Vector3(-42, -16, -42), Vector3(84, 68, 84))
 	var process := ParticleProcessMaterial.new()
 	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
@@ -1041,23 +1044,26 @@ func _ensure_smoke_node() -> void:
 	process.damping_min = 1.1
 	process.damping_max = 2.2
 	process.scale_min = 1.25
-	process.scale_max = 3.25
+	process.scale_max = 2.35
 	var s_curve := Curve.new()
+	s_curve.max_value = 2.1
 	s_curve.add_point(Vector2(0.0, 0.52))
 	s_curve.add_point(Vector2(0.35, 1.18))
-	s_curve.add_point(Vector2(1.0, 2.05))
+	s_curve.add_point(Vector2(1.0, 1.72))
 	var s_curve_tex := CurveTexture.new()
 	s_curve_tex.curve = s_curve
 	process.scale_curve = s_curve_tex
 	process.angle_min = -180.0
 	process.angle_max = 180.0
+	process.angular_velocity_min = -34.0
+	process.angular_velocity_max = 34.0
 	var sgrad := Gradient.new()
 	sgrad.offsets = PackedFloat32Array([0.0, 0.25, 0.65, 1.0])
 	sgrad.colors = PackedColorArray([
-		Color(0.24, 0.21, 0.18, 0.72),
+		Color(0.26, 0.20, 0.15, 0.72),
 		Color(0.11, 0.105, 0.10, 0.58),
-		Color(0.07, 0.068, 0.065, 0.28),
-		Color(0.05, 0.05, 0.05, 0.0),
+		Color(0.29, 0.28, 0.26, 0.24),
+		Color(0.51, 0.50, 0.48, 0.0),
 	])
 	var stex := GradientTexture1D.new()
 	stex.gradient = sgrad
@@ -1090,6 +1096,7 @@ func _ensure_sparks_node() -> void:
 		return
 	var sparks := GPUParticles3D.new()
 	sparks.name = "BlastSparks"
+	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sparks.amount = 18 if _is_low_or_eco() else 36
 	sparks.lifetime = 0.78
 	sparks.one_shot = true
@@ -1107,6 +1114,7 @@ func _ensure_sparks_node() -> void:
 	process.damping_min = 0.6
 	process.damping_max = 1.4
 	process.particle_flag_align_y = true
+	process.lifetime_randomness = 0.31
 	process.scale_min = 0.65
 	process.scale_max = 1.25
 	process.color_ramp = _ramp(
@@ -1164,7 +1172,8 @@ func _spawn_flash() -> void:
 	_flash_tween = tween
 	tween.tween_property(flash, "scale", Vector3.ONE * clampf(radius * 0.82, 3.2, 14.0), 0.18) \
 			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tween.tween_property(material, "albedo_color", Color(1.0, 0.36, 0.08, 0.0), 0.24)
+	tween.tween_property(material, "albedo_color", Color(1.0, 0.36, 0.08, 0.0), 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(material, "emission_energy_multiplier", 0.4, 0.16).from(4.2)
 	tween.chain().tween_callback(flash.hide)
 
 
@@ -1334,6 +1343,7 @@ func _step_debris(delta: float) -> void:
 					vel.y = absf(vel.y) * 0.25
 					vel.x *= 0.55
 					vel.z *= 0.55
+					_debris_spin[i] *= 0.46
 		_debris_pos[i] = p
 		_debris_vel[i] = vel
 		if _debris_spin[i] != Vector3.ZERO:
@@ -1347,10 +1357,11 @@ static func _make_smoke_column() -> GPUParticles3D:
 	smoke.amount = 18 if _is_low_or_eco() else 28
 	smoke.lifetime = 6.2 if _is_low_or_eco() else 7.2
 	smoke.emitting = false
+	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smoke.visibility_aabb = AABB(Vector3(-42, -5, -42), Vector3(84, 72, 84))
 	var process := ParticleProcessMaterial.new()
 	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	process.emission_sphere_radius = 0.75
+	process.emission_sphere_radius = 0.45
 	process.direction = Vector3.UP
 	process.spread = 9.0
 	process.initial_velocity_min = 3.6
@@ -1359,16 +1370,19 @@ static func _make_smoke_column() -> GPUParticles3D:
 	process.damping_min = 0.12
 	process.damping_max = 0.22
 	process.scale_min = 1.6
-	process.scale_max = 3.4
+	process.scale_max = 2.7
 	var c_curve := Curve.new()
-	c_curve.add_point(Vector2(0.0, 0.55))
-	c_curve.add_point(Vector2(0.45, 1.35))
-	c_curve.add_point(Vector2(1.0, 2.45))
+	c_curve.max_value = 2.0
+	c_curve.add_point(Vector2(0.0, 0.72))
+	c_curve.add_point(Vector2(0.28, 1.22))
+	c_curve.add_point(Vector2(1.0, 1.94))
 	var c_tex := CurveTexture.new()
 	c_tex.curve = c_curve
 	process.scale_curve = c_tex
 	process.angle_min = -180.0
 	process.angle_max = 180.0
+	process.angular_velocity_min = -34.0
+	process.angular_velocity_max = 34.0
 	var grad := Gradient.new()
 	grad.offsets = PackedFloat32Array([0.0, 0.30, 0.72, 1.0])
 	grad.colors = PackedColorArray([
@@ -1421,14 +1435,18 @@ static func smoke_column(parent: Node, world_position: Vector3, duration: float 
 		parent.add_child(smoke)
 	elif smoke.get_parent() != parent:
 		smoke.reparent(parent, false)
-	var wind := _scene_wind(parent)
+	var wind := _scene_wind(parent).limit_length(5.0)
 	var wind_speed := wind.length()
 	var process := smoke.process_material as ParticleProcessMaterial
 	if process != null:
 		process.direction = (Vector3.UP + wind * 0.16).normalized()
-		process.initial_velocity_min = 3.6 + wind_speed * 0.25
-		process.initial_velocity_max = 5.6 + wind_speed * 0.42
+		process.initial_velocity_min = 2.5 + wind_speed * 0.25
+		process.initial_velocity_max = 3.9 + wind_speed * 0.42
 		process.gravity = Vector3(0.0, 0.72, 0.0) + wind * 0.48
+	# Include the full advected column, including the terminal billboard radius.
+	var drift := Vector3(wind.x, 0.0, wind.z) * smoke.lifetime * (1.3 + 0.24 * smoke.lifetime)
+	var base := AABB(Vector3(-22, -8, -22), Vector3(44, 92, 44))
+	smoke.visibility_aabb = base.merge(AABB(base.position + drift, base.size))
 	smoke.visible = true
 	smoke.global_position = world_position
 	smoke.restart()
@@ -1494,12 +1512,18 @@ static func fire_column(parent: Node, world_position: Vector3, duration: float =
 	process.scale_max = 1.7
 	process.angle_min = -180.0
 	process.angle_max = 180.0
+	process.angular_velocity_min = -34.0
+	process.angular_velocity_max = 34.0
 	process.color_ramp = _ramp(Color(1.0, 0.9, 0.5, 0.9), Color(1.0, 0.4, 0.05, 0.6),
 			Color(0.3, 0.05, 0.0, 0.0))
 	fire.process_material = process
-	fire.draw_pass_1 = _particle_quad(0.9, Color(1.0, 0.5, 0.12), true)
+	fire.draw_pass_1 = _fire_puff_quad()
+	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(fire)
 	fire.global_position = world_position
+	DestructionFx._plume(fire, "ColumnCore", 1.55, 2.35).position.y = 0.88
+	DestructionFx._emitter(fire, "ColumnEmbers", 7, 1.7, Color.WHITE,
+			DestructionFx._texture("spark"), 1.5, 3.8, Vector3(0.24, 0.52, -0.15), 0.045, 0.098, true)
 	_active_fire_list.append(fire)
 	_free_after(fire, duration)
 
@@ -1508,6 +1532,7 @@ static func fire_column(parent: Node, world_position: Vector3, duration: float =
 static func _make_sparks() -> GPUParticles3D:
 	var sparks := GPUParticles3D.new()
 	sparks.name = "HitSparks"
+	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sparks.amount = 14
 	sparks.lifetime = 0.48
 	sparks.one_shot = true
@@ -1520,6 +1545,7 @@ static func _make_sparks() -> GPUParticles3D:
 	process.initial_velocity_max = 12.0
 	process.gravity = Vector3(0.0, -14.0, 0.0)
 	process.particle_flag_align_y = true
+	process.lifetime_randomness = 0.31
 	process.scale_min = 0.55
 	process.scale_max = 1.15
 	process.color_ramp = _ramp(Color(1.0, 0.96, 0.72, 1.0), Color(1.0, 0.54, 0.12, 0.85),

@@ -2340,6 +2340,7 @@ func _ensure_downwash_vfx() -> bool:
 	# Pooled ground dust plume (< 4 m over dirt/concrete/deck)
 	var dust_gp := GPUParticles3D.new()
 	dust_gp.name = "RotorDownwashDust"
+	dust_gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	dust_gp.amount = 16 if low_q else 28
 	dust_gp.lifetime = 0.68
 	dust_gp.local_coords = false
@@ -2364,6 +2365,7 @@ func _ensure_downwash_vfx() -> bool:
 	dproc.scale_min = 0.38
 	dproc.scale_max = 0.90
 	var d_curve := Curve.new()
+	d_curve.max_value = 1.65
 	d_curve.add_point(Vector2(0.0, 0.42))
 	d_curve.add_point(Vector2(0.45, 1.05))
 	d_curve.add_point(Vector2(1.0, 1.65))
@@ -2372,6 +2374,8 @@ func _ensure_downwash_vfx() -> bool:
 	dproc.scale_curve = d_curve_tex
 	dproc.angle_min = -180.0
 	dproc.angle_max = 180.0
+	dproc.angular_velocity_min = -72.0
+	dproc.angular_velocity_max = 72.0
 	var dgrad := Gradient.new()
 	dgrad.offsets = PackedFloat32Array([0.0, 0.22, 0.65, 1.0])
 	dgrad.colors = PackedColorArray([
@@ -2402,6 +2406,7 @@ func _ensure_downwash_vfx() -> bool:
 	# Pooled water spray mist (< 4 m over river/ocean)
 	var spray_gp := GPUParticles3D.new()
 	spray_gp.name = "RotorDownwashWaterSpray"
+	spray_gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	spray_gp.amount = 16 if low_q else 26
 	spray_gp.lifetime = 0.58
 	spray_gp.local_coords = false
@@ -2425,6 +2430,8 @@ func _ensure_downwash_vfx() -> bool:
 	sproc.scale_max = 0.78
 	sproc.angle_min = -180.0
 	sproc.angle_max = 180.0
+	sproc.scale_curve = preload("res://scripts/util/particle_profiles.gd").expansion()
+	sproc.lifetime_randomness = 0.25
 	var wgrad := Gradient.new()
 	wgrad.offsets = PackedFloat32Array([0.0, 0.24, 0.65, 1.0])
 	wgrad.colors = PackedColorArray([

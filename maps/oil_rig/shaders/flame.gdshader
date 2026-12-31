@@ -12,7 +12,7 @@ uniform float flame_height = 14.0;
 uniform float speed = 3.2;
 
 varying float v_h;
-varying float v_ang;
+varying float v_wrap;
 
 float hash21(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -33,7 +33,8 @@ float vnoise(vec2 p) {
 
 void vertex() {
 	v_h = clamp((VERTEX.y - flame_base) / max(flame_height, 0.1), 0.0, 1.0);
-	v_ang = atan(VERTEX.z, VERTEX.x - 55.0);
+	vec2 dir = normalize(vec2(VERTEX.x - 55.0, VERTEX.z) + vec2(0.0001));
+	v_wrap = dot(dir, vec2(1.4, 1.8));
 	float t = TIME * speed;
 	// Wind-whipped bend anchored strictly at burner nozzle (v_h = 0).
 	float bend = pow(v_h, 1.45);
@@ -41,7 +42,7 @@ void vertex() {
 	float sway_x = (2.2 * gust + sin(t * 2.1 + v_h * 5.2) * 0.95) * bend;
 	float sway_z = (-1.4 * gust + cos(t * 1.8 + v_h * 4.7) * 0.85) * bend;
 	// Radial billowing turbulence breaks rigid cone silhouette into licking flames.
-	float puff = vnoise(vec2(v_ang * 1.8, v_h * 4.5 - t * 1.35)) - 0.45;
+	float puff = vnoise(vec2(v_wrap * 1.8, v_h * 4.5 - t * 1.35)) - 0.45;
 	vec3 rad_n = normalize(vec3(NORMAL.x, 0.0, NORMAL.z) + vec3(0.0001, 0.0, 0.0));
 	VERTEX += rad_n * (puff * 1.35 * smoothstep(0.04, 0.45, v_h));
 	VERTEX.x += sway_x;
@@ -50,7 +51,7 @@ void vertex() {
 
 void fragment() {
 	float t = TIME * speed;
-	float u_wrap = sin(v_ang) * 1.8 + cos(v_ang) * 1.4;
+	float u_wrap = v_wrap;
 	float n1 = vnoise(vec2(u_wrap * 1.3, v_h * 4.4 - t * 1.45));
 	float n2 = vnoise(vec2(u_wrap * 2.6 + 4.1, v_h * 8.8 - t * 2.15));
 	float n3 = vnoise(vec2(u_wrap * 4.2 - 2.3, v_h * 13.5 - t * 2.8));
@@ -73,5 +74,6 @@ void fragment() {
 	float alpha = clamp(tongue * edge_fade * (0.28 + 0.72 * root_anchor) * (0.65 + 0.35 * n2), 0.0, 0.96);
 	ALBEDO = col;
 	EMISSION = col * mix(3.8, 1.4, h_turb) * edge_fade;
-	ALPHA = alpha;
+	float edge = smoothstep(0.0, 0.17, tongue) * (1.0 - smoothstep(0.85, 1.0, v_h));
+	ALPHA = alpha * edge * smoothstep(0.35, 2.2, -VERTEX.z);
 }

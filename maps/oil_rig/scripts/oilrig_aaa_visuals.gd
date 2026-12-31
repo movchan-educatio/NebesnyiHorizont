@@ -648,6 +648,13 @@ static func _build_flare_smoke_plumes(root: Node3D, map_instance: Node3D, is_low
 		smi.visibility_range_end = 1500.0
 		smi.custom_aabb = AABB(Vector3(-40.0, -4.0, -40.0), Vector3(80.0, height + 10.0, 80.0))
 		root.add_child(smi)
+		smi.add_to_group(&"ambient_flare")
+		var embers := DestructionFx._emitter(smi, "FlareEmbers", 8 if is_low else 14, 1.85,
+				Color.WHITE, DestructionFx._texture("spark"), 3.0, 6.5,
+				Vector3(1.9, 1.2, -0.9), 0.11, 0.24, true)
+		if embers != null:
+			embers.visibility_range_end = 165.0
+			embers.visibility_aabb = AABB(Vector3(-12, -3, -12), Vector3(28, 25, 26))
 		f_idx += 1
 
 

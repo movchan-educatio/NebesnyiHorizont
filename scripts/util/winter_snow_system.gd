@@ -85,6 +85,8 @@ func _setup_snow_particles(intensity: float) -> void:
 	pm.initial_velocity_max = 2.2
 	pm.scale_min = 0.07
 	pm.scale_max = 0.16
+	pm.color_ramp = preload("res://scripts/util/particle_profiles.gd").fade()
+	pm.lifetime_randomness = 0.18
 	pm.turbulence_enabled = not low_or_eco
 	pm.turbulence_noise_strength = 0.85
 	pm.turbulence_noise_scale = 2.5
@@ -124,6 +126,7 @@ static func _get_snow_quad() -> QuadMesh:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = Color(0.95, 0.97, 1.0, 0.88)
 	mat.albedo_texture = _make_snowflake_texture()
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED

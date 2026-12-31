@@ -49,8 +49,10 @@ void fragment() {
 	float turb = n1 * 0.65 + n2 * 0.35;
 
 	// Shaped flame silhouette: wide glowing core inside barrel, narrowing into flickering tongues.
-	float width_env = pow(max(edge_x, 0.0001), mix(0.65, 1.85, v_h));
-	float height_cut = 1.0 - smoothstep(0.28 + turb * 0.52, 0.96, v_h);
+	float shoulder = edge_x + (n2 - 0.5) * v_h * 0.44;
+	float width_env = smoothstep(0.03 + v_h * 0.29, 0.92, shoulder) * smoothstep(0.0, 0.28, edge_x);
+	float tongue = 0.38 + turb * 0.58;
+	float height_cut = 1.0 - smoothstep(tongue - 0.23, tongue + 0.04, v_h);
 	float base_in = smoothstep(0.0, 0.06, v_h);
 	float flame_mask = width_env * height_cut * base_in * (0.58 + 0.55 * turb);
 
@@ -58,6 +60,7 @@ void fragment() {
 	vec3 col = mix(hot_color, mid_color, smoothstep(0.04, 0.50, temp));
 	col = mix(col, tip_color, smoothstep(0.45, 0.95, temp));
 
-	ALBEDO = col * intensity;
-	ALPHA = clamp(flame_mask * 1.15, 0.0, 1.0);
+	float core = smoothstep(0.72, 0.99, edge_x) * (1.0 - smoothstep(0.2, 0.55, temp));
+	ALBEDO = mix(col, hot_color, core) * intensity * (0.87 + core * 0.38);
+	ALPHA = clamp(flame_mask * 1.15, 0.0, 1.0) * smoothstep(0.12, 0.45, -VERTEX.z);
 }
