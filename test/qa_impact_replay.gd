@@ -18,6 +18,28 @@ func _ready() -> void:
 	_run.call_deferred()
 
 
+func _check_loadouts(replay: ReconKillCamDirector) -> void:
+	# Exercise the level's impact handler without loading a map or spawning AI.
+	var level := preload("res://sceneries/BigLevel.gd").new()
+	var controller := DroneWeaponController.new()
+	level._kill_cam = replay
+	level._weapon_controller = controller
+	for target in [EnemyRifleman.new(), Vehicle.new()]:
+		var kind := "infantry" if target is EnemyRifleman else "vehicle"
+		for weapon in ["shotgun", "mg", "launcher", "rocket", "none"]:
+			controller.weapon_id = weapon
+			level.notify_player_impact(target, false)
+			var hit := replay.is_active()
+			level.notify_player_impact(target, true)
+			var expected: bool = weapon == "none"
+			check(hit == expected and replay.is_active() == expected and replay.has_destruction() == expected,
+					"%s %s hit and destruction" % [weapon, kind])
+			replay.cancel()
+		target.free()
+	controller.free()
+	level.free()
+
+
 func _run() -> void:
 	var tree := get_tree()
 	var live := ColorRect.new()
@@ -27,6 +49,8 @@ func _run() -> void:
 	var replay := ReconKillCamDirector.new()
 	add_child(replay)
 	replay.start_recording()
+	if DisplayServer.get_name() == "headless":
+		_check_loadouts(replay)
 	await tree.create_timer(3.2).timeout
 	live.color = Color.GREEN
 	await tree.create_timer(1.5).timeout

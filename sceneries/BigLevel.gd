@@ -5840,7 +5840,7 @@ func _impact_replay_enabled() -> bool:
 
 
 func notify_player_impact(target: Node3D, destroyed: bool) -> void:
-	if not is_instance_valid(target):
+	if not is_instance_valid(target) or _has_mounted_weapon():
 		return
 	if target is Vehicle or target is EnemyRifleman or target is AAGun or target is EnemyKamikazeDrone \
 			or (target is CombatTarget and target.kind != CombatTarget.Kind.BUNKER):

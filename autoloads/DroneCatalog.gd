@@ -197,7 +197,7 @@ const PRESETS := [
 		"model_pitch": 0.0,
 		"is_vtol": true,
 		"fpv_show_airframe": true, "fpv_cam_near": 0.020,
-		"fpv_cam_pos": Vector3(0.0, 0.235, 0.025), "fpv_cam_pitch": -6.0,
+		"fpv_cam_pos": Vector3(0.0, 0.255, 0.025), "fpv_cam_pitch": -6.0,
 	},
 	{
 		"id": "military_fpv",
