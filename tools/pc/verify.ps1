@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('pc', 'mobile', 'checks', 'pc_maps', 'mobile_maps')]
+    [ValidateSet('pc', 'mobile', 'checks', 'pc_maps', 'mobile_maps', 'lis')]
     [string[]]$Cases = @('checks', 'mobile', 'pc', 'mobile_maps', 'pc_maps'),
+    [switch]$Package,
     [string]$Godot = 'qa_shots\g48\Godot_v4.8-stable_win64_console.exe'
 )
 
@@ -12,6 +13,7 @@ foreach ($key in 'APPDATA', 'PARITY_OUTPUT', 'MOBILE_UI', 'QA_SIMULATE_IOS', 'TO
     $backup[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 try {
+    if ($Package -and !$PSBoundParameters.ContainsKey('Cases')) { $Cases = @('checks', 'pc', 'pc_maps') }
     $root = Join-Path $PWD ('qa_shots\pc_parity\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     Write-Output $root
     foreach ($case in $Cases) {
@@ -33,10 +35,20 @@ try {
         if (!$phone -and (Test-Path Env:MOBILE_UI)) { throw 'Unexpected phone flag' }
         $options = @()
         if ($case.EndsWith('_maps')) { $options = @('--', '--maps') }
+        if ($case -eq 'lis') { $options = @('--', '--maps', '--lis') }
         if ($case -eq 'checks') { $options = @('--', '--checks') }
+        $project = @('--path', '.')
+        $scene = 'res://tools/pc/qa.tscn'
+        if ($Package -and !$phone) {
+            $project = @('--main-pack', (Resolve-Path 'exports/SkyHorizon/SkyHorizon.pck').Path)
+            # Test the actual release data without shipping the QA entry point.
+            $scene = "$out/qa.tscn"
+            $script = "$PSScriptRoot/qa.gd".Replace('\','/')
+            (Get-Content "$PSScriptRoot/qa.tscn" -Raw).Replace('res://tools/pc/qa.gd', $script) | Set-Content $scene
+        }
         $process = $null
         $log = Join-Path $out 'stdout.log'
-        & $Godot --path . --windowed --resolution 1280x720 --audio-driver Dummy --rendering-method $method --rendering-driver vulkan --log-file "$out/engine.log" --quit-after 16000 res://tools/pc/qa.tscn @options 2>&1 |
+        & $Godot @project --windowed --resolution 1280x720 --audio-driver Dummy --rendering-method $method --rendering-driver vulkan --log-file "$out/engine.log" --quit-after 16000 $scene @options 2>&1 |
             ForEach-Object {
                 $line = "$_"
                 Add-Content -LiteralPath $log -Value $line -Encoding utf8

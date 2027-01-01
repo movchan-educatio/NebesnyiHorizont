@@ -19,6 +19,9 @@ func _ready() -> void:
 		ui.name = "DesktopUI"
 		get_tree().root.add_child.call_deferred(ui)
 	super()
+	for preview in [_hero_viewport, _hangar_viewport, _radio_viewport]:
+		if is_instance_valid(preview):
+			preview.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	# Settings reloads when returning from a map or opening pause options.
 	# Preserve a manually resized desktop window across those transitions.
 	if not first_launch and windowed:

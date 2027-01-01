@@ -8,6 +8,7 @@ var folder := OS.get_environment("PARITY_OUTPUT")
 var mobile := OS.has_environment("MOBILE_UI")
 var failed := 0
 var started := 0
+var packaged := bool(ProjectSettings.get_setting("application/config/desktop_courses", false))
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -45,6 +46,9 @@ func _sample(id: String, frames := 40) -> void:
 	for t in times:
 		total += t
 	var row := {"screen": id, "frames": frames, "fps": 1000.0 * frames / total,
+		"scale": get_viewport().scaling_3d_scale,
+		"primitives": Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		"draws": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		"p95": times[ceili(0.95 * frames) - 1], "p99": times[ceili(0.99 * frames) - 1],
 		"static_mb": OS.get_static_memory_usage() / 1048576.0, "open_ms": elapsed}
 	print("SAMPLE ", JSON.stringify(row))
@@ -76,6 +80,8 @@ func _run() -> void:
 	print("CATALOG ", DroneCatalog.count(), " designs ", Presets.get_all_presets().size())
 	if "--checks" in OS.get_cmdline_user_args():
 		await _checks(menu)
+		if packaged:
+			_courses()
 		print("CHECKS failures=", failed)
 		tree.quit(1 if failed else 0)
 		return
@@ -120,7 +126,11 @@ func _run() -> void:
 	_check(studio.has_method("_on_design_preset_selected"), "studio")
 	_check(WorkshopTheme.is_volt_style(), "Volt studio")
 	await _sample("factory", 100)
+	var preview: SubViewport = studio.get("_preview").get("_sub_viewport")
+	print("STUDIO size=", preview.size, " scale=", preview.scaling_3d_scale, " msaa=", preview.msaa_3d)
 	studio.call("_on_category_selected", "presets")
+	if packaged:
+		_check(not studio.get("_thumb_renderer").is_busy(), "gallery served by packaged portraits")
 	studio.call("_on_design_preset_selected", "violet_storm")
 	studio.call("set_drawers_open", true, true)
 	_check(studio.get("_active_preset_id") == "violet_storm", "design")
@@ -150,12 +160,17 @@ const VIEWS := {
 func _maps() -> void:
 	var tree := get_tree()
 	for id in MapRegistry.ACTIVE_MAP_IDS:
+		if "--lis" in OS.get_cmdline_user_args() and id != "lis_forest_freestyle":
+			continue
 		for repeat in [false, true]:
 			seed(1001)
 			Global.play_mode = Global.PlayMode.TRAINING
 			Global.combat_training = false
 			Global.special_mission = 0
 			Global.drone_preset = 10
+			if packaged:
+				Global.difficulty = Global.Difficulty.OPERATOR
+				GameSettings.hud_config["speed"] = true
 			Global.menu_settings["selected_map"] = id
 			started = Time.get_ticks_msec()
 			if not SceneLoader.start_level_load(MapRegistry.get_scene_path(id), id,
@@ -181,6 +196,14 @@ func _maps() -> void:
 				_check(false, "wrong scene")
 				return
 			await _frames(10)
+			if packaged:
+				var counts: Vector2i = level.call("_hud_training_counts")
+				_check(counts.y == FreestyleCourse.MOBILE_LINES[id][1].size(), id + " gates")
+				_check(GameSettings.hud_config.speed, "custom HUD")
+				if id == "lis_forest_freestyle":
+					var map := level.get_node("MapRoot/LisFreestyleMap")
+					_check(map.get_script() == preload("res://tools/pc/forest.gd"), "forest optimization")
+					_check(map.bodies_created >= 344, "Lis collisions")
 			var hidden := []
 			for layer in level.find_children("*", "CanvasLayer", true, false):
 				if layer.visible:
@@ -200,6 +223,17 @@ func _maps() -> void:
 			for layer in hidden:
 				if is_instance_valid(layer):
 					layer.show()
+			if packaged and repeat and id == "oilrig":
+				OS.unset_environment("DRONE_NO_RECORD")
+				var order: Array = level.get("_rig_ordered_indices")
+				_check(order == FreestyleCourse.MOBILE_LINES[id][1], "OilRig order")
+				for gate in order:
+					level.call("_on_oilrig_gate_entered", level.get_node("Drone"), gate)
+					if gate == order.front():
+						level.set("_rig_lap_start", Time.get_ticks_msec() / 1000.0 - 60.0)
+				var record := Global.get_training_record(id)
+				_check(record.get("finishes", 0) == 1 and record.get("total", 0) == 23, "OilRig lap")
+				OS.set_environment("DRONE_NO_RECORD", "1")
 			if id == "ruins" and repeat:
 				tree.paused = true
 				level.get("pause_menu").show_menu(true)
@@ -214,7 +248,18 @@ func _maps() -> void:
 					_check(pause.visible, "resume pause")
 				level.get("pause_menu").show_menu(false)
 				tree.paused = false
-				level.call("_show_results", "ФРІСТАЙЛ")
+				if packaged:
+					var rings: Array = level.get("_training_rings")
+					var drone := level.get_node("Drone")
+					level.call("_on_ring_entered", drone, rings.back())
+					_check(level.get("_rings_passed") == 0, "reject skipped gates")
+					for ring in rings:
+						level.set("_mission_time", float(level.get("_rings_passed") + 1) * 3.0)
+						level.call("_on_ring_entered", drone, ring)
+					await _frames(3)
+					_check(level.get("_rings_passed") == 22 and level.find_child("ArcadeSummary", true, false) != null, "finish")
+				else:
+					level.call("_show_results", "ФРІСТАЙЛ")
 				await _sample("results")
 		tree.paused = false
 		tree.current_scene.call("_on_menu_pressed")
@@ -284,6 +329,15 @@ func _checks(menu: Node) -> void:
 	key.keycode = KEY_ESCAPE
 	await _inject(key)
 	_check(menu.get("_current") == "main", "Esc")
+	for modal in ["MobileLegalModal", "MobileBtGuideModal", "MobileElrsGuideModal"]:
+		match modal:
+			"MobileLegalModal": menu.call("_open_legal_modal")
+			"MobileBtGuideModal": menu.call("_open_bt_guide_modal")
+			"MobileElrsGuideModal": menu.call("_open_elrs_guide_modal")
+		await _frames(3)
+		_check(menu.has_node(modal), "open " + modal)
+		await _inject(key)
+		_check(not menu.has_node(modal), "close " + modal)
 	if DisplayServer.get_name() != "headless":
 		for size in [Vector2i(1024, 768), Vector2i(1680, 720), Vector2i(1920, 1080)]:
 			get_window().size = size
@@ -329,3 +383,26 @@ func _checks(menu: Node) -> void:
 			if design != "factory":
 				_check(loaded.finish_id == cfg.finish_id and loaded.scheme_colors == cfg.scheme_colors, "colors %d" % index)
 	print("CONFIGURATIONS ", count)
+
+
+func _courses() -> void:
+	# Only runs after the isolated APPDATA check in _ready.
+	OS.unset_environment("DRONE_NO_RECORD")
+	Global.difficulty = Global.Difficulty.RECRUIT
+	for id in MapRegistry.ACTIVE_MAP_IDS:
+		for tier in 3:
+			Global.difficulty = tier
+			var expected: Array = [] if tier == 2 else FreestyleCourse.MOBILE_LINES[id][tier]
+			_check(FreestyleCourse.mobile_line(id) == expected, "route %s/%d" % [id, tier])
+	Global.difficulty = Global.Difficulty.RECRUIT
+	Global.record_training_result("ruins", 15.0, 13, 14, true)
+	_check(Global.course_finishes() == 0, "partial lap")
+	for lap in range(1, 11):
+		var record := Global.record_training_result("ruins", 60.0 - lap, 14, 14, true)
+		_check(record.milestone_bonus == Global.COURSE_BONUSES.get(lap, 0), "bonus %d" % lap)
+		_check(Global.course_finishes() == lap, "finish count")
+	_check(Global.get_training_record("ruins").best_time == 50.0, "recruit record")
+	Global.difficulty = Global.Difficulty.OPERATOR
+	_check(Global.get_training_record("ruins").best_time == 0.0, "separate operator record")
+	_check(Global.get_training_record("ruins").finishes == 10, "shared finishes")
+	OS.set_environment("DRONE_NO_RECORD", "1")

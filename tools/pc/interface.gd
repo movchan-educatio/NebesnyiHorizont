@@ -7,6 +7,7 @@ const MENUS := ["res://GUI/MainMenu.tscn", "res://GUI/StartScreen.tscn",
 const STUDIO := "res://workshop/scenes/drone_workshop.tscn"
 const Volt := preload("res://GUI/mobile/VoltTheme.gd")
 const Icons := preload("res://GUI/ui/MenuIcons.gd")
+const Forest := preload("res://tools/pc/forest.gd")
 var _ring := StyleBoxFlat.new()
 var _pause: Control
 
@@ -28,6 +29,8 @@ func _ready() -> void:
 
 
 func _route(node: Node) -> void:
+	if not node.scene_file_path.is_empty() and node.scene_file_path != MapRegistry.get_scene_path("lis_forest_freestyle"):
+		Forest.restart_shapes.clear()
 	if node is Control and node.scene_file_path in MENUS:
 		node.set_script(load("res://tools/pc/desktop.gd"))
 	elif node.scene_file_path == STUDIO:
@@ -45,6 +48,18 @@ func _route(node: Node) -> void:
 
 
 func _watch_control(node: Node) -> void:
+	if node is SubViewport and node.get_parent() is WorkshopPreview:
+		# The studio camera animates on the render clock.
+		node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		return
+	if node is WorkshopThumbnailRenderer and node.name == "WorkshopThumbnailRenderer":
+		node.set_script(preload("res://tools/pc/gallery.gd"))
+		return
+	if node is Node3D and node.name == "LisFreestyleMap" and node.scene_file_path == "res://maps/lis_forest_freestyle/lis_freestyle_map.tscn":
+		var deferred: bool = node.defer_auto_build
+		node.set_script(Forest)
+		node.defer_auto_build = deferred
+		return
 	if not (node is BaseButton or node is Slider or node is ScrollContainer):
 		return
 	var root := node.get_parent()
@@ -118,6 +133,9 @@ func _debrief(level: Node, results: Control) -> void:
 	# The results now have an independent canvas, so flight labels can
 	# no longer show through the dimmer.
 	level.call("_hide_mobile_gameplay_hud")
+	if ProjectSettings.get_setting("application/config/desktop_courses", false):
+		# The release uses the original record dictionary including bonuses.
+		return
 	if Global.play_mode != Global.PlayMode.TRAINING or Global.combat_training:
 		return
 	var total := int(level.get("_rings_total"))
