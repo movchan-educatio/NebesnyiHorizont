@@ -79,7 +79,6 @@ static func create_patrol_boat(wps: Array[Vector3], water_y: float, yaw: float =
 	root.rotation.y = yaw
 
 	var FT = load("res://scripts/util/frontline_terrain.gd")
-	var camo_hull: Material = FT._pbr("hall_metal", Color(0.28, 0.35, 0.30), 0.28)
 	var weapon_mat: Material = FT._pbr("hall_metal", Color(0.18, 0.19, 0.20), 0.22)
 
 	# 1. Boat Static/Animatable Body for Collision
@@ -92,35 +91,16 @@ static func create_patrol_boat(wps: Array[Vector3], water_y: float, yaw: float =
 
 	var length := 15.6
 	var beam := 3.8
-	var sculpted_hull: Mesh = FT._get_shared_landmark_mesh("PatrolBoatHull") if FT.has_method("_get_shared_landmark_mesh") else null
-	if sculpted_hull != null:
-		var hull_pbr := FT._pbr("hall_metal", Color.WHITE, 0.32) as StandardMaterial3D
-		var hull_mat := hull_pbr.duplicate() as StandardMaterial3D if hull_pbr != null else StandardMaterial3D.new()
-		hull_mat.albedo_texture = null
-		hull_mat.albedo_color = Color(1.06, 1.06, 1.04)
-		hull_mat.uv1_triplanar = true
-		hull_mat.uv1_world_triplanar = true
-		hull_mat.vertex_color_use_as_albedo = true
-		hull_mat.roughness = 0.68
-		hull_mat.metallic = 0.24
-		var hull_mi := MeshInstance3D.new()
-		hull_mi.name = "SculptedPatrolBoatHull"
-		hull_mi.mesh = sculpted_hull
-		hull_mi.material_override = hull_mat
-		hull_mi.scale = Vector3(1.42, 1.42, 1.48)
-		hull_mi.position = Vector3(0.0, -0.35, 0.0)
-		hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		hull_mi.set_meta("no_batch", true)
-		boat_body.add_child(hull_mi)
-		var cs := CollisionShape3D.new()
-		var bshape := BoxShape3D.new()
-		bshape.size = Vector3(beam, 2.6, length)
-		cs.shape = bshape
-		cs.position = Vector3(0.0, 1.1, 0.0)
-		boat_body.add_child(cs)
-	else:
-		_add_box(boat_body, Vector3(beam, 1.4, length * 0.72),
-				Vector3(0.0, 0.2, -length * 0.05), camo_hull, 0.0, true)
+	var hull := preload("res://Assets/vehicles/fleet_patrol.glb").instantiate() as Node3D
+	boat_body.add_child(hull)
+	for part in hull.find_children("*", "MeshInstance3D", true, false):
+		part.set_meta("no_batch", true)
+	var cs := CollisionShape3D.new()
+	var bshape := BoxShape3D.new()
+	bshape.size = Vector3(beam, 2.6, length)
+	cs.shape = bshape
+	cs.position = Vector3(0.0, 1.1, 0.0)
+	boat_body.add_child(cs)
 
 	# Rotating radar scanner bar atop mast
 	var radar := Node3D.new()

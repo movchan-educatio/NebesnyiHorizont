@@ -33,6 +33,7 @@ func _ready() -> void:
 func _run() -> void:
 	await _test_net()
 	_check_unit_finishes()
+	_check_fleet()
 	for kind in [Vehicle.Kind.TANK, Vehicle.Kind.BMP, Vehicle.Kind.APC]:
 		_check_cage(kind)
 	var truck := Vehicle.new()
@@ -114,6 +115,40 @@ func _check_unit_finishes() -> void:
 					painted = true
 		_check(painted, "Baked hull UVs %d" % kind)
 		vehicle.free()
+
+
+func _check_fleet() -> void:
+	for variant in ["heli", "shahed", "cruise_missile", "recon_uav", "ural"]:
+		var unit := Vehicle.new()
+		unit.hostile = true
+		if Vehicle.VARIANTS.has(variant):
+			unit.variant = variant
+			unit.kind = Vehicle.VARIANTS[variant].kind
+		else:
+			unit.kind = Vehicle.Kind.HELI if variant == "heli" else Vehicle.Kind.SHAHED
+		add_child(unit)
+		_check(unit._vehicle_model != null, variant + " GLB")
+		_check(unit.find_child("WeakSpot_*", true, false) == null, variant + " invisible weak spots")
+		_check(unit._weak_spots.size() == 2, variant + " hit regions")
+		if variant == "heli":
+			_check(unit._rotor != null and unit._tail_rotor != null, "Helicopter rotors")
+		if variant == "ural" and unit._weak_spots.size() == 2:
+			var engine := unit.to_global(unit._weak_spots[0].pos)
+			var ammo := unit.to_global(unit._weak_spots[1].pos)
+			_check(is_equal_approx(unit._weak_spot_multiplier(engine), 1.70), "Engine damage")
+			_check(is_equal_approx(unit._weak_spot_multiplier(ammo), 1.60), "Ammo damage")
+			unit._weak_spot_multiplier(engine)
+			_check(unit._bonus_points == 85, "Each module scores only once")
+		unit.free()
+	for i in 2:
+		var drone := EnemyKamikazeDrone.new()
+		drone.variant = i
+		add_child(drone)
+		var rotors := 4 if i == 0 else 6
+		_check(drone._props.size() == rotors, "Independent rotors %d" % i)
+		_check(drone._model.find_children("*", "MeshInstance3D", true, false).size() == rotors + 3,
+				"One body, one mesh per rotor and two lights %d" % i)
+		drone.free()
 
 
 func _check_cage(kind: int) -> void:

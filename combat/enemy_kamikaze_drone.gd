@@ -134,8 +134,10 @@ func _ready() -> void:
 static func _ensure_led_resources() -> void:
 	if _led_mesh_cache == null:
 		var led_mesh := SphereMesh.new()
-		led_mesh.radius = 0.06
-		led_mesh.height = 0.12
+		led_mesh.radius = 0.012
+		led_mesh.height = 0.024
+		led_mesh.radial_segments = 8
+		led_mesh.rings = 4
 		_led_mesh_cache = led_mesh
 	if _led_mats_cache.is_empty():
 		var colors := [Color(1.0, 0.18, 0.12), Color(1.0, 0.62, 0.12)]
@@ -194,7 +196,9 @@ func _attach_nav_leds(model: Node3D) -> void:
 	if model == null or not is_instance_valid(model):
 		return
 	_ensure_led_resources()
-	var offsets := [Vector3(-0.32, 0.06, -0.10), Vector3(0.32, 0.06, -0.10)]
+	# Fit the nav lights beneath the two outboard motor bells.
+	var right := Vector3(0.145, 0.009, -0.145) if variant == 0 else Vector3(0.1429, 0.012, -0.0825)
+	var offsets := [Vector3(-right.x, right.y, right.z), right]
 	for i in range(2):
 		var led := MeshInstance3D.new()
 		led.name = "KamikazeNavLED_%d" % i

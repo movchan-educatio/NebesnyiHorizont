@@ -211,137 +211,10 @@ static func spawn_enemy_warship(parent: Node3D, pos: Vector3, on_destroyed_callb
 		ship.set_meta("on_destroyed", on_destroyed_callback)
 	parent.add_child(ship)
 
-	# Materials
-	var hull_mat := StandardMaterial3D.new()
-	hull_mat.albedo_color = Color(0.32, 0.35, 0.37) # Naval haze grey
-	hull_mat.roughness = 0.65
-	hull_mat.metallic = 0.40
+	# Static deck and fittings share one vertex-coloured surface.
+	ship.add_child(preload("res://Assets/vehicles/fleet_corvette.glb").instantiate())
 
-	var deck_mat := StandardMaterial3D.new()
-	deck_mat.albedo_color = Color(0.22, 0.25, 0.24) # Dark non-skid deck
-	deck_mat.roughness = 0.85
-
-	var boottopping_mat := StandardMaterial3D.new()
-	boottopping_mat.albedo_color = Color(0.48, 0.15, 0.12) # Antifouling red waterline
-	boottopping_mat.roughness = 0.70
-
-	var stealth_mat := StandardMaterial3D.new()
-	stealth_mat.albedo_color = Color(0.28, 0.30, 0.32) # Angular radar absorbent grey
-	stealth_mat.roughness = 0.50
-	stealth_mat.metallic = 0.50
-
-	# 1. Lower Submerged Hull (Red antifouling, 56m x 10m x 3.5m)
-	var lower_hull := MeshInstance3D.new()
-	var lh_box := BoxMesh.new()
-	lh_box.size = Vector3(9.5, 3.0, 54.0)
-	lower_hull.mesh = lh_box
-	lower_hull.position = Vector3(0.0, -1.2, 0.0)
-	lower_hull.material_override = boottopping_mat
-	ship.add_child(lower_hull)
-
-	# 2. Main Freeboard Hull (Grey, 56m x 10.5m x 4.5m)
-	var main_hull := MeshInstance3D.new()
-	var mh_box := BoxMesh.new()
-	mh_box.size = Vector3(10.2, 4.2, 54.0)
-	main_hull.mesh = mh_box
-	main_hull.position = Vector3(0.0, 2.0, 0.0)
-	main_hull.material_override = hull_mat
-	ship.add_child(main_hull)
-
-	# Bow wedge / flared stem
-	var bow_wedge := MeshInstance3D.new()
-	var bw_prism := PrismMesh.new()
-	bw_prism.size = Vector3(10.2, 4.2, 14.0)
-	bow_wedge.mesh = bw_prism
-	bow_wedge.position = Vector3(0.0, 2.0, -32.0)
-	bow_wedge.rotation_degrees.x = -90.0
-	bow_wedge.material_override = hull_mat
-	ship.add_child(bow_wedge)
-
-	# 3. Main Stealth Bridge & Superstructure
-	var bridge := MeshInstance3D.new()
-	var b_box := BoxMesh.new()
-	b_box.size = Vector3(8.5, 5.0, 20.0)
-	bridge.mesh = b_box
-	bridge.position = Vector3(0.0, 6.2, -6.0)
-	bridge.material_override = stealth_mat
-	ship.add_child(bridge)
-
-	# Bridge windows band
-	var win := MeshInstance3D.new()
-	var w_box := BoxMesh.new()
-	w_box.size = Vector3(8.6, 1.0, 5.0)
-	win.mesh = w_box
-	win.position = Vector3(0.0, 7.8, -14.0)
-	var win_mat := StandardMaterial3D.new()
-	win_mat.albedo_color = Color(0.05, 0.08, 0.12)
-	win_mat.roughness = 0.1
-	win_mat.metallic = 0.9
-	win.material_override = win_mat
-	ship.add_child(win)
-
-	# 4. Integrated Stealth Main Mast with Radar Dome
-	var mast := MeshInstance3D.new()
-	var m_box := BoxMesh.new()
-	m_box.size = Vector3(3.2, 8.5, 4.5)
-	mast.mesh = m_box
-	mast.position = Vector3(0.0, 11.5, -4.0)
-	mast.material_override = stealth_mat
-	ship.add_child(mast)
-
-	# Pozitiv-ME / Mineral-ME Radar Dome
-	var radome := MeshInstance3D.new()
-	var r_sphere := SphereMesh.new()
-	r_sphere.radius = 1.8
-	r_sphere.height = 3.6
-	radome.mesh = r_sphere
-	radome.position = Vector3(0.0, 16.5, -4.0)
-	var r_mat := StandardMaterial3D.new()
-	r_mat.albedo_color = Color(0.92, 0.92, 0.94)
-	radome.material_override = r_mat
-	ship.add_child(radome)
-
-	# 5. AK-176MA 76mm Stealth Naval Gun at the Bow
-	var turret := MeshInstance3D.new()
-	var t_box := BoxMesh.new()
-	t_box.size = Vector3(3.4, 2.4, 4.2)
-	turret.mesh = t_box
-	turret.position = Vector3(0.0, 5.2, -22.0)
-	turret.material_override = stealth_mat
-	ship.add_child(turret)
-
-	var barrel := MeshInstance3D.new()
-	var bar_cyl := CylinderMesh.new()
-	bar_cyl.top_radius = 0.14
-	bar_cyl.bottom_radius = 0.18
-	bar_cyl.height = 4.8
-	barrel.mesh = bar_cyl
-	barrel.position = Vector3(0.0, 5.4, -25.5)
-	barrel.rotation_degrees.x = -85.0
-	barrel.material_override = hull_mat
-	ship.add_child(barrel)
-
-	# 6. Helicopter Flight Deck at Stern with Tor-M2KM Container
-	var heli_deck := MeshInstance3D.new()
-	var hd_box := BoxMesh.new()
-	hd_box.size = Vector3(9.8, 0.2, 18.0)
-	heli_deck.mesh = hd_box
-	heli_deck.position = Vector3(0.0, 4.2, 17.0)
-	heli_deck.material_override = deck_mat
-	ship.add_child(heli_deck)
-
-	# Tor-M2KM SAM Module Container
-	var sam := MeshInstance3D.new()
-	var sam_box := BoxMesh.new()
-	sam_box.size = Vector3(3.2, 2.6, 4.5)
-	sam.mesh = sam_box
-	sam.position = Vector3(0.0, 5.5, 14.0)
-	var sam_mat := StandardMaterial3D.new()
-	sam_mat.albedo_color = Color(0.25, 0.32, 0.26)
-	sam.material_override = sam_mat
-	ship.add_child(sam)
-
-	# 7. Combat Collision Body & Hitbox
+	# Combat collision body and hitbox.
 	var ship_body := StaticBody3D.new()
 	ship_body.name = "ShipCollision"
 	ship_body.collision_layer = 1
@@ -363,10 +236,12 @@ static func spawn_enemy_warship(parent: Node3D, pos: Vector3, on_destroyed_callb
 
 	ship.add_child(ship_body)
 
-	# 8. Interactive Destructible Combat Target
+	# Interactive destructible combat target
 	var ct := CombatTargetScript.new()
 	ct.name = "CombatTarget"
 	ct.kind = CombatTargetScript.Kind.BUNKER
+	# Keep the target and its collision active, hide the default concrete bunker.
+	ct.visible = false
 	ct.max_health = 600.0
 	ct.points = 1000
 	ship.add_child(ct)

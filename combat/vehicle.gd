@@ -352,12 +352,12 @@ var _turn_rate := 1.8
 ## extra damage and awards bonus score the first time each module is hit.
 var _weak_spots: Array[Dictionary] = []
 var _weak_hits: Dictionary = {}
-var _weak_markers: Array[MeshInstance3D] = []
 var _bonus_points := 0
 var _last_hit_fx_ms := 0
 var _dust: CPUParticles3D = null
 static var _dust_quad: QuadMesh = null
 var _track_mats: Array[StandardMaterial3D] = []
+const STEEL_TEXTURE := preload("res://Assets/vehicles/fleet_steel.png")
 const TRACK_TEXTURE := preload("res://Assets/vehicles/field_track.png")
 const WHEEL_TEXTURE := preload("res://Assets/vehicles/field_wheel.png")
 static var _vehicle_normal: NoiseTexture2D = null
@@ -410,6 +410,12 @@ func _ready() -> void:
 		if kind in [Kind.TANK, Kind.BMP, Kind.APC, Kind.SAM] or variant in ["mlrs", "ural"]:
 			_front = Breakage.new()
 			_front.mount(self, _variant_get("box", MODEL_BOX[kind]))
+	if not _is_air() and _vehicle_model:
+		var footprint: Vector3 = _variant_get("box", MODEL_BOX[kind])
+		# The tank bounds include the barrel. Centre the shadow on the tracks.
+		if kind == Kind.TANK:
+			footprint.z = 6.72
+		FieldVisuals.hull_shadow(self, footprint, 1.32 if kind == Kind.TANK else 0.0)
 	_setup_weak_spots()
 	_setup_armor_hitbox_and_ew()
 	if not hostile:
@@ -592,7 +598,8 @@ func _cyl(parent: Node3D, radius: float, height: float, pos: Vector3,
 	cyl.top_radius = radius
 	cyl.bottom_radius = radius
 	cyl.height = height
-	cyl.radial_segments = 12
+	cyl.radial_segments = 8 if radius < 0.05 else 12
+	cyl.rings = 0
 	mesh.mesh = cyl
 	mesh.position = pos
 	mesh.rotation = rot
@@ -635,9 +642,11 @@ func _build_body() -> void:
 
 
 func _attach_sam_radar_turret() -> void:
-	var hull := _mat(Color(0.22, 0.26, 0.18), 0.75)
-	var metal := _mat(Color(0.16, 0.18, 0.20), 0.4, 0.7)
-	var light := _mat(Color(1.0, 0.45, 0.15), 0.3, 0.0, Color(1.0, 0.35, 0.1))
+	var hull := _mat(Color(0.86, 0.89, 0.81), 0.75)
+	var metal := _mat(Color(0.42, 0.46, 0.42), 0.4, 0.7)
+	hull.albedo_texture = FieldVisuals.ARMOR_PAINT
+	hull.uv1_scale = Vector3(3, 2, 1)
+	metal.albedo_texture = STEEL_TEXTURE
 	_turret = Node3D.new()
 	_turret.position = Vector3(0.0, 2.35, 0.2)
 	add_child(_turret)
@@ -655,7 +664,6 @@ func _attach_sam_radar_turret() -> void:
 		_cyl(_radar, 0.025, 0.88, Vector3(dx, 0.82, -0.06), metal)
 		_box(_radar, Vector3(0.28, 0.05, 0.22), Vector3(dx, 1.18, -0.06), hull)
 	_box(_radar, Vector3(2.15, 0.07, 0.08), Vector3(0, 1.05, -0.08), metal)
-	_box(_radar, Vector3(0.22, 0.22, 0.22), Vector3(0, 1.34, 0), light)
 
 
 func _setup_armor_hitbox_and_ew() -> void:
@@ -1048,12 +1056,7 @@ func _apply_visual_lod(next_lod: int) -> void:
 	for extra in _lod0_extras:
 		if not is_instance_valid(extra):
 			continue
-		var ename := String(extra.name)
-		if ename.begins_with("WeakSpot_"):
-			var spot_id := ename.substr(9)
-			extra.visible = show_model and not _weak_hits.has(spot_id) and not is_destroyed
-		else:
-			extra.visible = show_model
+		extra.visible = show_model
 	if not show_model and _dust != null and is_instance_valid(_dust):
 		_dust.emitting = false
 
@@ -1099,7 +1102,8 @@ func _update_mobile_lod(delta: float) -> void:
 func _apply_vehicle_style(model: Node3D) -> void:
 	# Authored variants with a deliberate high-contrast paint scheme (the
 	# cruise missile must read against green terrain) keep their GLB materials.
-	if not _field_level and _variant_get("keep_authored_colors", false):
+	var authored: bool = _variant_get("keep_authored_colors", false)
+	if not _field_level and authored and variant != "cruise_missile":
 		return
 	var tint := Color(0.80, 0.86, 0.70)
 	match kind:
@@ -1133,6 +1137,12 @@ func _apply_vehicle_style(model: Node3D) -> void:
 				mat = StandardMaterial3D.new()
 			if neg_det or (source is StandardMaterial3D and (source as StandardMaterial3D).cull_mode == BaseMaterial3D.CULL_DISABLED):
 				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			if source != null and source.resource_name.begins_with("FleetSkin_"):
+				mat.albedo_texture = FieldVisuals.FLEET_SKIN
+				mesh.set_surface_override_material(s, mat)
+				continue
+			if authored:
+				continue
 			if source != null and source.resource_name.begins_with("FieldArmor_"):
 				mat.albedo_texture = FieldVisuals.ARMOR_PAINT
 			if mat.albedo_texture != null or mat.vertex_color_use_as_albedo or kind == Kind.BMP:
@@ -1400,9 +1410,12 @@ static func _remove_baked_tube(src: Mesh, xf: Transform3D, cut: AABB) -> Mesh:
 ## simply stop the low-poly hulls reading as smooth plastic figurines.
 func _add_vehicle_detail() -> void:
 	if variant == "":
-		var armor := _mat(Color(0.20, 0.24, 0.15), 0.82, 0.10)
+		var armor := _mat(Color(0.79, 0.82, 0.72), 0.72, 0.12)
 		var dark := _mat(Color(0.07, 0.08, 0.06), 0.70, 0.20)
-		var metal := _mat(Color(0.15, 0.16, 0.17), 0.46, 0.65)
+		var metal := _mat(Color(0.41, 0.43, 0.42), 0.43, 0.56)
+		metal.albedo_texture = STEEL_TEXTURE
+		armor.albedo_texture = FieldVisuals.ARMOR_PAINT
+		armor.uv1_scale = Vector3(3, 2, 1)
 		match kind:
 			Kind.TANK:
 				# Track skirts and rubber flaps.
@@ -1561,29 +1574,20 @@ func _setup_weak_spots() -> void:
 	var box: Vector3 = _variant_get("box", MODEL_BOX.get(kind, Vector3(3.0, 1.7, 6.0)))
 	var engine := Vector3(0.0, box.y * 0.55, box.z * 0.36)
 	var ammo := Vector3(box.x * 0.30, box.y * 0.74, -box.z * 0.08)
-	var engine_size := Vector3(0.95, 0.42, 0.08)
-	var ammo_size := Vector3(0.08, 0.40, 0.72)
-	var ammo_rot := Vector3(0.0, PI * 0.5, 0.0)
 	if kind == Kind.HELI:
 		# Engine exhausts are under the rotor mast at the tail; the ammo bay is
 		# in the forward fuselage behind the cockpit.
 		engine = Vector3(0.0, 1.15, 4.9)
 		ammo = Vector3(0.85, 1.05, -1.3)
-		ammo_rot = Vector3(0.0, PI * 0.5, 0.0)
 	elif kind == Kind.SHAHED:
 		engine = Vector3(0.0, 0.45, 1.45)
 		ammo = Vector3(0.0, 0.55, 0.15)
-		ammo_size = Vector3(0.55, 0.10, 0.55)
-		ammo_rot = Vector3.ZERO
-	_register_weak_spot("engine", engine, 1.35, 1.70, 35,
-			engine_size, Vector3.ZERO)
-	_register_weak_spot("ammo", ammo, 1.15, 1.60, 50,
-			ammo_size, ammo_rot)
+	_register_weak_spot("engine", engine, 1.35, 1.70, 35)
+	_register_weak_spot("ammo", ammo, 1.15, 1.60, 50)
 
 
 func _register_weak_spot(spot_name: String, local_pos: Vector3, radius: float,
-		damage_mult: float, bonus: int, plate_size: Vector3,
-		plate_rot: Vector3) -> void:
+		damage_mult: float, bonus: int) -> void:
 	_weak_spots.append({
 		"name": spot_name,
 		"pos": local_pos,
@@ -1591,24 +1595,6 @@ func _register_weak_spot(spot_name: String, local_pos: Vector3, radius: float,
 		"mult": damage_mult,
 		"bonus": bonus,
 	})
-	var marker := MeshInstance3D.new()
-	marker.name = "WeakSpot_" + spot_name
-	var mesh := BoxMesh.new()
-	mesh.size = plate_size
-	marker.mesh = mesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.36, 0.16, 0.06)
-	mat.roughness = 0.65
-	mat.emission_enabled = true
-	mat.emission = Color(0.95, 0.34, 0.08)
-	mat.emission_energy_multiplier = 0.85
-	marker.material_override = mat
-	marker.position = local_pos
-	marker.rotation = plate_rot
-	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(marker)
-	_weak_markers.append(marker)
-	_flash_mesh.append(marker)
 
 
 func _weak_spot_multiplier(hit_position: Vector3) -> float:
@@ -1626,15 +1612,7 @@ func _weak_spot_multiplier(hit_position: Vector3) -> float:
 			_weak_hits[id] = true
 			_bonus_points += int(spot["bonus"])
 			ExplosionScript.spark_burst(get_parent(), world)
-			_hide_weak_marker(id)
 	return best
-
-
-func _hide_weak_marker(spot_name: String) -> void:
-	var marker_name := "WeakSpot_" + spot_name
-	for marker in _weak_markers:
-		if is_instance_valid(marker) and String(marker.name) == marker_name:
-			marker.visible = false
 
 
 func _find_animation_player(node: Node) -> AnimationPlayer:
@@ -4207,7 +4185,7 @@ func _destroy() -> void:
 	destroyed.emit(points + _bonus_points)
 
 
-## Burn the hull to a dark, rough wreck (darkening albedo + raising roughness) and remove markers.
+## Burn the hull to a dark, rough wreck (darkening albedo + raising roughness).
 func _char_hull() -> void:
 	var scorch_mat := StandardMaterial3D.new()
 	scorch_mat.albedo_color = Color(0.11, 0.10, 0.095)
@@ -4215,7 +4193,7 @@ func _char_hull() -> void:
 	scorch_mat.metallic = 0.08
 	# Char every mesh, preserving textured detail darkened when possible.
 	for mesh in _all_meshes():
-		if not is_instance_valid(mesh) or mesh.mesh == null:
+		if not is_instance_valid(mesh) or mesh.mesh == null or mesh.name == &"HullShadow":
 			continue
 		mesh.material_overlay = null
 		var surf_count := mesh.mesh.get_surface_count()
@@ -4247,9 +4225,6 @@ func _char_hull() -> void:
 				mesh.material_override = charred
 			else:
 				mesh.material_override = scorch_mat
-	for marker in _weak_markers:
-		if is_instance_valid(marker):
-			marker.visible = false
 
 
 ## Ground vehicles collapse onto their suspension, blow turret/wheels away, and smolder.

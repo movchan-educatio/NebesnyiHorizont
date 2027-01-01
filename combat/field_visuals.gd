@@ -2,6 +2,8 @@ extends VisibleOnScreenNotifier3D
 ## Presentation only. Never gate simulation, target visibility to AI or scoring.
 const SURFACE := preload("res://shaders/combat_surface.gdshader")
 const ARMOR_PAINT := preload("res://Assets/vehicles/field_armor.png")
+const FLEET_SKIN := preload("res://Assets/vehicles/fleet_skin.png")
+const PAINT_GRAIN := preload("res://Assets/vehicles/fleet_grain.png")
 const LEVELS := ["res://sceneries/LisLevel.tscn", "res://sceneries/AirportLevel.tscn",
 		"res://sceneries/RuinsLevel.tscn"]
 
@@ -68,18 +70,7 @@ static func finish_model(level: Node, model: Node3D, tint: Color, hull_height: f
 		soldier := false) -> void:
 	# Cache by source material on the level. No texture copies or persistent GLB references.
 	if not level.has_meta(&"combat_finishes"):
-		var noise := FastNoiseLite.new()
-		noise.frequency = 0.24
-		noise.fractal_octaves = 2
-		var grain := NoiseTexture2D.new()
-		grain.width = 128
-		grain.height = 128
-		grain.noise = noise
-		grain.seamless = true
-		grain.as_normal_map = true
-		grain.bump_strength = 2.0
-		grain.generate_mipmaps = true
-		level.set_meta(&"combat_finishes", {"grain": grain})
+		level.set_meta(&"combat_finishes", {})
 	var cache: Dictionary = level.get_meta(&"combat_finishes")
 	var hull := model if model is CollisionObject3D else (model.get_parent() as Node3D)
 	if hull != null and is_instance_valid(hull):
@@ -114,7 +105,7 @@ static func finish_model(level: Node, model: Node3D, tint: Color, hull_height: f
 			var force_double := neg_det or src.cull_mode == BaseMaterial3D.CULL_DISABLED
 			var key := "%s/%s/%s/%s/%s" % [src.get_instance_id(), tint, soldier, hull_height > 0.0, force_double]
 			if not cache.has(key):
-				cache[key] = _finish(src, cache["grain"], tint, soldier, hull_height > 0.0, force_double)
+				cache[key] = _finish(src, tint, soldier, hull_height > 0.0, force_double)
 			if mi.material_override != null:
 				mi.material_override = cache[key]
 				break
@@ -122,10 +113,11 @@ static func finish_model(level: Node, model: Node3D, tint: Color, hull_height: f
 				mi.set_surface_override_material(i, cache[key])
 
 
-static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
+static func _finish(src: StandardMaterial3D, tint: Color,
 		soldier: bool, ground: bool, force_double := false) -> Material:
 	var tag := src.resource_name.to_lower()
 	var armor := tag.begins_with("fieldarmor_")
+	var skin := tag.begins_with("fleetskin_")
 	var lens := tag.contains("optic") or tag.contains("glass") or tag.contains("lamp") \
 			or tag.contains("window") or tag.contains("szyby") or tag.contains("light") \
 			or (not soldier and src.roughness < 0.1)
@@ -137,15 +129,17 @@ static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
 	var color := src.albedo_color
 	if lens:
 		var glass := src.duplicate() as StandardMaterial3D
-		glass.roughness = 0.12
+		if tag.contains("szyby") or (tag.contains("glass") and src.albedo_color.v > 0.7):
+			glass.albedo_color = Color(0.22, 0.32, 0.36)
+		glass.roughness = 0.19
 		glass.metallic = 0.34
 		glass.emission_enabled = true
 		glass.emission = Color(0.15, 0.27, 0.33) if not tag.contains("lamp") else Color(1, 0.76, 0.38)
-		glass.emission_energy_multiplier = 0.32
+		glass.emission_energy_multiplier = 0.26 if tag.contains("lamp") else 0.06
 		if force_double:
 			glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 		return glass
-	if armor:
+	if armor or skin:
 		color = Color.WHITE
 	elif rubber:
 		color *= Color(0.76, 0.74, 0.70)
@@ -156,16 +150,17 @@ static func _finish(src: StandardMaterial3D, grain: Texture2D, tint: Color,
 		color *= tint
 	var mat := ShaderMaterial.new()
 	mat.shader = SURFACE
-	mat.set_shader_parameter(&"paint", ARMOR_PAINT if armor else src.albedo_texture)
+	var paint := ARMOR_PAINT if armor else src.albedo_texture
+	mat.set_shader_parameter(&"paint", FLEET_SKIN if skin else paint)
 	mat.set_shader_parameter(&"paint_scale", Vector2(src.uv1_scale.x, src.uv1_scale.y))
 	mat.set_shader_parameter(&"use_vertex_color", src.vertex_color_use_as_albedo)
-	mat.set_shader_parameter(&"grain", grain)
+	mat.set_shader_parameter(&"grain", PAINT_GRAIN)
 	mat.set_shader_parameter(&"relief", src.normal_texture)
 	mat.set_shader_parameter(&"normal_strength", src.normal_scale if src.normal_enabled else 0.0)
 	mat.set_shader_parameter(&"orm", src.roughness_texture)
 	mat.set_shader_parameter(&"tint", color)
 	mat.set_shader_parameter(&"fabric", fabric)
-	mat.set_shader_parameter(&"projected", not soldier and not armor and src.albedo_texture == null)
+	mat.set_shader_parameter(&"projected", not soldier and not armor and not skin and src.albedo_texture == null)
 	mat.set_shader_parameter(&"dust", 0.24 if ground else 0.0)
 	var rough := clampf(src.roughness, 0.24, 0.86)
 	if rubber:
@@ -193,6 +188,30 @@ static func contact(ray: RayCast3D, origin: Vector3, drift: Vector3, pad: float)
 	ray.target_position = drift - Vector3.UP * pad
 	ray.force_raycast_update()
 	return ray.is_colliding()
+
+
+static var _footprint: PlaneMesh
+
+
+static func hull_shadow(unit: Node3D, box: Vector3, center_z := 0.0) -> void:
+	if _footprint == null:
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.albedo_texture = preload("res://Assets/vehicles/fleet_contact.png")
+		mat.albedo_color = Color(0.04, 0.03, 0.02, 0.77)
+		_footprint = PlaneMesh.new()
+		_footprint.size = Vector2.ONE
+		_footprint.material = mat
+	var contact_mesh := MeshInstance3D.new()
+	contact_mesh.name = "HullShadow"
+	contact_mesh.mesh = _footprint
+	contact_mesh.position = Vector3(0.0, 0.035, center_z)
+	contact_mesh.scale = Vector3(box.x * 1.39, 1.0, box.z * 1.24)
+	contact_mesh.visibility_range_end = 85.0
+	contact_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	unit.add_child(contact_mesh)
 
 
 static func shadow(unit: Node3D) -> MeshInstance3D:
