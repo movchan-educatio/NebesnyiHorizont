@@ -9,6 +9,8 @@ extends RefCounted
 ##   river_half_width(gz) = 26.0 + 8.0 * sin((-gz)*0.013)
 
 const WATER_LEVEL := -12.0
+# Additive query bit. Keep layer 1 for contacts, LOS and weapon sweeps.
+const TERRAIN_LAYER := 1 << 26
 const SAFE_HEIGHT_MARGIN_INF := 1.8
 const SAFE_HEIGHT_MARGIN_VEH := 2.2
 const SHORE_BUFFER_INF := 4.5
@@ -25,8 +27,6 @@ var _heights: PackedFloat32Array = PackedFloat32Array()
 var _normals: PackedVector3Array = PackedVector3Array()
 var _terrain_root: Node = null
 var _space: PhysicsDirectSpaceState3D = null
-var _non_terrain_rids: Array[RID] = []
-var _structure_rids: Array[RID] = []
 var _terrain_only_exclude: Array[RID] = []
 var dry_list_west: Array[Vector3] = []
 var dry_list_east: Array[Vector3] = []
@@ -97,8 +97,6 @@ func build(level: Node3D, map_instance: Node3D) -> void:
 	ready_ok = false
 	dry_list_west.clear()
 	dry_list_east.clear()
-	_non_terrain_rids.clear()
-	_structure_rids.clear()
 	_terrain_only_exclude.clear()
 	if level == null or not level.is_inside_tree():
 		return
@@ -109,10 +107,14 @@ func build(level: Node3D, map_instance: Node3D) -> void:
 	if _space == null:
 		return
 	_terrain_root = map_instance.get_node_or_null("Terrain") if map_instance != null else null
-	_collect_exclusions(level, map_instance)
+	# At this point both the bank rocks and the outer ground have been added.
+	# Index only Terrain, independent of how many targets spawn afterwards.
+	if _terrain_root != null:
+		for body: StaticBody3D in _terrain_root.find_children("*", "StaticBody3D", true, false):
+			if body.collision_layer & TERRAIN_LAYER:
+				_terrain_only_exclude.append(body.get_rid())
 	_ray_query = PhysicsRayQueryParameters3D.new()
-	_ray_query.collision_mask = 1
-	_ray_query.exclude = _non_terrain_rids
+	_ray_query.collision_mask = TERRAIN_LAYER
 	_overlap_shape = SphereShape3D.new()
 	_overlap_query = PhysicsShapeQueryParameters3D.new()
 	_overlap_query.shape = _overlap_shape
@@ -283,33 +285,9 @@ func _fill_from_terrain_mesh() -> bool:
 	return true
 
 
-func _collect_exclusions(level: Node, map_instance: Node3D) -> void:
-	var stack: Array[Node] = [level]
-	while not stack.is_empty():
-		var cur: Node = stack.pop_back()
-		if cur == null or not is_instance_valid(cur):
-			continue
-		if cur is CollisionObject3D:
-			var co := cur as CollisionObject3D
-			var rid := co.get_rid()
-			var is_terrain := (_terrain_root != null) and (cur == _terrain_root or _terrain_root.is_ancestor_of(cur))
-			if is_terrain:
-				_terrain_only_exclude.append(rid)
-			else:
-				_non_terrain_rids.append(rid)
-				if map_instance != null and map_instance.is_ancestor_of(cur):
-					_structure_rids.append(rid)
-		for ch in cur.get_children():
-			stack.append(ch)
-
-
 func _ray_terrain_raw(x: float, gz: float) -> Dictionary:
-	if _space == null:
+	if _space == null or _ray_query == null:
 		return {"y": 8.0, "normal": Vector3.UP}
-	if _ray_query == null:
-		_ray_query = PhysicsRayQueryParameters3D.new()
-		_ray_query.collision_mask = 1
-		_ray_query.exclude = _non_terrain_rids
 	_ray_query.from = Vector3(x, 220.0, gz)
 	_ray_query.to = Vector3(x, -120.0, gz)
 	var hit := _space.intersect_ray(_ray_query)

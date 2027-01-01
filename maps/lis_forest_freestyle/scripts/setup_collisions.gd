@@ -236,12 +236,39 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	var t_t0 := Time.get_ticks_msec()
 	_add_scatter_trunk_colliders()
 	var t_trunks := Time.get_ticks_msec() - t_t0
+	_install_shadow_sections("Structures/z02_sawmill_concrete", "MillShadows", BaseMaterial3D.CULL_DISABLED)
+	_install_shadow_sections("Terrain/terrain_playable", "TerrainShadows", BaseMaterial3D.CULL_BACK)
 	_finish_collision_build()
 	var t_b3 := Time.get_ticks_msec()
 	print("[LIS-TIMING] async total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms cols=%dms" % [
 		t_b3 - t_b0, t_b1 - t_b0, t_b2 - t_b1, t_walk, t_trunks, t_b3 - t_b2
 	])
 	print("[LIS] collisions: %d prebuilt (-colonly) + %d runtime, foliage alpha-scissor" % [existing, bodies_created])
+
+
+func _install_shadow_sections(path: NodePath, label: String, cull: BaseMaterial3D.CullMode) -> void:
+	var source := get_node_or_null(path) as MeshInstance3D
+	if source == null or not source.has_meta(&"lis_shadow_sections"):
+		return
+	var sections: Array = source.get_meta(&"lis_shadow_sections")
+	if sections.is_empty() or source.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+		return
+	# Keep shadow casters outside Structures. Its children also define the
+	# collision, patrol clearances and vegetation exclusion footprints.
+	var root := Node3D.new()
+	root.name = label
+	add_child(root)
+	root.global_transform = source.global_transform
+	var material := StandardMaterial3D.new()
+	material.cull_mode = cull
+	for mesh: ArrayMesh in sections:
+		var caster := MeshInstance3D.new()
+		caster.mesh = mesh
+		caster.layers = source.layers
+		caster.material_override = material
+		caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		root.add_child(caster)
+	source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _process_mesh_collider_node(child: MeshInstance3D) -> void:
@@ -1031,6 +1058,7 @@ func _add_scatter_trunk_colliders() -> void:
 ## towers have moved. Each visible mesh gets its own exact collider below.
 func _prepare_imported_bodies() -> int:
 	var structures := get_node_or_null("Structures")
+	var terrain := get_node_or_null("Terrain")
 	var kept := 0
 	for node in find_children("*", "StaticBody3D", true, false):
 		var body := node as StaticBody3D
@@ -1046,6 +1074,8 @@ func _prepare_imported_bodies() -> int:
 		# Only imported shapes need normalization. Runtime trimeshes are already
 		# double-sided, and destructible sections manage their own extra layer.
 		body.collision_layer = 1
+		if terrain != null and terrain.is_ancestor_of(body):
+			body.collision_layer |= LisWaterMask.TERRAIN_LAYER
 		body.collision_mask = 1
 		for child in body.get_children():
 			if child is CollisionShape3D and child.shape is ConcavePolygonShape3D:

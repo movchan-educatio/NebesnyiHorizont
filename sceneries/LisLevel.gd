@@ -237,7 +237,7 @@ func _build_lis_expanded_ring(defer_cc0: bool = true) -> void:
 	var terrain_parent := _map_instance.get_node_or_null("Terrain")
 	var col_body := StaticBody3D.new()
 	col_body.name = "OuterForestTerrainCollision"
-	col_body.collision_layer = 1
+	col_body.collision_layer = 1 | LisWaterMaskScript.TERRAIN_LAYER
 	col_body.collision_mask = 1
 	var col_shape := CollisionShape3D.new()
 	var concave := ConcavePolygonShape3D.new()
@@ -781,12 +781,12 @@ func _spawn_training_rings() -> void:
 
 
 var _ground_y_cache: Dictionary = {}
+var _ground_ray := PhysicsRayQueryParameters3D.new()
+var _ground_hit := PhysicsIntersectRayResult3D.new()
 
 
-## [param overhead_y] lets the drone guard ignore bridge/trestle decks that sit
-## above the aircraft: the ray keeps going and reports the terrain underneath.
-## Caching is disabled for those probes because the same XZ cell has two valid
-## answers (deck for spawn markers, river bank for the guard).
+## Only the terrain, bank rocks and outer ground receive TERRAIN_LAYER.
+## Bridge decks are in Structures. Flight probes bypass the 2 m spawn cache.
 func _find_ground_y(x: float, z: float, overhead_y: float = 1.0e20) -> float:
 	var use_cache := overhead_y >= 1.0e20
 	var cell := Vector2i.ZERO
@@ -797,60 +797,13 @@ func _find_ground_y(x: float, z: float, overhead_y: float = 1.0e20) -> float:
 	var space := get_world_3d().direct_space_state
 	if space == null:
 		return DEFAULT_SPAWN.y
-	var ground_root: Node = null
-	if _map_instance != null:
-		ground_root = _map_instance.get_node_or_null("Terrain")
-	if ground_root == null:
-		ground_root = get_node_or_null("MapRoot")
-	var query := PhysicsRayQueryParameters3D.create(
-			Vector3(x, 400.0, z), Vector3(x, -200.0, z), 1)
-	# The ray already skips every non-terrain hit below. Exclude the drone
-	# up front because guard probes run directly above it. Other actors only
-	# matter when they actually intersect this ray.
-	var exclude: Array[RID] = []
-	var drone := get_node_or_null("Drone") as CollisionObject3D
-	if drone != null:
-		exclude.append(drone.get_rid())
-		query.exclude = exclude
-	var remaining := 16
-	while remaining > 0:
-		var hit := space.intersect_ray(query)
-		if hit.is_empty():
-			if use_cache:
-				_ground_y_cache[cell] = DEFAULT_SPAWN.y
-			return DEFAULT_SPAWN.y
-		var collider: Object = hit.get("collider")
-		var body := collider as CollisionObject3D
-		var actor := body != null and (body.is_in_group("drone") or body.is_in_group("combat_target") \
-				or body.is_in_group("enemy_infantry") or body.is_in_group("enemy_vehicle") \
-				or body.is_in_group("kamikaze_drone"))
-		var is_map_hit := ground_root == null or (body != null and \
-				(body == ground_root or ground_root.is_ancestor_of(body)))
-		if is_map_hit and not actor:
-			var y_hit := (hit["position"] as Vector3).y
-			# Continue below overhead decks so the drone can fly under bridges.
-			if y_hit <= overhead_y or not _is_overhead_structure(collider):
-				if use_cache:
-					_ground_y_cache[cell] = y_hit
-				return y_hit
-		if body == null or exclude.has(body.get_rid()):
-			break
-		exclude.append(body.get_rid())
-		query.exclude = exclude
-		# Actors must not consume the retry budget for stacked structures.
-		if not actor:
-			remaining -= 1
-	return DEFAULT_SPAWN.y
-
-
-func _is_overhead_structure(collider: Object) -> bool:
-	var node := collider as Node
-	while node != null:
-		var nm := String(node.name).to_lower()
-		if nm.contains("bridge") or nm.contains("trestle") or nm.contains("overpass"):
-			return true
-		node = node.get_parent()
-	return false
+	_ground_ray.from = Vector3(x, 400.0, z)
+	_ground_ray.to = Vector3(x, -200.0, z)
+	_ground_ray.collision_mask = LisWaterMaskScript.TERRAIN_LAYER
+	var y := _ground_hit.position.y if space.intersect_ray_into(_ground_ray, _ground_hit) else DEFAULT_SPAWN.y
+	if use_cache and _water_mask != null:
+		_ground_y_cache[cell] = y
+	return y
 
 
 func _is_ground_spot_clear(x: float, z: float) -> bool:
@@ -983,14 +936,14 @@ func _physics_process(delta: float) -> void:
 func _guard_drone_above_terrain() -> void:
 	if is_operator_launch_active():
 		return
-	var drone := get_node_or_null("Drone") as RigidBody3D
-	if drone == null or not is_instance_valid(drone) or drone.freeze:
+	var drone := _get_perf_drone()
+	if drone == null or drone.freeze:
 		return
 	var p := drone.global_position
 	if absf(p.x) > MAP_FLIGHT_BOUND or absf(p.z) > MAP_FLIGHT_BOUND:
 		return
-	# Reuse the last ground probe: one full-world raycast per 3 m of travel or
-	# 0.5 s instead of one every physics frame.
+	# Reuse the last ground probe: one terrain raycast per 1.5 m of travel or
+	# 0.1 s instead of one every physics frame.
 	var now := Time.get_ticks_msec()
 	var xz := Vector2(p.x, p.z)
 	if now - _guard_probe_ms >= 100 or _guard_probe_xz.distance_squared_to(xz) > 2.25:
@@ -998,7 +951,11 @@ func _guard_drone_above_terrain() -> void:
 		_guard_probe_xz = xz
 		_guard_probe_y = _find_ground_y(p.x, p.z, p.y + 1.0)
 	var gy := _guard_probe_y
-	var bottom_ext := float(drone.call("_body_bottom_extent")) if drone.has_method("_body_bottom_extent") else 0.12
+	# Drone._body_bottom_extent() is clamped to 0.85 m. Avoid looking up
+	# collision shapes twice per physics tick while flying clear of the ground.
+	if p.y >= gy + 1.0:
+		return
+	var bottom_ext := drone._body_bottom_extent()
 	if p.y < gy + bottom_ext - 0.01:
 		drone.global_position = Vector3(p.x, gy + bottom_ext + 0.02, p.z)
 		var lv := drone.linear_velocity
