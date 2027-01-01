@@ -59,6 +59,12 @@ const MODEL_YAW := {
 	Kind.SHAHED: PI,
 }
 const MODEL_OFFSET := {}
+## Axis of the Shahed's pusher prop (mesh-space x, z) and the share of its
+## length, measured from the tail, that holds the blades.
+const SHAHED_PROP_HUB := Vector2(-0.003, 0.19)
+const SHAHED_PROP_DEPTH := 0.0195
+const SHAHED_PROP_RADIUS := 0.27
+const PUSHER_SPIN := 35.0
 const MODEL_BOX := {
 	Kind.TANK: Vector3(4.32, 2.88, 9.12),
 	Kind.BMP: Vector3(3.84, 2.88, 8.16),
@@ -209,6 +215,8 @@ var _recon_dir := 1.0
 var _recon_ready := false
 var _rotor: Node3D = null
 var _tail_rotor: Node3D = null
+var _pusher: MeshInstance3D
+static var _shahed_meshes: Array[ArrayMesh] = []
 var _drone: Node3D = null
 var _vehicle_model: Node3D = null
 var _barrel_hit: CollisionShape3D
@@ -377,6 +385,7 @@ static func _load_scene_cached(path: String) -> PackedScene:
 static func clear_static_caches() -> void:
 	_scene_cache.clear()
 	_hull_meshes.clear()
+	_shahed_meshes.clear()
 	VehicleWreck.clear_cache()
 
 
@@ -920,6 +929,8 @@ func _build_from_model(path: String, target: float) -> bool:
 	model.force_update_transform()
 
 	_prepare_single_gun(model)
+	if kind == Kind.SHAHED and path == MODEL_PATHS[Kind.SHAHED]:
+		_setup_shahed_propeller(model)
 	_apply_vehicle_style(model)
 	_add_vehicle_detail()
 	_bind_variant_turret(model)
@@ -957,12 +968,89 @@ func _build_from_model(path: String, target: float) -> bool:
 	if kind == Kind.HELI:
 		_setup_glb_rotors(model)
 	VehicleWreck.prepare(model, size)
+	if _pusher_prop != null:
+		_add_prop_blur()
 	var player := _find_animation_player(model)
 	if player != null:
 		var names := player.get_animation_list()
 		if not names.is_empty():
 			player.play(names[0])
 	return true
+
+
+## The Shahed GLB is one welded mesh: cut the pusher blades off its tail and
+## hang them on a pivot so that they can turn.
+func _setup_pusher_prop(model: Node3D) -> void:
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	if meshes.size() != 1:
+		return
+	var body := meshes[0] as MeshInstance3D
+	if _pusher_split.is_empty():
+		_pusher_split = _split_pusher_prop(body.mesh)
+	if _pusher_split.is_empty():
+		return
+	body.mesh = _pusher_split[0]
+	_pusher_prop = Node3D.new()
+	_pusher_prop.name = "PusherProp"
+	_pusher_prop.position = Vector3(SHAHED_PROP_HUB.x, 0.0, SHAHED_PROP_HUB.y)
+	body.add_child(_pusher_prop)
+	var blades := MeshInstance3D.new()
+	blades.mesh = _pusher_split[1]
+	blades.position = -_pusher_prop.position
+	_pusher_prop.add_child(blades)
+
+
+## Returns [airframe, blades], or nothing when the mesh has no separable tail.
+static func _split_pusher_prop(source: Mesh) -> Array[ArrayMesh]:
+	var result: Array[ArrayMesh] = []
+	var arrays := source.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var box := source.get_aabb()
+	var cut := box.end.y - box.size.y * SHAHED_PROP_DEPTH
+	var airframe := PackedInt32Array()
+	var blades := PackedInt32Array()
+	for i in range(0, indices.size(), 3):
+		var a := indices[i]
+		var b := indices[i + 1]
+		var c := indices[i + 2]
+		if minf(vertices[a].y, minf(vertices[b].y, vertices[c].y)) > cut:
+			blades.append_array([a, b, c])
+		else:
+			airframe.append_array([a, b, c])
+	if airframe.is_empty() or blades.is_empty():
+		return result
+	for part in [airframe, blades]:
+		arrays[Mesh.ARRAY_INDEX] = part
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(0, source.surface_get_material(0))
+		result.append(mesh)
+	return result
+
+
+## A faint disc sells the speed of the blades. Added after styling and wreck
+## preparation so that neither treats it as airframe.
+func _add_prop_blur() -> void:
+	var disc := CylinderMesh.new()
+	disc.top_radius = SHAHED_PROP_RADIUS
+	disc.bottom_radius = SHAHED_PROP_RADIUS
+	disc.height = 0.001
+	disc.radial_segments = 24
+	disc.rings = 0
+	disc.cap_bottom = false
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.albedo_color = Color(0.06, 0.06, 0.07, 0.17)
+	disc.material = material
+	var blur := MeshInstance3D.new()
+	blur.mesh = disc
+	# Mid-plane of the blades; the prop axis is the mesh's Y.
+	blur.position.y = 0.931
+	blur.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_pusher_prop.add_child(blur)
 
 
 ## A far-field silhouette for the Mobile renderer.  Full authored models stay
@@ -1625,6 +1713,57 @@ func _find_animation_player(node: Node) -> AnimationPlayer:
 	return null
 
 
+func _setup_shahed_propeller(model: Node3D) -> void:
+	# The imported mesh is Z-up. The narrow shaft at local Y=0.906
+	# separates both blades and their hub from the engine.
+	const HUB := Vector3(0.0, 0.929, 0.192)
+	var hull := model.find_child("model_model_0", true, false) as MeshInstance3D
+	if not hull or not hull.mesh or hull.mesh.get_surface_count() != 1:
+		return
+	if _shahed_meshes.is_empty():
+		var data := hull.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = data[Mesh.ARRAY_INDEX]
+		var fixed := PackedInt32Array()
+		var rotating := PackedInt32Array()
+		for i in range(0, indices.size(), 3):
+			var a := indices[i]
+			var b := indices[i + 1]
+			var c := indices[i + 2]
+			var rear := minf(vertices[a].y, minf(vertices[b].y, vertices[c].y)) > 0.906
+			var part := rotating if rear else fixed
+			part.append(a)
+			part.append(b)
+			part.append(c)
+		if fixed.is_empty() or rotating.is_empty():
+			return
+		var material := hull.mesh.surface_get_material(0)
+		data[Mesh.ARRAY_INDEX] = fixed
+		var body := ArrayMesh.new()
+		body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+		body.surface_set_material(0, material)
+		# Copy only the propeller vertices and keep the original UVs and shading.
+		var blades := SurfaceTool.new()
+		blades.begin(Mesh.PRIMITIVE_TRIANGLES)
+		blades.set_material(material)
+		var tangents: PackedFloat32Array = data[Mesh.ARRAY_TANGENT]
+		for i in rotating:
+			var t := i * 4
+			blades.set_tangent(Plane(tangents[t], tangents[t + 1], tangents[t + 2], tangents[t + 3]))
+			blades.set_normal(data[Mesh.ARRAY_NORMAL][i])
+			blades.set_uv(data[Mesh.ARRAY_TEX_UV][i])
+			blades.set_color(data[Mesh.ARRAY_COLOR][i])
+			blades.add_vertex(vertices[i] - HUB)
+		blades.index()
+		_shahed_meshes.assign([body, blades.commit()])
+	hull.mesh = _shahed_meshes[0]
+	_pusher = MeshInstance3D.new()
+	_pusher.name = "RearPropeller"
+	_pusher.mesh = _shahed_meshes[1]
+	_pusher.position = HUB
+	hull.add_child(_pusher)
+
+
 func _setup_glb_rotors(model: Node3D) -> void:
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(model, meshes)
@@ -1914,6 +2053,9 @@ func _physics_process(delta: float) -> void:
 		_update_crash_fall(delta)
 		return
 	_update_mobile_lod(delta)
+	# Keep the spin independent of AI throttling and waypoint changes.
+	if _pusher and not is_destroyed and _visual_lod == 0:
+		_pusher.rotation.y += delta * 38.0
 	_group_cache_timer = maxf(0.0, _group_cache_timer - delta)
 	_los_cache_timer = maxf(0.0, _los_cache_timer - delta)
 	if _drone != null and is_instance_valid(_drone):
@@ -3264,6 +3406,8 @@ func _animate(delta: float) -> void:
 		_rotor.rotation.y += delta * 30.0
 	if _tail_rotor != null:
 		_tail_rotor.rotation.x += delta * 45.0
+	if _pusher_prop != null:
+		_pusher_prop.rotation.y += delta * PUSHER_SPIN
 	if _radar != null:
 		_radar.rotation.y += delta * _radar_spin
 

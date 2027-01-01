@@ -19,10 +19,11 @@ static var _convex_disk_cache: Dictionary = {}
 static var _convex_cache_loaded := false
 static var _convex_cache_dirty := false
 static var _convex_cache_path := ""
-static var _trimesh_disk_cache: Dictionary = {}
+static var _trimesh_offsets: Dictionary[String, Vector2i] = {}
+static var _trimesh_file: FileAccess
+static var _trimesh_end := 0
 static var _trimesh_cache_loaded := false
 static var _trimesh_cache_dirty := false
-static var _trimesh_cache_path := ""
 
 
 static func clear_static_caches() -> void:
@@ -37,18 +38,14 @@ static func _clear_disk_buffers() -> void:
 	_convex_cache_loaded = false
 	_convex_cache_dirty = false
 	_convex_cache_path = ""
-	_trimesh_disk_cache.clear()
+	_trimesh_offsets.clear()
+	_trimesh_file = null
+	_trimesh_end = 0
 	_trimesh_cache_loaded = false
 	_trimesh_cache_dirty = false
-	_trimesh_cache_path = ""
 
 
 func _finish_collision_build() -> void:
-	# Shape resources now own the collision data. Retaining the serialized
-	# triangles and shape lookup dictionaries costs 40+ MiB peak RAM on mobile.
-	_flush_convex_disk_cache()
-	_flush_trimesh_disk_cache()
-	_clear_disk_buffers()
 	_shape_cache.clear()
 	_trunk_cyl_cache.clear()
 	if DisplayServer.get_name() != "headless":
@@ -64,43 +61,74 @@ static func _load_trimesh_disk_cache() -> void:
 	_trimesh_cache_dirty = false
 	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
 		return
-	_trimesh_cache_path = "user://terrain_cache/lis_trimesh_v2_%d_%d.bin" % [
+	var path := "user://terrain_cache/lis_trimesh_v2_%d_%d.bin" % [
 		FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/structures.glb"),
 		FileAccess.get_modified_time("res://maps/lis_forest_freestyle/meshes/freestyle_protos.glb"),
 	]
-	if FileAccess.file_exists(_trimesh_cache_path):
-		var f := FileAccess.open(_trimesh_cache_path, FileAccess.READ)
-		if f != null:
-			var magic := f.get_buffer(4).get_string_from_ascii()
-			if magic == "LTR2":
-				var count := f.get_32()
-				for _i in range(count):
-					var k := f.get_pascal_string()
-					var blen := f.get_32()
-					if blen > 0:
-						_trimesh_disk_cache[k] = f.get_buffer(blen).to_vector3_array()
-			f.close()
+	# Keep only the index in memory. The existing LTR2 cache is ~68 MiB.
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://terrain_cache"))
+	var exists := FileAccess.file_exists(path)
+	var f := FileAccess.open(path, FileAccess.READ_WRITE if exists else FileAccess.WRITE_READ)
+	if f == null:
+		return
+	var length := f.get_length()
+	if length >= 8 and f.get_buffer(4).get_string_from_ascii() == "LTR2":
+		var count := f.get_32()
+		for _i in count:
+			if f.get_position() + 8 > length:
+				break
+			var key := f.get_pascal_string()
+			var size := f.get_32()
+			if key.is_empty() or size <= 0 or size % 36 != 0 or f.get_position() + size > length:
+				break
+			_trimesh_offsets[key] = Vector2i(f.get_position(), size)
+			f.seek(f.get_position() + size)
+		if _trimesh_offsets.size() == count:
+			_trimesh_end = f.get_position()
+			_trimesh_file = f
+			return
+		_trimesh_offsets.clear()
+	f.seek(0)
+	f.store_buffer("LTR2".to_ascii_buffer())
+	f.store_32(0)
+	_trimesh_end = f.get_position()
+	_trimesh_file = f
+
+
+static func _trimesh_faces(src: MeshInstance3D) -> PackedVector3Array:
+	_load_trimesh_disk_cache()
+	var f := _trimesh_file
+	if f == null:
+		return src.mesh.get_faces()
+	var key := src.mesh.resource_path if not src.mesh.resource_path.is_empty() \
+			else "%s|%d" % [src.name, src.mesh.get_surface_count()]
+	if _trimesh_offsets.has(key):
+		var entry := _trimesh_offsets[key]
+		f.seek(entry.x)
+		var raw := f.get_buffer(entry.y)
+		if raw.size() == entry.y:
+			return raw.to_vector3_array()
+		return src.mesh.get_faces()
+	var faces := src.mesh.get_faces()
+	if not faces.is_empty():
+		var raw := faces.to_byte_array()
+		f.seek(_trimesh_end)
+		f.store_pascal_string(key)
+		f.store_32(raw.size())
+		var start := f.get_position()
+		if f.store_buffer(raw):
+			_trimesh_offsets[key] = Vector2i(start, raw.size())
+			_trimesh_end = f.get_position()
+			_trimesh_cache_dirty = true
+	return faces
 
 
 static func _flush_trimesh_disk_cache() -> void:
-	if not _trimesh_cache_dirty or _trimesh_cache_path.is_empty():
-		return
-	if OS.has_environment("QA_NO_TERRAIN_CACHE"):
+	# Publish only completed entries. A cancelled load leaves the old count valid.
+	if _trimesh_file and _trimesh_cache_dirty:
+		_trimesh_file.seek(4)
+		_trimesh_file.store_32(_trimesh_offsets.size())
 		_trimesh_cache_dirty = false
-		return
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://terrain_cache"))
-	var f := FileAccess.open(_trimesh_cache_path, FileAccess.WRITE)
-	if f != null:
-		f.store_buffer("LTR2".to_ascii_buffer())
-		f.store_32(_trimesh_disk_cache.size())
-		for k_v in _trimesh_disk_cache.keys():
-			var faces: PackedVector3Array = _trimesh_disk_cache[k_v] as PackedVector3Array
-			var raw: PackedByteArray = faces.to_byte_array()
-			f.store_pascal_string(String(k_v))
-			f.store_32(raw.size())
-			f.store_buffer(raw)
-		f.close()
-	_trimesh_cache_dirty = false
 
 
 static func _load_convex_disk_cache() -> void:
@@ -157,8 +185,11 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 		return
 	_built = true
 	var t_b0 := Time.get_ticks_msec()
-	var gates_node := LisRingsScript.build_markers(self)
 	var scatter_node := get_node_or_null("ScatterMultiMesh") as Node3D
+	var ground := Callable(scatter_node, "_sample_terrain_grid") if scatter_node else Callable()
+	var gates_node := LisRingsScript.build_markers(self, ground)
+	if scatter_node and DisplayServer.get_name() != "headless":
+		scatter_node.add_terrain_occluder()
 	LisRingsScript.clear_scatter_near_gates(scatter_node, gates_node, 8.5)
 	_hide_kit_prototypes()
 	_batch_bank_rocks()
@@ -178,7 +209,7 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	_upgrade_structure_materials(self)
 	_optimize_freestyle_lods()
 	var t_b2 := Time.get_ticks_msec()
-	var existing := _count_bodies(self)
+	var existing := _prepare_imported_bodies()
 	var mesh_nodes := find_children("*", "MeshInstance3D", true, false)
 	var total_meshes := maxi(mesh_nodes.size(), 1)
 	var slice_us := Time.get_ticks_usec()
@@ -205,13 +236,10 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	var t_t0 := Time.get_ticks_msec()
 	_add_scatter_trunk_colliders()
 	var t_trunks := Time.get_ticks_msec() - t_t0
-	var t_h0 := Time.get_ticks_msec()
-	_harden_solid_bodies(self)
-	var t_harden := Time.get_ticks_msec() - t_h0
 	_finish_collision_build()
 	var t_b3 := Time.get_ticks_msec()
-	print("[LIS-TIMING] async total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms harden=%dms cols=%dms" % [
-		t_b3 - t_b0, t_b1 - t_b0, t_b2 - t_b1, t_walk, t_trunks, t_harden, t_b3 - t_b2
+	print("[LIS-TIMING] async total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms cols=%dms" % [
+		t_b3 - t_b0, t_b1 - t_b0, t_b2 - t_b1, t_walk, t_trunks, t_b3 - t_b2
 	])
 	print("[LIS] collisions: %d prebuilt (-colonly) + %d runtime, foliage alpha-scissor" % [existing, bodies_created])
 
@@ -243,43 +271,8 @@ func _process_mesh_collider_node(child: MeshInstance3D) -> void:
 		_make_body(child, is_freestyle or concave_struct, false)
 
 func _build() -> void:
-	if _built:
-		return
-	_built = true
-	var t_b0 := Time.get_ticks_msec()
-	var gates_node := LisRingsScript.build_markers(self)
-	var scatter_node := get_node_or_null("ScatterMultiMesh") as Node3D
-	LisRingsScript.clear_scatter_near_gates(scatter_node, gates_node, 8.5)
-	_hide_kit_prototypes()
-	_batch_bank_rocks()
-	_apply_terrain_and_river_shaders()
-	var t_b1 := Time.get_ticks_msec()
-	_fix_foliage_materials(self)
-	_tune_materials(self)
-	_ground_floating_freestyle_structures()
-	_upgrade_structure_materials(self)
-	_optimize_freestyle_lods()
-	var t_b2 := Time.get_ticks_msec()
-	var existing := _count_bodies(self)
-	_walk(self)
-	var t_walk := Time.get_ticks_msec() - t_b2
-	# Flush & release serialized trimesh/convex buffers BEFORE building trunk colliders
-	# so both peak allocations do not overlap on 4 GB iPhones.
-	_flush_convex_disk_cache()
-	_flush_trimesh_disk_cache()
-	_clear_disk_buffers()
-	var t_t0 := Time.get_ticks_msec()
-	_add_scatter_trunk_colliders()
-	var t_trunks := Time.get_ticks_msec() - t_t0
-	var t_h0 := Time.get_ticks_msec()
-	_harden_solid_bodies(self)
-	var t_harden := Time.get_ticks_msec() - t_h0
-	_finish_collision_build()
-	var t_b3 := Time.get_ticks_msec()
-	print("[LIS-TIMING] total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms harden=%dms cols=%dms" % [
-		t_b3 - t_b0, t_b1 - t_b0, t_b2 - t_b1, t_walk, t_trunks, t_harden, t_b3 - t_b2
-	])
-	print("[LIS] collisions: %d prebuilt (-colonly) + %d runtime, foliage alpha-scissor" % [existing, bodies_created])
+	# Without a yield callback the preview builds synchronously.
+	build_async()
 
 
 func _hide_kit_prototypes() -> void:
@@ -423,14 +416,6 @@ func _optimize_freestyle_lods() -> void:
 		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		if nm.contains("SLALOM") or nm.contains("GAP"):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-func _count_bodies(node: Node) -> int:
-	var n: int = 0
-	if node is StaticBody3D:
-		n += 1
-	for c in node.get_children():
-		n += _count_bodies(c)
-	return n
 
 func _fix_foliage_materials(node: Node, seen: Dictionary = {}) -> void:
 	var mesh: Mesh = null
@@ -894,54 +879,6 @@ func _is_under_structures(node: Node) -> bool:
 	return false
 
 
-static func _is_ground_name(nm: String) -> bool:
-	var nl := nm.to_lower()
-	return nl.contains("terrain") or nl.contains("ground")
-
-
-func _enable_trimesh_backfaces(node: Node) -> void:
-	if node is CollisionShape3D:
-		var cs := node as CollisionShape3D
-		if cs.shape is ConcavePolygonShape3D:
-			(cs.shape as ConcavePolygonShape3D).backface_collision = true
-	for c in node.get_children():
-		_enable_trimesh_backfaces(c)
-
-
-func _walk(node: Node) -> void:
-	for child in node.get_children():
-		if child is MeshInstance3D:
-			var n: String = child.name
-			var nl := n.to_lower()
-			var is_freestyle: bool = n.begins_with("FS_") and n.ends_with("_geo")
-			var is_colonly: bool = "-colonly" in n or "-convcolonly" in n
-			var in_structures: bool = _is_under_structures(child)
-			var is_foliage_decor: bool = nl.contains("leaf") or nl.contains("foliage") \
-					or nl.contains("needle") or nl.contains("fern") \
-					or nl.contains("shrub") or nl.contains("grass") \
-					or nl.contains("canopy")
-			if is_colonly and is_foliage_decor:
-				# Thin leaf cards / canopy shells stay non-solid: hide the proxy
-				# so the alpha-scissor visuals remain and the drone can fly through.
-				(child as MeshInstance3D).visible = false
-				child.queue_free()
-			elif in_structures and is_colonly:
-				# Structure -colonly children in structures.glb were authored at local origin
-				# while visible meshes were translated -27..-46m; discard offset proxies and
-				# build trimeshes directly from the visible structure meshes instead.
-				(child as MeshInstance3D).visible = false
-				child.queue_free()
-			elif in_structures and child.mesh != null:
-				_make_body(child as MeshInstance3D, true, true)
-			elif (is_freestyle or is_colonly) and child.mesh != null:
-				var concave_struct: bool = ("bridge" in n or "trestle" in n or "sawmill" in n \
-						or "watchtower" in n or "ruins" in n or "treehouse" in n \
-						or "cliff" in nl \
-						or "pier" in nl or "dock" in nl or "bank" in nl \
-						or "terrain" in nl)
-				_make_body(child as MeshInstance3D, is_freestyle or concave_struct, false)
-		_walk(child)
-
 func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = false) -> void:
 	if src == null or src.mesh == null:
 		return
@@ -954,24 +891,12 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 	var shape: Shape3D = _shape_cache.get(key, null) as Shape3D
 	if shape == null:
 		if use_trimesh:
-			_load_trimesh_disk_cache()
-			var dkey := src.mesh.resource_path if not src.mesh.resource_path.is_empty() \
-					else "%s|%d" % [src.name, src.mesh.get_surface_count()]
-			var cached_faces: Variant = _trimesh_disk_cache.get(dkey, null)
-			var faces: PackedVector3Array = cached_faces as PackedVector3Array \
-					if cached_faces is PackedVector3Array else PackedVector3Array()
-			if faces.is_empty():
-				faces = src.mesh.get_faces()
-				if not faces.is_empty():
-					_trimesh_disk_cache[dkey] = faces
-					_trimesh_cache_dirty = true
+			var faces := _trimesh_faces(src)
 			if faces.is_empty():
 				return
 			var tri := ConcavePolygonShape3D.new()
 			tri.backface_collision = true
 			tri.set_faces(faces)
-			if not _trimesh_cache_dirty and _trimesh_disk_cache.has(dkey):
-				_trimesh_disk_cache.erase(dkey)
 			shape = tri
 		else:
 			_load_convex_disk_cache()
@@ -994,9 +919,9 @@ func _make_body(src: MeshInstance3D, use_trimesh: bool, keep_visible: bool = fal
 	body.name = src.name.replace("-", "_") + "_body"
 	body.collision_layer = 1
 	body.collision_mask = 1
-	var cs := CollisionShape3D.new()
-	cs.shape = shape
-	body.add_child(cs)
+	# Single, fixed shapes need no editable CollisionShape3D node. Register
+	# directly to avoid generating a debug wireframe for ~2M triangles.
+	body.shape_owner_add_shape(body.create_shape_owner(body), shape)
 	body.transform = src.transform
 	src.add_sibling(body)
 	if not use_trimesh and not keep_visible:
@@ -1101,24 +1026,29 @@ func _add_scatter_trunk_colliders() -> void:
 	print("[LIS] solid trunk colliders: %d" % added)
 
 
-## Belt-and-braces pass: every concave trimesh is double-sided and every
-## static solid body answers on the flight layer (bank rocks, cliffs, piers,
-## docks, tree trunks and authored structure shells).
-func _harden_solid_bodies(node: Node) -> void:
-	if node == null:
-		return
-	if node is StaticBody3D:
+## Godot imports structures.glb's -colonly meshes as anonymous sibling bodies.
+## They still use the original coordinates, while the visible mill, bridges and
+## towers have moved. Each visible mesh gets its own exact collider below.
+func _prepare_imported_bodies() -> int:
+	var structures := get_node_or_null("Structures")
+	var kept := 0
+	for node in find_children("*", "StaticBody3D", true, false):
 		var body := node as StaticBody3D
-		# Preserve the bumper layer only on registered combat sections and trees.
-		if not body.has_meta(&"field_mesh"):
-			body.collision_layer = 1
+		if body.get_parent() == structures and String(body.name).begins_with("@StaticBody3D@") \
+				and body.get_index() > 0 and body.get_child_count() == 1:
+			var src := structures.get_child(body.get_index() - 1) as MeshInstance3D
+			var cs := body.get_child(0) as CollisionShape3D
+			if src and src.mesh and cs and cs.shape is ConcavePolygonShape3D:
+				body.collision_layer = 0
+				body.collision_mask = 0
+				body.queue_free()
+				continue
+		# Only imported shapes need normalization. Runtime trimeshes are already
+		# double-sided, and destructible sections manage their own extra layer.
+		body.collision_layer = 1
 		body.collision_mask = 1
-		for cs_node in body.get_children():
-			if cs_node is CollisionShape3D:
-				var shape: Shape3D = (cs_node as CollisionShape3D).shape
-				if shape is ConcavePolygonShape3D:
-					var tri := shape as ConcavePolygonShape3D
-					if not tri.backface_collision:
-						tri.backface_collision = true
-	for c in node.get_children():
-		_harden_solid_bodies(c)
+		for child in body.get_children():
+			if child is CollisionShape3D and child.shape is ConcavePolygonShape3D:
+				child.shape.backface_collision = true
+		kept += 1
+	return kept

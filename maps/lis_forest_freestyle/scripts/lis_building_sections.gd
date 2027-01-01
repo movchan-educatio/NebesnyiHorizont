@@ -46,30 +46,6 @@ static func _islands(vertices: PackedVector3Array, indices: PackedInt32Array) ->
 	return parent
 
 
-static func _remove_import_proxy(src: MeshInstance3D) -> void:
-	# Godot converts the adjacent "-colonly" sibling to an anonymous body.
-	# Verify its local bounds before retiring this extra unsectioned collider.
-	var next := src.get_index() + 1
-	if next >= src.get_parent().get_child_count():
-		return
-	var proxy := src.get_parent().get_child(next) as StaticBody3D
-	if not proxy or proxy.get_child_count() != 1:
-		return
-	var cs := proxy.get_child(0) as CollisionShape3D
-	if not cs or not cs.shape is ConcavePolygonShape3D:
-		return
-	var points: PackedVector3Array = cs.shape.get_faces()
-	if points.is_empty():
-		return
-	var box := AABB(points[0], Vector3.ZERO)
-	for p in points:
-		box = box.expand(p)
-	var expected := src.mesh.get_aabb()
-	if box.position.distance_to(expected.position) < 0.2 and box.end.distance_to(expected.end) < 0.2:
-		cs.disabled = true
-		proxy.queue_free()
-
-
 static func build(src: MeshInstance3D) -> int:
 	if src.mesh.get_surface_count() != 1 or Breakage.Visuals.level_for(src) == null:
 		return 0
@@ -121,7 +97,6 @@ static func build(src: MeshInstance3D) -> int:
 	for i in indices:
 		parts[ids[i]].add_index(local[i])
 
-	_remove_import_proxy(src)
 	var mat := src.get_active_material(0)
 	for key in parts:
 		var mesh: ArrayMesh = parts[key].commit()

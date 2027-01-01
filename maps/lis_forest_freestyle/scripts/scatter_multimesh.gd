@@ -375,6 +375,34 @@ func _build_terrain_height_grid() -> void:
 	_s_terr_heights = heights
 
 
+## Cull whole batches behind hills without changing visible meshes or ranges.
+## Each vertex is below the lowest sample of every adjoining 12 m tile, so
+## neither triangle can cut across a hollow, even on the steep river banks.
+func add_terrain_occluder() -> void:
+	if not get_viewport().use_occlusion_culling or _s_terr_heights.is_empty():
+		return
+	const STEP := 4
+	const SIDE := (TERR_GRID_N - 1) / STEP + 1
+	var vertices := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for z in range(0, TERR_GRID_N, STEP):
+		for x in range(0, TERR_GRID_N, STEP):
+			var y := INF
+			for j in range(maxi(0, z - STEP), mini(TERR_GRID_N, z + STEP + 1)):
+				for i in range(maxi(0, x - STEP), mini(TERR_GRID_N, x + STEP + 1)):
+					y = minf(y, _s_terr_heights[j * TERR_GRID_N + i])
+			var k := vertices.size()
+			vertices.append(Vector3(x * TERR_STEP - TERR_HALF, y - 0.5, z * TERR_STEP - TERR_HALF))
+			if x > 0 and z > 0:
+				indices.append_array([k - SIDE - 1, k - SIDE, k - 1, k - SIDE, k, k - 1])
+	var surface := ArrayOccluder3D.new()
+	surface.set_arrays(vertices, indices)
+	var hills := OccluderInstance3D.new()
+	hills.name = "ForestHills"
+	hills.occluder = surface
+	add_child(hills)
+
+
 func _sample_terrain_grid(x: float, z: float) -> float:
 	if _s_terr_heights.is_empty() or absf(x) > TERR_HALF or absf(z) > TERR_HALF:
 		return -999.0

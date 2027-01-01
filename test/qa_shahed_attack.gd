@@ -60,6 +60,22 @@ func _run() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
+	var prop := shahed.find_child("RearPropeller", true, false) as MeshInstance3D
+	_check(prop != null, "Rear propeller separated from the airframe")
+	if prop:
+		var hub := prop.position
+		var blade := prop.basis.x
+		var shaft := prop.basis.y
+		var hull := prop.get_parent() as MeshInstance3D
+		var pose := hull.transform
+		shahed.set_physics_process(true)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		shahed.set_physics_process(false)
+		_check(not prop.basis.x.is_equal_approx(blade), "Propeller turns during patrol")
+		_check(prop.position.is_equal_approx(hub) and prop.basis.y.is_equal_approx(shaft)
+				and hull.transform.is_equal_approx(pose), "Propeller spins around the fixed shaft")
+
 	var cruise_y := shahed.global_position.y
 	var start := shahed.global_position
 	var min_y := cruise_y
@@ -87,6 +103,14 @@ func _run() -> void:
 	_check(combat.hit_count == 0, "point-blank proximity deals no damage")
 	_check(absf(shahed.global_position.y - (cruise_y)) < 3.0,
 			"point-blank proximity does not pull the Shahed into a dive")
+
+	if prop:
+		var stopped := prop.transform
+		shahed.is_destroyed = true
+		shahed.set_physics_process(true)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		_check(prop.transform.is_equal_approx(stopped), "Destroyed Shahed stops the propeller")
 
 	print("[SHAHED_QA] failures=", _failures,
 			" phase=", shahed.get("_shahed_phase"),
