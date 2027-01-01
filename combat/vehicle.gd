@@ -59,12 +59,6 @@ const MODEL_YAW := {
 	Kind.SHAHED: PI,
 }
 const MODEL_OFFSET := {}
-## Axis of the Shahed's pusher prop (mesh-space x, z) and the share of its
-## length, measured from the tail, that holds the blades.
-const SHAHED_PROP_HUB := Vector2(-0.003, 0.19)
-const SHAHED_PROP_DEPTH := 0.0195
-const SHAHED_PROP_RADIUS := 0.27
-const PUSHER_SPIN := 35.0
 const MODEL_BOX := {
 	Kind.TANK: Vector3(4.32, 2.88, 9.12),
 	Kind.BMP: Vector3(3.84, 2.88, 8.16),
@@ -968,89 +962,12 @@ func _build_from_model(path: String, target: float) -> bool:
 	if kind == Kind.HELI:
 		_setup_glb_rotors(model)
 	VehicleWreck.prepare(model, size)
-	if _pusher_prop != null:
-		_add_prop_blur()
 	var player := _find_animation_player(model)
 	if player != null:
 		var names := player.get_animation_list()
 		if not names.is_empty():
 			player.play(names[0])
 	return true
-
-
-## The Shahed GLB is one welded mesh: cut the pusher blades off its tail and
-## hang them on a pivot so that they can turn.
-func _setup_pusher_prop(model: Node3D) -> void:
-	var meshes := model.find_children("*", "MeshInstance3D", true, false)
-	if meshes.size() != 1:
-		return
-	var body := meshes[0] as MeshInstance3D
-	if _pusher_split.is_empty():
-		_pusher_split = _split_pusher_prop(body.mesh)
-	if _pusher_split.is_empty():
-		return
-	body.mesh = _pusher_split[0]
-	_pusher_prop = Node3D.new()
-	_pusher_prop.name = "PusherProp"
-	_pusher_prop.position = Vector3(SHAHED_PROP_HUB.x, 0.0, SHAHED_PROP_HUB.y)
-	body.add_child(_pusher_prop)
-	var blades := MeshInstance3D.new()
-	blades.mesh = _pusher_split[1]
-	blades.position = -_pusher_prop.position
-	_pusher_prop.add_child(blades)
-
-
-## Returns [airframe, blades], or nothing when the mesh has no separable tail.
-static func _split_pusher_prop(source: Mesh) -> Array[ArrayMesh]:
-	var result: Array[ArrayMesh] = []
-	var arrays := source.surface_get_arrays(0)
-	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-	var box := source.get_aabb()
-	var cut := box.end.y - box.size.y * SHAHED_PROP_DEPTH
-	var airframe := PackedInt32Array()
-	var blades := PackedInt32Array()
-	for i in range(0, indices.size(), 3):
-		var a := indices[i]
-		var b := indices[i + 1]
-		var c := indices[i + 2]
-		if minf(vertices[a].y, minf(vertices[b].y, vertices[c].y)) > cut:
-			blades.append_array([a, b, c])
-		else:
-			airframe.append_array([a, b, c])
-	if airframe.is_empty() or blades.is_empty():
-		return result
-	for part in [airframe, blades]:
-		arrays[Mesh.ARRAY_INDEX] = part
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(0, source.surface_get_material(0))
-		result.append(mesh)
-	return result
-
-
-## A faint disc sells the speed of the blades. Added after styling and wreck
-## preparation so that neither treats it as airframe.
-func _add_prop_blur() -> void:
-	var disc := CylinderMesh.new()
-	disc.top_radius = SHAHED_PROP_RADIUS
-	disc.bottom_radius = SHAHED_PROP_RADIUS
-	disc.height = 0.001
-	disc.radial_segments = 24
-	disc.rings = 0
-	disc.cap_bottom = false
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.albedo_color = Color(0.06, 0.06, 0.07, 0.17)
-	disc.material = material
-	var blur := MeshInstance3D.new()
-	blur.mesh = disc
-	# Mid-plane of the blades; the prop axis is the mesh's Y.
-	blur.position.y = 0.931
-	blur.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_pusher_prop.add_child(blur)
 
 
 ## A far-field silhouette for the Mobile renderer.  Full authored models stay
@@ -3406,8 +3323,6 @@ func _animate(delta: float) -> void:
 		_rotor.rotation.y += delta * 30.0
 	if _tail_rotor != null:
 		_tail_rotor.rotation.x += delta * 45.0
-	if _pusher_prop != null:
-		_pusher_prop.rotation.y += delta * PUSHER_SPIN
 	if _radar != null:
 		_radar.rotation.y += delta * _radar_spin
 
