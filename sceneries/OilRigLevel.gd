@@ -24,6 +24,9 @@ static var _oilrig_sky_mat: PanoramaSkyMaterial = null
 
 var _map_instance: Node3D = null
 var _oilrig_materials_upgraded := false
+var _patrol_boat: Node3D
+var _corvette: Node3D
+var _vessel_time := 0.0
 
 
 static func clear_static_caches() -> void:
@@ -201,6 +204,11 @@ func _build_expanded_offshore_ring() -> void:
 	var ring := Node3D.new()
 	ring.name = "ExpandedOffshoreRing"
 	_map_instance.add_child(ring)
+	# Keep both bare visual scenes outside the scaled rig, its static collision
+	# bake and its atlas overrides. The two models use opposite bow axes.
+	_patrol_boat = _add_scenic_ship(preload("res://Assets/vehicles/fleet_patrol.glb"), "OffshorePatrol", 520.0)
+	_corvette = _add_scenic_ship(preload("res://Assets/vehicles/fleet_corvette.glb"), "OffshoreCorvette", 950.0)
+	_update_scenic_ships(0.0)
 	var glbs := {
 		"core": load("res://maps/oil_rig/assets/platform_core.glb") as PackedScene,
 		"helipad": load("res://maps/oil_rig/assets/helipad.glb") as PackedScene,
@@ -277,6 +285,35 @@ func _build_expanded_offshore_ring() -> void:
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					mi.visibility_range_end = 2600.0
 					mi.visibility_range_end_margin = 160.0
+
+
+func _add_scenic_ship(scene: PackedScene, ship_name: String, distance: float) -> Node3D:
+	var ship := scene.instantiate() as Node3D
+	ship.name = ship_name
+	ship.set_meta("no_batch", true)
+	add_child(ship)
+	for part: MeshInstance3D in ship.find_children("*", "MeshInstance3D", true, false):
+		part.set_meta("no_batch", true)
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		part.visibility_range_end = distance
+		part.visibility_range_end_margin = 32.0
+		part.lod_bias = 0.55
+	return ship
+
+
+func _update_scenic_ships(delta: float) -> void:
+	if _corvette == null or _patrol_boat == null:
+		return
+	_vessel_time += delta
+	# Circle the central tanker and follow the open channel between rigs 1 and 2.
+	var t := _vessel_time
+	var a := t * 0.046
+	_corvette.position = Vector3(60.0 * sin(a), 0.09 * sin(t * 1.12), 60.0 * cos(a))
+	_corvette.rotation = Vector3(0.002 * sin(t), -PI * 0.5 + a, 0.008 * sin(t * 0.83))
+	var b := t * 0.13
+	_patrol_boat.position = Vector3(34.0 * sin(b), 0.06 * sin(t * 1.94), 145.0 - 53.0 * cos(b))
+	_patrol_boat.rotation = Vector3(0.009 * sin(t * 1.6),
+			atan2(34.0 * cos(b), 53.0 * sin(b)), 0.024 * sin(t * 1.34))
 
 
 func _nudge_clear_hangar_gates() -> void:
@@ -1635,6 +1672,7 @@ func _process(delta: float) -> void:
 	if not is_level_ready:
 		return
 	super._process(delta)
+	_update_scenic_ships(delta)
 	_rig_pulse += delta * 7.2
 	var blink := 0.5 + 0.5 * sin(_rig_pulse)
 	if not _rig_static_mat_synced and _map_instance != null:

@@ -50,6 +50,8 @@ func _ready() -> void:
 	# Set muzzle position directly to the calibrated barrel tip
 	soldier._muzzle.position = Vector3(0.52, 0.967, -0.81)
 
+	# The first shot attaches the casing runner to the scene tree root.
+	await get_tree().process_frame
 	soldier.demo_warm_up()
 	soldier._fire()
 
