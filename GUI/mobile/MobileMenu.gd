@@ -273,6 +273,8 @@ var _settings_tab: String = "sim"
 var _settings_body_container: Control = null
 var _settings_tab_buttons: Dictionary = {}
 var _sim_toggles: Dictionary = {}
+var _sim_arcade_btn: Button = null
+var _sim_combat_btn: Button = null
 var _hud_toggles: Dictionary = {}
 var _quality_buttons: Dictionary = {}
 var _fps_slider_hud: HSlider = null
@@ -1635,6 +1637,11 @@ func _show(name: String) -> void:
 		_update_hangar_list_styles()
 		_sync_weapon_selector_ui()
 		call_deferred("_fit_hangar_camera")
+	if name == "settings":
+		_refresh_sim_toggles()
+		_sync_hud_switches()
+		_sync_hud_sliders()
+		_refresh_settings_tilt_row()
 	if _screen_scrim != null and is_instance_valid(_screen_scrim):
 		_screen_scrim.color = Color(0.031, 0.031, 0.034, 0.68 if name == "main" else 0.80)
 	_update_status()
@@ -5249,7 +5256,7 @@ func _build_drone() -> void:
 		btn.pressed.connect(func():
 			# A vertical swipe that started on a row must scroll the hangar,
 			# not select the drone under the finger.
-			if _hangar_scroll_drag_dist > 12.0:
+			if _hangar_scroll_drag_dist > 18.0:
 				return
 			if _hangar_preview_idx != cur_i:
 				_pending_unlock_id = ""
@@ -6262,11 +6269,15 @@ func _on_hangar_scroll_gui_input(event: InputEvent, scroll: ScrollContainer) -> 
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				_hangar_scroll_drag_dist = 0.0
+			else:
+				set_deferred("_hangar_scroll_drag_dist", 0.0)
 			_hangar_scroll_dragging = mb.pressed
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
 			_hangar_scroll_drag_dist = 0.0
+		else:
+			set_deferred("_hangar_scroll_drag_dist", 0.0)
 		_hangar_scroll_dragging = st.pressed
 	elif event is InputEventMouseMotion and _hangar_scroll_dragging:
 		var mm := event as InputEventMouseMotion
@@ -6430,24 +6441,22 @@ func _build_settings_tab_sim() -> void:
 			else ("ARCADE (ASSISTED)" if is_en else "АРКАДА (ПОЛЕГШЕНА)")
 	var arcade_btn := _button(arcade_text, 44, cur_prof == GameSettings.REALISM_ARCADE)
 	arcade_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sim_arcade_btn = arcade_btn
 	prof_row.add_child(arcade_btn)
 
 	var combat_text := ("COMBAT" if is_en else "БОЙОВИЙ") if compact \
 			else ("COMBAT REALISM" if is_en else "БОЙОВИЙ РЕАЛІЗМ")
 	var combat_btn := _button(combat_text, 44, cur_prof == GameSettings.REALISM_COMBAT)
 	combat_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sim_combat_btn = combat_btn
 	prof_row.add_child(combat_btn)
 
 	arcade_btn.pressed.connect(func():
 		GameSettings.apply_realism_profile(GameSettings.REALISM_ARCADE)
-		VoltThemeScript.apply_button_variant(arcade_btn, "primary", 10)
-		VoltThemeScript.apply_button_variant(combat_btn, "secondary", 10)
 		_refresh_sim_toggles()
 	)
 	combat_btn.pressed.connect(func():
 		GameSettings.apply_realism_profile(GameSettings.REALISM_COMBAT)
-		VoltThemeScript.apply_button_variant(combat_btn, "primary", 10)
-		VoltThemeScript.apply_button_variant(arcade_btn, "secondary", 10)
 		_refresh_sim_toggles()
 	)
 	sv.add_child(prof_row)
@@ -6483,7 +6492,13 @@ func _build_settings_tab_sim() -> void:
 		var sw := ToggleSwitch.new(cur_val)
 		sw.toggled.connect(func(on: bool):
 			GameSettings.hud_config[key] = on
+			if key == "reb_zones" and on:
+				GameSettings.hud_config["link_limit"] = true
+			elif key == "link_limit" and not on:
+				GameSettings.hud_config["reb_zones"] = false
+			GameSettings.refresh_realism_profile()
 			GameSettings.save_hud_config()
+			_refresh_sim_toggles()
 		)
 		_sim_toggles[key] = sw
 		row.add_child(sw)
@@ -6692,6 +6707,13 @@ func _refresh_sim_toggles() -> void:
 		if sw != null and is_instance_valid(sw):
 			sw.set_pressed_no_signal(bool(GameSettings.hud_config.get(key, true)))
 			sw.queue_redraw()
+	var prof := str(GameSettings.hud_config.get("realism_profile", GameSettings.infer_realism_profile()))
+	if _sim_arcade_btn != null and is_instance_valid(_sim_arcade_btn):
+		VoltThemeScript.apply_button_variant(_sim_arcade_btn,
+				"primary" if prof == GameSettings.REALISM_ARCADE else "secondary", 10)
+	if _sim_combat_btn != null and is_instance_valid(_sim_combat_btn):
+		VoltThemeScript.apply_button_variant(_sim_combat_btn,
+				"primary" if prof == GameSettings.REALISM_COMBAT else "secondary", 10)
 
 
 func _sync_hud_switches() -> void:
@@ -7907,6 +7929,8 @@ func _apply_language_in_place() -> void:
 	_settings_panels.clear()
 	_settings_tab_buttons.clear()
 	_sim_toggles.clear()
+	_sim_arcade_btn = null
+	_sim_combat_btn = null
 	_hud_toggles.clear()
 	_quality_buttons.clear()
 
@@ -8112,6 +8136,8 @@ func _reset_screen_refs() -> void:
 	_settings_panels.clear()
 	_settings_tab_buttons.clear()
 	_sim_toggles.clear()
+	_sim_arcade_btn = null
+	_sim_combat_btn = null
 	_hud_toggles.clear()
 	_quality_buttons.clear()
 

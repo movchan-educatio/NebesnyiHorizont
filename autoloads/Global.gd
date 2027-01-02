@@ -105,6 +105,8 @@ var menu_settings := {"haptics_enabled": true, "drone_preset": 10,
 		"selected_map": "ruins", "difficulty": 1, "drone_weapon": "none",
 		"radio_chatter_mode": 2,
 		"fiber_optic_mode": false,
+		"flank_spawn": false,
+		"workshop_env_style": "studio",
 		"operator_first_person_launch": true,
 		"touch_floating_sticks": false, "touch_left_spring": false,
 		"touch_input_mode": "auto",
@@ -212,12 +214,70 @@ func _prewarm_vfx_pool() -> void:
 		ExplosionScript.vfx_pool_root(self)
 
 
+func _is_dir_writable(dir_path: String) -> bool:
+	if not DirAccess.dir_exists_absolute(dir_path):
+		DirAccess.make_dir_recursive_absolute(dir_path)
+	if not DirAccess.dir_exists_absolute(dir_path):
+		return false
+	var probe := dir_path.path_join(".write_probe")
+	var f := FileAccess.open(probe, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.close()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(probe))
+	return true
+
+
+func _migrate_readable_configs(src_dir: String, dst_dir: String) -> void:
+	var src_abs := ProjectSettings.globalize_path(src_dir)
+	var dst_abs := ProjectSettings.globalize_path(dst_dir)
+	if not DirAccess.dir_exists_absolute(src_abs):
+		return
+	var da := DirAccess.open(src_abs)
+	if da == null:
+		return
+	for fname in da.get_files():
+		if not (fname.ends_with(".cfg") or fname.ends_with(".json") or fname.ends_with(".bak")):
+			continue
+		var dst_file := dst_abs.path_join(fname)
+		if FileAccess.file_exists(dst_file):
+			continue
+		var src_file := src_abs.path_join(fname)
+		var content := FileAccess.get_file_as_bytes(src_file)
+		if not content.is_empty():
+			var out := FileAccess.open(dst_file, FileAccess.WRITE)
+			if out != null:
+				out.store_buffer(content)
+				out.close()
+
+
+func _ensure_writable_config_dir() -> void:
+	if OS.get_name() != "Windows" or OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"):
+		return
+	if _is_dir_writable(config_dir):
+		return
+	var candidates: Array[String] = []
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	if not exe_dir.is_empty():
+		candidates.append(exe_dir.path_join("save_data/config_G3"))
+	var res_dir := ProjectSettings.globalize_path("res://")
+	if not res_dir.is_empty() and not res_dir.begins_with("res://"):
+		candidates.append(res_dir.path_join("save_data/config_G3"))
+	for cand in candidates:
+		if _is_dir_writable(cand):
+			var prev_dir := config_dir
+			config_dir = cand
+			_migrate_readable_configs(prev_dir, config_dir)
+			return
+
+
 func initialize() -> void:
 	if not DirAccess.dir_exists_absolute(config_dir):
 		if DirAccess.dir_exists_absolute(config_dir_old):
 			DirAccess.rename_absolute(config_dir_old, config_dir)
 		else:
 			DirAccess.make_dir_recursive_absolute(config_dir)
+	_ensure_writable_config_dir()
 	if not DirAccess.dir_exists_absolute(replay_dir):
 		if DirAccess.dir_exists_absolute(replay_dir_old):
 			DirAccess.rename_absolute(replay_dir_old, replay_dir)
@@ -348,11 +408,12 @@ func load_menu_settings() -> void:
 	if not had_saved_file:
 		had_saved_file = (config.load(path) == OK)
 	_had_saved_menu_file = had_saved_file and config.has_section("menu")
+	var has_corrupt_root := had_saved_file and config.has_section("")
 	if had_saved_file:
 		for key in menu_settings.keys():
 			if config.has_section_key("menu", key):
 				menu_settings[key] = config.get_value("menu", key)
-	if stripped_bom and had_saved_file:
+	if (stripped_bom or has_corrupt_root) and had_saved_file:
 		call_deferred("save_menu_settings")
 	menu_settings["selected_mode"] = sanitize_play_mode(int(menu_settings.get("selected_mode", PlayMode.TUTORIAL)))
 	play_mode = int(menu_settings["selected_mode"])
@@ -410,6 +471,8 @@ func load_menu_settings() -> void:
 
 func save_menu_settings() -> Error:
 	menu_settings["selected_mode"] = sanitize_play_mode(int(menu_settings.get("selected_mode", play_mode)))
+	if not DirAccess.dir_exists_absolute(config_dir):
+		DirAccess.make_dir_recursive_absolute(config_dir)
 	var path := menu_settings_path()
 	var existing := ConfigFile.new()
 	var config := ConfigFile.new()
@@ -426,7 +489,10 @@ func save_menu_settings() -> Error:
 	for key in menu_settings.keys():
 		config.set_value("menu", key, menu_settings[key])
 	_had_saved_menu_file = true
-	return config.save(path)
+	var save_err := config.save(path)
+	if save_err != OK:
+		log_error(save_err, "Error while saving menu settings.")
+	return save_err
 
 
 var campaign_records: Dictionary = {}

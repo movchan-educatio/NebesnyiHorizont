@@ -1018,6 +1018,7 @@ func play_click() -> void:
 
 
 func load_audio_settings() -> String:
+	audio_settings_path = "%s/Audio.cfg" % Global.config_dir
 	var config := ConfigFile.new()
 	var text := ""
 	var err := config.load(audio_settings_path)
@@ -1042,6 +1043,9 @@ func load_audio_settings() -> String:
 
 
 func save_audio_settings() -> void:
+	audio_settings_path = "%s/Audio.cfg" % Global.config_dir
+	if not DirAccess.dir_exists_absolute(Global.config_dir):
+		DirAccess.make_dir_recursive_absolute(Global.config_dir)
 	var config := ConfigFile.new()
 	var err := config.load(audio_settings_path)
 	if err == OK or err == ERR_FILE_NOT_FOUND or err == ERR_PARSE_ERROR:

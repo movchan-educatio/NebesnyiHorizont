@@ -21,6 +21,7 @@ func _ready() -> void:
 	_ring.set_border_width_all(3)
 	_ring.set_corner_radius_all(12)
 	PcPerf.disable_pc_touch_controls()
+	get_tree().set_auto_accept_quit(false)
 	get_tree().root.child_entered_tree.connect(_route)
 	get_tree().node_added.connect(_watch_control)
 	SceneLoader.load_finished.connect(_loaded)
@@ -30,6 +31,27 @@ func _ready() -> void:
 	if scene != null:
 		for control in scene.find_children("*", "Control", true, false):
 			_watch_control(control)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		quit_desktop()
+
+
+func quit_desktop() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var scene := tree.current_scene
+	if is_instance_valid(scene) and scene.has_method("_flush_pending_menu_saves"):
+		scene.call("_flush_pending_menu_saves")
+	if is_instance_valid(_pause):
+		var pmob: Variant = _pause.get("mobile_menu")
+		if pmob != null and is_instance_valid(pmob) and pmob.has_method("_flush_pending_menu_saves"):
+			pmob.call("_flush_pending_menu_saves")
+	PcPerf.flush_all_settings()
+	tree.paused = false
+	tree.quit()
 
 
 func _on_quality_changed(_lvl: int) -> void:
@@ -234,7 +256,9 @@ func _style_pause(menu: Control) -> void:
 				"btn_quit":
 					button.text = "EXIT GAME" if MenuUI.is_english() else "ВИЙТИ З ГРИ"
 					button.icon = Icons.icon_close(Volt.DANGER, 32)
-					button.pressed.connect(PcPerf.flush_all_settings)
+					for conn in button.pressed.get_connections():
+						button.pressed.disconnect(conn["callable"])
+					button.pressed.connect(quit_desktop)
 	menu.visibility_changed.connect(func():
 		if menu.visible:
 			if touch_btn != null and is_instance_valid(touch_btn):

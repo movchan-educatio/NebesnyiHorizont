@@ -426,7 +426,13 @@ func update_default_device(device: int) -> int:
 	return err
 
 
+func _sync_input_map_path() -> void:
+	if not input_map_path.ends_with("_selftest.cfg"):
+		input_map_path = "%s/InputMap.cfg" % Global.config_dir
+
+
 func load_input_map(update_controller: bool = false) -> String:
+	_sync_input_map_path()
 	# Fall back to the mobile defaults even on a fresh install where the config
 	# file does not exist yet.  Saved values are loaded below and win.
 	if MenuUI.is_mobile_ui():
@@ -1160,6 +1166,9 @@ func _erase_key(config: ConfigFile, section: String, key: String) -> void:
 
 
 func save_bindings() -> void:
+	_sync_input_map_path()
+	if not DirAccess.dir_exists_absolute(Global.config_dir):
+		DirAccess.make_dir_recursive_absolute(Global.config_dir)
 	if active_controller_guid.is_empty() and active_device >= 0:
 		active_controller_guid = Input.get_joy_guid(active_device)
 	var section := "controls_" + active_controller_guid

@@ -35,20 +35,18 @@ func _ready() -> void:
 	MenuUI._apply_mobile_theme(theme)
 	if not is_pause_mode:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		get_tree().set_auto_accept_quit(false)
 		_window_button = _desktop_button("⛶", _toggle_window)
 		_exit_button = _desktop_button("×", _quit_desktop)
 	PcPerf.disable_pc_touch_controls()
 	_refresh_desktop_text()
 
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and not is_pause_mode:
-		_quit_desktop()
-
-
 func _quit_desktop() -> void:
 	_flush_pending_menu_saves()
+	var ui := get_tree().root.get_node_or_null("DesktopUI")
+	if ui != null and ui.has_method("quit_desktop"):
+		ui.call("quit_desktop")
+		return
 	PcPerf.flush_all_settings()
 	get_tree().quit()
 

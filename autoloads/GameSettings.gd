@@ -1,6 +1,7 @@
 extends Node
 
 const HudLayoutManagerScript := preload("res://scripts/util/hud_layout_manager.gd")
+const LocScript := preload("res://scripts/util/localization_manager.gd")
 
 signal hud_config_updated
 signal camera_tilt_changed(preset_idx: int, tilt_deg: float)
@@ -79,6 +80,7 @@ var hud_config := {"fps": 20, "crosshair": false, "ladder": false,
 
 
 func load_hud_config() -> void:
+	game_settings_path = "%s/GameSettings.cfg" % Global.config_dir
 	var config := ConfigFile.new()
 	var text := ""
 	var err := config.load(game_settings_path)
@@ -96,7 +98,8 @@ func load_hud_config() -> void:
 					has_fpv_rig_v2 = bool(value)
 				if hud_config.has(key):
 					if key == "fps" and (value is int or value is float):
-						hud_config[key] = clamp(int(value), 5, 60)
+						var iv := int(value)
+						hud_config[key] = 0 if iv <= 0 else clampi(iv, 5, 60)
 					elif key == "weather" and (value is int or value is float):
 						# 0 Clear, 1 Rain, 2 Storm, 3 Night, 4 Dust.
 						hud_config[key] = clampi(int(value), 0, 4)
@@ -139,10 +142,15 @@ func load_hud_config() -> void:
 						hud_config[key] = value
 					elif value is bool:
 						hud_config[key] = value
-		# Preserve an explicitly saved mobile HUD preference across app launches.
-		# The legacy non-mobile path retains its previous default/reset behavior.
+				elif key == "mobile_rate_source" and value is String:
+					hud_config[key] = value
+				elif key == "mobile_prev_quad" and value is Dictionary:
+					hud_config[key] = value
+		# Preserve explicitly saved HUD preferences on mobile and the modern PC build.
+		# The legacy desktop path retains its previous default/reset behavior.
 		if not (OS.get_name() == "iOS" or OS.has_feature("mobile") \
-				or OS.has_environment("MOBILE_UI")):
+				or OS.has_environment("MOBILE_UI") \
+				or bool(ProjectSettings.get_setting("application/config/desktop_courses", false))):
 			hud_config["crosshair"] = false
 		# Migration for settings files written before the realism profile
 		# existed.  REB used to be bundled into "link_limit", so keep that
@@ -163,6 +171,10 @@ func load_hud_config() -> void:
 				var tv = config.get_value("camera_tilt", k)
 				if tv is int or tv is float:
 					camera_tilt_overrides[String(k)] = clampf(float(tv), MIN_CAMERA_TILT, MAX_CAMERA_TILT)
+		if OS.get_environment("DRONE_LANG").strip_edges().is_empty():
+			var loaded_lang := str(hud_config.get("language", "ua")).strip_edges().to_lower()
+			LocScript.set_language(LocScript.Language.EN if loaded_lang == "en" else LocScript.Language.UA, false)
+		LocScript._current_palette = clampi(int(hud_config.get("osd_palette", 0)), 0, 4) as LocScript.OsdPalette
 		return
 	elif err == ERR_PARSE_ERROR:
 		Global.log_error(err, "Parse error while loading HUD config.")
@@ -181,6 +193,9 @@ var _emitting_hud_config := false
 
 
 func save_hud_config() -> void:
+	game_settings_path = "%s/GameSettings.cfg" % Global.config_dir
+	if not DirAccess.dir_exists_absolute(Global.config_dir):
+		DirAccess.make_dir_recursive_absolute(Global.config_dir)
 	var config := ConfigFile.new()
 	var err := config.load(game_settings_path)
 	if err == OK or err == ERR_FILE_NOT_FOUND or err == ERR_PARSE_ERROR:
@@ -190,7 +205,9 @@ func save_hud_config() -> void:
 			config.erase_section("camera_tilt")
 		for tk in camera_tilt_overrides.keys():
 			config.set_value("camera_tilt", String(tk), float(camera_tilt_overrides[tk]))
-		var _discard = config.save(game_settings_path)
+		var save_err := config.save(game_settings_path)
+		if save_err != OK:
+			Global.log_error(save_err, "Error writing HUD config file.")
 		if not _emitting_hud_config:
 			_emitting_hud_config = true
 			emit_signal("hud_config_updated")

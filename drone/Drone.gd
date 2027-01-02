@@ -2130,7 +2130,8 @@ func _trigger_crash(reason: String) -> void:
 
 
 func _on_hud_config_updated() -> void:
-	hud.hud_timer = 1.0 / GameSettings.hud_config["fps"]
+	var fps_rate := int(GameSettings.hud_config.get("fps", 20))
+	hud.hud_timer = 1.0 / float(maxi(fps_rate, 5))
 	hud.show_component(HUD.Component.CROSSHAIR, false)
 	hud.show_component(HUD.Component.STATUS, bool(GameSettings.hud_config.get("status", true)))
 	hud.show_component(HUD.Component.LADDER, GameSettings.hud_config["ladder"])
@@ -2139,7 +2140,8 @@ func _on_hud_config_updated() -> void:
 	hud.show_component(HUD.Component.HEADING, GameSettings.hud_config["heading"])
 	# Live axis monitor: useful with a real radio/keyboard.  It is hidden only
 	# when the on-screen twin sticks already show the same input.
-	var show_stick_monitor := MenuUI.is_mobile_ui() \
+	var show_stick_monitor := (MenuUI.is_mobile_ui() \
+			or bool(ProjectSettings.get_setting("application/config/desktop_courses", false))) \
 			and bool(GameSettings.hud_config.get("sticks", true))
 	var touch_pad := get_node_or_null("/root/TouchControls")
 	if touch_pad != null and (touch_pad.get("touch_mode") == true):

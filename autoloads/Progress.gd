@@ -37,6 +37,14 @@ func is_qa_unlock_all() -> bool:
 	return OS.has_environment("QA_UNLOCK_ALL")
 
 
+func _save_path() -> String:
+	return "%s/Progress.cfg" % Global.config_dir
+
+
+func _backup_path() -> String:
+	return "%s/Progress.cfg.bak" % Global.config_dir
+
+
 func load_progress() -> void:
 	coins = 0
 	total_earned = 0
@@ -44,11 +52,11 @@ func load_progress() -> void:
 	awarded = {}
 	daily_caps = {}
 	var cfg := ConfigFile.new()
-	var err := cfg.load(SAVE_PATH)
+	var err := cfg.load(_save_path())
 	var loaded_from_backup := false
 	if err != OK:
 		var backup := ConfigFile.new()
-		if backup.load(BACKUP_PATH) == OK:
+		if backup.load(_backup_path()) == OK:
 			cfg = backup
 			err = OK
 			loaded_from_backup = true
@@ -77,10 +85,12 @@ func load_progress() -> void:
 
 
 func save_progress() -> void:
-	var dir_abs := ProjectSettings.globalize_path("user://config_G3")
+	var save_path := _save_path()
+	var backup_path := _backup_path()
+	var dir_abs := ProjectSettings.globalize_path(Global.config_dir)
 	if not DirAccess.dir_exists_absolute(dir_abs):
 		DirAccess.make_dir_recursive_absolute(dir_abs)
-	var tmp_res := SAVE_PATH + ".tmp"
+	var tmp_res := save_path + ".tmp"
 	var cfg := ConfigFile.new()
 	cfg.set_value("meta", "schema_version", SCHEMA_VERSION)
 	cfg.set_value("profile", "coins", coins)
@@ -97,13 +107,13 @@ func save_progress() -> void:
 	if verify.load(tmp_res) != OK:
 		push_warning("[Progress] temp verify failed; keeping previous save intact")
 		return
-	var save_abs := ProjectSettings.globalize_path(SAVE_PATH)
-	var bak_abs := ProjectSettings.globalize_path(BACKUP_PATH)
+	var save_abs := ProjectSettings.globalize_path(save_path)
+	var bak_abs := ProjectSettings.globalize_path(backup_path)
 	var tmp_abs := ProjectSettings.globalize_path(tmp_res)
-	if FileAccess.file_exists(SAVE_PATH):
+	if FileAccess.file_exists(save_path):
 		var cur_cfg := ConfigFile.new()
-		if cur_cfg.load(SAVE_PATH) == OK:
-			if FileAccess.file_exists(BACKUP_PATH):
+		if cur_cfg.load(save_path) == OK:
+			if FileAccess.file_exists(backup_path):
 				DirAccess.remove_absolute(bak_abs)
 			DirAccess.copy_absolute(save_abs, bak_abs)
 		DirAccess.remove_absolute(save_abs)

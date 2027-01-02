@@ -44,6 +44,8 @@ static func disable_pc_touch_controls() -> void:
 
 static func flush_all_settings() -> void:
 	if Global != null:
+		if not DirAccess.dir_exists_absolute(Global.config_dir):
+			DirAccess.make_dir_recursive_absolute(Global.config_dir)
 		Global.save_menu_settings()
 	if QuadSettings != null:
 		QuadSettings.save_quad_settings()
