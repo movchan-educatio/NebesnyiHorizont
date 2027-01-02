@@ -1571,6 +1571,7 @@ func _ensure_screen(name: String) -> void:
 
 
 func _show(name: String) -> void:
+	_flush_pending_menu_saves()
 	_ensure_screen(name)
 	if not _screens.has(name):
 		return
@@ -3852,6 +3853,14 @@ func _build_rates() -> void:
 	)
 	touch_expo_box.add_child(touch_expo_slider)
 
+	var persist_rates := func():
+		var gs := get_node_or_null("/root/GameSettings")
+		if gs != null:
+			var hud: Dictionary = gs.get("hud_config")
+			hud["mobile_rate_profiles"] = _rate_profiles.duplicate(true)
+			gs.save_hud_config()
+		_sync_profile_to_quad(_rate_tab)
+
 	var axis_controls := {}
 	for axis in RATE_AXES:
 		var ax_box := VBoxContainer.new()
@@ -3870,6 +3879,7 @@ func _build_rates() -> void:
 			_rate_profiles[_rate_tab]["rate_" + a_key] = val
 			rate_lbl.text = "%s MAX RATE: %d deg/s" % [a_name, int(val)]
 			_rate_curve.set_profile(_rate_profiles[_rate_tab], _curve_touch_expo())
+			persist_rates.call()
 		)
 		rate_box.add_child(rate_slider)
 
@@ -3881,6 +3891,7 @@ func _build_rates() -> void:
 			_rate_profiles[_rate_tab]["rc_rate_" + a_key] = val
 			rc_lbl.text = "%s RC RATE: %.2f" % [a_name, val]
 			_rate_curve.set_profile(_rate_profiles[_rate_tab], _curve_touch_expo())
+			persist_rates.call()
 		)
 		bf_box.add_child(rc_slider)
 		var sup_lbl := _label("", 12, VoltThemeScript.STONE_DIM, VoltThemeScript.font_mono())
@@ -3889,6 +3900,7 @@ func _build_rates() -> void:
 			_rate_profiles[_rate_tab]["super_rate_" + a_key] = val
 			sup_lbl.text = "%s SUPER RATE: %.2f" % [a_name, val]
 			_rate_curve.set_profile(_rate_profiles[_rate_tab], _curve_touch_expo())
+			persist_rates.call()
 		)
 		bf_box.add_child(sup_slider)
 
@@ -3900,6 +3912,7 @@ func _build_rates() -> void:
 			_rate_profiles[_rate_tab]["expo_" + a_key] = val
 			expo_lbl.text = "%s EXPO: %.2f" % [a_name, val]
 			_rate_curve.set_profile(_rate_profiles[_rate_tab], _curve_touch_expo())
+			persist_rates.call()
 		)
 		expo_box.add_child(expo_slider)
 		axis_controls[a_key] = {
@@ -3956,6 +3969,7 @@ func _build_rates() -> void:
 		(type_btns[i] as Button).pressed.connect(func():
 			_rate_profiles[_rate_tab]["rate_type"] = type_id
 			refresh_controls.call()
+			persist_rates.call()
 		)
 	radio_tab_btn.pressed.connect(func():
 		_rate_tab = "radio"
@@ -4006,6 +4020,7 @@ func _build_rates() -> void:
 			if _rate_tab == "touch":
 				_set_touch_expo_setting(e_val)
 			refresh_controls.call()
+			persist_rates.call()
 		)
 		preset_row.add_child(p_btn)
 
@@ -4074,6 +4089,7 @@ func _build_play() -> void:
 			_selected_mode = m_id
 			Global.play_mode = _selected_mode
 			Global.menu_settings["selected_mode"] = _selected_mode
+			Global.save_menu_settings()
 			_update_play_modes(modes_row)
 		)
 		btn.set_meta("mode_id", int(m["id"]))

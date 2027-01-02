@@ -1,5 +1,6 @@
 extends "res://GUI/mobile/MobileMenu.gd"
 
+const PcPerf := preload("res://tools/pc/perf.gd")
 const TABS := ["main", "play", "drone", "controls", "rates", "settings"]
 var _icons := {}
 var _nav_layout := ""
@@ -34,9 +35,33 @@ func _ready() -> void:
 	MenuUI._apply_mobile_theme(theme)
 	if not is_pause_mode:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		get_tree().set_auto_accept_quit(false)
 		_window_button = _desktop_button("⛶", _toggle_window)
-		_exit_button = _desktop_button("×", get_tree().quit)
+		_exit_button = _desktop_button("×", _quit_desktop)
+	PcPerf.disable_pc_touch_controls()
 	_refresh_desktop_text()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and not is_pause_mode:
+		_quit_desktop()
+
+
+func _quit_desktop() -> void:
+	_flush_pending_menu_saves()
+	PcPerf.flush_all_settings()
+	get_tree().quit()
+
+
+func _uman_cycle_hero(dir: int) -> void:
+	super(dir)
+	_flush_pending_menu_saves()
+
+
+func _set_viewport_3d_active(vp: SubViewport, active: bool) -> void:
+	super(vp, active)
+	if active:
+		PcPerf.tune_menu_viewport(vp)
 
 
 func _desktop_button(caption: String, action: Callable) -> Button:
@@ -74,28 +99,160 @@ func _apply_language_in_place() -> void:
 	_refresh_desktop_text()
 
 
+func _build_settings_tab_sim() -> void:
+	super()
+	var page: Control = _settings_panels.get("sim")
+	if page == null:
+		return
+	# Hide the mobile-only Touch Controls section on PC without affecting iOS.
+	var scroll := page.find_children("*", "ScrollContainer", true, false)
+	if scroll.is_empty():
+		return
+	var sv := scroll[0].get_child(0) as VBoxContainer
+	if sv == null:
+		return
+	var hiding := false
+	for ch in sv.get_children():
+		if not hiding and ch is Label:
+			var t := (ch as Label).text.to_upper()
+			if "TOUCH" in t or "СЕНСОР" in t:
+				hiding = true
+		if hiding and ch is Control:
+			(ch as Control).visible = false
+
+
+func _build_settings_tab_sys() -> void:
+	super()
+	var page: Control = _settings_panels.get("sys")
+	if page == null:
+		return
+	# Hide phone-only Haptics and Notch/Dynamic Island safe-area rows on PC.
+	for row in page.find_children("*", "HBoxContainer", true, false):
+		var hide_row := false
+		for lbl in row.find_children("*", "Label", true, false):
+			var txt := (lbl as Label).text
+			if "Haptic" in txt or "Тактильний" in txt or "Safe area" in txt \
+					or "Безпечна зона" in txt or "Dynamic Island" in txt or "Notch" in txt:
+				hide_row = true
+				break
+		if hide_row:
+			(row as Control).visible = false
+
+
+func _build_rates() -> void:
+	# Desktop uses the radio/gamepad/keyboard curve directly; hide the mobile TOUCH tab.
+	_rate_tab = "radio"
+	super()
+	var screen: Control = _screens.get("rates")
+	if screen == null:
+		return
+	var en := MenuUI.is_english()
+	for btn in screen.find_children("*", "Button", true, false):
+		var b := btn as Button
+		if b.text in ["TOUCH", "СЕНСОР"]:
+			var seg := b.get_parent() as Control
+			if seg != null:
+				seg.visible = false
+			break
+	for lbl in screen.find_children("*", "Label", true, false):
+		var l := lbl as Label
+		if "сенсор" in l.text.to_lower() or "touch" in l.text.to_lower():
+			l.text = "Stick sensitivity curve for radio, gamepad and keyboard" if en \
+					else "Крива чутливості для радіопульта, геймпада та клавіатури"
+
+
+func _build_controls() -> void:
+	super()
+	var screen: Control = _screens.get("controls")
+	if screen == null or screen.get_child_count() == 0:
+		return
+	var v := screen.get_child(0) as VBoxContainer
+	if v == null or v.get_child_count() == 0:
+		return
+	var en := MenuUI.is_english()
+	var kb_lbl := _label(
+		"PC KEYS: WASD / Arrows — Flight · Space — Arm · M — Mode · R — Reset · F/G/V — Payload/Fire · H — OSD · B — Video · Esc — Pause · F11 — Fullscreen" if en
+		else "КЛАВІАТУРА ПК: WASD / Стрілки — Політ · Space — Арм · M — Режим · R — Ресет · F/G/V — Зброя/Скид · H — OSD · B — Камера · Esc — Пауза · F11 — Екран",
+		11, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()
+	)
+	kb_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(kb_lbl)
+	v.move_child(kb_lbl, 1)
+
+
 func _build_settings_tab_gfx() -> void:
 	super()
 	var page: Control = _settings_panels["gfx"]
+	var en := MenuUI.is_english()
 	for label in page.find_children("*", "Label", true, false):
 		match label.text:
 			"GRAPHICS & MOBILE OPTIMIZATION", "ГРАФІКА ТА ОПТИМІЗАЦІЯ ДЛЯ iOS":
-				label.text = "GRAPHICS & PERFORMANCE" if MenuUI.is_english() else "ГРАФІКА ТА ПРОДУКТИВНІСТЬ"
+				label.text = "GRAPHICS & PERFORMANCE" if en else "ГРАФІКА ТА ПРОДУКТИВНІСТЬ"
 			"3D scale 75–82%, lighter shadows, heavy post-FX & MSAA off, cool iPhone chassis", "Масштаб 3D 75–82%, легші тіні, без важких пост-ефектів та MSAA — холодний корпус":
-				label.text = "Reduces GPU load" if MenuUI.is_english() else "Зменшує навантаження на відеокарту"
-		if "MENU/PAUSE:" in label.text or "МЕНЮ/ПАУЗА:" in label.text:
-			label.text = "F11  ·  Toggle fullscreen" if MenuUI.is_english() else "F11  ·  На весь екран / у вікні"
+				label.text = "Reduces GPU load (45 FPS cap, lighter shadows & scale)" if en \
+						else "Зменшує навантаження на відеокарту (45 FPS, легші тіні та масштаб)"
+		if "АНТИНАГРІВ / ЕКО-РЕЖИМ" in label.text or "ANTI-HEAT / ECO MODE" in label.text:
+			var eco_on := Graphics.is_eco_mode()
+			label.text = ("POWER SAVER / ECO MODE" if en else "ЕКОНОМНИЙ РЕЖИМ (45 FPS)") \
+					+ (("  [ACTIVE]" if en else "  [АКТИВНИЙ]") if eco_on else "")
+		elif "MENU/PAUSE:" in label.text or "МЕНЮ/ПАУЗА:" in label.text:
+			label.text = "F11  ·  Toggle fullscreen   ·   PC Adaptive 60 FPS active on integrated GPU" if en \
+					else "F11  ·  На весь екран / у вікні   ·   Адаптивні 60 FPS для вбудованої графіки"
 	for option in page.find_children("*", "OptionButton", true, false):
 		for i in option.item_count:
 			var caption: String = option.get_item_text(i)
-			if "iPhone" in caption or "ProMotion" in caption:
-				option.set_item_text(i, caption.get_slice(" ", 0))
+			if "iPhone" in caption:
+				option.set_item_text(i, "45 (Eco)" if en else "45 (Еко)")
+			elif "ProMotion" in caption:
+				option.set_item_text(i, "120")
+	# Add PC Window Mode dropdown directly into the graphics grid.
+	var grids := page.find_children("*", "GridContainer", true, false)
+	if not grids.is_empty():
+		var grid := grids[0] as GridContainer
+		var wm_row := HBoxContainer.new()
+		wm_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wm_row.add_child(_label("Window mode:" if en else "Режим вікна:", 17, VoltThemeScript.TEXT))
+		var wm_opt := OptionButton.new()
+		wm_opt.custom_minimum_size = Vector2(_fs(190), _fs(40))
+		_style_option_button(wm_opt)
+		var wm_vals := [Graphics.WindowMode.FULLSCREEN, Graphics.WindowMode.WINDOW, Graphics.WindowMode.BORDERLESS_WINDOW]
+		var wm_labels := ["Fullscreen", "Windowed", "Borderless"] if en else ["Повноекранний", "У вікні", "Без рамки"]
+		for item in wm_labels:
+			wm_opt.add_item(item)
+		var cur_wm := int(Graphics.graphics_settings.get("window_mode", Graphics.WindowMode.FULLSCREEN))
+		var wm_idx := wm_vals.find(cur_wm)
+		if wm_idx < 0:
+			wm_idx = 0 if cur_wm == Graphics.WindowMode.FULLSCREEN_WINDOW else 1
+		wm_opt.selected = wm_idx
+		wm_opt.item_selected.connect(func(idx: int):
+			var chosen: int = int(wm_vals[idx])
+			Graphics.graphics_settings["window_mode"] = chosen
+			Graphics.update_window_mode()
+			if chosen == Graphics.WindowMode.WINDOW:
+				get_window().size = Vector2i(DisplayServer.screen_get_size() * 0.8)
+				get_window().move_to_center()
+			Graphics.save_graphics_settings()
+		)
+		wm_row.add_child(wm_opt)
+		grid.add_child(wm_row)
+		grid.move_child(wm_row, 0)
+
+
+func _on_input_chip_pressed() -> void:
+	_show("controls")
 
 
 func _update_status() -> void:
 	super()
-	if is_instance_valid(_input_label) and _input_label.text == MenuUI.translate_text("ВХІД: СЕНСОР") and not TouchControls.touch_mode:
-		_input_label.text = "INPUT: PC" if MenuUI.is_english() else "ВХІД: ПК"
+	if is_instance_valid(_input_label):
+		var en := MenuUI.is_english()
+		var txt := _input_label.text
+		if "СЕНСОР" in txt or "TOUCH" in txt:
+			var has_pad := not Input.get_connected_joypads().is_empty()
+			if has_pad:
+				_input_label.text = "INPUT: GAMEPAD" if en else "ВХІД: ГЕЙМПАД"
+			else:
+				_input_label.text = "INPUT: KEYBOARD" if en else "ВХІД: КЛАВІАТУРА"
 
 
 func _read_mobile_safe_area() -> Dictionary:

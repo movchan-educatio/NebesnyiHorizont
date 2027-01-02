@@ -12345,6 +12345,8 @@ func switch_drone_in_mission(new_preset: int) -> bool:
 	if drone == null or not is_instance_valid(drone):
 		return false
 	Global.drone_preset = new_preset
+	Global.menu_settings["drone_preset"] = new_preset
+	Global.save_menu_settings()
 	_payload_dropped = false
 	_active_dropped_payloads = 0
 	_pending_post_drop_rearm = false

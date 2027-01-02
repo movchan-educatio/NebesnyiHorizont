@@ -443,7 +443,13 @@ func update_window_mode() -> void:
 
 
 func update_resolution() -> void:
-	var resolution_multiplier := float(graphics_settings["resolution"]) / 100.0
+	var resolution_multiplier := clampf(float(graphics_settings.get("resolution", "100")) / 100.0, 0.5, 1.0)
+	if not _is_mobile_platform():
+		# Desktop keeps the user's window bounds intact and applies resolution scale to 3D rendering.
+		var vp := get_viewport()
+		if vp != null and DisplayServer.get_name() != "headless":
+			vp.scaling_3d_scale = clampf(resolution_multiplier, 0.5, 1.0)
+		return
 	var screen_resolution := DisplayServer.screen_get_size()
 	var mode: int = graphics_settings["window_mode"]
 	if mode == WindowMode.FULLSCREEN or mode == WindowMode.FULLSCREEN_WINDOW:
@@ -570,12 +576,12 @@ func update_vsync() -> void:
 
 func update_fps_limit() -> void:
 	# Default pacing is a smooth 60 Hz; Eco mode caps at 45 FPS to prevent
-	# thermal throttling on iPhone/iOS. 0 (uncapped) is normalised to 60 so
-	# frame time stays consistent.
+	# thermal throttling on iPhone/iOS. On mobile, 0 (uncapped) is normalised
+	# to the display cap; on desktop non-Eco, 0 stays uncapped as requested.
 	var limit := int(graphics_settings.get("fps_limit", 60))
 	if bool(graphics_settings.get("eco_mode", false)):
 		limit = 45
-	elif limit <= 0:
+	elif limit <= 0 and _is_mobile_platform():
 		limit = 60
 	if _power_state == PowerState.PAUSE:
 		Engine.max_fps = 30
@@ -584,7 +590,7 @@ func update_fps_limit() -> void:
 	elif _power_state == PowerState.BACKGROUND:
 		Engine.max_fps = 5
 	else:
-		Engine.max_fps = _mobile_refresh_cap(limit)
+		Engine.max_fps = _mobile_refresh_cap(limit) if (_is_mobile_platform() or is_eco_mode()) else maxi(limit, 0)
 
 
 func update_quality() -> void:

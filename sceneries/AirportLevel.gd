@@ -32,7 +32,7 @@ const FREESTYLE_TERMINAL_FOOTPRINT := Rect2(-240.0, 0.0, 360.0, 110.0)
 const SOLID_SITES := [
 	[-32.0, 44.0, 120.0, 110.0],     # NewTerminal + HeroFacade
 	[196.0, -24.0, 282.0, 48.0],     # ControlTower including the scaled slab
-	[244.0, -108.0, 276.0, -52.0],   # FuelTanks
+	[224.0, -326.0, 276.0, -274.0],  # FuelTanks actual world footprint
 	[282.0, -98.0, 318.0, -62.0],    # RadarStation
 	[-608.0, -168.0, -552.0, -112.0],# CollapsedHangar
 	[352.0, 372.0, 442.0, 456.0],    # OldTerminalRuins
@@ -41,6 +41,18 @@ const SOLID_SITES := [
 	[-545.0, -60.0, -495.0, -10.0],  # AircraftWreck_B
 	[405.0, 515.0, 455.0, 565.0],    # AirlinerWreck2
 	[-235.0, -255.0, -195.0, -215.0],# RadarStation_West
+	[308.0, -352.0, 332.0, -328.0],  # WaterTower
+	[-366.0, 106.0, -334.0, 134.0],  # Substation
+	[504.0, -276.0, 536.0, -244.0],  # FighterWreck
+	[-494.0, -29.0, -466.0, -1.0],   # HeliWreck
+	[108.0, 68.0, 162.0, 104.0],     # Crane + Scaffold_Hall
+	[232.0, 22.0, 248.0, 38.0],      # Scaffold_Tower
+	[-145.0, 203.0, -115.0, 227.0],  # Canopy_0
+	[-55.0, 208.0, -25.0, 232.0],    # Canopy_1
+	[45.0, 203.0, 75.0, 227.0],      # Canopy_2
+	[125.0, 213.0, 155.0, 237.0],    # Canopy_3
+	[-105.0, 243.0, -75.0, 267.0],   # Canopy_4
+	[75.0, 248.0, 105.0, 272.0],     # Canopy_5
 ]
 
 const BUILDING_EXCLUSIONS := SOLID_SITES + [
@@ -69,8 +81,11 @@ static var _cached_apron_bounds: Array[Rect2] = []
 static var _cached_taxi_bounds: Array[Rect2] = []
 static var _airport_sky_mat: PanoramaSkyMaterial = null
 static var _airport_model_cache: Dictionary = {}
+static var _cached_context_block_grid: Dictionary = {}
+const CONTEXT_GRID_CELL := 64.0
 
 var _mats: Dictionary = {}
+var _context_block_grid: Dictionary = {}
 var _hm_grid: Array = []
 var _hm_med := 0.0
 var _hm_x0 := -1000.0
@@ -99,6 +114,7 @@ static func clear_static_caches() -> void:
 	_cached_hm_bounds = Vector4(-1000.0, 1000.0, -1000.0, 1000.0)
 	_airport_sky_mat = null
 	_airport_model_cache.clear()
+	_cached_context_block_grid.clear()
 	AirportAaaVisualsScript.clear_static_caches()
 
 
@@ -122,11 +138,104 @@ func _build_fictional_terminal() -> void:
 
 func _heavy_footprint(x: float, z: float, pad: float) -> bool:
 	# The bumper can breach hangar bays. Keep all other site exclusions.
+	if _in_context_block_footprint(x, z, pad):
+		return true
 	return _blocked_by_sites(SOLID_SITES, x, z, pad)
 
 
 func _in_building_footprint(x: float, z: float, pad: float = 0.0) -> bool:
+	if _in_context_block_footprint(x, z, pad):
+		return true
 	return _blocked_by_sites(_airport_building_boxes(), x, z, pad)
+
+
+func _in_context_block_footprint(x: float, z: float, pad: float = 0.0) -> bool:
+	if _context_block_grid.is_empty():
+		return false
+	var gx0 := floori((x - pad) / CONTEXT_GRID_CELL)
+	var gx1 := floori((x + pad) / CONTEXT_GRID_CELL)
+	var gz0 := floori((z - pad) / CONTEXT_GRID_CELL)
+	var gz1 := floori((z + pad) / CONTEXT_GRID_CELL)
+	for gx in range(gx0, gx1 + 1):
+		for gz in range(gz0, gz1 + 1):
+			var cell := Vector2i(gx, gz)
+			if not _context_block_grid.has(cell):
+				continue
+			for r in _context_block_grid[cell]:
+				var rect: Rect2 = r
+				if x >= rect.position.x - pad and x <= rect.end.x + pad \
+						and z >= rect.position.y - pad and z <= rect.end.y + pad:
+					return true
+	return false
+
+
+func _ensure_context_block_footprints() -> void:
+	if not _cached_context_block_grid.is_empty():
+		_context_block_grid = _cached_context_block_grid
+		return
+	var path := MAP_MODELS + "ContextBlocks.glb"
+	if not ResourceLoader.exists(path):
+		return
+	var rects: Array[Rect2] = []
+	var use_cache := not OS.has_environment("QA_NO_TERRAIN_CACHE")
+	var cache_path := "user://terrain_cache/airport_ctx_rects_v1_%d.bin" % FileAccess.get_modified_time(path)
+	if use_cache and FileAccess.file_exists(cache_path):
+		var rf := FileAccess.open(cache_path, FileAccess.READ)
+		if rf != null:
+			var loaded: Variant = rf.get_var(false)
+			rf.close()
+			if loaded is Array:
+				for item in loaded:
+					if item is Rect2:
+						rects.append(item as Rect2)
+	if rects.is_empty():
+		var packed := load(path) as PackedScene
+		if packed == null:
+			return
+		var inst := packed.instantiate() as Node3D
+		if inst == null:
+			return
+		var stack: Array[Node] = [inst]
+		while not stack.is_empty():
+			var n: Node = stack.pop_back()
+			for ch in n.get_children():
+				stack.append(ch)
+			if not (n is MeshInstance3D):
+				continue
+			var mi := n as MeshInstance3D
+			if mi.mesh == null:
+				continue
+			var gt := mi.transform
+			var pnode := mi.get_parent()
+			while pnode != null and pnode != inst:
+				if pnode is Node3D:
+					gt = (pnode as Node3D).transform * gt
+				pnode = pnode.get_parent()
+			var ab := gt * mi.mesh.get_aabb()
+			if ab.size.y < 1.2 or ab.size.x > 180.0 or ab.size.z > 180.0:
+				continue
+			rects.append(Rect2(ab.position.x, ab.position.z, ab.size.x, ab.size.z))
+		inst.free()
+		if use_cache and not rects.is_empty():
+			DirAccess.make_dir_recursive_absolute("user://terrain_cache")
+			var wf := FileAccess.open(cache_path, FileAccess.WRITE)
+			if wf != null:
+				wf.store_var(rects)
+				wf.close()
+	var grid: Dictionary = {}
+	for rect in rects:
+		var gx0 := floori(rect.position.x / CONTEXT_GRID_CELL)
+		var gx1 := floori(rect.end.x / CONTEXT_GRID_CELL)
+		var gz0 := floori(rect.position.y / CONTEXT_GRID_CELL)
+		var gz1 := floori(rect.end.y / CONTEXT_GRID_CELL)
+		for gx in range(gx0, gx1 + 1):
+			for gz in range(gz0, gz1 + 1):
+				var key := Vector2i(gx, gz)
+				if not grid.has(key):
+					grid[key] = []
+				(grid[key] as Array).append(rect)
+	_cached_context_block_grid = grid
+	_context_block_grid = grid
 
 
 func _blocked_by_sites(sites: Array, x: float, z: float, pad: float) -> bool:
@@ -751,7 +860,9 @@ func _is_in_freestyle_clear_zone(x: float, z_godot: float, extra_pad: float = 0.
 func _is_ground_spot_clear(x: float, z: float) -> bool:
 	if absf(x) > MAP_GROUND_SAFE or absf(z) > MAP_GROUND_SAFE:
 		return false
-	return not _is_inside_building_or_hangar(x, z, 3.0) and not _is_in_hangar_corridor(x, z, 10.0)
+	return not _is_inside_building_or_hangar(x, z, 3.0) \
+			and not _in_context_block_footprint(x, z, 2.5) \
+			and not _is_in_hangar_corridor(x, z, 10.0)
 
 
 func _special_ground_point(x: float, z: float) -> Vector3:
@@ -839,7 +950,18 @@ func _build_airport_materials() -> void:
 	# Weathered rusted metal kept for wrecks, collapsed hangar, scaffolds & masts
 	_mats["RustSteel"] = _pbr_mat("PBR_RustSteel", "rustmetal", Color(0.70, 0.63, 0.57), 0.42, 0.84, 0.24, 0.42, 0.50)
 	_mats["CorrugatedRust"] = _pbr_mat("PBR_CorrugatedRust", "rustmetal", Color(0.76, 0.69, 0.63), 0.28, 0.86, 0.22, 0.34, 0.52)
-	_mats["DarkSteel"] = _pbr_mat("PBR_DarkSteel", "rustmetal", Color(0.40, 0.39, 0.39), 0.45, 0.82, 0.26, 0.45, 0.45)
+	_mats["DarkSteel"] = _pbr_mat("PBR_DarkSteel", "rustmetal", Color(0.58, 0.60, 0.62), 0.45, 0.72, 0.28, 0.30, 0.52)
+
+	var flood_lens := StandardMaterial3D.new()
+	flood_lens.resource_name = "PBR_FloodlightLens"
+	flood_lens.albedo_color = Color(0.92, 0.94, 0.96)
+	flood_lens.metallic = 0.12
+	flood_lens.metallic_specular = 0.68
+	flood_lens.roughness = 0.22
+	flood_lens.emission_enabled = true
+	flood_lens.emission = Color(1.0, 0.94, 0.80)
+	flood_lens.emission_energy_multiplier = 0.55
+	_mats["FloodlightLens"] = flood_lens
 
 	# Crisp paint markings with dedicated aggregate texture so MaterialUpgrader preserves bright paint
 	var paint_tex := AirportAaaVisualsScript.get_marking_paint_tex()
@@ -913,6 +1035,7 @@ func _build_airport_world_core() -> void:
 	_load_airport_model("ControlTower.glb", Vector3(0.0, apron_y - 0.65, 0.0), 0.0, true, "ControlTower", 1.15)
 	_load_airport_model("DepartureOverpass.glb", Vector3(0.0, apron_y - 0.95, 0.0), 0.0, true, "DepartureOverpass")
 	_load_airport_model("ContextBlocks.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "ContextBlocks")
+	_ensure_context_block_footprints()
 	_load_airport_model("OldTerminalRuins.glb", Vector3(0.0, apron_y - 0.75, 0.0), 0.0, true, "OldTerminalRuins", 1.15)
 	if not _uses_fictional_terminal():
 		_load_airport_model("HeroFacade.glb", Vector3(20.0, _surface_h(20.0, 102.5), 102.5), 0.0, true, "HeroFacade", 1.28)
@@ -1036,6 +1159,8 @@ func _build_airport_world_core_async() -> void:
 			continue
 		_load_airport_model(str(item[0]), item[1] as Vector3, float(item[2]), true,
 				str(item[3]), float(item[4]), false, false, bool(item[5]))
+		if str(item[0]) == "ContextBlocks.glb":
+			_ensure_context_block_footprints()
 		await _maybe_yield_load(-1.0, "", 36.0)
 		if not is_instance_valid(self):
 			return
@@ -1416,6 +1541,7 @@ func _spawn_airport_glb_multimesh(file: String, xfs: Array[Transform3D], node_na
 	if entries.is_empty():
 		return
 
+	var is_light_mast := file == "LightMast.glb" or node_name.begins_with("LightMast")
 	var combined_aabb := AABB()
 	var has_aabb := false
 	for entry_v in entries:
@@ -1426,6 +1552,8 @@ func _spawn_airport_glb_multimesh(file: String, xfs: Array[Transform3D], node_na
 		combined_aabb = maabb if not has_aabb else combined_aabb.merge(maabb)
 		has_aabb = true
 		var mat: Material = _mats.get(key, _mats["Concrete"])
+		if is_light_mast and key == "BrokenGlass" and _mats.has("FloodlightLens"):
+			mat = _mats["FloodlightLens"]
 		_spawn_mm_batch("%s_%s_MM" % [node_name, key if key != "" else "Mat"],
 				merged, xfs, mat, vis_range, cast_shadow)
 
@@ -1435,21 +1563,40 @@ func _spawn_airport_glb_multimesh(file: String, xfs: Array[Transform3D], node_na
 		sb.collision_layer = 1
 		sb.collision_mask = 1
 		var local_ctr := combined_aabb.get_center()
-		var col_shape: Shape3D
-		if node_name.begins_with("LightMast"):
-			var cyl := CylinderShape3D.new()
-			cyl.radius = clampf(maxf(combined_aabb.size.x, combined_aabb.size.z) * 0.25, 0.28, 3.0)
-			cyl.height = maxf(combined_aabb.size.y, 1.0)
-			col_shape = cyl
+		if is_light_mast:
+			# Accurate two-part solid collider (pole shaft + overhead lamp bar)
+			# honoring any uniform mast scale without creating an oversized cylinder.
+			var pole_shapes: Dictionary = {}
+			var head_shapes: Dictionary = {}
+			for xf in xfs:
+				var sc_vec := xf.basis.get_scale().abs()
+				var sc := maxf(sc_vec.y, 0.25)
+				var skey := roundi(sc * 100.0)
+				if not pole_shapes.has(skey):
+					var cyl := CylinderShape3D.new()
+					cyl.radius = maxf(0.32 * sc, 0.24)
+					cyl.height = maxf(15.0 * sc, 1.0)
+					pole_shapes[skey] = cyl
+					var head := BoxShape3D.new()
+					head.size = Vector3(3.6 * sc, 0.70 * sc, 0.70 * sc)
+					head_shapes[skey] = head
+				var rot_basis := xf.basis.orthonormalized()
+				var cs_pole := CollisionShape3D.new()
+				cs_pole.shape = pole_shapes[skey]
+				cs_pole.transform = Transform3D(rot_basis, xf * Vector3(0.0, 7.5, 0.0))
+				sb.add_child(cs_pole)
+				var cs_head := CollisionShape3D.new()
+				cs_head.shape = head_shapes[skey]
+				cs_head.transform = Transform3D(rot_basis, xf * Vector3(0.0, 15.1, 0.0))
+				sb.add_child(cs_head)
 		else:
 			var bs := BoxShape3D.new()
 			bs.size = Vector3(maxf(combined_aabb.size.x, 0.3), maxf(combined_aabb.size.y, 0.3), maxf(combined_aabb.size.z, 0.3))
-			col_shape = bs
-		for xf in xfs:
-			var cs := CollisionShape3D.new()
-			cs.shape = col_shape
-			cs.transform = Transform3D(xf.basis, xf * local_ctr)
-			sb.add_child(cs)
+			for xf in xfs:
+				var cs := CollisionShape3D.new()
+				cs.shape = bs
+				cs.transform = Transform3D(xf.basis.orthonormalized(), xf * local_ctr)
+				sb.add_child(cs)
 		add_child(sb)
 
 
@@ -1777,13 +1924,12 @@ func _build_airport_props_multimesh() -> void:
 				"shipping_container_cc0", cxfs, 680.0, cont_shadows)
 		CC0PropLibrary.add_multimesh_colliders(self, "AirportContainers_MM_Col", "shipping_container_cc0", cxfs)
 
-	# 4. CC0 Concrete Barriers, Sandbags, Crates, Utility Boxes, Street Lamps, Barrels, Chainlink, Boulders
+	# 4. CC0 Concrete Barriers, Sandbags, Crates, Utility Boxes, Barrels, Chainlink, Boulders
 	var cc0_batches := [
 		["concrete_road_barrier", "AirportJerseyBarriers_MM", 480.0, false, 1.35],
 		["compost_bags", "AirportSandbags_MM", 420.0, false, 1.65],
 		["wooden_military_crate", "AirportCrates_MM", 360.0, false, 1.25],
 		["utility_box_01", "AirportBooths_MM", 560.0, false, 1.35],
-		["street_lamp_02", "AirportPoles_MM", 640.0, false, 2.0],
 		["barrel_01", "AirportBarrels_MM", 360.0, false, 1.1],
 		["modular_chainlink_fence", "AirportChainlink_MM", 460.0, false, 1.0],
 		["boulder_01", "AirportRubbleRocks_MM", 440.0, false, 1.15],
@@ -1865,6 +2011,18 @@ func _build_airport_props_multimesh() -> void:
 					Vector3(ix, _exact_y.call(ix, iz) + CC0PropLibrary.get_ground_y_offset(slug, isc) - 0.04, iz)))
 		CC0PropLibrary.spawn_multimesh(self, bname, slug, xfs, float(spec[2]), bool(spec[3]))
 		CC0PropLibrary.add_multimesh_colliders(self, bname + "_Col", slug, xfs, 0.88)
+
+	# Roadside airfield light masts (textured galvanized LightMast.glb with solid colliders)
+	var road_pole_xfs: Array[Transform3D] = []
+	for item in coords_by_batch["AirportPoles_MM"]:
+		var ix: float = float(item[0])
+		var iz: float = float(item[1])
+		if _is_in_freestyle_clear_zone(ix, iz, 2.0):
+			continue
+		var iyaw: float = float(item[2])
+		road_pole_xfs.append(Transform3D(Basis(Vector3.UP, iyaw).scaled(Vector3.ONE * 0.68),
+				Vector3(ix, _exact_y.call(ix, iz) - 0.04, iz)))
+	_spawn_airport_glb_multimesh("LightMast.glb", road_pole_xfs, "AirportPoles", 680.0, false, true)
 
 	var bb_info := _extract_first_mesh_from_glb(LOWPOLY_PROPS + "billboard_ruined.glb")
 	if not bb_info.is_empty():
@@ -1989,10 +2147,24 @@ func _build_airport_apron_course_density() -> void:
 		add_cc0.call("steel_frame_shelves_01", px - 10.5, pz + 3.0, 0.0, 1.15)
 		add_cc0.call("barrel_02", px + 2.0, pz - 3.0, 0.8, 1.15)
 
-	# 3. Apron & taxiway lighting masts (street_lamp_02 scaled as airfield flood poles)
+	# 3. Apron & taxiway lighting masts (textured airfield floodlight masts with solid colliders)
+	var apron_mast_xfs: Array[Transform3D] = []
 	for lx in range(-180, 241, 60):
 		for lz in [-235.0, -145.0, -48.0, 36.0]:
-			add_cc0.call("street_lamp_02", float(lx), float(lz), 0.0 if lz < 0.0 else PI, 2.5)
+			var mx := float(lx)
+			var mz := float(lz)
+			if Vector2(mx, mz).distance_to(spawn_2d) < 20.0:
+				continue
+			if _is_in_freestyle_clear_zone(mx, mz, 3.5):
+				continue
+			if _is_inside_building_or_hangar(mx, mz, 4.5) or _in_context_block_footprint(mx, mz, 4.5):
+				continue
+			if _is_in_hangar_corridor(mx, mz, 16.0):
+				continue
+			var m_yaw := 0.0 if mz < 0.0 else PI
+			apron_mast_xfs.append(Transform3D(Basis(Vector3.UP, m_yaw).scaled(Vector3.ONE * 0.66),
+					Vector3(mx, _surface_h(mx, mz) - 0.03, mz)))
+	_spawn_airport_glb_multimesh("LightMast.glb", apron_mast_xfs, "AirportApronMasts", 600.0, false, true)
 
 	# 4. Concrete barriers framing apron taxiway shoulders and radar perimeters
 	for bx in range(-168, 181, 14):
@@ -2003,7 +2175,6 @@ func _build_airport_apron_course_density() -> void:
 	var vis_by_prop := {
 		"shipping_container_cc0": 540.0,
 		"covered_car": 480.0,
-		"street_lamp_02": 560.0,
 		"concrete_road_barrier_02": 420.0,
 		"portable_generator": 360.0,
 		"industrial_storage_cart": 340.0,
@@ -2019,6 +2190,8 @@ func _build_airport_apron_course_density() -> void:
 		var xfs: Array[Transform3D] = batches[pid]
 		CC0PropLibrary.spawn_multimesh(density_root, "AirportApron_" + pid + "_MM", pid,
 				xfs, float(vis_by_prop.get(pid, 360.0)), false)
+		if pid != "metal_jerrycan_green":
+			CC0PropLibrary.add_multimesh_colliders(density_root, "AirportApron_" + pid + "_Col", pid, xfs, 0.90)
 
 	# 5. Concrete airfield slabs (1 single MultiMeshInstance3D draw call for revetment/service pads)
 	if not slab_xfs.is_empty():

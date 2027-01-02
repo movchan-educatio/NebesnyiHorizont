@@ -274,6 +274,9 @@ func should_use_gentle_angle_assist() -> bool:
 	return not is_tutorial_completed()
 
 
+var _had_saved_menu_file: bool = false
+
+
 func _ready() -> void:
 	# Create the global VFX pool root while the Window root is idle.  Creating
 	# it lazily during a scene change fails with "Parent node is busy setting
@@ -294,7 +297,7 @@ func _ready() -> void:
 		_:
 			if not mode_env.is_empty():
 				play_mode = PlayMode.TUTORIAL
-	if OS.has_environment("DRONE_TUTORIAL") or (mode_env.is_empty() and not is_tutorial_completed()):
+	if OS.has_environment("DRONE_TUTORIAL") or (mode_env.is_empty() and not is_tutorial_completed() and not _had_saved_menu_file):
 		play_mode = PlayMode.TUTORIAL
 		menu_settings["selected_mode"] = PlayMode.TUTORIAL
 	if OS.has_environment("DRONE_COMBAT_MISSION"):
@@ -333,11 +336,24 @@ func menu_settings_path() -> String:
 
 func load_menu_settings() -> void:
 	var config := ConfigFile.new()
-	var had_saved_file := (config.load(menu_settings_path()) == OK)
+	var path := menu_settings_path()
+	var had_saved_file := false
+	var stripped_bom := false
+	if FileAccess.file_exists(path):
+		var raw := FileAccess.get_file_as_string(path)
+		if raw.begins_with("\ufeff"):
+			raw = raw.substr(1)
+			stripped_bom = true
+		had_saved_file = (config.parse(raw) == OK)
+	if not had_saved_file:
+		had_saved_file = (config.load(path) == OK)
+	_had_saved_menu_file = had_saved_file and config.has_section("menu")
 	if had_saved_file:
 		for key in menu_settings.keys():
 			if config.has_section_key("menu", key):
 				menu_settings[key] = config.get_value("menu", key)
+	if stripped_bom and had_saved_file:
+		call_deferred("save_menu_settings")
 	menu_settings["selected_mode"] = sanitize_play_mode(int(menu_settings.get("selected_mode", PlayMode.TUTORIAL)))
 	play_mode = int(menu_settings["selected_mode"])
 	# Migrate removed legacy maps (industrial/wetlands/promzona_plavni) to Ruins.
@@ -394,11 +410,23 @@ func load_menu_settings() -> void:
 
 func save_menu_settings() -> Error:
 	menu_settings["selected_mode"] = sanitize_play_mode(int(menu_settings.get("selected_mode", play_mode)))
+	var path := menu_settings_path()
+	var existing := ConfigFile.new()
 	var config := ConfigFile.new()
-	config.load(menu_settings_path())
+	if FileAccess.file_exists(path):
+		var raw := FileAccess.get_file_as_string(path)
+		if raw.begins_with("\ufeff"):
+			raw = raw.substr(1)
+		if existing.parse(raw) == OK:
+			for sec in existing.get_sections():
+				if String(sec).is_empty() or sec == "menu":
+					continue
+				for k in existing.get_section_keys(sec):
+					config.set_value(sec, k, existing.get_value(sec, k))
 	for key in menu_settings.keys():
 		config.set_value("menu", key, menu_settings[key])
-	return config.save(menu_settings_path())
+	_had_saved_menu_file = true
+	return config.save(path)
 
 
 var campaign_records: Dictionary = {}

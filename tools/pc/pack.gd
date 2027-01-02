@@ -22,7 +22,7 @@ func _initialize() -> void:
 		_scan(folder)
 	_import("icon.png.import")
 	for path in ["icon.png", "default_env.tres", ".godot/global_script_class_cache.cfg",
-			PC + "desktop.tscn", PC + "desktop.gd", PC + "interface.gd", PC + "forest.gd", PC + "gallery.gd"]:
+			PC + "desktop.tscn", PC + "desktop.gd", PC + "interface.gd", PC + "forest.gd", PC + "gallery.gd", PC + "perf.gd"]:
 		files[path] = source.path_join(path)
 	files[PC + "forest.res"] = work.path_join("ground/forest.res")
 	var textures := work.path_join("bake/textures")
@@ -146,6 +146,9 @@ func _windows_variants() -> void:
 	_variant("project.godot", {
 		'run/main_scene="res://GUI/StartScreen.tscn"': 'run/main_scene="res://tools/pc/desktop.tscn"\nconfig/desktop_courses=true',
 		'config/features=PackedStringArray("4.8", "Mobile")': 'config/features=PackedStringArray("4.8", "Forward Plus")',
+		'pointing/emulate_touch_from_mouse=true': 'pointing/emulate_touch_from_mouse=false',
+		'lights_and_shadows/contact_shadow/enabled=true': 'lights_and_shadows/contact_shadow/enabled=false',
+		'lights_and_shadows/multi_bounce_occlusion/enabled=true': 'lights_and_shadows/multi_bounce_occlusion/enabled=false',
 	})
 	_variant("scripts/util/freestyle_course.gd", {
 		"if not is_mobile() or Global.difficulty == Global.Difficulty.ACE:": "if not MOBILE_LINES.has(map_id) or Global.difficulty == Global.Difficulty.ACE:",
@@ -156,6 +159,10 @@ func _windows_variants() -> void:
 	})
 	_variant("autoloads/Global.gd", {
 		'_course_section(base, OS.has_feature("mobile") or OS.has_environment("MOBILE_UI"))': "_course_section(base, true)",
+	})
+	_variant("autoloads/SceneLoader.gd", {
+		"const READY_STALL_TIMEOUT_MS := 18000": "const READY_STALL_TIMEOUT_MS := 45000",
+		"const READY_HARD_CAP_MS := 35000": "const READY_HARD_CAP_MS := 90000",
 	})
 	_variant("sceneries/OilRigLevel.gd", {
 		"var mobile := _is_mobile_runtime()\n\t\tvar result := Global.record_training_result": 'var mobile := bool(ProjectSettings.get_setting("application/config/desktop_courses", false))\n\t\tvar result := Global.record_training_result',

@@ -8,6 +8,7 @@ const STUDIO := "res://workshop/scenes/drone_workshop.tscn"
 const Volt := preload("res://GUI/mobile/VoltTheme.gd")
 const Icons := preload("res://GUI/ui/MenuIcons.gd")
 const Forest := preload("res://tools/pc/forest.gd")
+const PcPerf := preload("res://tools/pc/perf.gd")
 var _ring := StyleBoxFlat.new()
 var _pause: Control
 
@@ -19,13 +20,28 @@ func _ready() -> void:
 	_ring.border_color = Volt.STONE
 	_ring.set_border_width_all(3)
 	_ring.set_corner_radius_all(12)
+	PcPerf.disable_pc_touch_controls()
 	get_tree().root.child_entered_tree.connect(_route)
 	get_tree().node_added.connect(_watch_control)
 	SceneLoader.load_finished.connect(_loaded)
+	if Graphics != null and not Graphics.quality_changed.is_connected(_on_quality_changed):
+		Graphics.quality_changed.connect(_on_quality_changed)
 	var scene := get_tree().current_scene
 	if scene != null:
 		for control in scene.find_children("*", "Control", true, false):
 			_watch_control(control)
+
+
+func _on_quality_changed(_lvl: int) -> void:
+	var scene := get_tree().current_scene
+	if not is_instance_valid(scene):
+		return
+	if scene.scene_file_path == STUDIO:
+		var preview: Node = scene.get("_preview")
+		if preview != null:
+			PcPerf.tune_workshop_preview.call_deferred(preview)
+	elif "pause_menu" in scene:
+		PcPerf.tune_flight_level.call_deferred(scene)
 
 
 func _route(node: Node) -> void:
@@ -51,6 +67,7 @@ func _watch_control(node: Node) -> void:
 	if node is SubViewport and node.get_parent() is WorkshopPreview:
 		# The studio camera animates on the render clock.
 		node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		PcPerf.tune_workshop_preview.call_deferred(node.get_parent())
 		return
 	if node is WorkshopThumbnailRenderer and node.name == "WorkshopThumbnailRenderer":
 		node.set_script(preload("res://tools/pc/gallery.gd"))
@@ -107,10 +124,17 @@ func _input(event: InputEvent) -> void:
 
 
 func _loaded(id: String, ok: bool) -> void:
-	if not ok or id == "menu":
+	if id == "menu":
 		return
 	var level := get_tree().current_scene
 	if level == null or not "pause_menu" in level:
+		return
+	if "is_level_ready" in level and not (level.get("is_level_ready") == true) \
+			and level.has_signal("level_ready"):
+		level.connect("level_ready", PcPerf.tune_flight_level.bind(level, id), CONNECT_ONE_SHOT)
+	else:
+		PcPerf.tune_flight_level(level, id)
+	if not ok:
 		return
 	_pause = level.get("pause_menu")
 	if _pause != null:
@@ -178,13 +202,18 @@ func _style_pause(menu: Control) -> void:
 	grid.add_theme_constant_override("v_separation", 10)
 	box.add_child(grid)
 	box.move_child(grid, menu.get("btn_resume").get_index() + 1)
-	for key in ["btn_switch_drone", "btn_controls", "btn_touch_sticks", "btn_quad",
-			"btn_hud_layout", "btn_options", "btn_quit", "btn_resume", "btn_main_menu"]:
+	# Hide the mobile-only Touch Sticks toggle button on PC; arrange the
+	# remaining 6 desktop actions cleanly in a balanced 3x2 grid.
+	var touch_btn: Button = menu.get("btn_touch_sticks")
+	if touch_btn != null:
+		touch_btn.visible = false
+	for key in ["btn_switch_drone", "btn_controls", "btn_quad",
+			"btn_hud_layout", "btn_options", "btn_main_menu", "btn_quit", "btn_resume"]:
 		var button: Button = menu.get(key)
 		if button == null:
 			continue
 		var primary: bool = key == "btn_resume"
-		if not primary and key not in ["btn_main_menu", "btn_quit"]:
+		if not primary and key != "btn_quit":
 			button.reparent(grid, false)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size = Vector2(0, 106)
@@ -205,9 +234,11 @@ func _style_pause(menu: Control) -> void:
 				"btn_quit":
 					button.text = "EXIT GAME" if MenuUI.is_english() else "ВИЙТИ З ГРИ"
 					button.icon = Icons.icon_close(Volt.DANGER, 32)
+					button.pressed.connect(PcPerf.flush_all_settings)
 	menu.visibility_changed.connect(func():
 		if menu.visible:
-			menu.get("btn_touch_sticks").icon = Icons.icon_radio(Volt.YELLOW, 32)
+			if touch_btn != null and is_instance_valid(touch_btn):
+				touch_btn.visible = false
 			Volt.animate_pop_in(panel, 0.18))
 
 

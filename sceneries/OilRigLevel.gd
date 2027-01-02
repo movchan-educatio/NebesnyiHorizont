@@ -22,10 +22,13 @@ const ORDERED_GATE_INDICES: Array[int] = [
 static var _rig_steel_faces_cache: Array = []
 static var _oilrig_sky_mat: PanoramaSkyMaterial = null
 
+const CORVETTE_SCALE := 2.0
+const PATROL_SCALE := 2.5
+
 var _map_instance: Node3D = null
 var _oilrig_materials_upgraded := false
-var _patrol_boat: Node3D
-var _corvette: Node3D
+var _patrol_boat: AnimatableBody3D
+var _corvette: AnimatableBody3D
 var _vessel_time := 0.0
 
 
@@ -204,10 +207,11 @@ func _build_expanded_offshore_ring() -> void:
 	var ring := Node3D.new()
 	ring.name = "ExpandedOffshoreRing"
 	_map_instance.add_child(ring)
-	# Keep both bare visual scenes outside the scaled rig, its static collision
-	# bake and its atlas overrides. The two models use opposite bow axes.
-	_patrol_boat = _add_scenic_ship(preload("res://Assets/vehicles/fleet_patrol.glb"), "OffshorePatrol", 520.0)
-	_corvette = _add_scenic_ship(preload("res://Assets/vehicles/fleet_corvette.glb"), "OffshoreCorvette", 950.0)
+	# Keep both ships outside the scaled rig, its static collision bake and
+	# its atlas overrides, scaled to realistic offshore proportions with solid
+	# AnimatableBody3D landing/hull colliders updated in _physics_process.
+	_patrol_boat = _add_scenic_ship(preload("res://Assets/vehicles/fleet_patrol.glb"), "OffshorePatrol", 780.0, PATROL_SCALE)
+	_corvette = _add_scenic_ship(preload("res://Assets/vehicles/fleet_corvette.glb"), "OffshoreCorvette", 1200.0, CORVETTE_SCALE)
 	_update_scenic_ships(0.0)
 	var glbs := {
 		"core": load("res://maps/oil_rig/assets/platform_core.glb") as PackedScene,
@@ -287,33 +291,117 @@ func _build_expanded_offshore_ring() -> void:
 					mi.visibility_range_end_margin = 160.0
 
 
-func _add_scenic_ship(scene: PackedScene, ship_name: String, distance: float) -> Node3D:
-	var ship := scene.instantiate() as Node3D
-	ship.name = ship_name
-	ship.set_meta("no_batch", true)
-	add_child(ship)
-	for part: MeshInstance3D in ship.find_children("*", "MeshInstance3D", true, false):
+func _add_scenic_ship(scene: PackedScene, ship_name: String, distance: float,
+		ship_scale: float = 1.0) -> AnimatableBody3D:
+	var body := AnimatableBody3D.new()
+	body.name = ship_name
+	body.sync_to_physics = true
+	body.collision_layer = 1
+	body.collision_mask = 1
+	body.set_meta("no_batch", true)
+	add_child(body)
+
+	var visual := scene.instantiate() as Node3D
+	visual.name = "Visual"
+	visual.scale = Vector3.ONE * ship_scale
+	visual.set_meta("no_batch", true)
+	body.add_child(visual)
+
+	# Build unit-scale solid mesh collision on the AnimatableBody3D so the drone
+	# collides cleanly with hull/superstructure and can land stably on deck/helipad.
+	var hull_faces := PackedVector3Array()
+	var total_aabb := AABB()
+	var has_aabb := false
+	for part: MeshInstance3D in visual.find_children("*", "MeshInstance3D", true, false):
 		part.set_meta("no_batch", true)
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		part.visibility_range_end = distance
-		part.visibility_range_end_margin = 32.0
+		part.visibility_range_end_margin = 48.0
 		part.lod_bias = 0.55
-	return ship
+		if part.mesh == null:
+			continue
+		var rel_xf := Transform3D.IDENTITY
+		var cur: Node = part
+		while cur != null and cur != body:
+			if cur is Node3D:
+				rel_xf = (cur as Node3D).transform * rel_xf
+			cur = cur.get_parent()
+		var faces := part.mesh.get_faces()
+		if faces.size() >= 3:
+			var base_idx := hull_faces.size()
+			hull_faces.resize(base_idx + faces.size())
+			for fi in range(faces.size()):
+				hull_faces[base_idx + fi] = rel_xf * faces[fi]
+		var pb := rel_xf * part.mesh.get_aabb()
+		total_aabb = pb if not has_aabb else total_aabb.merge(pb)
+		has_aabb = true
+
+	if hull_faces.size() >= 3:
+		var tri := ConcavePolygonShape3D.new()
+		tri.backface_collision = true
+		tri.set_faces(hull_faces)
+		var cs := CollisionShape3D.new()
+		cs.name = "HullTrimeshCol"
+		cs.shape = tri
+		body.add_child(cs)
+	# Reinforce the flat main deck / aft helipad with a thick solid BoxShape3D
+	# slightly recessed beneath the top deck plates so a resting or hard-landing
+	# micro drone never tunnels through thin trimesh triangles on a moving deck.
+	if has_aabb:
+		var hull_box := BoxShape3D.new()
+		var deck_y := total_aabb.position.y + total_aabb.size.y * (0.285 if ship_name == "OffshoreCorvette" else 0.36)
+		var hull_h := maxf(2.0, deck_y - total_aabb.position.y)
+		hull_box.size = Vector3(total_aabb.size.x * 0.84, hull_h, total_aabb.size.z * 0.86)
+		var hcs := CollisionShape3D.new()
+		hcs.name = "HullDeckSolidCol"
+		hcs.shape = hull_box
+		hcs.position = Vector3(
+			total_aabb.get_center().x,
+			total_aabb.position.y + hull_h * 0.5,
+			total_aabb.get_center().z
+		)
+		body.add_child(hcs)
+	return body
 
 
 func _update_scenic_ships(delta: float) -> void:
 	if _corvette == null or _patrol_boat == null:
 		return
 	_vessel_time += delta
-	# Circle the central tanker and follow the open channel between rigs 1 and 2.
 	var t := _vessel_time
-	var a := t * 0.046
-	_corvette.position = Vector3(60.0 * sin(a), 0.09 * sin(t * 1.12), 60.0 * cos(a))
-	_corvette.rotation = Vector3(0.002 * sin(t), -PI * 0.5 + a, 0.008 * sin(t * 0.83))
-	var b := t * 0.13
-	_patrol_boat.position = Vector3(34.0 * sin(b), 0.06 * sin(t * 1.94), 145.0 - 53.0 * cos(b))
-	_patrol_boat.rotation = Vector3(0.009 * sin(t * 1.6),
-			atan2(34.0 * cos(b), 53.0 * sin(b)), 0.024 * sin(t * 1.34))
+	# Corvette (~126 m x 21 m): cruises steadily along the 103 m wide open South
+	# channel right under Skybridge_27 (>40 m clear of platform legs on both sides
+	# and >30 m clear of Tanker_31) so pilots can fly around and land on its helipad.
+	var ca := t * 0.036
+	var corv_pos := Vector3(
+		6.0 * sin(ca * 0.7),
+		0.10 * sin(t * 0.95),
+		162.0 + 46.0 * sin(ca)
+	)
+	var corv_rot := Vector3(
+		0.004 * sin(t * 0.85),
+		PI + 0.05 * cos(ca * 0.7),
+		0.010 * sin(t * 0.72)
+	)
+	_corvette.transform = Transform3D(Basis.from_euler(corv_rot), corv_pos)
+
+	# Patrol cutter (~40 m x 10.4 m): full 360-degree patrol loop in the 104 m wide
+	# East open channel (x in [100..230], z in [-16..+16], >16 m clear of all legs
+	# and >60 m clear of Tanker_31 on every degree of its orbit).
+	var b := t * 0.095
+	var p_pos := Vector3(
+		168.0 + 62.0 * sin(b),
+		0.08 * sin(t * 1.65),
+		15.0 * cos(b)
+	)
+	var vx := 62.0 * cos(b)
+	var vz := -15.0 * sin(b)
+	var p_rot := Vector3(
+		0.008 * sin(t * 1.45),
+		atan2(vx, vz),
+		0.018 * sin(t * 1.18)
+	)
+	_patrol_boat.transform = Transform3D(Basis.from_euler(p_rot), p_pos)
 
 
 func _nudge_clear_hangar_gates() -> void:
@@ -712,6 +800,8 @@ func _connect_water_kill() -> void:
 
 func _physics_process(delta: float) -> void:
 	super._physics_process(delta)
+	if is_level_ready:
+		_update_scenic_ships(delta)
 	if is_operator_launch_active():
 		return
 	# Safety net independent of the scaled WaterKillZone Area3D.
@@ -977,7 +1067,7 @@ func _build_steel_colliders_async() -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/OilRigLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/oilrig_steel_v2_%s.bin" % stamp
+		cache_path = "user://terrain_cache/oilrig_steel_v3_%s.bin" % stamp
 		if not _is_mobile_runtime() and not _rig_steel_faces_cache.is_empty():
 			cached_entries = _rig_steel_faces_cache
 		elif FileAccess.file_exists(cache_path):
@@ -1028,7 +1118,8 @@ func _build_steel_colliders_async() -> void:
 			if _rig_mesh_is_gate_visual(mi):
 				continue
 			var lnm := String(mi.name).to_lower()
-			if lnm.contains("flare") or lnm.contains("glow") or lnm.contains("light") \
+			var is_deck_handrail := lnm == "ms_platform_core_lights"
+			if lnm.contains("flare") or lnm.contains("glow") or (lnm.contains("light") and not is_deck_handrail) \
 					or lnm.contains("ocean") or lnm.contains("water") or lnm.contains("sky") \
 					or lnm.contains("flame") or lnm.contains("smoke"):
 				continue
@@ -1071,8 +1162,9 @@ func _build_steel_colliders_async() -> void:
 	if mc != null:
 		shapes_added = _build_world_map_colliders(mc, container, to_level, gates)
 		_disable_scaled_map_colliders(mc)
-	print("[OilRigLevel] OilRigWorldColliders async ready: %d steel trimeshes, %d map shapes (unit scale)" % [
-		added, shapes_added
+	var rail_shapes := _build_railing_colliders(container, to_level, gates)
+	print("[OilRigLevel] OilRigWorldColliders async ready: %d steel trimeshes, %d map shapes, %d railing shapes (unit scale)" % [
+		added, shapes_added, rail_shapes
 	])
 
 
@@ -1106,7 +1198,7 @@ func _build_steel_colliders() -> void:
 			FileAccess.get_modified_time(MAP_SCENE),
 			FileAccess.get_modified_time("res://sceneries/OilRigLevel.gd"),
 		]
-		cache_path = "user://terrain_cache/oilrig_steel_v2_%s.bin" % stamp
+		cache_path = "user://terrain_cache/oilrig_steel_v3_%s.bin" % stamp
 		if not _is_mobile_runtime() and not _rig_steel_faces_cache.is_empty():
 			cached_entries = _rig_steel_faces_cache
 		elif FileAccess.file_exists(cache_path):
@@ -1153,7 +1245,8 @@ func _build_steel_colliders() -> void:
 			if _rig_mesh_is_gate_visual(mi):
 				continue
 			var lnm := String(mi.name).to_lower()
-			if lnm.contains("flare") or lnm.contains("glow") or lnm.contains("light") \
+			var is_deck_handrail := lnm == "ms_platform_core_lights"
+			if lnm.contains("flare") or lnm.contains("glow") or (lnm.contains("light") and not is_deck_handrail) \
 					or lnm.contains("ocean") or lnm.contains("water") or lnm.contains("sky") \
 					or lnm.contains("flame") or lnm.contains("smoke"):
 				continue
@@ -1191,9 +1284,143 @@ func _build_steel_colliders() -> void:
 	if mc != null:
 		shapes_added = _build_world_map_colliders(mc, container, to_level, gates)
 		_disable_scaled_map_colliders(mc)
-	print("[OilRigLevel] OilRigWorldColliders ready: %d steel trimeshes, %d map shapes (unit scale)" % [
-		added, shapes_added
+	var rail_shapes := _build_railing_colliders(container, to_level, gates)
+	print("[OilRigLevel] OilRigWorldColliders ready: %d steel trimeshes, %d map shapes, %d railing shapes (unit scale)" % [
+		added, shapes_added, rail_shapes
 	])
+
+
+## Solid unit-scale colliders for thin metal railings that drones could
+## previously fly through:
+##   1. Skybridge_27..30 side vertical-bar fences (solid barrier panels along
+##      both walkway edges, keeping walkway interior, open top and under-bridge
+##      gate corridors completely unobstructed).
+##   2. InstancedDetails/RailPosts MultiMesh (376 posts + collinear deck-edge
+##      handrail spans connecting adjacent posts).
+func _build_railing_colliders(container: Node3D, to_level: Transform3D,
+		gates: Array[Vector3]) -> int:
+	if _map_instance == null:
+		return 0
+	var body := StaticBody3D.new()
+	body.name = "WorldRailingColliders"
+	body.collision_layer = 1
+	body.collision_mask = 1
+	container.add_child(body)
+	var added := 0
+
+	# 1. Skybridge vertical-bar side railings (Skybridge_27..30)
+	var modules := _map_instance.get_node_or_null("Modules")
+	if modules != null:
+		for ch in modules.get_children():
+			if not (ch is Node3D) or not String(ch.name).begins_with("Skybridge_"):
+				continue
+			var sbs := ch.find_child("MS_skybridge_struct", true, false) as MeshInstance3D
+			var sbd := ch.find_child("MS_skybridge_deck", true, false) as MeshInstance3D
+			if sbs == null or sbs.mesh == null or sbd == null or sbd.mesh == null:
+				continue
+			var sb_xf := to_level * sbs.global_transform
+			var scl := sb_xf.basis.get_scale().abs()
+			var rot := sb_xf.basis.orthonormalized()
+			var deck_bb := sbd.mesh.get_aabb()
+			var struct_bb := sbs.mesh.get_aabb()
+			# Guardrail sits from deck top up to top chord along both +-Z sides.
+			var rail_y0 := deck_bb.end.y
+			var rail_y1 := struct_bb.end.y
+			var rail_h := maxf(1.5, (rail_y1 - rail_y0) * scl.y)
+			var rail_len := struct_bb.size.x * scl.x
+			var rail_cy := (rail_y0 + rail_y1) * 0.5
+			var rail_thick := 0.42
+			for side_sign in [-1.0, 1.0]:
+				var local_ctr := Vector3(
+					struct_bb.get_center().x,
+					rail_cy,
+					side_sign * (deck_bb.size.z * 0.5 + 0.36)
+				)
+				var world_ctr := sb_xf * local_ctr
+				var shape := BoxShape3D.new()
+				shape.size = Vector3(rail_len, rail_h, rail_thick)
+				var cs := CollisionShape3D.new()
+				cs.name = "%s_SideRail_%s" % [ch.name, "L" if side_sign < 0.0 else "R"]
+				cs.shape = shape
+				cs.transform = Transform3D(rot, world_ctr)
+				body.add_child(cs)
+				added += 1
+
+	# 2. Deck RailPosts MultiMesh (376 posts + horizontal handrail spans)
+	var posts_mm := _map_instance.find_child("RailPosts", true, false) as MultiMeshInstance3D
+	if posts_mm != null:
+		var post_pts := _load_rail_post_level_points(posts_mm, to_level)
+		var post_shape := BoxShape3D.new()
+		post_shape.size = Vector3(0.32, 1.8, 0.32)
+		var clear_sq := GATE_SHAPE_CLEAR * GATE_SHAPE_CLEAR
+		var valid_pts: Array[Vector3] = []
+		for pt in post_pts:
+			var near_g := false
+			for g in gates:
+				if pt.distance_squared_to(g) < clear_sq:
+					near_g = true
+					break
+			if near_g:
+				continue
+			valid_pts.append(pt)
+			var pcs := CollisionShape3D.new()
+			pcs.shape = post_shape
+			pcs.position = pt + Vector3(0.0, 0.45, 0.0)
+			body.add_child(pcs)
+			added += 1
+		# Connect adjacent collinear railing posts along deck edges with solid
+		# handrail bars so micro drones cannot slip straight through the fence.
+		var linked := {}
+		var count := valid_pts.size()
+		for i in range(count):
+			var a := valid_pts[i]
+			for j in range(i + 1, count):
+				var b := valid_pts[j]
+				if absf(a.y - b.y) > 0.35:
+					continue
+				var dx := absf(a.x - b.x)
+				var dz := absf(a.z - b.z)
+				var aligned_x := dz < 0.35 and dx > 0.5 and dx <= 11.5
+				var aligned_z := dx < 0.35 and dz > 0.5 and dz <= 11.5
+				if not (aligned_x or aligned_z):
+					continue
+				var mid := (a + b) * 0.5
+				var seg_key := "%d_%d_%d" % [roundi(mid.x * 2.0), roundi(mid.y * 2.0), roundi(mid.z * 2.0)]
+				if linked.has(seg_key):
+					continue
+				var near_g := false
+				for g in gates:
+					if mid.distance_squared_to(g) < clear_sq:
+						near_g = true
+						break
+				if near_g:
+					continue
+				linked[seg_key] = true
+				var span := BoxShape3D.new()
+				if aligned_x:
+					span.size = Vector3(dx, 1.65, 0.30)
+				else:
+					span.size = Vector3(0.30, 1.65, dz)
+				var scs := CollisionShape3D.new()
+				scs.shape = span
+				scs.position = mid + Vector3(0.0, 0.40, 0.0)
+				body.add_child(scs)
+				added += 1
+	return added
+
+
+func _load_rail_post_level_points(posts_mm: MultiMeshInstance3D, to_level: Transform3D) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(
+			"res://maps/oil_rig/scripts/instancing_data.json"))
+	if data == null or not (data is Dictionary) or not (data as Dictionary).has("posts"):
+		return out
+	var xf := to_level * posts_mm.global_transform
+	for p_v in (data as Dictionary)["posts"]:
+		if p_v is Array and (p_v as Array).size() >= 3:
+			var p: Array = p_v
+			out.append(xf * Vector3(float(p[0]), float(p[1]), float(p[2])))
+	return out
 
 
 const LOD_SKIP_NAMES: Array[StringName] = [&"FPVGates", &"VisibleGateRings", &"RigGateMarkers",
@@ -1257,6 +1484,12 @@ func _setup_oilrig_lods_and_occluders() -> void:
 		lod_count += 1
 	var to_level := global_transform.affine_inverse()
 	var gates := _rig_gate_level_positions(to_level)
+	var spawns: Array[Vector3] = []
+	var sp_root := _map_instance.find_child("SpawnPoints", true, false)
+	if sp_root != null:
+		for sp_ch in sp_root.get_children():
+			if sp_ch is Node3D:
+				spawns.append(to_level * (sp_ch as Node3D).global_position)
 	for node in _map_instance.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		if mi == null or mi.mesh == null or _rig_node_is_lod_excluded(mi):
@@ -1281,6 +1514,11 @@ func _setup_oilrig_lods_and_occluders() -> void:
 		var module_name := _rig_module_root_name(mi)
 		if module_name.is_empty():
 			continue
+		# Never place a BoxOccluder3D on tankers (Spawn_Tanker rests directly on
+		# Tanker_31) or open-truss *_struct meshes where a camera can sit inside
+		# the bounding box and cull the entire platform.
+		if module_name.begins_with("Tanker_") or lname.contains("_struct"):
+			continue
 		var shortest := minf(world_size.x, minf(world_size.y, world_size.z))
 		if shortest < 8.0 or not _rig_mesh_is_opaque(mi):
 			continue
@@ -1291,8 +1529,14 @@ func _setup_oilrig_lods_and_occluders() -> void:
 				break
 		if skip:
 			continue
-		# Never bury an occluder in a bay that a gate flies through.
+		# Never bury an occluder near any spawn point or gate bay.
 		var level_box: AABB = to_level * mi.global_transform * local_box
+		for sp in spawns:
+			if level_box.grow(65.0).has_point(sp):
+				skip = true
+				break
+		if skip:
+			continue
 		for g in gates:
 			if level_box.grow(30.0).has_point(g):
 				skip = true
@@ -1672,7 +1916,6 @@ func _process(delta: float) -> void:
 	if not is_level_ready:
 		return
 	super._process(delta)
-	_update_scenic_ships(delta)
 	_rig_pulse += delta * 7.2
 	var blink := 0.5 + 0.5 * sin(_rig_pulse)
 	if not _rig_static_mat_synced and _map_instance != null:

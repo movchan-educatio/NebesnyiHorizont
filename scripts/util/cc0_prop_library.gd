@@ -117,6 +117,30 @@ static func _normalize_material(src: Material, prop_id: String, surf_idx: int) -
 		out.metallic_specular = 0.26
 		out.roughness = 0.88
 		out.normal_scale = 1.25
+	elif prop_id == "street_lamp_02":
+		if surf_idx == 0:
+			# Weathered cast-iron housing: avoid pitch-black metallic=1.0 silhouette
+			out.albedo_color = Color(0.56, 0.58, 0.60)
+			out.metallic = 0.35
+			out.metallic_specular = 0.34
+			out.roughness = 0.62
+		elif surf_idx == 1:
+			# Translucent lantern glass instead of opaque metallic black
+			out.albedo_color = Color(0.76, 0.84, 0.90, 0.40)
+			out.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			out.metallic = 0.08
+			out.metallic_specular = 0.70
+			out.roughness = 0.14
+			out.cull_mode = BaseMaterial3D.CULL_DISABLED
+		else:
+			# Warm frosted lamp bulb
+			out.albedo_color = Color(0.96, 0.91, 0.74)
+			out.metallic = 0.0
+			out.metallic_specular = 0.20
+			out.roughness = 0.32
+			out.emission_enabled = true
+			out.emission = Color(1.0, 0.88, 0.62)
+			out.emission_energy_multiplier = 0.90
 	_mat_cache[cache_key] = out
 	return out
 

@@ -98,6 +98,7 @@ var _lod_last_cam_pos := Vector3(1e9, 1e9, 1e9)
 var _ground_query: PhysicsRayQueryParameters3D = null
 var _step_query: PhysicsRayQueryParameters3D = null
 var _step_side_query: PhysicsRayQueryParameters3D = null
+var _roof_query: PhysicsRayQueryParameters3D = null
 var _body_overlap_query := PhysicsShapeQueryParameters3D.new()
 static var _nav_clearance_shape: CylinderShape3D = null
 var _los_query: PhysicsRayQueryParameters3D = null
@@ -339,13 +340,16 @@ func _ensure_ray_queries() -> void:
 	_step_query.collision_mask = 1
 	_step_side_query = PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.FORWARD)
 	_step_side_query.collision_mask = 1
+	_roof_query = PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN)
+	_roof_query.collision_mask = 1
+	_roof_query.collide_with_areas = false
 	_los_query = PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.FORWARD)
 	_los_query.collision_mask = 1
 	_los_query.collide_with_areas = false
 	if _nav_clearance_shape == null:
 		var cyl := CylinderShape3D.new()
-		cyl.radius = 0.42
-		cyl.height = 1.45
+		cyl.radius = 0.56
+		cyl.height = 2.30
 		_nav_clearance_shape = cyl
 
 
@@ -972,6 +976,27 @@ func set_patrol(origin: Vector3, axis: Vector3, distance: float, speed: float) -
 	_patrol_flip_window = 0.0
 
 
+func _is_under_solid_roof(space: PhysicsDirectSpaceState3D, x: float, y: float, z: float) -> bool:
+	if space == null or _roof_query == null:
+		return false
+	_roof_query.from = Vector3(x, y + 28.0, z)
+	_roof_query.to = Vector3(x, y + 0.65, z)
+	_roof_query.exclude = _ray_exclude
+	var hit := space.intersect_ray(_roof_query)
+	if hit.is_empty():
+		return false
+	var col := hit.get("collider") as Node
+	if col == null:
+		return true
+	var nm := String(col.name).to_lower()
+	# Allow walking under trees/foliage and ignore terrain/ground surfaces.
+	if nm.contains("tree") or nm.contains("foliage") or nm.contains("terrain") \
+			or nm.contains("ground") or nm.begins_with("apronandrunway") \
+			or nm.contains("baseplane"):
+		return false
+	return true
+
+
 func _can_step(move_dir: Vector3, step_len: float) -> bool:
 	var flat_dir := Vector3(move_dir.x, 0.0, move_dir.z)
 	if flat_dir.length_squared() < 0.0001:
@@ -989,18 +1014,19 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 	if absf(to.x) > bound or absf(to.z) > bound:
 		return false
 	var scene := _find_level_scene()
-	if scene != null and scene.get("frontline_map") != null:
-		var map := String(scene.get("frontline_map"))
+	var map := String(scene.get("frontline_map")) if (scene != null and scene.get("frontline_map") != null) else ""
+	var has_ground_fn := scene != null and scene.has_method("_find_ground_y")
+	if not map.is_empty():
 		if map == "lis_forest_freestyle":
 			var river_ground := TerrainQueryScript.FOREST_WATER_Y
-			if scene.has_method("_find_ground_y"):
+			if has_ground_fn:
 				river_ground = float(scene.call("_find_ground_y", to.x, to.z))
 			if TerrainQueryScript.forest_is_water(to.x, to.z, river_ground):
 				return false
 		if map == "ruins":
 			if to.x >= -480.0 and to.x <= 84.0 and absf(to.z - 224.0) < 13.0:
 				return false
-		if not map.is_empty() and map != "airport" and map != "lis_forest_freestyle" and map != "oilrig" and map != "ruins":
+		if map != "airport" and map != "lis_forest_freestyle" and map != "oilrig" and map != "ruins":
 			var cur_h := TerrainQueryScript.height_at(map, global_position.x, global_position.z)
 			var next_h := TerrainQueryScript.height_at(map, to.x, to.z)
 			var on_bridge := false
@@ -1026,15 +1052,11 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 			if not on_bridge and wl > -100.0:
 				if next_h < wl + 0.34 and next_h <= cur_h:
 					return false
-	if scene != null and scene.has_method("_in_building_footprint"):
-		var cur_in_fp := bool(scene.call("_in_building_footprint", global_position.x, global_position.z, 0.75))
-		var next_in_fp := bool(scene.call("_in_building_footprint", to.x, to.z, 0.75))
-		if next_in_fp and not cur_in_fp:
+	var has_fp_fn := scene != null and scene.has_method("_in_building_footprint")
+	var cur_in_fp := bool(scene.call("_in_building_footprint", global_position.x, global_position.z, 0.85)) if has_fp_fn else false
+	if has_fp_fn and not cur_in_fp:
+		if bool(scene.call("_in_building_footprint", to.x, to.z, 0.85)):
 			return false
-		if not cur_in_fp:
-			var mid := global_position.lerp(to, 0.5)
-			if bool(scene.call("_in_building_footprint", mid.x, mid.z, 0.60)):
-				return false
 	_ensure_ray_queries()
 	_ray_exclude.clear()
 	_ray_exclude.append(get_rid())
@@ -1042,42 +1064,62 @@ func _can_step(move_dir: Vector3, step_len: float) -> bool:
 		_ray_exclude.append((_drone as CollisionObject3D).get_rid())
 	_step_query.collision_mask = 0xFFFFFFFF
 	_step_side_query.collision_mask = 0xFFFFFFFF
-	var probe_len := step_len + 0.65
-	var end_y := global_position.y
-	if scene != null and scene.get("frontline_map") != null \
-			and String(scene.get("frontline_map")) == "lis_forest_freestyle" \
-			and scene.has_method("_find_ground_y"):
-		end_y = float(scene.call("_find_ground_y",
-				global_position.x + move_dir.x * probe_len,
-				global_position.z + move_dir.z * probe_len))
-		# Reject cliff faces (>~37 deg) while letting gentle forest slopes pass cleanly.
-		if absf(end_y - global_position.y) > maxf(0.85, probe_len * 0.75):
-			return false
 	var right := Vector3(move_dir.z, 0.0, -move_dir.x).normalized()
-	# Probe both knee (0.55 m) and chest (1.25 m) heights across center + shoulders,
-	# following slope elevation and using absf(hn.y) so backface ground normals
-	# from double-sided trimesh terrain never masquerade as vertical walls.
-	for h_off: float in [0.55, 1.25]:
-		var base_o := Vector3(global_position.x, global_position.y + h_off, global_position.z)
-		var base_e := Vector3(global_position.x + move_dir.x * probe_len, end_y + h_off, global_position.z + move_dir.z * probe_len)
-		for side: float in [0.0, -0.34, 0.34]:
-			_step_side_query.from = base_o + right * side
-			_step_side_query.to = base_e + right * side
-			_step_side_query.exclude = _ray_exclude
-			var h := space.intersect_ray(_step_side_query)
-			if not h.is_empty():
-				var hn: Vector3 = h.get("normal", Vector3.UP)
-				if absf(hn.y) < 0.70:
-					return false
-	# A ray may miss a corner between samples. Confirm a rotation-invariant
-	# torso cylinder does not hit a vertical obstacle (ignoring walkable slopes
-	# and allowing clean escape if already overlapping an obstacle).
-	if _nav_clearance_shape != null:
-		var step_end_y := lerpf(global_position.y, end_y, clampf(step_len / maxf(probe_len, 0.01), 0.0, 1.0))
-		var cur_xf := Transform3D(Basis.IDENTITY, global_position + Vector3.UP * 1.45)
-		var cand_xf := Transform3D(Basis.IDENTITY, Vector3(global_position.x + move_dir.x * step_len, step_end_y + 1.45, global_position.z + move_dir.z * step_len))
-		if CharacterClearanceScript.step_blocked_by_obstacle(space, _body_overlap_query,
-				_nav_clearance_shape, cur_xf, cand_xf, move_dir, _ray_exclude):
+	var authored_ground := has_ground_fn and (map == "airport" or map == "ruins" or map == "lis_forest_freestyle" or map == "oilrig")
+	# Sub-step long AI-throttled moves (up to 1.8 m during 0.25 s panic sprint) so
+	# soldiers never tunnel past thin building walls, containers or railings.
+	var substeps := maxi(1, ceili(step_len / 0.45))
+	var seg_step := step_len / float(substeps)
+	var seg_x := global_position.x
+	var seg_y := global_position.y
+	var seg_z := global_position.z
+	for si in range(substeps):
+		var is_last := (si == substeps - 1)
+		var nx := seg_x + move_dir.x * seg_step
+		var nz := seg_z + move_dir.z * seg_step
+		if has_fp_fn and not cur_in_fp:
+			if bool(scene.call("_in_building_footprint", nx, nz, 0.80)):
+				return false
+		var look_extra := 0.65 if is_last else 0.15
+		var probe_len := seg_step + look_extra
+		var px := seg_x + move_dir.x * probe_len
+		var pz := seg_z + move_dir.z * probe_len
+		var ny := seg_y
+		var py := seg_y
+		if authored_ground:
+			ny = float(scene.call("_find_ground_y", nx, nz))
+			py = float(scene.call("_find_ground_y", px, pz))
+			if absf(ny - seg_y) > maxf(0.85, seg_step * 0.85) or absf(py - seg_y) > maxf(0.95, probe_len * 0.85):
+				return false
+		# Probe knee (0.45 m), chest (1.30 m) and head (2.30 m) heights across center + shoulders
+		# matching the 1.8x scaled visual soldier, ignoring walkable terrain slopes.
+		for h_off: float in [0.45, 1.30, 2.30]:
+			var base_o := Vector3(seg_x, seg_y + h_off, seg_z)
+			var base_e := Vector3(px, py + h_off, pz)
+			for side: float in [0.0, -0.48, 0.48]:
+				_step_side_query.from = base_o + right * side
+				_step_side_query.to = base_e + right * side
+				_step_side_query.exclude = _ray_exclude
+				var h := space.intersect_ray(_step_side_query)
+				if not h.is_empty():
+					var hn: Vector3 = h.get("normal", Vector3.UP)
+					if absf(hn.y) < 0.70:
+						return false
+		if _nav_clearance_shape != null:
+			var cur_xf := Transform3D(Basis.IDENTITY, Vector3(seg_x, seg_y + 1.50, seg_z))
+			var cand_xf := Transform3D(Basis.IDENTITY, Vector3(nx, ny + 1.50, nz))
+			if CharacterClearanceScript.step_blocked_by_obstacle(space, _body_overlap_query,
+					_nav_clearance_shape, cur_xf, cand_xf, move_dir, _ray_exclude):
+				return false
+		seg_x = nx
+		seg_y = ny
+		seg_z = nz
+	# Prevent soldiers outside buildings from slipping through open gaps/doorways
+	# into hollow structures, containers, or canopies while still letting a unit
+	# already underneath walk back out into open sky.
+	if _is_under_solid_roof(space, seg_x, seg_y, seg_z) \
+			or _is_under_solid_roof(space, seg_x + move_dir.x * 0.40, seg_y, seg_z + move_dir.z * 0.40):
+		if not _is_under_solid_roof(space, global_position.x, global_position.y, global_position.z):
 			return false
 	return true
 
@@ -1658,20 +1700,22 @@ static func open_spawn(level: Node, space: PhysicsDirectSpaceState3D, hint: Vect
 	var surface := String(body.name).to_lower() if body != null else ""
 	var is_ruins_ground: bool = surface == "ruinsstructuralcollision" \
 			and str(level.get("frontline_map")) == "ruins" and ground.y <= 0.65
-	if not is_ruins_ground:
-		for token in ["roof", "foundation", "concrete", "building", "block", "bunker", "wall", "structuralcollision", "hangar", "warehouse", "section", "ruins_stone", "bridge", "trestle", "overpass"]:
+	var is_airport_ground: bool = surface.begins_with("apronandrunway") \
+			and str(level.get("frontline_map")) == "airport"
+	if not is_ruins_ground and not is_airport_ground:
+		for token in ["roof", "foundation", "concrete", "building", "block", "bunker", "wall", "structuralcollision", "hangar", "warehouse", "section", "ruins_stone", "bridge", "trestle", "overpass", "container", "contextblocks", "canopy", "wreck", "mast", "car", "barrier"]:
 			if surface.contains(token):
 				return Vector3.INF
 	if absf(ground.y - expected) > 0.32:
 		return Vector3.INF
 	var volume := CylinderShape3D.new()
-	volume.radius = 0.62
-	volume.height = 2.1
+	volume.radius = 0.68
+	volume.height = 2.40
 	var clearance := PhysicsShapeQueryParameters3D.new()
 	clearance.shape = volume
 	clearance.collision_mask = 1
 	clearance.exclude = exclude
-	clearance.transform.origin = ground + Vector3.UP * 1.26
+	clearance.transform.origin = ground + Vector3.UP * 1.45
 	if not space.intersect_shape(clearance, 1).is_empty():
 		return Vector3.INF
 	for offset in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:

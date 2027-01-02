@@ -9,6 +9,8 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	# The opaque loading screen is drawn by the canvas. Avoid redrawing
 	# the unfinished forest on every collision-building yield.
 	var viewport := get_viewport()
+	if viewport != null:
+		viewport.use_occlusion_culling = true
 	var suppress := SceneLoader.is_loading() and not viewport.disable_3d
 	var resume := _resume_render.bind(viewport)
 	if suppress:

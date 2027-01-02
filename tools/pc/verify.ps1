@@ -48,6 +48,8 @@ try {
         }
         $process = $null
         $log = Join-Path $out 'stdout.log'
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
         & $Godot @project --windowed --resolution 1280x720 --audio-driver Dummy --rendering-method $method --rendering-driver vulkan --log-file "$out/engine.log" --quit-after 16000 $scene @options 2>&1 |
             ForEach-Object {
                 $line = "$_"
@@ -60,6 +62,7 @@ try {
                     Add-Content -LiteralPath "$out/ram.log" -Value "$($process.WorkingSet64) $($process.PeakWorkingSet64) $line"
                 }
             }
+        $ErrorActionPreference = $prevEap
         if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^(PARITY|CHECKS|MAPS) failures=0' -Quiet) -or
             (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR|CHECK FAILED' -Quiet)) {
             throw "Failed $case - $log"
