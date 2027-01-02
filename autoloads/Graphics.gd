@@ -11,9 +11,12 @@ signal fisheye_mode_changed
 signal fisheye_resolution_changed
 signal fisheye_msaa_changed
 signal fpv_video_mode_changed(mode: int)
+signal perf_overlay_changed(enabled: bool)
 
 
 enum QualityPreset {LOW, MEDIUM, HIGH}
+enum PcProfile {PERFORMANCE, BALANCED, HIGH, ULTRA, CUSTOM}
+const PC_PROFILE_IDS := ["performance", "balanced", "high", "ultra", "custom"]
 enum PowerState {FLIGHT, MENU, PAUSE, HUD_EDITOR, BACKGROUND}
 enum FpvVideoMode {ANALOG_58, DIGITAL_O3, THERMAL_WHITE_HOT, THERMAL_BLACK_HOT}
 enum WindowMode {FULLSCREEN, FULLSCREEN_WINDOW, WINDOW, BORDERLESS_WINDOW}
@@ -30,7 +33,7 @@ var graphics_settings_path := "%s/Graphics.cfg" % Global.config_dir
 
 var graphics_settings := {"quality": QualityPreset.LOW,
 		"window_mode": WindowMode.FULLSCREEN,
-		"defaults_version": 14,
+		"defaults_version": 15,
 		"resolution": "100",
 		"msaa": GameMSAA.OFF,
 		"af": GameAF.X2,
@@ -41,7 +44,32 @@ var graphics_settings := {"quality": QualityPreset.LOW,
 		"vsync": true,
 		"fps_limit": 60,
 		"eco_mode": false,
-		"fpv_video_mode": FpvVideoMode.DIGITAL_O3}
+		"fpv_video_mode": FpvVideoMode.DIGITAL_O3,
+		"pc_profile": "balanced",
+		"pc_profile_manual": false,
+		"display_screen": -1,
+		"window_resolution": "",
+		"ui_scale": 1.0,
+		"dynamic_resolution": false,
+		"upscaling_mode": "bilinear",
+		"aa_mode": "off",
+		"texture_quality": 2,
+		"shadow_distance": 0.0,
+		"view_distance": 1.0,
+		"lod_detail": 0.0,
+		"vegetation_density": 1.0,
+		"grass_quality": 2,
+		"water_quality": 2,
+		"reflections": 1,
+		"ssao": false,
+		"ssil": false,
+		"fog": true,
+		"volumetric_fog": false,
+		"glow": false,
+		"particles": 1,
+		"motion_blur": 0.0,
+		"fpv_optics": true,
+		"perf_overlay": false}
 var fisheye_resolution := 720
 ## Active FPV downlink look. Kept in Graphics so every level and the pause
 ## menu agree on it, and so the composite shader can be switched live.
@@ -105,6 +133,180 @@ func _is_dedicated_gpu() -> bool:
 			or adapter.contains("intel(r) arc") or adapter.contains("apple m")
 
 
+func _is_high_end_gpu() -> bool:
+	if not _is_dedicated_gpu():
+		return false
+	var adapter := RenderingServer.get_video_adapter_name().to_lower()
+	for tok in ["rtx 307", "rtx 308", "rtx 309", "rtx 40", "rtx 50", "rx 68", "rx 69", "rx 78", "rx 79", "rx 90", "apple m3", "apple m4"]:
+		if adapter.contains(tok):
+			return true
+	return false
+
+
+func _is_modern_igpu() -> bool:
+	if _is_mobile_platform() or _is_dedicated_gpu():
+		return false
+	var adapter := RenderingServer.get_video_adapter_name().to_lower()
+	return adapter.contains("iris") or adapter.contains("radeon(tm) 780m") \
+			or adapter.contains("radeon(tm) 680m") or adapter.contains("radeon(tm) 890m") \
+			or adapter.contains("vega") or adapter.contains("arc(tm) graphics")
+
+
+func recommended_pc_profile() -> String:
+	if _is_high_end_gpu():
+		return "ultra"
+	if _is_dedicated_gpu():
+		return "high"
+	if _is_modern_igpu():
+		return "balanced"
+	return "performance"
+
+
+func _pc_profile_defaults(profile_id: String) -> Dictionary:
+	var pid := profile_id.strip_edges().to_lower()
+	var is_igpu := not _is_dedicated_gpu() and not _is_mobile_platform()
+	match pid:
+		"performance":
+			return {
+				"pc_profile": "performance",
+				"quality": QualityPreset.LOW,
+				"resolution": "75",
+				"dynamic_resolution": true,
+				"upscaling_mode": "bilinear",
+				"aa_mode": "off",
+				"msaa": GameMSAA.OFF,
+				"af": GameAF.X4,
+				"shadows": Shadows.LOW,
+				"texture_quality": 1,
+				"shadow_distance": 75.0,
+				"view_distance": 0.85,
+				"lod_detail": 1.65,
+				"vegetation_density": 0.72,
+				"grass_quality": 1,
+				"water_quality": 0,
+				"reflections": 1,
+				"ssao": false,
+				"ssil": false,
+				"fog": true,
+				"volumetric_fog": false,
+				"glow": false,
+				"particles": 0,
+				"motion_blur": 0.0,
+				"fpv_optics": false,
+			}
+		"balanced":
+			return {
+				"pc_profile": "balanced",
+				"quality": QualityPreset.MEDIUM,
+				"resolution": "85" if is_igpu else "90",
+				"dynamic_resolution": is_igpu,
+				"upscaling_mode": "bilinear" if is_igpu else "fsr1",
+				"aa_mode": "fxaa",
+				"msaa": GameMSAA.OFF,
+				"af": GameAF.X4 if is_igpu else GameAF.X8,
+				"shadows": Shadows.MEDIUM,
+				"texture_quality": 2,
+				"shadow_distance": 120.0 if is_igpu else 160.0,
+				"view_distance": 1.0,
+				"lod_detail": 1.15 if is_igpu else 0.95,
+				"vegetation_density": 0.90 if is_igpu else 1.0,
+				"grass_quality": 2,
+				"water_quality": 1 if is_igpu else 2,
+				"reflections": 1 if is_igpu else 2,
+				"ssao": not is_igpu,
+				"ssil": false,
+				"fog": true,
+				"volumetric_fog": false,
+				"glow": not is_igpu,
+				"particles": 1,
+				"motion_blur": 0.0,
+				"fpv_optics": true,
+			}
+		"high":
+			return {
+				"pc_profile": "high",
+				"quality": QualityPreset.HIGH,
+				"resolution": "100",
+				"dynamic_resolution": false,
+				"upscaling_mode": "fsr1",
+				"aa_mode": "fxaa",
+				"msaa": GameMSAA.OFF,
+				"af": GameAF.X8,
+				"shadows": Shadows.HIGH,
+				"texture_quality": 2,
+				"shadow_distance": 220.0,
+				"view_distance": 1.1,
+				"lod_detail": 0.75,
+				"vegetation_density": 1.05,
+				"grass_quality": 3,
+				"water_quality": 2,
+				"reflections": 2,
+				"ssao": true,
+				"ssil": false,
+				"fog": true,
+				"volumetric_fog": false,
+				"glow": true,
+				"particles": 2,
+				"motion_blur": 0.0,
+				"fpv_optics": true,
+			}
+		"ultra":
+			return {
+				"pc_profile": "ultra",
+				"quality": QualityPreset.HIGH,
+				"resolution": "100",
+				"dynamic_resolution": false,
+				"upscaling_mode": "fsr1",
+				"aa_mode": "msaa_2x",
+				"msaa": GameMSAA.X2,
+				"af": GameAF.X16,
+				"shadows": Shadows.ULTRA,
+				"texture_quality": 3,
+				"shadow_distance": 300.0,
+				"view_distance": 1.25,
+				"lod_detail": 0.55,
+				"vegetation_density": 1.15,
+				"grass_quality": 3,
+				"water_quality": 2,
+				"reflections": 2,
+				"ssao": true,
+				"ssil": true,
+				"fog": true,
+				"volumetric_fog": true,
+				"glow": true,
+				"particles": 2,
+				"motion_blur": 0.0,
+				"fpv_optics": true,
+			}
+		_:
+			return {"pc_profile": "custom"}
+
+
+func get_pc_profile_defaults(profile_id: String) -> Dictionary:
+	return _pc_profile_defaults(profile_id)
+
+
+func apply_pc_profile(profile_id: String, mark_manual: bool = true, apply_now: bool = true) -> void:
+	var pid := profile_id.strip_edges().to_lower()
+	if not (pid in PC_PROFILE_IDS):
+		pid = recommended_pc_profile()
+	if pid != "custom":
+		var vals := _pc_profile_defaults(pid)
+		for k in vals.keys():
+			graphics_settings[k] = vals[k]
+	else:
+		graphics_settings["pc_profile"] = "custom"
+	if mark_manual:
+		graphics_settings["pc_profile_manual"] = true
+	if apply_now:
+		update_msaa()
+		update_af()
+		update_shadows()
+		update_vsync()
+		update_fps_limit()
+		update_quality()
+
+
 func _is_mobile_platform() -> bool:
 	return OS.get_name() == "iOS" or OS.get_name() == "Android" \
 			or OS.has_feature("ios") or OS.has_feature("android") \
@@ -154,9 +356,18 @@ func set_power_state(state: int) -> void:
 				RenderingServer.render_loop_enabled = true
 			update_vsync()
 			update_fps_limit()
+			var restore_scale := _saved_flight_scale
 			_saved_flight_scale = -1.0
 			if vp != null:
-				QualityManagerScript.apply_viewport(vp)
+				if restore_scale > 0.24:
+					if absf(vp.scaling_3d_scale - restore_scale) > 0.002:
+						vp.scaling_3d_scale = restore_scale
+					var cur_sc := get_tree().current_scene if get_tree() != null else null
+					var gov := cur_sc.get_node_or_null("PerformanceGovernor") if cur_sc != null else null
+					if gov != null and gov.has_method("notify_resume_from_pause"):
+						gov.call("notify_resume_from_pause", restore_scale)
+				elif prev_state == PowerState.MENU or prev_state == PowerState.BACKGROUND:
+					QualityManagerScript.apply_viewport(vp)
 		PowerState.MENU:
 			var eco_menu := is_eco_mode()
 			OS.low_processor_usage_mode = eco_menu
@@ -167,15 +378,20 @@ func set_power_state(state: int) -> void:
 			update_fps_limit()
 			_saved_flight_scale = -1.0
 		PowerState.PAUSE:
-			OS.low_processor_usage_mode = true
-			OS.low_processor_usage_mode_sleep_usec = 33333
+			var throttle_pause := _is_mobile_platform() or is_eco_mode()
+			OS.low_processor_usage_mode = throttle_pause
+			if throttle_pause:
+				OS.low_processor_usage_mode_sleep_usec = 33333
+				Engine.max_fps = 30
+			else:
+				update_fps_limit()
 			if not headless:
 				RenderingServer.render_loop_enabled = true
-			Engine.max_fps = 30
 			if vp != null:
 				if _saved_flight_scale < 0.0:
 					_saved_flight_scale = vp.scaling_3d_scale
-				vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.55)
+				if throttle_pause:
+					vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.55)
 		PowerState.HUD_EDITOR:
 			var eco_hud := is_eco_mode()
 			OS.low_processor_usage_mode = eco_hud
@@ -189,7 +405,8 @@ func set_power_state(state: int) -> void:
 			if vp != null:
 				if _saved_flight_scale < 0.0:
 					_saved_flight_scale = vp.scaling_3d_scale
-				vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.60 if eco_hud else 0.80)
+				if _is_mobile_platform() or eco_hud:
+					vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.60 if eco_hud else 0.80)
 		PowerState.BACKGROUND:
 			OS.low_processor_usage_mode = true
 			OS.low_processor_usage_mode_sleep_usec = 100000
@@ -229,19 +446,42 @@ func on_app_resumed() -> void:
 		set_power_state(PowerState.MENU)
 
 
+func apply_all_desktop_settings() -> void:
+	update_window_mode()
+	update_ui_scale()
+	update_msaa()
+	update_af()
+	update_shadows()
+	update_vsync()
+	update_fps_limit()
+	update_quality()
+	update_resolution()
+	emit_signal("perf_overlay_changed", bool(graphics_settings.get("perf_overlay", false)))
+
+
 func _is_true_mobile_or_qa_pause() -> bool:
 	return OS.has_feature("ios") or OS.get_name() == "iOS" \
 			or OS.has_feature("mobile") or OS.get_environment("QA_TEST_IOS_PAUSE") == "1"
 
 
 func _notification(what: int) -> void:
-	if not _is_true_mobile_or_qa_pause():
+	if _is_true_mobile_or_qa_pause():
+		if what == NOTIFICATION_APPLICATION_PAUSED:
+			on_app_backgrounded(true)
+		elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+			on_app_backgrounded(false)
+		elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+			on_app_resumed()
 		return
-	if what == NOTIFICATION_APPLICATION_PAUSED:
-		on_app_backgrounded(true)
-	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
-		on_app_backgrounded(false)
-	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+	# Desktop Windows: throttle gently ONLY when the window is truly minimized;
+	# ordinary Alt+Tab / multi-monitor focus loss keeps full rendering active.
+	if DisplayServer.get_name() == "headless":
+		return
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		var win := get_window()
+		if win != null and win.mode == Window.MODE_MINIMIZED:
+			on_app_backgrounded(false)
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN and _app_backgrounded:
 		on_app_resumed()
 
 
@@ -366,8 +606,29 @@ func load_graphics_settings() -> String:
 			if not sim_mobile14:
 				graphics_settings["defaults_version"] = 14
 				save_graphics_settings()
+		# v15 (Windows PC Edition profiles): seed extended desktop profile keys
+		# from saved legacy quality preset without overwriting manual choices or mobile configs.
+		if defaults_version < 15:
+			var sim_mobile15 := OS.has_environment("MOBILE_UI") and not (
+					OS.get_name() in ["iOS", "Android"] or OS.has_feature("ios") or OS.has_feature("mobile"))
+			if not _is_mobile_platform() and not sim_mobile15:
+				if not config.has_section_key("graphics", "pc_profile"):
+					var legacy_q := clampi(int(graphics_settings.get("quality", QualityPreset.MEDIUM)), 0, QualityPreset.HIGH)
+					var mapped := "performance" if legacy_q == QualityPreset.LOW else ("high" if legacy_q == QualityPreset.HIGH else "balanced")
+					if not bool(graphics_settings.get("pc_profile_manual", false)) and _is_weak_gpu():
+						mapped = recommended_pc_profile()
+					var prev_vsync := bool(graphics_settings.get("vsync", true))
+					var prev_fps := int(graphics_settings.get("fps_limit", 60))
+					var prev_res := str(graphics_settings.get("resolution", "100"))
+					apply_pc_profile(mapped, false, false)
+					graphics_settings["vsync"] = prev_vsync
+					graphics_settings["fps_limit"] = prev_fps
+					if prev_res != "100":
+						graphics_settings["resolution"] = prev_res
+				graphics_settings["defaults_version"] = 15
+				save_graphics_settings()
 		update_window_mode()
-		update_resolution()
+		update_ui_scale()
 		update_msaa()
 		update_af()
 		update_shadows()
@@ -377,6 +638,7 @@ func load_graphics_settings() -> String:
 		update_vsync()
 		update_fps_limit()
 		update_quality()
+		update_resolution()
 		update_fpv_video_mode()
 	elif err == ERR_PARSE_ERROR:
 		Global.log_error(err, "Parse error while loading graphics configuration file.")
@@ -387,22 +649,29 @@ func load_graphics_settings() -> String:
 		text = "Could not open graphics configuration file."
 		text = "%s\nThe defaut settings will be loaded." % err
 	else:
-		# Fresh install: Desktop dedicated GPUs start HIGH, Intel UHD & iOS Metal start MEDIUM.
+		# Fresh install: Desktop uses hardware-recommended PC profile; iOS Metal starts MEDIUM.
 		var sim_mobile := OS.has_environment("MOBILE_UI") and not (
 				OS.get_name() in ["iOS", "Android"] or OS.has_feature("ios") or OS.has_feature("mobile"))
-		var desktop_high := _is_dedicated_gpu() and not _is_mobile_platform()
-		var mid_tier := not desktop_high and (_is_mobile_platform() or not _is_very_weak_gpu())
-		graphics_settings["defaults_version"] = 14
-		graphics_settings["quality"] = QualityPreset.HIGH if desktop_high else (QualityPreset.MEDIUM if mid_tier else QualityPreset.LOW)
-		graphics_settings["msaa"] = GameMSAA.OFF
-		graphics_settings["af"] = GameAF.X8 if desktop_high else (GameAF.X4 if mid_tier else GameAF.X2)
-		graphics_settings["shadows"] = Shadows.HIGH if desktop_high else (Shadows.LOW if _is_mobile_platform() else (Shadows.MEDIUM if mid_tier else Shadows.LOW))
-		graphics_settings["vsync"] = true
-		graphics_settings["fps_limit"] = _mobile_refresh_cap(60) if _is_mobile_platform() else 60
-		graphics_settings["eco_mode"] = false
+		graphics_settings["defaults_version"] = 15
+		if _is_mobile_platform():
+			var mid_tier := not _is_very_weak_gpu()
+			graphics_settings["quality"] = QualityPreset.MEDIUM if mid_tier else QualityPreset.LOW
+			graphics_settings["msaa"] = GameMSAA.OFF
+			graphics_settings["af"] = GameAF.X4 if mid_tier else GameAF.X2
+			graphics_settings["shadows"] = Shadows.LOW
+			graphics_settings["vsync"] = true
+			graphics_settings["fps_limit"] = _mobile_refresh_cap(60)
+			graphics_settings["eco_mode"] = false
+		else:
+			apply_pc_profile(recommended_pc_profile(), false, false)
+			graphics_settings["vsync"] = true
+			graphics_settings["fps_limit"] = 60
+			graphics_settings["eco_mode"] = false
+		update_ui_scale()
 		update_msaa()
 		update_af()
 		update_shadows()
+		update_vsync()
 		update_fps_limit()
 		update_quality()
 		if not sim_mobile:
@@ -425,34 +694,73 @@ func save_graphics_settings() -> void:
 
 
 func update_window_mode() -> void:
-	var mode: int = graphics_settings["window_mode"]
+	if DisplayServer.get_name() == "headless":
+		return
+	var win := get_window()
+	if win == null:
+		return
+	var req_screen := int(graphics_settings.get("display_screen", -1))
+	var screen_cnt := DisplayServer.get_screen_count()
+	if req_screen >= 0 and req_screen < screen_cnt and win.current_screen != req_screen:
+		win.current_screen = req_screen
+	var cur_screen := win.current_screen
+	var screen_sz := DisplayServer.screen_get_size(cur_screen)
+	var mode: int = int(graphics_settings.get("window_mode", WindowMode.FULLSCREEN))
+	var target_res := _parse_window_resolution(str(graphics_settings.get("window_resolution", "")))
 	if mode == WindowMode.FULLSCREEN:
-		get_window().mode = Window.MODE_EXCLUSIVE_FULLSCREEN if (true) else Window.MODE_WINDOWED
-		get_window().size = DisplayServer.screen_get_size()
-		get_window().unresizable = not (false)
-	else:
-		get_window().mode = Window.MODE_EXCLUSIVE_FULLSCREEN if (false) else Window.MODE_WINDOWED
-		if mode == WindowMode.FULLSCREEN_WINDOW:
-			get_window().borderless = true
-			get_window().size = DisplayServer.screen_get_size()
-			get_window().unresizable = not (false)
+		win.borderless = false
+		win.mode = Window.MODE_EXCLUSIVE_FULLSCREEN
+		win.size = target_res if (target_res.x >= 640 and target_res.y >= 360) else screen_sz
+		win.unresizable = false
+	elif mode == WindowMode.FULLSCREEN_WINDOW or mode == WindowMode.BORDERLESS_WINDOW:
+		win.mode = Window.MODE_WINDOWED
+		win.borderless = true
+		win.unresizable = false
+		if mode == WindowMode.FULLSCREEN_WINDOW or target_res.x < 640:
+			win.position = DisplayServer.screen_get_position(cur_screen)
+			win.size = screen_sz
 		else:
-			get_window().unresizable = not (true)
-			if get_window().size > DisplayServer.screen_get_size():
-				get_window().size = DisplayServer.screen_get_size()
-			if mode == WindowMode.BORDERLESS_WINDOW:
-				get_window().borderless = true
-			else:
-				get_window().borderless = false
+			var clamped := Vector2i(mini(target_res.x, screen_sz.x), mini(target_res.y, screen_sz.y))
+			win.size = clamped
+			win.move_to_center()
+	else:
+		win.mode = Window.MODE_WINDOWED
+		win.borderless = false
+		win.unresizable = false
+		if target_res.x >= 640 and target_res.y >= 360:
+			var clamped := Vector2i(mini(target_res.x, screen_sz.x), mini(target_res.y, screen_sz.y))
+			win.size = clamped
+			win.move_to_center()
+		elif win.size.x > screen_sz.x or win.size.y > screen_sz.y:
+			win.size = screen_sz
+
+
+func _parse_window_resolution(raw: String) -> Vector2i:
+	var s := raw.strip_edges().to_lower()
+	if not s.contains("x"):
+		return Vector2i.ZERO
+	var parts := s.split("x")
+	if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
+		return Vector2i.ZERO
+	return Vector2i(int(parts[0]), int(parts[1]))
+
+
+func update_ui_scale() -> void:
+	if _is_mobile_platform() or DisplayServer.get_name() == "headless":
+		return
+	var win := get_window()
+	if win == null:
+		return
+	var sc := clampf(float(graphics_settings.get("ui_scale", 1.0)), 0.85, 1.25)
+	win.content_scale_factor = sc
 
 
 func update_resolution() -> void:
 	var resolution_multiplier := clampf(float(graphics_settings.get("resolution", "100")) / 100.0, 0.5, 1.0)
 	if not _is_mobile_platform():
-		# Desktop keeps the user's window bounds intact and applies resolution scale to 3D rendering.
 		var vp := get_viewport()
 		if vp != null and DisplayServer.get_name() != "headless":
-			vp.scaling_3d_scale = clampf(resolution_multiplier, 0.5, 1.0)
+			QualityManagerScript.apply_viewport(vp)
 		return
 	var screen_resolution := DisplayServer.screen_get_size()
 	var mode: int = graphics_settings["window_mode"]
@@ -465,16 +773,22 @@ func update_resolution() -> void:
 
 
 func update_msaa() -> void:
-	# Godot 4 exposes MSAA as two Viewport properties; the project stores one
-	# combined enum (OFF..X16). Never enable msaa_2d: it corrupts CanvasLayer
-	# UI (white halos around sticks, blurry double HUD text on Metal/Mobile).
 	var vp := get_viewport()
 	if vp == null:
 		return
-	var lvl := clampi(int(graphics_settings.get("quality", QualityPreset.LOW)), 0,
-			QualityPreset.HIGH)
-	var max_level := 0 if (_is_mobile_platform() or is_eco_mode()) else (1 if lvl == QualityPreset.HIGH else 3)
-	var level := clampi(int(graphics_settings["msaa"]), 0, max_level)
+	var max_level := 0 if (_is_mobile_platform() or is_eco_mode()) else 2
+	var level := clampi(int(graphics_settings.get("msaa", 0)), 0, max_level)
+	if not _is_mobile_platform() and not is_eco_mode():
+		var aa := str(graphics_settings.get("aa_mode", "off")).to_lower()
+		match aa:
+			"msaa_2x":
+				level = 1
+			"msaa_4x":
+				level = 2
+			"off", "fxaa":
+				level = 0
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if (aa == "fxaa" and not OS.has_environment("QA_NO_FXAA")) \
+				else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.msaa_3d = level as Viewport.MSAA
 	vp.msaa_2d = Viewport.MSAA_DISABLED
 	if graphics_settings["fisheye_msaa"] == FisheyeMSAA.SAME_AS_GAME:
@@ -573,28 +887,44 @@ func update_fisheye_msaa() -> void:
 
 
 func update_vsync() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	var enabled: bool = bool(graphics_settings.get("vsync", true))
 	DisplayServer.window_set_vsync_mode(
 			DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED)
+	update_fps_limit()
 
 
 func update_fps_limit() -> void:
-	# Default pacing is a smooth 60 Hz; Eco mode caps at 45 FPS to prevent
-	# thermal throttling on iPhone/iOS. On mobile, 0 (uncapped) is normalised
-	# to the display cap; on desktop non-Eco, 0 stays uncapped as requested.
 	var limit := int(graphics_settings.get("fps_limit", 60))
-	if bool(graphics_settings.get("eco_mode", false)):
+	var eco := is_eco_mode()
+	var mobile := _is_mobile_platform()
+	if eco:
 		limit = 45
-	elif limit <= 0 and _is_mobile_platform():
+	elif limit <= 0 and mobile:
 		limit = 60
-	if _power_state == PowerState.PAUSE:
+	if _power_state == PowerState.PAUSE and (mobile or eco):
 		Engine.max_fps = 30
-	elif (_power_state == PowerState.MENU or _power_state == PowerState.HUD_EDITOR) and is_eco_mode():
+	elif (_power_state == PowerState.MENU or _power_state == PowerState.HUD_EDITOR) and eco:
 		Engine.max_fps = 30
 	elif _power_state == PowerState.BACKGROUND:
 		Engine.max_fps = 5
+	elif mobile or eco:
+		Engine.max_fps = _mobile_refresh_cap(limit)
 	else:
-		Engine.max_fps = _mobile_refresh_cap(limit) if (_is_mobile_platform() or is_eco_mode()) else maxi(limit, 0)
+		# Desktop non-Eco: when VSync is ON and fps_limit matches the monitor's
+		# refresh rate (within 2.5 Hz), let Vulkan hardware VSync pace VBlanks
+		# directly (Engine.max_fps = 0) to eliminate beat-frequency 33 ms drops.
+		var vsync_on := bool(graphics_settings.get("vsync", true))
+		var refresh := DisplayServer.screen_get_refresh_rate()
+		if refresh < 30.0:
+			refresh = 60.0
+		if limit <= 0:
+			Engine.max_fps = 0
+		elif vsync_on and absf(float(limit) - refresh) <= 2.5:
+			Engine.max_fps = 0
+		else:
+			Engine.max_fps = limit
 
 
 func update_quality() -> void:
@@ -641,6 +971,11 @@ func _apply_runtime(scene: Node = null) -> void:
 
 
 func _apply_runtime_environment(root: Node, _lvl: int) -> void:
+	var allow_volumetric := (not QualityManagerScript.is_mobile_renderer()) \
+			and (not is_eco_mode()) \
+			and bool(QualityManagerScript.params().get("volumetric_fog", false))
+	if allow_volumetric:
+		return
 	var envs: Array[Environment] = []
 	for n in root.find_children("*", "WorldEnvironment", true, false):
 		var we := n as WorldEnvironment
@@ -659,6 +994,13 @@ func _apply_runtime_environment(root: Node, _lvl: int) -> void:
 	for env in envs:
 		if env.volumetric_fog_enabled:
 			env.volumetric_fog_enabled = false
+
+
+func set_perf_overlay(enabled: bool, persist: bool = true) -> void:
+	graphics_settings["perf_overlay"] = enabled
+	emit_signal("perf_overlay_changed", enabled)
+	if persist:
+		save_graphics_settings()
 
 
 func set_eco_mode(enabled: bool, persist: bool = true) -> void:
@@ -680,24 +1022,31 @@ func set_eco_mode(enabled: bool, persist: bool = true) -> void:
 
 
 func reset_to_defaults() -> void:
-	var desktop_high := _is_dedicated_gpu() and not _is_mobile_platform()
-	var desktop_mid := not desktop_high and not _is_mobile_platform() and not _is_very_weak_gpu()
-	graphics_settings["defaults_version"] = 14
-	graphics_settings["quality"] = QualityPreset.HIGH if desktop_high else (QualityPreset.MEDIUM if desktop_mid else QualityPreset.LOW)
+	graphics_settings["defaults_version"] = 15
 	graphics_settings["window_mode"] = WindowMode.FULLSCREEN
-	graphics_settings["resolution"] = "100"
-	graphics_settings["msaa"] = GameMSAA.OFF
-	graphics_settings["af"] = GameAF.X8 if desktop_high else (GameAF.X4 if desktop_mid else GameAF.X2)
-	graphics_settings["shadows"] = Shadows.HIGH if desktop_high else (Shadows.MEDIUM if desktop_mid else Shadows.LOW)
+	graphics_settings["display_screen"] = -1
+	graphics_settings["window_resolution"] = ""
+	graphics_settings["ui_scale"] = 1.0
 	graphics_settings["fisheye_mode"] = FisheyeMode.OFF
 	graphics_settings["fisheye_resolution"] = FisheyeResolution.FISHEYE_720P
 	graphics_settings["fisheye_msaa"] = FisheyeMSAA.OFF
 	graphics_settings["vsync"] = true
-	graphics_settings["fps_limit"] = 60
+	graphics_settings["fps_limit"] = _mobile_refresh_cap(60) if _is_mobile_platform() else 60
 	graphics_settings["eco_mode"] = false
 	graphics_settings["fpv_video_mode"] = FpvVideoMode.DIGITAL_O3
+	graphics_settings["perf_overlay"] = false
+	graphics_settings["pc_profile_manual"] = false
+	if _is_mobile_platform():
+		var mid_tier := not _is_very_weak_gpu()
+		graphics_settings["quality"] = QualityPreset.MEDIUM if mid_tier else QualityPreset.LOW
+		graphics_settings["resolution"] = "100"
+		graphics_settings["msaa"] = GameMSAA.OFF
+		graphics_settings["af"] = GameAF.X4 if mid_tier else GameAF.X2
+		graphics_settings["shadows"] = Shadows.LOW
+	else:
+		apply_pc_profile(recommended_pc_profile(), false, false)
 	update_window_mode()
-	update_resolution()
+	update_ui_scale()
 	update_msaa()
 	update_af()
 	update_shadows()
@@ -709,6 +1058,7 @@ func reset_to_defaults() -> void:
 	update_quality()
 	update_fpv_video_mode()
 	emit_signal("eco_mode_changed", false)
+	emit_signal("perf_overlay_changed", false)
 	save_graphics_settings()
 
 
@@ -716,25 +1066,34 @@ func apply_quality_preset(level: int) -> void:
 	var lvl := clampi(level, 0, QualityPreset.HIGH)
 	graphics_settings["quality"] = lvl
 	var eco := is_eco_mode()
-	match lvl:
-		QualityPreset.LOW:
+	if not _is_mobile_platform():
+		var mapped := "performance" if lvl == QualityPreset.LOW else ("high" if lvl == QualityPreset.HIGH else "balanced")
+		apply_pc_profile(mapped, true, false)
+		if eco:
 			graphics_settings["msaa"] = GameMSAA.OFF
-			graphics_settings["af"] = GameAF.X2
+			graphics_settings["aa_mode"] = "off"
 			graphics_settings["shadows"] = Shadows.LOW
-			graphics_settings["vsync"] = true
-			graphics_settings["fps_limit"] = 45 if eco else 60
-		QualityPreset.MEDIUM:
-			graphics_settings["msaa"] = GameMSAA.OFF
-			graphics_settings["af"] = GameAF.X2 if eco else GameAF.X4
-			graphics_settings["shadows"] = Shadows.LOW if (eco or _is_mobile_platform()) else Shadows.MEDIUM
-			graphics_settings["vsync"] = true
-			graphics_settings["fps_limit"] = 45 if eco else 60
-		QualityPreset.HIGH:
-			graphics_settings["msaa"] = GameMSAA.OFF if (_is_mobile_platform() or eco) else GameMSAA.X2
-			graphics_settings["af"] = GameAF.X2 if eco else (GameAF.X4 if _is_mobile_platform() else GameAF.X8)
-			graphics_settings["shadows"] = Shadows.LOW if eco else (Shadows.MEDIUM if _is_mobile_platform() else Shadows.HIGH)
-			graphics_settings["vsync"] = true
-			graphics_settings["fps_limit"] = 45 if eco else 60
+			graphics_settings["fps_limit"] = 45
+	else:
+		match lvl:
+			QualityPreset.LOW:
+				graphics_settings["msaa"] = GameMSAA.OFF
+				graphics_settings["af"] = GameAF.X2
+				graphics_settings["shadows"] = Shadows.LOW
+				graphics_settings["vsync"] = true
+				graphics_settings["fps_limit"] = 45 if eco else 60
+			QualityPreset.MEDIUM:
+				graphics_settings["msaa"] = GameMSAA.OFF
+				graphics_settings["af"] = GameAF.X2 if eco else GameAF.X4
+				graphics_settings["shadows"] = Shadows.LOW
+				graphics_settings["vsync"] = true
+				graphics_settings["fps_limit"] = 45 if eco else 60
+			QualityPreset.HIGH:
+				graphics_settings["msaa"] = GameMSAA.OFF
+				graphics_settings["af"] = GameAF.X2 if eco else GameAF.X4
+				graphics_settings["shadows"] = Shadows.LOW if eco else Shadows.MEDIUM
+				graphics_settings["vsync"] = true
+				graphics_settings["fps_limit"] = 45 if eco else 60
 	update_msaa()
 	update_af()
 	update_shadows()

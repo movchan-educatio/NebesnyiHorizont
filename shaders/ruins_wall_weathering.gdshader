@@ -1,11 +1,10 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx, cull_disabled;
 
-// Ruins-specific two-sided weathering shader (iOS Metal 60 FPS).
+// Ruins-specific two-sided weathering shader (iOS Metal & PC 60 FPS).
 // - Preserves 100% authored GLB UVs (TEXCOORD_0): NO triplanar override, NO snow wash.
 // - Lower 1.2 m ground dirt & contact darkening gradient on vertical masonry walls.
-// - Vertical rain/soot drip streaks and subtle multi-scale tonal breakup.
-// - Per-material saturation control to tame oversaturated brick/roof under AgX on Metal.
+// - low_cost_mode trims high-frequency noise & distant normal fetches for iGPU/Mobile.
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -15,6 +14,7 @@ uniform bool has_albedo_tex = true;
 uniform bool has_normal_tex = false;
 uniform bool has_rough_tex = false;
 uniform bool use_vertex_color = true;
+uniform bool low_cost_mode = false;
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform float saturation_scale : hint_range(0.0, 1.5) = 0.72;
@@ -67,15 +67,16 @@ void fragment() {
 		base *= mix(vec3(1.0), vc, 0.72);
 	}
 
-	// Tame oversaturated orange brick / rust before AgX tonemapping.
 	float luma = dot(base, vec3(0.2126, 0.7152, 0.0722));
 	base = mix(vec3(luma), base, saturation_scale);
 
-	// World-space tonal breakup and vertical rain/soot drip streaks.
+	float view_dist = length(CAMERA_POSITION_WORLD - v_world);
 	vec2 var_p = v_world.xz + vec2(v_world.y * 0.42, -v_world.y * 0.34);
 	float n_macro = vnoise2(var_p * 0.14);
-	float n_drip = vnoise2(vec2((v_world.x + v_world.z) * 1.25, v_world.y * 0.34));
-	float n_splash = vnoise2(vec2((v_world.x - v_world.z) * 2.4, v_world.y * 1.6));
+	float n_drip = (low_cost_mode && view_dist > 140.0)
+			? n_macro : vnoise2(vec2((v_world.x + v_world.z) * 1.25, v_world.y * 0.34));
+	float n_splash = (low_cost_mode || view_dist > 110.0)
+			? n_drip : vnoise2(vec2((v_world.x - v_world.z) * 2.4, v_world.y * 1.6));
 
 	vec3 tone_shift = mix(vec3(0.95, 0.96, 1.00), vec3(1.04, 1.02, 0.96), n_macro);
 	float lum_mod = mix(1.0 - macro_var_strength, 1.0 + macro_var_strength,
@@ -86,7 +87,6 @@ void fragment() {
 	float streak = smoothstep(0.56, 0.86, n_drip) * wall_fac * streak_strength;
 	base = mix(base, base * vec3(0.54, 0.51, 0.48), streak);
 
-	// Lower 1.2 m ground dirt splash gradient + contact darkening on wall bases.
 	float h_above = v_world.y - flat_ground_y;
 	float h_cut = grime_height + (n_drip - 0.5) * 0.42 + (n_macro - 0.5) * 0.22;
 	float dirt_grad = (1.0 - smoothstep(-0.10, max(h_cut, 0.25), h_above))
@@ -100,11 +100,10 @@ void fragment() {
 	ALBEDO = base;
 
 	float r = roughness_base;
-	if (has_rough_tex) {
+	if (has_rough_tex && (!low_cost_mode || view_dist < 130.0)) {
 		r = mix(roughness_base * 0.72, roughness_base, texture(rough_tex, UV).r);
 	}
 	r = r + (n_splash - 0.5) * 0.08;
-	// Keep ground dirt splash strictly matte dry earth (never glossy plastic).
 	r = mix(r, 0.95, dirt_mask * 0.85);
 	ROUGHNESS = clamp(r, 0.25, 0.98);
 	METALLIC = metallic_base * (1.0 - dirt_mask * 0.7);
@@ -112,7 +111,7 @@ void fragment() {
 	AO = clamp((1.0 - dirt_mask * 0.35 - contact_ao * 0.50) * (1.0 - streak * 0.25), 0.28, 1.0);
 	AO_LIGHT_AFFECT = 0.65;
 
-	if (has_normal_tex) {
+	if (has_normal_tex && (!low_cost_mode || view_dist < 150.0)) {
 		NORMAL_MAP = texture(normal_tex, UV).rgb;
 		NORMAL_MAP_DEPTH = normal_strength;
 	}

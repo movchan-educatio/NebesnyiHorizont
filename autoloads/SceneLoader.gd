@@ -87,6 +87,31 @@ var _progress_frames: int = 0
 var _timed_out: bool = false
 var _finalized_once: bool = false
 var _last_load_metrics: Dictionary = {}
+var _pending_probes: Array[ReflectionProbe] = []
+var _saved_max_fps: int = -1
+
+
+func _cap_fps_for_transition() -> void:
+	if _saved_max_fps >= 0:
+		return
+	_saved_max_fps = Engine.max_fps
+	# On Vulkan Forward+ with VSync=OFF and max_fps=0, rapid empty frames during
+	# scene teardown stall Vulkan queue destruction for 5-20s on integrated GPUs.
+	if Engine.max_fps == 0 or Engine.max_fps > 60:
+		Engine.max_fps = 60
+
+
+func _restore_fps_after_transition() -> void:
+	if _saved_max_fps < 0:
+		return
+	var prev := _saved_max_fps
+	_saved_max_fps = -1
+	var tree := get_tree()
+	var gfx := tree.root.get_node_or_null("Graphics") if tree != null and tree.root != null else null
+	if gfx != null and gfx.has_method("update_fps_limit"):
+		gfx.call("update_fps_limit")
+	else:
+		Engine.max_fps = prev
 
 
 func _ready() -> void:
@@ -129,6 +154,8 @@ func start_level_load(scene_path: String, map_id: String, mode: int,
 	_difficulty = difficulty
 	_timed_out = false
 	_finalized_once = false
+	_pending_probes.clear()
+	_cap_fps_for_transition()
 	_packed_scene = null
 	_target_scene = null
 	_progress_frames = 0
@@ -183,6 +210,8 @@ func start_menu_load(menu_scene_path: String) -> bool:
 	_difficulty = ""
 	_timed_out = false
 	_finalized_once = false
+	_pending_probes.clear()
+	_cap_fps_for_transition()
 	_packed_scene = null
 	_target_scene = null
 	_progress_frames = 0
@@ -320,6 +349,8 @@ func _abort_to_idle(emit_signal_flag: bool = true) -> void:
 	_state = State.IDLE
 	_wait_frames = 0
 	_finalized_once = false
+	_pending_probes.clear()
+	_restore_fps_after_transition()
 	if emit_signal_flag:
 		load_finished.emit(done_map, false)
 
@@ -455,6 +486,7 @@ func _process(_delta: float) -> void:
 				}
 				_target_scene = null
 				_state = State.IDLE
+				_restore_fps_after_transition()
 				load_finished.emit("menu", true)
 				return
 
@@ -507,13 +539,25 @@ func _process(_delta: float) -> void:
 			if not _finalized_once:
 				_finalized_once = true
 				_finalize_scene_visuals(_target_scene, _timed_out)
+				_pending_probes.clear()
 				if _target_scene != null and is_instance_valid(_target_scene):
-					ReflectionProbeStaggerScript.activate_deferred_post_load(_target_scene, tree)
+					if _mobile_load() or _timed_out:
+						ReflectionProbeStaggerScript.activate_deferred_post_load(_target_scene, tree)
+					else:
+						# Bake desktop UPDATE_ONCE probes behind the loading overlay (1 per frame)
+						# so takeoff has zero mid-flight cubemap-bake hitches.
+						_pending_probes = ReflectionProbeStaggerScript.collect_pending_probes(_target_scene)
 				if not _timed_out:
 					LoadingScreenScript.set_progress(tree, 100.0,
 							_tx("СИСТЕМИ ГОТОВІ · ЗАПУСК ПОЛЬОТУ", "SYSTEMS READY · LAUNCHING SORTIE"))
 					_progress_frames += 1
 				_wait_frames = 0 if _timed_out else 1
+				return
+			if not _pending_probes.is_empty():
+				var rp: ReflectionProbe = _pending_probes.pop_front()
+				if rp != null and is_instance_valid(rp):
+					rp.set_meta(ReflectionProbeStaggerScript.META_BAKED, true)
+					rp.visible = true
 				return
 			if _wait_frames > 0:
 				_wait_frames -= 1
@@ -552,4 +596,5 @@ func _process(_delta: float) -> void:
 			var ok: bool = not _timed_out and ready_ok
 			_target_scene = null
 			_state = State.IDLE
+			_restore_fps_after_transition()
 			load_finished.emit(done_map, ok)

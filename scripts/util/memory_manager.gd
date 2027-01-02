@@ -32,6 +32,8 @@ static func _purge_vram_restart_caches() -> void:
 	_call_if_cached("res://scripts/util/glb_material_utils.gd", "clear_caches")
 	_call_if_cached("res://scripts/util/cc0_prop_library.gd", "clear_static_caches")
 	_call_if_cached("res://scripts/util/prop_assets.gd", "clear_static_caches")
+	_call_if_cached("res://scripts/util/pbr_map_graphics.gd", "clear_cache")
+	_call_if_cached("res://scripts/util/mesh_lod_builder.gd", "clear_caches")
 
 
 static func on_level_exit(_map_id: String = "", purge_vram_caches: bool = true) -> void:
@@ -88,6 +90,8 @@ static func _purge_shared_caches(include_diorama: bool = true) -> void:
 	_call_if_cached("res://scripts/util/prop_assets.gd", "clear_static_caches")
 	_call_if_cached("res://scripts/util/freestyle_course_props.gd", "clear_cache")
 	_call_if_cached("res://scripts/util/visual_enhancer.gd", "clear_caches")
+	_call_if_cached("res://scripts/util/pbr_map_graphics.gd", "clear_cache")
+	_call_if_cached("res://scripts/util/mesh_lod_builder.gd", "clear_caches")
 	_call_if_cached("res://sceneries/BigLevel.gd", "clear_shared_sky_cache")
 	if include_diorama:
 		_call_if_cached("res://scripts/util/MenuDioramaStage.gd", "clear_caches")

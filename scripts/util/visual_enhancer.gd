@@ -65,48 +65,30 @@ static func setup_world_environment(env: Environment, skip_sky: bool = false) ->
 	# Keep the sky dome bright and crisp for readable daylight.
 	env.background_energy_multiplier = 1.02
 	
-	# 3. Screen Space Ambient Occlusion (SSAO) - soft contact shadows under bushes & structures
-	# The Mobile renderer does not implement the screen-space stack; setting
-	# these properties there only spams errors, and QualityManager disables
-	# them on LOW/MEDIUM anyway.
-	# Mobile renderer, forced phone UI and iOS must never enable SSAO/SSIL or
-	# volumetric fog: those passes do not exist there and only spam errors.
-	var mobile := RenderingServer.get_current_rendering_method() == "mobile" \
-			or MenuUI.is_mobile_ui() or OS.has_feature("mobile") \
-			or OS.get_name() == "iOS"
-	if mobile:
-		# Force the whole unsupported stack off, not just "don't turn it on":
-		# an authored scene must not keep stale flags that the Mobile renderer
-		# would warn about every frame.  QualityManager re-asserts the same.
-		env.ssao_enabled = false
-		env.ssil_enabled = false
-		env.sdfgi_enabled = false
-		env.ssr_enabled = false
-		env.volumetric_fog_enabled = false
-	if not mobile:
-		env.ssao_enabled = true
-		env.ssao_radius = 1.2 # Calibrated in 1.0 - 1.5 range
-		env.ssao_intensity = 2.2 # Calibrated in 2.0 - 3.0 range
-		env.ssao_power = 1.6
-		env.ssao_detail = 0.6
-		env.ssao_horizon = 0.06
+	# 3. Screen-space passes & volumetric fog: keep cleanly disabled by default here;
+	# QualityManager.apply_environment() enables SSAO/SSIL/VolumetricFog/Glow
+	# strictly according to the active profile and renderer capabilities so we
+	# never compile or allocate unused screen-space pipelines on Mobile/iGPU.
+	env.ssao_enabled = false
+	env.ssil_enabled = false
+	env.sdfgi_enabled = false
+	env.ssr_enabled = false
+	env.volumetric_fog_enabled = false
+	env.ssao_radius = 1.25
+	env.ssao_intensity = 1.45
+	env.ssao_power = 1.5
+	env.ssao_detail = 0.55
+	env.ssao_horizon = 0.06
+	env.ssil_radius = 4.0
+	env.ssil_intensity = 0.75
+	env.volumetric_fog_density = 0.0012
+	env.volumetric_fog_albedo = Color(0.84, 0.87, 0.90, 1.0)
+	env.volumetric_fog_emission = Color(0.01, 0.008, 0.005)
+	env.volumetric_fog_emission_energy = 0.12
+	env.volumetric_fog_anisotropy = 0.58
+	env.volumetric_fog_length = 650.0
+	env.volumetric_fog_sky_affect = 0.12
 
-		# 4. Screen Space Indirect Lighting (SSIL) - grass indirect bounce on hulls & walls
-		env.ssil_enabled = true
-		env.ssil_radius = 4.0
-		env.ssil_intensity = 1.0
-
-		# 5. Volumetric Fog - the key to the reference look: visible light shafts
-		# through tree lines, warm haze around the sun and depth separation.
-		env.volumetric_fog_enabled = true
-		env.volumetric_fog_density = 0.0018
-		env.volumetric_fog_albedo = Color(0.84, 0.87, 0.90, 1.0)
-		env.volumetric_fog_emission = Color(0.01, 0.008, 0.005)
-		env.volumetric_fog_emission_energy = 0.15
-		env.volumetric_fog_anisotropy = 0.55
-		env.volumetric_fog_length = 700.0
-		env.volumetric_fog_sky_affect = 0.10
-	
 	# Analytic depth & height fog for atmospheric aerial perspective on LOW+.
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.66, 0.74, 0.86, 1.0)
@@ -118,24 +100,9 @@ static func setup_world_environment(env: Environment, skip_sky: bool = false) ->
 	env.fog_aerial_perspective = 0.55
 	env.fog_height = 24.0
 	env.fog_height_density = 0.0045
-	
-	# 6. Glow & post-process: gentle bloom only on the hottest highlights
-	# (sunlit metal, windows, muzzle flashes), then filmic colour grading.
-	# Phones get the subtle pass on MEDIUM/HIGH only; LOW skips it to protect
-	# fill rate.  The tight threshold keeps it on glints, not the whole frame.
-	var low_mobile := mobile \
-			and QUALITY_MANAGER.get_active_level() == QUALITY_MANAGER.Level.LOW
-	env.glow_enabled = not low_mobile
-	env.glow_normalized = true
-	if mobile:
-		env.glow_intensity = 0.24
-		env.glow_bloom = 0.05
-		env.glow_hdr_threshold = 1.20
-	else:
-		env.glow_intensity = 0.30
-		env.glow_bloom = 0.09
-		env.glow_hdr_threshold = 1.05
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+
+	# 6. Glow is configured authoritatively by QualityManager.apply_environment().
+	env.glow_enabled = false
 	
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.05
@@ -280,13 +247,15 @@ static func _spawn_air_dust(cam: Camera3D) -> void:
 		return
 	var particles := GPUParticles3D.new()
 	particles.name = "AirDust"
-	particles.amount = 36
+	var part_lvl := int(QUALITY_MANAGER.get_value("particles", 1))
+	particles.amount = 36 if part_lvl >= 2 else 18
 	particles.lifetime = 7.0
 	particles.preprocess = 0.0 if (OS.get_name() in ["iOS", "Android"]) else 3.0
 	particles.local_coords = true
 	particles.position = Vector3(0.0, 0.0, -2.0)
 	particles.visibility_aabb = AABB(Vector3(-18.0, -9.0, -18.0), Vector3(36.0, 18.0, 36.0))
 	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	particles.visible = part_lvl > 0 and not QUALITY_MANAGER.is_eco_mode()
 
 	var process := ParticleProcessMaterial.new()
 	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
@@ -328,7 +297,7 @@ static func _spawn_air_dust(cam: Camera3D) -> void:
 	quad.material = mat
 	particles.draw_pass_1 = quad
 	cam.add_child(particles)
-	particles.emitting = true
+	particles.emitting = particles.visible
 
 
 static func _soft_dot_texture() -> GradientTexture2D:

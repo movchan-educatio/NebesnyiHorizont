@@ -9,6 +9,7 @@ extends RefCounted
 
 const PROP_DIR := "res://Assets/cc0_props/"
 const TEX_DIR := "res://Assets/cc0_textures/"
+const MeshLodBuilderScript := preload("res://scripts/util/mesh_lod_builder.gd")
 
 static var _mesh_cache: Dictionary = {}
 static var _aabb_cache: Dictionary = {}
@@ -184,6 +185,11 @@ static func _ensure_loaded(prop_id: String) -> void:
 			mesh.surface_set_material(s, norm)
 	var box := mesh.get_aabb()
 	root.free()
+	if MeshLodBuilderScript.total_triangle_count(mesh) >= 600:
+		var lod_mesh := MeshLodBuilderScript.build_multi_lod_mesh(
+				mesh, [[0.035, 16], [0.10, 9]], 600, 0, "cc0_" + prop_id)
+		if lod_mesh != null:
+			mesh = lod_mesh
 	_mesh_cache[prop_id] = mesh
 	_aabb_cache[prop_id] = box
 
@@ -319,6 +325,7 @@ static func spawn_multimesh(parent: Node3D, node_name: String, prop_id: String,
 		mm.set_instance_transform(i, xforms[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = node_name
+	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	mmi.multimesh = mm
 	mmi.set_meta("qa_instance_transforms", xforms)
 	if mat_override != null:

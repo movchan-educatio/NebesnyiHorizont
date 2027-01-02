@@ -116,6 +116,8 @@ func _needs_clean_sharpen() -> bool:
 		return false
 	if QualityManager.get_active_level() == QualityManager.Level.LOW:
 		return false
+	if (not QualityManager.is_mobile_renderer()) and QualityManager.pc_profile() == "performance":
+		return false
 	var gfx := get_node_or_null("/root/Graphics")
 	if gfx != null and gfx.has_method("is_eco_mode") and bool(gfx.call("is_eco_mode")):
 		return false

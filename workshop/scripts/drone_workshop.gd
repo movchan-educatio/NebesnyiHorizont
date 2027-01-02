@@ -906,6 +906,7 @@ func _build_bottom_bar() -> Control:
 	# Left filter stack
 	var filter_col := VBoxContainer.new()
 	_filter_col = filter_col
+	filter_col.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	filter_col.alignment = BoxContainer.ALIGNMENT_CENTER
 	filter_col.add_theme_constant_override("separation", ThemeTokens.gap(4))
 	outer.add_child(filter_col)
@@ -914,7 +915,9 @@ func _build_bottom_bar() -> Control:
 		var fid: String = str(fm["id"])
 		var fbtn := Button.new()
 		fbtn.name = "FilterBtn_" + fid
-		fbtn.custom_minimum_size = Vector2(ThemeTokens.sz(112, 98), ThemeTokens.sz(32, 30))
+		fbtn.custom_minimum_size = Vector2(ThemeTokens.sz(128, 112), ThemeTokens.sz(32, 30))
+		fbtn.clip_text = true
+		fbtn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		fbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
 		ThemeTokens.apply_button(fbtn, "selected" if fid == _drone_filter else "ghost", 8, ThemeTokens.gap(10), ThemeTokens.gap(3))
 		fbtn.pressed.connect(_on_filter_selected.bind(fid))
@@ -3902,7 +3905,7 @@ func _apply_responsive_layout() -> void:
 	for fid in _filter_buttons.keys():
 		var fbtn := _filter_buttons[fid] as Button
 		if fbtn != null:
-			fbtn.custom_minimum_size = Vector2(ThemeTokens.sz(116, 102), filt_h)
+			fbtn.custom_minimum_size = Vector2(ThemeTokens.sz(128, 112), filt_h)
 			fbtn.add_theme_font_size_override("font_size", ThemeTokens.fs(13))
 	if _drone_strip_scroll != null:
 		_drone_strip_scroll.custom_minimum_size.y = float(dock_inner_h)

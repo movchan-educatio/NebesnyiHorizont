@@ -1,39 +1,30 @@
 class_name QualityManager
 extends RefCounted
 
-## Desktop presets remain fixed. The mobile profile alone uses adaptive 3D
-## resolution: it raises clarity while frame-time has room, then steps down
-## before sustained GPU load becomes a long-lived FPS drop. HUD stays native.
+## Unified Graphics Quality Manager for Mobile/iOS (mobile renderer) and
+## Windows/Desktop (Forward+ renderer).
 ##
-## The "smart" part: the costs that are almost invisible in a fast FPV flight
-## are cut first, the things the eye actually notices are kept:
-##   * 3D is rendered at a lower internal resolution and upscaled with AMD FSR
-##     (HUD/OSD stays at native resolution and razor sharp);
-##   * SSAO runs at half resolution (a soft effect - no visible loss);
-##   * volumetric fog is replaced by tuned analytic depth+height fog on
-##     Low/Medium (looks the same at a distance, costs ~nothing);
-##   * sun shadows use fewer cascades and a shorter distance, the far range is
-##     covered by fog anyway;
-##   * vegetation / grass fade out by distance (visibility ranges + fog);
-##   * physics interpolation renders smooth 120 FPS motion from the 60 Hz
-##     flight physics (see project.godot), so the flight model is unchanged.
+## Desktop supports 5 profiles: Performance, Balanced, High, Ultra, and Custom,
+## while preserving backward compatibility with legacy 0/1/2 (LOW/MEDIUM/HIGH)
+## presets and keeping Mobile/iOS strictly safe (no SSAO/SSIL/SSR/SDFGI/VolFog).
 
 enum Level {LOW, MEDIUM, HIGH}
 
 const NAMES := ["НИЗЬКА", "СЕРЕДНЯ", "ВИСОКА"]
 const DESCRIPTIONS := [
-	"Максимум FPS: FSR 67%, без SSAO, тіні 90 м, легка рослинність",
-	"Баланс ПК: FSR 88%, SSAO, тіні 170 м (4 каскади), щільна трава, glow",
-	"ПК Ультра: 100% FXAA, SSAO, SSIL, об'ємний туман, тіні 240 м, щільна рослинність",
+	"Максимум FPS: 75% 3D, Bilinear, без SSAO, тіні 75 м, оптимізовані LOD",
+	"Баланс ПК: 85–90% 3D, FXAA, адаптивна якість на iGPU, тіні 120–165 м",
+	"ПК Висока/Ультра: 100% 3D, FXAA/MSAA, SSAO/SSIL, тіні 220–300 м, повна деталізація",
 ]
 
-## Per-preset parameters.
+## Legacy baseline per-preset dictionaries (used by Mobile and as desktop fallbacks).
 const PRESETS := {
 	Level.LOW: {
-		"scale_3d": 0.67, "min_scale": 0.40, "max_scale": 0.72,
+		"scale_3d": 0.67, "min_scale": 0.45, "max_scale": 0.78,
 		"adaptive": false, "target_fps": 60.0,
 		"physics_hz": 60,
 		"static_sky": true,
+		"scaling": "bilinear",
 		"fsr_sharpness": 0.28, "msaa": 0, "fxaa": false,
 		"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
 		"ssil": false, "volumetric_fog": false, "glow": false,
@@ -46,12 +37,11 @@ const PRESETS := {
 		"motion_blur": 0.0,
 	},
 	Level.MEDIUM: {
-		"scale_3d": 0.88, "min_scale": 0.62, "max_scale": 0.90,
+		"scale_3d": 0.88, "min_scale": 0.62, "max_scale": 0.95,
 		"adaptive": false, "target_fps": 60.0,
 		"physics_hz": 60,
 		"static_sky": true,
-		# Godot 4 FSR sharpness is mip bias inverted in feel: 0.25 stays crisp
-		# without haloing on brickwork, grass and armour edges.
+		"scaling": "bilinear",
 		"fsr_sharpness": 0.25, "msaa": 0, "fxaa": true,
 		"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
 		"ssao_radius": 1.25, "ssao_intensity": 1.35,
@@ -68,6 +58,7 @@ const PRESETS := {
 		"scale_3d": 1.0, "min_scale": 1.0, "max_scale": 1.0,
 		"adaptive": false, "target_fps": 60.0,
 		"physics_hz": 60,
+		"scaling": "fsr",
 		"fsr_sharpness": 0.22, "msaa": 0, "fxaa": true,
 		"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
 		"ssao_radius": 1.40, "ssao_intensity": 1.55,
@@ -92,13 +83,12 @@ static var _last_shadow_settings: Array = []
 static func level() -> int:
 	var env := OS.get_environment("DRONE_QUALITY").strip_edges().to_lower()
 	match env:
-		"low", "0":
+		"low", "performance", "0":
 			return Level.LOW
-		"medium", "1":
+		"medium", "balanced", "1":
 			return Level.MEDIUM
-		"high", "2":
+		"high", "ultra", "2":
 			return Level.HIGH
-		# Legacy names kept for QA scripts and old shortcuts.
 		"ufds", "3":
 			return Level.HIGH
 		"competitive", "120fps", "120", "4", \
@@ -111,7 +101,6 @@ static func level() -> int:
 		var settings: Dictionary = raw_settings if raw_settings is Dictionary else {}
 		if settings.has("quality"):
 			var q := int(settings["quality"])
-			# Configs from the 7-preset builds: UFDS -> HIGH, the rest -> LOW.
 			if q > Level.HIGH:
 				q = Level.HIGH if q == 3 else Level.LOW
 			return clampi(q, Level.LOW, Level.HIGH)
@@ -122,10 +111,6 @@ static func get_active_level() -> int:
 	return level()
 
 
-## True whenever the current run cannot execute the screen-space stack or
-## volumetric fog: the Mobile renderer, the forced phone UI skin, Android/iOS
-## or an explicit iOS build.  Every effect gate in this file uses it so a HIGH
-## preset on a phone still never re-enables SSAO/SSIL/SSR/SDFGI.
 static func is_mobile_renderer() -> bool:
 	return RenderingServer.get_current_rendering_method() == "mobile" \
 			or MenuUI.is_mobile_ui() or OS.has_feature("mobile") \
@@ -155,8 +140,6 @@ static func level_name_ua(lvl: int) -> String:
 	return NAMES[clampi(lvl, 0, NAMES.size() - 1)]
 
 
-## Localized preset name for UI/logs.  NAMES stays the Ukrainian source so QA
-## scripts keep a stable, locale-independent value.
 static func level_name(lvl: int) -> String:
 	return MenuUI.translate_text(level_name_ua(lvl))
 
@@ -165,54 +148,261 @@ static func target_fps_cap() -> int:
 	return 45 if is_eco_mode() else 60
 
 
+static func _desktop_settings() -> Dictionary:
+	var g := Engine.get_main_loop() as SceneTree
+	if g != null and g.root.has_node("Graphics"):
+		var raw_settings = g.root.get_node("Graphics").get("graphics_settings")
+		if raw_settings is Dictionary:
+			return raw_settings as Dictionary
+	return {}
+
+
+static func _is_integrated_desktop_gpu() -> bool:
+	if is_mobile_renderer() or DisplayServer.get_name() == "headless":
+		return false
+	var adapter := RenderingServer.get_video_adapter_name().to_lower()
+	if adapter.is_empty():
+		return false
+	if adapter.contains("nvidia") or adapter.contains("geforce") \
+			or adapter.contains("rtx") or adapter.contains("gtx") \
+			or adapter.contains("quadro") or adapter.contains("radeon rx") \
+			or adapter.contains("intel(r) arc") or adapter.contains("apple m"):
+		return false
+	return adapter.contains("intel") or adapter.contains("uhd") or adapter.contains("hd graphics") \
+			or adapter.contains("iris") or adapter.contains("vega") or adapter.contains("llvmpipe") \
+			or adapter.contains("swiftshader") or adapter.contains("microsoft basic") \
+			or adapter.contains("radeon")
+
+
+static func pc_profile() -> String:
+	var env := OS.get_environment("DRONE_QUALITY").strip_edges().to_lower()
+	if not env.is_empty():
+		match env:
+			"ultra", "3":
+				return "ultra"
+			"high", "2":
+				return "high"
+			"medium", "balanced", "1":
+				return "balanced"
+			"low", "performance", "0":
+				return "performance"
+	var s := _desktop_settings()
+	var p := str(s.get("pc_profile", "")).strip_edges().to_lower()
+	if p in ["performance", "balanced", "high", "ultra", "custom"]:
+		return p
+	match level():
+		Level.LOW: return "performance"
+		Level.HIGH: return "high"
+		_: return "balanced"
+
+
 static func params() -> Dictionary:
-	# Return a mutable copy: const preset dictionaries are read-only in Godot
-	# 4.6, and apply_environment() adjusts ssao/ssil/fog for the Mobile
-	# renderer.  Mutating the const directly raised "Dictionary is in
-	# read-only state" on iOS.
 	var p: Dictionary = PRESETS[level()].duplicate(true)
 	var eco := is_eco_mode()
 	p["eco_mode"] = eco
-	# Phone profile preserves high-quality materials and near-field shadows,
-	# while limiting fill-rate/foliage and keeping costly post effects off.
-	# The governor changes only 3D scale; the HUD remains at native resolution.
+	p["fog"] = true
+	p["reflections"] = 1
+	p["water_quality"] = 1
+	p["grass_quality"] = 2
+	p["particles"] = 1
+	p["texture_quality"] = 2
+	p["fpv_optics"] = not eco
+	p["view_distance"] = 1.0
 	var mobile := is_mobile_renderer()
 	if mobile:
 		p["mobile_profile"] = true
-		# Smooth 60 Hz (or 45 Hz Eco) pacing on phones; only the internal 3D scale
-		# adapts, so texture resolution and PBR/lighting quality are unchanged.
+		p["scaling"] = "bilinear"
 		var mobile_target := 45.0 if eco else 60.0
 		match level():
 			Level.LOW:
 				p.merge({"scale_3d": 0.67, "min_scale": 0.45, "max_scale": 0.80,
 					"fsr_sharpness": 0.85,
 					"adaptive": true, "target_fps": mobile_target,
-					"grass_count": 1100, "grass_range": 18.0,
+					"grass_count": 1100, "grass_range": 18.0, "grass_quality": 1,
 					"veg_range": 520.0, "veg_density": 0.48, "mesh_lod": 1.8,
 					"shadow_splits": 2, "shadow_distance": 85.0, "shadow_atlas": 1024,
 					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+					"water_quality": 0, "reflections": 1, "particles": 0,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": false, "fxaa": false}, true)
 			Level.MEDIUM:
 				p.merge({"scale_3d": 0.75, "min_scale": 0.55, "max_scale": 0.82,
 					"adaptive": true, "target_fps": mobile_target,
-					"grass_count": 1600, "grass_range": 22.0,
+					"grass_count": 1600, "grass_range": 22.0, "grass_quality": 2,
 					"veg_range": 680.0, "veg_density": 0.60, "mesh_lod": 1.35,
 					"shadow_splits": 2, "shadow_distance": 115.0, "shadow_atlas": 1024,
 					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
-					"msaa": Viewport.MSAA_DISABLED,
+					"msaa": Viewport.MSAA_DISABLED, "water_quality": 1, "reflections": 1,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": false, "fxaa": false}, true)
 			Level.HIGH:
 				p.merge({"scale_3d": 0.80, "min_scale": 0.58, "max_scale": 0.86,
 					"adaptive": true, "target_fps": mobile_target,
-					"grass_count": 2100, "grass_range": 26.0,
+					"grass_count": 2100, "grass_range": 26.0, "grass_quality": 2,
 					"veg_range": 780.0, "veg_density": 0.70, "mesh_lod": 1.15,
 					"shadow_splits": 2, "shadow_distance": 135.0, "shadow_atlas": 1024,
 					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
-					"msaa": Viewport.MSAA_DISABLED,
+					"msaa": Viewport.MSAA_DISABLED, "water_quality": 2, "reflections": 2,
 					"ssao": false, "ssil": false, "volumetric_fog": false,
 					"glow": false, "fxaa": false}, true)
+	else:
+		var s := _desktop_settings()
+		var prof := pc_profile()
+		var is_igpu := _is_integrated_desktop_gpu()
+		var env_override := not OS.get_environment("DRONE_QUALITY").strip_edges().is_empty()
+		p["pc_profile"] = prof
+		match prof:
+			"performance":
+				p.merge({
+					"scale_3d": 0.75, "min_scale": 0.55, "max_scale": 0.88,
+					"adaptive": true, "scaling": "bilinear",
+					"msaa": 0, "fxaa": false,
+					"ssao": false, "ssil": false, "volumetric_fog": false, "glow": false,
+					"shadows": true, "shadow_splits": 2, "shadow_distance": 75.0,
+					"shadow_atlas": 1024, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW,
+					"grass_count": 1200, "grass_range": 22.0, "grass_quality": 1,
+					"veg_range": 620.0, "veg_density": 0.72, "mesh_lod": 1.65,
+					"water_quality": 0, "reflections": 1, "particles": 0,
+					"texture_quality": 1, "view_distance": 0.85, "fpv_optics": false,
+				}, true)
+			"balanced":
+				p.merge({
+					"scale_3d": 0.80 if is_igpu else 0.90,
+					"min_scale": 0.60 if is_igpu else 0.72,
+					"max_scale": 0.95 if is_igpu else 1.0,
+					"adaptive": is_igpu,
+					"scaling": "bilinear" if is_igpu else "fsr",
+					"msaa": 0, "fxaa": true,
+					"ssao": not is_igpu, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
+					"ssil": false, "volumetric_fog": false, "glow": not is_igpu,
+					"shadows": true, "shadow_splits": 2 if is_igpu else 4,
+					"shadow_distance": 115.0 if is_igpu else 165.0,
+					"shadow_atlas": 1024 if is_igpu else 2048,
+					"soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW if is_igpu else RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+					"grass_count": 2200 if is_igpu else 3000, "grass_range": 28.0, "grass_quality": 2,
+					"veg_range": 780.0 if is_igpu else 880.0, "veg_density": 0.88 if is_igpu else 1.0,
+					"mesh_lod": 1.25 if is_igpu else 0.95,
+					"water_quality": 1 if is_igpu else 2,
+					"reflections": 1 if is_igpu else 2,
+					"particles": 1, "texture_quality": 2, "view_distance": 1.0,
+					"fpv_optics": not is_igpu,
+				}, true)
+			"high":
+				p.merge({
+					"scale_3d": 1.0, "min_scale": 0.80, "max_scale": 1.0,
+					"adaptive": false, "scaling": "fsr",
+					"msaa": 0, "fxaa": true,
+					"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
+					"ssao_radius": 1.35, "ssao_intensity": 1.45,
+					"ssil": false, "volumetric_fog": false, "glow": true,
+					"shadows": true, "shadow_splits": 4, "shadow_distance": 220.0,
+					"shadow_atlas": 2048, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
+					"grass_count": 3600, "grass_range": 38.0, "grass_quality": 3,
+					"veg_range": 1040.0, "veg_density": 1.05, "mesh_lod": 0.75,
+					"water_quality": 2, "reflections": 2, "particles": 2,
+					"texture_quality": 2, "view_distance": 1.1, "fpv_optics": true,
+				}, true)
+			"ultra":
+				p.merge({
+					"scale_3d": 1.0, "min_scale": 0.85, "max_scale": 1.0,
+					"adaptive": false, "scaling": "fsr",
+					"msaa": 1, "fxaa": false,
+					"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
+					"ssao_radius": 1.45, "ssao_intensity": 1.60,
+					"ssil": true, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_LOW,
+					"ssil_radius": 4.2, "ssil_intensity": 0.75,
+					"volumetric_fog": true, "volumetric_density": 0.0012, "glow": true,
+					"shadows": true, "shadow_splits": 4, "shadow_distance": 300.0,
+					"shadow_atlas": 4096, "soft_shadow": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
+					"grass_count": 4600, "grass_range": 48.0, "grass_quality": 3,
+					"veg_range": 1280.0, "veg_density": 1.15, "mesh_lod": 0.55,
+					"water_quality": 2, "reflections": 2, "particles": 2,
+					"texture_quality": 3, "view_distance": 1.25, "fpv_optics": true,
+				}, true)
+		if not env_override and not s.is_empty():
+			var user_res := clampf(float(s.get("resolution", "100")) / 100.0, 0.5, 1.0)
+			p["scale_3d"] = user_res
+			if bool(s.get("dynamic_resolution", p["adaptive"])):
+				p["adaptive"] = true
+				p["min_scale"] = minf(user_res, clampf(user_res - 0.20, 0.50, 0.85))
+				p["max_scale"] = maxf(user_res, minf(user_res + 0.12, 1.0))
+			else:
+				p["adaptive"] = false
+				p["min_scale"] = user_res
+				p["max_scale"] = user_res
+			var um := str(s.get("upscaling_mode", p.get("scaling", "bilinear"))).to_lower()
+			if um in ["bilinear", "fsr1", "fsr", "fsr2"]:
+				p["scaling"] = "fsr" if um == "fsr1" else um
+			var aa := str(s.get("aa_mode", "off")).to_lower()
+			match aa:
+				"fxaa":
+					p["fxaa"] = true
+					p["msaa"] = Viewport.MSAA_DISABLED
+				"msaa_2x":
+					p["fxaa"] = false
+					p["msaa"] = Viewport.MSAA_2X
+				"msaa_4x":
+					p["fxaa"] = false
+					p["msaa"] = Viewport.MSAA_4X
+				_:
+					p["fxaa"] = false
+					p["msaa"] = Viewport.MSAA_DISABLED
+			var sh_tier := int(s.get("shadows", 1))
+			if sh_tier <= 0:
+				p["shadows"] = false
+			else:
+				p["shadows"] = true
+				match sh_tier:
+					1:
+						p["shadow_splits"] = 2
+						p["shadow_atlas"] = 1024
+						p["soft_shadow"] = RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW
+					2:
+						p["shadow_splits"] = 2 if is_igpu else 4
+						p["shadow_atlas"] = 1024 if is_igpu else 2048
+						p["soft_shadow"] = RenderingServer.SHADOW_QUALITY_SOFT_LOW
+					3:
+						p["shadow_splits"] = 4
+						p["shadow_atlas"] = 2048
+						p["soft_shadow"] = RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM
+					_:
+						p["shadow_splits"] = 4
+						p["shadow_atlas"] = 4096
+						p["soft_shadow"] = RenderingServer.SHADOW_QUALITY_SOFT_HIGH
+			var user_sdist := float(s.get("shadow_distance", 0.0))
+			if user_sdist > 20.0:
+				p["shadow_distance"] = clampf(user_sdist, 50.0, 360.0)
+			var user_lod := float(s.get("lod_detail", 0.0))
+			if user_lod > 0.1:
+				p["mesh_lod"] = clampf(user_lod, 0.45, 2.6)
+			p["view_distance"] = clampf(float(s.get("view_distance", p["view_distance"])), 0.65, 1.35)
+			p["veg_range"] = float(p["veg_range"]) * float(p["view_distance"])
+			p["veg_density"] = clampf(float(s.get("vegetation_density", p["veg_density"])), 0.45, 1.25)
+			p["grass_quality"] = clampi(int(s.get("grass_quality", p["grass_quality"])), 0, 3)
+			if int(p["grass_quality"]) == 0:
+				p["grass_count"] = 0
+				p["grass_range"] = 0.0
+			else:
+				var gmults := [0.0, 0.65, 1.0, 1.35]
+				var gmult := float(gmults[int(p["grass_quality"])])
+				p["grass_range"] = clampf(float(p["grass_range"]) * gmult, 14.0, 56.0)
+			p["water_quality"] = clampi(int(s.get("water_quality", p["water_quality"])), 0, 2)
+			p["reflections"] = clampi(int(s.get("reflections", p["reflections"])), 0, 2)
+			p["ssao"] = bool(s.get("ssao", p["ssao"]))
+			p["ssil"] = bool(s.get("ssil", p["ssil"]))
+			p["fog"] = bool(s.get("fog", true))
+			p["volumetric_fog"] = bool(s.get("volumetric_fog", p["volumetric_fog"]))
+			p["glow"] = bool(s.get("glow", p["glow"]))
+			p["particles"] = clampi(int(s.get("particles", p["particles"])), 0, 2)
+			p["motion_blur"] = clampf(float(s.get("motion_blur", 0.0)), 0.0, 0.75)
+			p["fpv_optics"] = bool(s.get("fpv_optics", p["fpv_optics"]))
+			p["texture_quality"] = clampi(int(s.get("texture_quality", p["texture_quality"])), 0, 3)
+		var fps_cap := int(s.get("fps_limit", 60))
+		if fps_cap > 0:
+			p["target_fps"] = float(fps_cap)
+		else:
+			var disp_hz := DisplayServer.screen_get_refresh_rate()
+			p["target_fps"] = clampf(disp_hz if disp_hz >= 30.0 else 60.0, 60.0, 144.0)
 	if is_eco_mode():
 		var eco_scale := 0.75
 		var eco_min := 0.60
@@ -240,6 +430,9 @@ static func params() -> Dictionary:
 			"volumetric_fog": false,
 			"glow": false,
 			"motion_blur": 0.0,
+			"fpv_optics": false,
+			"reflections": 1,
+			"particles": 0,
 			"shadow_splits": 2,
 			"shadow_atlas": 1024,
 			"shadow_distance": minf(float(p.get("shadow_distance", 90.0)), 80.0),
@@ -250,7 +443,6 @@ static func params() -> Dictionary:
 			"mesh_lod": float(p.get("mesh_lod", 1.0)) + 0.35,
 			"world_detail_factor": float(p.get("world_detail_factor", 0.35)) * 0.75,
 		}, true)
-	# QA switches used by the FPS benchmark to isolate expensive passes.
 	if OS.has_environment("QA_NO_FOG"):
 		p = p.duplicate(true)
 		p["volumetric_fog"] = false
@@ -283,7 +475,6 @@ static func get_value(key: String, fallback: Variant = null) -> Variant:
 	return params().get(key, fallback)
 
 
-## QA-only switch used to A/B FSR 1.0 and FSR 2.2 without editing the preset.
 static func scaling_mode() -> Viewport.Scaling3DMode:
 	var env := OS.get_environment("QA_SCALING_MODE").to_lower()
 	if env == "fsr2":
@@ -292,19 +483,16 @@ static func scaling_mode() -> Viewport.Scaling3DMode:
 		return Viewport.SCALING_3D_MODE_BILINEAR
 	if env == "fsr":
 		return Viewport.SCALING_3D_MODE_FSR
-	# FSR is a Forward+ feature; on the Mobile renderer Godot logs a warning
-	# and ignores it.  Bilinear keeps the internal-resolution saving (the
-	# single most important mobile FPS lever) without the warning.
 	if RenderingServer.get_current_rendering_method() == "mobile":
 		return Viewport.SCALING_3D_MODE_BILINEAR
-	# Per-preset upscaler.  Bilinear is ~9% faster than FSR1 on the Intel UHD
-	# target; the low-end profile takes it because frame rate is the goal.
-	if String(params().get("scaling", "fsr")) == "bilinear":
+	var mode_str := String(params().get("scaling", "bilinear")).to_lower()
+	if mode_str == "fsr2":
+		return Viewport.SCALING_3D_MODE_FSR2
+	if mode_str == "bilinear":
 		return Viewport.SCALING_3D_MODE_BILINEAR
 	return Viewport.SCALING_3D_MODE_FSR
 
 
-## Viewport-level settings: internal 3D resolution + FSR upscale and AA.
 static func apply_viewport(vp: Viewport) -> void:
 	if vp == null:
 		return
@@ -326,10 +514,12 @@ static func apply_viewport(vp: Viewport) -> void:
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if use_fxaa \
 			else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.use_taa = false
-	vp.mesh_lod_threshold = p["mesh_lod"]
-	# Lower-cost global effect quality; half-size SSAO/SSIL are visually
-	# indistinguishable for soft contact shadows.
+	vp.mesh_lod_threshold = float(p["mesh_lod"])
+	vp.use_occlusion_culling = true
 	if not is_mobile_renderer():
+		var tq := clampi(int(p.get("texture_quality", 2)), 0, 3)
+		var mip_biases := [0.90, 0.35, 0.0, -0.25]
+		vp.texture_mipmap_bias = float(mip_biases[tq])
 		RenderingServer.environment_set_ssao_quality(p["ssao_quality"], true, 0.5, 2, 50.0, 300.0)
 		RenderingServer.environment_set_ssil_quality(
 				p.get("ssil_quality", RenderingServer.ENV_SSIL_QUALITY_LOW),
@@ -339,7 +529,10 @@ static func apply_viewport(vp: Viewport) -> void:
 		else:
 			RenderingServer.environment_set_volumetric_fog_volume_size(48, 32)
 		RenderingServer.environment_set_volumetric_fog_filter_active(true)
-	# Reapplying global shadow filters invalidates mobile pipeline specializations.
+	if DisplayServer.get_name() != "headless":
+		var want_measure := bool(p.get("adaptive", false)) \
+				or bool(_desktop_settings().get("perf_overlay", false))
+		RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), want_measure)
 	var shadow_settings := [p["shadow_atlas"], p["soft_shadow"]]
 	if not is_mobile_renderer() or shadow_settings != _last_shadow_settings:
 		_last_shadow_settings = shadow_settings
@@ -348,32 +541,17 @@ static func apply_viewport(vp: Viewport) -> void:
 		RenderingServer.positional_soft_shadow_filter_set_quality(p["soft_shadow"])
 
 
-## Static sky shared by the presets.  The cloud panorama is baked to a texture
-## once, so the sky costs a single cubemap sample instead of running the
-## procedural cloud shader and regenerating the radiance map every frame.
-##
-## Desktop MEDIUM/HIGH use the 4K panorama with the distant ridge silhouette:
-## the extra aerial depth is the single strongest "expensive look" cue on the
-## horizon and costs no per-frame work once the radiance cubemap is baked.
-## Desktop LOW and every phone profile keep the compact 2K panorama to save
-## memory and bandwidth on the target hardware.
 static var _static_sky_materials: Dictionary = {}
 
-## Golden-hour grade of the same baked panoramas (tools/grade_mobile_sky.py).
-## The original midday textures are kept in the repo as the source of truth.
 const SKY_PANORAMA_HI := "res://Assets/textures/sky_mountains_golden.png"
 const SKY_PANORAMA_COMPACT := "res://Assets/textures/sky_static_golden.png"
-## Crisp daylight art-direction preset for Mobile & Desktop forward rendering.
-const DAYLIGHT_SUN_COLOR := Color(1.0, 0.957, 0.878, 1.0) # #FFF4E0
+const DAYLIGHT_SUN_COLOR := Color(1.0, 0.957, 0.878, 1.0)
 const DAYLIGHT_SUN_ENERGY := 1.85
-const DAYLIGHT_FOG_COLOR := Color(0.722, 0.812, 0.878, 1.0) # #B8CFE0
+const DAYLIGHT_FOG_COLOR := Color(0.722, 0.812, 0.878, 1.0)
 const DAYLIGHT_SKY_CONTRIBUTION := 0.80
 const DAYLIGHT_AMBIENT_ENERGY := 0.78
 const DAYLIGHT_CONTRAST := 1.06
 const DAYLIGHT_SATURATION := 1.12
-## Azimuth of the baked sun glow measured from +Z toward +X.  Godot's
-## equirectangular sky maps u=0 to -Z, u=0.25 to +X and u=0.5 to +Z, so the
-## 4K panorama's glow at u=0.17 sits at 118.8 degrees.
 const SKY_SUN_AZIMUTH_HI := 118.8
 const SKY_SUN_AZIMUTH_COMPACT := 298.8
 
@@ -400,10 +578,6 @@ static func _get_static_sky() -> PanoramaSkyMaterial:
 	return _static_sky_materials.get(key, null)
 
 
-## Puts the baked sun glow in the same world direction as the map's key light.
-## Shadows, terrain highlights and the glow in the sky then agree, which is the
-## detail that makes a baked panorama read as a real sky instead of wallpaper.
-## Called by BigLevel after it applies its per-map sun rotation.
 static func align_sky_to_sun(env: Environment, sun: DirectionalLight3D) -> void:
 	if env == null or env.sky == null or sun == null:
 		return
@@ -429,11 +603,8 @@ static func _apply_static_sky(env: Environment) -> void:
 	env.background_energy_multiplier = 1.08 if _is_phone_profile() else 1.04
 	env.sky.sky_material = mat
 	env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
-	# Default orientation until the map aligns the glow with its own key light.
 	env.sky_rotation.y = deg_to_rad(52.0 - sun_az)
 	env.sky.set_meta("lowspec_sky_sun_azimuth", sun_az)
-	# Baked sky radiance ambient (0 SSAO/GI per-frame cost): shadows receive cool
-	# sky-dome blue instead of flat grey-blue, while metal & roofs reflect sky.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_color = Color(0.68, 0.78, 0.90)
 	env.ambient_light_sky_contribution = DAYLIGHT_SKY_CONTRIBUTION
@@ -493,34 +664,67 @@ static func apply_selective_glow(env: Environment, allow_glow: bool) -> void:
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 
 
-static func _restore_sky(env: Environment) -> void:
-	if env == null or env.sky == null:
+## Authoritative post-grade screen-space & desktop feature enforcement.
+## Called at the end of per-map atmosphere grading so Mobile/iOS always obeys
+## Hard Rule 1 while Desktop High/Ultra/Custom enable SSAO/SSIL/VolumetricFog/Glow cleanly.
+static func apply_post_grade_effects(env: Environment, sun: DirectionalLight3D = null) -> void:
+	if env == null:
 		return
-	if env.sky.has_meta("lowspec_sky_backup"):
-		env.sky.sky_material = env.sky.get_meta("lowspec_sky_backup")
-		env.sky.process_mode = int(env.sky.get_meta("lowspec_sky_process",
-				Sky.PROCESS_MODE_AUTOMATIC))
-		if env.sky.has_meta("lowspec_sky_rot"):
-			env.sky_rotation = env.sky.get_meta("lowspec_sky_rot")
-			env.sky.remove_meta("lowspec_sky_rot")
-		env.sky.remove_meta("lowspec_sky_backup")
-		env.sky.remove_meta("lowspec_sky_process")
-		env.sky.remove_meta("lowspec_sky_sun_azimuth")
+	var p := params()
+	var mobile := is_mobile_renderer()
+	var eco := is_eco_mode()
+	env.sdfgi_enabled = false
+	env.ssr_enabled = false
+	var allow_fog := bool(p.get("fog", true))
+	if not allow_fog:
+		env.fog_enabled = false
+	var refl_lvl := clampi(int(p.get("reflections", 1)), 0, 2)
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if refl_lvl == 0 \
+			else Environment.REFLECTION_SOURCE_SKY
+	if mobile or eco:
+		env.ssao_enabled = false
+		env.ssil_enabled = false
+		env.volumetric_fog_enabled = false
+		env.volumetric_fog_density = 0.0
+		if sun != null:
+			sun.light_volumetric_fog_energy = 0.0
+		apply_selective_glow(env, (not eco) and bool(p.get("glow", false)) and level() >= Level.MEDIUM)
+		return
+	env.ssao_enabled = bool(p.get("ssao", false))
+	if env.ssao_enabled:
+		env.ssao_radius = float(p.get("ssao_radius", 1.35))
+		env.ssao_intensity = float(p.get("ssao_intensity", 1.45))
+		env.ssao_power = 1.5
+		env.ssao_detail = 0.55
+		env.ssao_horizon = 0.06
+	env.ssil_enabled = bool(p.get("ssil", false))
+	if env.ssil_enabled:
+		env.ssil_radius = float(p.get("ssil_radius", 4.2))
+		env.ssil_intensity = float(p.get("ssil_intensity", 0.75))
+	var want_vf := bool(p.get("volumetric_fog", false)) and allow_fog
+	env.volumetric_fog_enabled = want_vf
+	if want_vf:
+		env.volumetric_fog_density = float(p.get("volumetric_density", 0.0012))
+		env.volumetric_fog_length = 650.0
+		env.volumetric_fog_albedo = env.fog_light_color
+		env.volumetric_fog_anisotropy = 0.60
+		env.volumetric_fog_sky_affect = 0.12
+		if sun != null:
+			sun.light_volumetric_fog_energy = 2.6
+	else:
+		env.volumetric_fog_density = 0.0
+		if sun != null:
+			sun.light_volumetric_fog_energy = 0.0
+	apply_selective_glow(env, bool(p.get("glow", false)))
 
 
-## Environment-level settings. Expensive effects are swapped for cheap
-## look-alikes instead of just being switched off.
 static func apply_environment(env: Environment) -> void:
 	if env == null:
 		return
 	var p := params()
-	# Cover the real Mobile renderer, the forced mobile UI skin and iOS itself:
-	# none of them implements the screen-space stack or volumetric fog.
 	var mobile := is_mobile_renderer()
 	var eco := is_eco_mode()
 	if mobile or eco:
-		# The Mobile renderer (and Eco mode) keeps the screen-space stack and
-		# volumetric fog disabled to save GPU bandwidth and prevent throttling.
 		p["ssao"] = false
 		p["ssil"] = false
 		p["volumetric_fog"] = false
@@ -529,58 +733,9 @@ static func apply_environment(env: Environment) -> void:
 		env.volumetric_fog_enabled = false
 		env.sdfgi_enabled = false
 		env.ssr_enabled = false
-	# Every preset now uses the same baked mountain panorama: the look is part
-	# of the art direction and the per-frame cost is a single cubemap sample.
-	var use_static_sky := true
-	if use_static_sky:
-		_apply_static_sky(env)
-	else:
-		_restore_sky(env)
-	if not mobile and not eco:
-		env.ssao_enabled = p["ssao"]
-		env.ssao_radius = float(p.get("ssao_radius", 1.35))
-		env.ssao_intensity = float(p.get("ssao_intensity", 1.45))
-		env.ssao_power = 1.5
-		env.ssao_detail = 0.55
-		env.ssao_horizon = 0.06
-		env.ssil_enabled = p["ssil"]
-		env.ssil_radius = float(p.get("ssil_radius", 4.5))
-		env.ssil_intensity = float(p.get("ssil_intensity", 0.75)) if p["ssil"] else 0.0
-		env.volumetric_fog_enabled = p["volumetric_fog"]
+	_apply_static_sky(env)
 	apply_daylight_preset(env)
-	if mobile or eco:
-		# Subtle high-threshold selective bloom only on MEDIUM/HIGH when Eco mode is off.
-		apply_selective_glow(env, (not eco) and bool(p["glow"]) and get_active_level() != Level.LOW)
-	else:
-		env.fog_sun_scatter = 0.30
-		apply_selective_glow(env, bool(p["glow"]))
-	if p["volumetric_fog"]:
-		# Height fog over the steppe: dense near the ground, thin at altitude,
-		# 650 m of volumetric haze and crisp god rays through tree lines.
-		env.volumetric_fog_density = float(p.get("volumetric_density", 0.0011))
-		env.volumetric_fog_length = 650.0
-		env.volumetric_fog_albedo = DAYLIGHT_FOG_COLOR
-		env.volumetric_fog_anisotropy = 0.62
-		env.volumetric_fog_sky_affect = 0.12
-		env.fog_enabled = true
-		env.fog_light_color = DAYLIGHT_FOG_COLOR
-		env.fog_density = 0.00020
-		env.fog_aerial_perspective = 0.62
-		env.fog_height = 18.0
-		env.fog_height_density = 0.0018
-	if not p["volumetric_fog"]:
-		# Crisp light-blue aerial perspective without murky haze on LOW/Mobile.
-		env.fog_enabled = true
-		env.fog_light_color = DAYLIGHT_FOG_COLOR
-		env.fog_light_energy = 1.0
-		env.fog_density = 0.00024
-		env.fog_aerial_perspective = 0.62
-		env.fog_sky_affect = 0.22
-		env.fog_height = 18.0
-		env.fog_height_density = 0.0018
-	# SDFGI / reflections are never needed for this outdoor scene.
-	env.sdfgi_enabled = false
-	env.ssr_enabled = false
+	apply_post_grade_effects(env)
 	if OS.has_environment("QA_SKY_INCREMENTAL") and env.sky != null:
 		env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	if OS.has_environment("QA_FLAT_SKY"):
@@ -596,19 +751,17 @@ static func apply_sun(sun: DirectionalLight3D) -> void:
 	if sun == null:
 		return
 	var p := params()
-	sun.shadow_enabled = p["shadows"]
-	# Slight bias/normal-bias kills the acne on the merged terrain without
-	# visible peter-panning at FPV distances.
+	sun.shadow_enabled = bool(p.get("shadows", true)) and not OS.has_environment("QA_NO_SHADOW")
 	sun.shadow_bias = 0.028
 	sun.shadow_normal_bias = 1.15
 	var d := float(p["shadow_distance"])
 	sun.directional_shadow_max_distance = d
 	var cur_lvl := level()
-	# Focus peak shadow-atlas texel density on the near 0-28 m FPV flight corridor
-	# (24 m on LOW, 28 m on MEDIUM/HIGH) instead of stretching split_1 thinly.
 	var near_m := 24.0 if cur_lvl == Level.LOW else 28.0
 	var two_split_1 := clampf(near_m / maxf(d, 1.0), 0.16, 0.36)
 	match int(p["shadow_splits"]):
+		1:
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 		2:
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			sun.directional_shadow_split_1 = two_split_1
@@ -617,20 +770,17 @@ static func apply_sun(sun: DirectionalLight3D) -> void:
 			sun.directional_shadow_split_1 = clampf(16.0 / maxf(d, 1.0), 0.08, 0.24)
 			sun.directional_shadow_split_2 = clampf(54.0 / maxf(d, 1.0), 0.26, 0.52)
 			sun.directional_shadow_split_3 = clampf(120.0 / maxf(d, 1.0), 0.56, 0.85)
-	# FPV cascade profile: 0-28 m near flight/obstacles/trees, mid range trenches
-	# and structures, outer falloff covered by contact shadows and height fog.
-	var is_mobile_sun := is_mobile_renderer() or is_eco_mode()
-	if cur_lvl == Level.HIGH and not is_eco_mode():
-		sun.directional_shadow_blend_splits = not is_mobile_sun
+	var is_mobile_sun := is_mobile_renderer() or is_eco_mode() or _is_integrated_desktop_gpu()
+	if cur_lvl == Level.HIGH and not is_mobile_sun:
+		sun.directional_shadow_blend_splits = true
 		sun.shadow_blur = 1.15
 		sun.directional_shadow_fade_start = 0.85
 	else:
 		sun.directional_shadow_blend_splits = (cur_lvl == Level.MEDIUM and not is_mobile_sun)
 		sun.directional_shadow_fade_start = 0.82
-		sun.shadow_blur = 0.85 if is_eco_mode() else 1.15
+		sun.shadow_blur = 0.85 if is_mobile_sun else 1.10
 
 
-## Applies everything to a running 3D level.
 static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 	if scene_root == null or not scene_root.is_inside_tree():
 		return
@@ -641,27 +791,36 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 	var sun := scene_root.get_node_or_null("Sun") as DirectionalLight3D
 	if sun == null:
 		sun = scene_root.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
-	apply_daylight_preset(world_env.environment if world_env != null else null, sun)
+	if sun != null:
+		sun.light_color = DAYLIGHT_SUN_COLOR
+		sun.light_energy = DAYLIGHT_SUN_ENERGY
 	apply_sun(sun)
 	var cam := scene_root.get_node_or_null("Drone/FPVCamera") as Camera3D
 	if cam != null and cam.environment != null:
 		apply_environment(cam.environment)
 	var p := params()
+	var allow_probes := int(p.get("reflections", 1)) >= 2 and not is_eco_mode()
+	for rp_n in scene_root.find_children("*", "ReflectionProbe", true, false):
+		var rp := rp_n as ReflectionProbe
+		if rp != null:
+			if rp.has_meta("stagger_probe_target_visible"):
+				rp.set_meta("stagger_probe_target_visible", allow_probes)
+			if not allow_probes:
+				rp.visible = false
+	var air_dust := scene_root.get_node_or_null("Drone/FPVCamera/AirDust") as GPUParticles3D
+	if air_dust != null:
+		var part_lvl := int(p.get("particles", 1))
+		air_dust.visible = part_lvl > 0 and not is_eco_mode()
+		air_dust.emitting = air_dust.visible
 	var tree := scene_root.get_tree()
 	var gfx := tree.root.get_node_or_null("Graphics") if tree != null else null
 	if gfx != null and gfx.has_method("update_fps_limit"):
 		gfx.call("update_fps_limit")
 	elif is_eco_mode():
 		Engine.max_fps = 45
-	# Weak-PC profiles tick physics at 60 Hz.  Physics interpolation keeps the
-	# image smooth while the CPU cost of the 120 Hz world tick is halved
-	# (measured on the Intel UHD target: avg +4%, 1% low +20%).  The flight
-	# controller still integrates 8 substeps per tick, i.e. a 480 Hz control
-	# loop, which is well inside the range used by real FPV firmware.
 	var qa_hz := OS.get_environment("DRONE_PHYSICS_HZ")
 	if qa_hz.is_empty():
 		Engine.physics_ticks_per_second = int(p.get("physics_hz", 120))
-	# Optional 720p content-scale path for very slow panels.
 	var win := scene_root.get_window()
 	if win != null:
 		var want_cs := bool(p.get("content_scale", false))
@@ -672,7 +831,7 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 		elif win.content_scale_mode == Window.CONTENT_SCALE_MODE_VIEWPORT:
 			win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 			win.content_scale_size = Vector2i(0, 0)
-	var allow_grass := not scene_root.has_meta("disable_procedural_grass")
+	var allow_grass := (not scene_root.has_meta("disable_procedural_grass")) and int(p.get("grass_quality", 2)) > 0
 	var grass := scene_root.get_node_or_null("DenseGrassFoliage") as MultiMeshInstance3D
 	if grass != null:
 		grass.visible = allow_grass
@@ -685,20 +844,17 @@ static func apply_to_scene(scene_root: Node, _override_lvl: int = -1) -> void:
 		grass_far.visibility_range_end = float(p["grass_range"])
 		grass_far.visibility_range_end_margin = clampf(float(p["grass_range"]) * 0.26, 3.0, 8.0)
 		grass_far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	_apply_multimesh_visibility_recursive(scene_root, float(p["veg_range"]), float(p["grass_range"]))
-	# Re-arm the adaptive resolution when the player switches presets mid-flight.
+	_apply_multimesh_visibility_recursive(scene_root, float(p["veg_range"]), float(p["grass_range"]), int(p.get("grass_quality", 2)))
 	var governor := scene_root.get_node_or_null("PerformanceGovernor")
 	if governor != null and governor.has_method("configure"):
 		governor.configure(p)
-	# Let the map re-apply its per-map fog/ambient after the preset overwrote
-	# the Environment.  Without this a mid-flight quality switch resets every
-	# map to the same global atmosphere.
 	if scene_root.has_method("on_quality_applied"):
 		scene_root.call("on_quality_applied")
-	print("[Quality] preset=", level_name(level()), " eco=", is_eco_mode(), " scale3d=", p["scale_3d"])
+	print("[Quality] preset=", level_name(level()), " profile=", p.get("pc_profile", "mobile"),
+			" eco=", is_eco_mode(), " scale3d=", p["scale_3d"], " adaptive=", p.get("adaptive", false))
 
 
-static func _apply_multimesh_visibility_recursive(root: Node, veg_range: float, grass_range: float) -> void:
+static func _apply_multimesh_visibility_recursive(root: Node, veg_range: float, grass_range: float, grass_quality: int = 2) -> void:
 	if root == null:
 		return
 	var cur_lvl := level()
@@ -712,15 +868,21 @@ static func _apply_multimesh_visibility_recursive(root: Node, veg_range: float, 
 		var mmi := node as MultiMeshInstance3D
 		if mmi.name == "DenseGrassFoliage" or mmi.name == "DenseGrassFar":
 			continue
+		# Static scatter/foliage MultiMeshes never move in physics ticks; disabling
+		# physics interpolation eliminates per-frame interpolation warnings & overhead.
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		if mmi.has_meta("keep_visibility_range"):
 			continue
 		if not mmi.has_meta("_base_vis_range_end"):
 			mmi.set_meta("_base_vis_range_end", mmi.visibility_range_end)
 		var base_vis := float(mmi.get_meta("_base_vis_range_end", 0.0))
 		if String(mmi.name).to_lower().contains("grass"):
+			if grass_quality <= 0:
+				mmi.visible = false
+				continue
+			mmi.visible = true
 			mmi.visibility_range_end = grass_range if base_vis <= 0.0 \
 					else minf(base_vis, maxf(grass_range, base_vis * (0.70 if cur_lvl == Level.LOW else 1.0)))
-			# Clean grass fade-out at the range end instead of a hard pop.
 			if mmi.visibility_range_end > 0.0:
 				mmi.visibility_range_end_margin = clampf(mmi.visibility_range_end * 0.2, 3.0, 10.0)
 				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF

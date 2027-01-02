@@ -240,7 +240,7 @@ static func clear_scatter_near_gates(scatter_node: Node3D, gates_node: Node3D,
 				or String(mmi_node.name).contains("trunk")
 		var tree_h := 20.0 if is_tree else 4.0
 		var mmi_xf := mmi_node.global_transform
-		var cached_meta: Variant = mmi_node.get_meta("instance_transforms", null)
+		var cached_meta: Variant = mmi_node.get_meta("instance_transforms") if mmi_node.has_meta("instance_transforms") else null
 		var cached_list: Array = cached_meta if cached_meta is Array else []
 		var meta_dirty := false
 		for idx in range(mm.instance_count):

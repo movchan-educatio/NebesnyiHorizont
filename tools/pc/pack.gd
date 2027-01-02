@@ -22,8 +22,14 @@ func _initialize() -> void:
 		_scan(folder)
 	_import("icon.png.import")
 	for path in ["icon.png", "default_env.tres", ".godot/global_script_class_cache.cfg",
-			PC + "desktop.tscn", PC + "desktop.gd", PC + "interface.gd", PC + "forest.gd", PC + "gallery.gd", PC + "perf.gd"]:
+			PC + "desktop.tscn", PC + "desktop.gd", PC + "interface.gd", PC + "forest.gd",
+			PC + "gallery.gd", PC + "perf.gd", PC + "pc_graphics_ui.gd", PC + "pc_perf_overlay.gd"]:
 		files[path] = source.path_join(path)
+	var mlod_dir := work.path_join("mlod")
+	if DirAccess.dir_exists_absolute(mlod_dir):
+		for file in DirAccess.get_files_at(mlod_dir):
+			if file.ends_with(".bin"):
+				files[PC + "mlod/" + file] = mlod_dir.path_join(file)
 	files[PC + "forest.res"] = work.path_join("ground/forest.res")
 	var textures := work.path_join("bake/textures")
 	for file in DirAccess.get_files_at(textures):

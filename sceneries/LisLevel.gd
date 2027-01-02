@@ -542,26 +542,11 @@ func _tune_map_environment() -> void:
 		sun.rotation_degrees = Vector3(-23.5, 118.8, 0.0)
 		sun.light_energy = 2.68
 		sun.light_color = Color(1.0, 0.91, 0.75)
-		sun.light_volumetric_fog_energy = 0.0
-		if not OS.has_environment("QA_NO_SHADOW"):
-			if qlevel == QualityManager.Level.LOW or eco or QualityManager.is_mobile_renderer():
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun.directional_shadow_max_distance = 115.0 if (qlevel == QualityManager.Level.LOW or eco) else 140.0
-				sun.directional_shadow_split_1 = 0.26
-				sun.directional_shadow_fade_start = 0.84
-				sun.directional_shadow_blend_splits = false
-			else:
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun.directional_shadow_max_distance = 240.0 if qlevel == QualityManager.Level.HIGH else 220.0
-				sun.directional_shadow_split_1 = 0.11
-				sun.directional_shadow_split_2 = 0.30
-				sun.directional_shadow_split_3 = 0.60
-				sun.directional_shadow_fade_start = 0.86
-				sun.directional_shadow_blend_splits = true
-			sun.shadow_bias = 0.11
-			sun.shadow_normal_bias = 1.65
-			sun.shadow_blur = 0.95
+		QualityManager.apply_sun(sun)
+		sun.shadow_bias = 0.085
+		sun.shadow_normal_bias = 1.45
 		if we != null and we.environment != null:
+			QualityManager.apply_post_grade_effects(we.environment, sun)
 			QualityManager.align_sky_to_sun(we.environment, sun)
 
 	# Cool shadowless alpine sky fill light to lift deep valley shadows into crisp slate-blue.
@@ -601,14 +586,7 @@ func _apply_lis_alpine_grade(env: Environment) -> void:
 	env.adjustment_contrast = 1.09 if _weather != 3 else 1.02
 	env.adjustment_saturation = 1.08 if _weather != 3 else 0.84
 	env.adjustment_color_correction = LisAaaVisualsScript.get_alpine_agx_lut() if _weather != 3 else null
-	# Hard Rule 1: keep all Forward+/heavy screen-space passes strictly disabled on iOS Mobile.
-	env.volumetric_fog_enabled = false
-	env.volumetric_fog_density = 0.0
 	env.fog_height_density = 0.0
-	env.ssr_enabled = false
-	env.sdfgi_enabled = false
-	env.ssil_enabled = false
-	env.ssao_enabled = false
 	if _weather != 3:
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
@@ -620,6 +598,7 @@ func _apply_lis_alpine_grade(env: Environment) -> void:
 		env.fog_sky_affect = 0.22
 	if _is_mobile_runtime() and _weather == 0:
 		preload("res://scripts/util/mobile_daylight.gd").apply(env, "Lis")
+	QualityManager.apply_post_grade_effects(env, get_node_or_null("Sun") as DirectionalLight3D)
 
 
 func _apply_weather() -> void:

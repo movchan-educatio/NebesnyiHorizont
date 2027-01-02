@@ -1,6 +1,7 @@
 extends "res://GUI/mobile/MobileMenu.gd"
 
 const PcPerf := preload("res://tools/pc/perf.gd")
+const PcGraphicsUI := preload("res://tools/pc/pc_graphics_ui.gd")
 const TABS := ["main", "play", "drone", "controls", "rates", "settings"]
 var _icons := {}
 var _nav_layout := ""
@@ -169,8 +170,8 @@ func _build_controls() -> void:
 		return
 	var en := MenuUI.is_english()
 	var kb_lbl := _label(
-		"PC KEYS: WASD / Arrows — Flight · Space — Arm · M — Mode · R — Reset · F/G/V — Payload/Fire · H — OSD · B — Video · Esc — Pause · F11 — Fullscreen" if en
-		else "КЛАВІАТУРА ПК: WASD / Стрілки — Політ · Space — Арм · M — Режим · R — Ресет · F/G/V — Зброя/Скид · H — OSD · B — Камера · Esc — Пауза · F11 — Екран",
+		"PC KEYS: WASD / Arrows — Flight · Space — Arm · M — Mode · R — Reset · F/G/V — Payload/Fire · H — OSD · B — Video · F3 — FPS · Esc — Pause · F11 — Fullscreen" if en
+		else "КЛАВІАТУРА ПК: WASD / Стрілки — Політ · Space — Арм · M — Режим · R — Ресет · F/G/V — Зброя/Скид · H — OSD · B — Камера · F3 — FPS · Esc — Пауза · F11 — Екран",
 		11, VoltThemeScript.YELLOW, VoltThemeScript.font_mono()
 	)
 	kb_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -179,61 +180,11 @@ func _build_controls() -> void:
 
 
 func _build_settings_tab_gfx() -> void:
-	super()
-	var page: Control = _settings_panels["gfx"]
-	var en := MenuUI.is_english()
-	for label in page.find_children("*", "Label", true, false):
-		match label.text:
-			"GRAPHICS & MOBILE OPTIMIZATION", "ГРАФІКА ТА ОПТИМІЗАЦІЯ ДЛЯ iOS":
-				label.text = "GRAPHICS & PERFORMANCE" if en else "ГРАФІКА ТА ПРОДУКТИВНІСТЬ"
-			"3D scale 75–82%, lighter shadows, heavy post-FX & MSAA off, cool iPhone chassis", "Масштаб 3D 75–82%, легші тіні, без важких пост-ефектів та MSAA — холодний корпус":
-				label.text = "Reduces GPU load (45 FPS cap, lighter shadows & scale)" if en \
-						else "Зменшує навантаження на відеокарту (45 FPS, легші тіні та масштаб)"
-		if "АНТИНАГРІВ / ЕКО-РЕЖИМ" in label.text or "ANTI-HEAT / ECO MODE" in label.text:
-			var eco_on := Graphics.is_eco_mode()
-			label.text = ("POWER SAVER / ECO MODE" if en else "ЕКОНОМНИЙ РЕЖИМ (45 FPS)") \
-					+ (("  [ACTIVE]" if en else "  [АКТИВНИЙ]") if eco_on else "")
-		elif "MENU/PAUSE:" in label.text or "МЕНЮ/ПАУЗА:" in label.text:
-			label.text = "F11  ·  Toggle fullscreen   ·   PC Adaptive 60 FPS active on integrated GPU" if en \
-					else "F11  ·  На весь екран / у вікні   ·   Адаптивні 60 FPS для вбудованої графіки"
-	for option in page.find_children("*", "OptionButton", true, false):
-		for i in option.item_count:
-			var caption: String = option.get_item_text(i)
-			if "iPhone" in caption:
-				option.set_item_text(i, "45 (Eco)" if en else "45 (Еко)")
-			elif "ProMotion" in caption:
-				option.set_item_text(i, "120")
-	# Add PC Window Mode dropdown directly into the graphics grid.
-	var grids := page.find_children("*", "GridContainer", true, false)
-	if not grids.is_empty():
-		var grid := grids[0] as GridContainer
-		var wm_row := HBoxContainer.new()
-		wm_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		wm_row.add_child(_label("Window mode:" if en else "Режим вікна:", 17, VoltThemeScript.TEXT))
-		var wm_opt := OptionButton.new()
-		wm_opt.custom_minimum_size = Vector2(_fs(190), _fs(40))
-		_style_option_button(wm_opt)
-		var wm_vals := [Graphics.WindowMode.FULLSCREEN, Graphics.WindowMode.WINDOW, Graphics.WindowMode.BORDERLESS_WINDOW]
-		var wm_labels := ["Fullscreen", "Windowed", "Borderless"] if en else ["Повноекранний", "У вікні", "Без рамки"]
-		for item in wm_labels:
-			wm_opt.add_item(item)
-		var cur_wm := int(Graphics.graphics_settings.get("window_mode", Graphics.WindowMode.FULLSCREEN))
-		var wm_idx := wm_vals.find(cur_wm)
-		if wm_idx < 0:
-			wm_idx = 0 if cur_wm == Graphics.WindowMode.FULLSCREEN_WINDOW else 1
-		wm_opt.selected = wm_idx
-		wm_opt.item_selected.connect(func(idx: int):
-			var chosen: int = int(wm_vals[idx])
-			Graphics.graphics_settings["window_mode"] = chosen
-			Graphics.update_window_mode()
-			if chosen == Graphics.WindowMode.WINDOW:
-				get_window().size = Vector2i(DisplayServer.screen_get_size() * 0.8)
-				get_window().move_to_center()
-			Graphics.save_graphics_settings()
-		)
-		wm_row.add_child(wm_opt)
-		grid.add_child(wm_row)
-		grid.move_child(wm_row, 0)
+	var card := _panel(VoltThemeScript.SURFACE, VoltThemeScript.BORDER, 1, 16)
+	card.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settings_body_container.add_child(card)
+	_settings_panels["gfx"] = card
+	PcGraphicsUI.build_into(card, self)
 
 
 func _on_input_chip_pressed() -> void:
@@ -334,6 +285,17 @@ func _input(event: InputEvent) -> void:
 				overlay.queue_free()
 				accept_event()
 			return
+	var confirm_dlg := get_tree().root.get_node_or_null("PcDisplayConfirmDialog")
+	if confirm_dlg != null:
+		if back:
+			var gfx_page: Control = _settings_panels.get("gfx")
+			var ctrl := gfx_page.get_node_or_null("_PcGraphicsUiCtrl") if gfx_page != null else null
+			if ctrl != null and ctrl.has_method("_revert_display_settings"):
+				ctrl.call("_revert_display_settings")
+			else:
+				confirm_dlg.queue_free()
+			accept_event()
+		return
 	if is_instance_valid(_briefing_modal) and _briefing_modal.visible:
 		if back:
 			_briefing_modal.hide()

@@ -557,6 +557,7 @@ static func _spawn_chunked_mm(parent: Node3D, prefix: String, mesh: Mesh,
 
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "%s_%d_%d" % [prefix, key.x, key.y]
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		mmi.multimesh = mm
 		mmi.position = center
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -583,10 +584,11 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 	var log2_mesh := _load_proto_mesh("dead_tree_trunk_02")
 	var shrub_mesh := _load_proto_mesh("shrub_02")
 
-	var target_ferns := 1250 if is_low else 2200
-	var target_rocks := 460 if is_low else 820
-	var target_logs := 120 if is_low else 220
-	var target_shrubs := 260 if is_low else 480
+	var dens := clampf(float(QualityManager.get_value("veg_density", 1.0)), 0.55, 1.25)
+	var target_ferns := int(roundf(float(1250 if is_low else 2200) * dens))
+	var target_rocks := int(roundf(float(460 if is_low else 820) * dens))
+	var target_logs := int(roundf(float(120 if is_low else 220) * dens))
+	var target_shrubs := int(roundf(float(260 if is_low else 480) * dens))
 
 	var fern_xfs: Array[Transform3D] = []
 	var rock1_xfs: Array[Transform3D] = []
@@ -736,12 +738,12 @@ static func _build_forest_undergrowth(parent: Node3D, map_root: Node3D, water_le
 			Vector3(anc.x, gy - 0.05, anc.y)
 		))
 
-	_spawn_chunked_mm(ug_root, "LisUndergrowth_Ferns", fern_mesh, fern_xfs, 75.0, 96.0 if is_low else 132.0, 24.0)
-	_spawn_chunked_mm(ug_root, "LisUndergrowth_Rocks1", rock1_mesh, rock1_xfs, 95.0, 148.0 if is_low else 192.0, 28.0)
-	_spawn_chunked_mm(ug_root, "LisUndergrowth_Rocks2", rock2_mesh, rock2_xfs, 95.0, 148.0 if is_low else 192.0, 28.0)
-	_spawn_chunked_mm(ug_root, "LisUndergrowth_Logs1", log1_mesh, log1_xfs, 110.0, 158.0 if is_low else 205.0, 28.0)
-	_spawn_chunked_mm(ug_root, "LisUndergrowth_Logs2", log2_mesh, log2_xfs, 110.0, 158.0 if is_low else 205.0, 28.0)
-	_spawn_chunked_mm(ug_root, "LisUndergrowth_Shrubs", shrub_mesh, shrub_xfs, 90.0, 112.0 if is_low else 148.0, 24.0)
+	_spawn_chunked_mm(ug_root, "LisUndergrowth_Ferns", fern_mesh, fern_xfs, 115.0, 96.0 if is_low else 132.0, 24.0)
+	_spawn_chunked_mm(ug_root, "LisUndergrowth_Rocks1", rock1_mesh, rock1_xfs, 130.0, 148.0 if is_low else 192.0, 28.0)
+	_spawn_chunked_mm(ug_root, "LisUndergrowth_Rocks2", rock2_mesh, rock2_xfs, 130.0, 148.0 if is_low else 192.0, 28.0)
+	_spawn_chunked_mm(ug_root, "LisUndergrowth_Logs1", log1_mesh, log1_xfs, 145.0, 158.0 if is_low else 205.0, 28.0)
+	_spawn_chunked_mm(ug_root, "LisUndergrowth_Logs2", log2_mesh, log2_xfs, 145.0, 158.0 if is_low else 205.0, 28.0)
+	_spawn_chunked_mm(ug_root, "LisUndergrowth_Shrubs", shrub_mesh, shrub_xfs, 125.0, 112.0 if is_low else 148.0, 24.0)
 
 
 static func _compute_sun_ray_dir(sun: DirectionalLight3D) -> Vector3:
@@ -915,6 +917,12 @@ static func sync_to_sun_and_quality(map_root: Node3D, sun: DirectionalLight3D,
 		sun_to_sky = sun.global_transform.basis.z.normalized()
 
 	# Sync shader parameters on terrain, river, and dirt trail materials
+	var low_terrain := is_low or QualityManager.pc_profile() == "performance" \
+			or (QualityManager.is_mobile_renderer() and quality_level <= QualityManager.Level.MEDIUM)
+	if not low_terrain and not QualityManager.is_mobile_renderer() and QualityManager.pc_profile() == "balanced":
+		var ad := RenderingServer.get_video_adapter_name().to_lower()
+		low_terrain = ad.contains("intel") or ad.contains("uhd") or ad.contains("iris") \
+				or ad.contains("vega") or (ad.contains("radeon") and not ad.contains("rx"))
 	var terrain := map_root.get_node_or_null("Terrain")
 	if terrain != null:
 		for tname in ["terrain_playable", "terrain_horizon", "terrain_playable_001"]:
@@ -923,6 +931,7 @@ static func sync_to_sun_and_quality(map_root: Node3D, sun: DirectionalLight3D,
 				var tmat := tn.material_override as ShaderMaterial
 				tmat.set_shader_parameter("sun_dir", sun_to_sky)
 				tmat.set_shader_parameter("rain_wetness", rain_wet)
+				tmat.set_shader_parameter("low_cost_mode", low_terrain)
 		var rw := terrain.find_child("river_water", true, false) as MeshInstance3D
 		if rw != null and rw.material_override is ShaderMaterial:
 			var rmat := rw.material_override as ShaderMaterial

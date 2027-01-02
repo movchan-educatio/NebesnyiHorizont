@@ -3,8 +3,24 @@ extends Node3D
 ## no invisible walls between objects. Foliage uses alpha scissor (no shimmer).
 
 const LisRingsScript = preload("res://maps/lis_forest_freestyle/scripts/lis_freestyle_rings.gd")
+const MeshLodBuilderScript := preload("res://scripts/util/mesh_lod_builder.gd")
 const TERRAIN_SHADER := preload("res://maps/lis_forest_freestyle/shaders/lis_terrain.gdshader")
 const RIVER_SHADER := preload("res://maps/lis_forest_freestyle/shaders/lis_river.gdshader")
+
+
+static func _is_low_cost_lis() -> bool:
+	if QualityManager.is_eco_mode() or QualityManager.get_active_level() == QualityManager.Level.LOW:
+		return true
+	if QualityManager.is_mobile_renderer():
+		return QualityManager.get_active_level() <= QualityManager.Level.MEDIUM
+	var prof := QualityManager.pc_profile()
+	if prof == "performance":
+		return true
+	if prof == "balanced":
+		var adapter := RenderingServer.get_video_adapter_name().to_lower()
+		return adapter.contains("intel") or adapter.contains("uhd") or adapter.contains("iris") \
+				or adapter.contains("vega") or (adapter.contains("radeon") and not adapter.contains("rx"))
+	return false
 
 var bodies_created: int = 0
 var _built: bool = false
@@ -237,7 +253,16 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 	_add_scatter_trunk_colliders()
 	var t_trunks := Time.get_ticks_msec() - t_t0
 	_install_shadow_sections("Structures/z02_sawmill_concrete", "MillShadows", BaseMaterial3D.CULL_DISABLED)
-	_install_shadow_sections("Terrain/terrain_playable", "TerrainShadows", BaseMaterial3D.CULL_BACK)
+	var skip_terrain_shadows := QualityManager.is_eco_mode() \
+			or QualityManager.get_active_level() == QualityManager.Level.LOW \
+			or QualityManager.pc_profile() == "performance"
+	if skip_terrain_shadows:
+		var tp_sh := get_node_or_null("Terrain/terrain_playable") as MeshInstance3D
+		if tp_sh != null:
+			tp_sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	else:
+		_install_shadow_sections("Terrain/terrain_playable", "TerrainShadows", BaseMaterial3D.CULL_BACK)
+	_inject_structure_and_freestyle_lods()
 	_finish_collision_build()
 	var t_b3 := Time.get_ticks_msec()
 	print("[LIS-TIMING] async total=%dms pre=%dms mats=%dms walk=%dms trunks=%dms cols=%dms" % [
@@ -334,9 +359,10 @@ func _batch_bank_rocks() -> void:
 		return
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "BankRocksBatched"
+	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = sample_mesh
+	mm.mesh = MeshLodBuilderScript.build_multi_lod_mesh(sample_mesh, [[0.04, 14], [0.12, 8]], 350)
 	mm.instance_count = rocks.size()
 	var inv_t := terrain.global_transform.affine_inverse()
 	# Bank rocks are batched into one MultiMesh, so their visuals lose their
@@ -391,6 +417,7 @@ func _apply_terrain_and_river_shaders() -> void:
 		return
 	var t_mat := ShaderMaterial.new()
 	t_mat.shader = TERRAIN_SHADER
+	t_mat.set_shader_parameter("low_cost_mode", _is_low_cost_lis())
 	t_mat.set_shader_parameter("tex_floor", _stex("res://maps/lis_forest_freestyle/meshes/terrain_forest_ground_04_diff.jpg"))
 	t_mat.set_shader_parameter("tex_moss", _stex("res://maps/lis_forest_freestyle/meshes/terrain_forest_ground_05_diff.jpg"))
 	t_mat.set_shader_parameter("tex_cliff", _stex("res://maps/lis_forest_freestyle/meshes/structures_cliff_side_diff.jpg"))
@@ -436,13 +463,47 @@ func _optimize_freestyle_lods() -> void:
 	var fg := get_node_or_null("FreestyleGeometry")
 	if fg == null:
 		return
+	var vd := float(QualityManager.get_value("view_distance", 1.0))
 	for ch in fg.find_children("FS_*_geo", "MeshInstance3D", true, false):
 		var mi := ch as MeshInstance3D
 		var nm := String(mi.name)
-		mi.visibility_range_end = 320.0 if nm.contains("DIVE") else 240.0
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		mi.visibility_range_end = (350.0 if nm.contains("DIVE") else 270.0) * vd
+		mi.visibility_range_end_margin = 28.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		if nm.contains("SLALOM") or nm.contains("GAP"):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Attaches native Godot 4 per-surface LOD index buffers AFTER trimesh collision
+## baking so close-up Sawmill/Freestyle geometry keeps 100% original detail while
+## distant views drop triangle load dramatically without pop-in or collision drift.
+func _inject_structure_and_freestyle_lods() -> void:
+	var mill := get_node_or_null("Structures/z02_sawmill_concrete") as MeshInstance3D
+	if mill != null and mill.mesh != null:
+		var orig_sh: ArrayMesh = (mill.mesh as ArrayMesh).shadow_mesh if mill.mesh is ArrayMesh else null
+		var lod_mill := MeshLodBuilderScript.build_multi_lod_mesh(
+				mill.mesh, [[0.03, 28], [0.09, 16], [0.20, 10]], 800, 0, "lis_sawmill_v1")
+		if lod_mill != null and lod_mill != mill.mesh:
+			if orig_sh != null and lod_mill.shadow_mesh == null:
+				lod_mill.shadow_mesh = orig_sh
+			mill.mesh = lod_mill
+	var fg := get_node_or_null("FreestyleGeometry")
+	if fg != null:
+		for ch in fg.find_children("FS_*_geo", "MeshInstance3D", true, false):
+			var mi := ch as MeshInstance3D
+			if mi == null or mi.mesh == null:
+				continue
+			# Only decimate genuinely heavy freestyle landmarks (>=12k tris) and cache on disk
+			# so first-time cold load stays fast instead of clustering dozens of medium props.
+			if MeshLodBuilderScript.total_triangle_count(mi.mesh) < 12000:
+				continue
+			var orig_sh: ArrayMesh = (mi.mesh as ArrayMesh).shadow_mesh if mi.mesh is ArrayMesh else null
+			var lod_m := MeshLodBuilderScript.build_multi_lod_mesh(
+					mi.mesh, [[0.04, 18], [0.12, 10]], 12000, 0, "lis_fs_" + String(mi.name))
+			if lod_m != null and lod_m != mi.mesh:
+				if orig_sh != null and lod_m.shadow_mesh == null:
+					lod_m.shadow_mesh = orig_sh
+				mi.mesh = lod_m
 
 func _fix_foliage_materials(node: Node, seen: Dictionary = {}) -> void:
 	var mesh: Mesh = null
@@ -460,28 +521,34 @@ func _fix_foliage_materials(node: Node, seen: Dictionary = {}) -> void:
 					continue
 				seen[mid] = true
 				var nm: String = m.resource_name.to_lower()
+				var trim_foliage := QualityManager.is_eco_mode() \
+						or QualityManager.get_active_level() == QualityManager.Level.LOW \
+						or QualityManager.pc_profile() == "performance"
 				if nm.contains("needle") or nm.contains("fir") or nm.contains("pine"):
 					var card_alb := _stex("res://Assets/cc0_textures/fir_tree_01/lis_fir_branch_card.png")
 					if card_alb != null:
 						m.albedo_texture = card_alb
 					var card_nor := _stex("res://Assets/cc0_textures/fir_tree_01/lis_fir_branch_nor.jpg")
 					if card_nor != null:
-						m.normal_enabled = true
-						m.normal_texture = card_nor
-						m.normal_scale = 0.65
+						m.normal_enabled = not trim_foliage
+						if m.normal_enabled:
+							m.normal_texture = card_nor
+							m.normal_scale = 0.65
 					var card_arm := _stex("res://Assets/cc0_textures/fir_tree_01/lis_fir_branch_arm.jpg")
 					if card_arm != null:
-						m.ao_enabled = true
-						m.ao_texture = card_arm
-						m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-						m.ao_light_affect = 0.45
-						m.roughness_texture = card_arm
+						m.ao_enabled = not trim_foliage
+						if m.ao_enabled:
+							m.ao_texture = card_arm
+							m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+							m.ao_light_affect = 0.45
+						m.roughness_texture = null if trim_foliage else card_arm
 						m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
 					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 					m.alpha_scissor_threshold = 0.42
 					m.cull_mode = BaseMaterial3D.CULL_DISABLED
-					m.backlight_enabled = true
-					m.backlight = Color(0.28, 0.38, 0.18)
+					m.backlight_enabled = not trim_foliage
+					if m.backlight_enabled:
+						m.backlight = Color(0.28, 0.38, 0.18)
 					m.metallic = 0.0
 					m.metallic_specular = 0.12
 					m.roughness = 0.92
@@ -499,8 +566,9 @@ func _fix_foliage_materials(node: Node, seen: Dictionary = {}) -> void:
 					m.cull_mode = BaseMaterial3D.CULL_DISABLED
 					m.metallic_specular = 0.14
 					if nm.contains("fern") or nm.contains("shrub"):
-						m.backlight_enabled = true
-						m.backlight = Color(0.24, 0.38, 0.14)
+						m.backlight_enabled = not trim_foliage
+						if m.backlight_enabled:
+							m.backlight = Color(0.24, 0.38, 0.14)
 	for c in node.get_children():
 		_fix_foliage_materials(c, seen)
 
@@ -891,6 +959,11 @@ func _upgrade_structure_materials(node: Node) -> void:
 							sm.roughness = 0.54
 							sm.albedo_color = Color(0.56, 0.61, 0.66, 1.0)
 							sm.uv1_scale = Vector3(0.28, 0.28, 0.28)
+					if _is_low_cost_lis():
+						# Skip extra 3-tap triplanar AO & roughness maps on iGPU/Mobile while keeping albedo + normals.
+						sm.ao_enabled = false
+						sm.ao_texture = null
+						sm.roughness_texture = null
 					cache[key] = sm
 				m.set_surface_override_material(i, cache[key])
 				upgraded_meshes += 1

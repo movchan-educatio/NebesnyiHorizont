@@ -406,7 +406,6 @@ func _apply_airport_grade() -> void:
 				sky.sky_material = sm
 		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		env.sky = sky
-		QualityManagerScript.apply_daylight_preset(env, sun)
 		env.background_energy_multiplier = 1.02
 		PbrMapGraphicsScript.apply_ios_pc_grade(env, sun, "airport")
 		_apply_airport_agx_grade(env)
@@ -422,30 +421,11 @@ func _apply_airport_grade() -> void:
 		sun.rotation_degrees = Vector3(-23.5, -56.0, 0.0)
 		sun.light_color = Color(1.0, 0.93, 0.81)
 		sun.light_energy = 2.48
-		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
-		if not OS.has_environment("QA_NO_SHADOW"):
-			if qlevel == QualityManager.Level.LOW or eco or QualityManager.is_mobile_renderer():
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun.directional_shadow_max_distance = 100.0 if (qlevel == QualityManager.Level.LOW or eco) else 135.0
-				sun.directional_shadow_split_1 = 0.24
-				sun.directional_shadow_fade_start = 0.84
-				sun.directional_shadow_blend_splits = false
-				sun.shadow_bias = 0.030
-				sun.shadow_normal_bias = 1.10
-				sun.shadow_blur = 0.90
-			else:
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun.directional_shadow_max_distance = 220.0
-				sun.directional_shadow_split_1 = 0.11
-				sun.directional_shadow_split_2 = 0.32
-				sun.directional_shadow_split_3 = 0.64
-				sun.directional_shadow_fade_start = 0.86
-				sun.directional_shadow_blend_splits = true
-				sun.shadow_bias = 0.025
-				sun.shadow_normal_bias = 1.05
-				sun.shadow_blur = 0.90
+		sun.shadow_bias = 0.025
+		sun.shadow_normal_bias = 1.05
 		if we != null and we.environment != null:
+			QualityManagerScript.apply_post_grade_effects(we.environment, sun)
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 
 	var old_fill := get_node_or_null("FillLight") as DirectionalLight3D
@@ -488,14 +468,7 @@ func _apply_airport_agx_grade(env: Environment) -> void:
 	env.adjustment_contrast = 1.10
 	env.adjustment_saturation = 1.04
 	env.adjustment_color_correction = AirportAaaVisualsScript.get_cinematic_agx_lut()
-	# Hard Rule 1: keep all Forward+/heavy screen-space passes strictly disabled on iOS Mobile.
-	env.volumetric_fog_enabled = false
-	env.volumetric_fog_density = 0.0
 	env.fog_height_density = 0.0
-	env.sdfgi_enabled = false
-	env.ssao_enabled = false
-	env.ssil_enabled = false
-	env.ssr_enabled = false
 	if _weather != 3:
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
@@ -507,6 +480,7 @@ func _apply_airport_agx_grade(env: Environment) -> void:
 		env.fog_sky_affect = 0.20
 	if _is_mobile_runtime() and _weather == 0:
 		preload("res://scripts/util/mobile_daylight.gd").apply(env, "Airport")
+	QualityManagerScript.apply_post_grade_effects(env, get_node_or_null("Sun") as DirectionalLight3D)
 
 
 func _apply_weather() -> void:
@@ -2208,6 +2182,7 @@ func _build_airport_apron_course_density() -> void:
 			slab_mm.set_instance_transform(i, slab_xfs[i])
 		var slab_mmi := MultiMeshInstance3D.new()
 		slab_mmi.name = "AirportApronSlabs_MM"
+		slab_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		slab_mmi.multimesh = slab_mm
 		if DisplayServer.get_name() == "headless":
 			slab_mmi.set_meta("qa_instance_transforms", slab_xfs)
@@ -2523,9 +2498,12 @@ func _build_airport_steppe_grass() -> void:
 	var tuft := VegAssetsScript.tuft_mesh()
 	if tuft == null:
 		return
+	var gq := int(QualityManagerScript.get_value("grass_quality", 2))
+	if gq <= 0:
+		return
 	var q := QualityManagerScript.get_active_level()
-	var per_chunk := 82 if q == QualityManagerScript.Level.LOW else (180 if q == QualityManagerScript.Level.MEDIUM else 260)
-	var vis_end := 85.0 if q == QualityManagerScript.Level.LOW else (115.0 if q == QualityManagerScript.Level.MEDIUM else 145.0)
+	var per_chunk := 82 if (q == QualityManagerScript.Level.LOW or gq == 1) else (180 if q == QualityManagerScript.Level.MEDIUM else 260)
+	var vis_end := 85.0 if (q == QualityManagerScript.Level.LOW or gq == 1) else (115.0 if q == QualityManagerScript.Level.MEDIUM else 145.0)
 	var grass_mat := ShaderMaterial.new()
 	grass_mat.shader = GRASS_SHADER
 	grass_mat.set_shader_parameter("grass_base_color", Vector3(0.095, 0.085, 0.038))
@@ -2561,6 +2539,7 @@ func _build_airport_steppe_grass() -> void:
 				mm.set_instance_transform(idx, local_xfs[idx])
 			var mmi := MultiMeshInstance3D.new()
 			mmi.name = "AirportSteppeGrass_%d_%d" % [gx, gz]
+			mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 			mmi.multimesh = mm
 			mmi.set_meta("qa_instance_transforms", local_xfs)
 			mmi.material_override = grass_mat

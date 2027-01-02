@@ -354,7 +354,11 @@ func _update_gopro_optics(delta: float) -> void:
 		if vision_val != null and int(vision_val) != 0:
 			_optics_layer.visible = false
 			return
-	_optics_layer.visible = true
+	var eco := QualityManagerScript.is_eco_mode()
+	var allow_optics := (not eco) and bool(QualityManagerScript.get_value("fpv_optics", true))
+	if not allow_optics:
+		_optics_layer.visible = false
+		return
 
 	var dt := maxf(delta, 0.001)
 	var vp_size := vp.get_visible_rect().size
@@ -425,7 +429,6 @@ func _update_gopro_optics(delta: float) -> void:
 	_dive_vignette = lerpf(_dive_vignette, target_dive_vig, 1.0 - exp(-dt * vig_rate))
 	_optics_mat.set_shader_parameter("vignette_dive", _dive_vignette)
 
-	var eco := QualityManagerScript.is_eco_mode()
 	var ca := 0.0 if eco else (0.0052 + _dive_vignette * 0.0065 + _trauma * 0.003)
 	_optics_mat.set_shader_parameter("ca_strength", ca)
 
@@ -494,6 +497,13 @@ func _update_gopro_optics(delta: float) -> void:
 	_optics_mat.set_shader_parameter("dust_amount", _dust_amount)
 	_optics_mat.set_shader_parameter("droplet_drift_x", _droplet_drift_x)
 	_optics_mat.set_shader_parameter("droplet_slide", _droplet_slide)
+	# Skip full-screen BackBufferCopy when all dynamic optical effects are dormant
+	# on mobile/low tiers so pure clear-sky flight pays zero post-copy overhead.
+	var any_dynamic := _sun_flare_intensity > 0.004 or _water_droplets > 0.004 \
+			or _dust_amount > 0.004 or _dive_vignette > 0.006 or _trauma > 0.01
+	var always_on_optics := (not QualityManagerScript.is_mobile_renderer()) \
+			and QualityManagerScript.pc_profile() in ["high", "ultra"]
+	_optics_layer.visible = always_on_optics or any_dynamic
 
 
 func _set_fov_h(angle: float) -> void:

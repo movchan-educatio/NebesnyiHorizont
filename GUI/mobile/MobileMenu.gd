@@ -1503,13 +1503,25 @@ func _is_real_mobile_hw() -> bool:
 func _set_viewport_3d_active(vp: SubViewport, active: bool) -> void:
 	if vp == null or not is_instance_valid(vp):
 		return
+	vp.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if active else SubViewport.UPDATE_DISABLED
 	if active:
 		var eco := Graphics.is_eco_mode() or _is_real_mobile_hw()
-		vp.scaling_3d_scale = 0.75 if eco else 1.0
-		vp.msaa_3d = Viewport.MSAA_DISABLED if eco else Viewport.MSAA_2X
+		var adapter := RenderingServer.get_video_adapter_name().to_lower()
+		var is_igpu := (not _is_real_mobile_hw()) and (adapter.contains("intel") or adapter.contains("uhd") \
+				or adapter.contains("iris") or adapter.contains("vega") \
+				or (adapter.contains("radeon") and not adapter.contains("rx")))
+		var base_scale := 0.75 if eco else 1.0
+		var tree := get_tree()
+		if tree != null and tree.root != null:
+			var win_sz := Vector2(tree.root.size)
+			var vp_sz := Vector2(vp.size)
+			if win_sz.x >= 100.0 and vp_sz.x >= 100.0:
+				base_scale *= clampf(minf(win_sz.x / vp_sz.x, win_sz.y / vp_sz.y), 0.50, 1.0)
+		vp.scaling_3d_scale = clampf(base_scale, 0.50, 1.0)
+		vp.msaa_3d = Viewport.MSAA_DISABLED if (eco or is_igpu) else Viewport.MSAA_2X
 		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if eco else Viewport.SCREEN_SPACE_AA_FXAA
-		vp.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if eco else Viewport.ANISOTROPY_8X
+		vp.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if (eco or is_igpu) else Viewport.ANISOTROPY_8X
 	for child in vp.get_children():
 		if child is Node3D:
 			(child as Node3D).visible = active

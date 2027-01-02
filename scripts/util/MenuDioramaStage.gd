@@ -421,6 +421,7 @@ func _spawn_brass_casings(fwd_cam: Vector3, back: Vector3, right: Vector3) -> vo
 		mm.instance_count = total_shells
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "BrassShellsBatch_%02d" % pi
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		mmi.multimesh = mm
 		mmi.material_override = pinfo["mat_override"] as Material
 		mmi.cast_shadow = int(pinfo["cast_shadow"])

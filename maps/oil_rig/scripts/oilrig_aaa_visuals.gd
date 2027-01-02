@@ -285,6 +285,7 @@ static func upgrade_ocean(map_instance: Node3D, sun: DirectionalLight3D, weather
 	smat.set_shader_parameter("outer_foam_mask", foam_tex)
 	smat.set_shader_parameter("outer_foam_world_size", OUTER_FOAM_WORLD)
 	smat.set_shader_parameter("use_legacy_foam_mask", false)
+	smat.set_shader_parameter("water_quality", int(QualityManager.get_value("water_quality", 1)))
 	_sync_ocean_lighting(smat, sun, weather)
 
 
@@ -501,6 +502,7 @@ static func _build_beacons_and_floodlights(root: Node3D, map_instance: Node3D) -
 
 		var dome_mmi := MultiMeshInstance3D.new()
 		dome_mmi.name = "OilRigBeaconDomes"
+		dome_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		dome_mmi.multimesh = dome_mm
 		dome_mmi.material_override = _beacon_dome_mat
 		dome_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -509,6 +511,7 @@ static func _build_beacons_and_floodlights(root: Node3D, map_instance: Node3D) -
 
 		var halo_mmi := MultiMeshInstance3D.new()
 		halo_mmi.name = "OilRigBeaconHalos"
+		halo_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		halo_mmi.multimesh = halo_mm
 		halo_mmi.material_override = _beacon_glow_mat
 		halo_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -675,12 +678,16 @@ static func sync_to_sun_and_quality(level_root: Node3D, map_instance: Node3D,
 			b_scale = 1.60
 			omni_mult = 1.42
 
+	var low_steel := is_low or QualityManager.pc_profile() == "performance" \
+			or (QualityManager.is_mobile_renderer() and quality_level <= QualityManager.Level.MEDIUM)
 	if _deck_pbr_mat != null:
 		_deck_pbr_mat.set_shader_parameter("rain_wetness", rain_wet)
 		_deck_pbr_mat.set_shader_parameter("puddle_coverage", 0.34 if is_low else 0.52)
+		_deck_pbr_mat.set_shader_parameter("low_cost_mode", low_steel)
 	if _struct_pbr_mat != null:
 		_struct_pbr_mat.set_shader_parameter("rain_wetness", rain_wet)
 		_struct_pbr_mat.set_shader_parameter("puddle_coverage", 0.28 if is_low else 0.42)
+		_struct_pbr_mat.set_shader_parameter("low_cost_mode", low_steel)
 	if _beacon_dome_mat != null:
 		_beacon_dome_mat.set_shader_parameter("brightness_scale", b_scale)
 	if _beacon_glow_mat != null:
@@ -691,7 +698,9 @@ static func sync_to_sun_and_quality(level_root: Node3D, map_instance: Node3D,
 	if map_instance != null and is_instance_valid(map_instance):
 		var ocean := map_instance.find_child("Ocean", true, false) as MeshInstance3D
 		if ocean != null and ocean.material_override is ShaderMaterial:
-			_sync_ocean_lighting(ocean.material_override as ShaderMaterial, sun, weather)
+			var omat := ocean.material_override as ShaderMaterial
+			omat.set_shader_parameter("water_quality", int(QualityManager.get_value("water_quality", 1)))
+			_sync_ocean_lighting(omat, sun, weather)
 
 	if level_root == null or not is_instance_valid(level_root):
 		return

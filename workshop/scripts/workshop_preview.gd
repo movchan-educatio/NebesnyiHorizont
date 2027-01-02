@@ -123,6 +123,7 @@ func _ensure_scene_rig() -> void:
 	_sub_viewport.transparent_bg = false
 	_sub_viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	_sub_viewport.handle_input_locally = false
+	_sub_viewport.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 
 	_studio_env = _sub_viewport.get_node_or_null("WorkshopEnvironment") as WorkshopEnvironmentScript
@@ -279,41 +280,71 @@ func get_hardpoints() -> Dictionary:
 	return PartsManager.measure_hardpoints(_current_model, _preset_index)
 
 
+func _is_integrated_gpu() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return false
+	var adapter := RenderingServer.get_video_adapter_name().to_lower()
+	if adapter.is_empty():
+		return false
+	return adapter.contains("intel") or adapter.contains("uhd") or adapter.contains("hd graphics") \
+			or adapter.contains("iris") or adapter.contains("vega") or adapter.contains("llvmpipe") \
+			or adapter.contains("swiftshader") or adapter.contains("microsoft basic") \
+			or (adapter.contains("radeon") and not adapter.contains("rx"))
+
+
+func _compute_physical_scale(base_scale: float) -> float:
+	if _sub_viewport == null or not is_instance_valid(_sub_viewport):
+		return base_scale
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return base_scale
+	var win_sz := Vector2(tree.root.size)
+	var vp_sz := Vector2(_sub_viewport.size)
+	if vp_sz.x < 100.0 or vp_sz.y < 100.0:
+		vp_sz = tree.root.get_visible_rect().size
+	if win_sz.x < 100.0 or vp_sz.x < 100.0:
+		return base_scale
+	# Avoid 2.25x supersampling when a 1920x1080 logical SubViewport is shown inside a 1280x720 window.
+	var phys_ratio := clampf(minf(win_sz.x / vp_sz.x, win_sz.y / vp_sz.y), 0.50, 1.0)
+	return clampf(phys_ratio * base_scale, 0.50, 1.0)
+
+
 func apply_quality_settings(level_override: int = -1) -> void:
 	_ensure_scene_rig()
 	var lvl := QualityManager.level() if level_override < 0 else clampi(level_override, QualityManager.Level.LOW, QualityManager.Level.HIGH)
 	_quality_level = lvl
 	var mobile := QualityManager.is_mobile_renderer()
 	var eco := QualityManager.is_eco_mode()
+	var igpu := (not mobile) and _is_integrated_gpu()
 
 	if _studio_env != null:
 		_studio_env.apply_quality_level(lvl)
 
 	match lvl:
 		QualityManager.Level.LOW:
-			_sub_viewport.scaling_3d_mode = QualityManager.scaling_mode()
-			_sub_viewport.scaling_3d_scale = 0.67 if (mobile or eco) else 0.78
+			_sub_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			_sub_viewport.scaling_3d_scale = _compute_physical_scale(0.67 if (mobile or eco) else 0.85)
 			_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED
 			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_2X
 			_sub_viewport.mesh_lod_threshold = 1.6
 			_sub_viewport.positional_shadow_atlas_size = 0
 		QualityManager.Level.MEDIUM:
-			_sub_viewport.scaling_3d_mode = QualityManager.scaling_mode()
-			_sub_viewport.scaling_3d_scale = 0.85 if mobile else 0.95
-			_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED if mobile else Viewport.MSAA_2X
+			_sub_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if (mobile or igpu) else QualityManager.scaling_mode()
+			_sub_viewport.scaling_3d_scale = _compute_physical_scale(0.85 if mobile else (0.94 if igpu else 1.0))
+			_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED if (mobile or igpu) else Viewport.MSAA_2X
 			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if not mobile else Viewport.SCREEN_SPACE_AA_DISABLED
-			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if mobile else Viewport.ANISOTROPY_8X
+			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_4X if (mobile or igpu) else Viewport.ANISOTROPY_8X
 			_sub_viewport.mesh_lod_threshold = 1.0
-			_sub_viewport.positional_shadow_atlas_size = 1024
+			_sub_viewport.positional_shadow_atlas_size = 0 if igpu else 1024
 		_:
 			_sub_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			_sub_viewport.scaling_3d_scale = 0.94 if mobile else 1.0
-			_sub_viewport.msaa_3d = Viewport.MSAA_2X if mobile else Viewport.MSAA_4X
+			_sub_viewport.scaling_3d_scale = _compute_physical_scale(0.94 if mobile else 1.0)
+			_sub_viewport.msaa_3d = Viewport.MSAA_DISABLED if igpu else (Viewport.MSAA_2X if mobile else Viewport.MSAA_4X)
 			_sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if not mobile else Viewport.SCREEN_SPACE_AA_DISABLED
-			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X if mobile else Viewport.ANISOTROPY_16X
+			_sub_viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X if (mobile or igpu) else Viewport.ANISOTROPY_16X
 			_sub_viewport.mesh_lod_threshold = 0.75
-			_sub_viewport.positional_shadow_atlas_size = 2048
+			_sub_viewport.positional_shadow_atlas_size = 1024 if igpu else 2048
 
 	mark_dirty(10)
 	if _current_model != null and is_instance_valid(_current_model) and _active_config != null:
@@ -887,6 +918,14 @@ func _pick_single_motor_bounds() -> AABB:
 
 # ----------------------------------------------------------------- Input & 3D Part Picking
 func _on_container_resized() -> void:
+	if _sub_viewport != null and is_instance_valid(_sub_viewport) and _quality_level >= 0:
+		var mobile := QualityManager.is_mobile_renderer()
+		var eco := QualityManager.is_eco_mode()
+		var igpu := (not mobile) and _is_integrated_gpu()
+		var base_s := (0.67 if (mobile or eco) else 0.85) if _quality_level == QualityManager.Level.LOW \
+				else ((0.85 if mobile else (0.94 if igpu else 1.0)) if _quality_level == QualityManager.Level.MEDIUM \
+				else (0.94 if mobile else 1.0))
+		_sub_viewport.scaling_3d_scale = _compute_physical_scale(base_s)
 	mark_dirty(6)
 	if _camera != null and _model_bounds.size.length_squared() > 0.0001:
 		# Keep baseline framing synced if aspect ratio changed significantly

@@ -1,9 +1,9 @@
-// ocean_water.gdshader - Deep North Sea mobile ocean for Godot 4 (iOS Metal, 60 FPS).
-// - Zero SSR, zero screen-copy, zero depth-texture fetch (TBDR safe).
+// ocean_water.gdshader - Deep North Sea opaque ocean for Godot 4 (iOS Metal & PC 60 FPS).
+// - Strictly OPAQUE (no ALPHA write -> restores Early-Z across the entire sea plane behind rigs!).
+// - Seamless horizon color merge via horizon_fade + exponential aerial fog.
 // - Multi-scale scrolling wave normals + analytic broad North Sea swell.
-// - Exact folded-symmetry SDF white foam rings around all 4 main platforms' pilings,
-//   corner caissons, and central tanker hull (plus outer_foam_mask for satellites/ships).
-// - Physical Schlick Fresnel sky reflections, dual-lobe sun glitter, and seamless horizon.
+// - Folded-symmetry SDF white foam rings around all 4 main platforms' pilings & Tanker_31.
+// - water_quality (0=Performance, 1=Balanced, 2=High/Ultra) scales secondary wave fetches & foam reach.
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, specular_schlick_ggx;
 
@@ -13,6 +13,7 @@ uniform sampler2D foam_mask : hint_default_black, filter_linear_mipmap, repeat_d
 uniform sampler2D outer_foam_mask : hint_default_black, filter_linear_mipmap, repeat_disable;
 
 uniform bool use_legacy_foam_mask = false;
+uniform int water_quality = 2;
 uniform float world_size = 2400.0;
 uniform float outer_foam_world_size = 2600.0;
 
@@ -64,9 +65,14 @@ void fragment() {
 
 	// Dual-scale rotated scrolling wave normals kill diagonal tile banding across open ocean.
 	vec2 uv1 = v_world.xz * 0.011 + vec2(TIME * wave_speed, TIME * wave_speed * 0.48);
-	vec2 uv2 = rot_uv(v_world.xz) * 0.024 + vec2(-TIME * wave_speed * 0.68, TIME * wave_speed * 0.39);
 	vec3 a = texture(wave_a, uv1).rgb * 2.0 - 1.0;
-	vec3 b = texture(wave_b, uv2).rgb * 2.0 - 1.0;
+	vec3 b;
+	if (water_quality <= 0 || (water_quality == 1 && dist > 380.0)) {
+		b = a;
+	} else {
+		vec2 uv2 = rot_uv(v_world.xz) * 0.024 + vec2(-TIME * wave_speed * 0.68, TIME * wave_speed * 0.39);
+		b = texture(wave_b, uv2).rgb * 2.0 - 1.0;
+	}
 
 	// Broad 3-wave North Sea swell keeps mid/far ocean rolling naturally without stripe aliasing.
 	float ph1 = v_world.x * 0.022 + v_world.z * 0.015 - TIME * 0.85;
@@ -89,30 +95,28 @@ void fragment() {
 		wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), clamp((0.08 - wn_v) * 6.5, 0.0, 0.85)));
 	}
 
-	// Organic wispy sea-foam turbulence combining wave normals + world-space FBM.
 	float lace = clamp((a.x * 0.5 + 0.5) * 0.52 + (b.y * 0.5 + 0.5) * 0.48, 0.0, 1.0);
 	float foam_tex_a = clamp(0.5 + (a.y + b.x) * 0.5, 0.0, 1.0);
-	float f_turb = vnoise(v_world.xz * 0.14 + vec2(-TIME * 0.22, TIME * 0.14)) * 0.62
-			+ vnoise(v_world.xz * 0.36 + vec2(TIME * 0.18, -TIME * 0.26)) * 0.38;
 
 	// ---- Organic breaking sea-spray & trailing wake foam around pilings & Tanker_31 ----
 	float foam = 0.0;
 	float under_rig_ao = 1.0;
-	if (dist < 680.0 && max(abs(v_world.x), abs(v_world.z)) < 360.0) {
-		// Domain-warped coordinates break up uniform circular polka-dot halos around legs!
+	float foam_reach = water_quality <= 0 ? 360.0 : (water_quality == 1 ? 520.0 : 680.0);
+	if (dist < foam_reach && max(abs(v_world.x), abs(v_world.z)) < 360.0) {
+		float f_turb = vnoise(v_world.xz * 0.14 + vec2(-TIME * 0.22, TIME * 0.14));
+		if (water_quality >= 1) {
+			f_turb = f_turb * 0.62 + vnoise(v_world.xz * 0.36 + vec2(TIME * 0.18, -TIME * 0.26)) * 0.38;
+		}
 		vec2 drift_dir = vec2(0.82, -0.57);
 		vec2 warp_xz = v_world.xz + vec2(f_turb - 0.5, lace - 0.5) * 4.2;
 		vec2 q = abs(abs(warp_xz) - vec2(157.5, 157.5));
 		float d_rig = 999.0;
-		// 4 corner circular caisson drums (r = 11.76 m)
 		d_rig = min(d_rig, length(q - vec2(94.08, 94.08)) - 11.76);
-		// 16 cylindrical side pilings per platform folded to 4 circles (r = 4.70 m)
 		d_rig = min(d_rig, length(q - vec2(80.85, 16.17)) - 4.70);
 		d_rig = min(d_rig, length(q - vec2(80.85, 48.51)) - 4.70);
 		d_rig = min(d_rig, length(q - vec2(16.17, 80.85)) - 4.70);
 		d_rig = min(d_rig, length(q - vec2(48.51, 80.85)) - 4.70);
 
-		// Central Tanker_31 (pos 0,0,0, scale XZ 0.546, yaw +16 deg).
 		float ux = 0.96126 * warp_xz.x + 0.27564 * warp_xz.y;
 		float uz = -0.27564 * warp_xz.x + 0.96126 * warp_xz.y;
 		vec2 tk_p = vec2(ux + 4.15, uz);
@@ -120,15 +124,12 @@ void fragment() {
 		float d_tk = sd_round_box(vec2(tk_p.x, tk_p.y / max(bow_taper, 0.4)), vec2(30.2, 3.65), 3.2);
 		float d_all = min(d_rig, d_tk);
 
-		// Directional drift-wake elongation behind pilings/hull.
-		float wake_streak = vnoise(vec2(dot(v_world.xz, drift_dir) * 0.08 - TIME * 0.28,
+		float wake_streak = water_quality <= 0 ? foam_tex_a : vnoise(vec2(dot(v_world.xz, drift_dir) * 0.08 - TIME * 0.28,
 				dot(v_world.xz, vec2(-drift_dir.y, drift_dir.x)) * 0.28));
 
-		// Ragged churning collar right against steel pilings/hull (never a sharp solid circle!).
 		float collar_reach = 1.6 + f_turb * 3.2 + wake_streak * 2.0;
 		float inner_collar = (1.0 - smoothstep(-0.3, collar_reach, d_all)) * smoothstep(0.24, 0.72, f_turb * 0.65 + lace * 0.35);
 
-		// Broken wispy foam wisps dissipating irregularly outward (replaces concentric rings).
 		float wisp_env = smoothstep(0.5, 2.8, d_all) * (1.0 - smoothstep(3.8, 13.5, d_all));
 		float wisp_break = smoothstep(0.42, 0.84, f_turb * 0.52 + wake_streak * 0.32 + foam_tex_a * 0.16);
 		float surf_pulse = 0.55 + 0.45 * sin(d_all * 0.75 - TIME * 1.45 + f_turb * 5.2);
@@ -136,7 +137,6 @@ void fragment() {
 
 		foam = max(foam, clamp(inner_collar * 0.86 + foam_wisps * 0.68, 0.0, 0.94));
 
-		// Subtle ambient water darkening directly underneath platform decks & close to pilings.
 		vec2 q_raw = abs(abs(v_world.xz) - vec2(157.5, 157.5));
 		float under_deck = (1.0 - smoothstep(72.0, 96.0, max(q_raw.x, q_raw.y)));
 		float pile_ao = 1.0 - smoothstep(0.0, 14.0, d_all);
@@ -187,7 +187,7 @@ void fragment() {
 	float glint_gate = (1.0 - foam * 0.88) * (1.0 - rain_wetness * 0.52) * under_rig_ao;
 	vec3 sun_glint = sun_color * (glint_sharp + glint_broad) * glint_gate;
 
-	float horizon_fade = smoothstep(1150.0, 2750.0, dist);
+	float horizon_fade = smoothstep(1150.0, 2650.0, dist);
 	col = clamp(mix(col, sky_horizon_color, horizon_fade), vec3(0.0), vec3(1.5));
 
 	ALBEDO = col;
@@ -196,5 +196,4 @@ void fragment() {
 	METALLIC = mix(0.08, 0.0, max(horizon_fade, foam));
 	SPECULAR = (1.0 - horizon_fade) * (1.0 - foam * 0.85);
 	EMISSION = clamp((refl_sky * fres * 0.22 * (1.0 - foam * 0.75) * under_rig_ao + sun_glint) * (1.0 - horizon_fade), vec3(0.0), vec3(3.2));
-	ALPHA = 1.0 - smoothstep(2350.0, 2950.0, dist);
 }

@@ -422,8 +422,8 @@ func _ensure_nodes() -> void:
 
 	_sky = Sky.new()
 	_sky.sky_material = _sky_mat
-	_sky.process_mode = Sky.PROCESS_MODE_AUTOMATIC
-	_sky.radiance_size = Sky.RADIANCE_SIZE_256
+	_sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	_sky.radiance_size = Sky.RADIANCE_SIZE_128 if (_is_mobile or _quality_level == QualityManager.Level.LOW) else Sky.RADIANCE_SIZE_256
 
 	_env = Environment.new()
 	_env.background_mode = Environment.BG_SKY

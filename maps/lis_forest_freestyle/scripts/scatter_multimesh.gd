@@ -7,11 +7,16 @@ extends Node3D
 const SCATTER_JSON := "res://maps/lis_forest_freestyle/scatter_transforms.json"
 const PROTO_DIR := "res://maps/lis_forest_freestyle/meshes/"
 const VegAssetsScript := preload("res://scripts/util/vegetation_assets.gd")
-const CHUNK_SIZE: float = 85.0
-# Each boulder has ~26k triangles. Keep its batch bounds tight so that one
-# visible rock doesn't submit a whole hillside to the GPU.
-const BOULDER_CHUNK_SIZE := 40.0
+const MeshLodBuilderScript := preload("res://scripts/util/mesh_lod_builder.gd")
+const CHUNK_SIZE: float = 125.0
+# With multi-level LODs on boulder_01 (26.6k -> ~1.5k -> ~280 tris), larger spatial
+# chunks keep AABB culling tight while cutting ~240 micro draw calls.
+const BOULDER_CHUNK_SIZE := 115.0
 const CONIFERS := ["pine_tall", "pine_mid", "pine_slim", "fir_dense"]
+const LOD_ROCK_PROTOS := [
+	"boulder_01", "rock_07", "rock_09", "rock_moss_set_01", "rock_moss_set_02",
+	"dead_tree_trunk", "dead_tree_trunk_02", "tree_stump_01", "tree_stump_02",
+]
 
 const VIS_RANGE := {
 	"pine_tall": 640.0, "pine_mid": 560.0, "fir_dense": 540.0, "pine_slim": 560.0,
@@ -46,6 +51,9 @@ static var _s_mesh_cache: Dictionary = {}
 static var _s_crown_offsets: Dictionary = {}
 static var _s_scatter_groups: Dictionary = {}
 static var _s_terr_heights: PackedFloat32Array = PackedFloat32Array()
+static var _s_ridge_mesh: Mesh = null
+static var _s_ridge_height: float = 13.8
+static var _s_mesh_cache_tier: String = ""
 
 var chunk_count: int = 0
 var instance_count: int = 0
@@ -73,6 +81,8 @@ static func clear_static_caches() -> void:
 	_s_crown_offsets.clear()
 	_s_scatter_groups.clear()
 	_s_terr_heights = PackedFloat32Array()
+	_s_ridge_mesh = null
+	_s_mesh_cache_tier = ""
 
 
 ## Releases transient build data (parsed scatter JSON + proto lookup) once
@@ -173,7 +183,89 @@ func build_async(yield_cb: Callable = Callable()) -> void:
 			chunk_count, instance_count, fixes_applied])
 
 
+static func _is_compact_lod_tier() -> bool:
+	if QualityManager.is_eco_mode() or QualityManager.get_active_level() == QualityManager.Level.LOW:
+		return true
+	if QualityManager.is_mobile_renderer():
+		return true
+	return QualityManager.pc_profile() == "performance"
+
+
+static func _conifer_lod0_range(full_range: float) -> float:
+	if QualityManager.is_eco_mode() or QualityManager.get_active_level() == QualityManager.Level.LOW \
+			or QualityManager.pc_profile() == "performance":
+		return minf(full_range, 175.0)
+	if QualityManager.is_mobile_renderer():
+		return minf(full_range, 215.0 if QualityManager.get_active_level() == QualityManager.Level.MEDIUM else 280.0)
+	if QualityManager.pc_profile() == "balanced":
+		var adapter := RenderingServer.get_video_adapter_name().to_lower()
+		var is_igpu := adapter.contains("intel") or adapter.contains("uhd") or adapter.contains("iris") \
+				or adapter.contains("vega") or (adapter.contains("radeon") and not adapter.contains("rx"))
+		return minf(full_range, 225.0 if is_igpu else 380.0)
+	return full_range
+
+
+func _get_ridge_fir_mesh() -> Mesh:
+	if _s_ridge_mesh != null:
+		return _s_ridge_mesh
+	var raw := _ridge_fir()
+	var rb := raw.get_aabb()
+	_s_ridge_height = maxf(rb.end.y, 10.0)
+	_s_ridge_mesh = MeshLodBuilderScript.build_multi_lod_mesh(raw, [[0.07, 9], [0.19, 6]], 120)
+	return _s_ridge_mesh
+
+
+static func _optimize_proto_mesh(mid: String, m: Mesh) -> Mesh:
+	if m == null or not LOD_ROCK_PROTOS.has(mid):
+		return m
+	if mid == "boulder_01":
+		if _is_compact_lod_tier():
+			var compact := MeshLodBuilderScript.build_decimated_mesh(m, 14, 300, true)
+			return MeshLodBuilderScript.build_multi_lod_mesh(compact, [[0.06, 9], [0.16, 6]], 150)
+		return MeshLodBuilderScript.build_multi_lod_mesh(m, [[0.025, 18], [0.075, 11], [0.18, 6]], 300)
+	return MeshLodBuilderScript.build_multi_lod_mesh(m, [[0.04, 14], [0.12, 8]], 400)
+
+
+func _spawn_conifer_lod1_batch(batch_name: String, center: Vector3, local_list: Array,
+		proto_height: float, lod0_end: float, full_range: float) -> void:
+	if local_list.is_empty() or lod0_end >= full_range - 25.0:
+		return
+	var ridge_m := _get_ridge_fir_mesh()
+	var h_ratio := clampf(proto_height / maxf(_s_ridge_height, 1.0), 0.72, 1.35)
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = batch_name
+	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = ridge_m
+	mm.instance_count = local_list.size()
+	for i in range(local_list.size()):
+		var lxf := local_list[i] as Transform3D
+		var scaled_basis := lxf.basis.scaled_local(Vector3(h_ratio * 0.92, h_ratio, h_ratio * 0.92))
+		mm.set_instance_transform(i, Transform3D(scaled_basis, lxf.origin))
+		var wp := center + lxf.origin
+		var tone := 0.5 + 0.5 * sin(wp.x * 0.08 + wp.z * 0.13)
+		mm.set_instance_color(i, Color(0.76, 0.85, 0.68).lerp(Color(1.04, 1.02, 0.78), tone))
+	mmi.multimesh = mm
+	mmi.position = center
+	mmi.visibility_range_begin = maxf(lod0_end - 22.0, 40.0)
+	mmi.visibility_range_begin_margin = 26.0
+	mmi.visibility_range_end = full_range
+	mmi.visibility_range_end_margin = 35.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.set_meta("keep_visibility_range", true)
+	mmi.set_meta("instance_transforms", local_list.duplicate())
+	add_child(mmi)
+	chunk_count += 1
+
+
 func _meshes_for(mid: String) -> Array[Mesh]:
+	var cur_tier := "compact" if _is_compact_lod_tier() else "full"
+	if _s_mesh_cache_tier != cur_tier:
+		_s_mesh_cache.clear()
+		_s_mesh_cache_tier = cur_tier
 	if _s_mesh_cache.has(mid):
 		return _s_mesh_cache[mid]
 	var out: Array[Mesh] = []
@@ -247,7 +339,7 @@ func _meshes_for(mid: String) -> Array[Mesh]:
 			best = m
 			best_metric = metric
 	if best:
-		out.push_back(best)
+		out.push_back(_optimize_proto_mesh(mid, best))
 	_s_mesh_cache[mid] = out
 	return out
 
@@ -300,10 +392,19 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 		buckets[key].push_back(Transform3D(basis, p))
 
 	var q := QualityManager.get_active_level()
-	var eco_or_low := (q == QualityManager.Level.LOW) or QualityManager.is_eco_mode()
+	var eco_or_low := (q == QualityManager.Level.LOW) or QualityManager.is_eco_mode() \
+			or QualityManager.pc_profile() == "performance"
 	var is_grass := (mid == "grass_medium_01" or mid == "grass_medium_02")
-	var range_end: float = (72.0 if eco_or_low else 96.0) if is_grass \
-			else float(VIS_RANGE.get(mid, 300.0)) * (0.82 if eco_or_low else 1.0)
+	var is_conifer := CONIFERS.has(mid)
+	var vd := float(QualityManager.get_value("view_distance", 1.0))
+	var full_range: float = (72.0 if eco_or_low else 96.0) if is_grass \
+			else float(VIS_RANGE.get(mid, 300.0)) * (0.86 if eco_or_low else 1.0) * vd
+	var range_end: float = _conifer_lod0_range(full_range) if is_conifer else full_range
+	var proto_h := 13.8
+	if is_conifer and not meshes.is_empty():
+		var caabb := meshes[0].get_aabb()
+		var off_y := float(_s_crown_offsets.get(mid, 0.0))
+		proto_h = maxf(caabb.end.y - off_y, 8.0)
 	for key in buckets.keys():
 		var list: Array = buckets[key]
 		if list.is_empty():
@@ -320,6 +421,7 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 		for mi in range(meshes.size()):
 			var mmi := MultiMeshInstance3D.new()
 			mmi.name = "mm_%s_c%d_%d_p%d" % [mid, key.x, key.y, mi]
+			mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = meshes[mi]
@@ -331,18 +433,24 @@ func _build_chunks(mid: String, meshes: Array[Mesh], entries: Array) -> void:
 			# Keep conifer trunks matched to crown draw distance (visibility is measured
 			# from chunk centroid, and cropping trunks earlier left floating crowns).
 			mmi.visibility_range_end = range_end
-			if mid != "grass_medium_01" and mid != "grass_medium_02":
-				mmi.visibility_range_end_margin = 35.0 if CONIFERS.has(mid) else 18.0
+			if not is_grass:
+				mmi.visibility_range_end_margin = 26.0 if is_conifer else 20.0
 				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			else:
-				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-			var keep_shadow := CONIFERS.has(mid) and mi == 0 and not eco_or_low
+				mmi.visibility_range_end_margin = 10.0
+				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			var keep_shadow := is_conifer and mi == 0 and not eco_or_low
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if keep_shadow \
 					else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if is_conifer and range_end < full_range - 25.0:
+				mmi.set_meta("keep_visibility_range", true)
 			mmi.set_meta("instance_transforms", local_list.duplicate())
 			add_child(mmi)
 			chunk_count += 1
 			instance_count += list.size()
+		if is_conifer and range_end < full_range - 25.0:
+			_spawn_conifer_lod1_batch("mm_lod1_%s_c%d_%d" % [mid, key.x, key.y],
+					center, local_list, proto_h, range_end, full_range)
 
 
 func _build_terrain_height_grid() -> void:
@@ -514,7 +622,7 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 	if _expanded_built:
 		return
 	_expanded_built = true
-	var tree_meshes: Array[Mesh] = [_ridge_fir()]
+	var tree_meshes: Array[Mesh] = [_get_ridge_fir_mesh()]
 	var trunk_shapes := {}
 	var rock_meshes := _meshes_for("boulder_01")
 	var grass_meshes := _meshes_for("grass_medium_01")
@@ -606,6 +714,7 @@ func build_expanded_ring(exclusions: Array, height_fn: Callable, river_x_fn: Cal
 			for mi in range(meshes.size()):
 				var mmi := MultiMeshInstance3D.new()
 				mmi.name = "mm_ext_%s_%d_%d_p%d" % [prefix, key.x, key.y, mi]
+				mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 				var mm := MultiMesh.new()
 				mm.transform_format = MultiMesh.TRANSFORM_3D
 				mm.mesh = meshes[mi]
@@ -776,6 +885,7 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 		ctr /= float(list.size())
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "mm_rich_ridge_%d_%d" % [cell.x, cell.y]
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
@@ -797,11 +907,14 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 		chunk_count += 1
 		instance_count += list.size()
 
+	var rich_full_range := 480.0 if eco_or_low else 600.0
+	var rich_lod0_range := _conifer_lod0_range(rich_full_range)
 	for mid_k in conif_buckets.keys():
 		var mid := String(mid_k)
 		var meshes := _meshes_for(mid)
 		if meshes.is_empty():
 			continue
+		var r_proto_h := maxf(meshes[0].get_aabb().end.y - float(_s_crown_offsets.get(mid, 0.0)), 8.0)
 		var mb: Dictionary = conif_buckets[mid]
 		for cell in mb.keys():
 			var list: Array = mb[cell]
@@ -809,31 +922,37 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 			for xf_i in list:
 				ctr += (xf_i as Transform3D).origin
 			ctr /= float(list.size())
+			var local_xfs: Array = []
+			local_xfs.resize(list.size())
+			for i in range(list.size()):
+				var xf := list[i] as Transform3D
+				local_xfs[i] = Transform3D(xf.basis, xf.origin - ctr)
 			for pi in range(meshes.size()):
 				var mmi := MultiMeshInstance3D.new()
 				mmi.name = "mm_rich_%s_%d_%d_p%d" % [mid, cell.x, cell.y, pi]
+				mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 				var mm := MultiMesh.new()
 				mm.transform_format = MultiMesh.TRANSFORM_3D
 				mm.mesh = meshes[pi]
-				mm.instance_count = list.size()
-				var local_xfs: Array = []
-				local_xfs.resize(list.size())
-				for i in range(list.size()):
-					var xf := list[i] as Transform3D
-					var lxf := Transform3D(xf.basis, xf.origin - ctr)
-					mm.set_instance_transform(i, lxf)
-					local_xfs[i] = lxf
+				mm.instance_count = local_xfs.size()
+				for i in range(local_xfs.size()):
+					mm.set_instance_transform(i, local_xfs[i])
 				mmi.multimesh = mm
 				mmi.position = ctr
 				if pi == 1:
 					mmi.set_meta("instance_transforms", local_xfs)
-				mmi.visibility_range_end = 480.0 if eco_or_low else 600.0
-				mmi.visibility_range_end_margin = 35.0
+				mmi.visibility_range_end = rich_lod0_range
+				mmi.visibility_range_end_margin = 26.0
 				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if rich_lod0_range < rich_full_range - 25.0:
+					mmi.set_meta("keep_visibility_range", true)
 				add_child(mmi)
 				chunk_count += 1
 				instance_count += list.size()
+			if rich_lod0_range < rich_full_range - 25.0:
+				_spawn_conifer_lod1_batch("mm_lod1_rich_%s_%d_%d" % [mid, cell.x, cell.y],
+						ctr, local_xfs, r_proto_h, rich_lod0_range, rich_full_range)
 
 	# 2. Broadleaf deciduous Carpathian trees (oaks/birch crowns from VegAssetsScript — true species variety!)
 	var veg_trees: Array[Dictionary] = VegAssetsScript.trees()
@@ -887,6 +1006,7 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 						continue
 					var mmi := MultiMeshInstance3D.new()
 					mmi.name = "mm_rich_dec_%d_%s_%d_%d" % [vi, String(pair[1]), cell.x, cell.y]
+					mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 					var mm := MultiMesh.new()
 					mm.transform_format = MultiMesh.TRANSFORM_3D
 					mm.mesh = pm
@@ -957,6 +1077,7 @@ func _build_forest_enrichment(exclusions: Array, height_fn: Callable,
 			ctr /= float(list.size())
 			var mmi := MultiMeshInstance3D.new()
 			mmi.name = "mm_rich_%s_%d_%d" % [uid, cell.x, cell.y]
+			mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = umeshes[0]

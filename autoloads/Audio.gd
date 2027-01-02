@@ -194,6 +194,9 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		if _is_true_mobile_or_qa_pause():
 			on_app_backgrounded()
+		elif DisplayServer.get_name() != "headless" \
+				and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED:
+			on_app_backgrounded()
 	elif _application_suspended and (what == NOTIFICATION_APPLICATION_RESUMED \
 			or what == NOTIFICATION_APPLICATION_FOCUS_IN):
 		on_app_resumed()

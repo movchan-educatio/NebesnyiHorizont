@@ -244,10 +244,10 @@ func _ready() -> void:
 	# on a fresh install where InputMap.cfg does not exist yet.
 	restore_keyboard_shortcuts()
 	call_deferred("load_input_map")
-	# Mobile menus have no RadioController to track HID changes before flight.
-	if MenuUI.is_mobile_ui():
+	# Track HID controller hot-plug / disconnect across both Desktop PC and mobile menus.
+	if not Input.joy_connection_changed.is_connected(_on_device_change):
 		Input.joy_connection_changed.connect(_on_device_change)
-		call_deferred("ensure_active_joypad")
+	call_deferred("ensure_active_joypad")
 	if OS.has_environment("DRONE_INPUT_SELFTEST"):
 		call_deferred("_run_selftest")
 

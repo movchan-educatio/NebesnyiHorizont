@@ -711,6 +711,7 @@ static func _build_rubble_pool(parent: Node3D, ground_fn: Callable,
 
 	var b_mmi := MultiMeshInstance3D.new()
 	b_mmi.name = "RuinsRubbleBricks_MM"
+	b_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	b_mmi.multimesh = b_mm
 	b_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	b_mmi.visibility_range_end = vis_end
@@ -734,6 +735,7 @@ static func _build_rubble_pool(parent: Node3D, ground_fn: Callable,
 
 	var r_mmi := MultiMeshInstance3D.new()
 	r_mmi.name = "RuinsRubbleRebar_MM"
+	r_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	r_mmi.multimesh = r_mm
 	r_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	r_mmi.visibility_range_end = vis_end
@@ -834,6 +836,11 @@ static func sync_to_sun_and_quality(map_root: Node3D, sun: DirectionalLight3D,
 	if map_root == null or not is_instance_valid(map_root):
 		return
 	var is_low := (quality_level == QualityManager.Level.LOW) or eco_mode
+	var low_wall := is_low or QualityManager.pc_profile() == "performance" \
+			or (QualityManager.is_mobile_renderer() and quality_level <= QualityManager.Level.MEDIUM)
+	for wm in _wall_mat_cache.values():
+		if wm is ShaderMaterial:
+			(wm as ShaderMaterial).set_shader_parameter("low_cost_mode", low_wall)
 	var rays_root := map_root.find_child("RuinsGodRays", true, false)
 	if rays_root != null:
 		var ray_dir := _compute_sun_ray_dir(sun)

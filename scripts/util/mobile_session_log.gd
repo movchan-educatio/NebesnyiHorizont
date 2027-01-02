@@ -58,6 +58,15 @@ func _write(event: String, values: Dictionary = {}) -> void:
 	if _file == null:
 		return
 	var scene := get_tree().current_scene
+	var vp := get_viewport()
+	var s3d := vp.scaling_3d_scale if vp != null else 1.0
+	var gpu_ms := 0.0
+	var cpu_ms := 0.0
+	if vp != null and DisplayServer.get_name() != "headless":
+		var rid := vp.get_viewport_rid()
+		RenderingServer.viewport_set_measure_render_time(rid, true)
+		gpu_ms = RenderingServer.viewport_get_measured_render_time_gpu(rid)
+		cpu_ms = RenderingServer.viewport_get_measured_render_time_cpu(rid)
 	var row := {
 		"event": event, "wall_ms": (Time.get_ticks_usec() - _start) / 1000,
 		"active_ms": _elapsed / 1000, "scene": scene.scene_file_path if scene != null else "",
@@ -66,6 +75,13 @@ func _write(event: String, values: Dictionary = {}) -> void:
 		"buffer_bytes": int(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED)),
 		"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
 		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+		"scale_3d": snappedf(s3d, 0.01),
+		"gpu_ms": snappedf(gpu_ms, 0.02),
+		"cpu_ms": snappedf(cpu_ms, 0.02),
+		"draws": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		"quality": QualityManager.get_active_level(),
+		"eco_mode": Graphics.is_eco_mode() if Graphics != null else false,
 	}
 	row.merge(values)
 	_file.store_line(JSON.stringify(row))

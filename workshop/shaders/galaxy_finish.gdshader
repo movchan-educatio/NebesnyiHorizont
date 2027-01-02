@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode specular_schlick_ggx;
 
 // Blender +Y aft, +Z up. The shared print is continuous over the bevels.
+// Use the calibrated 5-octave procedural fBM (matches fleet & exhibit scale while cutting ~30% ALU on iGPU/Mobile).
+#define WORKSHOP_FLEET
 #include "res://workshop/shaders/studio_art.gdshaderinc"
 
 uniform int edition = 1;

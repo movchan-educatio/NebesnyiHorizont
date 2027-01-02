@@ -9,8 +9,10 @@ const Volt := preload("res://GUI/mobile/VoltTheme.gd")
 const Icons := preload("res://GUI/ui/MenuIcons.gd")
 const Forest := preload("res://tools/pc/forest.gd")
 const PcPerf := preload("res://tools/pc/perf.gd")
+const PcPerfOverlayScript := preload("res://tools/pc/pc_perf_overlay.gd")
 var _ring := StyleBoxFlat.new()
 var _pause: Control
+var _perf_overlay: CanvasLayer = null
 
 
 func _ready() -> void:
@@ -27,6 +29,13 @@ func _ready() -> void:
 	SceneLoader.load_finished.connect(_loaded)
 	if Graphics != null and not Graphics.quality_changed.is_connected(_on_quality_changed):
 		Graphics.quality_changed.connect(_on_quality_changed)
+	if Graphics != null and Graphics.has_signal("perf_overlay_changed") \
+			and not Graphics.perf_overlay_changed.is_connected(_on_perf_overlay_changed):
+		Graphics.perf_overlay_changed.connect(_on_perf_overlay_changed)
+	_perf_overlay = PcPerfOverlayScript.new()
+	_perf_overlay.name = "PcPerfOverlay"
+	add_child(_perf_overlay)
+	sync_perf_overlay()
 	var scene := get_tree().current_scene
 	if scene != null:
 		for control in scene.find_children("*", "Control", true, false):
@@ -52,6 +61,15 @@ func quit_desktop() -> void:
 	PcPerf.flush_all_settings()
 	tree.paused = false
 	tree.quit()
+
+
+func sync_perf_overlay() -> void:
+	if _perf_overlay != null and is_instance_valid(_perf_overlay) and _perf_overlay.has_method("sync_from_settings"):
+		_perf_overlay.call("sync_from_settings")
+
+
+func _on_perf_overlay_changed(_enabled: bool) -> void:
+	sync_perf_overlay()
 
 
 func _on_quality_changed(_lvl: int) -> void:
@@ -117,6 +135,24 @@ func _watch_control(node: Node) -> void:
 func _input(event: InputEvent) -> void:
 	if not event.is_pressed() or SceneLoader.is_loading():
 		return
+	if event is InputEventKey and not (event as InputEventKey).echo:
+		var kc := (event as InputEventKey).keycode
+		if kc == KEY_F3 and _perf_overlay != null and is_instance_valid(_perf_overlay) and _perf_overlay.has_method("toggle"):
+			_perf_overlay.call("toggle")
+			get_viewport().set_input_as_handled()
+			return
+		elif kc == KEY_F11:
+			var cur_sc := get_tree().current_scene
+			if cur_sc != null and not cur_sc.has_method("_toggle_window"):
+				var fs := get_window().mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
+				Graphics.graphics_settings["window_mode"] = Graphics.WindowMode.WINDOW if fs else Graphics.WindowMode.FULLSCREEN
+				Graphics.update_window_mode()
+				if fs:
+					get_window().size = Vector2i(DisplayServer.screen_get_size() * 0.8)
+					get_window().move_to_center()
+				Graphics.save_graphics_settings()
+				get_viewport().set_input_as_handled()
+				return
 	var scene := get_tree().current_scene
 	if not is_instance_valid(scene):
 		return

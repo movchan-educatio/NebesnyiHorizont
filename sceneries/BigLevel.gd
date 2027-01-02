@@ -894,7 +894,6 @@ func _ready() -> void:
 		_sun_shadow_restored = true
 	_upgrade_environment()
 	QualityManagerScript.apply_to_scene(self)
-	_tune_map_environment()
 	_setup_fpv_camera_for_preset()
 	_refresh_model_visibility()
 	var t_gfx_ms := Time.get_ticks_msec() - t_step
@@ -983,7 +982,7 @@ func _ready() -> void:
 			elif cnode is CanvasItem:
 				(cnode as CanvasItem).visible = false
 	_setup_audio()
-	if _is_mobile_runtime() and DisplayServer.get_name() != "headless":
+	if (OS.get_name() in ["iOS", "Android"]) and DisplayServer.get_name() != "headless":
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	var vp_main := get_viewport()
 	if vp_main != null and not vp_main.size_changed.is_connected(_on_viewport_size_changed):
@@ -12265,8 +12264,10 @@ func _restore_full_flight_hud_after_operator() -> void:
 			else get_node_or_null("/root/TouchControls")
 	if tc != null and is_instance_valid(tc):
 		_touch_controls = tc
-		var want_touch := _is_mobile_runtime() \
-				or (tc.has_method("_should_enable") and bool(tc.call("_should_enable")))
+		var desktop_no_touch := (get_tree() != null and get_tree().root.has_node("DesktopUI")) \
+				and not OS.has_environment("TOUCH_CONTROLS") and not OS.has_environment("MOBILE_UI")
+		var want_touch := (not desktop_no_touch) and (_is_mobile_runtime() \
+				or (tc.has_method("_should_enable") and bool(tc.call("_should_enable"))))
 		if want_touch:
 			if tc.has_method("set_enabled"):
 				tc.call("set_enabled", true)

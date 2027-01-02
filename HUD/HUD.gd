@@ -222,7 +222,8 @@ func _sync_cinematic_for_quality(lvl: int) -> void:
 	if _cinematic_rect != null and is_instance_valid(_cinematic_rect):
 		var gfx := get_node_or_null("/root/Graphics")
 		var eco_on := gfx != null and gfx.has_method("is_eco_mode") and bool(gfx.call("is_eco_mode"))
-		_cinematic_rect.visible = (lvl > QualityManager.Level.LOW) and not eco_on
+		var is_perf := (not QualityManager.is_mobile_renderer()) and QualityManager.pc_profile() == "performance"
+		_cinematic_rect.visible = (lvl > QualityManager.Level.LOW) and not eco_on and not is_perf
 		if _cinematic_rect.visible:
 			_sync_cinematic_rcas()
 
@@ -284,7 +285,8 @@ func _process(_delta: float) -> void:
 			tac_on = true
 		var gfx := get_node_or_null("/root/Graphics")
 		var eco_on := gfx != null and gfx.has_method("is_eco_mode") and bool(gfx.call("is_eco_mode"))
-		var want_cinematic := (QualityManager.get_active_level() > QualityManager.Level.LOW) and not eco_on and not tac_on
+		var is_perf := (not QualityManager.is_mobile_renderer()) and QualityManager.pc_profile() == "performance"
+		var want_cinematic := (QualityManager.get_active_level() > QualityManager.Level.LOW) and not eco_on and not tac_on and not is_perf
 		if _cinematic_rect.visible != want_cinematic:
 			_cinematic_rect.visible = want_cinematic
 		if _cinematic_rect.visible:

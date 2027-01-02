@@ -3,6 +3,7 @@ extends "res://sceneries/BigLevel.gd"
 ## усі 4 бойові місії, 13 спецоперацій, бойове тренування й туторіал).
 
 const PbrMapGraphicsScript := preload("res://scripts/util/pbr_map_graphics.gd")
+const MeshLodBuilderScript := preload("res://scripts/util/mesh_lod_builder.gd")
 const MAP_SCENE := "res://maps/ruins/FPV_Ruins_Map.glb"
 const RUINS_HDRI_PATH := "res://maps/ruins/industrial_sunset_puresky.hdr"
 const RuinsRingsScript = preload("res://maps/ruins/scripts/ruins_freestyle_rings.gd")
@@ -470,11 +471,12 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true, outer_obbs: Array[D
 			_map_instance, peri_root, Callable(self, "_get_ruins_tex_inst"),
 			QualityManager.get_active_level(), RUINS_MAP_SCALE, outer_obbs, _outer_building_exclusions)
 
-	# 4. Terrain-only weeds/grass on unpaved outer dirt lots (NEVER on concrete/asphalt/buildings).
+	# 4. Terrain-only weeds/grass on unpaved outer dirt lots (spatially chunked 260m cells).
 	var Veg := load("res://scripts/util/vegetation_assets.gd")
 	var tuft_mesh: ArrayMesh = Veg.tuft_mesh() if Veg != null else null
 	var gshader := load("res://Assets/grass_wind.gdshader") as Shader
-	if tuft_mesh != null and gshader != null:
+	var grass_q := int(QualityManager.get_value("grass_quality", 2))
+	if tuft_mesh != null and gshader != null and grass_q > 0:
 		var gmat := ShaderMaterial.new()
 		gmat.shader = gshader
 		gmat.set_shader_parameter("grass_base_color", Vector3(0.22, 0.21, 0.11))
@@ -482,9 +484,13 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true, outer_obbs: Array[D
 		gmat.set_shader_parameter("wind_strength", 0.16)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 90917
-		var xfs: Array[Transform3D] = []
+		var grass_target := 1100 if grass_q == 1 else (2100 if grass_q == 2 else 2600)
+		var grass_vis := 130.0 if grass_q == 1 else (185.0 if grass_q == 2 else 250.0)
+		var buckets: Dictionary = {}
+		var placed_g := 0
 		var tries := 0
-		while xfs.size() < 2600 and tries < 12000:
+		const GCELL := 260.0
+		while placed_g < grass_target and tries < 12000:
 			tries += 1
 			var gx := rng.randf_range(-1320.0, 1320.0)
 			var gz := rng.randf_range(-1320.0, 1320.0)
@@ -500,23 +506,38 @@ func _build_ruins_expanded_perimeter(defer_cc0: bool = true, outer_obbs: Array[D
 			if on_road:
 				continue
 			var s := rng.randf_range(0.95, 1.95)
-			xfs.push_back(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, rng.randf_range(0.90, 1.55), s)), Vector3(gx, -0.02, gz)))
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = tuft_mesh
-		mm.instance_count = xfs.size()
-		for i in range(xfs.size()):
-			mm.set_instance_transform(i, xfs[i])
-		var g_mmi := MultiMeshInstance3D.new()
-		g_mmi.name = "RuinsOuterLotGrass"
-		g_mmi.multimesh = mm
-		g_mmi.set_meta("qa_instance_transforms", xfs)
-		g_mmi.material_override = gmat
-		g_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		g_mmi.visibility_range_end = 360.0
-		g_mmi.visibility_range_end_margin = 36.0
-		g_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		peri_root.add_child(g_mmi)
+			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, rng.randf_range(0.90, 1.55), s)), Vector3(gx, -0.02, gz))
+			var ck := Vector2i(floori(gx / GCELL), floori(gz / GCELL))
+			if not buckets.has(ck):
+				buckets[ck] = [] as Array[Transform3D]
+			(buckets[ck] as Array[Transform3D]).push_back(xf)
+			placed_g += 1
+		for ck in buckets.keys():
+			var cell_xfs: Array[Transform3D] = buckets[ck]
+			var ctr := Vector3.ZERO
+			for xf_item in cell_xfs:
+				ctr += xf_item.origin
+			ctr /= float(cell_xfs.size())
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = tuft_mesh
+			mm.instance_count = cell_xfs.size()
+			for i in range(cell_xfs.size()):
+				var xf := cell_xfs[i]
+				mm.set_instance_transform(i, Transform3D(xf.basis, xf.origin - ctr))
+			var g_mmi := MultiMeshInstance3D.new()
+			g_mmi.name = "RuinsOuterLotGrass_%d_%d" % [ck.x, ck.y]
+			g_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+			g_mmi.multimesh = mm
+			g_mmi.position = ctr
+			if DisplayServer.get_name() == "headless":
+				g_mmi.set_meta("qa_instance_transforms", cell_xfs)
+			g_mmi.material_override = gmat
+			g_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			g_mmi.visibility_range_end = grass_vis
+			g_mmi.visibility_range_end_margin = 24.0
+			g_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			peri_root.add_child(g_mmi)
 	if defer_cc0:
 		call_deferred("_build_ruins_cc0_props", peri_root)
 	return peri_root
@@ -1011,18 +1032,31 @@ func _apply_ruins_materials(map_root: Node3D) -> void:
 					all_non_shadow = false
 				if sn in ["brick", "concrete", "concrete2", "roof"]:
 					has_arch_shadow_mat = true
-		if all_non_shadow:
+		if all_non_shadow or ((eco_or_low or QualityManager.pc_profile() == "performance") and nname == "PROPS_quiver_tree_01_trunk"):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif has_arch_shadow_mat:
 			# Double-sided shadow casting prevents light leaks through thin ruined walls/arches.
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-		if nname.contains("grass") or nname.contains("fern") or nname.contains("bush"):
-			mi.visibility_range_end = 420.0 if eco_or_low else 620.0
-			mi.visibility_range_end_margin = 36.0
+		if nname.begins_with("PROPS_") and not nname.contains("leaf") and not nname.contains("grass") and not nname.contains("fern"):
+			if MeshLodBuilderScript.total_triangle_count(mi.mesh) >= 4000:
+				var lod_p := MeshLodBuilderScript.build_multi_lod_mesh(
+						mi.mesh, [[0.035, 18], [0.10, 10], [0.22, 6]], 4000, 0, "ruins_" + nname)
+				if lod_p != null:
+					mi.mesh = lod_p
+		var nlow := nname.to_lower()
+		var is_perf := eco_or_low or QualityManager.pc_profile() == "performance"
+		var vd := float(QualityManager.get_value("view_distance", 1.0))
+		if nlow.contains("grass") or nlow.contains("fern"):
+			mi.visibility_range_end = (120.0 if is_perf else 175.0) * vd
+			mi.visibility_range_end_margin = 22.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		elif nlow.contains("bush"):
+			mi.visibility_range_end = (220.0 if is_perf else 330.0) * vd
+			mi.visibility_range_end_margin = 28.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		elif is_clutter and aabb.size.length() < 18.0 and dist > 260.0:
-			mi.visibility_range_end = 780.0 if eco_or_low else 1150.0
-			mi.visibility_range_end_margin = 55.0
+			mi.visibility_range_end = (640.0 if is_perf else 960.0) * vd
+			mi.visibility_range_end_margin = 48.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 		# Raise puddle surface slightly (+1.2 cm) so shallow blobs never z-fight with asphalt.
@@ -1354,38 +1388,20 @@ func _tune_map_environment() -> void:
 		sun.rotation_degrees = Vector3(-16.5, 122.0, 0.0)
 		sun.light_color = Color(1.0, 0.81, 0.58)
 		sun.light_energy = 2.65
-		sun.light_volumetric_fog_energy = 0.0
 		QualityManagerScript.apply_sun(sun)
-		if not OS.has_environment("QA_NO_SHADOW"):
-			if qlevel == QualityManager.Level.LOW or eco or QualityManager.is_mobile_renderer():
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun.directional_shadow_max_distance = 90.0 if (qlevel == QualityManager.Level.LOW or eco) else 125.0
-				sun.directional_shadow_split_1 = 0.24
-				sun.directional_shadow_fade_start = 0.84
-				sun.directional_shadow_blend_splits = false
-				sun.shadow_bias = 0.025
-				sun.shadow_normal_bias = 1.05
-				sun.shadow_blur = 0.90
-			else:
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun.directional_shadow_max_distance = 180.0 if qlevel == QualityManager.Level.HIGH else 175.0
-				sun.directional_shadow_split_1 = 0.12
-				sun.directional_shadow_split_2 = 0.34
-				sun.directional_shadow_split_3 = 0.66
-				sun.directional_shadow_fade_start = 0.86
-				sun.directional_shadow_blend_splits = true
-				sun.shadow_bias = 0.020 if qlevel == QualityManager.Level.HIGH else 0.022
-				sun.shadow_normal_bias = 0.92 if qlevel == QualityManager.Level.HIGH else 0.98
-				sun.shadow_blur = 0.90
+		sun.shadow_bias = 0.022
+		sun.shadow_normal_bias = 0.98
 		var fpv := get_node_or_null("Drone/FPVCamera") as Camera3D
 		if fpv != null:
+			var vd := float(QualityManagerScript.get_value("view_distance", 1.0))
 			if qlevel == QualityManager.Level.LOW:
-				fpv.far = clampf(fpv.far, 1650.0, 2200.0)
+				fpv.far = clampf(1750.0 * vd, 1500.0, 2200.0)
 			elif QualityManager.is_mobile_renderer():
-				fpv.far = clampf(fpv.far, 1900.0, 2600.0)
+				fpv.far = clampf(2100.0 * vd, 1800.0, 2600.0)
 			else:
-				fpv.far = maxf(fpv.far, 2600.0)
+				fpv.far = clampf(2600.0 * vd, 2000.0, 3200.0)
 		if we != null and we.environment != null:
+			QualityManagerScript.apply_post_grade_effects(we.environment, sun)
 			QualityManagerScript.align_sky_to_sun(we.environment, sun)
 
 	# Cool shadowless sky fill for blue-slate contrast against low warm sunlight.
@@ -1423,14 +1439,7 @@ func _apply_ruins_agx_grade(env: Environment) -> void:
 	env.adjustment_contrast = 1.08
 	env.adjustment_saturation = 0.86
 	env.adjustment_color_correction = RuinsAaaVisualsScript.get_cinematic_agx_lut()
-	# Hard Rule 1: keep all Forward+/heavy screen-space passes strictly disabled on iOS Mobile.
-	env.volumetric_fog_enabled = false
-	env.volumetric_fog_density = 0.0
 	env.fog_height_density = 0.0
-	env.ssr_enabled = false
-	env.sdfgi_enabled = false
-	env.ssil_enabled = false
-	env.ssao_enabled = false
 	if _weather != 3:
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
@@ -1442,6 +1451,7 @@ func _apply_ruins_agx_grade(env: Environment) -> void:
 		env.fog_sky_affect = 0.30
 	if _is_mobile_runtime() and _weather == 0:
 		preload("res://scripts/util/mobile_daylight.gd").apply(env, "Ruins")
+	QualityManagerScript.apply_post_grade_effects(env, get_node_or_null("Sun") as DirectionalLight3D)
 
 
 func _apply_weather() -> void:

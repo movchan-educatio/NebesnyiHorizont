@@ -63,6 +63,7 @@ func _restore_atlas_materials() -> void:
 
 func _optimize_distant_shadows() -> void:
 	if posts_mm != null:
+		posts_mm.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		posts_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var modules := get_node_or_null("Modules")
 	if modules == null:
